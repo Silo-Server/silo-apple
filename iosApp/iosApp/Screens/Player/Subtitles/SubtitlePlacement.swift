@@ -26,7 +26,8 @@ struct SubtitlePlacement: Equatable {
 
     var shift: Int { x ?? 0 }
 
-    /// The stored height, or about where a preset puts one line of text.
+    /// The stored height, or about where a preset puts one line of text when
+    /// the picture fills the player. ``SubtitleStackMeasurement`` knows better.
     var height: Int {
         if let y { return y }
         switch preset {
@@ -55,7 +56,10 @@ struct SubtitlePlacement: Equatable {
         (value > 0 ? "+" : "") + LocaleFormat.integer(value)
     }
 
-    var label: LocalizedStringResource {
+    var label: LocalizedStringResource { label(height: height) }
+
+    /// `height` is where the text is drawn, which a preset does not say.
+    func label(height: Int) -> LocalizedStringResource {
         guard isMoved else { return .playerSubtitlesMoveDefaultPlace }
         if shift < 0 { return .playerSubtitlesMoveValueLeft(height, -shift) }
         if shift > 0 { return .playerSubtitlesMoveValueRight(height, shift) }

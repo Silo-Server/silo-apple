@@ -1339,7 +1339,8 @@ private struct PlayerSubtitleLayer: View {
             brightnessPercent: viewModel.activeSubtitleBrightness,
             bottomObstruction: channelSubtitleClearance,
             trailingObstruction: channelSubtitleTrailingClearance,
-            moving: viewModel.subtitleMove
+            isMoving: viewModel.subtitleMove != nil,
+            measurement: viewModel.subtitleMove?.measurement ?? viewModel.subtitlePanelMeasurement
         )
     }
 }

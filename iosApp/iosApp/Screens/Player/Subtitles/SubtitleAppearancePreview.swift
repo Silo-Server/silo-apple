@@ -15,6 +15,8 @@ struct SubtitleAppearancePreview: View {
     var brightnessPercent: Int = SubtitleBrightness.maxPercent
     var height: CGFloat = Self.defaultHeight
     var showsBackdrop: Bool = true
+    /// Learns where the sample is, for steppers beside the preview.
+    var measurement: SubtitleStackMeasurement?
 
     static let sampleLine: LocalizedStringResource = .playerSubtitlesPreviewSample
 
@@ -30,7 +32,7 @@ struct SubtitleAppearancePreview: View {
     #endif
 
     var body: some View {
-        ZStack(alignment: alignment) {
+        ZStack {
             if showsBackdrop {
                 LinearGradient(
                     colors: [Color(white: 0.32), Color(white: 0.06)],
@@ -41,14 +43,7 @@ struct SubtitleAppearancePreview: View {
                 Color.clear
             }
 
-            if appearance.placement.y != nil || appearance.placement.shift != 0 {
-                movedSample
-            } else {
-                sampleText
-                    .subtitleBrightnessDimming(brightnessPercent)
-                    .padding(.vertical, appearance.position == .lowerThird ? height * 0.22 : 12)
-                    .padding(.horizontal, 16)
-            }
+            placedSample
         }
         .frame(height: height)
         .clipped()
@@ -58,25 +53,20 @@ struct SubtitleAppearancePreview: View {
     }
 
     /// The player's own geometry, scaled to the preview.
-    private var movedSample: some View {
+    private var placedSample: some View {
         GeometryReader { geometry in
             let bounds = CGRect(origin: .zero, size: geometry.size)
             SubtitleStackLayout(
                 pane: SubtitlePane(rect: bounds.insetBy(dx: 0, dy: 8)),
                 textRect: bounds,
-                placement: appearance.placement
+                placement: appearance.placement,
+                maxLineWidth: geometry.size.width - 32,
+                measurement: measurement
             ) {
                 sampleText.subtitleBrightnessDimming(brightnessPercent)
             }
         }
         .environment(\.layoutDirection, .leftToRight)
-    }
-
-    private var alignment: Alignment {
-        switch appearance.position {
-        case .top: return .top
-        case .lowerThird, .bottom: return .bottom
-        }
     }
 
     private var sampleText: some View {

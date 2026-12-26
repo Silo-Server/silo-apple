@@ -18,6 +18,7 @@ struct TVSettingsView: View {
     @State private var launchPreferences = ProfileLaunchPreferences.shared
     @State private var selectedCategory: TVSettingsCategory = .general
     @State private var subtitlePreviewRange: SubtitleDynamicRange = .sdr
+    @State private var subtitlePreviewMeasurement = SubtitleStackMeasurement()
     @State private var modal: Modal?
     /// Set when closing a modal removes the row that opened it.
     @State private var focusAfterModal: TVSettingsDetailFocus?
@@ -464,6 +465,7 @@ struct TVSettingsView: View {
                         TVSubtitleSettingsPane(
                             viewModel: viewModel,
                             previewRange: $subtitlePreviewRange,
+                            previewMeasurement: subtitlePreviewMeasurement,
                             detailFocus: $detailFocus,
                             presentPicker: presentPicker,
                             presentResetConfirmation: { modal = .subtitleReset }
@@ -484,7 +486,8 @@ struct TVSettingsView: View {
                     previewRange: subtitlePreviewRange,
                     isLowLegibility: viewModel.subtitleAppearance.isLowLegibilityRisk
                         || (viewModel.offersSubtitleBrightness && viewModel.subtitleBrightness.isLowLegibilityRisk),
-                    usesSystemCaptions: viewModel.subtitleMatchesSystemAppearance
+                    usesSystemCaptions: viewModel.subtitleMatchesSystemAppearance,
+                    measurement: subtitlePreviewMeasurement
                 )
                 .frame(width: 390)
                 .padding(.top, 26)

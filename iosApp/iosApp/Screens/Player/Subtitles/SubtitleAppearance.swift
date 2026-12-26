@@ -220,8 +220,8 @@ struct SubtitleAppearance: Codable, Equatable {
     var textOpacity: Int
     var textOutline: Bool
     var textOutlineColor: String
-    /// Where text sits while ``positionY`` is absent. A value with a height
-    /// also carries its nearest preset here, for apps that only know presets.
+    /// Where text sits while ``positionY`` is absent. A move leaves it alone,
+    /// for picture subtitles and for apps that only know presets.
     var position: SubtitlePositionPreset
     /// Shift of the text's centre in percent of the player's width, positive
     /// to the right in every language. Absent means 0.

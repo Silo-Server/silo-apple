@@ -6,6 +6,8 @@ import SwiftUI
 struct TVSubtitleSettingsPane: View {
     @Bindable var viewModel: SettingsViewModel
     @Binding var previewRange: SubtitleDynamicRange
+    /// Where the docked preview draws its sample.
+    let previewMeasurement: SubtitleStackMeasurement
     let detailFocus: FocusState<TVSettingsDetailFocus?>.Binding
     let presentPicker: (TVSettingsPickerRequest) -> Void
     let presentResetConfirmation: () -> Void
@@ -233,12 +235,13 @@ struct TVSubtitleSettingsPane: View {
     @ViewBuilder
     private var positionRows: some View {
         let placement = viewModel.subtitleAppearance.placement
+        let height = previewMeasurement.height(of: placement)
         pickerRow(
             .playerSubtitlesMoveHeight,
             focus: .subtitleHeight,
-            selection: placementBinding(value: placement.height) { $0.setHeight($1) }
+            selection: placementBinding(value: height) { $0.setHeight($1) }
         ) {
-            TVSettingsOptions.steps(SubtitlePlacement.yRange, by: 5, including: placement.height) {
+            TVSettingsOptions.steps(SubtitlePlacement.yRange, by: 5, including: height) {
                 LocaleFormat.integer($0)
             }
         }
@@ -470,6 +473,7 @@ struct TVDockedSubtitlePreviewCard: View {
     let previewRange: SubtitleDynamicRange
     let isLowLegibility: Bool
     let usesSystemCaptions: Bool
+    let measurement: SubtitleStackMeasurement
 
     var body: some View {
         let cardShape = RoundedRectangle(cornerRadius: 22, style: .continuous)
@@ -481,7 +485,8 @@ struct TVDockedSubtitlePreviewCard: View {
                         appearance: appearance,
                         brightnessPercent: brightnessPercent,
                         height: 230,
-                        showsBackdrop: false
+                        showsBackdrop: false,
+                        measurement: measurement
                     )
                 }
                 .frame(height: 230)

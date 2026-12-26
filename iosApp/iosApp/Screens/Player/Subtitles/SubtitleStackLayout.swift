@@ -33,6 +33,8 @@ struct SubtitleStackLayout: Layout {
     var obstructionTop: CGFloat = .infinity
     /// Low text stays left of this line while a player menu is open.
     var obstructionLeading: CGFloat = .infinity
+    /// Where centred text wraps, when not where it does in the player.
+    var maxLineWidth: CGFloat?
     var measurement: SubtitleStackMeasurement?
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -148,7 +150,7 @@ struct SubtitleStackLayout: Layout {
     var lineSpan: (center: CGFloat, width: CGFloat) {
         let center = pane.center(shift: placement.shift)
         // Centred text wraps where it always has.
-        let width = min(textRect.width * 0.86, pane.lineWidth(shift: placement.shift))
+        let width = min(maxLineWidth ?? textRect.width * 0.86, pane.lineWidth(shift: placement.shift))
         guard obstructionLeading.isFinite, !placement.isHigh else { return (center, width) }
         let available = max(0, obstructionLeading - pane.rect.minX)
         let fitted = min(width, available)
@@ -156,8 +158,9 @@ struct SubtitleStackLayout: Layout {
     }
 }
 
-/// What the last layout pass measured, for turning a drag into a placement.
-/// SwiftUI may lay out off the main thread, so access is locked.
+/// What the last layout pass measured, for turning a drag or a step into a
+/// placement. SwiftUI may lay out off the main thread, so access is locked.
+@Observable
 final class SubtitleStackMeasurement: @unchecked Sendable {
     struct Value: Equatable {
         var pane = SubtitlePane()
@@ -168,12 +171,28 @@ final class SubtitleStackMeasurement: @unchecked Sendable {
         var height: Int { pane.height(top: top, stackHeight: stackHeight) }
     }
 
-    private let lock = NSLock()
-    private var value: Value?
+    /// The height the text is drawn at, for a view to show. It follows
+    /// ``current`` once the layout pass is over.
+    @MainActor private(set) var height: Int?
+
+    @ObservationIgnored private let lock = NSLock()
+    @ObservationIgnored private var value: Value?
 
     var current: Value? { lock.withLock { value } }
 
-    func record(_ value: Value) { lock.withLock { self.value = value } }
+    func record(_ value: Value) {
+        guard current != value else { return }
+        lock.withLock { self.value = value }
+        Task { @MainActor in
+            if height != current?.height { height = current?.height }
+        }
+    }
+
+    /// The stored height, or the one a preset's text is drawn at.
+    @MainActor
+    func height(of placement: SubtitlePlacement) -> Int {
+        placement.y ?? height ?? placement.height
+    }
 }
 
 extension EnvironmentValues {

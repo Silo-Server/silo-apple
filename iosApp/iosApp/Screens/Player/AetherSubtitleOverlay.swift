@@ -25,9 +25,12 @@ struct AetherSubtitleOverlay: View {
     var bottomObstruction: CGFloat = 0
     /// A trailing player menu can occupy part of the raised captions' line.
     var trailingObstruction: CGFloat = 0
-    /// Set while the viewer moves the subtitles: draws the outlines, and a
+    /// Whether the viewer moves the subtitles: draws the outlines, and a
     /// sample line when nothing is showing.
-    var moving: SubtitleMoveSession?
+    var isMoving = false
+    /// Learns where the text is, or where a line would be when nothing is
+    /// showing.
+    var measurement: SubtitleStackMeasurement?
 
     @Environment(\.subtitleSafeInsets) private var safeInsets
     @Environment(\.layoutDirection) private var layoutDirection
@@ -79,7 +82,7 @@ struct AetherSubtitleOverlay: View {
                 ? max(0, bottomObstruction - (geometry.size.height - textRect.maxY)) + 8
                 : 0
             let placement = appearance.placement
-            let drawsStack = moving != nil || placement.y != nil || placement.shift != 0
+            let drawsStack = measurement != nil || placement.y != nil || placement.shift != 0
             let primaryCues = assSubtitles.handlesCurrentTrack ? []
                 : activeCues(primaryCursor, of: primary, usesMovieTimeline: primaryUsesMovieTimeline)
             let secondaryCues = activeCues(secondaryCursor, of: secondary, usesMovieTimeline: secondaryUsesMovieTimeline)
@@ -213,8 +216,8 @@ struct AetherSubtitleOverlay: View {
             width: max(0, surface.width - safeInsets.leading - safeInsets.trailing),
             height: max(0, surface.height - safeInsets.top - safeInsets.bottom)
         )
-        let showsSample = moving != nil && primary.isEmpty && secondary.isEmpty
-        let primary = showsSample
+        let usesSample = measurement != nil && primary.isEmpty && secondary.isEmpty
+        let primary = usesSample
             ? [styledPlainText(AppLanguage.string(.playerSubtitlesMoveSample), style: style, videoRect: textRect)]
             : primary
         return SubtitleStackLayout(
@@ -223,7 +226,7 @@ struct AetherSubtitleOverlay: View {
             placement: placement,
             obstructionTop: bottomObstruction > 0 ? surface.height - bottomObstruction - 8 : .infinity,
             obstructionLeading: trailingObstruction > 0 ? surface.width - trailingObstruction : .infinity,
-            measurement: moving?.measurement
+            measurement: measurement
         ) {
             ForEach(Array(secondary.enumerated()), id: \.offset) { _, text in
                 decoratedText(text, style: style, videoRect: textRect)
@@ -233,9 +236,10 @@ struct AetherSubtitleOverlay: View {
             ForEach(Array(primary.enumerated()), id: \.offset) { _, text in
                 decoratedText(text, style: style, videoRect: textRect)
                     .environment(\.layoutDirection, layoutDirection)
+                    .opacity(usesSample && !isMoving ? 0 : 1)
                     .layoutValue(key: SubtitleStackLayout.RoleKey.self, value: .primary)
             }
-            if moving != nil {
+            if isMoving {
                 RoundedRectangle(cornerRadius: 8)
                     .strokeBorder(.white.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [6, 5]))
                     .layoutValue(key: SubtitleStackLayout.RoleKey.self, value: .normalPlace)

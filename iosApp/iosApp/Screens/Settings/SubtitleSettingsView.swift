@@ -12,6 +12,7 @@ struct SubtitleSettingsView: View {
     /// Which dynamic range's brightness the live preview displays; moves to
     /// whichever brightness stepper the viewer edits or chip they tap.
     @State private var previewRange: SubtitleDynamicRange = .sdr
+    @State private var previewMeasurement = SubtitleStackMeasurement()
     @State private var showResetConfirmation = false
 
     var body: some View {
@@ -82,7 +83,8 @@ struct SubtitleSettingsView: View {
                 appearance: viewModel.effectiveSubtitleAppearance,
                 offersBrightness: viewModel.offersSubtitleBrightness,
                 brightnessPercent: viewModel.effectiveSubtitleBrightness(for: previewRange),
-                previewRange: $previewRange
+                previewRange: $previewRange,
+                measurement: previewMeasurement
             )
             .frame(maxWidth: 620)
             .padding(.horizontal, 18)
@@ -299,7 +301,7 @@ struct SubtitleSettingsView: View {
 
                     TheatreGlassStepperRow(
                         title: .playerSubtitlesMoveHeight,
-                        value: placement.height,
+                        value: previewMeasurement.height(of: placement),
                         range: SubtitlePlacement.yRange,
                         display: { LocaleFormat.integer($0) }
                     ) { height in

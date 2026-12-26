@@ -54,6 +54,7 @@ struct PlayerSettingsSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
+    @State private var subtitleMeasurement = SubtitleStackMeasurement()
 
     var body: some View {
         NavigationStack {
@@ -282,10 +283,15 @@ struct PlayerSettingsSheet: View {
 
     private var subtitleAppearancePage: some View {
         let matchesSystem = viewModel.settings.subtitleMatchesSystemAppearance
+        let placement = viewModel.settings.subtitleAppearance.placement
+        let height = subtitleMeasurement.height(of: placement)
+        var previewed = viewModel.settings.effectiveSubtitleAppearance
+        // The sample sits as high as the text on the picture does.
+        if viewModel.settings.offersSubtitlePosition, !matchesSystem { previewed.positionY = height }
         return List {
             Section {
                 SubtitleAppearancePreview(
-                    appearance: viewModel.settings.effectiveSubtitleAppearance,
+                    appearance: previewed,
                     brightnessPercent: viewModel.activeSubtitleBrightness
                 )
                 .listRowInsets(EdgeInsets())
@@ -396,17 +402,16 @@ struct PlayerSettingsSheet: View {
 
             if viewModel.settings.offersSubtitlePosition {
                 Section {
-                    let placement = viewModel.settings.subtitleAppearance.placement
                     RangeSpinner(
                         title: .playerSubtitlesMoveHeight,
-                        value: placementBinding(get: \.height) { $0.setHeight($1) },
+                        value: placementBinding(value: height) { $0.setHeight($1) },
                         range: SubtitlePlacement.yRange,
                         step: 1,
                         display: { LocaleFormat.integer($0) }
                     )
                     RangeSpinner(
                         title: .playerSubtitlesMoveHorizontal,
-                        value: placementBinding(get: \.shift) { $0.setShift($1) },
+                        value: placementBinding(value: placement.shift) { $0.setShift($1) },
                         range: SubtitlePlacement.xRange,
                         step: 1,
                         display: { SubtitlePlacement.shiftLabel($0) }
@@ -421,6 +426,8 @@ struct PlayerSettingsSheet: View {
         }
         .navigationTitle(Text(.playerSubtitlesAppearanceTitle))
         .siloNavigationTitleDisplayMode(.inline)
+        .onAppear { viewModel.subtitlePanelMeasurement = subtitleMeasurement }
+        .onDisappear { viewModel.subtitlePanelMeasurement = nil }
     }
 
     private var subtitleBrightnessPage: some View {
@@ -721,11 +728,11 @@ struct PlayerSettingsSheet: View {
     }
 
     private func placementBinding(
-        get: @escaping (SubtitlePlacement) -> Int,
+        value: Int,
         set: @escaping (inout SubtitlePlacement, Int) -> Void
     ) -> Binding<Int> {
         Binding(
-            get: { get(viewModel.settings.subtitleAppearance.placement) },
+            get: { value },
             set: { value in
                 var next = viewModel.settings.subtitleAppearance.placement
                 set(&next, value)

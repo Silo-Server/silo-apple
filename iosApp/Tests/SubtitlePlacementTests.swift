@@ -93,25 +93,6 @@ final class SubtitlePlacementTests: XCTestCase {
         XCTAssertEqual(alone.secondary[0].maxY, pane.maxY - 560 * SubtitleStackLayout.languageSpacing, accuracy: 0.01)
     }
 
-    func testAStackTallerThanThePaneIsCutToIt() {
-        let tall = layout(height: 30).arrange(primary: [400], secondary: [300])
-        XCTAssertEqual(tall.secondary[0].minY, pane.minY, accuracy: 0.01)
-        XCTAssertEqual(tall.primary[0].maxY, pane.maxY, accuracy: 0.01)
-        XCTAssertEqual(tall.primary[0].height, 400, accuracy: 0.01)
-        let taller = layout(height: 30).arrange(primary: [900], secondary: [])
-        XCTAssertEqual(taller.primary[0].height, pane.height, accuracy: 0.01)
-    }
-
-    func testControlsLiftLowTextOnlyWhileTheyShow() {
-        let lifted = layout(height: 0, obstructionTop: 400).arrange(primary: [60], secondary: [])
-        XCTAssertEqual(lifted.primary[0].maxY, 400, accuracy: 0.01)
-        XCTAssertEqual(lifted.unobstructedTop, pane.maxY - 60, accuracy: 0.01)
-        let high = layout(height: 90, obstructionTop: 400).arrange(primary: [60], secondary: [])
-        XCTAssertEqual(high, layout(height: 90).arrange(primary: [60], secondary: []))
-    }
-
-    func testAShiftedLineStaysInsideThePane() {
-        for shift in SubtitlePlacement.xRange {
     /// Text placed at the top has its second language underneath, and keeps it
     /// there wherever it moves.
     func testTheSecondLanguageStaysBelowTextThatStartedAtTheTop() {
@@ -135,19 +116,25 @@ final class SubtitlePlacementTests: XCTestCase {
         }
     }
 
-    /// Text placed at the top has its second language underneath, and keeps it
-    /// there wherever it moves.
-    func testTheSecondLanguageStaysBelowTextThatStartedAtTheTop() {
-        for height in [nil, 0, 40, 100] {
-            let both = layout(height: height, shift: 3, preset: .top).arrange(primary: [120], secondary: [50])
-            XCTAssertEqual(both.secondary[0].minY, both.primary[0].maxY, accuracy: 0.01, "\(String(describing: height))")
-            XCTAssertGreaterThanOrEqual(both.primary[0].minY, pane.minY - 0.01)
-            XCTAssertLessThanOrEqual(both.secondary[0].maxY, pane.maxY + 0.01)
-        }
-        let short = layout(height: 100, preset: .top).arrange(primary: [20], secondary: [50])
-        XCTAssertEqual(short.secondary[0].minY, pane.minY + 560 * SubtitleStackLayout.languageSpacing, accuracy: 0.01)
+    func testAStackTallerThanThePaneIsCutToIt() {
+        let tall = layout(height: 30).arrange(primary: [400], secondary: [300])
+        XCTAssertEqual(tall.secondary[0].minY, pane.minY, accuracy: 0.01)
+        XCTAssertEqual(tall.primary[0].maxY, pane.maxY, accuracy: 0.01)
+        XCTAssertEqual(tall.primary[0].height, 400, accuracy: 0.01)
+        let taller = layout(height: 30).arrange(primary: [900], secondary: [])
+        XCTAssertEqual(taller.primary[0].height, pane.height, accuracy: 0.01)
     }
 
+    func testControlsLiftLowTextOnlyWhileTheyShow() {
+        let lifted = layout(height: 0, obstructionTop: 400).arrange(primary: [60], secondary: [])
+        XCTAssertEqual(lifted.primary[0].maxY, 400, accuracy: 0.01)
+        XCTAssertEqual(lifted.unobstructedTop, pane.maxY - 60, accuracy: 0.01)
+        let high = layout(height: 90, obstructionTop: 400).arrange(primary: [60], secondary: [])
+        XCTAssertEqual(high, layout(height: 90).arrange(primary: [60], secondary: []))
+    }
+
+    func testAShiftedLineStaysInsideThePane() {
+        for shift in SubtitlePlacement.xRange {
             let line = layout(height: 10, shift: shift).lineSpan
             XCTAssertEqual(line.center, pane.midX + CGFloat(shift) * 10, accuracy: 0.01)
             XCTAssertGreaterThanOrEqual(line.center - line.width / 2, pane.minX)
@@ -165,6 +152,58 @@ final class SubtitlePlacementTests: XCTestCase {
             let after = layout(height: height).arrange(primary: [60], secondary: [])
             XCTAssertEqual(after.primary[0].minY, before.primary[0].minY, accuracy: 0.01 * 440 / 2 + 0.01, "\(preset)")
         }
+    }
+
+    /// The settings preview is narrow on a television, where the sample only
+    /// just fits on one line.
+    @MainActor
+    func testChoosingAHeightDoesNotRewrapTheSample() throws {
+        var appearance = SubtitleAppearance.default
+        let normal = try sampleRows(appearance)
+        appearance.positionY = 9
+        XCTAssertEqual(CGFloat(try sampleRows(appearance).count), CGFloat(normal.count), accuracy: 2)
+    }
+
+    /// The first step in Settings goes on from where the preview shows a preset.
+    @MainActor
+    func testTheFirstStepFromAPresetMovesTheSampleOneStep() throws {
+        for preset in SubtitlePositionPreset.allCases {
+            var appearance = SubtitleAppearance.default
+            appearance.position = preset
+            let measurement = SubtitleStackMeasurement()
+            let start = try sampleRows(appearance, measurement: measurement)
+            let height = try XCTUnwrap(measurement.current?.height)
+            appearance.positionY = height + 5
+            let up = try sampleRows(appearance)
+            appearance.positionY = height - 5
+            let down = try sampleRows(appearance)
+            // Five hundredths of the room above and below the sample.
+            let distance = CGFloat(230 - 16 - start.count) * 0.05
+            XCTAssertEqual(CGFloat(start.lowerBound - up.lowerBound), distance, accuracy: 3, "\(preset)")
+            XCTAssertEqual(CGFloat(down.lowerBound - start.lowerBound), distance, accuracy: 3, "\(preset)")
+        }
+    }
+
+    /// The rows of the preview's picture the sample is drawn on.
+    @MainActor
+    private func sampleRows(
+        _ appearance: SubtitleAppearance, measurement: SubtitleStackMeasurement? = nil
+    ) throws -> ClosedRange<Int> {
+        let renderer = ImageRenderer(content: SubtitleAppearancePreview(
+            appearance: appearance, height: 230, showsBackdrop: false, measurement: measurement
+        ).frame(width: 390))
+        renderer.scale = 1
+        let image = try XCTUnwrap(renderer.cgImage)
+        var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        let context = try XCTUnwrap(CGContext(
+            data: &pixels, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let rows = (0..<image.height).filter { row in
+            (0..<image.width).contains { pixels[(row * image.width + $0) * 4 + 3] > 40 }
+        }
+        return try XCTUnwrap(rows.first)...XCTUnwrap(rows.last)
     }
 
     #if !os(macOS)
@@ -227,45 +266,6 @@ final class SubtitleMoveSessionTests: XCTestCase {
         XCTAssertEqual(fields["position"], .string("bottom"))
     }
 
-    func testOpeningTheModeStoresNothingAndTheFirstMoveStartsWhereTheTextIs() async throws {
-        let harness = try await movableHarness()
-        let session = SubtitleMoveSession(settings: harness.settings)
-        record(top: 410, height: 50, on: session)
-        session.endDrag()
-        XCTAssertNil(harness.settings.subtitleAppearance.positionY)
-
-        session.move(.right)
-        XCTAssertEqual(session.placement, SubtitlePlacement(preset: .bottom, x: 1, y: nil), "sideways keeps the height unset")
-        session.move(.up)
-        XCTAssertEqual(session.placement, SubtitlePlacement(preset: .bottom, x: 1, y: 10))
-        session.reset()
-        XCTAssertEqual(session.placement, .normal)
-    }
-
-    func testMovesStopAtTheEdges() async throws {
-        let harness = try await movableHarness()
-        let session = SubtitleMoveSession(settings: harness.settings)
-        harness.settings.stageSubtitlePlacement(SubtitlePlacement(preset: .top, x: 20, y: 100))
-        session.move(.up)
-        session.move(.right)
-        XCTAssertEqual(session.placement, SubtitlePlacement(preset: .top, x: 20, y: 100))
-        XCTAssertFalse(session.canMove(.up))
-        XCTAssertTrue(session.canMove(.down))
-    }
-
-    func testADragFollowsTheFingerAndSnapsToTheMiddle() async throws {
-        let harness = try await movableHarness()
-        let session = SubtitleMoveSession(settings: harness.settings)
-        record(top: 450, height: 50, on: session)
-        session.drag(by: CGSize(width: 100, height: -1))
-        XCTAssertEqual(session.placement, SubtitlePlacement(preset: .bottom, x: 10, y: nil))
-        session.drag(by: CGSize(width: 100, height: -225))
-        XCTAssertEqual(session.placement.x, 10)
-        XCTAssertEqual(session.placement.y, 50)
-        // The same drag goes on from where it began, not from the last event.
-        record(top: 225, height: 50, on: session)
-        session.drag(by: CGSize(width: 20, height: -225))
-        XCTAssertEqual(session.placement.x, 0)
     /// A place stored elsewhere survives a style change made before this
     /// device knows what its server stores.
     func testAStyleChangeMadeBeforeTheServerAnswersKeepsTheStoredPlace() async throws {
@@ -309,11 +309,73 @@ final class SubtitleMoveSessionTests: XCTestCase {
         XCTAssertEqual(last["position"], .string("bottom"))
     }
 
+    func testOpeningTheModeStoresNothingAndTheFirstMoveStartsWhereTheTextIs() async throws {
+        let harness = try await movableHarness()
+        let session = SubtitleMoveSession(settings: harness.settings)
+        record(top: 410, height: 50, on: session)
+        session.endDrag()
+        XCTAssertNil(harness.settings.subtitleAppearance.positionY)
+
+        session.move(.right)
+        XCTAssertEqual(session.placement, SubtitlePlacement(preset: .bottom, x: 1, y: nil), "sideways keeps the height unset")
+        session.move(.up)
+        XCTAssertEqual(session.placement, SubtitlePlacement(preset: .bottom, x: 1, y: 10))
+        session.reset()
+        XCTAssertEqual(session.placement, .normal)
+    }
+
+    func testMovesStopAtTheEdges() async throws {
+        let harness = try await movableHarness()
+        let session = SubtitleMoveSession(settings: harness.settings)
+        harness.settings.stageSubtitlePlacement(SubtitlePlacement(preset: .top, x: 20, y: 100))
+        session.move(.up)
+        session.move(.right)
+        XCTAssertEqual(session.placement, SubtitlePlacement(preset: .top, x: 20, y: 100))
+        XCTAssertFalse(session.canMove(.up))
+        XCTAssertTrue(session.canMove(.down))
+    }
+
+    func testADragFollowsTheFingerAndSnapsToTheMiddle() async throws {
+        let harness = try await movableHarness()
+        let session = SubtitleMoveSession(settings: harness.settings)
+        record(top: 450, height: 50, on: session)
+        session.drag(by: CGSize(width: 100, height: -1))
+        XCTAssertEqual(session.placement, SubtitlePlacement(preset: .bottom, x: 10, y: nil))
+        session.drag(by: CGSize(width: 100, height: -225))
+        XCTAssertEqual(session.placement.x, 10)
+        XCTAssertEqual(session.placement.y, 50)
+        // The same drag goes on from where it began, not from the last event.
+        record(top: 225, height: 50, on: session)
+        session.drag(by: CGSize(width: 20, height: -225))
+        XCTAssertEqual(session.placement.x, 0)
         XCTAssertEqual(session.placement.y, 50)
         session.endDrag()
         session.drag(by: CGSize(width: -900, height: 900))
         XCTAssertEqual(session.placement.x, -20)
         XCTAssertEqual(session.placement.y, 0)
+    }
+
+    /// Shifted text may wrap, which changes the stack's height under the
+    /// finger, and no finger moves along a perfect line.
+    func testASidewaysDragLeavesTheHeightAlone() async throws {
+        let harness = try await movableHarness()
+        let session = SubtitleMoveSession(settings: harness.settings)
+        harness.settings.stageSubtitlePlacement(SubtitlePlacement(preset: .top, x: 1, y: nil))
+        record(top: 40, height: 50, on: session)
+        session.drag(by: CGSize(width: 100, height: 0))
+        record(top: 40, height: 100, on: session)
+        session.drag(by: CGSize(width: 180, height: 0))
+        XCTAssertEqual(session.placement, SubtitlePlacement(preset: .top, x: 19, y: nil))
+        session.drag(by: CGSize(width: 180, height: 6))
+        XCTAssertEqual(session.placement, SubtitlePlacement(preset: .top, x: 19, y: nil))
+        session.endDrag()
+
+        harness.settings.stageSubtitlePlacement(SubtitlePlacement(preset: .top, x: 0, y: 50))
+        record(top: 225, height: 50, on: session)
+        session.drag(by: CGSize(width: 100, height: 0))
+        record(top: 200, height: 100, on: session)
+        session.drag(by: CGSize(width: 180, height: 0))
+        XCTAssertEqual(session.placement, SubtitlePlacement(preset: .top, x: 18, y: 50))
     }
 
     func testARunOfMovesIsSavedOnceWithTheLastPlace() async throws {
@@ -417,28 +479,5 @@ final class SubtitleMoveKeyViewTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(250))
         XCTAssertEqual(moves, released)
     }
-    /// Shifted text may wrap, which changes the stack's height under the
-    /// finger, and no finger moves along a perfect line.
-    func testASidewaysDragLeavesTheHeightAlone() async throws {
-        let harness = try await movableHarness()
-        let session = SubtitleMoveSession(settings: harness.settings)
-        harness.settings.stageSubtitlePlacement(SubtitlePlacement(preset: .top, x: 1, y: nil))
-        record(top: 40, height: 50, on: session)
-        session.drag(by: CGSize(width: 100, height: 0))
-        record(top: 40, height: 100, on: session)
-        session.drag(by: CGSize(width: 180, height: 0))
-        XCTAssertEqual(session.placement, SubtitlePlacement(preset: .top, x: 19, y: nil))
-        session.drag(by: CGSize(width: 180, height: 6))
-        XCTAssertEqual(session.placement, SubtitlePlacement(preset: .top, x: 19, y: nil))
-        session.endDrag()
-
-        harness.settings.stageSubtitlePlacement(SubtitlePlacement(preset: .top, x: 0, y: 50))
-        record(top: 225, height: 50, on: session)
-        session.drag(by: CGSize(width: 100, height: 0))
-        record(top: 200, height: 100, on: session)
-        session.drag(by: CGSize(width: 180, height: 0))
-        XCTAssertEqual(session.placement, SubtitlePlacement(preset: .top, x: 18, y: 50))
-    }
-
 }
 #endif

@@ -44,6 +44,8 @@ final class SubtitleMoveSession {
 
     var placement: SubtitlePlacement { settings.subtitleAppearance.placement }
 
+    var label: LocalizedStringResource { placement.label(height: measurement.height(of: placement)) }
+
     /// The stored height, or the one that matches where the text is now.
     private var currentHeight: Int {
         placement.y ?? measurement.current?.height ?? placement.height
@@ -74,12 +76,12 @@ final class SubtitleMoveSession {
         guard let measured = measurement.current, measured.pane.rect.width > 0 else { return }
         let start = dragStart ?? (measured, placement.shift)
         dragStart = start
+        if abs(translation.height) >= Self.verticalSlop { dragChangesHeight = true }
         let shift = start.shift + Int((translation.width / measured.pane.rect.width * 100).rounded())
         // By the stack as it was, because a line may wrap while it moves.
         let height = start.measured.pane.height(
             top: start.measured.top + translation.height, stackHeight: start.measured.stackHeight
         )
-        if abs(translation.height) >= Self.verticalSlop { dragChangesHeight = true }
         place(
             height: dragChangesHeight ? height : placement.y,
             shift: abs(shift) <= Self.snapDistance ? 0 : shift

@@ -20,7 +20,7 @@ struct SubtitleMoveOverlay: View {
             #if os(tvOS)
             SubtitleMoveKeyView(
                 label: AppLanguage.string(.playerSubtitlesMoveTitle),
-                value: AppLanguage.string(session.placement.label),
+                value: AppLanguage.string(session.label),
                 onMove: session.move,
                 onReset: session.reset,
                 onDone: { viewModel.endMovingSubtitles() }
@@ -113,7 +113,8 @@ private struct SubtitleMoveDragGesture: UIGestureRecognizerRepresentable {
 #endif
 
 /// Ends the move when something else takes the picture, says when a move could
-/// not be saved, and keeps a second tap on Done from the player. On the player itself, which outlives the overlay.
+/// not be saved, and keeps a second tap on Done from the player. On the player
+/// itself, which outlives the overlay.
 struct SubtitleMoveSupervision: ViewModifier {
     let viewModel: PlayerViewModel
     /// Something the player shows in place of the picture's controls.
@@ -150,7 +151,7 @@ private struct SubtitleMoveBar: View {
     var body: some View {
         #if os(tvOS)
         VStack(spacing: 6) {
-            Text(session.placement.label)
+            Text(session.label)
                 .font(.system(size: 28, weight: .semibold))
                 .monospacedDigit()
             Text(.playerSubtitlesMoveTvHint)
@@ -197,7 +198,7 @@ private struct SubtitleMoveBar: View {
 
     #if !os(tvOS)
     private var value: some View {
-        Text(session.placement.label)
+        Text(session.label)
             .font(.callout.weight(.semibold))
             .monospacedDigit()
             .lineLimit(1)
@@ -244,7 +245,7 @@ private struct SubtitleMoveBar: View {
         .disabled(!session.canMove(direction))
         .opacity(session.canMove(direction) ? 1 : 0.35)
         .accessibilityLabel(Text(label))
-        .accessibilityValue(Text(session.placement.label))
+        .accessibilityValue(Text(session.label))
     }
     #endif
 }

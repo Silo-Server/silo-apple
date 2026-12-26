@@ -1242,13 +1242,15 @@ struct TVSettingsSubtitlePreview: View {
     var brightnessPercent: Int = SubtitleBrightness.maxPercent
     var height: CGFloat = 148
     var showsBackdrop: Bool = true
+    var measurement: SubtitleStackMeasurement?
 
     var body: some View {
         SubtitleAppearancePreview(
             appearance: appearance,
             brightnessPercent: brightnessPercent,
             height: height,
-            showsBackdrop: showsBackdrop
+            showsBackdrop: showsBackdrop,
+            measurement: measurement
         )
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
