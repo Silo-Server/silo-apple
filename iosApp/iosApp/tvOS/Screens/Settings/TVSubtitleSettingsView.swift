@@ -230,8 +230,6 @@ struct TVSubtitleSettingsPane: View {
         }
     }
 
-    /// Coarse steps, as for brightness; the player moves text one step at a
-    /// time. A value set there stays in the list.
     @ViewBuilder
     private var positionRows: some View {
         let placement = viewModel.subtitleAppearance.placement
@@ -241,9 +239,7 @@ struct TVSubtitleSettingsPane: View {
             focus: .subtitleHeight,
             selection: placementBinding(value: height) { $0.setHeight($1) }
         ) {
-            TVSettingsOptions.steps(SubtitlePlacement.yRange, by: 5, including: height) {
-                LocaleFormat.integer($0)
-            }
+            TVSettingsOptions.steps(SubtitlePlacement.yRange) { LocaleFormat.integer($0) }
         }
 
         pickerRow(
@@ -251,8 +247,7 @@ struct TVSubtitleSettingsPane: View {
             focus: .subtitleShift,
             selection: placementBinding(value: placement.shift) { $0.setShift($1) }
         ) {
-            TVSettingsOptions.steps(SubtitlePlacement.xRange, by: 2, including: placement.shift,
-                                    label: SubtitlePlacement.shiftLabel)
+            TVSettingsOptions.steps(SubtitlePlacement.xRange, label: SubtitlePlacement.shiftLabel)
         }
 
         Button {

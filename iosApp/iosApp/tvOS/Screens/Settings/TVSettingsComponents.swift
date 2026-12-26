@@ -162,12 +162,8 @@ enum TVSettingsOptions {
     static let backgroundColor: [TVSettingsOption] =
         SubtitleAppearance.backgroundColors.map { .init(id: $0.hex, label: .verbatim($0.label)) }
 
-    /// Every `step` in `range`, and `current` when it lies between two.
-    static func steps(
-        _ range: ClosedRange<Int>, by step: Int, including current: Int, label: (Int) -> String
-    ) -> [TVSettingsOption] {
-        Set(stride(from: range.lowerBound, through: range.upperBound, by: step)).union([current]).sorted()
-            .map { .init(id: String($0), label: .verbatim(label($0))) }
+    static func steps(_ range: ClosedRange<Int>, label: (Int) -> String) -> [TVSettingsOption] {
+        range.map { .init(id: String($0), label: .verbatim(label($0))) }
     }
 
     static func label(for id: String, in options: [TVSettingsOption]) -> LocalizedStringResource {
