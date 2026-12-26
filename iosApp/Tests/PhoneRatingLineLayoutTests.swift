@@ -63,16 +63,18 @@ final class PhoneRatingLineLayoutTests: XCTestCase {
         renderer.scale = 3
         let image = try XCTUnwrap(renderer.cgImage)
         var alpha = [UInt8](repeating: 0, count: image.width * image.height)
-        let context = try XCTUnwrap(CGContext(
-            data: &alpha,
-            width: image.width,
-            height: image.height,
-            bitsPerComponent: 8,
-            bytesPerRow: image.width,
-            space: CGColorSpaceCreateDeviceGray(),
-            bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue
-        ))
-        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        try alpha.withUnsafeMutableBytes { buffer in
+            let context = try XCTUnwrap(CGContext(
+                data: buffer.baseAddress,
+                width: image.width,
+                height: image.height,
+                bitsPerComponent: 8,
+                bytesPerRow: image.width,
+                space: CGColorSpaceCreateDeviceGray(),
+                bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue
+            ))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        }
         let drawn = (0..<image.width).filter { x in
             (0..<image.height).contains { alpha[$0 * image.width + x] > 40 }
         }
