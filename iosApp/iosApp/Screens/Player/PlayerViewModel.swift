@@ -748,6 +748,9 @@ class PlayerViewModel {
         didSet {
             resolveMarkerOccurrences()
             updateCreditsWindow()
+            #if os(tvOS)
+            askAgainForQuickSkipStillIfNeeded()
+            #endif
         }
     }
     var duration: Double = 0
@@ -1090,8 +1093,8 @@ class PlayerViewModel {
     /// Latest generation-fenced Aether still for the active scrub target.
     /// Nil is a first-class state: native cache misses and sources that cannot
     /// vend an independent reader keep the existing time-only affordance.
-    var scrubPreviewImage: CGImage?
-    private(set) var scrubPreviewImageSourceTime: Double?
+    var scrubPreview: AetherScrubPreviewProvider.Preview?
+    var scrubPreviewImage: CGImage? { scrubPreview?.image }
     /// True while the iOS touch-and-hold fast-forward gesture is engaged.
     /// The temporary rate is applied straight to the backend and never
     /// persisted, so releasing always restores `settings.playbackSpeed`.
@@ -1292,6 +1295,18 @@ class PlayerViewModel {
     #if os(tvOS)
     var tvMenu: TVPlayerMenu = .info
     var tvPlaybackDetail: TVPlaybackDetail?
+
+    /// Where the latest quick skip lands, for the preview card over the
+    /// passive timeline. Set by `quickSkip(forward:)` and kept, with the
+    /// card's still, after the skip's own seek commits, until
+    /// `endQuickSkipPreview()` or another seek, scrub or load takes over.
+    private(set) var quickSkipLandingTime: Double?
+    /// The quick skip's card asked again for its still once playback reached
+    /// the landing time.
+    @ObservationIgnored private var askedAgainForQuickSkipStill = false
+
+    /// "Press down to open Playback Menu", once per item.
+    let playbackMenuHint = PlaybackMenuHint()
 
     var showsTVInfo: Bool {
         isHUDPresented && (tvMenu == .info || tvPlaybackDetail == .info)
@@ -2274,9 +2289,7 @@ class PlayerViewModel {
         aetherPlaybackController = controller
         scrubPreviewProvider = AetherScrubPreviewProvider(engine: controller.engine)
         scrubPreviewProvider.onPreview = { [weak self] preview in
-            guard let self else { return }
-            self.scrubPreviewImage = preview?.image
-            self.scrubPreviewImageSourceTime = preview?.sourceTime
+            self?.scrubPreview = preview
         }
         subtitleSync.onTimingChanged = { [weak self] key in
             self?.refetchSubtitleCues(syncKey: key)
@@ -6057,6 +6070,13 @@ class PlayerViewModel {
         // Paused no longer counts as loading.
         if isLoading { isLoading = currentPhaseIsLoading() }
         scrubPreviewProvider.activate(spec)
+        #if os(tvOS)
+        // A quick skip whose seek replanned lost its card's still with the
+        // old load; ask the new one.
+        if let landing = quickSkipLandingTime {
+            scrubPreviewProvider.request(atSourceTime: landing)
+        }
+        #endif
         if startedAetherLoadEpoch == loadEpoch {
             loadServerTrickplay(for: prepared)
         } else {
@@ -6999,11 +7019,11 @@ class PlayerViewModel {
         seekFilterTimeoutTask?.cancel()
         seekFilterTimeoutTask = nil
         tearDownHoldSeek()
+        releaseQuickSkipPreview()
         isScrubbing = false
         scrubPreviewTime = currentTime
         scrubPreviewProvider.endInteraction()
-        scrubPreviewImage = nil
-        scrubPreviewImageSourceTime = nil
+        scrubPreview = nil
         seekOriginTime = nil
         seekTargetTime = nil
         watchPartyHeldSeek = nil
@@ -7341,6 +7361,9 @@ class PlayerViewModel {
         if isNewContent {
             nowPlaying.setArtworkURL(nil)
             skipPrompts.forEach { $0.reset() }
+            #if os(tvOS)
+            playbackMenuHint.reset()
+            #endif
             resetBufferingQuality()
             autoSkippedRecapKeys = []
             viewingHasPlayed = false
@@ -9211,6 +9234,83 @@ class PlayerViewModel {
         return true
     }
 
+    #if os(tvOS)
+    /// Left or Right with the controls hidden: skips by the viewer's interval
+    /// without bringing up the controls, and holds the summed landing time
+    /// for the passive timeline's preview card. Channels use the arrows for
+    /// navigation. Returns true when the card should show.
+    @discardableResult
+    func quickSkip(forward: Bool) -> Bool {
+        guard !isLiveChannelPlayback else { return false }
+        let accepted = forward
+            ? skipForward(revealingControls: false)
+            : skipBackward(revealingControls: false)
+        guard accepted else { return false }
+        quickSkipLandingTime = scrubPreviewTime
+        askedAgainForQuickSkipStill = false
+        // The first solo skip commits immediately. Only a debounced skip
+        // has already requested its still in queueSkipDebounce.
+        if !isScrubbing { scrubPreviewProvider.begin(atSourceTime: scrubPreviewTime) }
+        return true
+    }
+
+    /// The first ask for the card's still usually comes before the landing
+    /// point is buffered, and the player's cache answers only for frames it
+    /// holds. Once playback has run past the landing time after the skip's
+    /// seek, those frames are there: ask once more. A still kept from an
+    /// earlier skip in the same burst counts as missing, or the card would
+    /// show the previous landing's picture beside the new time.
+    private func askAgainForQuickSkipStillIfNeeded() {
+        guard let landing = quickSkipLandingTime, !askedAgainForQuickSkipStill,
+              !isScrubbing, quickSkipPreviewImage == nil,
+              currentTime >= landing + 0.5 else { return }
+        askedAgainForQuickSkipStill = true
+        scrubPreviewProvider.request(atSourceTime: landing)
+    }
+
+    /// The provider can retain an earlier still across misses. Use the same
+    /// test for drawing the card and deciding whether it needs another try.
+    var quickSkipPreviewImage: CGImage? {
+        guard let landing = quickSkipLandingTime, let scrubPreview,
+              abs(scrubPreview.sourceTime - landing) < 0.5 else { return nil }
+        return scrubPreview.image
+    }
+
+    /// The passive timeline hid: the card goes with it, and so does the
+    /// still it kept, unless the skip's seek is still pending and will end
+    /// the interaction itself.
+    func endQuickSkipPreview() {
+        guard quickSkipLandingTime != nil else { return }
+        quickSkipLandingTime = nil
+        if !isScrubbing { scrubPreviewProvider.endInteraction() }
+    }
+    #endif
+
+    /// A quick skip's preview card is up, so its still outlives the skip's
+    /// seek and carries over to the next burst.
+    private var holdsQuickSkipPreview: Bool {
+        #if os(tvOS)
+        quickSkipLandingTime != nil
+        #else
+        false
+        #endif
+    }
+
+    /// Another seek, scrub or load takes over from the quick skip's card.
+    /// Its caller deals with the still.
+    private func releaseQuickSkipPreview() {
+        #if os(tvOS)
+        quickSkipLandingTime = nil
+        #endif
+    }
+
+    /// Ends the still interaction after a seek, unless the quick skip's card
+    /// still shows it.
+    private func endScrubPreviewAfterSeek() {
+        guard !holdsQuickSkipPreview else { return }
+        scrubPreviewProvider.endInteraction()
+    }
+
     /// Select at the player root while the timed intro pill is up: past the
     /// intro for `ask`, back to its start for `always`'s undo. Either way the
     /// intro is decided and the pill goes.
@@ -9297,6 +9397,7 @@ class PlayerViewModel {
         // A pending tap-skip debounce would commit behind our back; kill it.
         skipDebounceTask?.cancel()
         skipDebounceTask = nil
+        releaseQuickSkipPreview()
 
         holdSeekRate = forward ? 1 : -1
         syncBufferingQualitySignals()
@@ -9416,7 +9517,9 @@ class PlayerViewModel {
 
         isScrubbing = true
         scrubPreviewTime = target
-        if wasScrubbing {
+        // Reuse the active extractor across a burst. The card filters
+        // retained stills against the new landing time.
+        if wasScrubbing || holdsQuickSkipPreview {
             scrubPreviewProvider.request(atSourceTime: target)
         } else {
             scrubPreviewProvider.begin(atSourceTime: target)
@@ -9440,7 +9543,8 @@ class PlayerViewModel {
             )
             self.commitSeek(
                 to: self.scrubPreviewTime, source: "skipDebounce",
-                tolerance: playsTogether ? 0 : SkipBurst.landingTolerance
+                tolerance: playsTogether ? 0 : SkipBurst.landingTolerance,
+                keepsQuickSkipPreview: true
             )
             self.skipDebounceTask = nil
         }
@@ -9460,8 +9564,10 @@ class PlayerViewModel {
     @discardableResult
     private func commitSeek(
         to target: Double, source: String = "unspecified", roomCommand: Bool = false,
-        requestedPaused: Bool? = nil, intent: String? = nil, tolerance: Double = 0
+        requestedPaused: Bool? = nil, intent: String? = nil, tolerance: Double = 0,
+        keepsQuickSkipPreview: Bool = false
     ) -> Bool {
+        if !keepsQuickSkipPreview { releaseQuickSkipPreview() }
         // Every seek ends here, whatever asked for it (scrubber, skip, remote,
         // keyboard, Now Playing, a remote session): none passes the point the
         // channel has reached.
@@ -9473,14 +9579,16 @@ class PlayerViewModel {
         if !roomCommand, let outcome = watchPartyAdapter?.submit(.seek(target), isPaused: requestedPaused, intent: intent),
            outcome != .solo {
             isScrubbing = false
-            scrubPreviewProvider.endInteraction()
             // A request the room session did not send (denied, or not
             // connected and attached) never runs: nothing is held, and the
             // timeline stays on the engine.
             guard outcome == .sent else {
+                releaseQuickSkipPreview()
+                scrubPreviewProvider.endInteraction()
                 scrubPreviewTime = watchPartyPlaybackSnapshot.sourceTime
                 return true
             }
+            endScrubPreviewAfterSeek()
             // The room runs the seek a lead later. Until then show the
             // requested target, as a local seek does, so the timeline does
             // not snap back and the next relative skip builds on it instead
@@ -9501,7 +9609,7 @@ class PlayerViewModel {
         if !roomCommand, sendGroupTransport?("seek", clampedTarget) == true {
             if requestedPaused == false { _ = sendGroupTransport?("play", nil) }
             isScrubbing = false
-            scrubPreviewProvider.endInteraction()
+            endScrubPreviewAfterSeek()
             // The screens run this together a moment later, or after an
             // operation in progress. Show the target until then.
             let origin = progressReportPosition
@@ -9524,7 +9632,7 @@ class PlayerViewModel {
             currentTime = clampedTarget
             scrubPreviewTime = clampedTarget
             isScrubbing = false
-            scrubPreviewProvider.endInteraction()
+            endScrubPreviewAfterSeek()
             return false
         }
         if hasStartedPlayback && freshLoadTask != nil && activeAetherLoadEpoch == nil {
@@ -9537,7 +9645,7 @@ class PlayerViewModel {
             currentTime = clampedTarget
             scrubPreviewTime = clampedTarget
             isScrubbing = false
-            scrubPreviewProvider.endInteraction()
+            endScrubPreviewAfterSeek()
             return false
         }
         // This seek reaches a transport, which a held one must not undo once
@@ -9578,7 +9686,7 @@ class PlayerViewModel {
         sourceWatch.seekCommitted(to: clampedTarget)
         scrubPreviewTime = shownTarget
         isScrubbing = false
-        scrubPreviewProvider.endInteraction()
+        endScrubPreviewAfterSeek()
 
         // Snapshotted synchronously, before the seek is even issued. A seek
         // that resolves `.requiresReplan` after a different item began
@@ -10080,6 +10188,7 @@ class PlayerViewModel {
         guard canBeginScrub else { return }
         skipDebounceTask?.cancel()
         skipDebounceTask = nil
+        releaseQuickSkipPreview()
         isScrubbing = true
         scrubPreviewTime = liveChannelSeekTarget(max(0, min(fraction, 1)) * duration)
         scrubPreviewProvider.begin(atSourceTime: scrubPreviewTime)
@@ -10168,6 +10277,7 @@ class PlayerViewModel {
         guard isScrubbing else { return }
         skipDebounceTask?.cancel()
         skipDebounceTask = nil
+        releaseQuickSkipPreview()
         isScrubbing = false
         scrubPreviewTime = currentTime
         scrubPreviewProvider.endInteraction()

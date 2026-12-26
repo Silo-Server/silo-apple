@@ -72,6 +72,18 @@ final class LiveChannelSeekTests: XCTestCase {
         assertAtLivePoint(player.currentTime)
     }
 
+    #if os(tvOS)
+    func testChannelNavigationDoesNotStartAQuickSkip() throws {
+        let player = try channelPlayer()
+        defer { player.cleanup() }
+        let start = player.currentTime
+        XCTAssertFalse(player.quickSkip(forward: true))
+        XCTAssertFalse(player.quickSkip(forward: false))
+        XCTAssertEqual(player.currentTime, start)
+        XCTAssertNil(player.quickSkipLandingTime)
+    }
+    #endif
+
     func testSkippingForwardStopsAtTheLivePoint() async throws {
         // The skip buttons, the remote's right press, a keyboard arrow and
         // the Now Playing skip command.

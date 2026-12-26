@@ -85,6 +85,9 @@ struct PlayerView: View {
     @State private var isTimelinePreviewVisible = false
     @State private var timelinePreviewFade: UUID?
     @State private var timelinePreviewHideTask: Task<Void, Never>?
+    /// A finger rests on the clickpad. The passive timeline stays up until
+    /// it lifts.
+    @State private var isTouchSurfaceContactActive = false
     /// The buffering pill's buttons. Owned here because the pill is drawn at
     /// the notice position; `TVPlayerControls` applies its focus rules.
     @FocusState private var focusedBufferingAction: TVBufferingQualityPill.Action?
@@ -235,9 +238,11 @@ struct PlayerView: View {
                                         let isChannel = channelSession != nil
                                         switch direction {
                                         case .left where isChannel: showsChannelList = true
-                                        case .left:  viewModel.skipBackward()
                                         case .right where isChannel: viewModel.revealControls()
-                                        case .right: viewModel.skipForward()
+                                        case .left, .right:
+                                            if viewModel.quickSkip(forward: direction == .right) {
+                                                showQuickSkipTimeline()
+                                            }
                                         case .down where isChannel: LiveTVStore.shared.stepChannel(1)
                                         case .down: viewModel.openHUD(.info)
                                         case .up where isChannel: LiveTVStore.shared.stepChannel(-1)
@@ -256,12 +261,15 @@ struct PlayerView: View {
                                     }
                                 },
                                 onTouchSurfaceContactBegan: {
+                                    isTouchSurfaceContactActive = true
                                     handleTimelinePreviewContactBegan()
                                 },
                                 onTouchSurfaceContactEnded: {
+                                    isTouchSurfaceContactActive = false
                                     scheduleTimelinePreviewHide()
                                 },
                                 onTouchSurfaceContactCancelled: {
+                                    isTouchSurfaceContactActive = false
                                     scheduleTimelinePreviewHide()
                                 },
                                 onSelect: {
@@ -391,6 +399,9 @@ struct PlayerView: View {
                                 .transition(.opacity)
                         } else if let notice = viewModel.presentedNotice {
                             PlayerNoticeOverlay(notice: notice)
+                        } else if !showsBufferingPill && viewModel.playbackMenuHint.isVisible {
+                            // Gives way to any notice, which ends it.
+                            PlaybackMenuHintView()
                         }
                         tvBufferingPill
                     }
@@ -399,6 +410,7 @@ struct PlayerView: View {
                     // takes it down at once (see `selectBufferingPrimary`).
                     .animation(.easeOut(duration: 0.2), value: viewModel.showBufferingPill)
                     .animation(.easeOut(duration: SiloTheme.fastDuration), value: viewModel.isHUDPresented)
+                    .animation(.easeInOut(duration: 0.3), value: viewModel.playbackMenuHint.isVisible)
                     #else
                     // Below the top bar while it shows (two rows in portrait,
                     // one in landscape), so the pill never covers its buttons.
@@ -558,6 +570,9 @@ struct PlayerView: View {
             if visible {
                 hideTimelinePreview()
             }
+        }
+        .onChange(of: playbackMenuHintConditions, initial: true) { _, conditions in
+            viewModel.playbackMenuHint.update(conditions)
         }
         // Up Next replaces the controls, so the preview must not carry over
         // to the next episode's first frame.
@@ -838,13 +853,24 @@ struct PlayerView: View {
               !viewModel.isHUDPresented,
               !viewModel.isHoldSeeking else { return }
 
+        showTimelinePreview()
+    }
+
+    private func showTimelinePreview() {
         timelinePreviewHideTask?.cancel()
         timelinePreviewHideTask = nil
         timelinePreviewFade = nil
         withAnimation(.easeOut(duration: SiloTheme.fastDuration)) {
-            if !isTimelinePreviewVisible {
-                isTimelinePreviewVisible = true
-            }
+            isTimelinePreviewVisible = true
+        }
+    }
+
+    /// A skip shows the timeline even while paused. Keep it up while a
+    /// finger rests on the clickpad, then hide it after the usual delay.
+    private func showQuickSkipTimeline() {
+        showTimelinePreview()
+        if !isTouchSurfaceContactActive {
+            scheduleTimelinePreviewHide()
         }
     }
 
@@ -861,6 +887,9 @@ struct PlayerView: View {
     private func hideTimelinePreview(immediately: Bool = false) {
         timelinePreviewHideTask?.cancel()
         timelinePreviewHideTask = nil
+        isTouchSurfaceContactActive = false
+        // The quick skip's card goes with the timeline it sits on.
+        viewModel.endQuickSkipPreview()
         if immediately {
             timelinePreviewFade = nil
             isTimelinePreviewVisible = false
@@ -894,6 +923,20 @@ struct PlayerView: View {
     }
 
     #if os(tvOS)
+    /// What the start hint needs to know. A notice in the top-centre slot,
+    /// the remote's identity included, ends it or holds it back.
+    private var playbackMenuHintConditions: PlaybackMenuHint.Conditions {
+        PlaybackMenuHint.Conditions(
+            isPlaybackOnScreen: channelSession == nil && viewModel.hasStartedPlayback && viewModel.error == nil &&
+                !viewModel.showNextUpScreen,
+            isPlaying: viewModel.isPlaying,
+            areControlsUp: viewModel.showControls || viewModel.isHUDPresented,
+            isHoldSeeking: viewModel.isHoldSeeking,
+            hasNotice: remoteIdentityNotice != nil || viewModel.presentedNotice != nil,
+            showsBufferingPill: showsBufferingPill
+        )
+    }
+
     /// The sync capsule is drawn in the top-trailing corner; the buffering
     /// pill takes that corner while it shows.
     private var showsWatchPartySyncCapsule: Bool {
