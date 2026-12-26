@@ -381,13 +381,15 @@ struct MobilePlayerControls: View {
 
     private var closeButton: some View {
         Button(action: onDismiss) {
-            Image(systemName: "xmark")
+            // On an AirPlay TV the title goes on, in the bar by the tab bar.
+            Image(systemName: viewModel.isShownOnReceiver ? "chevron.down" : "xmark")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(width: SiloTheme.topBarIconHitSize, height: SiloTheme.topBarIconHitSize)
         }
         .buttonStyle(MobilePlayerGlassButtonStyle())
-        .accessibilityLabel(Text(.playerControlsClosePlayer))
+        .accessibilityLabel(Text(viewModel.isShownOnReceiver
+            ? LocalizedStringResource.audiobookPlayerMinimize : .playerControlsClosePlayer))
         .accessibilityIdentifier("player.close")
     }
 

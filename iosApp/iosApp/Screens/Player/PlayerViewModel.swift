@@ -258,7 +258,10 @@ enum PlayerIdentityBoundary {
         PictureInPictureCoordinator.endEngagedSessionForIdentityChange()
         // A channel plays above the tabs and outside the app. No screen that
         // goes away stops it, not even when the session expired.
-        Task { @MainActor in LiveTVStore.shared.stream.reset() }
+        Task { @MainActor in
+            LiveTVStore.shared.stream.reset()
+            AirPlayPlayback.shared.stop()
+        }
         #endif
     }
 }
@@ -2744,6 +2747,10 @@ class PlayerViewModel {
             currentTime = movieTime
             sourceWatch.observePlayhead(movieTime, hasMediaAhead: engineHasMediaAhead)
             leaveReceiverStreamOnSpeaker(at: .now)
+            #if os(iOS)
+            let onReceiver = isReceiverStream && aetherPlaybackController.isOnExternalScreen
+            if onReceiver != isShownOnReceiver { isShownOnReceiver = onReceiver }
+            #endif
             updateNextUpPresentation(for: movieTime)
             syncIntroSkipPrompt()
             // Not `movieTime`: an intro skip just above may have moved the
@@ -2824,6 +2831,9 @@ class PlayerViewModel {
             syncNowPlayingDestination()
             refreshPlaybackStats(force: true)
         case .externalPlaybackChanged:
+            #if os(iOS)
+            noteShownOnReceiver()
+            #endif
             refreshPlaybackStats(force: true)
         }
     }
@@ -3120,6 +3130,9 @@ class PlayerViewModel {
         guard activePreparedProtocolV3 != nil,
               let epoch = activeAetherLoadEpoch else { return }
         committedProtocolV3LoadEpoch = epoch
+        #if os(iOS)
+        noteShownOnReceiver()
+        #endif
         restoreLocalProtocolV3SubtitleSelection()
         completeProtocolV3FirstFrameIfCommitted(epoch)
         publishWatchPartySnapshot()
@@ -9082,6 +9095,7 @@ class PlayerViewModel {
     /// owner-scoped engagement; every ordinary dismissal still cleans up now.
     func playerPresentationDidDisappear() {
         isPlayerPresentationVisible = false
+        if AirPlayPlayback.shared.player === self { return }
         guard PictureInPictureCoordinator.shared.ownsEngagedSession(self) else {
             cleanup()
             return
@@ -12067,6 +12081,45 @@ class PlayerViewModel {
         #endif
     }
 
+    #if os(iOS)
+    /// What the viewer calls the AirPlay device that has the route.
+    static var airPlayRouteName: String? {
+        AVAudioSession.sharedInstance().currentRoute.outputs.first { $0.portType == .airPlay }?.portName
+    }
+
+    /// The stream playing or loading is one an AirPlay receiver fetches.
+    var isReceiverStream: Bool { activePreparedProtocolV3?.isForReceiver == true }
+
+    /// A stream for this device's own screen plays. Neither is true while a
+    /// title is prepared.
+    var playsOnThisDevice: Bool { isPlaying && activePreparedProtocolV3?.isForReceiver == false }
+
+    /// An AirPlay receiver has the picture. Read on the playback clock, for
+    /// the controls; ``goesOnWithoutScreen(onReceiver:)`` decides with what is
+    /// true now.
+    private(set) var isShownOnReceiver = false
+
+    /// A paused title has no clock to read it on. Only the clock takes it
+    /// back, since the receiver lets go for a moment between two streams.
+    private func noteShownOnReceiver() {
+        if !isShownOnReceiver, isReceiverStream, aetherPlaybackController.isOnExternalScreen { isShownOnReceiver = true }
+    }
+
+    /// Whether the title can go on once this device's player closes: an
+    /// AirPlay TV shows it and it has not ended, failed or been stopped. From
+    /// the up-next screen, Close means leave. Tests say what is on the TV.
+    func goesOnWithoutScreen(onReceiver: Bool? = nil) -> Bool {
+        let isOnReceiver = isReceiverStream && onReceiver ?? aetherPlaybackController.isOnExternalScreen
+        // Between two streams, such as for other subtitles, the TV keeps the
+        // last picture and takes the next stream.
+        let isSwitchingStream = freshLoadTask != nil && isShownOnReceiver && playsOnReceiver
+        return (isOnReceiver || isSwitchingStream)
+            && !isDisposed && canHandOffVideo && error == nil
+            && !hasReachedEndOfFile && !showNextUpScreen
+            && !serverEndedSessionHandled && !isClosingForRemoteStop
+    }
+    #endif
+
     /// AirPlay routes that turned out to be speakers. iOS names a speaker and
     /// a TV alike, and only playing shows whether the video leaves the device.
     private static var speakerRouteIDs: Set<String> = []
@@ -12270,6 +12323,13 @@ class PlayerViewModel {
               !isDisposed, !reconnectCycle.isActive, !hasReachedEndOfFile,
               let playing = activePreparedProtocolV3, playing.isForReceiver != playsOnReceiver
         else { return false }
+        #if os(iOS)
+        // No screen here shows it, so it waits for the viewer to press Play.
+        if playing.isForReceiver {
+            isShownOnReceiver = false
+            if AirPlayPlayback.shared.player === self { handleNowPlayingPause() }
+        }
+        #endif
         guard startAgainInPlace() else { return false }
         Self.logger.info("Starting the title again for \(playing.isForReceiver ? "this device" : "an AirPlay receiver", privacy: .public)")
         return true

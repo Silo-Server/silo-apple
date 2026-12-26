@@ -2,7 +2,8 @@
 import Foundation
 import OSLog
 
-/// Brings the full-screen player back for a Picture in Picture restore.
+/// Brings the full-screen player back for a Picture in Picture restore, and
+/// for a title that went on on an AirPlay TV (``AirPlayPlayback``).
 ///
 /// The player is presented as a `fullScreenCover` keyed off
 /// `AppRouter.presentedPlayer`, and `PictureInPictureCoordinator` keeps the
@@ -43,14 +44,16 @@ enum PlayerPresentationRestoration {
     /// Re-present the full-screen player for a view model AVKit is restoring.
     /// Returns false when there is nothing to present into — the caller must
     /// then tear the session down rather than let it play on with no surface.
-    static func reopen(_ viewModel: PlayerViewModel) -> Bool {
+    /// - Parameter evenOverTV: The viewer asked for this player, so it opens
+    ///   with a Silo TV engaged too.
+    static func reopen(_ viewModel: PlayerViewModel, evenOverTV: Bool = false) -> Bool {
         guard let presenter, let payload = lastPresentation else {
             logger.error("No player presentation owner available for a PiP restore")
             return false
         }
         // The user engaged a TV while PiP was up (or the session reconnected
         // underneath it): the phone player must not come back over it.
-        if presenter.isRemotePlaybackEngaged?() == true {
+        if !evenOverTV, presenter.isRemotePlaybackEngaged?() == true {
             logger.info("Skipping PiP restore: a TV is engaged")
             return false
         }
