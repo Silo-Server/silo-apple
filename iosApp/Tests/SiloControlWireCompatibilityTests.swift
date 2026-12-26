@@ -13,6 +13,17 @@ import XCTest
 /// on decode errors — so these are session-fatal, not cosmetic.
 final class SiloControlWireCompatibilityTests: XCTestCase {
 
+    func testAChannelsSpeedRestrictionReachesTheController() throws {
+        var channel = SiloControlPlaybackState.compatFixture()
+        XCTAssertTrue(channel.allowsSpeedChanges(receiverSupportsSpeed: true))
+        XCTAssertFalse(channel.allowsSpeedChanges(receiverSupportsSpeed: false))
+        channel.supportsPlaybackSpeed = false
+        let encoded = try JSONEncoder().encode(channel)
+        let decoded = try JSONDecoder().decode(SiloControlPlaybackState.self, from: encoded)
+        XCTAssertEqual(decoded.supportsPlaybackSpeed, false)
+        XCTAssertFalse(decoded.allowsSpeedChanges(receiverSupportsSpeed: true))
+    }
+
     // MARK: - State: encoding for old peers
 
     /// The key an old v2 peer requires must be on the wire, and false, because

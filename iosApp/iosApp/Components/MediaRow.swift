@@ -82,10 +82,9 @@ struct MediaRow: View {
     /// remain a direct resume action while long press still exposes the parent
     /// Series or Movie detail page.
     var onOpenContextDetail: ((SectionItem) -> Void)? = nil
-    /// Continue Watching exposes Resume/Play in the long-press menu while
-    /// Select opens detail. Other rows keep Play/Pause as a remote shortcut
-    /// only, avoiding a redundant menu entry on ordinary discovery cards.
-    var showsPlayInContextMenu = false
+    /// Continue Watching shows poster progress and offers Play or Resume
+    /// in the long-press menu on Apple TV.
+    var isContinueWatching = false
     /// tvOS thumbnail cards show the version saved with their progress. Only
     /// Home's Continue Watching row asks for it; see `EpisodeThumbCard`.
     var showsSavedPlaybackMetadata = false
@@ -606,6 +605,10 @@ struct MediaRow: View {
         )
     }
 
+    func posterProgress(for item: SectionItem) -> Double? {
+        isContinueWatching ? item.cardProgress : nil
+    }
+
     @ViewBuilder
     private func mediaCard(for item: SectionItem) -> some View {
         switch layout {
@@ -620,6 +623,7 @@ struct MediaRow: View {
                 year: item.year,
                 subtitle: EpisodeCardCaption.line(for: item, locale: locale)
                     ?? CardYears.caption(for: item, locale: locale),
+                progress: posterProgress(for: item),
                 userState: item.userState,
                 overlayData: OverlayData.from(item),
                 action: { onItemTap(item.contentId) },
@@ -698,7 +702,7 @@ struct MediaRow: View {
     }
 
     private func contextPlayTitle(for item: SectionItem) -> String? {
-        guard showsPlayInContextMenu,
+        guard isContinueWatching,
               SiloMediaType.isDirectlyPlayable(item.type),
               onItemPlay != nil else { return nil }
         return (item.positionSeconds ?? 0) > 0 ? "Resume" : "Play"
@@ -864,19 +868,15 @@ extension View {
     /// row's first card. The `.userInitiated` priority is the bit that
     /// `prefersDefaultFocus(_:in:)` lacks — it makes default focus win
     /// over geometric proximity on d-pad entry. See docs/tvos-focus.md
-    /// (default focus with `.userInitiated`).
-    @ViewBuilder
+    /// (default focus with `.userInitiated`). No default while not `enabled`,
+    /// without rebuilding the row that has focus.
     func applyDefaultFirstItemFocus(
         enabled: Bool,
         binding: FocusState<String?>.Binding,
         firstItemId: String?,
         priority: DefaultFocusEvaluationPriority
     ) -> some View {
-        if enabled, let firstItemId {
-            self.defaultFocus(binding, firstItemId, priority: priority)
-        } else {
-            self
-        }
+        defaultFocus(binding, enabled ? firstItemId : nil, priority: priority)
     }
 }
 #endif

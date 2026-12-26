@@ -11,6 +11,8 @@ enum AppTab: String, CaseIterable, Identifiable {
     case downloads = "Downloads"
     /// macOS sidebar row only, shown while the server has Requests enabled.
     case requests = "Requests"
+    /// Shown for a profile with access to the guide on this server.
+    case liveTV = "Live TV"
 
     var id: String { rawValue }
 
@@ -25,6 +27,7 @@ enum AppTab: String, CaseIterable, Identifiable {
         case .calendar: return AppLanguage.string(.topBarCalendar)
         case .downloads: return AppLanguage.string(.tabDownloads)
         case .requests: return AppLanguage.string(.menuRequests)
+        case .liveTV: return AppLanguage.string(.tvTitle)
         }
     }
 
@@ -49,6 +52,7 @@ enum AppTab: String, CaseIterable, Identifiable {
         case .calendar: return "calendar"
         case .downloads: return "arrow.down.circle"
         case .requests: return "paperplane"
+        case .liveTV: return "tv"
         }
     }
 
@@ -62,6 +66,7 @@ enum AppTab: String, CaseIterable, Identifiable {
         case .calendar: return "calendar"
         case .downloads: return "arrow.down.circle.fill"
         case .requests: return "paperplane.fill"
+        case .liveTV: return "tv.fill"
         }
     }
 }

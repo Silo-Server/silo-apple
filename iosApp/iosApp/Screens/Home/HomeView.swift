@@ -4,6 +4,28 @@ extension Notification.Name {
     static let homeSectionsShouldRefresh = Notification.Name("homeSectionsShouldRefresh")
 }
 
+/// The catalog and Live TV load independently. A catalog failure can arrive
+/// before or after the first TV row, and clearing that row can reveal it again.
+enum HomePresentation: Equatable {
+    case feed(catalogError: ErrorState?)
+    case failure(ErrorState)
+    case loading
+    case empty
+
+    @MainActor
+    init(_ model: HomeViewModel, hasTVRows: Bool) {
+        if !model.sections.isEmpty {
+            self = .feed(catalogError: nil)
+        } else if hasTVRows {
+            self = .feed(catalogError: model.error)
+        } else if let error = model.error {
+            self = .failure(error)
+        } else {
+            self = model.isLoading ? .loading : .empty
+        }
+    }
+}
+
 /// Main home screen. iOS/macOS render resume-first section rows on a flat
 /// background; tvOS uses the Skyline focus marquee (§5.4) — a passive
 /// billboard previewing whichever card holds focus.
@@ -17,8 +39,12 @@ struct HomeView: View {
     /// loads never yank focus.
     var isTopMenuFocused: Bool = false
     var onTopMenuFocusRequest: (() -> Void)? = nil
+    var tvService = LiveTVService.live
 
     @State private var viewModel = HomeViewModel()
+    @State private var liveRails: [LiveTVHomeRail] = []
+    @State private var loadedTVScope: LiveTVHomeScope?
+    @State private var tvRefresh = 0
     #if !os(tvOS)
     @State private var isCustomizingHome = false
     @State private var homeEditor = HomeSectionsEditorModel(scope: .home)
@@ -35,6 +61,23 @@ struct HomeView: View {
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
+
+    private struct TVRead: Equatable {
+        let scope: LiveTVHomeScope?
+        let refresh: Int
+    }
+
+    /// The rows read last stay while the server is out of reach, as the
+    /// other rows of Home do.
+    private var visibleTVRails: [LiveTVHomeRail] {
+        guard let loadedTVScope, loadedTVScope == tvService.homeScope() else { return [] }
+        return liveRails
+    }
+
+    private var tvRead: TVRead {
+        let active = observesWatchState && !ConnectionMonitor.shared.isOffline
+        return TVRead(scope: active ? tvService.homeScope() : nil, refresh: tvRefresh)
+    }
 
     private var observesWatchState: Bool {
         guard scenePhase == .active, router.path.isEmpty, router.presentedPlayer == nil else { return false }
@@ -69,59 +112,13 @@ struct HomeView: View {
             // utility actions; Home renders the focus marquee over rows, with
             // the backdrop tracking whichever card holds focus (§5.4).
         #if os(tvOS)
-        // The shared Skyline feed uses the same layout component as the
-        // library Browse tabs; Home supplies only the server-resolved Home rows.
-        Group {
-            if !viewModel.sections.isEmpty {
-                TVSkylineSectionFeed(
-                    sections: viewModel.sections,
-                    focusRequest: homeFocusRequest,
-                    detailReturnFocusRequest: detailReturnFocusRequest,
-                    isTopMenuFocused: isTopMenuFocused,
-                    onTopMenuFocusRequest: onTopMenuFocusRequest,
-                    onItemTap: navigateToDetail,
-                    onExploreAll: { section in
-                        router.navigate(to: .sectionCatalog(SectionCatalogTarget(section, scope: .home)))
-                    },
-                    onRemoveFromContinueWatching: dismissContinueWatching,
-                    onSetWatched: setWatched
-                )
-            } else if let error = viewModel.error {
-                ErrorView(
-                    state: error,
-                    onRetry: { Task { await viewModel.loadSections() } },
-                    onManageServers: { router.navigate(to: .serverList) }
-                )
-            } else if viewModel.isLoading {
-                Color.clear
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .tvPageFocusOwner(
-                        focusRequest: homeFocusRequest,
-                        isTopMenuFocused: isTopMenuFocused,
-                        accessibilityLabel: AppLanguage.string(.homeLoading, locale: locale),
-                        onMoveUp: onTopMenuFocusRequest
-                    )
-            } else {
-                EmptyStateView(
-                    icon: "play.rectangle.on.rectangle",
-                    title: AppLanguage.string(.homeEmpty, locale: locale),
-                    subtitle: AppLanguage.string(.homeEmptyBody, locale: locale)
-                )
-                .tvPageFocusOwner(
-                    focusRequest: homeFocusRequest,
-                    isTopMenuFocused: isTopMenuFocused,
-                    accessibilityLabel: AppLanguage.string(.homeEmpty, locale: locale),
-                    onMoveUp: onTopMenuFocusRequest
-                )
+        homeContent
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Returning from the player refreshes Continue Watching.
+            .task {
+                viewModel.isInBackground = scenePhase == .background
+                await viewModel.loadSections()
             }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // Runs on every appear, so returning from the player refreshes
-        // Continue Watching.
-        .task {
-            viewModel.isInBackground = scenePhase == .background
-            await viewModel.loadSections()
-        }
         #else
         ZStack(alignment: .top) {
             SiloPageBackdrop()
@@ -141,27 +138,8 @@ struct HomeView: View {
                         }
                     )
                     .transition(.opacity)
-                } else if !viewModel.sections.isEmpty {
-                    scrollContent
-                        .transition(.opacity)
-                } else if let error = viewModel.error {
-                    ErrorView(
-                        state: error,
-                        onRetry: { Task { await viewModel.loadSections() } },
-                        onManageServers: { router.navigate(to: .serverList) }
-                    )
-                } else if viewModel.isLoading {
-                    PosterRowsSkeleton()
-                        .padding(.top, topRunwaySpacing(topSafeAreaInset: 0))
                 } else {
-                    EmptyStateView(
-                        icon: "play.rectangle.on.rectangle",
-                        title: AppLanguage.string(.homeEmpty, locale: locale),
-                        subtitle: AppLanguage.string(.homeEmptyBody, locale: locale)
-                    ) {
-                        customizeHomeButton
-                            .padding(.top, 4)
-                    }
+                    homeContent
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -210,8 +188,10 @@ struct HomeView: View {
         #endif
         }
         .onReceive(NotificationCenter.default.publisher(for: .homeSectionsShouldRefresh)) { _ in
+            tvRefresh &+= 1
             scheduleWatchStateRefresh()
         }
+        .task(id: tvRead) { await observeTVRows(tvRead) }
         .onReceive(NotificationCenter.default.publisher(for: .titleMarkedNotInterested)) { note in
             guard let contentId = note.userInfo?[NotInterestedSync.contentIdKey] as? String else { return }
             viewModel.removeNotInterested(contentId: contentId)
@@ -252,6 +232,41 @@ struct HomeView: View {
         .personalStateNoticeAlert($viewModel.personalStateNotice)
     }
 
+    /// The TV read is independent of cached sections. A slow guide cannot
+    /// delay Home, and a profile switch drops both cards and pending answers.
+    private func observeTVRows(_ read: TVRead) async {
+        guard let scope = read.scope else {
+            if tvService.homeScope() == nil {
+                liveRails = []
+                loadedTVScope = nil
+            }
+            return
+        }
+        // Home can open before the guide has read the profile's time zone.
+        let settings = (try? await tvService.readSettings()) ?? LiveTVStore.shared.settings
+        while !Task.isCancelled && tvRead == read {
+            let answer = await LiveTVHomeRail.load(
+                rows: tvService.homeRows, previous: loadedTVScope == scope ? liveRails : [],
+                supportsLive: scope.supportsLive, timeZoneIsSet: settings.timeZoneIsSet,
+                isCurrent: { tvRead == read }, read: tvService.onNowPage
+            )
+            guard !Task.isCancelled, tvRead == read else { return }
+            loadedTVScope = scope
+            liveRails = answer.rails
+            let delay = answer.failed ? LiveTVOnNowRefresh.floor
+                : answer.rails.map(\.refreshAt).min()?.timeIntervalSinceNow ?? LiveTVOnNowRefresh.idle
+            do {
+                try await Task.sleep(for: .seconds(min(LiveTVOnNowRefresh.idle, max(LiveTVOnNowRefresh.floor, delay))))
+            } catch { return }
+        }
+    }
+
+    private func openLiveTV(_ destination: LiveTVHomeDestination) {
+        guard let loadedTVScope, loadedTVScope == tvService.homeScope() else { return }
+        LiveTVStore.shared.requestHomeDestination(destination)
+        router.switchTab(to: .liveTV)
+    }
+
     private func scheduleWatchStateRefresh() {
         guard observesWatchState else { return }
         watchStateRefreshPending = true
@@ -277,22 +292,122 @@ struct HomeView: View {
 
     // MARK: - Content
 
+    @ViewBuilder
+    private var homeContent: some View {
+        let rails = visibleTVRails
+        switch HomePresentation(viewModel, hasTVRows: !rails.isEmpty) {
+        case .feed(let catalogError):
+            #if os(tvOS)
+            VStack(spacing: 0) {
+                TVSkylineSectionFeed(
+                    sections: viewModel.sections,
+                    tvRails: rails,
+                    onOpenTV: openLiveTV,
+                    focusRequest: homeFocusRequest,
+                    detailReturnFocusRequest: detailReturnFocusRequest,
+                    isTopMenuFocused: isTopMenuFocused,
+                    onTopMenuFocusRequest: onTopMenuFocusRequest,
+                    onItemTap: navigateToDetail,
+                    onExploreAll: { section in
+                        router.navigate(to: .sectionCatalog(SectionCatalogTarget(section, scope: .home)))
+                    },
+                    onRemoveFromContinueWatching: dismissContinueWatching,
+                    onSetWatched: setWatched
+                )
+                if let catalogError {
+                    catalogRecovery(catalogError)
+                        .focusSection()
+                }
+            }
+            #else
+            scrollContent(catalogError: catalogError)
+                .transition(.opacity)
+            #endif
+        case .failure(let error):
+            ErrorView(
+                state: error,
+                onRetry: retryCatalog,
+                onManageServers: { router.navigate(to: .serverList) }
+            )
+        case .loading:
+            #if os(tvOS)
+            Color.clear
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .tvPageFocusOwner(
+                    focusRequest: homeFocusRequest,
+                    isTopMenuFocused: isTopMenuFocused,
+                    accessibilityLabel: AppLanguage.string(.homeLoading, locale: locale),
+                    onMoveUp: onTopMenuFocusRequest
+                )
+            #else
+            PosterRowsSkeleton()
+                .padding(.top, topRunwaySpacing(topSafeAreaInset: 0))
+            #endif
+        case .empty:
+            #if os(tvOS)
+            EmptyStateView(
+                icon: "play.rectangle.on.rectangle",
+                title: AppLanguage.string(.homeEmpty, locale: locale),
+                subtitle: AppLanguage.string(.homeEmptyBody, locale: locale)
+            )
+            .tvPageFocusOwner(
+                focusRequest: homeFocusRequest,
+                isTopMenuFocused: isTopMenuFocused,
+                accessibilityLabel: AppLanguage.string(.homeEmpty, locale: locale),
+                onMoveUp: onTopMenuFocusRequest
+            )
+            #else
+            EmptyStateView(
+                icon: "play.rectangle.on.rectangle",
+                title: AppLanguage.string(.homeEmpty, locale: locale),
+                subtitle: AppLanguage.string(.homeEmptyBody, locale: locale)
+            ) {
+                customizeHomeButton
+                    .padding(.top, 4)
+            }
+            #endif
+        }
+    }
+
+    private func retryCatalog() {
+        Task { await viewModel.loadSections() }
+    }
+
+    private func catalogRecovery(_ error: ErrorState) -> some View {
+        HStack(spacing: SiloTheme.padding) {
+            Text(error.message)
+                .font(.siloBody)
+                .foregroundStyle(Color.siloSecondaryText)
+                #if os(tvOS)
+                .lineLimit(2)
+                #endif
+                .fixedSize(horizontal: false, vertical: true)
+            Button(.commonRetry, action: retryCatalog)
+                .buttonStyle(.bordered)
+                .fixedSize()
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, SiloTheme.safePadding)
+        .padding(.vertical, SiloTheme.smallPadding)
+    }
+
     #if os(iOS)
-    private var scrollContent: some View {
-        feedScrollView(topSafeAreaInset: 0)
+    private func scrollContent(catalogError: ErrorState?) -> some View {
+        feedScrollView(topSafeAreaInset: 0, catalogError: catalogError)
     }
     #elseif os(macOS)
-    private var scrollContent: some View {
+    private func scrollContent(catalogError: ErrorState?) -> some View {
         GeometryReader { geometry in
-            feedScrollView(topSafeAreaInset: geometry.safeAreaInsets.top)
+            feedScrollView(topSafeAreaInset: geometry.safeAreaInsets.top, catalogError: catalogError)
                 .siloScrollEdgeEffect()
         }
     }
     #endif
 
     #if !os(tvOS)
-    private func feedScrollView(topSafeAreaInset: CGFloat) -> some View {
+    private func feedScrollView(topSafeAreaInset: CGFloat, catalogError: ErrorState?) -> some View {
         let sections = feedSections
+        let slots = HomeFeedSlot.layout(sections, with: visibleTVRails)
         return ScrollView(.vertical, showsIndicators: false) {
             LazyVStack(alignment: .leading, spacing: HomeFeedMetrics.sectionSpacing) {
                 #if os(macOS)
@@ -301,9 +416,16 @@ struct HomeView: View {
                 Color.clear.frame(height: 0)
                 #endif
 
-                ForEach(sections) { section in
-                    feedSection(section, leadsPage: section.id == sections.first?.id)
-                        .onAppear { warmRows(after: section) }
+                if let catalogError { catalogRecovery(catalogError) }
+
+                ForEach(slots) { slot in
+                    switch slot {
+                    case .section(let section):
+                        feedSection(section, leadsPage: section.id == slots.first?.id)
+                            .onAppear { warmRows(after: section) }
+                    case .tv(let rail):
+                        LiveTVHomeRowView(rail: rail, open: openLiveTV)
+                    }
                 }
 
                 // Quiet bottom-of-feed entry point (like Apple Today View / Safari Start Page)
@@ -436,6 +558,7 @@ struct HomeView: View {
 
     #if !os(tvOS)
     private func refreshHome() async {
+        tvRefresh &+= 1
         async let homeRefresh: Void = viewModel.loadSections()
         async let libraryRefresh: LibrariesResponse? = try? await StartupContentPrefetcher
             .fetchUserLibraries(reusingRecent: false)

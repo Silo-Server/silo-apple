@@ -17,6 +17,9 @@ struct MacPlayerControls: View {
     let onToggleFullScreen: () -> Void
     /// Reports how far up from the window's bottom edge the HUD reaches.
     let onHeightChange: (CGFloat) -> Void
+    /// Set while the player shows a TV channel.
+    var channelSession: LiveChannelSession? = nil
+    var onShowChannels: () -> Void = {}
 
     @Environment(\.locale) private var locale
     /// The HUD's width, for the compact controls in a narrow player.
@@ -42,6 +45,11 @@ struct MacPlayerControls: View {
 
     private var hud: some View {
         VStack(spacing: 12) {
+            if let channelSession {
+                LiveChannelControlStrip(
+                    viewModel: viewModel, session: channelSession, onShowChannels: onShowChannels
+                )
+            }
             MacPlayerTimeline(viewModel: viewModel)
                 .disabled(!viewModel.canRequestSeek)
                 .mediaLayoutDirection()
@@ -86,8 +94,15 @@ struct MacPlayerControls: View {
 
     private var hudTitle: String {
         let metadata = viewModel.metadata
-        if let series = metadata.seriesTitle, !series.isEmpty { return series }
-        return metadata.primaryTitle.isEmpty ? viewModel.title : metadata.primaryTitle
+        let title: String
+        if let series = metadata.seriesTitle, !series.isEmpty {
+            title = series
+        } else {
+            title = metadata.primaryTitle.isEmpty ? viewModel.title : metadata.primaryTitle
+        }
+        // A channel names itself first, then what it is showing.
+        guard let channel = channelSession?.channel, !channel.name.isEmpty, !title.isEmpty else { return title }
+        return "\(channel.displayName) · \(title)" // i18n-ignore: punctuation between a channel and its program
     }
 
     /// "S1:E4 · Pilot" for an episode, the year for a movie, then the
@@ -118,7 +133,9 @@ struct MacPlayerControls: View {
         let remaining = max(0, viewModel.duration - viewModel.currentTime)
         let speed = max(viewModel.effectivePlaybackSpeed, 0.1)
         let endsAt = Date().addingTimeInterval(remaining / speed)
-            .formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(locale))
+            .formatted(Date.FormatStyle(
+                date: .omitted, time: .shortened, locale: locale, timeZone: playerClockZone(viewModel)
+            ))
         return [
             // Clock times read left to right in every language.
             Text(verbatim: "\u{2066}\(elapsed) / \(PlayerTimeFormatter.formatHMS(viewModel.duration))\u{2069}"),
@@ -162,12 +179,12 @@ struct MacPlayerControls: View {
             Button {
                 viewModel.togglePlayPause()
             } label: {
-                Image(systemName: viewModel.isPlaying ? "pause.fill" : "play.fill")
+                Image(systemName: viewModel.offersPause ? "pause.fill" : "play.fill")
                     .contentTransition(.symbolEffect(.replace))
             }
             .buttonStyle(MacPlayerPlayDiscStyle())
             .disabled(!viewModel.canRequestPlayPause)
-            .help("\(AppLanguage.string(viewModel.isPlaying ? .playerControlsPause : .playerControlsPlay, locale: locale)) (Space)")
+            .help("\(AppLanguage.string(viewModel.offersPause ? .playerControlsPause : .playerControlsPlay, locale: locale)) (Space)")
 
             Button {
                 viewModel.skipForward()
@@ -217,7 +234,9 @@ struct MacPlayerControls: View {
                 qualityMenu
             }
 
-            speedMenu
+            if !viewModel.isLiveChannelPlayback {
+                speedMenu
+            }
 
             panelButton(.settings, help: AppLanguage.string(.playerSettingsSheetTitle, locale: locale), systemImage: "gearshape") {
                 PlayerSettingsSheet(

@@ -215,20 +215,20 @@ struct TVCatalogGridRows<Item: Identifiable, Card: View>: View {
     }
 }
 
-/// Hands Up at the first row to the host. `onMoveCommand` is attached only
-/// when there is a handler, so a row that should stay out of the focus path
-/// never intercepts the commands the focus engine needs.
+/// A focused row can become the first row or stop being it. Keep the
+/// modifier in place so that change doesn't rebuild the focused card.
+/// A nil action leaves movement entirely to the native focus engine.
 struct TVCatalogFirstRowBoundary: ViewModifier {
     let onMoveUp: (() -> Void)?
 
-    @ViewBuilder
     func body(content: Content) -> some View {
-        if let onMoveUp {
-            content.onMoveCommand { direction in
-                if direction == .up { onMoveUp() }
-            }
-        } else {
-            content
+        content.onMoveCommand(perform: move)
+    }
+
+    private var move: ((MoveCommandDirection) -> Void)? {
+        guard let onMoveUp else { return nil }
+        return { direction in
+            if direction == .up { onMoveUp() }
         }
     }
 }

@@ -56,6 +56,27 @@ final class AudiobookProgressTests: XCTestCase {
         """))
     }
 
+    #if os(iOS)
+    // A book started in the car, on a locked phone: no view is there to notice.
+    @MainActor
+    func testABookThatStartsPlayingClosesTheChannel() async throws {
+        let book = try XCTUnwrap(downloadedBook(manifestJSON: """
+        {"download_id":"d1","content_id":"book-1","type":"audiobook","title":"Mistborn","quality":"original",
+         "media_file_id":"77","chapters":[{"index":0,"title":"One","start_seconds":0,"end_seconds":1800}]}
+        """))
+        let player = AudioPlaybackStore.shared.player
+        let stream = LiveTVStore.shared.stream
+        defer { player.installPreviewSession(context: book, currentTime: 0, isPlaying: false); stream.reset() }
+        var channel = LiveTVChannel(id: "live", name: "Cinema")
+        channel.mode = "live"
+        stream.tune(channel)
+        XCTAssertEqual(stream.channel?.id, "live")
+        player.installPreviewSession(context: book, currentTime: 0, isPlaying: true)
+        for _ in 0..<50 where stream.channel != nil { await Task.yield() }
+        XCTAssertNil(stream.channel)
+    }
+    #endif
+
     // MARK: - resumePosition
 
     func testResumeNilUnderThirtySeconds() {

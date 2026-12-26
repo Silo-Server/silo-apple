@@ -209,7 +209,7 @@ struct SectionRow: View {
             detailReturnFocusRequest: detailReturnFocusRequest,
             onRemoveFromContinueWatching: section.offersHomeDismissal ? onRemoveFromContinueWatching : nil,
             onOpenContextDetail: nil,
-            showsPlayInContextMenu: isContinueWatching,
+            isContinueWatching: isContinueWatching,
             // Home is the only caller with a removal handler.
             showsSavedPlaybackMetadata: isContinueWatching && onRemoveFromContinueWatching != nil,
             onSetWatched: { item, played in
