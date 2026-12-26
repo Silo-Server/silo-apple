@@ -60,6 +60,10 @@ enum MacPlayerCommand: Equatable {
     case volumeUp
     case volumeDown
     case toggleMute
+    /// Page Up and Page Down: the next and the previous channel, while the
+    /// player shows a TV channel. The arrows already mean volume and skip.
+    case channelUp
+    case channelDown
 
     var repeatsWhileHeld: Bool {
         switch self {
@@ -80,6 +84,8 @@ enum MacPlayerCommand: Equatable {
         static let rightArrow: UInt16 = 124
         static let downArrow: UInt16 = 125
         static let upArrow: UInt16 = 126
+        static let pageUp: UInt16 = 116
+        static let pageDown: UInt16 = 121
     }
 
     /// The command for a key press, or nil for a key the player leaves
@@ -96,6 +102,8 @@ enum MacPlayerCommand: Equatable {
         case (KeyCode.rightArrow, []): self = .skipForward; return
         case (KeyCode.upArrow, []): self = .volumeUp; return
         case (KeyCode.downArrow, []): self = .volumeDown; return
+        case (KeyCode.pageUp, []): self = .channelUp; return
+        case (KeyCode.pageDown, []): self = .channelDown; return
         case (KeyCode.leftArrow, .command): self = .previousChapter; return
         case (KeyCode.rightArrow, .command): self = .nextChapter; return
         default: break

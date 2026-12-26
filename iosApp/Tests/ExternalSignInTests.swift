@@ -1207,6 +1207,72 @@ final class ExternalSignInTests: XCTestCase {
         XCTAssertEqual(model.identities.map(\.id), ["4"])
     }
 
+    @MainActor
+    func testAccountPageCanRetryDiscoveryFailuresWithoutLinkedIdentities() async throws {
+        for path in [APIv2Client.externalSignInCapabilitiesPath, APIv2Client.authProvidersPath,
+                     APIv2Client.oauthCapabilitiesPath] {
+            let model = try await makeLinkedAccountPage()
+            stub.reply(path: APIv2Client.accountIdentitiesPath, 200, #"{"items":[],"can_unlink":true}"#)
+            stub.sequence(path: path, [.json(500, serverError)])
+
+            await model.load()
+            XCTAssertTrue(model.showsEntry, path)
+            XCTAssertTrue(model.showsRetry, path)
+            XCTAssertNotNil(model.errorMessage, path)
+            XCTAssertTrue(model.identities.isEmpty, path)
+            XCTAssertTrue(model.connectable.isEmpty, path)
+
+            await model.load()
+            XCTAssertTrue(model.showsEntry, path)
+            XCTAssertFalse(model.showsRetry, path)
+            XCTAssertNil(model.errorMessage, path)
+            XCTAssertEqual(model.connectable.map(\.id), ["plugin:3:ldap"], path)
+
+            stub.sequence(path: path, [.json(500, serverError)])
+            await model.load()
+            XCTAssertTrue(model.showsEntry, path)
+            XCTAssertTrue(model.showsRetry, path)
+            XCTAssertTrue(model.connectable.isEmpty, path)
+        }
+    }
+
+    @MainActor
+    func testProviderFailureRetainsLinkedIdentitiesAndAllowsRetryAfterSuccess() async throws {
+        let model = try await makeLinkedAccountPage()
+        await model.load()
+        XCTAssertEqual(model.identities.map(\.id), ["4"])
+
+        stub.reply(path: APIv2Client.authProvidersPath, 500, serverError)
+        await model.load()
+        XCTAssertEqual(model.identities.map(\.id), ["4"])
+        XCTAssertTrue(model.showsRetry)
+        XCTAssertTrue(model.connectable.isEmpty)
+
+        stub.reply(path: APIv2Client.accountIdentitiesPath, 200, #"{"items":[],"can_unlink":true}"#)
+        await model.load()
+        XCTAssertTrue(model.identities.isEmpty)
+        XCTAssertTrue(model.showsEntry)
+        XCTAssertTrue(model.showsRetry)
+        XCTAssertNotNil(model.errorMessage)
+    }
+
+    @MainActor
+    func testMissingDiscoveryDocumentsAreNotRetryableFailures() async throws {
+        let model = try await makeLinkedAccountPage()
+        let notFound = #"{"type":"https://siloserver.org/docs/api/v2/problems/not_found","title":"t","status":404,"detail":"d"}"#
+        stub.reply(path: APIv2Client.accountIdentitiesPath, 200, #"{"items":[],"can_unlink":true}"#)
+        stub.reply(path: APIv2Client.oauthCapabilitiesPath, 404, notFound)
+        await model.load()
+        XCTAssertFalse(model.showsRetry)
+        XCTAssertEqual(model.connectable.map(\.id), ["plugin:3:ldap"])
+
+        stub.reply(path: APIv2Client.authProvidersPath, 404, notFound)
+        await model.load()
+        XCTAssertNil(model.errorMessage)
+        XCTAssertFalse(model.showsRetry)
+        XCTAssertFalse(model.showsEntry)
+    }
+
     /// A read that failed says nothing about the account: the page keeps what
     /// it knew and says it couldn't load, and never offers to connect a
     /// provider that may be connected already.
@@ -1219,6 +1285,7 @@ final class ExternalSignInTests: XCTestCase {
         XCTAssertNotNil(model.errorMessage)
         XCTAssertTrue(model.connectable.isEmpty, "whether the provider is connected isn't known")
         XCTAssertTrue(model.showsEntry, "the page can still be opened to read why")
+        XCTAssertTrue(model.showsRetry)
 
         stub.reply(path: APIv2Client.accountIdentitiesPath, 200,
             Support.text(named: "list_account_identities_ok", bundleClass: Self.self))
@@ -1238,6 +1305,7 @@ final class ExternalSignInTests: XCTestCase {
         await model.load()
         XCTAssertNil(model.errorMessage)
         XCTAssertFalse(model.showsEntry)
+        XCTAssertFalse(model.showsRetry)
     }
 
     /// A refresh still running when a provider is disconnected answers with
@@ -1294,6 +1362,7 @@ final class ExternalSignInTests: XCTestCase {
         await leaving.value
         XCTAssertFalse(model.isLoading, "nobody is left waiting")
         XCTAssertFalse(model.hasLoaded)
+        XCTAssertFalse(model.showsRetry)
         XCTAssertTrue(model.showsEntry)
 
         await afterDisconnect.open()
@@ -1350,6 +1419,7 @@ final class ExternalSignInTests: XCTestCase {
             directory: AccountSignInModel.DirectoryCredentials(username: " alice ", password: "dir"))
         XCTAssertFalse(refused)
         XCTAssertEqual(model.errorMessage, "The directory didn't accept that username and password.")
+        XCTAssertFalse(model.showsRetry)
         XCTAssertEqual(try body(stub.requests.last)["username"], "alice", "surrounding spaces are trimmed")
         XCTAssertNil(model.busyID)
     }

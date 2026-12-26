@@ -52,7 +52,7 @@ extension APIv2Client {
 
     /// A discovery document, nil when the server does not serve it, or the
     /// failure.
-    private static func discoveryRead<T: Sendable>(_ read: () async throws -> T) async -> Result<T?, Error> {
+    static func discoveryRead<T: Sendable>(_ read: () async throws -> T) async -> Result<T?, Error> {
         do {
             return .success(try await read())
         } catch APIv2Error.serverUpdateRequired {

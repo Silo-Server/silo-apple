@@ -106,7 +106,7 @@ final class AppRouter {
                 pendingSoloPlayback = nil
                 watchPartySheetPresented = false
                 pendingWatchPartyPresentation = nil
-                PlayerIdentityBoundary.endEngagedVideoPictureInPicture()
+                PlayerIdentityBoundary.endVideo()
                 dismissItemDetail()
             }
         }
@@ -674,6 +674,9 @@ final class AppRouter {
         if watchPartySheetPresented, presentedPlayer?.watchPartyContext == nil { return }
         pendingWatchPartyPresentation = nil
         guard presentedPlayer?.watchPartyContext != context else { return }
+        #if os(iOS) || os(tvOS)
+        LiveTVStore.shared.stream.stop()
+        #endif
         // Reuse the active presenter's cover, including a detail-owned player,
         // and replace only the player inside it. Presenting a new cover would
         // race its dismissal, and SwiftUI briefly mounts the next player in
@@ -916,6 +919,22 @@ final class AppRouter {
         #endif
     }
 
+    /// Confirm departure before a channel can replace the room, including
+    /// streams that play inside the guide without opening a player cover.
+    func watchChannel(_ channel: LiveTVChannel, in store: LiveTVStore) {
+        guard channel.supportsPlayback, !channel.isLive || store.usesLiveGuide else { return }
+        if needsPartyDeparture({ router in
+            router.watchChannel(channel, in: store)
+        }) { return }
+        #if os(iOS) || os(tvOS)
+        // Keep a single cover and dock when the viewer switches between
+        // a scheduled library channel and a live stream.
+        store.stream.tune(channel, store: store)
+        #else
+        navigate(to: .liveChannel(channelId: channel.id))
+        #endif
+    }
+
     /// Play a new shuffle's first pick from its beginning. The up-next screen
     /// then offers the shuffle's picks until the viewer stops. A shuffle
     /// always plays here: an engaged TV would play the first pick alone.
@@ -1051,7 +1070,7 @@ final class AppRouter {
     /// sidebar, the menu bar or Settings would end playback.
     var isPlayerOnScreen: Bool {
         switch visiblePushedRoutes.last {
-        case .player, .playerWithFile, .offlinePlayer: return true
+        case .player, .playerWithFile, .offlinePlayer, .liveChannel: return true
         default: return false
         }
     }
@@ -1570,7 +1589,7 @@ final class AppRouter {
         loginNotice = nil
         sessionReturnPoint = nil
         recordScreenBreadcrumb(target: state.diagnosticsState, action: "reset")
-        PlayerIdentityBoundary.endEngagedVideoPictureInPicture()
+        PlayerIdentityBoundary.endVideo()
         presentedPlayer = nil
         dismissItemDetail()
         clearStack(before: state)
@@ -1844,5 +1863,16 @@ final class AppRouter {
             ]
         )
         #endif
+    }
+}
+
+extension LiveTVStore {
+    @discardableResult
+    func openHomeDestination(using router: AppRouter) -> Bool {
+        guard let destination = takeHomeDestination() else { return false }
+        if let channel = destination.channel, !LiveTVFeatureStore.shared.isKnownUnavailable {
+            router.watchChannel(channel, in: self)
+        }
+        return true
     }
 }
