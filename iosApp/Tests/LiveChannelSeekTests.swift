@@ -56,6 +56,25 @@ final class LiveChannelSeekTests: XCTestCase {
         XCTAssertLessThan(value, live + 5, "past the point the channel has reached", file: file, line: line)
     }
 
+    #if os(tvOS)
+    func testChannelHidesCompanionEvenWithALibraryOffer() throws {
+        let player = try channelPlayer()
+        defer { player.cleanup() }
+        player.subtitleTracks = [PlayerTrack(
+            trackId: 1, kind: .sub, title: nil, lang: "eng", codec: "srt", audioChannelCount: nil,
+            bitrate: nil, isDefault: true, isForced: false, isHearingImpaired: false,
+            isExternal: false, isSelected: true, ffIndex: 1, srcId: 1
+        )]
+        player.companion.playbackChanged(
+            to: .init(contentId: "episode:1", fileId: 1, attemptId: "attempt", isMovie: false),
+            capability: .init(justSaid: true, recaps: false)
+        )
+        XCTAssertEqual(player.companion.offer, .justSaid)
+        XCTAssertNil(player.companionPlayback)
+        XCTAssertFalse(TVPlayerMenu.controls(for: player).contains(.catchUp))
+    }
+    #endif
+
     // MARK: The limit
 
     func testASeekBehindTheChannelGoesWhereItWasAsked() throws {

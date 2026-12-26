@@ -21,6 +21,8 @@ struct TVEpisodeRail: View {
     var onSetWatched: ((_ contentId: String, _ played: Bool) async -> PersonalStateOutcome)? = nil
     var onSetFavorite: ((_ contentId: String, _ isFavorite: Bool) async -> PersonalStateOutcome)? = nil
     var onSetWatchlist: ((_ contentId: String, _ inWatchlist: Bool) async -> PersonalStateOutcome)? = nil
+    /// Catch Me Up for an episode, or nil when its card's menu has no such row.
+    var catchMeUp: ((EpisodeListItem) -> (() -> Void)?)? = nil
     /// When non-nil, the matching card is visually highlighted and anchored
     /// at first appearance.
     var currentContentId: String? = nil
@@ -322,6 +324,7 @@ struct TVEpisodeRail: View {
             initialIsFavorite: favoriteStates[episode.contentId] ?? false,
             onSetFavorite: onSetFavorite,
             onSetWatchlist: onSetWatchlist,
+            catchMeUp: catchMeUp,
             initialInWatchlist: watchlistStates[episode.contentId] ?? false,
             cardHeightRatio: cardHeightRatio,
             usesAnchoredStyle: anchorsFocusedCard
@@ -680,6 +683,7 @@ struct TVEpisodeCard: View {
     var initialIsFavorite = false
     var onSetFavorite: ((_ contentId: String, _ isFavorite: Bool) async -> PersonalStateOutcome)? = nil
     var onSetWatchlist: ((_ contentId: String, _ inWatchlist: Bool) async -> PersonalStateOutcome)? = nil
+    var catchMeUp: ((EpisodeListItem) -> (() -> Void)?)? = nil
 
     var initialInWatchlist = false
     var cardHeightRatio: CGFloat = 9 / 16
@@ -758,7 +762,8 @@ struct TVEpisodeCard: View {
         favoriteOverride ?? initialIsFavorite
     }
 
-    /// Watched first, then the personal lists, as in the detail More menu.
+    /// Watched first, then Catch Me Up and the personal lists, as in the
+    /// detail More menu.
     /// `actionFeedback` ignores a change while another is being saved.
     private func menuActions() -> [TVCardMenuAction] {
         var actions: [TVCardMenuAction] = []
@@ -774,6 +779,11 @@ struct TVEpisodeCard: View {
                 isPlayed ? .detailMoreMarkEpisodeUnwatched : .detailMoreMarkEpisodeWatched,
                 systemImage: isPlayed ? "checkmark.circle.fill" : "checkmark.circle",
                 $playedOverride, to: !isPlayed, write: onSetWatched
+            ))
+        }
+        if let open = catchMeUp?(episode) {
+            actions.append(TVCardMenuAction(
+                title: AppLanguage.string(.watchCompanionCatchMeUpAction, locale: locale), systemImage: "sparkles", action: open
             ))
         }
         if let onSetFavorite {

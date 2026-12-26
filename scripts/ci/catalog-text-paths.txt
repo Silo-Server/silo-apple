@@ -39,6 +39,7 @@ iosApp/iosApp/Screens/BoxSets  mappings
 iosApp/iosApp/Screens/Browse  mappings
 iosApp/iosApp/Screens/Calendar  mappings
 iosApp/iosApp/Screens/Collections  mappings
+iosApp/iosApp/Screens/Companion  mappings
 iosApp/iosApp/Screens/Detail  mappings
 iosApp/iosApp/Screens/Home  mappings
 iosApp/iosApp/Screens/LiveTV  mappings
@@ -65,6 +66,7 @@ iosApp/iosApp/tvOS/Navigation
 iosApp/iosApp/tvOS/OnboardingTourPresentation+tvOS.swift
 iosApp/iosApp/tvOS/Profiles
 iosApp/iosApp/tvOS/Screens/Auth
+iosApp/iosApp/tvOS/Screens/Companion  mappings
 iosApp/iosApp/tvOS/Screens/Components
 iosApp/iosApp/tvOS/Screens/Components/TVCollectionPosterCard.swift  mappings
 iosApp/iosApp/tvOS/Screens/Detail  mappings

@@ -103,6 +103,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
     #if os(iOS)
     @Environment(\.detailUsesDuoLandscapeCanvas) private var usesDuoLandscapeCanvas
     @Environment(SiloControlClient.self) private var siloControl: SiloControlClient?
+    @State private var catchMeUp = CatchMeUpPage()
     #endif
     /// The series download sheet, opened from the action row's Download
     /// control or the open Duo's More menu.
@@ -162,6 +163,13 @@ struct SeriesDetailContent<BelowOverview: View>: View {
         }
         #if os(iOS)
         .environment(\.metadataSeries, detail)
+        .environment(\.catchMeUpEpisode) { episode in
+            guard catchMeUp.offers.offersOnCard(episode, opensSeries: episodes.opensSeries(episode, seasons: seasons)) else {
+                return nil
+            }
+            return { openCatchMeUp(for: episode) }
+        }
+        .catchMeUpSheet(catchMeUp, title: catchMeUpTitle)
         #endif
         .environment(\.watchPartyEpisodePreview) { [detail, seasons] episode in
             WatchPartySelectedItem(previewing: episode, series: detail, seasons: seasons)
@@ -611,6 +619,9 @@ struct SeriesDetailContent<BelowOverview: View>: View {
         if !selectsUnavailableSeason, let episode = nextUpEpisode {
             WatchPartyMenuButton(contentId: episode.contentId, title: episode.title ?? "Episode", type: "episode", // i18n-ignore: watch-party payload title and type (D44)
                 fileId: watchPartyFileId(for: episode), episode: episode)
+            #if os(iOS)
+            if hasMoreItemBeforeCatchMeUp { catchMeUpItem(for: episode) }
+            #endif
         }
         if let selectedSeason, !selectsUnavailableSeason {
             Button {
@@ -625,6 +636,11 @@ struct SeriesDetailContent<BelowOverview: View>: View {
             }
             .disabled(isUpdatingWatched || selectedSeason.episodeCount == 0)
         }
+        #if os(iOS)
+        if !selectsUnavailableSeason, let episode = nextUpEpisode, !hasMoreItemBeforeCatchMeUp {
+            catchMeUpItem(for: episode)
+        }
+        #endif
         Button(action: onToggleWatched) {
             Label(
                 isWatched ? LocalizedStringResource.detailMoreMarkSeriesUnwatched : .detailMoreMarkSeriesWatched,
@@ -655,6 +671,44 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                            episode: nextUpEpisode, detail: detail)
         #endif
     }
+
+    #if os(iOS)
+    // MARK: - Catch Me Up
+
+    /// The episode Play starts, once the page knows which file that is.
+    private var catchMeUpTitle: CatchMeUpOffers.Title? {
+        guard !selectsUnavailableSeason, let episode = nextUpEpisode, matchingNextUpWatchDetail != nil else { return nil }
+        return .init(catchMeUpSubject(for: episode), userData: episode.userData)
+    }
+
+    /// Catch Me Up is never the first row, so More keeps opening on the one it
+    /// always had.
+    private var hasMoreItemBeforeCatchMeUp: Bool {
+        canShuffleSeries || shuffleSeason != nil || WatchPartyEntry.isAvailable
+    }
+
+    @ViewBuilder
+    private func catchMeUpItem(for episode: EpisodeListItem) -> some View {
+        if catchMeUp.offers.offersInMore(catchMeUpTitle) {
+            CatchMeUpMenuButton { openCatchMeUp(for: episode) }
+        }
+    }
+
+    private func catchMeUpSubject(for episode: EpisodeListItem) -> CatchMeUpSubject {
+        var subject = CatchMeUpSubject(
+            episode: episode, episodeLabels: detail.episodeLabels,
+            // Another episode's card doesn't know its files: the server takes Play's.
+            version: episode.contentId == nextUpEpisode?.contentId ? shownVersion(for: episode) : nil,
+            versions: nextUpVersions
+        )
+        subject.isFileSettled = episode.contentId != nextUpEpisode?.contentId || matchingNextUpWatchDetail != nil
+        return subject
+    }
+
+    private func openCatchMeUp(for episode: EpisodeListItem) {
+        catchMeUp.open(catchMeUpSubject(for: episode)) { handlePlayTap(for: episode) }
+    }
+    #endif
 
     private var canShuffleSeries: Bool {
         ShuffleFeatureStore.shared.supports(.series)

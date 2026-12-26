@@ -51,6 +51,14 @@ final class TVPlayerHUDNavigationTests: XCTestCase {
         XCTAssertEqual(TVPlayerMenu.controls(for: player), [.audio, .playback])
     }
 
+    func testCatchUpSitsBeforePlaybackAndNeedsAServerThatOffersIt() {
+        let player = catchUpPlayer()
+        defer { player.cleanup() }
+        XCTAssertEqual(TVPlayerMenu.controls(for: player), [.subtitles, .catchUp, .playback])
+        player.companion.playbackChanged(to: nil, capability: nil)
+        XCTAssertEqual(TVPlayerMenu.controls(for: player), [.subtitles, .playback])
+    }
+
     func testInfoAlwaysOpensDirectlyAfterUsingAnotherMenu() {
         let player = PlayerViewModel()
         player.openHUD(.playback)
@@ -64,6 +72,59 @@ final class TVPlayerHUDNavigationTests: XCTestCase {
         XCTAssertEqual(player.tvMenu, .info)
         XCTAssertTrue(player.isHUDPresented)
         player.closeHUD()
+    }
+
+    /// Reading pauses the film. Closing undoes that pause and no other.
+    func testCatchUpResumesOnlyThePauseItMade() {
+        let player = catchUpPlayer()
+        defer { player.cleanup() }
+
+        player.openHUD(.catchUp)
+        XCTAssertFalse(player.aetherPlaybackController.shouldPlayWhenReady)
+        player.isPlaying = false
+        player.closeHUD()
+        XCTAssertTrue(player.aetherPlaybackController.shouldPlayWhenReady)
+
+        // Paused already: it stays paused.
+        player.aetherPlaybackController.pause()
+        player.isPlaying = false
+        player.openHUD(.catchUp)
+        player.closeHUD()
+        XCTAssertFalse(player.aetherPlaybackController.shouldPlayWhenReady)
+
+        // The sleep timer ran out behind the panel.
+        player.aetherPlaybackController.play()
+        player.isPlaying = true
+        player.openHUD(.catchUp)
+        player.isPlaying = false
+        player.sleepTimerDidExpire()
+        player.closeHUD()
+        XCTAssertFalse(player.aetherPlaybackController.shouldPlayWhenReady)
+    }
+
+    func testCatchUpNeverPausesScreensThatPlayTogether() {
+        let player = catchUpPlayer()
+        defer { player.cleanup() }
+        player.setRemoteGroupActive(true)
+        player.openHUD(.catchUp)
+        XCTAssertTrue(player.companion.isOpen)
+        XCTAssertTrue(player.aetherPlaybackController.shouldPlayWhenReady)
+        player.closeHUD()
+        XCTAssertFalse(player.companion.isOpen)
+    }
+
+    private func catchUpPlayer() -> PlayerViewModel {
+        let player = PlayerViewModel()
+        player.isLoading = false
+        player.duration = 2700
+        player.subtitleTracks = [track(.sub)]
+        player.aetherPlaybackController.play()
+        player.isPlaying = true
+        player.companion.playbackChanged(
+            to: .init(contentId: "episode:1", fileId: 1, attemptId: "attempt", isMovie: false),
+            capability: .init(justSaid: true, recaps: false)
+        )
+        return player
     }
 
     func testQuickInfoRestoresThePictureOnlyWhilePlaying() {

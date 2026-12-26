@@ -748,6 +748,9 @@ class PlayerViewModel {
         didSet {
             resolveMarkerOccurrences()
             updateCreditsWindow()
+            #if !os(macOS)
+            companion.positionChanged(to: currentTime)
+            #endif
         }
     }
     var duration: Double = 0
@@ -1181,7 +1184,13 @@ class PlayerViewModel {
     /// on an indirection flag. Driven by `openHUD(_:)` / `closeHUD()`.
     var isHUDPresented = false {
         // An open menu counts as the controls being down for the skip pills.
-        didSet { if isHUDPresented != oldValue { syncIntroSkipPrompt() } }
+        didSet {
+            guard isHUDPresented != oldValue else { return }
+            syncIntroSkipPrompt()
+            #if os(tvOS)
+            if !isHUDPresented { companion.close() }
+            #endif
+        }
     }
 
     /// True while the intro-skip pill is on screen. Its timer, not the intro's
@@ -11328,8 +11337,133 @@ class PlayerViewModel {
         tvPlaybackDetail = nil
         tvMenu = menu
         pinControlsVisible()
+        if menu == .catchUp {
+            // Opening reads whether the film was playing, so it comes first.
+            companion.open()
+            pauseForCompanion()
+        }
         isHUDPresented = true
         refreshSubtitleProviders()
+    }
+    #endif
+
+    #if !os(macOS)
+    // MARK: - Watch Companion
+
+    /// Recaps of earlier episodes and of this video so far, and the last lines
+    /// spoken. See ``PlayerCompanionModel``.
+    @ObservationIgnored private(set) lazy var companion = PlayerCompanionModel(
+        moment: { [weak self] in self?.companionMoment ?? .init(position: 0, isPaused: true) },
+        reportProgress: { [weak self] in await self?.reportProgressForCompanion() }
+    )
+
+    /// The playback the companion belongs to. Nil until the first frame, so
+    /// its one read never competes with the start, and for a download, which
+    /// has no session on the server.
+    var companionPlayback: PlayerCompanionModel.Playback? {
+        guard !isLiveChannelPlayback, hasStartedPlayback, offlinePlaybackContext == nil, !isDisposed,
+              let detail = currentWatchDetail, detail.contentId == lastLoadRequest?.contentId,
+              let version = currentSelectedVersion, let prepared = activePreparedProtocolV3,
+              activePlaybackSessionId != nil else { return nil }
+        let isEpisode = SiloMediaType.isEpisode(detail.type)
+        guard isEpisode || SiloMediaType.isMovieLibrary(detail.type) else { return nil }
+        return .init(
+            contentId: detail.contentId, fileId: version.fileId, attemptId: prepared.playbackAttemptId,
+            isMovie: !isEpisode, isPart: version.isPart
+        )
+    }
+
+    /// The name and symbol of the player's Catch Up button, or nil without
+    /// one. Without recaps it opens the last lines alone, which take subtitles
+    /// that are text.
+    var companionButton: (title: LocalizedStringResource, symbol: String)? {
+        guard !isLiveChannelPlayback else { return nil }
+        return switch companion.offer {
+        case .none: nil
+        case .recaps: (.watchCompanionButton, "sparkles")
+        case .justSaid:
+            subtitleTracks.contains { !SubtitleCodecClassifier.isBitmap($0.codec) }
+                ? (.watchCompanionTabsJustSaid, "quote.bubble") : nil
+        }
+    }
+
+    private var companionMoment: PlayerCompanionModel.Moment {
+        let subtitles = subtitleTracks.first { $0.trackId == selectedSubtitleId }?.lang
+        return .init(
+            position: progressReportPosition, isPaused: !playingForToggle,
+            // The server refuses a tag it can't read; without one it goes by the profile.
+            subtitleLanguage: subtitles.flatMap {
+                SubtitleDisplayOrder.canonicalLanguageKey($0) == nil ? nil : $0.replacingOccurrences(of: "_", with: "-")
+            }
+        )
+    }
+
+    /// Sends the position now and returns it once the server accepted it: it
+    /// recaps only up to a position it knows this playback reached.
+    private func reportProgressForCompanion() async -> Double? {
+        guard !isDisposed, offlinePlaybackContext == nil, let session = activePlaybackSessionId,
+              watchPartyAdapter?.awaitsFirstFrame != true else { return nil }
+        let position = progressReportPosition
+        guard position.isFinite, position >= 0 else { return nil }
+        let result = await sessionBridge.reportProgress(position: position, isPaused: !isPlaying)
+        // A late answer about a replaced session says nothing of this one.
+        guard session == activePlaybackSessionId else { return nil }
+        if case .sessionEnded(let reason) = result { leaveServerEndedSession(reason: reason) }
+        return result == .success ? position : nil
+    }
+
+    /// Plays from a line or a moment the viewer chose, through the ordinary
+    /// seek, so a room or a group moves together.
+    func playFromCompanion(at seconds: Double) {
+        guard canRequestSeek, !refusesSeekAtEndOfFile else { return }
+        #if os(tvOS)
+        // The panel's pause was the last command. A stream that reloads for
+        // this seek must start playing.
+        if companionPause != nil { noteViewerTransportCommand(play: true) }
+        companionPause = nil
+        closeHUD()
+        #endif
+        stillWatchingGuard.recordViewerAction()
+        if !commitSeek(to: max(0, seconds), source: "companion", requestedPaused: false) {
+            handleNowPlayingPlay()
+        }
+        scheduleHideControls()
+    }
+    #endif
+
+    #if os(tvOS)
+    /// A pause the Catch Up panel made, and what must still hold for closing
+    /// the panel to undo it.
+    private struct CompanionPause {
+        let commandCount: UInt64
+        let sessionId: String?
+        let contentId: String?
+    }
+    @ObservationIgnored private var companionPause: CompanionPause?
+
+    /// Reading pauses the film, but never other people's: not a Watch Party,
+    /// nor screens that play together.
+    private func pauseForCompanion() {
+        companionPause = nil
+        guard companion.isOpen, !isWatchPartyPlayback, !remoteGroupActive, playingForToggle else { return }
+        noteViewerTransportCommand(play: false)
+        if !holdPlayIntentForFreshLoad(false) { aetherPlaybackController.pause() }
+        companionPause = CompanionPause(
+            commandCount: viewerTransportCommand.count, sessionId: activePlaybackSessionId,
+            contentId: lastLoadRequest?.contentId
+        )
+    }
+
+    /// Any play or pause since, from the remote, a phone or the sleep timer,
+    /// is the newer wish and stays.
+    private func resumeAfterCompanion() {
+        guard let pause = companionPause else { return }
+        companionPause = nil
+        guard pause.commandCount == viewerTransportCommand.count, pause.sessionId == activePlaybackSessionId,
+              pause.contentId == lastLoadRequest?.contentId, !isWatchPartyPlayback, !remoteGroupActive,
+              !hasReachedEndOfFile, !showNextUpScreen, !serverEndedSessionHandled, error == nil else { return }
+        noteViewerTransportCommand(play: true)
+        if !holdPlayIntentForFreshLoad(true) { aetherPlaybackController.play() }
     }
     #endif
 
@@ -11340,6 +11474,7 @@ class PlayerViewModel {
         isHUDPresented = false
         #if os(tvOS)
         tvPlaybackDetail = nil
+        if tvMenu == .catchUp { resumeAfterCompanion() }
         if infoOpenedOverVideo && isPlaying && !keepsControlsPinned {
             dismissControls()
             return
@@ -11741,6 +11876,10 @@ class PlayerViewModel {
             default: break
             }
         }
+        #if os(tvOS)
+        // From here the server decides whether it plays, not the Catch Up panel.
+        if [.pause, .unpause, .playPause].contains(command.name) { companionPause = nil }
+        #endif
         switch command.name {
         case .pause:
             setPlayingFromSession(false)

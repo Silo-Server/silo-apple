@@ -7,13 +7,14 @@ enum TVPlaybackDetail: Hashable, Identifiable {
 }
 
 enum TVPlayerMenu: Hashable {
-    case info, audio, subtitles, playback
+    case info, audio, subtitles, catchUp, playback
 
     var title: LocalizedStringResource {
         switch self {
         case .info: .optionsTabInfo
         case .audio: .optionsTabAudio
         case .subtitles: .optionsTabSubtitles
+        case .catchUp: .watchCompanionButton
         case .playback: .playerHudPlayback
         }
     }
@@ -23,6 +24,7 @@ enum TVPlayerMenu: Hashable {
         case .info: "info.circle"
         case .audio: "speaker.wave.2"
         case .subtitles: "captions.bubble"
+        case .catchUp: "sparkles"
         case .playback: "slider.horizontal.3"
         }
     }
@@ -34,7 +36,7 @@ enum TVPlayerMenu: Hashable {
         case .info: 0
         case .audio: 570 + 80
         case .subtitles: 720 + 80
-        case .playback: 1040 + 80
+        case .catchUp, .playback: 1040 + 80
         }
     }
 
@@ -47,6 +49,7 @@ enum TVPlayerMenu: Hashable {
             || SubtitleTranslateMenu.hasActionableSource(player) {
             controls.append(.subtitles)
         }
+        if player.companionButton != nil { controls.append(.catchUp) }
         controls.append(.playback)
         return controls
     }
@@ -120,6 +123,9 @@ struct TVPlayerInfoHUD: View {
                 showAITranslateMenu: $showAITranslateMenu
             )
             .playerMenuPosition()
+        case .catchUp:
+            TVCompanionReader(viewModel: viewModel, companion: viewModel.companion)
+                .playerMenuPosition()
         case .playback:
             HUDVideoPane(viewModel: viewModel)
                 .playerMenuPosition()
