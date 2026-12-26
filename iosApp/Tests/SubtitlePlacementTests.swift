@@ -30,6 +30,25 @@ final class SubtitlePlacementTests: XCTestCase {
         XCTAssertEqual(reset["fontSize"] as? String, "small")
     }
 
+    /// A move and Reset write the position and nothing else.
+    func testMovingAndResettingLeaveTheRestOfTheStyleAlone() throws {
+        var styled = SubtitleAppearance.default
+        styled.fontSize = .small
+        styled.fontFamily = .serif
+        styled.fontColor = "#FFFF00"
+        styled.backgroundStyle = .outline
+        styled.backgroundOpacity = 40
+        styled.textOpacity = 60
+        styled.position = .top
+        let positions = ["position", "positionX", "positionY"]
+        let before = try json(styled).filter { !positions.contains($0.key) } as NSDictionary
+        styled.placement.setHeight(33)
+        styled.placement.setShift(4)
+        XCTAssertEqual(try json(styled).filter { !positions.contains($0.key) } as NSDictionary, before)
+        styled.placement = .normal
+        XCTAssertEqual(try json(styled).filter { !positions.contains($0.key) } as NSDictionary, before)
+    }
+
     /// Older apps and picture subtitles keep the place they had.
     func testMovingNeverChangesThePreset() {
         for preset in SubtitlePositionPreset.allCases {
@@ -247,6 +266,49 @@ final class SubtitleMoveSessionTests: XCTestCase {
         record(top: 225, height: 50, on: session)
         session.drag(by: CGSize(width: 20, height: -225))
         XCTAssertEqual(session.placement.x, 0)
+    /// A place stored elsewhere survives a style change made before this
+    /// device knows what its server stores.
+    func testAStyleChangeMadeBeforeTheServerAnswersKeepsTheStoredPlace() async throws {
+        let harness = try PlayerSettingsHarness()
+        var stored = SubtitleAppearance.default
+        stored.placement.setHeight(70)
+        stored.placement.setShift(5)
+        harness.settings.stageSubtitleAppearance(stored)
+        var restyled = harness.settings.subtitleAppearance
+        restyled.fontSize = .small
+        harness.settings.stageSubtitleAppearance(restyled)
+        await harness.settings.flushPendingDeviceSettings()
+        XCTAssertTrue(harness.transport.writes().isEmpty, "nothing is guessed before the server is known")
+        XCTAssertFalse(harness.settings.offersSubtitlePosition)
+
+        harness.transport.revision = SettingKey.subtitlePositionRevision
+        await harness.settings.refreshFromServer()
+        await harness.settings.flushPendingDeviceSettings()
+        let write = try XCTUnwrap(harness.transport.writesByKey()[.playbackSubtitleAppearance]).value
+        guard case .object(let fields) = write else { return XCTFail("not an object") }
+        XCTAssertEqual(fields["positionX"], .int(5))
+        XCTAssertEqual(fields["positionY"], .int(70))
+        XCTAssertEqual(fields["fontSize"], .string("small"))
+    }
+
+    /// Reset pressed while an earlier move is still being saved is what stays.
+    func testResetWinsOverAMoveStillBeingSaved() async throws {
+        let harness = try await movableHarness()
+        await harness.transport.writeGate.block()
+        harness.settings.stageSubtitlePlacement(SubtitlePlacement(preset: .top, x: 4, y: 60))
+        let flush = Task { await harness.settings.flushPendingDeviceSettings() }
+        await harness.transport.writeGate.waitUntilEntered()
+        harness.settings.stageSubtitlePlacement(.normal)
+        await harness.transport.writeGate.release()
+        await flush.value
+        await harness.settings.flushPendingDeviceSettings()
+        XCTAssertEqual(harness.settings.subtitleAppearance.placement, .normal)
+        guard case .object(let last)? = harness.transport.writes().last?.value else { return XCTFail("no write") }
+        XCTAssertNil(last["positionX"])
+        XCTAssertNil(last["positionY"])
+        XCTAssertEqual(last["position"], .string("bottom"))
+    }
+
         XCTAssertEqual(session.placement.y, 50)
         session.endDrag()
         session.drag(by: CGSize(width: -900, height: 900))
