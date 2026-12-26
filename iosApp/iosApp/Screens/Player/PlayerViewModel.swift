@@ -5703,10 +5703,8 @@ class PlayerViewModel {
         let preferredAudio = AetherInitialAudioPreference.languages(
             for: prepared, profileLanguage: settings.audioLanguage
         )
-        // The explicit Buffer Ahead choice wins; `automatic` has no count of
-        // its own and keeps the historical mapping from the synced Seek Cache
-        // toggle, so a device that never touches this picker behaves exactly as
-        // before.
+        // An explicit Buffer Ahead choice wins; Automatic takes its depth from
+        // PlayerSettings.
         let forwardBufferSegments = settings.effectiveForwardBufferSegments
         let audioBridgeMode: AudioBridgeMode = settings.losslessAudioEnabled
             ? .lossless
@@ -13782,7 +13780,7 @@ extension PlayerViewModel {
     private var bufferingPlanArrivalKbps: Int? {
         aetherPlaybackController.activeSpec?.options.nativeRemoteHLS == true
             ? relayMeter.throughputKbps
-            : upstreamMeter.throughputKbps
+            : upstreamMeter.planArrivalKbps
     }
 
     /// Holds the failure of the load whose missed start deadline the
@@ -13892,15 +13890,17 @@ extension PlayerViewModel {
     /// origin. Bytes a replacement's source receives while it loads are not
     /// the playing plan's, and the reader's share of a link another reader
     /// of the file may be using is not the link's rate: the device's receive
-    /// count is.
+    /// count is. Nor is what a reader fetches while it waits on a full buffer.
     private func noteUpstreamTelemetry() {
         let totalBytes = aetherPlaybackController.upstreamBytesFetched
+        let segments = aetherPlaybackController.activeSpec?.options.forwardBufferSegments
         let arrived = upstreamMeter.note(
             totalBytes: totalBytes,
             atMs: bufferingClock.elapsedMs,
             networkKey: BandwidthProbeScheduler.shared.network.key,
             counts: !bufferingReplacementLoading,
             shared: aetherPlaybackController.mayShareSourceLink,
+            bufferIsFull: BufferAheadMode.isFull(secondsAhead: engineBufferedAheadSeconds ?? 0, segments: segments ?? .max),
             deviceBytes: totalBytes == nil ? nil : interfaceReceiveCounter.read()
         )
         if arrived { bufferingSignals.noteMediaDataArrived() }

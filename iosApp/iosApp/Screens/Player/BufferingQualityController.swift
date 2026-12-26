@@ -287,10 +287,10 @@ final class BufferingQualityController {
     /// ``paused(by:)``) and the start of transport trouble (an outage,
     /// failing media requests or a silent link).
     @ObservationIgnored var onCleanWindowRestart: (() -> Void)?
-    /// What the playing plan's media has measurably arrived at so far, in
-    /// kbps, or nil when the player has no figure for it. Read when a
-    /// lowering needs evidence that the link is too slow for the plan, and
-    /// sent with it as `observed_throughput_kbps`.
+    /// What the playing plan's media has measurably arrived at since its
+    /// buffer was last full, in kbps, or nil when the player has no figure
+    /// for it. Read when a lowering needs evidence that the link is too slow
+    /// for the plan, and sent with it as `observed_throughput_kbps`.
     @ObservationIgnored var measuredThroughputKbps: () -> Int? = { nil }
     /// A lower bound on what the plan's media arrived at, for evidence only
     /// when ``measuredThroughputKbps`` has no figure: the counted reader's

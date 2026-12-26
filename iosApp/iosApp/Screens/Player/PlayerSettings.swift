@@ -50,8 +50,8 @@ enum VideoGravity: String, CaseIterable {
 /// storage a buffer may take is a fact about *this* device's free space, not a
 /// preference that should follow the profile onto a phone.
 enum BufferAheadMode: String, CaseIterable {
-    /// Preserves the historical mapping, which is derived from the synced Seek
-    /// Cache toggle rather than chosen here.
+    /// ``automaticForwardBufferSegments``, or the Minimal window while the
+    /// synced Seek Cache toggle is off.
     case automatic = "automatic"
     /// Minimal 4-segment buffer (~16 s), preserving the former Seek Cache Off behavior.
     case minimal = "minimal"
@@ -61,6 +61,18 @@ enum BufferAheadMode: String, CaseIterable {
     case extended = "extended"
     /// Buffer until the session retention budget is full.
     case unlimited = "unlimited"
+
+    /// 45 units of nominally 4 s: about 3 minutes, as deep as Android's
+    /// `MAX_DEPTH_MS`, and more where keyframes are further apart. Beyond that,
+    /// a viewer who stops early or skips around mostly downloads what they
+    /// never watch.
+    static let automaticForwardBufferSegments = 45
+
+    /// Whether a load limited to `segments` has read as far ahead as it may,
+    /// give or take a segment. The engine then waits for playback to use some.
+    static func isFull(secondsAhead: Double, segments: Int) -> Bool {
+        secondsAhead >= (Double(segments) - 1) * 4
+    }
 
     /// The segment count to send, or nil for ``automatic`` — which has no count
     /// of its own and defers to the Seek Cache preference at load time.
@@ -551,8 +563,7 @@ final class PlayerSettings {
     /// Device-local: how far ahead of the playhead Aether may buffer.
     ///
     /// Never synced to the server, and deliberately not a contract key — see
-    /// ``BufferAheadMode``. Default ``BufferAheadMode/automatic``, which keeps
-    /// the historical behaviour of deriving the window from ``seekCacheEnabled``.
+    /// ``BufferAheadMode``. Default ``BufferAheadMode/automatic``.
     private(set) var bufferAhead: BufferAheadMode = .automatic {
         didSet { cache(bufferAhead.rawValue, for: Keys.bufferAhead) }
     }
@@ -1370,7 +1381,7 @@ final class PlayerSettings {
         if let segments = bufferAhead.forwardBufferSegments {
             return segments
         }
-        return seekCacheEnabled ? Int.max : 4
+        return seekCacheEnabled ? BufferAheadMode.automaticForwardBufferSegments : 4
     }
 
     /// True when either subtitle appearance or brightness is currently scoped
