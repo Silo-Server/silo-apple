@@ -1924,7 +1924,7 @@ class PlayerViewModel {
         let preferredAudioTrackIndex: Int?
         let preferredSubtitleTrackIndex: Int?
         let preferredSidecarSubtitleTrackId: Int64?
-        let startFromBeginning: Bool
+        var startFromBeginning: Bool
         /// Authoritative protocol-v3 combined ordinal. Unlike
         /// `preferredSubtitleTrackIndex`, this also represents external,
         /// downloaded, and server-extracted subtitle rows.
@@ -1956,6 +1956,21 @@ class PlayerViewModel {
         /// program decides, since the same film can follow itself.
         func repeats(_ other: LoadRequest) -> Bool {
             contentId == other.contentId && liveChannel?.program.id == other.liveChannel?.program.id
+        }
+
+        /// Before adoption the clock still belongs to the outgoing title.
+        /// After adoption Start Over has been consumed, even on a download
+        /// where no server plan rebuilt the request.
+        func retryStart(
+            currentTime: Double,
+            unshownStart: (resumePosition: Double?, allowNearEndResume: Bool)?
+        ) -> (request: Self, progressPosition: Double?, resumePosition: Double?, allowNearEndResume: Bool) {
+            if let unshownStart {
+                return (self, nil, unshownStart.resumePosition, unshownStart.allowNearEndResume)
+            }
+            var request = self
+            request.startFromBeginning = false
+            return (request, currentTime, currentTime, true)
         }
 
         /// Rebuild a request for the same playback session while retaining the
@@ -2520,13 +2535,10 @@ class PlayerViewModel {
         guard let shownSession = activePlaybackSessionId, watchPartyAdapter?.awaitsFirstFrame != true else { return }
         let position = progressReportPosition
         guard position.isFinite, position >= 0 else { return }
-        // The bridge can adopt the next title's session before this player
-        // shows that title.
-        let onlySession = unshownStart == nil ? nil : shownSession
         let isPaused = !isPlaying
         Self.logger.debug("Flushing playback progress (\(reason, privacy: .public))")
         let report = Task { [sessionBridge] in
-            _ = await sessionBridge.reportProgress(position: position, isPaused: isPaused, only: onlySession)
+            _ = await sessionBridge.reportProgress(position: position, isPaused: isPaused, only: shownSession)
         }
         #if os(macOS)
         PlanSummaryJournal.shared.holdQuit { await report.value }
@@ -7427,6 +7439,7 @@ class PlayerViewModel {
         streamLoadGeneration &+= 1
         let currentStreamLoadGeneration = streamLoadGeneration
         let snapshotPosition = progressPosition
+        let snapshotSession = activePlaybackSessionId
         // Offline loads never start a replacement server session, so the
         // prior one must be finalized here — otherwise the bridge keeps
         // holding it and a later teardown would report the offline item's
@@ -7500,9 +7513,13 @@ class PlayerViewModel {
                   currentStreamLoadGeneration == self.streamLoadGeneration else { return }
             if let snapshotPosition, snapshotPosition.isFinite, snapshotPosition >= 0 {
                 if shouldFinalizeCurrentSession {
-                    await self.sessionBridge.stopSession(position: snapshotPosition, isPaused: true)
-                } else if self.watchPartyAdapter?.awaitsFirstFrame != true {
-                    await self.sessionBridge.reportProgress(position: snapshotPosition, isPaused: true)
+                    await self.sessionBridge.stopSession(
+                        position: snapshotPosition, isPaused: true, shownSessionId: snapshotSession
+                    )
+                } else if let snapshotSession, self.watchPartyAdapter?.awaitsFirstFrame != true {
+                    await self.sessionBridge.reportProgress(
+                        position: snapshotPosition, isPaused: true, only: snapshotSession
+                    )
                 }
                 #if os(iOS) || os(macOS)
                 self.refreshHomeAfterPlaybackWrite?()
@@ -7557,7 +7574,8 @@ class PlayerViewModel {
                     let offline = try await OfflinePlaybackBuilder.loadPreparedPlayback(
                         downloadId: offlineDownloadId,
                         startFromBeginning: request.startFromBeginning,
-                        resumePositionOverride: resumePositionOverride
+                        resumePositionOverride: resumePositionOverride,
+                        allowNearEndResume: allowNearEndResume
                     )
                     preparedOfflineContext = OfflinePlaybackContext(
                         mediaItemId: offline.mediaItemId,
@@ -7834,8 +7852,7 @@ class PlayerViewModel {
                 // goes before the stop.
                 self.endBufferingPlan()
                 await self.sessionBridge.stopSession(
-                    position: self.currentTime,
-                    isPaused: true
+                    position: self.currentTime, isPaused: true, shownSessionId: self.activePlaybackSessionId
                 )
                 Self.logger.error(
                     "Load failed: \(MediaLogRedactor.sanitize(error), privacy: .public)"
@@ -8254,7 +8271,6 @@ class PlayerViewModel {
         disposeAetherPlayback()
         // Nothing plays behind the error, so speed tests may run again.
         BandwidthProbeScheduler.shared.playbackEnded(by: self)
-        activePlaybackSessionId = nil
         activePreparedProtocolV3 = nil
         // The error view hides the pill, but Menu, Escape and Return still
         // reach it; a reload's stall froze its timer, so it would never leave.
@@ -8270,6 +8286,7 @@ class PlayerViewModel {
             liveChannelSession?.playerFailed(playKey: play.playKey, transient: retryable)
             return
         }
+        activePlaybackSessionId = nil
         // The server's own text for that failure is diagnostic English.
         let shown = offersAutomatic
             ? AppLanguage.string(.playerErrorDirectUnavailable)
@@ -8832,12 +8849,10 @@ class PlayerViewModel {
             )
             return
         }
-        // A title that was never shown starts as it was first asked to. The
-        // position here is not its own, so nothing is saved from it either.
-        let start = unshownStart ?? (resumePosition: currentTime, allowNearEndResume: true)
+        let start = last.retryStart(currentTime: currentTime, unshownStart: unshownStart)
         beginFreshLoad(
-            request: last,
-            progressPosition: unshownStart == nil ? currentTime : nil,
+            request: start.request,
+            progressPosition: start.progressPosition,
             resumePositionOverride: start.resumePosition,
             allowNearEndResume: start.allowNearEndResume
         )
@@ -11378,6 +11393,7 @@ class PlayerViewModel {
         // teardown below clears `creditsRange` before the final progress
         // flush reads the latch.
         didSkipCreditsToEnd = skippedCreditsToEnd
+        let shownSessionId = activePlaybackSessionId
         let reportedPosition = progressReportPosition
         let currentItemCompleted = PlayerNextUpCompletionPolicy.shouldFinalizeAsCompleted(
             isNextUpPresented: showNextUpScreen,
@@ -11574,7 +11590,7 @@ class PlayerViewModel {
             await pendingNaturalEndProgressTask?.value
             await pendingLiveChannelStop?.value
             if stopServerSessionOnTeardown {
-                await sessionBridge.stopSession(position: finalPosition, isPaused: true)
+                await sessionBridge.stopSession(position: finalPosition, isPaused: true, shownSessionId: shownSessionId)
             }
             #if os(iOS) || os(macOS)
             refreshHomeAfterPlaybackWrite?()
@@ -14659,13 +14675,14 @@ extension PlayerViewModel {
     /// Stops the server session of the play that just ended or failed. The
     /// next start waits for it, so two sessions of one channel never overlap.
     fileprivate func stopLiveChannelSession(at position: Double) {
+        let shownSessionId = activePlaybackSessionId
         activePlaybackSessionId = nil
         activePreparedProtocolV3 = nil
         let earlier = liveChannelStopTask
         liveChannelStopTask = Task { [sessionBridge, realtimeClient] in
             await earlier?.value
             await realtimeClient?.unbind()
-            await sessionBridge.stopSession(position: position, isPaused: true)
+            await sessionBridge.stopSession(position: position, isPaused: true, shownSessionId: shownSessionId)
         }
     }
 

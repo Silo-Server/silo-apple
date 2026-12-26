@@ -2837,6 +2837,17 @@ actor PlaybackSessionBridge {
         return Int(milliseconds)
     }
 
+    /// A candidate can be staged before the player replaces its clock, or
+    /// rolled back before a failed load stops. Retire the session either way.
+    static func finalSample(
+        stopping sessionId: String, shownSessionId: String?, position: Double, isPaused: Bool,
+        sequence: inout PlaybackProgressSequence
+    ) -> PlaybackSequencedSample? {
+        defer { sequence.forget(sessionId) }
+        guard sessionId == shownSessionId, position.isFinite, position >= 0 else { return nil }
+        return try? PlaybackSequencedSample(sequence: sequence.next(for: sessionId), position: position, isPaused: isPaused)
+    }
+
     /// Retires the active server session exactly once.
     ///
     /// This actor is reentrant at every `await` below, and there are three of
@@ -2847,16 +2858,16 @@ actor PlaybackSessionBridge {
     /// session-scoped state up front makes the loser a no-op. It also stops the
     /// late clears from wiping a *new* session adopted while these awaits were
     /// still in flight.
-    func stopSession(position: Double, isPaused: Bool) async {
+    func stopSession(position: Double, isPaused: Bool, shownSessionId: String?) async {
         guard let sid = sessionId else { return }
         let stoppingProtocolV3 = activeProtocolV3
         let stoppingAuthority = authority
         let supersededSessionId = pendingProtocolV3Transition?.priorSessionId
         // The final position rides on the stop as the session's last sample.
-        let finalSample = position.isFinite && position >= 0
-            ? try? PlaybackSequencedSample(sequence: progressSequence.next(for: sid), position: position, isPaused: isPaused)
-            : nil
-        progressSequence.forget(sid)
+        let finalSample = Self.finalSample(
+            stopping: sid, shownSessionId: shownSessionId, position: position, isPaused: isPaused,
+            sequence: &progressSequence
+        )
 
         // Playback of the session's plan ends here, and so does its open.
         forgetRoute(stoppingProtocolV3?.route)
@@ -2873,16 +2884,15 @@ actor PlaybackSessionBridge {
             stopStaleSession(supersededSessionId)
         }
         #if os(iOS) || os(tvOS)
+        var attrs: [String: DiagLogAttributeValue] = ["session_id": .string(sid)]
+        if let finalSample {
+            attrs["position_ms"] = .int(Self.diagnosticsPositionMilliseconds(finalSample.position))
+        }
         DiagnosticsCoordinator.recordBreadcrumb(
             category: .playback,
             tag: "PlaybackSession",
             message: "playback session stopped", // i18n-ignore: English data: logged or sent to the server (D44)
-            attrs: [
-                "session_id": .string(sid),
-                // The attribute registry has no float type, so playback
-                // position is reported in whole milliseconds.
-                "position_ms": .int(Self.diagnosticsPositionMilliseconds(position)),
-            ]
+            attrs: attrs
         )
         #endif
 
@@ -2895,10 +2905,7 @@ actor PlaybackSessionBridge {
                 event: "stopped",
                 classification: nil,
                 fallbackReason: nil,
-                diagnostics: [
-                    "target_source_position_seconds":
-                        String(position.isFinite ? max(0, position) : 0),
-                ]
+                diagnostics: finalSample.map { ["target_source_position_seconds": String($0.position)] } ?? [:]
             )
         }
 

@@ -12,6 +12,49 @@ import Foundation
 /// `.convertFromSnakeCase` strategy the API client uses.
 final class OfflinePlaybackMappingTests: XCTestCase {
 
+    @MainActor
+    func testRetryAfterStartOverUsesTheDownloadClockOnlyOnceShown() {
+        let request = PlayerViewModel.LoadRequest(
+            contentId: "episode", preferredFileId: 42, preferredAudioTrackIndex: 1,
+            preferredSubtitleTrackIndex: -1, preferredSidecarSubtitleTrackId: nil,
+            startFromBeginning: true, offlineDownloadId: "download"
+        )
+        let unshown = request.retryStart(currentTime: 300, unshownStart: (nil, false))
+        XCTAssertNil(unshown.progressPosition)
+        XCTAssertNil(unshown.resumePosition)
+        XCTAssertEqual(OfflinePlaybackBuilder.resolvedResumePosition(
+            startFromBeginning: unshown.request.startFromBeginning, explicitPosition: unshown.resumePosition,
+            storedPosition: 240, duration: 600, allowNearEndResume: unshown.allowNearEndResume
+        ), 0)
+
+        for clock in [91.5, 598] {
+            let retry = unshown.request.retryStart(currentTime: clock, unshownStart: nil)
+            XCTAssertEqual(retry.request.offlineDownloadId, "download")
+            XCTAssertEqual(retry.request.preferredAudioTrackIndex, 1)
+            XCTAssertEqual(retry.request.preferredSubtitleTrackIndex, -1)
+            XCTAssertEqual(retry.progressPosition, clock)
+            XCTAssertEqual(OfflinePlaybackBuilder.resolvedResumePosition(
+                startFromBeginning: retry.request.startFromBeginning, explicitPosition: retry.resumePosition,
+                storedPosition: 240, duration: 600, allowNearEndResume: retry.allowNearEndResume
+            ), clock)
+        }
+    }
+
+    @MainActor
+    func testRetryBeforeAdoptionKeepsTheRequestedResumeAndIgnoresTheOutgoingClock() {
+        let request = PlayerViewModel.LoadRequest(
+            contentId: "next", preferredFileId: nil, preferredAudioTrackIndex: nil,
+            preferredSubtitleTrackIndex: nil, preferredSidecarSubtitleTrackId: nil,
+            startFromBeginning: false
+        )
+        for position in [nil, 42.0] {
+            let retry = request.retryStart(currentTime: 300, unshownStart: (position, false))
+            XCTAssertNil(retry.progressPosition)
+            XCTAssertEqual(retry.resumePosition, position)
+            XCTAssertFalse(retry.allowNearEndResume)
+        }
+    }
+
     // MARK: - Factories
 
     private func manifest(
