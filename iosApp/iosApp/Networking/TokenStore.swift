@@ -103,6 +103,8 @@ struct AccountSignOutResult: Equatable, Sendable {
     /// False when the account record could not be removed, so the session
     /// can return after a relaunch.
     let durable: Bool
+    /// The diagnostics owner from the exact account chosen for removal.
+    let serverUserId: String?
 }
 
 enum RejectedRefreshDisposition: Equatable, Sendable {
@@ -1542,10 +1544,11 @@ actor TokenStore {
                 outcome: "cleared",
                 reason: "temporaryScope"
             )
-            return AccountSignOutResult(serverId: temporaryScope.serverId, localAccountId: nil, durable: true)
+            return AccountSignOutResult(serverId: temporaryScope.serverId, localAccountId: nil, durable: true, serverUserId: nil)
         }
         let serverId = activeServerId
         var signedOut: String?
+        var serverUserId: String?
         var durable = true
         if !serverId.isEmpty {
             ensureLoaded()
@@ -1553,6 +1556,7 @@ actor TokenStore {
                 // A server whose account needs sign-in has no loaded account,
                 // but signing out still removes it.
                 if let target = try activeAccount ?? accounts.activeAccount(onServer: serverId) {
+                    serverUserId = target.serverUserId
                     signedOut = try accounts.signOut(target.localAccountId, onServer: serverId)
                 }
             } catch {
@@ -1571,7 +1575,7 @@ actor TokenStore {
                 outcome: "cleared",
                 reason: "noActiveServer"
             )
-            return AccountSignOutResult(serverId: serverId, localAccountId: nil, durable: true)
+            return AccountSignOutResult(serverId: serverId, localAccountId: nil, durable: true, serverUserId: nil)
         }
         recordSessionEvent(
             phase: "clearTokens",
@@ -1584,7 +1588,8 @@ actor TokenStore {
         defaults.removeObject(forKey: profileIdDefaultsKey)
         clearMirroredTokensForExtension()
         removeDisplayTargets(registeredBy: serverId, account: signedOut)
-        return AccountSignOutResult(serverId: serverId, localAccountId: signedOut, durable: durable)
+        return AccountSignOutResult(serverId: serverId, localAccountId: signedOut, durable: durable,
+                                    serverUserId: serverUserId)
     }
 
     /// The account whose credentials requests send on `serverId` now. Nil
@@ -1616,7 +1621,7 @@ actor TokenStore {
     func signOutInactiveAccount(_ expected: Account) -> AccountSignOutResult {
         let localAccountId = expected.localAccountId
         let serverId = expected.serverId
-        let refused = AccountSignOutResult(serverId: serverId, localAccountId: nil, durable: false)
+        let refused = AccountSignOutResult(serverId: serverId, localAccountId: nil, durable: false, serverUserId: nil)
         guard !serverId.isEmpty, temporaryScope?.serverId != serverId else { return refused }
         if loadedAccountId(onServer: serverId) == localAccountId { return refused }
         do {
@@ -1635,7 +1640,8 @@ actor TokenStore {
         }
         recordSessionEvent(phase: "clearTokens", outcome: "cleared", reason: "inactiveAccount")
         removeDisplayTargets(registeredBy: serverId, account: localAccountId)
-        return AccountSignOutResult(serverId: serverId, localAccountId: localAccountId, durable: true)
+        return AccountSignOutResult(serverId: serverId, localAccountId: localAccountId, durable: true,
+                                    serverUserId: expected.serverUserId)
     }
 
     /// Delete every account on an arbitrary server. Used by the registry

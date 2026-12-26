@@ -1853,14 +1853,7 @@ actor DiagnosticsCoordinator {
             + (indexed.isEmpty ? [serverId] : indexed).compactMap {
                 DiagnosticsBinding.selfHosted(serverInstanceID: $0, accountUserID: userID)
             }
-        if wasInUse {
-            statusRefreshEpoch.invalidate()
-            DiagLog.ring.clear()
-            #if os(tvOS)
-            ExitSentinel.shared.purge()
-            #endif
-            Self.purgeBreadcrumbJournal()
-        }
+        if wasInUse { purgeSessionDiagnostics() }
         for binding in bindings {
             RecentSessionTracker.shared.purge(binding: binding)
             clearContext(for: binding)
@@ -1874,6 +1867,17 @@ actor DiagnosticsCoordinator {
         }
         scheduleHostedDeletionMaintenance()
         return erasedAll
+    }
+
+    /// Device-local session state can be cleared even for a migrated
+    /// account that has no server user ID yet.
+    func purgeSessionDiagnostics() {
+        statusRefreshEpoch.invalidate()
+        DiagLog.ring.clear()
+        #if os(tvOS)
+        ExitSentinel.shared.purge()
+        #endif
+        Self.purgeBreadcrumbJournal()
     }
 
     /// Deletes a binding's local reports, after queuing the deletion of any
