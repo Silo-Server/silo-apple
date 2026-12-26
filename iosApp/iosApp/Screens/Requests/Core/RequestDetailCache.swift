@@ -81,8 +81,20 @@ final class RequestDetailCache {
 
     // MARK: - Writes
 
-    func store(_ detail: RequestMediaDetail) {
+    func store(_ detail: RequestMediaDetail, startedAt: ContinuousClock.Instant = .now) {
         let key = Key(mediaType: detail.mediaType, tmdbId: detail.tmdbId)
+        // Drop a contradicted record before another page can open, even if
+        // /mine is slow or fails. A finished download awaiting import is
+        // legitimately absent from the title. Never discard a newer write.
+        let request = detail.request
+        if let own = ownRecords[key], own.outcome == .active, own.status != .completed,
+           changedAt[key].map({ $0 <= startedAt }) ?? true,
+           latestMineStartedAt.map({ $0 <= startedAt }) ?? true,
+           request.requestId != own.id || (own.status == .pending && request.status != .pending) {
+            ownRecords.removeValue(forKey: key)
+            changedAt[key] = startedAt
+            if request.status == nil || request.requestId == own.id { invalidated.insert(key) }
+        }
         awaitingRefresh.remove(key)
         seedUpdates.removeValue(forKey: key)
         seeds[key]?.request = detail.request
@@ -127,13 +139,19 @@ final class RequestDetailCache {
 
     func storeOwnRecord(_ record: MediaRequest) {
         let key = Key(mediaType: record.mediaType, tmdbId: record.tmdbId)
-        changedAt[key] = .now
-        invalidated.remove(key)
         if record.outcome == .cancelled {
-            ownRecords.removeValue(forKey: key)
+            // The cancellation is known, but only a fresh title can tell
+            // whether the viewer still has quota for another request.
+            invalidateRequestState(key)
         } else {
+            changedAt[key] = .now
             ownRecords[key] = record
+            if awaitingRefresh.remove(key) != nil {
+                details[key]?.request = RequestState(from: record)
+                seeds[key]?.request = RequestState(from: record)
+            }
         }
+        invalidated.remove(key)
     }
 
     /// The user removed their request: it no longer seeds the title's page.
@@ -251,8 +269,9 @@ final class RequestDetailCache {
             let lookup = bus.beginTitleLookup(key)
             defer { bus.finishTitleLookup(lookup) }
             guard let detail = try? await api.requestsDetail(mediaType: key.mediaType, tmdbId: key.tmdbId),
-                  !Task.isCancelled, session == generation, bus.isTitleLookupCurrent(lookup) else { continue }
-            store(detail)
+                  !Task.isCancelled, session == generation, bus.isTitleLookupCurrent(lookup),
+                  details[key] == nil else { continue }
+            store(detail, startedAt: lookup.startedAt)
             Self.warmArtwork([(detail.backdropPath, .backdrop)])
         }
         // `clear()` already dropped a cancelled task; a new one may run.

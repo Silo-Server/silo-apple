@@ -40,6 +40,8 @@ final class RequestDetailViewModel {
     /// the stage timestamps, per-quality targets, and the id to cancel.
     private(set) var record: MediaRequest?
     private(set) var isCancelling = false
+    /// The answer to this page's own cancel, which already reads again.
+    private var ownAnswer: MediaRequest?
     /// A cancel was sent without a usable answer. Cancel is
     /// `non_retryable`, so it stays hidden until a successful read of the
     /// user's requests shows the result.
@@ -133,7 +135,8 @@ final class RequestDetailViewModel {
         }
         if isSubmitting { return .submitting }
         if isSubmissionUnconfirmed { return .status(.unavailable(reason: RequestErrorCopy.unconfirmedToken)) }
-        if needsTitleRefresh && !canFollow { return .retry }
+        // After a cancel, Retry waits until the read that follows has failed.
+        if needsTitleRefresh && !canFollow { return isCancelling ? .status(.pending) : .retry }
         // A pending title alone cannot tell us which request we may cancel.
         if needsOwnRecordRefresh, !needsTitleRefresh, titleRefreshError != nil, state == .pending { return .retry }
         if let state { return .status(state) }
@@ -171,25 +174,28 @@ final class RequestDetailViewModel {
         return progress
     }
 
-    /// The request whose steps and timestamps the page shows.
-    var displayedRecord: MediaRequest? { record }
+    /// The user's own request whose steps and timestamps the page shows. Nil
+    /// while `progress` describes someone else's.
+    var displayedRecord: MediaRequest? { currentOwnRecord }
 
-    /// Cancel is offered on the page while the request is still pending.
+    /// Cancel is offered on the page while the request is still pending, and
+    /// for a new one once the read after it is done.
     var canCancel: Bool {
-        guard let record, !isCancelling, !isCancelUnconfirmed else { return false }
+        guard let record, !isSubmitting, !isCancelling, !isCancelUnconfirmed else { return false }
         return RequestDisplayState(record: record).isCancelable
     }
 
-    /// The user's record while it's still the latest word on the title. A
-    /// failed or declined one stops counting once the title is in the
-    /// library or another request for it is under way.
+    /// The user's record while it's still the latest word on the title. It
+    /// stops counting once another request for the title is under way, and a
+    /// failed or declined one also once the title is in the library.
     private var currentOwnRecord: MediaRequest? {
-        guard let record else { return nil }
-        guard record.outcome != .active, let detail else { return record }
-        if RequestDisplayState(availability: detail.availability, request: detail.request) == .inLibrary {
+        guard let record, let detail else { return record }
+        // The server leaves the id out when another account made the request.
+        if detail.request.status != nil, detail.request.requestId != record.id { return nil }
+        if record.outcome != .active,
+           RequestDisplayState(availability: detail.availability, request: detail.request) == .inLibrary {
             return nil
         }
-        if let current = detail.request.requestId, current != record.id { return nil }
         return record
     }
 
@@ -397,11 +403,13 @@ final class RequestDetailViewModel {
             guard api.ownerSnapshot == owner, generation == loadGeneration else { return }
             detail = fresh
             hasFreshDetail = true
-            cache.store(fresh)
-            // A fresh /mine result can arrive before reopening, while the
-            // title refresh still hides it from the first frame.
-            if needsTitleRefresh, !needsOwnRecordRefresh, record == nil {
-                record = cache.ownRecord(.init(mediaType: mediaType, tmdbId: tmdbId))
+            cache.store(fresh, startedAt: startedAt)
+            // A title can contradict a cached record, or uncover a newer
+            // /mine answer that was hidden while awaiting the title.
+            if !needsOwnRecordRefresh {
+                let key = RequestDetailCache.Key(mediaType: mediaType, tmdbId: tmdbId)
+                record = cache.ownRecord(key)
+                needsOwnRecordRefresh = cache.needsOwnRecordRefresh(key)
             }
             needsTitleRefresh = false
             titleRefreshError = nil
@@ -442,7 +450,7 @@ final class RequestDetailViewModel {
             guard api.ownerSnapshot == owner, generation == loadGeneration else { return }
             if detail == nil {
                 self.error = ErrorState(error)
-            } else if (needsTitleRefresh && canFollow) || primaryAction == .retry {
+            } else if (needsTitleRefresh && (canFollow || isCancelling)) || primaryAction == .retry {
                 titleRefreshError = RequestErrorCopy.message(for: error)
             }
         }
@@ -484,7 +492,14 @@ final class RequestDetailViewModel {
         mutationError = nil
         do {
             let updated = try await api.cancelRequest(id: record.id)
-            RequestsEventBus.shared.publish(updated)
+            // The answer stands when the read below fails. Only a read can say
+            // whether the title may be requested again: a cancelled request
+            // still counts against the limit.
+            ownAnswer = updated
+            self.record = nil
+            detail?.request = RequestState(from: updated)
+            needsTitleRefresh = true
+            RequestsEventBus.shared.publish(updated, cache: cache)
             await load()
         } catch where RequestMutationFailure.isUncertain(error) {
             // Never resend: hold Cancel until a fresh read shows the result.
@@ -504,8 +519,10 @@ final class RequestDetailViewModel {
         followErrorIntent = nil
         mutationError = nil
         do {
-            let record = try await api.createRequest(CreateRequestInput(detail: detail))
-            RequestsEventBus.shared.publish(record)
+            let created = try await api.createRequest(CreateRequestInput(detail: detail))
+            // The answer stands when the read below fails.
+            record = created
+            RequestsEventBus.shared.publish(created, cache: cache)
             submittedCount += 1
             // Re-fetch so `request` reflects authoritative server state
             // (id, status, quota effects) rather than a local guess.
@@ -534,7 +551,7 @@ final class RequestDetailViewModel {
         guard let detail,
               record.mediaType == detail.mediaType,
               record.tmdbId == detail.tmdbId,
-              !isSubmitting else { return }
+              !isSubmitting, record != ownAnswer else { return }
         reloadTask?.cancel()
         reloadTask = Task { await load() }
     }
