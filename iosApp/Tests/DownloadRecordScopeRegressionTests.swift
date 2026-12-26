@@ -9,6 +9,7 @@ final class DownloadRecordScopeRegressionTests: DownloadScopeTestCase {
     func testRecordLookupRejectsOutgoingScopeWhenActiveScopeChanges() async throws {
         try await withLoadedScope(
             contentId: contentId,
+            includePlaybackData: false,
             serverId: "scope-reg-\(UUID().uuidString.lowercased())"
         ) { serverId, record in
             XCTAssertEqual(DownloadManager.shared.record(forContentId: contentId)?.id, record.id)
