@@ -124,7 +124,7 @@ enum SubtitleDisplayOrder {
         let normalized = trimmed.lowercased().replacingOccurrences(of: "_", with: "-")
         let primary = normalized.split(separator: "-").first.map(String.init) ?? normalized
         if primary.isEmpty || primary == "und" { return nil }
-        return iso639Alias[primary] ?? primary
+        return groupedAlias[primary] ?? PlaybackLanguageOption.languageIdentity(primary)
     }
 
     /// Display name for a canonical key in the app's language ("German",
@@ -139,47 +139,7 @@ enum SubtitleDisplayOrder {
 
     // MARK: - Private
 
-    /// 3-letter ISO 639-2 (B and T) → 2-letter ISO 639-1, for the
-    /// languages that realistically appear in subtitle metadata. The
-    /// server passes through whatever the source codec carried, mixing
-    /// both forms, so grouping has to canonicalize.
-    private static let iso639Alias: [String: String] = [
-        "ara": "ar",
-        "ben": "bn",
-        "bul": "bg",
-        "chi": "zh", "zho": "zh",
-        "cze": "cs", "ces": "cs",
-        "dan": "da",
-        "dut": "nl", "nld": "nl",
-        "eng": "en",
-        "est": "et",
-        "fin": "fi",
-        "fra": "fr", "fre": "fr",
-        "ger": "de", "deu": "de",
-        "gre": "el", "ell": "el",
-        "heb": "he",
-        "hin": "hi",
-        "hun": "hu",
-        "ice": "is", "isl": "is",
-        "ind": "id",
-        "ita": "it",
-        "jpn": "ja",
-        "kor": "ko",
-        "lav": "lv",
-        "lit": "lt",
-        "may": "ms", "msa": "ms",
-        "nor": "no", "nob": "no", "nno": "no",
-        "pol": "pl",
-        "por": "pt",
-        "rum": "ro", "ron": "ro",
-        "rus": "ru",
-        "slo": "sk", "slk": "sk",
-        "slv": "sl",
-        "spa": "es",
-        "swe": "sv",
-        "tha": "th",
-        "tur": "tr",
-        "ukr": "uk",
-        "vie": "vi",
-    ]
+    /// Norwegian's two written forms share one group. Every other code folds
+    /// as it does in the settings' language lists.
+    private static let groupedAlias = ["nob": "no", "nno": "no"]
 }

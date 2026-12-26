@@ -1487,25 +1487,8 @@ private struct ItemDetailPhoneContent: View {
     /// picked one on this visit and the reloaded page still shows it: the
     /// same file, which still offers that track.
     private func reseedSubtitleOverride() {
-        if selection.subtitleWasManuallySelected {
-            guard let detail = viewModel.detail else { return }
-            let keepsPick = DetailPlaybackFormatting.keepsManualSubtitlePick(
-                selection.subtitleTrackIndex,
-                pickedFileId: selection.subtitleFileId,
-                reloadedFileId: effectiveVersion(for: detail, versionFileId: selection.versionFileId)?.fileId
-            ) { index in
-                sanitizedSubtitleTrackIndex(
-                    for: detail,
-                    versionFileId: selection.versionFileId,
-                    candidate: index
-                ) != nil
-            }
-            if keepsPick { return }
-            selection.subtitleWasManuallySelected = false
-            selection.subtitleFileId = nil
-        }
-        selection.subtitleTrackIndex = nil
-        seedSubtitleOverrideIfNeeded()
+        guard let detail = viewModel.detail else { return }
+        selection.reseedSubtitle(in: detail, quality: detailQuality(for: nil))
     }
 
     private func nextUpEpisode(for detail: ItemDetail) -> EpisodeListItem? {

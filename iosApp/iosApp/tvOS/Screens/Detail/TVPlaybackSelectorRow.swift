@@ -10,10 +10,10 @@ struct TVPlaybackActionSelectors: View {
     let selectedVersionFileId: Int?
     let selectedAudioTrackIndex: Int?
     let selectedSubtitleTrackIndex: Int?
-    var subtitleMode: String? = nil
-    var subtitleSignature: SubtitleTrackSignature? = nil
-    var showForcedSubtitles = false
-    /// Read live from `ProfilePrefsStore` by the parent page.
+    /// Behind the "Auto: <track>" preview; nil shows a bare "Auto".
+    let subtitleAutoContext: DetailPlaybackFormatting.SubtitleAutoContext?
+    /// Orders the subtitle list. Read live from `ProfilePrefsStore` by the
+    /// parent page.
     let preferredSubtitleLanguage: String?
     let onSelectVersion: (Int?) -> Void
     /// Takes a `PlaybackEditions.Edition.id`; Version stays on Auto.
@@ -280,17 +280,6 @@ struct TVPlaybackActionSelectors: View {
             preferredLanguage: preferredSubtitleLanguage
         )
     }
-
-    private var subtitleAutoContext: DetailPlaybackFormatting.SubtitleAutoContext {
-        DetailPlaybackFormatting.SubtitleAutoContext(
-            version: currentVersion,
-            selectedAudioTrackIndex: selectedAudioTrackIndex,
-            preferredLanguage: preferredSubtitleLanguage,
-            mode: subtitleMode,
-            signature: subtitleSignature,
-            showForced: showForcedSubtitles
-        )
-    }
 }
 
 /// Passive readout of the selected version, audio, and subtitles beside the
@@ -307,10 +296,7 @@ struct TVPlaybackSelectionSummary: Equatable {
         selectedVersionFileId: Int?,
         selectedAudioTrackIndex: Int?,
         selectedSubtitleTrackIndex: Int?,
-        subtitleMode: String?,
-        subtitleSignature: SubtitleTrackSignature?,
-        preferredSubtitleLanguage: String?,
-        showForcedSubtitles: Bool,
+        subtitleAutoContext: DetailPlaybackFormatting.SubtitleAutoContext?,
         locale: Locale = AppLanguage.displayedLocale
     ) -> TVPlaybackSelectionSummary {
         guard let currentVersion else {
@@ -339,26 +325,17 @@ struct TVPlaybackSelectionSummary: Equatable {
             ? autoValue(resolvedAudio)
             : resolvedAudio
 
-        let autoContext = DetailPlaybackFormatting.SubtitleAutoContext(
-            version: currentVersion,
-            selectedAudioTrackIndex: selectedAudioTrackIndex,
-            preferredLanguage: preferredSubtitleLanguage,
-            mode: subtitleMode,
-            signature: subtitleSignature,
-            showForced: showForcedSubtitles
-        )
         let subtitle: String
-        if selectedSubtitleTrackIndex == nil {
+        if selectedSubtitleTrackIndex == nil, let subtitleAutoContext {
             // Auto shows what it resolves to, or None when that is Off.
             subtitle = autoValue(
-                DetailPlaybackFormatting.autoSubtitlePreview(version: currentVersion, context: autoContext)
+                DetailPlaybackFormatting.autoSubtitlePreview(version: currentVersion, context: subtitleAutoContext)
                     ?? AppLanguage.string(.detailNone, locale: locale)
             )
         } else {
             subtitle = DetailPlaybackFormatting.subtitleValueLabel(
                 version: currentVersion,
-                selectedSubtitleTrackIndex: selectedSubtitleTrackIndex,
-                autoContext: autoContext
+                selectedSubtitleTrackIndex: selectedSubtitleTrackIndex
             )
         }
 

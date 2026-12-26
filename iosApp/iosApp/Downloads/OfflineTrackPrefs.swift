@@ -382,8 +382,7 @@ enum OfflineTrackPrefs {
     /// would clear the series choice.
     static func audioRequest(tracks: [AudioTrack], ordinal: Int, sourceOrdinals: Bool) -> AudioPrefRequest? {
         guard tracks.indices.contains(ordinal) else { return nil }
-        let language = tracks[ordinal].language ?? ""
-        guard !language.isEmpty else { return nil }
+        guard let language = tracks[ordinal].language, !isUntagged(language) else { return nil }
         return AudioPrefRequest(
             audioTrackIndex: sourceOrdinals ? ordinal : -1,
             audioLanguage: language,

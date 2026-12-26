@@ -36,6 +36,9 @@ struct DetailPlaybackSelection: Equatable {
     /// The cut Auto stays in. A Version pick records its own.
     var editionId: String?
     var audioTrackIndex: Int?
+    /// The file the audio pick was made on. Only Apple TV keeps an audio pick
+    /// through a reload, which `reconcileTracksAfterReload` checks it against.
+    var audioFileId: Int?
     var subtitleTrackIndex: Int?
     /// The viewer picked the subtitle on this visit, rather than the page
     /// seeding it from the saved preference.
@@ -182,6 +185,33 @@ struct DetailPlaybackSelection: Equatable {
         }
         guard !subtitleWasManuallySelected, subtitleTrackIndex == nil, let source else { return }
         subtitleTrackIndex = launchSubtitleIndex(in: source, quality: quality)
+    }
+
+    /// Re-derives the seeded subtitle after a reload, unless the viewer picked
+    /// one on this visit and the page still shows it: the same file, which
+    /// still offers that track.
+    mutating func reseedSubtitle(in source: DetailPlaybackSource, quality: String) {
+        let shown = displayVersion(in: source, quality: quality)
+        if subtitleWasManuallySelected, DetailPlaybackFormatting.keepsManualSubtitlePick(
+            subtitleTrackIndex,
+            pickedFileId: subtitleFileId,
+            reloadedFileId: shown?.fileId,
+            isAvailable: { Self.validSubtitleIndex($0, on: shown) != nil }
+        ) { return }
+        subtitleTrackIndex = nil
+        subtitleWasManuallySelected = false
+        subtitleFileId = nil
+        seedSubtitleIfNeeded(in: source, quality: quality)
+    }
+
+    /// Auto can show another file after a reload: a new visit returns to the
+    /// last-played cut, and playback moves a title between its parts. A track
+    /// pick names a stream of the file it was made on, so it goes when that
+    /// file does.
+    mutating func reconcileTracksAfterReload(in source: DetailPlaybackSource, quality: String) {
+        guard let shown = displayVersion(in: source, quality: quality) else { return }
+        if audioFileId != shown.fileId { audioTrackIndex = nil }
+        reseedSubtitle(in: source, quality: quality)
     }
 
     // MARK: - Play

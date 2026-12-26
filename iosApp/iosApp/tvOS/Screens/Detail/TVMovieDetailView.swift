@@ -97,14 +97,7 @@ struct TVMovieDetailView: View {
                             selectedVersionFileId: selectedVersionFileId,
                             selectedAudioTrackIndex: selectedAudioTrackIndex,
                             selectedSubtitleTrackIndex: selectedSubtitleTrackIndex,
-                            subtitleMode: subtitleOverrideCleared
-                                ? nil
-                                : detail.effectiveSubtitleMode,
-                            subtitleSignature: subtitleOverrideCleared
-                                ? nil
-                                : detail.effectiveSubtitleTrackSignature,
-                            preferredSubtitleLanguage: profilePrefsStore.preferredSubtitleLanguage,
-                            showForcedSubtitles: detail.showsForcedSubtitles,
+                            subtitleAutoContext: subtitleAutoContext,
                             locale: locale
                         ),
                         actions: { actionColumn },
@@ -205,13 +198,7 @@ struct TVMovieDetailView: View {
                     selectedVersionFileId: selectedVersionFileId,
                     selectedAudioTrackIndex: selectedAudioTrackIndex,
                     selectedSubtitleTrackIndex: selectedSubtitleTrackIndex,
-                    subtitleMode: subtitleOverrideCleared
-                        ? nil
-                        : detail.effectiveSubtitleMode,
-                    subtitleSignature: subtitleOverrideCleared
-                        ? nil
-                        : detail.effectiveSubtitleTrackSignature,
-                    showForcedSubtitles: detail.showsForcedSubtitles,
+                    subtitleAutoContext: subtitleAutoContext,
                     preferredSubtitleLanguage: profilePrefsStore.preferredSubtitleLanguage,
                     onSelectVersion: onSelectVersion,
                     onSelectEdition: onSelectEdition,
@@ -221,6 +208,12 @@ struct TVMovieDetailView: View {
                 )
             },
             moreMenu: { moreMenu }
+        )
+    }
+
+    private var subtitleAutoContext: DetailPlaybackFormatting.SubtitleAutoContext? {
+        subtitleOverrideCleared ? nil : detail.subtitleAutoContext(
+            version: currentVersion, selectedAudioTrackIndex: selectedAudioTrackIndex
         )
     }
 

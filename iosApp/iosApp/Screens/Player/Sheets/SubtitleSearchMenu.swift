@@ -135,10 +135,11 @@ struct SubtitleSearchMenu: View {
         SubtitleLanguageChoices.displayName(code)
     }
 
-    /// Seed the selection from the preferred language once hydrated.
+    /// Seed the selection from the preferred language once hydrated. Until
+    /// then nothing is selected and Apple TV opens on the first row.
     private func seedSelectedLanguage() {
         guard selectedLanguage == nil else { return }
-        selectedLanguage = profilePrefs.preferredSubtitleLanguage ?? SubtitleLanguageChoices.firstCatalogCode
+        selectedLanguage = profilePrefs.preferredSubtitleLanguage
     }
 
     // MARK: - Actions
@@ -851,9 +852,6 @@ struct SubtitleLanguageChoices {
         return locale.localizedString(forLanguageCode: code).map { LocaleFormat.capitalizedName($0, locale: locale) }
             ?? code.uppercased()
     }
-
-    /// The first catalog language in catalog (not display) order.
-    static var firstCatalogCode: String? { catalog.first?.code }
 
     #if os(tvOS)
     /// Centers `target` in the list, animated unless the list is appearing.

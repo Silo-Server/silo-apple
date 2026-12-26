@@ -519,6 +519,25 @@ final class APIv2SubtitleTests: XCTestCase {
         XCTAssertEqual(live.sink.failureNotices, [])
     }
 
+    @MainActor
+    func testPollFailuresAfterWebsocketHandoffKeepTheJobCompleted() async throws {
+        let live = try await liveJobAwaitingFirstPoll()
+        live.controller.handle(.completed(.init(trackKey: "ai-77", subtitleId: 555, language: "es", label: "Spanish")))
+        try await waitUntil("the stored subtitle to be selected") { live.selected.count == 1 }
+        XCTAssertEqual(live.coordinator.phase, .completed)
+        XCTAssertEqual(live.controller.phase, .running)
+
+        stub.release()
+        try await waitUntil("the failed polls to settle the job") { live.controller.phase != .running }
+        XCTAssertEqual(stub.requests.filter { $0.method == "GET" }.count, AIJobPoller.maxConsecutiveFailures)
+        XCTAssertEqual(live.controller.phase, .completed)
+        XCTAssertNil(live.controller.errorMessage)
+        XCTAssertEqual(live.selected.count, 1)
+        XCTAssertEqual(live.sink.closedAfterHandoff, ["ai-77"])
+        XCTAssertEqual(live.sink.restoreCount, 0)
+        XCTAssertTrue(live.sink.failureNotices.isEmpty)
+    }
+
     /// Once the poller gave up, losing the socket leaves nothing to settle
     /// the job, so it fails and the live track is closed.
     @MainActor
@@ -544,7 +563,19 @@ final class APIv2SubtitleTests: XCTestCase {
     /// every job read fail until the poller gives up.
     @MainActor
     private func liveJobThePollerGaveUpOn() async throws -> LiveJob {
+        let live = try await liveJobAwaitingFirstPoll()
+        stub.release()
+        try await waitUntil("the poller to give up") { live.controller.pollerLostTrackForTesting }
+        XCTAssertEqual(stub.requests.filter { $0.method == "GET" }.count, AIJobPoller.maxConsecutiveFailures)
+        return live
+    }
+
+    /// Hold the first read so the test chooses which driver finishes first.
+    @MainActor
+    private func liveJobAwaitingFirstPoll() async throws -> LiveJob {
         let (api, _) = try await client()
+        stub.hold(path: "/api/v2/subtitles/ai/jobs/77")
+        addTeardownBlock { [stub] in stub.release() }
         stub.sequence([.json(202, Self.receipt(Self.aiJob(kind: "transcribe", sourceIndex: -1), attached: true))])
         stub.fail(.networkConnectionLost)
         let sink = LiveSink()
@@ -552,9 +583,7 @@ final class APIv2SubtitleTests: XCTestCase {
         let coordinator = LiveSubtitleCoordinator(controls: LiveControls(), sink: sink, clock: ManualSafetyClock())
         let controller = SubtitleAIController(
             api: SiloAI(v2: api),
-            // The `.started` event below must land before the poller gives up
-            // (five polls). At 1 ms a loaded runner loses that race.
-            poller: AIJobPoller(pollInterval: .milliseconds(100)),
+            poller: AIJobPoller(pollInterval: .milliseconds(1)),
             mediaFileId: { 42 },
             currentTime: { 0 },
             sessionId: { "sess-1" },
@@ -576,7 +605,7 @@ final class APIv2SubtitleTests: XCTestCase {
         sink.controller = controller
 
         controller.transcribe(audioIndex: -1, translateTo: nil)
-        for _ in 0..<500 where controller.phase != .running { try? await Task.sleep(for: .milliseconds(10)) }
+        await stub.waitUntilHeld()
         XCTAssertEqual(controller.phase, .running)
         controller.handle(.started(.init(fileId: 42, jobId: nil, trackKey: "ai-77", language: "es",
                                          label: "Spanish", totalCues: 10)))
@@ -585,9 +614,6 @@ final class APIv2SubtitleTests: XCTestCase {
                                       done: 1, total: 10)))
         XCTAssertEqual(coordinator.phase, .streaming)
 
-        for _ in 0..<1500 where !controller.pollerLostTrackForTesting { try? await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertTrue(controller.pollerLostTrackForTesting)
-        XCTAssertEqual(stub.requests.filter { $0.method == "GET" }.count, AIJobPoller.maxConsecutiveFailures)
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(stub.requests.first?.body)) as? [String: Any])
         XCTAssertEqual(body["session_id"] as? String, "sess-1")
         return LiveJob(controller: controller, coordinator: coordinator, sink: sink, selected: selected)

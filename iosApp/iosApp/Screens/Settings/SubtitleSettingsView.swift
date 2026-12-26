@@ -429,12 +429,7 @@ struct SubtitleSettingsView: View {
     }
 
     private var fontFamilyChoices: [SettingsChoice] {
-        let current = viewModel.subtitleAppearance.fontFamily
-        var presets = SubtitleFontFamilyPreset.allCases
-        if !presets.contains(current) {
-            presets.insert(current, at: 0)
-        }
-        return presets.map { SettingsChoice(id: $0.rawValue, label: .verbatim($0.label)) }
+        SubtitleFontFamilyPreset.choices(including: viewModel.subtitleAppearance.fontFamily).map { SettingsChoice(id: $0.rawValue, label: .verbatim($0.label)) }
     }
 
     private func saveStateText(_ state: ProfilePrefsEditor.PrefSaveState) -> String? {

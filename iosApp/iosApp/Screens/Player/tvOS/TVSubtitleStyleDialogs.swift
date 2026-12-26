@@ -84,7 +84,7 @@ struct TVSubtitleAppearanceDialog: View {
                             activePicker = HUDPickerPresentation(
                                 returnField: .font,
                                 title: .playerHudPickerSubtitleFont,
-                                options: Self.fontFamilyOptions,
+                                options: Self.fontFamilyOptions(including: viewModel.settings.subtitleAppearance.fontFamily),
                                 selection: viewModel.settings.subtitleAppearance.fontFamily.rawValue,
                                 onSelect: { value in
                                     if let font = SubtitleFontFamilyPreset(rawValue: value) {
@@ -314,8 +314,8 @@ struct TVSubtitleAppearanceDialog: View {
         SubtitleBackgroundStylePreset.selectableCases.map { .init(id: $0.rawValue, label: $0.label) }
     }
 
-    private static var fontFamilyOptions: [HUDDropdownOption] {
-        SubtitleFontFamilyPreset.allCases.map { .init(id: $0.rawValue, label: $0.label) }
+    private static func fontFamilyOptions(including current: SubtitleFontFamilyPreset) -> [HUDDropdownOption] {
+        SubtitleFontFamilyPreset.choices(including: current).map { .init(id: $0.rawValue, label: $0.label) }
     }
 
     /// 25-point steps from `lowest`, plus the current value when another

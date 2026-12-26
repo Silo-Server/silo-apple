@@ -236,15 +236,37 @@ struct SubtitleAutoResolver {
             return .select(pick)
         }
 
-        // No matching language. `always` could fall back to anything,
-        // but unless forced subs are wanted we'd rather show nothing
-        // than a random language the user can't read.
-        if !inputs.disableWhenNoLanguageMatch,
-           inputs.showForced,
-           let forced = inputs.availableSubtitles.first(where: { $0.isForced }) {
+        // No matching language. A forced track covers the foreign lines of
+        // the audio it was made for, so only one in the audio's language
+        // helps; the shared contract's `auto_no_preferred_match_*` cases say
+        // the same.
+        if inputs.disableWhenNoLanguageMatch { return .disable }
+        if inputs.showForced,
+           let audio = inputs.currentAudioLanguage, !audio.isEmpty,
+           let forced = bestLanguageMatch(
+               audio,
+               in: inputs.availableSubtitles.filter(\.isForced),
+               preferForced: true,
+               preferAccessibility: inputs.preferAccessibilityTracks,
+               sourceContainer: inputs.sourceContainer
+           ) {
             return .select(forced)
         }
-        return inputs.disableWhenNoLanguageMatch ? .disable : .noChange
+        // Otherwise the file's own default plays, unless it is a forced track
+        // in another language. With forced subtitles on it is named outright:
+        // `.noChange` would keep a forced track picked for the previous audio.
+        let fallback = fileDefault(in: inputs.availableSubtitles)
+        if fallback?.isForced == true { return .disable }
+        guard inputs.showForced else { return .noChange }
+        return fallback.map(SubtitleAutoSelection.select) ?? .disable
+    }
+
+    /// The track playback starts on when the resolver answers `.noChange`:
+    /// the file's default, else a forced one, skipping any the server can't
+    /// deliver.
+    static func fileDefault(in tracks: [PlayerTrack]) -> PlayerTrack? {
+        let deliverable = tracks.filter { !$0.hasUnsupportedFormat }
+        return deliverable.first(where: \.isDefault) ?? deliverable.first(where: \.isForced)
     }
 
     /// Whether a subtitle the viewer picked for this title (the server's
@@ -302,14 +324,16 @@ struct SubtitleAutoResolver {
     /// (language or label) — forced/HI/codec equality alone is
     /// meaningless since `false == false` holds for nearly every track,
     /// and a weak "match" would hijack the Auto path.
-    private static func bestSignatureMatch(
+    static func bestSignatureMatch(
         _ sig: SubtitleTrackSignature,
         in tracks: [PlayerTrack]
     ) -> PlayerTrack? {
         // A commentary transcribes the commentary, not the film, so the
         // remembered track's role outranks every trait it shares with another.
         let sigCommentary = titleIndicatesCommentary(sig.label)
-        var best: (track: PlayerTrack, rank: (Int, Int))?
+        // The web saves an untitled track's language as its label.
+        let sigLabel = same(sig.label, sig.language) ? "" : sig.label ?? ""
+        var best: (track: PlayerTrack, rank: (Int, Int, Int, Int))?
         for track in tracks {
             // A track in another known language can't be the remembered one,
             // whatever its title or flags share with it.
@@ -335,18 +359,39 @@ struct SubtitleAutoResolver {
                sigCodec.caseInsensitiveCompare(trackCodec) == .orderedSame {
                 score += 1
             }
-            if let sigLabel = sig.label, !sigLabel.isEmpty,
-               let title = track.title,
+            if !sigLabel.isEmpty, let title = track.title,
                title.localizedCaseInsensitiveContains(sigLabel) {
                 score += 2
                 strongSignal = true
             }
-            let rank = (titleIndicatesCommentary(track.title) == sigCommentary ? 1 : 0, score)
+            let role = titleIndicatesCommentary(track.title) == sigCommentary ? 1 : 0
+            let rank = (role, exactness(of: track, for: sig, label: sigLabel), score, hasSource(of: sig, track) ? 1 : 0)
             if strongSignal, best.map({ rank > $0.rank }) ?? true {
                 best = (track, rank)
             }
         }
         return best?.track
+    }
+
+    /// The rule all clients share for the remembered track itself: every
+    /// saved trait holds, its source and its language tag as written included.
+    /// An empty saved label matches any title, an untitled track best. 0 when
+    /// a trait differs: then the score decides, and the source breaks a tie.
+    private static func exactness(of track: PlayerTrack, for sig: SubtitleTrackSignature, label: String) -> Int {
+        let hasLabel = same(label, track.title)
+        guard hasSource(of: sig, track), same(sig.language, track.lang), same(sig.codec, track.codec),
+              hasLabel || label.isEmpty,
+              sig.forced == track.isForced, sig.hearingImpaired == track.isHearingImpaired else { return 0 }
+        return hasLabel ? 2 : 1
+    }
+
+    private static func hasSource(of sig: SubtitleTrackSignature, _ track: PlayerTrack) -> Bool {
+        same(sig.source, track.isExternal ? "external" : "embedded")
+            || track.isDownloaded && same(sig.source, "downloaded")
+    }
+
+    private static func same(_ lhs: String?, _ rhs: String?) -> Bool {
+        (lhs ?? "").caseInsensitiveCompare(rhs ?? "") == .orderedSame
     }
 
     /// Pick the best language-matched track. Prefers non-forced

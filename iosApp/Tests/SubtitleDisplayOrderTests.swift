@@ -143,6 +143,12 @@ final class SubtitleDisplayOrderTests: XCTestCase {
         XCTAssertEqual(SubtitleDisplayOrder.canonicalLanguageKey("en-US"), "en")
         XCTAssertEqual(SubtitleDisplayOrder.canonicalLanguageKey("pt_BR"), "pt")
         XCTAssertEqual(SubtitleDisplayOrder.canonicalLanguageKey("spa"), "es")
+        // Languages the settings offer, by the tags files carry.
+        XCTAssertEqual(SubtitleDisplayOrder.canonicalLanguageKey("hrv"), "hr")
+        XCTAssertEqual(SubtitleDisplayOrder.canonicalLanguageKey("per"), "fa")
+        XCTAssertEqual(SubtitleDisplayOrder.canonicalLanguageKey("fas"), "fa")
+        XCTAssertEqual(SubtitleDisplayOrder.canonicalLanguageKey("tam"), "ta")
+        XCTAssertEqual(SubtitleDisplayOrder.canonicalLanguageKey("nob"), "no")
         XCTAssertEqual(SubtitleDisplayOrder.canonicalLanguageKey("xyz"), "xyz")
         XCTAssertNil(SubtitleDisplayOrder.canonicalLanguageKey("und"))
         XCTAssertNil(SubtitleDisplayOrder.canonicalLanguageKey(""))

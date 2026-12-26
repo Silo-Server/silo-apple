@@ -100,6 +100,13 @@ struct SubtitleFontFamilyPreset: RawRepresentable, Codable, CaseIterable, Hashab
         return legacy + systemPresets
     }()
 
+    /// The families a picker offers. `current` leads when this device doesn't
+    /// have it: the style follows the profile, so it can name a font picked on
+    /// another device.
+    static func choices(including current: SubtitleFontFamilyPreset) -> [SubtitleFontFamilyPreset] {
+        allCases.contains(current) ? allCases : [current] + allCases
+    }
+
     var id: String { rawValue }
 
     /// The catalog name of a generic family; nil for an installed family,

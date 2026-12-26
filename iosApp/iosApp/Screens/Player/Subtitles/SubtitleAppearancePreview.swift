@@ -69,8 +69,8 @@ struct SubtitleAppearancePreview: View {
 
     private var glyphText: some View {
         let systemEdge = appearance.systemTextEdgeStyle
-        let hasOutline = appearance.textOutline || appearance.backgroundStyle == .outline
-            || systemEdge == .uniform
+        // A device caption edge replaces the outline, as in playback.
+        let hasOutline = systemEdge.map { $0 == .uniform } ?? appearance.hasOutline
         let outlineColor = hasOutline ? Color(hex: appearance.textOutlineColor) : .clear
         // Four hard directional shadows approximate the cue overlay's uniform glyph
         // outline; a soft radius reads as a glow instead. The shared

@@ -353,7 +353,12 @@ class PlayerViewModel {
     /// Counts the viewer's subtitle picks, so a pick waiting on its replan
     /// can tell whether a newer one has replaced it.
     @ObservationIgnored
-    private var subtitlePickGeneration = 0
+    private(set) var subtitlePickGeneration = 0
+    /// The viewer's last subtitle choice: which pick it was, and whether it
+    /// was the live AI track rather than a real one or Off. What the player
+    /// selects on its own is no choice, and a refused pick is taken back.
+    @ObservationIgnored
+    private var viewerSubtitlePick = (generation: 0, isLive: false)
     private let scrubPreviewProvider: AetherScrubPreviewProvider
     /// Fetches the server's seek-bar previews for `serverTrickplayKey`, the
     /// item and file they belong to.
@@ -1444,7 +1449,9 @@ class PlayerViewModel {
             },
             replanOntoStoredSubtitle: { [weak self] subtitle, ordinal in
                 self?.replanOntoStoredSubtitle(subtitle, ordinal: ordinal) ?? false
-            }
+            },
+            subtitlePickGeneration: { [weak self] in self?.subtitlePickGeneration ?? 0 },
+            viewerPickedSubtitle: { [weak self] in self?.viewerPickedSubtitle(since: $0) ?? false }
         )
     }
 
@@ -1517,7 +1524,7 @@ class PlayerViewModel {
             sink: sink,
             // The coordinator snapshots the live `selectedSubtitleId` at
             // `started` (the selection it restores on failure).
-            selectionSnapshot: { [weak self] in self?.selectedSubtitleId }
+            selectionSnapshot: { [weak self] in self?.selectedRealSubtitleId }
         )
     }
     private var hideControlsTask: Task<Void, Never>?
@@ -1776,10 +1783,18 @@ class PlayerViewModel {
     /// Seamless live→persisted swap: the synthetic AI-live track id whose row
     /// is closed only after the handed-off persisted track is selected.
     private var pendingLiveSubtitleCloseTrackId: Int64?
+    /// The real selection, or Off, when the live AI track was installed.
+    private var subtitleBeforeLiveTrack: Int64?
+    /// The selection, or what a live AI track took the place of.
+    private var selectedRealSubtitleId: Int64? {
+        selectedSubtitleId.map(SubtitleTrackIdSpace.isAILive) == true ? subtitleBeforeLiveTrack : selectedSubtitleId
+    }
     /// Bounded fallback timer that closes a deferred live track if the persisted
     /// selection never lands. Cancelled when the seamless close fires or on
     /// cleanup.
     private var deferredLiveSubtitleCloseTask: Task<Void, Never>?
+    /// How long that timer waits. Internal for tests.
+    @ObservationIgnored var deferredLiveSubtitleCloseWait: Duration = .seconds(5)
     /// Snapshot of the server-cascaded subtitle prefs for the currently
     /// loaded content. Captured from `WatchDetail.effective_*` at
     /// session-start time and consumed once the player reports its
@@ -3930,7 +3945,10 @@ class PlayerViewModel {
             var restoredDirectPlanEnded = false
             @MainActor func finishReplan() {
                 guard self.finishProtocolV3Replacement(generation: currentStreamLoadGeneration) else { return }
-                if let subtitlePick, !refusedSubtitlePick {
+                if refusedSubtitlePick {
+                    self.leaveClosedLiveSubtitleTrack()
+                    self.subtitleAI.viewerPickWasRefused()
+                } else if let subtitlePick {
                     self.settleSubtitlePick(subtitlePick, adopted: adoptedPlan)
                 }
                 if keepsCurrentPlan {
@@ -4078,7 +4096,16 @@ class PlayerViewModel {
                 self.activePreparedProtocolV3 = prepared.protocolV3
                 if targetsSubtitle || classification == "subtitle_track_changed" {
                     // A pick made while this report was out stays the selection.
-                    if !self.protocolV3LocalPickDuringReport { self.localProtocolV3SubtitleSelection = nil }
+                    if !self.protocolV3LocalPickDuringReport {
+                        self.localProtocolV3SubtitleSelection = nil
+                    } else if self.localProtocolV3SubtitleSelection == nil, let plan = prepared.protocolV3?.plan,
+                              let added = self.locallyRegisteredSidecarSubtitleTracks
+                                  .first(where: { $0.trackId == self.selectedSubtitleId }) {
+                        // A subtitle added in the meantime had no place in the
+                        // earlier plan. If this one lists it, it is a local
+                        // choice like any other.
+                        self.localProtocolV3SubtitleSelection = ProtocolV3SubtitleSelection(track: added, plan: plan)
+                    }
                 } else if priorPreparedProtocolV3?.plan.effectiveMediaFileId != prepared.protocolV3?.plan.effectiveMediaFileId,
                           case .track? = self.localProtocolV3SubtitleSelection {
                     // A non-seek replan can choose another edition. The server
@@ -7395,6 +7422,7 @@ class PlayerViewModel {
             preferredSidecarSubtitleTrackId: request.preferredSidecarSubtitleTrackId,
             preferredProtocolV3SubtitleIndex: request.preferredProtocolV3SubtitleIndex
         )
+        if isSwitchingContent { subtitleAI.reset() }
         if let carriedViewerChoices { viewerChoices = carriedViewerChoices }
         // No engine event arrives while the replacement session is prepared,
         // so hand the pill the stall now. A same-content reload keeps the
@@ -10318,6 +10346,7 @@ class PlayerViewModel {
         let pendingServerRenderedSubtitleTrackId: Int64?
         let hasExplicitSubtitleChoice: Bool
         let subtitlePickedDuringPlayback: Bool
+        var viewerSubtitlePick = (generation: 0, isLive: false)
     }
 
     private func captureSubtitleSelection() -> SubtitleSelectionRollback {
@@ -10328,7 +10357,8 @@ class PlayerViewModel {
             pendingSidecarSubtitleTrackId: pendingSidecarSubtitleTrackId,
             pendingServerRenderedSubtitleTrackId: pendingServerRenderedSubtitleTrackId,
             hasExplicitSubtitleChoice: hasExplicitSubtitleChoice,
-            subtitlePickedDuringPlayback: subtitlePickedDuringPlayback
+            subtitlePickedDuringPlayback: subtitlePickedDuringPlayback,
+            viewerSubtitlePick: viewerSubtitlePick
         )
     }
 
@@ -10339,6 +10369,7 @@ class PlayerViewModel {
         pendingServerRenderedSubtitleTrackId = prior.pendingServerRenderedSubtitleTrackId
         hasExplicitSubtitleChoice = prior.hasExplicitSubtitleChoice
         subtitlePickedDuringPlayback = prior.subtitlePickedDuringPlayback
+        viewerSubtitlePick = prior.viewerSubtitlePick
         if selectedSecondarySubtitleId != prior.selectedSecondarySubtitleId {
             selectedSecondarySubtitleId = prior.selectedSecondarySubtitleId
             applySecondarySubtitleTrackSelection(prior.selectedSecondarySubtitleId)
@@ -10366,7 +10397,9 @@ class PlayerViewModel {
     private func choosePrimarySubtitle(_ track: PlayerTrack?, savesPreference: Bool) {
         defer { scheduleHideControls() }
         let prior = captureSubtitleSelection()
+        let isLive = track.map { SubtitleTrackIdSpace.isAILive($0.trackId) } ?? false
         subtitlePickGeneration &+= 1
+        if savesPreference { viewerSubtitlePick = (subtitlePickGeneration, isLive) }
         hasExplicitSubtitleChoice = true
         subtitlePickedDuringPlayback = true
         pendingSubtitleFfIndex = track == nil ? -1 : nil
@@ -10385,7 +10418,6 @@ class PlayerViewModel {
             Self.logger.info("[CMP-SUB] disable primary subtitles")
         }
 
-        let isLive = track.map { SubtitleTrackIdSpace.isAILive($0.trackId) } ?? false
         if activePreparedProtocolV3 != nil, !isLive {
             if applyLocalProtocolV3SubtitleSelection(track, reason: "user_selection") {
                 if savesPreference { persistSubtitleSelection(track) }
@@ -10432,17 +10464,27 @@ class PlayerViewModel {
             return
         }
 
-        if track != nil {
-            if protocolV3ReplanIsReport {
-                // A report already in flight may not replace this newer pick.
-                protocolV3LocalPickDuringReport = true
-                pendingProtocolV3SubtitleReport = nil
-                pendingProtocolV3TrackChange = Self.queuedTrackChangeAfterSubtitlePick(pendingProtocolV3TrackChange)
-            }
-            localProtocolV3SubtitleSelection = nil
-        }
+        if track != nil { leaveLocalProtocolV3SubtitleSelection() }
         if savesPreference { persistSubtitleSelection(track) }
         applySubtitleTrackSelection(track?.trackId, reason: "user_selection")
+    }
+
+    /// The subtitle now picked is none of the plan's, so no local choice
+    /// among those stands.
+    private func leaveLocalProtocolV3SubtitleSelection() {
+        if protocolV3ReplanIsReport {
+            // A report already in flight may not replace this newer pick.
+            protocolV3LocalPickDuringReport = true
+            pendingProtocolV3SubtitleReport = nil
+            pendingProtocolV3TrackChange = Self.queuedTrackChangeAfterSubtitlePick(pendingProtocolV3TrackChange)
+        }
+        localProtocolV3SubtitleSelection = nil
+    }
+
+    /// Whether the viewer chose a real subtitle, or Off, after the pick
+    /// numbered `generation`, and has not gone back to the live AI track.
+    func viewerPickedSubtitle(since generation: Int) -> Bool {
+        viewerSubtitlePick.generation > generation && !viewerSubtitlePick.isLive
     }
 
     /// Server pref key for remembering explicit track picks while
@@ -10702,12 +10744,15 @@ class PlayerViewModel {
                 self.subtitleSync.remember(listing[position])
                 guard let context = self.makeSubtitleHandoffContext() else { return false }
                 let ordinal = context.ordinals.ordinal(at: position, in: listing)
-                guard let descriptor = listing[position].synthesizedDescriptor(
+                if let descriptor = listing[position].synthesizedDescriptor(
                     sessionId: context.sessionId, ordinal: ordinal, resolveURL: context.resolveURL
-                ) else {
-                    return self.replanOntoStoredSubtitle(listing[position], ordinal: ordinal)
+                ) {
+                    self.subtitlePickGeneration &+= 1
+                    self.registerCompletedAISubtitle(descriptor, autoSelect: true)
+                } else if !self.replanOntoStoredSubtitle(listing[position], ordinal: ordinal) {
+                    return false
                 }
-                self.registerCompletedAISubtitle(descriptor, autoSelect: true)
+                self.viewerSubtitlePick = (self.subtitlePickGeneration, false)
                 return true
             }
         )
@@ -10999,6 +11044,7 @@ class PlayerViewModel {
                 label: descriptor.label,
                 source: descriptor.source,
                 forced: descriptor.forced,
+                hearingImpaired: descriptor.isHearingImpaired,
                 url: descriptor.url.absoluteString
             ))
         }
@@ -11009,6 +11055,11 @@ class PlayerViewModel {
         let trackId = SubtitleTrackIdSpace.makeSidecarTrackId(urlIndex: descriptor.index)
         if autoSelect {
             pendingSidecarSubtitleTrackId = trackId
+            // The viewer asked for this one, so it replaces the choice on now,
+            // and Auto, which runs as soon as the row is in, leaves it alone.
+            hasExplicitSubtitleChoice = true
+            subtitlePickedDuringPlayback = true
+            leaveLocalProtocolV3SubtitleSelection()
         }
 
         Self.logger.info(
@@ -11054,6 +11105,12 @@ class PlayerViewModel {
     /// row. Returns the live track id.
     @discardableResult
     func installLiveSubtitleTrackRow(ordinal: Int, label: String?, language: String?) -> Int64 {
+        // One buffer holds the live cues, and it now belongs to this track. An
+        // earlier one still waiting to close only loses its row.
+        if let previousId = takeDeferredLiveSubtitleClose() {
+            removeLiveSubtitleTrackRow(trackId: previousId)
+        }
+        subtitleBeforeLiveTrack = selectedRealSubtitleId
         openLiveSubtitleTrack()
         return appendLiveSubtitleTrack(ordinal: ordinal, label: label, language: language)
     }
@@ -11062,7 +11119,7 @@ class PlayerViewModel {
     /// handled in the backends).
     func selectLiveSubtitleTrack(trackId: Int64) {
         if let track = subtitleTracks.first(where: { $0.trackId == trackId }) {
-            selectSubtitle(track)
+            selectSubtitle(track, savesPreference: false)
         }
     }
 
@@ -11085,7 +11142,7 @@ class PlayerViewModel {
     /// than synchronously. A bounded fallback timer guarantees the row is never
     /// stranded if the persisted selection never lands (e.g. the handoff listing
     /// fetch failed after the server reported completion): the live track is
-    /// closed anyway once the window elapses.
+    /// closed anyway once the window elapses, and the earlier one comes back.
     func armDeferredLiveSubtitleClose(trackId: Int64) {
         // Single-slot pending id: if a DIFFERENT live track is still awaiting its
         // deferred close when a second job completes back-to-back, overwriting the
@@ -11099,15 +11156,16 @@ class PlayerViewModel {
         pendingLiveSubtitleCloseTrackId = trackId
         deferredLiveSubtitleCloseTask?.cancel()
         deferredLiveSubtitleCloseTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(5))
+            guard let wait = self?.deferredLiveSubtitleCloseWait else { return }
+            try? await Task.sleep(for: wait)
             guard let self, !Task.isCancelled else { return }
             // Selection never landed — close the orphaned live row as a fallback
-            // and clear any lingering live selection.
+            // and replace any lingering live selection.
             guard self.pendingLiveSubtitleCloseTrackId == trackId else { return }
             self.pendingLiveSubtitleCloseTrackId = nil
             self.closeLiveSubtitleTrackRow(trackId: trackId)
-            if self.selectedSubtitleId.map(SubtitleTrackIdSpace.isAILive) == true {
-                self.disableSubtitles(savesPreference: false)
+            if self.selectedSubtitleId == trackId {
+                self.restoreLiveSubtitleSelection(self.subtitleBeforeLiveTrack)
             }
             Self.logger.warning("[AI-SUB] deferred live-track close fired on fallback timeout (persisted selection never landed)")
         }
@@ -11117,27 +11175,44 @@ class PlayerViewModel {
     /// inventory publishes the persisted sidecar selection, so the swap is
     /// seamless (selection has already moved off the live row).
     private func performDeferredLiveSubtitleCloseIfNeeded() {
-        guard let trackId = pendingLiveSubtitleCloseTrackId else { return }
-        pendingLiveSubtitleCloseTrackId = nil
-        deferredLiveSubtitleCloseTask?.cancel()
-        deferredLiveSubtitleCloseTask = nil
+        guard let trackId = takeDeferredLiveSubtitleClose() else { return }
         closeLiveSubtitleTrackRow(trackId: trackId)
     }
 
+    /// Ends the wait of a deferred live-track close, if armed, and returns
+    /// the track that waited.
+    private func takeDeferredLiveSubtitleClose() -> Int64? {
+        guard let trackId = pendingLiveSubtitleCloseTrackId else { return nil }
+        pendingLiveSubtitleCloseTrackId = nil
+        deferredLiveSubtitleCloseTask?.cancel()
+        deferredLiveSubtitleCloseTask = nil
+        return trackId
+    }
+
     /// Restore a prior subtitle selection (or disable if there was none).
-    /// Selecting an AI-live id is refused — that track is being torn down.
+    /// Only a live track gives way to it: Off or another track was the
+    /// viewer's own choice since the job began, and stays. Selecting an
+    /// AI-live id is refused — that track is being torn down.
     func restoreLiveSubtitleSelection(_ trackId: Int64?) {
+        guard selectedSubtitleId.map(SubtitleTrackIdSpace.isAILive) == true else { return }
+        // The live track is going away, so a refused plan for what replaces
+        // it must not roll back to it.
+        selectedSubtitleId = nil
         guard let trackId,
               !SubtitleTrackIdSpace.isAILive(trackId),
               let track = subtitleTracks.first(where: { $0.trackId == trackId }) else {
-            // Only actively disable if a live track is still the selection; a
-            // restore to "none" shouldn't clobber a selection the user changed.
-            if selectedSubtitleId.map(SubtitleTrackIdSpace.isAILive) == true {
-                disableSubtitles(savesPreference: false)
-            }
+            disableSubtitles(savesPreference: false)
             return
         }
         selectSubtitle(track, savesPreference: false)
+    }
+
+    /// A refused pick goes back to the selection it replaced. A live track
+    /// that closed in the meantime has no row, so the subtitle from before it
+    /// comes back instead.
+    private func leaveClosedLiveSubtitleTrack() {
+        guard !subtitleTracks.contains(where: { $0.trackId == selectedSubtitleId }) else { return }
+        restoreLiveSubtitleSelection(subtitleBeforeLiveTrack)
     }
 
     /// The "Preparing subtitles" notice shown while the first live cues land.
@@ -15215,9 +15290,9 @@ extension PlayerViewModel {
         publishWatchPartySnapshot()
     }
 
-    fileprivate func resumeAfterLocalPreparation() {
+    fileprivate func resumeAfterLocalPreparation(playing: Bool = true) {
         watchPartyLocalPreparation = false
-        if !isWatchPartyPlayback { aetherPlaybackController.play() }
+        if playing, !isWatchPartyPlayback { aetherPlaybackController.play() }
         publishWatchPartySnapshot()
         // A party member does not resume locally; the room brings it back to
         // the shared position and play state.
@@ -15227,18 +15302,29 @@ extension PlayerViewModel {
 
 // MARK: - Live AI subtitle coordinator adapters
 
-/// `LivePlaybackControls` over the VM's playback transport. The coordinator is
-/// the single owner of pause/resume intent during a live job; this adapter
-/// just forwards. Holds the VM weakly so a torn-down player can't be revived
+/// `LivePlaybackControls` over the VM's playback transport. The coordinator
+/// ends the pause it made; a Play or Pause the viewer pressed since then
+/// outranks that. Holds the VM weakly so a torn-down player can't be revived
 /// by a late coordinator call.
 @MainActor
 private final class LiveSubtitlePlaybackAdapter: LivePlaybackControls {
     private weak var owner: PlayerViewModel?
+    private var viewerCommandCountAtPause: UInt64 = 0
 
     init(owner: PlayerViewModel) { self.owner = owner }
 
-    func pause() { owner?.pauseForLocalPreparation() }
-    func play() { owner?.resumeAfterLocalPreparation() }
+    func pause() {
+        guard let owner else { return }
+        viewerCommandCountAtPause = owner.viewerTransportCommandCount
+        owner.pauseForLocalPreparation()
+    }
+
+    func play() {
+        guard let owner else { return }
+        owner.resumeAfterLocalPreparation(
+            playing: owner.playIntent(since: viewerCommandCountAtPause, fallback: true)
+        )
+    }
     var isPlaying: Bool { owner?.isPlaying ?? false }
 }
 
@@ -15316,6 +15402,9 @@ private final class LiveSubtitleSinkAdapter: LiveSubtitleSink {
 
     func selectLive(trackKey: String) {
         guard let owner, let trackId = installedTrackId, installedTrackKey == trackKey else { return }
+        // A queued job can start after the viewer moved on. Its live row is
+        // in the picker then, and what they picked stays on.
+        guard !owner.subtitleAI.viewerPickedSinceSubmit else { return }
         owner.selectLiveSubtitleTrack(trackId: trackId)
     }
 

@@ -5,7 +5,7 @@
 //  Controller-level tests for the poller-vs-websocket completion race — the
 //  highest-risk seam in the AI subtitle pipeline. The
 //  websocket `completed` path and the poller-authority terminal path BOTH route
-//  through `completePersistedHandoff`, guarded by the `handoffJobId` latch, so
+//  through `completePersistedHandoff`, guarded by the `handedOffJobIds` latch, so
 //  the persisted track must register EXACTLY once regardless of which driver
 //  wins — and in every ordering the live coordinator must close its synthetic
 //  track and reach `.completed` (so a dropped socket never strands the viewer
@@ -48,10 +48,12 @@ final class SubtitleAIControllerTests: XCTestCase {
         func closeLiveTrackAfterPersistedSelected(trackKey: String) {
             closeCount += 1; closedKeys.append(trackKey)
         }
-        func restorePriorSelection(_ selection: Int64?) {}
+        private(set) var restored: [Int64?] = []
+        private(set) var failureNotices: [String] = []
+        func restorePriorSelection(_ selection: Int64?) { restored.append(selection) }
         func registerPersisted(subtitleId: Int) { registerCount += 1; lastRegisteredId = subtitleId }
         func showPreparingNotice() {}
-        func showFailureNotice(_ message: String) {}
+        func showFailureNotice(_ message: String) { failureNotices.append(message) }
     }
 
     /// Clock whose scheduled action is fired (or cancelled) on demand.
@@ -102,7 +104,10 @@ final class SubtitleAIControllerTests: XCTestCase {
         mediaFileId: Int = 1,
         downloaded: [DownloadedSubtitle],
         isPlaying: Bool = true,
+        priorSelection: Int64? = nil,
+        fetch: (@Sendable (Int) async throws -> [DownloadedSubtitle])? = nil,
         servesNewRows: Bool = true,
+        viewerPickedMeanwhile: @escaping @MainActor () -> Bool = { false },
         replanOntoStoredSubtitle: @escaping @MainActor (DownloadedSubtitle, Int) -> Bool = { _, _ in false }
     ) -> Harness {
         let controls = FakeControls(isPlaying: isPlaying)
@@ -112,7 +117,7 @@ final class SubtitleAIControllerTests: XCTestCase {
             controls: controls,
             sink: sink,
             clock: clock,
-            selectionSnapshot: { nil }
+            selectionSnapshot: { priorSelection }
         )
 
         let counters = HandoffCounters()
@@ -134,7 +139,8 @@ final class SubtitleAIControllerTests: XCTestCase {
                 counters.recordOnly(index: descriptor.index)
             },
             replanOntoStoredSubtitle: replanOntoStoredSubtitle,
-            downloadedSubtitlesFetch: { _ in downloaded }
+            viewerPickedSubtitle: { _ in viewerPickedMeanwhile() },
+            downloadedSubtitlesFetch: fetch ?? { _ in downloaded }
         )
         return Harness(
             controller: controller,
@@ -204,6 +210,45 @@ final class SubtitleAIControllerTests: XCTestCase {
                 }
             }
             waiters = remaining
+        }
+    }
+
+    private actor CallCounter {
+        private var count = 0
+        func next() -> Int { count += 1; return count }
+    }
+
+    /// Holds listing fetches until the test lets them through, in order.
+    private actor FetchGate {
+        private var held: [CheckedContinuation<Void, Never>] = []
+        private var arrived = 0
+        private var isOpen = false
+        private var watchers: [(Int, CheckedContinuation<Void, Never>)] = []
+
+        func wait() async {
+            arrived += 1
+            watchers.removeAll { target, watcher in
+                guard arrived >= target else { return false }
+                watcher.resume()
+                return true
+            }
+            guard !isOpen else { return }
+            await withCheckedContinuation { held.append($0) }
+        }
+
+        func waitUntilHeld(_ count: Int) async {
+            guard arrived < count else { return }
+            await withCheckedContinuation { watchers.append((count, $0)) }
+        }
+
+        func releaseNext() {
+            if !held.isEmpty { held.removeFirst().resume() }
+        }
+
+        func openAll() {
+            isOpen = true
+            held.forEach { $0.resume() }
+            held = []
         }
     }
 
@@ -282,6 +327,62 @@ final class SubtitleAIControllerTests: XCTestCase {
         XCTAssertEqual(replanned, ["555@3"])
         XCTAssertEqual(h.registerSelectCount(), 0)
         XCTAssertEqual(h.controller.phase, .completed)
+    }
+
+    /// A plan that can't be asked for ends like any other subtitle that
+    /// can't be added.
+    func testAReplanThatCannotStartRestoresTheEarlierSubtitle() async throws {
+        let h = makeHarness(downloaded: [persisted(id: 555)], priorSelection: 7, servesNewRows: false)
+        h.controller.seedAcceptedJobForTesting(runningJob(id: "42"))
+        h.controller.handle(started("ai-42"))
+        h.controller.handle(cues("ai-42"))
+        h.controller.handle(completedEvent("ai-42", subtitleId: 555))
+        h.controller.completeLivePersistedHandoff(subtitleId: 555)
+        try await Task.sleep(for: .milliseconds(50))
+        h.controller.deliverPollerTerminalForTesting(completedJob(id: "42", resultSubtitleId: 555))
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(h.sink.restored, [7])
+        XCTAssertEqual(h.sink.failureNotices.count, 1)
+        XCTAssertEqual(h.controller.phase, .failed)
+    }
+
+    /// Off, or another subtitle, picked while the job ran stays on: the
+    /// finished one is added without being selected, and on Silo Direct,
+    /// which would need a new plan for it, it waits for the next plan.
+    func testAFinishedJobLeavesTheViewersNewerPickOn() async throws {
+        for servesNewRows in [true, false] {
+            var replanned = false
+            let h = makeHarness(
+                downloaded: [persisted(id: 555)], priorSelection: 7,
+                servesNewRows: servesNewRows, viewerPickedMeanwhile: { true }
+            ) { _, _ in
+                replanned = true
+                return true
+            }
+            h.controller.seedAcceptedJobForTesting(runningJob(id: "42"))
+            h.controller.deliverPollerTerminalForTesting(completedJob(id: "42", resultSubtitleId: 555))
+            try await Task.sleep(for: .milliseconds(50))
+            XCTAssertFalse(replanned)
+            XCTAssertEqual(h.registerSelectCount(), 0)
+            XCTAssertEqual(h.registerOnlyCount(), servesNewRows ? 1 : 0)
+            XCTAssertEqual(h.controller.phase, .completed)
+            XCTAssertEqual(h.sink.failureNotices, [])
+        }
+    }
+
+    /// The pick a finished job gave way to can still be refused.
+    func testAFinishedJobTurnsOnAfterAllWhenTheViewersPickIsRefused() async throws {
+        var isPicked = true
+        let h = makeHarness(downloaded: [persisted(id: 555)], viewerPickedMeanwhile: { isPicked })
+        h.controller.seedAcceptedJobForTesting(runningJob(id: "42"))
+        h.controller.deliverPollerTerminalForTesting(completedJob(id: "42", resultSubtitleId: 555))
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(h.registerSelectCount(), 0)
+        isPicked = false
+        h.controller.viewerPickWasRefused()
+        h.controller.viewerPickWasRefused()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(h.registerSelectCount(), 1)
     }
 
     // MARK: - (b) poller-completed-then-websocket
@@ -397,6 +498,118 @@ final class SubtitleAIControllerTests: XCTestCase {
         XCTAssertEqual(h.registerOnlyCount(), 1, "different ready id registered once (register-only)")
         // next ordinal (3) + unpublished rows before id 900 in the listing (1) == combined index 4.
         XCTAssertEqual(h.lastRegisterOnlyIndex(), 4)
+    }
+
+    /// The server sends `completed` and `ready` back to back. When the
+    /// broadcast's listing lands after the job's own, the poller's completed
+    /// snapshot must still know the job was handed off: selecting it again
+    /// would undo what the viewer picked since.
+    func testReadyRacingTheOwnHandoffDoesNotLetThePollerSelectAgain() async throws {
+        let listing = [persisted(id: 555)]
+        let fetches = FetchGate()
+        let h = makeHarness(downloaded: [], fetch: { _ in
+            await fetches.wait()
+            return listing
+        })
+        h.controller.seedAcceptedJobForTesting(runningJob(id: "42"))
+        h.controller.handle(started("ai-42"))
+        h.controller.handle(cues("ai-42"))
+        h.controller.handle(completedEvent("ai-42", subtitleId: 555))
+        h.controller.completeLivePersistedHandoff(subtitleId: 555)
+        await fetches.waitUntilHeld(1)
+        h.controller.handle(readyEvent(subtitleId: 555))
+        try await Task.sleep(for: .milliseconds(50))
+        await fetches.releaseNext()
+        await h.waitForRegisterSelectCount(1)
+        await fetches.openAll()
+        try await Task.sleep(for: .milliseconds(50))
+
+        h.controller.deliverPollerTerminalForTesting(completedJob(id: "42", resultSubtitleId: 555))
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(h.registerSelectCount(), 1)
+    }
+
+    /// The live track is gone once the server reports completion, so a
+    /// finished subtitle that can't be added has to say so and put the
+    /// earlier one back.
+    func testAFailedHandoffAfterALiveCompletionRestoresTheEarlierSubtitle() async throws {
+        let h = makeHarness(downloaded: [], priorSelection: 7)
+        h.controller.seedAcceptedJobForTesting(runningJob(id: "42"))
+        h.controller.handle(started("ai-42"))
+        h.controller.handle(cues("ai-42"))
+        h.controller.handle(completedEvent("ai-42", subtitleId: 555))
+        h.controller.completeLivePersistedHandoff(subtitleId: 555)
+        try await Task.sleep(for: .milliseconds(50))
+        // The poller retries the same handoff, and the listing still lacks it.
+        h.controller.deliverPollerTerminalForTesting(completedJob(id: "42", resultSubtitleId: 555))
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(h.sink.restored, [7])
+        XCTAssertEqual(h.sink.failureNotices.count, 1)
+    }
+
+    /// The retry can fail while the first attempt's listing is only slow.
+    func testASlowHandoffStillWinsAfterThePollersRetryFails() async throws {
+        let listing = [persisted(id: 555)]
+        let slow = FetchGate()
+        let calls = CallCounter()
+        let h = makeHarness(downloaded: [], priorSelection: 7, fetch: { _ in
+            guard await calls.next() == 1 else { return [] }
+            await slow.wait()
+            return listing
+        })
+        h.controller.seedAcceptedJobForTesting(runningJob(id: "42"))
+        h.controller.handle(started("ai-42"))
+        h.controller.handle(cues("ai-42"))
+        h.controller.handle(completedEvent("ai-42", subtitleId: 555))
+        h.controller.completeLivePersistedHandoff(subtitleId: 555)
+        await slow.waitUntilHeld(1)
+        h.controller.deliverPollerTerminalForTesting(completedJob(id: "42", resultSubtitleId: 555))
+        try await Task.sleep(for: .milliseconds(50))
+        await slow.openAll()
+        await h.waitForRegisterSelectCount(1)
+        XCTAssertEqual(h.sink.restored, [])
+        XCTAssertEqual(h.sink.failureNotices, [])
+    }
+
+    /// Both listings can be out at once. After one added the track, an empty
+    /// second one must not turn the finished job into a failed one.
+    func testAnEmptySecondListingDoesNotFailAFinishedJob() async throws {
+        let listing = [persisted(id: 555)]
+        let gate = FetchGate()
+        let calls = CallCounter()
+        let h = makeHarness(downloaded: [], fetch: { _ in
+            let isFirst = await calls.next() == 1
+            await gate.wait()
+            return isFirst ? listing : []
+        })
+        h.controller.seedAcceptedJobForTesting(runningJob(id: "42"))
+        h.controller.handle(started("ai-42"))
+        h.controller.handle(cues("ai-42"))
+        h.controller.handle(completedEvent("ai-42", subtitleId: 555))
+        h.controller.completeLivePersistedHandoff(subtitleId: 555)
+        await gate.waitUntilHeld(1)
+        h.controller.deliverPollerTerminalForTesting(completedJob(id: "42", resultSubtitleId: 555))
+        await gate.waitUntilHeld(2)
+        await gate.releaseNext()
+        await h.waitForRegisterSelectCount(1)
+        await gate.openAll()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(h.controller.phase, .completed)
+        XCTAssertEqual(h.sink.failureNotices, [])
+    }
+
+    /// The job ran on file 1, and file 2 plays by the time it finishes. Its
+    /// live track goes too, since nothing else will close it.
+    func testAJobThatFinishesOnAnotherFileAddsNothingThere() async throws {
+        let h = makeHarness(mediaFileId: 2, downloaded: [persisted(id: 555)])
+        h.controller.seedAcceptedJobForTesting(runningJob(id: "42"))
+        h.controller.handle(started("ai-42"))
+        h.controller.handle(cues("ai-42"))
+        h.controller.deliverPollerTerminalForTesting(completedJob(id: "42", resultSubtitleId: 555))
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(h.registerSelectCount(), 0)
+        XCTAssertEqual(h.sink.closedKeys, ["ai-42"])
+        XCTAssertEqual(h.sink.failureNotices, [])
     }
 
     // MARK: - (d) early-frame buffering (M5)

@@ -1391,9 +1391,7 @@ actor PlaybackSessionBridge {
             // default track; the sidecar route also promotes a forced track.
             // Freeze that deterministic choice into the plan up front. A
             // track the server can't deliver would refuse the whole start.
-            let deliverable = candidates.filter { !$0.hasUnsupportedFormat }
-            selected = deliverable.first(where: { $0.isDefault })
-                ?? deliverable.first(where: { $0.isForced })
+            selected = SubtitleAutoResolver.fileDefault(in: candidates)
         }
         guard let selected else {
             return InitialProtocolV3SubtitleIntent(ffmpegStreamIndex: nil, combinedIndex: nil)

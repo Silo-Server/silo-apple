@@ -638,6 +638,72 @@ final class PlaybackMediaTransportTests: XCTestCase {
         }
     }
 
+    /// The plan that turns a finished AI subtitle on replaces the live track.
+    /// Refused after that track closed, it must not leave the picker on it,
+    /// and neither may a refused plan for what comes back instead.
+    @MainActor
+    func testARefusedPlanForAFinishedAISubtitleBringsTheEarlierOneBack() async throws {
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        _ = try playDirectPlan(on: model)
+        model.adoptReplannedVersion(try XCTUnwrap(watchDetail().versions.first))
+        model.deferredLiveSubtitleCloseWait = .milliseconds(1)
+        let live = model.installLiveSubtitleTrackRow(ordinal: 0, label: "Spanish", language: "es")
+        model.selectLiveSubtitleTrack(trackId: live)
+        var refusals = 0
+        model.replanWillAsk = {
+            try await Task.sleep(for: .milliseconds(100))
+            refusals += 1
+            throw PlaybackV3SubtitleRefusal(reason: "subtitle_unavailable", message: "refused")
+        }
+
+        let row = DownloadedSubtitle(id: "10", mediaFileId: 42, provider: "ai", language: "es", format: "srt")
+        XCTAssertTrue(model.replanOntoStoredSubtitle(row, ordinal: 5))
+        model.armDeferredLiveSubtitleClose(trackId: live)
+        for _ in 0..<200 where refusals < 2 { try? await Task.sleep(for: .milliseconds(10)) }
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(refusals, 2)
+        XCTAssertFalse(model.subtitleTracks.contains { $0.trackId == live })
+        XCTAssertNil(model.selectedSubtitleId, "subtitles were off before the job")
+    }
+
+    /// The live track can be lost while the server still decides on a subtitle
+    /// the viewer picked over it. Refused, that pick has no live track to go
+    /// back to, so the subtitle from before the job returns.
+    @MainActor
+    func testAPickRefusedAfterTheLiveTrackWasLostBringsTheEarlierSubtitleBack() async throws {
+        func row(_ index: Int, _ language: String) -> PlayerTrack {
+            PlayerTrack(
+                trackId: SubtitleTrackIdSpace.makeSidecarTrackId(urlIndex: index), kind: .sub, title: nil,
+                lang: language, codec: "srt", audioChannelCount: nil, bitrate: nil, isDefault: false,
+                isForced: false, isHearingImpaired: false, isExternal: true, isSelected: false, ffIndex: nil,
+                srcId: index)
+        }
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        _ = try playDirectPlan(on: model)
+        model.adoptReplannedVersion(try XCTUnwrap(watchDetail().versions.first))
+        let english = row(5, "en"), french = row(6, "fr")
+        model.subtitleTracks = [english, french]
+        model.selectedSubtitleId = english.trackId
+        let live = model.installLiveSubtitleTrackRow(ordinal: 0, label: "Spanish", language: "es")
+        model.selectLiveSubtitleTrack(trackId: live)
+        var requests = 0
+        model.replanWillAsk = {
+            requests += 1
+            guard requests == 1 else { return try await Task.sleep(for: .seconds(60)) }
+            try await Task.sleep(for: .milliseconds(100))
+            throw PlaybackV3SubtitleRefusal(reason: "subtitle_unavailable", message: "refused")
+        }
+
+        model.selectSubtitle(french)
+        model.closeLiveSubtitleTrackRow(trackId: live)
+        model.restoreLiveSubtitleSelection(english.trackId)
+        XCTAssertEqual(model.selectedSubtitleId, french.trackId, "the viewer's pick is still being asked for")
+        for _ in 0..<200 where requests < 2 { try? await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(model.selectedSubtitleId, english.trackId)
+    }
+
     func testThePathLabelComesFromThePlansOwnRoute() {
         XCTAssertEqual(PlaybackConnectionPathLabel(route: route(gateway: true, transport: .direct), usesLocalRoute: false), .direct)
         XCTAssertEqual(PlaybackConnectionPathLabel(route: route(gateway: false, transport: .regular), usesLocalRoute: true), .local)

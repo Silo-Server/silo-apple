@@ -21,7 +21,7 @@ final class AIModelDecodingTests: XCTestCase {
     func testSynthesizedDescriptorURLIndexAndExtSrt() {
         let sub = DownloadedSubtitle(
             id: "77", mediaFileId: 42, provider: "opensubtitles",
-            language: "es", format: "subrip", releaseName: "Movie.2020.1080p"
+            language: "es", format: "subrip", releaseName: "Movie.2020.1080p", hearingImpaired: true
         )
         let descriptor = sub.synthesizedDescriptor(
             sessionId: "sess-1",
@@ -36,6 +36,7 @@ final class AIModelDecodingTests: XCTestCase {
         XCTAssertTrue(descriptor?.codec == "subrip")
         XCTAssertTrue(descriptor?.language == "es")
         XCTAssertTrue(descriptor?.label == "Movie.2020.1080p (opensubtitles)")
+        XCTAssertEqual(descriptor?.isHearingImpaired, true)
     }
 
     /// ASS/SSA keep the raw `.ass` extension.
