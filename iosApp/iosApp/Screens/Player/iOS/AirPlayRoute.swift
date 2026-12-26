@@ -57,7 +57,8 @@ final class AirPlayRoute {
     /// with the one that was already on chooses nothing.
     func listClosed() async -> Bool {
         await refresh()
-        return device != nil && device != deviceBefore
+        guard let device else { return false }
+        return device.id != deviceBefore?.id
     }
 
     /// iOS tells the route only to an app with an active audio session. With

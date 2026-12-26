@@ -1078,6 +1078,7 @@ private struct ItemDetailPhoneContent: View {
     private func playOverAirPlayIfChosen() {
         guard let request = airPlayRequest else { return }
         airPlayRequest = nil
+        playerCleanupGeneration = PlayerCleanupBarrier.beginPlayback()
         router.presentPlayer(
             contentId: request.contentId, libraryId: libraryId, fileId: request.fileId,
             pinsVersion: request.pinsVersion == true, audioTrackIndex: request.audioTrackIndex,

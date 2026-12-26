@@ -723,7 +723,7 @@ final class PlaybackMediaTransportTests: XCTestCase {
     /// Looking at the system's list with a TV already on starts nothing.
     @MainActor
     func testOnlyAnotherAirPlayDeviceCountsAsChosen() async {
-        func device(_ id: String) -> AirPlayRoute.Device { .init(id: id, name: "TV") }
+        func device(_ id: String, name: String = "TV") -> AirPlayRoute.Device { .init(id: id, name: name) }
         func chooses(from before: AirPlayRoute.Device?, to after: AirPlayRoute.Device?) async -> Bool {
             var now = before
             let route = AirPlayRoute(current: { now })
@@ -737,6 +737,8 @@ final class PlaybackMediaTransportTests: XCTestCase {
         XCTAssertTrue(another)
         let same = await chooses(from: device("a"), to: device("a"))
         XCTAssertFalse(same)
+        let renamed = await chooses(from: device("a"), to: device("a", name: "Den"))
+        XCTAssertFalse(renamed)
         let back = await chooses(from: device("a"), to: nil)
         XCTAssertFalse(back)
         let none = await chooses(from: nil, to: nil)
