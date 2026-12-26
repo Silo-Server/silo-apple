@@ -151,22 +151,10 @@ enum SubtitleBackgroundStylePreset: String, Codable, CaseIterable, Identifiable 
     var label: String { AppLanguage.string(labelResource) }
 }
 
-enum SubtitlePositionPreset: String, Codable, CaseIterable, Identifiable {
+enum SubtitlePositionPreset: String, Codable, CaseIterable {
     case bottom
     case lowerThird = "lower-third"
     case top
-
-    var id: String { rawValue }
-
-    var labelResource: LocalizedStringResource {
-        switch self {
-        case .bottom: return .playerSubtitlesPositionBottom
-        case .lowerThird: return .playerSubtitlesPositionLowerThirdTitleCase
-        case .top: return .playerSubtitlesPositionTop
-        }
-    }
-
-    var label: String { AppLanguage.string(labelResource) }
 }
 
 /// Apple exposes five distinct caption edge treatments. This value is
