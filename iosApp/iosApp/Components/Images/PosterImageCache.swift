@@ -173,7 +173,12 @@ enum PosterImageCache {
     /// screen; whatever size it is later drawn at decodes locally.
     static func prefetchArtworkData(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
+        #if os(tvOS)
         dataPrefetcher.startPrefetching(with: artworkRequests(urls))
+        #else
+        let requests = artworkRequests(urls)
+        Task { @MainActor in dataPrefetcher.startPrefetching(with: requests) }
+        #endif
     }
 
     /// Full-size requests under each URL's artwork cache identity.
@@ -181,6 +186,9 @@ enum PosterImageCache {
         urls.map { ImageRequest(artwork: $0) }
     }
 
+    #if os(tvOS)
+    // A focus move needs its look-ahead sooner than a swipe does, so on Apple
+    // TV warm-ups don't wait for the pictures on screen.
     private static let prefetcher: ImagePrefetcher = {
         let prefetcher = ImagePrefetcher(
             pipeline: ImagePipeline.shared,
@@ -200,6 +208,10 @@ enum PosterImageCache {
         prefetcher.priority = .low
         return prefetcher
     }()
+    #else
+    private static let prefetcher = ArtworkWarmUps(destination: .memoryCache, priority: .normal)
+    private static let dataPrefetcher = ArtworkWarmUps(destination: .diskCache, priority: .low)
+    #endif
 
     // MARK: - Pipeline
 
@@ -218,6 +230,7 @@ enum PosterImageCache {
 
     /// Drop every decoded image while preserving the disk cache: the
     /// response to a memory warning.
+    @MainActor
     static func trimDecodedMemory() {
         // Queued warm-ups would refill the cache straight away.
         prefetcher.stopPrefetching()
@@ -227,6 +240,7 @@ enum PosterImageCache {
     /// Shrink the decoded-image cache as playback starts, keeping the most
     /// recently used artwork: the detail page and Home row the player covers,
     /// which it returns to. Memory warnings still clear everything.
+    @MainActor
     static func trimDecodedMemoryForPlayback() {
         prefetcher.stopPrefetching()
         guard let memoryCache = ImagePipeline.shared.configuration.imageCache as? ImageCache else { return }
@@ -356,7 +370,7 @@ enum PosterImageCache {
             object: nil,
             queue: .main
         ) { _ in
-            trimDecodedMemory()
+            MainActor.assumeIsolated { trimDecodedMemory() }
         }
         #endif
     }
