@@ -28,7 +28,13 @@ struct WatchPartyPresentationModifier: ViewModifier {
                 router.pendingSoloPlayback = nil
                 router.presentWatchParty(context)
             }
-            .onChange(of: session.isEngaged) { _, _ in router.pendingSoloPlayback = nil }
+            .onChange(of: session.isEngaged, initial: true) { _, engaged in
+                router.pendingSoloPlayback = nil
+                #if os(iOS) || os(tvOS)
+                // A room can open in the lobby while a channel is docked.
+                if engaged { LiveTVStore.shared.stream.stop() }
+                #endif
+            }
     }
 }
 
@@ -47,14 +53,15 @@ struct WatchPartyDeparturePrompt: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        content.confirmationDialog(Text(.watchPartyTitle), isPresented: Binding(
+        content.alert(Text(.watchPartySoloGuardTitle), isPresented: Binding(
             get: { isOwner && router.pendingSoloPlayback != nil },
             set: { if !$0, isOwner { router.pendingSoloPlayback = nil } }
-        ), titleVisibility: .visible, presenting: router.pendingSoloPlayback) { choice in
-            Button(role: .destructive) { router.leavePartyAndPlay(choice) } label: {
-                Text(verbatim: [AppLanguage.string(.watchPartyOptionsLeave), AppLanguage.string(.playerControlsPlay)].joined(separator: " · "))
-            }
+        ), presenting: router.pendingSoloPlayback) { choice in
+            Button(.watchPartySoloGuardConfirm, role: .destructive) { router.leavePartyAndPlay(choice) }
             Button(.commonCancel, role: .cancel) { router.pendingSoloPlayback = nil }
+        } message: { _ in
+            Text(WatchPartySession.shared.room?.selfRole == .host
+                ? LocalizedStringResource.watchPartyLeaveHostBody : .watchPartySoloGuardGuestBody)
         }
     }
 }

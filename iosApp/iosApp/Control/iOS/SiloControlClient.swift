@@ -58,7 +58,10 @@ final class SiloControlClient {
     /// phone's volume buttons alone.
     private(set) var volumeIsMuteOnly = false
     /// False when the connected TV lists `no_playback_speed` (a Roku).
-    private(set) var supportsPlaybackSpeed = true
+    private var receiverSupportsSpeed = true
+    var supportsPlaybackSpeed: Bool {
+        state?.allowsSpeedChanges(receiverSupportsSpeed: receiverSupportsSpeed) == true
+    }
 
     let clock = RemotePlaybackClock()
 
@@ -324,7 +327,7 @@ final class SiloControlClient {
         lastTarget = target
         state = nil
         volumeIsMuteOnly = false
-        supportsPlaybackSpeed = true
+        receiverSupportsSpeed = true
         // Connecting alone doesn't take over the screen — the mini-bar surfaces
         // the session. The full remote only auto-presents once content launches
         // (see `launch()`) or when the user taps the mini-bar.
@@ -482,7 +485,7 @@ final class SiloControlClient {
         state = nil
         errorMessage = nil
         volumeIsMuteOnly = false
-        supportsPlaybackSpeed = true
+        receiverSupportsSpeed = true
         confirmed.heard.forEach { handle($0, connectionId: connectionId) }
         if handshake.tvSupports(SiloControlFeature.presence) {
             confirmed.session.enqueue(.presence(SiloControlPresence(passive: false)))
@@ -1110,6 +1113,7 @@ final class SiloControlClient {
     }
 
     func send(_ command: SiloControlCommand) {
+        if command.name == .setPlaybackSpeed && !supportsPlaybackSpeed { return }
         var command = command
         var launchId: UUID?
         if command.name == .contextAction {
@@ -1389,7 +1393,7 @@ final class SiloControlClient {
         case .hello(let hello):
             handshake.receive(message)
             volumeIsMuteOnly = hello.supports(SiloControlFeature.volumeMuteOnly)
-            supportsPlaybackSpeed = !hello.supports(SiloControlFeature.noPlaybackSpeed)
+            receiverSupportsSpeed = !hello.supports(SiloControlFeature.noPlaybackSpeed)
         case .handoffChallenge, .handoffReady, .handoffCancel:
             handshake.receive(message)
         case .commandReceipt(let receipt):
