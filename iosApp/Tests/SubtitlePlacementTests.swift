@@ -355,5 +355,28 @@ final class SubtitleMoveKeyViewTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(250))
         XCTAssertEqual(moves, released)
     }
+    /// Shifted text may wrap, which changes the stack's height under the
+    /// finger, and no finger moves along a perfect line.
+    func testASidewaysDragLeavesTheHeightAlone() async throws {
+        let harness = try await movableHarness()
+        let session = SubtitleMoveSession(settings: harness.settings)
+        harness.settings.stageSubtitlePlacement(SubtitlePlacement(preset: .top, x: 1, y: nil))
+        record(top: 40, height: 50, on: session)
+        session.drag(by: CGSize(width: 100, height: 0))
+        record(top: 40, height: 100, on: session)
+        session.drag(by: CGSize(width: 180, height: 0))
+        XCTAssertEqual(session.placement, SubtitlePlacement(preset: .top, x: 19, y: nil))
+        session.drag(by: CGSize(width: 180, height: 6))
+        XCTAssertEqual(session.placement, SubtitlePlacement(preset: .top, x: 19, y: nil))
+        session.endDrag()
+
+        harness.settings.stageSubtitlePlacement(SubtitlePlacement(preset: .top, x: 0, y: 50))
+        record(top: 225, height: 50, on: session)
+        session.drag(by: CGSize(width: 100, height: 0))
+        record(top: 200, height: 100, on: session)
+        session.drag(by: CGSize(width: 180, height: 0))
+        XCTAssertEqual(session.placement, SubtitlePlacement(preset: .top, x: 18, y: 50))
+    }
+
 }
 #endif

@@ -29,10 +29,14 @@ final class SubtitleMoveSession {
 
     /// A drag this close to the middle lands on it.
     static let snapDistance = 2
+    /// Points a drag goes up or down before it changes the height, so a
+    /// sideways one leaves it alone.
+    static let verticalSlop: CGFloat = 8
 
     let measurement = SubtitleStackMeasurement()
     private let settings: PlayerSettings
-    private var dragStart: (top: CGFloat, height: Int, shift: Int)?
+    private var dragStart: (measured: SubtitleStackMeasurement.Value, shift: Int)?
+    private var dragChangesHeight = false
 
     init(settings: PlayerSettings) {
         self.settings = settings
@@ -68,20 +72,27 @@ final class SubtitleMoveSession {
     /// `translation` is the whole distance since the drag began.
     func drag(by translation: CGSize) {
         guard let measured = measurement.current, measured.pane.rect.width > 0 else { return }
-        let start = dragStart ?? (measured.top, measured.height, placement.shift)
+        let start = dragStart ?? (measured, placement.shift)
         dragStart = start
         let shift = start.shift + Int((translation.width / measured.pane.rect.width * 100).rounded())
-        let height = measured.pane.height(top: start.top + translation.height, stackHeight: measured.stackHeight)
+        // By the stack as it was, because a line may wrap while it moves.
+        let height = start.measured.pane.height(
+            top: start.measured.top + translation.height, stackHeight: start.measured.stackHeight
+        )
+        if abs(translation.height) >= Self.verticalSlop { dragChangesHeight = true }
         place(
-            height: placement.y == nil && height == start.height ? nil : height,
+            height: dragChangesHeight ? height : placement.y,
             shift: abs(shift) <= Self.snapDistance ? 0 : shift
         )
     }
 
-    func endDrag() { dragStart = nil }
+    func endDrag() {
+        dragStart = nil
+        dragChangesHeight = false
+    }
 
     func reset() {
-        dragStart = nil
+        endDrag()
         settings.stageSubtitlePlacement(.normal)
     }
 
