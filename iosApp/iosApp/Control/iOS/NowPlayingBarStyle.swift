@@ -27,6 +27,43 @@ struct NowPlayingAccessoryPlacementReader: ViewModifier {
 }
 #endif
 
+#if os(iOS)
+/// The poster in a video bar: 2:3, sized to sit inside it. The system
+/// accessory has a fixed height (about 48pt expanded, less when inline) and
+/// clips anything taller, so only the self-sizing card gets the full size.
+struct NowPlayingPosterThumb: View {
+    let slot: SiloControlArtworkSlot?
+    let style: NowPlayingBarStyle
+    @State private var spoilers = EpisodeSpoilerPreferences.shared
+    @Environment(\.nowPlayingAccessoryIsInline) private var isInline
+
+    private var size: CGSize {
+        if isInline { return CGSize(width: 22, height: 33) }
+        if style == .accessory { return CGSize(width: 24, height: 36) }
+        return CGSize(width: 34, height: 50)
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: style == .accessory ? 4 : 6, style: .continuous)
+        if let slot, !slot.url.isEmpty {
+            AsyncImageView(url: slot.url, contentMode: .fill)
+                .episodeSpoilerBlur(slot.hidesSpoiler(with: spoilers.settings))
+                .frame(width: size.width, height: size.height)
+                .clipShape(shape)
+        } else {
+            shape
+                .fill(Color.siloSurfaceElevated)
+                .frame(width: size.width, height: size.height)
+                .overlay {
+                    Image(systemName: "tv")
+                        .font(isInline ? .caption2 : .body)
+                        .foregroundStyle(Color.siloSecondaryText)
+                }
+        }
+    }
+}
+#endif
+
 /// Applies (or omits) the rounded translucent card behind a now-playing bar.
 struct NowPlayingBarChrome: ViewModifier {
     let style: NowPlayingBarStyle

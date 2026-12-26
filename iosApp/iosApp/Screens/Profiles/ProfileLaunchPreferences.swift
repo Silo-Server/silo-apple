@@ -322,7 +322,7 @@ final class ProfileLaunchPreferences {
 
 #if os(iOS)
 extension ProfileLaunchPreferences {
-    /// A channel started or stopped, perhaps with the app in the background,
+    /// A channel, or a title on an AirPlay TV, started or stopped, perhaps with the app in the background,
     /// where views do not hear of it. Time spent playing is not time away.
     @MainActor
     func noteChannelPlayback(isPlaying: Bool) {
