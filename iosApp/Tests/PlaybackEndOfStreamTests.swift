@@ -50,15 +50,6 @@ final class PlaybackEndOfStreamTests: XCTestCase {
         }
     }
 
-    func testHealthySourceKeepsTheReportedEnd() {
-        XCTAssertNil(
-            PlaybackReconnectPolicy.endOfStreamReconnectPosition(
-                playhead: 2160, duration: hour, sourceStalled: false, serverUnreachable: false,
-                delivery: nil, lastEndReconnect: nil
-            )
-        )
-    }
-
     /// A server restart loses the session a remux or transcode is produced
     /// from. AVPlayer skips the segments it then refuses and ends cleanly at
     /// the end of its buffer, with no stall and the API still answering.

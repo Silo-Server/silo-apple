@@ -228,7 +228,6 @@ struct HomeStillCard: View {
     var body: some View {
         EpisodeThumbCard(
             item: item,
-            showProgress: true,
             action: { onTap?() },
             usesProvidedTapAction: onTap != nil,
             onRemoveFromContinueWatching: onRemoveFromContinueWatching,

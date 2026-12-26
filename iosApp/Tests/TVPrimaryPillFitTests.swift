@@ -32,7 +32,6 @@ final class TVPrimaryPillFitTests: XCTestCase {
         let view = TVPrimaryPillButton(
             icon: "play.fill",
             title: title,
-            stabilizesFocusMotion: true,
             fixedWidth: fixedWidth,
             action: {}
         )

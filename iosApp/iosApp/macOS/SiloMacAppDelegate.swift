@@ -1,4 +1,3 @@
-#if os(macOS)
 import AppKit
 
 /// Holds a quit for the playing plan's summary. Players end their plans as
@@ -24,4 +23,3 @@ final class SiloMacAppDelegate: NSObject, NSApplicationDelegate {
         return .terminateLater
     }
 }
-#endif

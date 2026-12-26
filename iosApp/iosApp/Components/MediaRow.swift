@@ -46,7 +46,6 @@ struct MediaRow: View {
     /// Opens the row's full page: a trailing Explore all card on every
     /// platform, and the title on touch platforms.
     var onExploreAll: (() -> Void)? = nil
-    var showProgress: Bool = false
     var icon: String? = nil
     var layout: MediaRowLayout = .poster
     /// Preserve a caller's immediate thumbnail action instead of presenting
@@ -75,10 +74,6 @@ struct MediaRow: View {
     /// where `.userInitiated` defaultFocus alone doesn't fire because the
     /// focus engine isn't doing the moving.
     var focusRequest: Int = 0
-    /// Optional item to claim for a programmatic row handoff. When absent the
-    /// request retains its existing first-item behavior. Skyline uses this to
-    /// restore the exact card last focused in the preceding row.
-    var focusRequestItemId: String? = nil
     /// Monotonic token emitted when a card-pushed detail route pops. The row
     /// that still owns restoration reclaims its exact last-focused card.
     var detailReturnFocusRequest: Int = 0
@@ -87,10 +82,9 @@ struct MediaRow: View {
     /// remain a direct resume action while long press still exposes the parent
     /// Series or Movie detail page.
     var onOpenContextDetail: ((SectionItem) -> Void)? = nil
-    /// Continue Watching exposes Resume/Play in the long-press menu while
-    /// Select opens detail. Other rows keep Play/Pause as a remote shortcut
-    /// only, avoiding a redundant menu entry on ordinary discovery cards.
-    var showsPlayInContextMenu = false
+    /// Continue Watching shows poster progress and offers Play or Resume
+    /// in the long-press menu on Apple TV.
+    var isContinueWatching = false
     /// tvOS thumbnail cards show the version saved with their progress. Only
     /// Home's Continue Watching row asks for it; see `EpisodeThumbCard`.
     var showsSavedPlaybackMetadata = false
@@ -112,9 +106,6 @@ struct MediaRow: View {
     /// Optional tvOS-only vertical padding override for the card strip.
     /// Standard rows keep the default breathing room for focus lift.
     var cardVerticalPadding: CGFloat? = nil
-    /// Down at the row's boundary — used by the Skyline section pager to
-    /// page to the next section (there is no row geometrically below).
-    var onMoveDown: (() -> Void)? = nil
     /// tvOS-only ownership gate for focus restoration after membership
     /// mutations. The host keeps this true while this row owns focus (including
     /// its context-menu flow) and clears it when focus moves to chrome or a
@@ -153,7 +144,7 @@ struct MediaRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         #if os(tvOS)
         .focusSection()
-        .modifier(TVRowMoveHandler(onMoveUp: onMoveUp, onMoveDown: onMoveDown))
+        .modifier(TVCatalogFirstRowBoundary(onMoveUp: onMoveUp))
         .modifier(TVRowFocusObserver(focusedItemId: $focusedItemId) { newValue in
             if newValue == SectionExploreAllCard.focusId {
                 lastFocusedItemId = newValue
@@ -178,9 +169,7 @@ struct MediaRow: View {
     #if os(tvOS)
     private func applyFocusRequest(_ request: Int, proxy: ScrollViewProxy) {
         guard request > 0, request != lastAppliedFocusRequest,
-              let targetItem = focusRequestItemId.flatMap({ requestedId in
-                  items.first(where: { $0.contentId == requestedId })
-              }) ?? items.first,
+              let targetItem = items.first,
               focusRestorationOwner?.isOwner != false else { return }
         lastAppliedFocusRequest = request
         focusRestorationGeneration += 1
@@ -616,12 +605,16 @@ struct MediaRow: View {
         )
     }
 
+    func posterProgress(for item: SectionItem) -> Double? {
+        isContinueWatching ? item.cardProgress : nil
+    }
+
     @ViewBuilder
     private func mediaCard(for item: SectionItem) -> some View {
         switch layout {
         case .poster, .square:
             MediaCard(
-                title: posterTitle(for: item),
+                title: EpisodeCardCaption.cardTitle(for: item),
                 posterUrl: item.posterUrl ?? "",
                 thumbhash: item.posterThumbhash,
                 episodeWatchState: item.isEpisodeItem ? EpisodeWatchState(sectionItem: item) : nil,
@@ -630,7 +623,7 @@ struct MediaRow: View {
                 year: item.year,
                 subtitle: EpisodeCardCaption.line(for: item, locale: locale)
                     ?? CardYears.caption(for: item, locale: locale),
-                progress: showProgress ? item.cardProgress : nil,
+                progress: posterProgress(for: item),
                 userState: item.userState,
                 overlayData: OverlayData.from(item),
                 action: { onItemTap(item.contentId) },
@@ -638,19 +631,17 @@ struct MediaRow: View {
                 focusedItemId: rowFocusBinding,
                 contentId: item.contentId,
                 detailSeedSource: .section(item),
-                contextPlayTitle: contextPlayTitle(for: item),
                 contextDetailTitle: contextDetailTitle(for: item),
                 onOpenContextDetail: contextDetailAction(for: item),
                 onRemoveFromContinueWatching: continueWatchingRemovalAction(for: item),
                 onSetWatched: watchedToggleAction(for: item),
                 aspect: layout == .square ? .square : .poster,
                 cardWidthOverride: cardWidth,
-                episodeAccessibilityLabel: episodeAccessibilityLabel(for: item)
+                episodeAccessibilityLabel: EpisodeCardCaption.accessibilityLabel(for: item, locale: locale)
             )
         case .thumbnail:
             EpisodeThumbCard(
                 item: item,
-                showProgress: showProgress,
                 action: { onItemTap(item.contentId) },
                 usesProvidedTapAction: usesProvidedThumbnailTapAction,
                 playAction: playAction(for: item),
@@ -711,10 +702,10 @@ struct MediaRow: View {
     }
 
     private func contextPlayTitle(for item: SectionItem) -> String? {
-        guard showsPlayInContextMenu,
+        guard isContinueWatching,
               SiloMediaType.isDirectlyPlayable(item.type),
               onItemPlay != nil else { return nil }
-        return (item.positionSeconds ?? 0) > 0 ? "Resume" : "Play"
+        return AppLanguage.string((item.positionSeconds ?? 0) > 0 ? .cardMenuResume : .cardMenuPlay, locale: locale)
     }
 
     private func contextDetailAction(for item: SectionItem) -> (() -> Void)? {
@@ -795,18 +786,6 @@ struct MediaRow: View {
     }
     #endif
 
-    /// Caption for a poster card. Episodes are captioned with the series name;
-    /// see `EpisodeCardCaption.cardTitle(for:)`.
-    private func posterTitle(for item: SectionItem) -> String {
-        EpisodeCardCaption.cardTitle(for: item)
-    }
-
-    /// Episode context for accessibility when a poster is captioned with its
-    /// series title.
-    private func episodeAccessibilityLabel(for item: SectionItem) -> String? {
-        EpisodeCardCaption.accessibilityLabel(for: item, locale: locale)
-    }
-
     // MARK: - Metrics
 
     /// Title to the top of the cards. Off tvOS it matches Home's rows, so a
@@ -884,49 +863,20 @@ struct TVRowFocusObserver: ViewModifier {
     }
 }
 
-/// Bridges the row's boundary up/down move commands to the host. Only
-/// attaches an `onMoveCommand` when at least one handler is supplied, so a
-/// row that should stay out of the focus path (e.g. a non-paged row)
-/// never intercepts the commands the focus engine needs for normal
-/// row-to-row movement.
-struct TVRowMoveHandler: ViewModifier {
-    let onMoveUp: (() -> Void)?
-    let onMoveDown: (() -> Void)?
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if onMoveUp != nil || onMoveDown != nil {
-            content.onMoveCommand { direction in
-                switch direction {
-                case .up: onMoveUp?()
-                case .down: onMoveDown?()
-                default: break
-                }
-            }
-        } else {
-            content
-        }
-    }
-}
-
 extension View {
     /// Routes both initial and user-initiated (d-pad) focus into the
     /// row's first card. The `.userInitiated` priority is the bit that
     /// `prefersDefaultFocus(_:in:)` lacks — it makes default focus win
     /// over geometric proximity on d-pad entry. See docs/tvos-focus.md
-    /// (default focus with `.userInitiated`).
-    @ViewBuilder
+    /// (default focus with `.userInitiated`). No default while not `enabled`,
+    /// without rebuilding the row that has focus.
     func applyDefaultFirstItemFocus(
         enabled: Bool,
         binding: FocusState<String?>.Binding,
         firstItemId: String?,
         priority: DefaultFocusEvaluationPriority
     ) -> some View {
-        if enabled, let firstItemId {
-            self.defaultFocus(binding, firstItemId, priority: priority)
-        } else {
-            self
-        }
+        defaultFocus(binding, enabled ? firstItemId : nil, priority: priority)
     }
 }
 #endif

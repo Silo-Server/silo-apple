@@ -57,7 +57,6 @@ private struct AddProfileFromMenuView: View {
                     errorMessage: pinError,
                     errorCount: wrongPINCount,
                     isVerifying: isVerifyingPIN,
-                    usesNativeToolbarBack: true,
                     onCancel: { dismiss() }
                 ) { pin in
                     verify(pin)

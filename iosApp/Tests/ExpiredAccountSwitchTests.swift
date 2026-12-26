@@ -85,7 +85,7 @@ final class ExpiredAccountSwitchTests: XCTestCase {
             serverId: "b", username: "second", renewingAccountId: h.second.localAccountId,
             returnsToChangeAccount: true
         ), file: file, line: line)
-        XCTAssertEqual(h.router.loginNotice, .sessionExpired, file: file, line: line)
+        XCTAssertTrue(h.router.showsSessionExpired, file: file, line: line)
         XCTAssertTrue(h.router.path.isEmpty, file: file, line: line)
         XCTAssertNil(h.router.accountActionError, file: file, line: line)
         XCTAssertEqual(h.secondIsSignedIn, false, file: file, line: line)
@@ -193,7 +193,7 @@ final class ExpiredAccountSwitchTests: XCTestCase {
         XCTAssertFalse(h.router.showsChangeAccountRoot, "The account's own picker shows")
         XCTAssertEqual(h.stores.auth.openAccount?.localAccountId, h.second.localAccountId)
         XCTAssertEqual(h.secondIsSignedIn, true)
-        XCTAssertNil(h.router.loginNotice)
+        XCTAssertFalse(h.router.showsSessionExpired)
         XCTAssertTrue(h.router.canOpenHome(fromPicker: h.router.profileFlowRevision))
     }
 

@@ -378,7 +378,7 @@ struct DownloadOptionsSheet: View {
         Section {
             ForEach(editions) { edition in
                 optionButton(
-                    title: edition.label,
+                    title: PlaybackEditions.displayLabel(edition.label, locale: locale),
                     detail: AppLanguage.string(
                         .downloadsOptionsVersionCount(count: edition.versions.count, LocaleFormat.integer(edition.versions.count)),
                         locale: locale

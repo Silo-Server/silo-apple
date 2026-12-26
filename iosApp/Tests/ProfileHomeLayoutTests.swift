@@ -334,24 +334,6 @@ final class ProfileHomeLayoutTests: XCTestCase {
     }
 
     @MainActor
-    func testMoveVisibleToTopKeepsHiddenRowsAnchored() {
-        let a = makeRow(id: "sec-a", position: 0)
-        let h = makeRow(id: "sec-h", hidden: true, position: 1)
-        let b = makeRow(id: "sec-b", position: 2)
-
-        let moved = HomeSectionsEditorModel.reorderVisibleSlots(in: [a, h, b]) { visible in
-            guard let visibleIndex = visible.firstIndex(where: { $0.id == "sec-b" }),
-                  visibleIndex > 0 else { return false }
-            let row = visible.remove(at: visibleIndex)
-            visible.insert(row, at: 0)
-            return true
-        }
-
-        XCTAssertEqual(moved?.map(\.id), ["sec-b", "sec-h", "sec-a"])
-        XCTAssertEqual(moved?.map(\.hidden), [false, true, false])
-    }
-
-    @MainActor
     func testRecipePresenceDistinguishesUnfilteredFromFilteredRows() {
         let filteredWatchlist = makeRow(
             id: "wl-movies",
@@ -461,6 +443,31 @@ final class ProfileHomeLayoutTests: XCTestCase {
         XCTAssertFalse(firstDone)
         let secondDone = await editor.waitForPendingSaves()
         XCTAssertTrue(secondDone)
+    }
+
+    /// Home shows a refused Hide Row or Move to Top in an alert. Customize
+    /// Home uses the same editor and must not show it a second time.
+    @MainActor
+    func testFailedQuickActionDoesNotFollowIntoTheEditor() async throws {
+        let (stub, api, identity) = try await makeLayoutAPI(
+            serverId: "layout-test", serverURL: "https://layout.example"
+        )
+        let editor = await makeReorderEditor(stub: stub, api: api, identity: identity)
+        stub.sequence(path: "/api/v2/profile/sections", [
+            .json(200, #"{"items":[]}"#),
+            .json(403, #"{"title":"Forbidden","status":403,"detail":"Not allowed"}"#),
+            .json(200, #"{"items":[]}"#),
+        ])
+
+        let result = await editor.performQuickAction { $0.setHidden(true, id: "sec-a") }
+        XCTAssertFalse(result.succeeded)
+        XCTAssertNotNil(result.errorMessage)
+        XCTAssertEqual(editor.rows.map(\.hidden), [false, false, false])
+
+        await editor.load()
+        XCTAssertNil(editor.saveError)
+        let done = await editor.waitForPendingSaves()
+        XCTAssertTrue(done, "the first Done tap closes the editor")
     }
 
     @MainActor
@@ -624,13 +631,14 @@ final class ProfileHomeLayoutTests: XCTestCase {
         XCTAssertTrue(model.hasPendingMutations)
         await stub.waitUntilHeld()
 
-        let failureWaiterRegistered = expectation(description: "Done registered mutation waiter on failure")
-        model.onMutationWaiterRegistered = {
-            model.onMutationWaiterRegistered = nil
-            failureWaiterRegistered.fulfill()
+        // Test and model share the main actor: once the flag is set, the task has run on
+        // to its first suspension, which is Done's wait for the held request.
+        var isWaiting = false
+        let waitOnFailure = Task {
+            isWaiting = true
+            return await model.waitForPendingMutations()
         }
-        let waitOnFailure = Task { await model.waitForPendingMutations() }
-        await fulfillment(of: [failureWaiterRegistered], timeout: 5.0)
+        while !isWaiting { await Task.yield() }
         stub.release()
 
         await failedToggle.value
@@ -649,13 +657,12 @@ final class ProfileHomeLayoutTests: XCTestCase {
         let succeededToggle = model.startToggle(collectionId: "col-1")
         XCTAssertTrue(model.hasPendingMutations)
         await stub.waitUntilHeld()
-        let successWaiterRegistered = expectation(description: "Done registered mutation waiter on success")
-        model.onMutationWaiterRegistered = {
-            model.onMutationWaiterRegistered = nil
-            successWaiterRegistered.fulfill()
+        isWaiting = false
+        let waitOnSuccess = Task {
+            isWaiting = true
+            return await model.waitForPendingMutations()
         }
-        let waitOnSuccess = Task { await model.waitForPendingMutations() }
-        await fulfillment(of: [successWaiterRegistered], timeout: 5.0)
+        while !isWaiting { await Task.yield() }
         stub.release()
 
         await succeededToggle.value
@@ -687,14 +694,14 @@ final class ProfileHomeLayoutTests: XCTestCase {
         await stub.waitUntilHeld()
 
         // Opening Customize mode calls `load()` while the quick action's read is in flight.
-        // Wait for `load()` to deterministically enter its quick-action barrier before releasing.
-        let enteredLoadExpectation = expectation(description: "foreground load entered quick-action barrier")
-        editor.onLoadWaitingForQuickActions = {
-            editor.onLoadWaitingForQuickActions = nil
-            enteredLoadExpectation.fulfill()
+        // Both share the main actor: once the flag is set, `load()` has run on to its first
+        // suspension, the quick-action barrier.
+        var isLoading = false
+        let foregroundLoad = Task {
+            isLoading = true
+            return await editor.load()
         }
-        let foregroundLoad = Task { await editor.load() }
-        await fulfillment(of: [enteredLoadExpectation], timeout: 2.0)
+        while !isLoading { await Task.yield() }
         stub.release()
 
         let result = await quickAction.value
@@ -897,7 +904,7 @@ final class ProfileHomeLayoutTests: XCTestCase {
 
         stub.reply(path: "/api/v2/collections", 201, #"{"id":"new-1","name":"Weekend","collection_type":"manual","item_count":0,"creator_profile_id":"profile-one"}"#)
         stub.reply(path: "/api/v2/collections/new-1/items/movie-99", 204, "")
-        let created = await recoveryModel.createAndAdd(name: "Weekend")
+        let created = await recoveryModel.startCreateAndAdd(name: "Weekend").value
         XCTAssertEqual(created, .createdAndAdded)
         XCTAssertEqual(recoveryModel.entries.map(\.id), ["new-1"])
 
@@ -905,11 +912,11 @@ final class ProfileHomeLayoutTests: XCTestCase {
         // while reconciliation fails on /api/v2/collections.
         stub.reply(path: "/api/v2/collections", 500, #"{"error":{"code":"internal","message":"down"}}"#)
         stub.sequence(path: "/api/v2/collections/new-1/items/movie-99", [.failure(URLError(.networkConnectionLost))])
-        await recoveryModel.toggle(collectionId: "new-1")
+        await recoveryModel.startToggle(collectionId: "new-1").value
         XCTAssertTrue(recoveryModel.unconfirmedCollectionIds.contains("new-1"))
 
         let requestsBeforeBlockedTap = stub.requests.count
-        await recoveryModel.toggle(collectionId: "new-1")
+        await recoveryModel.startToggle(collectionId: "new-1").value
         XCTAssertEqual(stub.requests.count, requestsBeforeBlockedTap)
 
         // Degraded Retry (collections succeeds, capability probes still 503): list loads
@@ -1246,7 +1253,7 @@ final class ProfileHomeLayoutTests: XCTestCase {
             """),
         ])
         stub.reply(path: "/api/v2/collections/new-col/items/movie-77", 204, "")
-        let created = await model.createAndAdd(name: "New")
+        let created = await model.startCreateAndAdd(name: "New").value
         XCTAssertEqual(created, .createdAndAdded)
         XCTAssertTrue(model.hasLoaded)
         XCTAssertEqual(model.entries.first(where: { $0.id == "new-col" })?.containsItem, true)
@@ -1258,12 +1265,12 @@ final class ProfileHomeLayoutTests: XCTestCase {
         //    so a subsequent remove does not decrement the stale pre-add count (`2 -> 1`).
         stub.reply(path: "/api/v2/collections", 503, #"{"error":{"code":"unavailable","message":"busy"}}"#)
         stub.reply(path: "/api/v2/collections/old-col/items/movie-77", 204, "")
-        await model.toggle(collectionId: "old-col")
+        await model.startToggle(collectionId: "old-col").value
         let afterAdd = try XCTUnwrap(model.entries.first(where: { $0.id == "old-col" }))
         XCTAssertEqual(afterAdd.containsItem, true)
         XCTAssertNil(afterAdd.itemCount)
 
-        await model.toggle(collectionId: "old-col")
+        await model.startToggle(collectionId: "old-col").value
         let afterRemove = try XCTUnwrap(model.entries.first(where: { $0.id == "old-col" }))
         XCTAssertEqual(afterRemove.containsItem, false)
         XCTAssertNil(afterRemove.itemCount)
@@ -1316,7 +1323,7 @@ final class ProfileHomeLayoutTests: XCTestCase {
         ])
         stub.reply(path: "/api/v2/collections/col-a/items/movie-77", 204, "")
         stub.reply(path: "/api/v2/collections/col-b/items/movie-77", 204, "")
-        let createdA = await overlapModel.createAndAdd(name: "Col A")
+        let createdA = await overlapModel.startCreateAndAdd(name: "Col A").value
         XCTAssertEqual(createdA, .createdAndAdded)
         XCTAssertFalse(overlapModel.hasLoaded)
 
@@ -1329,7 +1336,7 @@ final class ProfileHomeLayoutTests: XCTestCase {
 
         let bCompleted = expectation(description: "Col B create-and-add finishes while Col A toggle is parked")
         let createBTask = Task { @MainActor in
-            let result = await overlapModel.createAndAdd(name: "Col B")
+            let result = await overlapModel.startCreateAndAdd(name: "Col B").value
             bCompleted.fulfill()
             return result
         }
@@ -1403,7 +1410,7 @@ final class ProfileHomeLayoutTests: XCTestCase {
 
         stub.sequence(path: "/api/v2/collections/col-b/items/movie-88", [.failure(URLError(.networkConnectionLost))])
         stub.reply(path: "/api/v2/collections", 503, #"{"error":{"code":"unavailable","message":"list down"}}"#)
-        await model.toggle(collectionId: "col-b")
+        await model.startToggle(collectionId: "col-b").value
         XCTAssertFalse(model.hasLoaded)
         XCTAssertNotNil(model.loadErrorMessage)
         XCTAssertEqual(model.entries.map(\.id), ["col-a", "col-b"])
@@ -1468,7 +1475,7 @@ final class ProfileHomeLayoutTests: XCTestCase {
             ],"groups":[]}
             """),
         ])
-        let uncertainResult = await createModel.createAndAdd(name: "Late Night")
+        let uncertainResult = await createModel.startCreateAndAdd(name: "Late Night").value
         XCTAssertEqual(uncertainResult, .uncertain)
         XCTAssertTrue(createModel.hasUncertainCreation)
         XCTAssertTrue(createModel.hasReconciledUncertainCreation)
@@ -1476,14 +1483,14 @@ final class ProfileHomeLayoutTests: XCTestCase {
         XCTAssertFalse(createModel.isUncertainCreation(name: "Other Hold"))
 
         let postCountBeforeBlockedCreate = stub.requests.filter { $0.method == "POST" && $0.path == "/api/v2/collections" }.count
-        let blockedRetry = await createModel.createAndAdd(name: "Late Night")
+        let blockedRetry = await createModel.startCreateAndAdd(name: "Late Night").value
         XCTAssertEqual(blockedRetry, .failed)
         XCTAssertEqual(stub.requests.filter { $0.method == "POST" && $0.path == "/api/v2/collections" }.count, postCountBeforeBlockedCreate)
 
         // A second uncertain creation whose reconciliation read fails stays
         // unreconciled; abandoning reconciled holds must clear "Late Night"
         // while preserving the unreconciled "Other Hold".
-        let secondUncertain = await createModel.createAndAdd(name: "Other Hold")
+        let secondUncertain = await createModel.startCreateAndAdd(name: "Other Hold").value
         XCTAssertEqual(secondUncertain, .uncertain)
         XCTAssertTrue(createModel.isUncertainCreation(name: "Late Night"))
         XCTAssertTrue(createModel.isUncertainCreation(name: "Other Hold"))
@@ -1498,48 +1505,6 @@ final class ProfileHomeLayoutTests: XCTestCase {
         XCTAssertFalse(createModel.hasUncertainCreation)
         XCTAssertTrue(createModel.entries.contains { $0.id == "other-1" })
         XCTAssertFalse(stub.requests.contains { $0.method == "PUT" && $0.path == "/api/v2/collections/other-1/items/movie-88" })
-    }
-
-    func testHidingAdminRowPreservesSavedCustomRowPosition() {
-        let adminA = APIv2ProfileSectionSetting(
-            id: "sec-a", sectionType: "recently_added", title: "Recently Added",
-            defaultTitle: "Recently Added", featured: false, itemLimit: 20,
-            hidden: false, isCustom: false, customized: false, position: 0
-        )
-        let custom1 = APIv2ProfileSectionSetting(
-            id: "ov-custom-1", sectionType: "collection", title: "My Picks",
-            defaultTitle: "My Picks", featured: false, itemLimit: 20,
-            hidden: false, isCustom: true, customized: true, position: 10,
-            config: ["user_collection_id": .string("col-1")]
-        )
-        let adminB = APIv2ProfileSectionSetting(
-            id: "sec-b", sectionType: "trending", title: "Trending",
-            defaultTitle: "Trending", featured: false, itemLimit: 20,
-            hidden: false, isCustom: false, customized: false, position: 20
-        )
-        let saved: [APIv2SectionOverride] = [
-            APIv2SectionOverride(
-                id: "ov-custom-1", sectionId: "", position: 10, hidden: false,
-                featured: nil, itemLimit: 20, isUserAdded: true,
-                userSectionType: "collection", userTitle: "My Picks",
-                userConfig: ["user_collection_id": .string("col-1")]
-            ),
-        ]
-        var hiddenAdminA = adminA
-        hiddenAdminA.hidden = true
-
-        let overrides = ProfileHomeLayout.overrides(
-            rows: [hiddenAdminA, custom1, adminB],
-            baseline: [adminA, custom1, adminB],
-            saved: saved,
-            newID: { "new-ov" }
-        )
-
-        let customOverride = overrides.first { $0.id == "ov-custom-1" }
-        XCTAssertEqual(customOverride?.position, 10)
-        let adminOverride = overrides.first { $0.sectionId == "sec-a" }
-        XCTAssertEqual(adminOverride?.hidden, true)
-        XCTAssertNil(adminOverride?.position)
     }
 
     @MainActor

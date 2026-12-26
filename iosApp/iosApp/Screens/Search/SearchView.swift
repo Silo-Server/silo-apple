@@ -237,8 +237,7 @@ struct SearchResultSection: Identifiable {
     static func sections(for results: [BrowseItem]) -> [SearchResultSection] {
         let grouped = Dictionary(grouping: results) { Kind(type: $0.type) }
         return Kind.allCases.compactMap { kind in
-            guard let items = grouped[kind], !items.isEmpty else { return nil }
-            return SearchResultSection(kind: kind, items: items)
+            grouped[kind].map { SearchResultSection(kind: kind, items: $0) }
         }
     }
 
@@ -333,6 +332,7 @@ struct SearchView: View {
     @State private var unreachablePlayItem: BrowseItem?
     @State private var isBesideStatusColumn = false
     @State private var resultsWidth: CGFloat = 0
+    @State private var cardStates = MediaCardStates()
     #endif
     private let usesTVTopMenuInset: Bool
     /// A query handed over by Siri. Search replaces whatever the field held
@@ -516,6 +516,7 @@ struct SearchView: View {
             if let current = session.selectedPreviewItemID, newIDs.contains(current) { return }
             session.selectedPreviewItemID = newIDs.first
         }
+        .updatesMediaCardStates(cardStates, for: viewModel.results)
         #endif
         #if os(tvOS)
         .tvCatalogGridWidthFitting()
@@ -1024,7 +1025,8 @@ struct SearchView: View {
                                 CatalogGridCard(
                                     item: item,
                                     widthOverride: widthOverride,
-                                    onItemTap: { router.navigate(to: .itemDetail(browseItem: $0)) }
+                                    onItemTap: { router.navigate(to: .itemDetail(browseItem: $0)) },
+                                    states: cardStates
                                 )
                                 .frame(width: posterWidth)
                             }

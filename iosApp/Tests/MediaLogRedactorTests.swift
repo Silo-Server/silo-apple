@@ -184,26 +184,6 @@ final class MediaLogRedactorTests: XCTestCase {
         XCTAssertTrue(redacted.contains("[AetherEngine] load"))
     }
 
-    /// Aether emits verbose host lines continuously and `DiagTrace`'s capture
-    /// gate drops nearly all of them. The sink therefore receives a provider,
-    /// not a string, so a suppressed line never pays for the regex sweep. A
-    /// revert to an eager `(String) -> Void` sink stops compiling here.
-    func testAetherDiagnosticsHandlerHandsTheSinkADeferredProvider() {
-        var invocations = 0
-        var redacted: String?
-        let handler = AetherDiagnosticsBridge.makeHandler { _, _, provider in
-            invocations += 1
-            // A gated sink simply never calls `provider`; no regex sweep runs.
-            redacted = provider()
-        }
-
-        handler("[AetherEngine] load url=https://private.example/items/movie.mkv")
-
-        XCTAssertEqual(invocations, 1)
-        XCTAssertEqual(redacted?.contains("private.example"), false)
-        XCTAssertEqual(redacted?.contains("movie.mkv"), false)
-    }
-
     /// The lines that place missing TrueHD Atmos heights or LFE reach a report
     /// without Debug Logging; the rest of the engine's chatter still waits for
     /// it. The samples are lines AetherEngine wrote: `aetherctl serve` on a

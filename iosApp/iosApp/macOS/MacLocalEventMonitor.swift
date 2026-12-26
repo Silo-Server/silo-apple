@@ -1,4 +1,3 @@
-#if os(macOS)
 import AppKit
 import SwiftUI
 
@@ -75,4 +74,3 @@ struct MacWindowEventMonitor: NSViewRepresentable {
         }
     }
 }
-#endif

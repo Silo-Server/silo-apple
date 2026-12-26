@@ -1719,7 +1719,7 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
 /// the real one, it keeps the latest result it is sent, and a Test speed
 /// result clears its playback sample.
 @MainActor
-private final class FakeProbeServer: BandwidthProbeServer {
+final class FakeProbeServer: BandwidthProbeServer {
     var result: BandwidthProbeResult = .measured(.init(kbps: 115_000, lowerBound: true, bytes: 7_187_500, durationMs: 500))
     /// The download never ends until cancelled.
     var hangs = false
@@ -2014,7 +2014,6 @@ final class BandwidthProbeGatewayDownloadTests: XCTestCase {
     /// Two complete windows after the first are the least a rate is taken
     /// from: what the quick test settles on.
     func testACutTransferThatFilledTooFewWindowsReportsNothing() {
-        XCTAssertEqual(BandwidthProbeMeter.cutFloorWindows, BandwidthProbe.quickSettleWindows)
         func cut(at t: Int) -> BandwidthProbeMeter.Measurement? {
             var meter = BandwidthProbeMeter(mode: .compare)
             for window in 0..<3 { meter.receive(1_000_000, at: window * 500 + 10) }

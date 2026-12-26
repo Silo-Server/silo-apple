@@ -233,12 +233,11 @@ struct SignInOptions: Equatable, Sendable {
     /// label ("Sign in with authentik"); a bare name gets the prefix.
     static func buttonTitle(for provider: APIv2AuthProvider) -> String {
         let name = provider.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return "Sign in with single sign-on" }
         let lowered = name.lowercased()
         if ["sign in", "log in", "login", "continue with"].contains(where: { lowered.hasPrefix($0) }) {
             return name
         }
-        return "Sign in with \(name)"
+        return AppLanguage.string(.signInWithProvider(providerName(for: provider)))
     }
 
     /// The provider's name for sentences ("Connect Keycloak"), without a

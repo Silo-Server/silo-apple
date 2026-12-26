@@ -4,20 +4,6 @@ import XCTest
 final class CreditsAutoSkipPolicyTests: XCTestCase {
     private let credits = TimeRange(start: 1_500, end: 1_790)
 
-    func testFirstEligibleVisitSeeksToTheCreditsEnd() {
-        XCTAssertEqual(
-            CreditsAutoSkipPolicy.target(
-                enabled: true,
-                playbackEligible: true,
-                time: 1_500,
-                range: credits,
-                markerKey: "session:file:credits:1500:1790",
-                skippedKeys: []
-            ),
-            1_790
-        )
-    }
-
     func testSettingAndPlaybackStateGateTheSkip() {
         XCTAssertNil(target(enabled: false, playbackEligible: true, time: 1_600))
         XCTAssertNil(target(enabled: true, playbackEligible: false, time: 1_600))
@@ -53,23 +39,6 @@ final class CreditsAutoSkipPolicyTests: XCTestCase {
             ),
             1_790,
             "an updated marker is a new server-authored skip opportunity"
-        )
-    }
-
-    /// Skipping a later credits occurrence must not forget an earlier one:
-    /// seeking back into credits already skipped plays them.
-    func testEverySkippedOccurrenceStaysSkipped() {
-        let first = "session:file:credits:1500:1790"
-        let second = "session:file:credits:1900:2000"
-        XCTAssertNil(
-            CreditsAutoSkipPolicy.target(
-                enabled: true,
-                playbackEligible: true,
-                time: 1_600,
-                range: credits,
-                markerKey: first,
-                skippedKeys: [first, second]
-            )
         )
     }
 

@@ -666,16 +666,6 @@ actor SiloAPI {
         }
     }
 
-    /// Every display card in a personal collection, read as catalog pages.
-    func collectionItems(collectionId: String) async throws -> CatalogResponse {
-        let auth = try await detailReadAuth()
-        let cards = try await apiV2Client.personalCollectionCards(
-            id: collectionId, artwork: await artworkQuery(.cards), auth: auth
-        )
-        try await requireCurrentOwner(auth)
-        return cards
-    }
-
     /// `non_retryable`: dispatched once. A lost answer may still have created
     /// the collection, so the caller re-reads the list instead of resending.
     func createCollection(
@@ -741,6 +731,16 @@ actor SiloAPI {
     }
 
     // --- Profile Sections Layout ---
+
+    /// The page's rows with their configs, without the profile's saved overrides.
+    func profileSectionSettings(
+        scope: ProfileSectionsScope,
+        auth: CapturedOrdinaryRequestAuth
+    ) async throws -> [APIv2ProfileSectionSetting] {
+        let rows = try await apiV2Client.profileSectionSettings(scope: scope, auth: auth)
+        try await requireCurrentOwner(auth)
+        return rows
+    }
 
     func profileLayout(scope: ProfileSectionsScope = .home) async throws -> APIv2ProfileLayoutRead {
         let auth = try await detailReadAuth()

@@ -8,7 +8,7 @@ struct AccountAndServerSettingsView: View {
     let viewModel: SettingsViewModel
     let accountSignIn: AccountSignInModel
     var originScene: AccountAlertScene = .main
-    var onSwitchProfile: (() -> Void)? = nil
+    let onSwitchProfile: () -> Void
 
     @Environment(AppRouter.self) private var router
     @Environment(\.locale) private var locale
@@ -87,13 +87,7 @@ struct AccountAndServerSettingsView: View {
 
                 Spacer(minLength: 8)
 
-                Button {
-                    if let onSwitchProfile {
-                        onSwitchProfile()
-                    } else {
-                        router.switchProfile()
-                    }
-                } label: {
+                Button(action: onSwitchProfile) {
                     Text(.menuSwitchProfile)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Color.siloSettingsTextPrimary)

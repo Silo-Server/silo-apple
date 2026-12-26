@@ -5,12 +5,7 @@ import XCTest
 /// Local theme music over API v2 (`docs/catalog-api.md`, "Local theme songs,
 /// V2" in silo-server), decoded from the vendored server fixtures.
 final class ThemeSongsV2Tests: XCTestCase {
-    private var stub = APIv2TestStub()
-
-    override func setUp() {
-        super.setUp()
-        stub = APIv2TestStub()
-    }
+    private let stub = APIv2TestStub()
 
     private func api(server: String = "https://silo.example/base") async throws -> SiloAPI {
         let name = "ThemeSongsV2Tests.\(UUID().uuidString)"

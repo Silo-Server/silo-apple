@@ -225,8 +225,6 @@ final class CollectionPlacementModel {
                 let owning = libraries.filter { $0.id == sourceLibraryId }
                 let others = libraries.filter { $0.id != sourceLibraryId && allowedIds.contains($0.id) }
                 relevant = owning + others
-            } else if let sourceLibraryId, let owning = libraries.first(where: { $0.id == sourceLibraryId }) {
-                relevant = [owning] + libraries.filter { $0.id != sourceLibraryId && ($0.isMovieLibrary || $0.isSeriesLibrary || $0.isMixedLibrary) }
             } else {
                 relevant = libraries.filter { $0.isMovieLibrary || $0.isSeriesLibrary || $0.isMixedLibrary }
             }
@@ -607,8 +605,6 @@ final class AddToCollectionModel {
     private(set) var unconfirmedCollectionIds = Set<String>()
     private(set) var isCreating = false
     private(set) var activeMutationCount = 0
-    /// True after a collection creation request failed with an ambiguous outcome
-    /// (response lost; server may have created it) until a list reread settles.
     struct UncertainCreation: Equatable {
         let baselineCount: Int
         var hasReconciled: Bool
@@ -675,7 +671,6 @@ final class AddToCollectionModel {
     @ObservationIgnored private var needsReconciliation = false
     @ObservationIgnored private var pendingReconciliationError: String?
     @ObservationIgnored private var mutationWaiters: [CheckedContinuation<Void, Never>] = []
-    @ObservationIgnored var onMutationWaiterRegistered: (@MainActor () -> Void)?
     @ObservationIgnored private var mutationFailureCount = 0
     @ObservationIgnored private var acknowledgedFailureCount = 0
 
@@ -940,7 +935,6 @@ final class AddToCollectionModel {
         while activeMutationCount > 0 {
             await withCheckedContinuation { continuation in
                 mutationWaiters.append(continuation)
-                onMutationWaiterRegistered?()
             }
         }
         if (mutationFailureCount > acknowledgedFailureCount || mutationFailureCount > failureCountAtTap),
@@ -972,7 +966,6 @@ final class AddToCollectionModel {
     }
 
     private func invalidateMembership(_ id: String, notify: Bool = true) {
-        ResponseCache.shared.remove(CacheKey.collectionItems(id))
         ResponseCache.shared.removeAll(withPrefix: CacheKey.catalogCollectionItems(id))
         ResponseCache.shared.remove(CacheKey.collections)
         HomeSectionsEditorModel.refreshCollectionMembership(collectionId: id, postCollectionItemsChange: notify)
@@ -1140,10 +1133,6 @@ final class AddToCollectionModel {
                 await self.load(preservingEntry: nil, preservingError: toggleError ?? self.errorMessage)
             }
         }
-    }
-
-    func toggle(collectionId: String) async {
-        await startToggle(collectionId: collectionId).value
     }
 
     @discardableResult
@@ -1317,11 +1306,6 @@ final class AddToCollectionModel {
             }
             return result
         }
-    }
-
-    @discardableResult
-    func createAndAdd(name: String) async -> CreateResult {
-        await startCreateAndAdd(name: name).value
     }
 
     nonisolated private static func isRecoverableProbeError(_ error: Error) -> Bool {

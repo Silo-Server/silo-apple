@@ -91,8 +91,7 @@ enum CatalogFacet: String, CaseIterable, Codable, Hashable {
 struct CatalogFilterChip: Identifiable, Hashable {
     let facet: CatalogFacet
     /// The underlying value (genre name, decade start year as string,
-    /// watch-status raw value, "hdr"/"dolby_vision"). `nil` is never used —
-    /// every chip removes exactly one value.
+    /// watch-status raw value, "hdr"/"dolby_vision").
     let value: String
     let label: String
     var id: String { "\(facet.rawValue):\(value)" }

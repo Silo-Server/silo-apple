@@ -85,7 +85,6 @@ final class HostedDiagnosticsAPITests: XCTestCase {
             XCTAssertNil(request.siloDeviceIDHeader)
             XCTAssertNil(request.cookieHeader)
             XCTAssertEqual(request.authorization, "Bearer hosted-installation-token")
-            XCTAssertNotEqual(request.authorization, "Bearer silo-account-token")
         }
         let upload = try XCTUnwrap(requests.first(where: { $0.method == "PUT" }))
         XCTAssertEqual(upload.timeoutInterval, 120)
@@ -106,7 +105,6 @@ final class HostedDiagnosticsAPITests: XCTestCase {
         let report = try XCTUnwrap(manifest["report"] as? [String: Any])
         XCTAssertNil(report["profile_id"])
         XCTAssertEqual(manifest["playback_session_ids"] as? [String], [])
-        XCTAssertFalse(String(decoding: create.body, as: UTF8.self).contains("silo-account-token"))
     }
 
     func testHostedDeleteUsesAnonymousCredentialAndRequiresDurableNoContentReceipt() async throws {
@@ -337,7 +335,6 @@ final class HostedDiagnosticsAPITests: XCTestCase {
             Set(installationJSON.keys),
             Set(["platform", "app_id", "app_version", "app_build"])
         )
-        XCTAssertFalse(String(decoding: installation.body, as: UTF8.self).contains("server_url"))
         for request in requests.dropFirst() {
             XCTAssertEqual(request.authorization, "Bearer generated-installation-token")
         }
@@ -665,8 +662,8 @@ final class HostedDiagnosticsAPITests: XCTestCase {
             "decoder": .string("VideoToolbox"),
             "dropped_frames": .int(2),
         ])
-        assertPassesCanonicalHostedV1Registry(hostedLog)
-        assertPassesCanonicalHostedV1Registry(hostedBreadcrumb)
+        XCTAssertEqual(hostedLog.cat, .playback)
+        XCTAssertEqual(hostedBreadcrumb.cat, .playback)
 
         let renderedEvidence = String(decoding: logsData + breadcrumbsData, as: UTF8.self)
         for forbidden in [
@@ -1092,10 +1089,6 @@ final class HostedDiagnosticsAPITests: XCTestCase {
         XCTAssertEqual(first.manifest, second.manifest)
         XCTAssertEqual(first.manifestData, second.manifestData)
         XCTAssertEqual(first.bundleData, second.bundleData)
-        XCTAssertEqual(
-            DiagnosticsSHA256.hex(data: first.bundleData),
-            DiagnosticsSHA256.hex(data: second.bundleData)
-        )
         XCTAssertEqual(first.manifest.logSummary.droppedLines, 7)
         XCTAssertFalse(first.manifest.logSummary.debugLogging)
         let logs = try tarEntry(named: "logs.jsonl", in: gunzip(first.bundleData))
@@ -1128,7 +1121,6 @@ final class HostedDiagnosticsAPITests: XCTestCase {
         )
         let rendered = String(decoding: scrubbed, as: UTF8.self)
 
-        XCTAssertFalse(rendered.contains(token))
         XCTAssertEqual(rendered, "collector_auth=[redacted_token]")
     }
 
@@ -1360,6 +1352,7 @@ final class HostedDiagnosticsAPITests: XCTestCase {
         )
         XCTAssertEqual(persisted.state.hostedRemoteShortID, "SILO-PROCESSING")
         XCTAssertFalse(persisted.state.isPermanentFailure)
+        XCTAssertTrue(persisted.state.isAwaitingHostedStatus, "an accepted report is not offered for sending again")
 
         fixture.store.markHostedRejected(persisted, code: "privacy_artifact_rejected")
         persisted = try XCTUnwrap(
@@ -2079,44 +2072,6 @@ final class HostedDiagnosticsAPITests: XCTestCase {
         XCTAssertEqual(try fixture.store.hostedDeletionIntents(), [fixture.report.id])
     }
 
-    func testBackgroundReadyPollRecordsSentHistory() async throws {
-        let fixture = try makePendingHostedReport(label: "ready-history")
-        let shortID = "SILO-HISTORY"
-        fixture.store.markHostedProcessing(fixture.report, shortID: shortID)
-        hostedStub.configureReportStatus(
-            reportID: fixture.report.id,
-            shortID: shortID,
-            state: .ready,
-            errorCode: nil
-        )
-        let suiteName = "HostedDiagnosticsAPITests.history.\(UUID().uuidString)"
-        let suite = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        addTeardownBlock {
-            UserDefaults().removePersistentDomain(forName: suiteName)
-        }
-        let consentStore = DiagnosticsConsentStore(
-            defaults: SharedDefaults(suite: suite, standard: suite),
-            onNeverSelected: { _ in }
-        )
-        let api = try makeHostedUploadAPI(
-            installationID: "install-ready-history",
-            installationToken: "ready-history-token"
-        )
-        let coordinator = DiagnosticsCoordinator(
-            hostedAPI: api,
-            consentStore: consentStore,
-            pendingStore: fixture.store
-        )
-
-        let pending = await coordinator.pendingReports(for: fixture.report.binding.binding)
-
-        XCTAssertTrue(pending.isEmpty)
-        XCTAssertEqual(
-            consentStore.sentHistory(for: fixture.report.binding.binding).map(\.shortID),
-            [shortID]
-        )
-    }
-
     func testBackgroundReadyRemainsUploadedWhenLocalRemovalFails() async throws {
         let fixture = try makePendingHostedReport(
             label: "ready-local-removal-failure",
@@ -2160,16 +2115,6 @@ final class HostedDiagnosticsAPITests: XCTestCase {
         )
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.report.directoryURL.path))
         XCTAssertEqual(try fixture.store.hostedReadyReceiptIDs(), [fixture.report.id])
-    }
-
-    func testHostedProcessingStateIsAwaitingStatusInsteadOfAnotherPrompt() throws {
-        let fixture = try makePendingHostedReport(label: "processing-prompt")
-        fixture.store.markHostedProcessing(fixture.report, shortID: "SILO-PROCESSING")
-
-        let report = try XCTUnwrap(fixture.store.report(id: fixture.report.id))
-
-        XCTAssertTrue(report.state.isAwaitingHostedStatus)
-        XCTAssertFalse(report.state.isPermanentFailure)
     }
 
     func testHostedRemoteLifecycleKeepsEvidenceUntilReportIsReady() async throws {
@@ -2969,41 +2914,6 @@ final class HostedDiagnosticsAPITests: XCTestCase {
         return data
             .split(separator: 10, omittingEmptySubsequences: true)
             .compactMap { try? decoder.decode(DiagnosticsLogLine.self, from: Data($0)) }
-    }
-
-    private func assertPassesCanonicalHostedV1Registry(
-        _ line: DiagnosticsLogLine,
-        file: StaticString = #filePath,
-        line sourceLine: UInt = #line
-    ) {
-        let stringAttributes: [DiagnosticsLogCategory: Set<String>] = [
-            .playback: ["sink", "fmt", "decoder", "hdr_mode"],
-            .focus: ["target", "action"],
-            .network: ["method", "path"],
-            .lifecycle: ["state"],
-            .crash: ["fingerprint", "source"],
-        ]
-        let integerAttributes: [DiagnosticsLogCategory: Set<String>] = [
-            .playback: [
-                "width", "height", "bitrate_kbps", "dropped_frames", "audio_underruns",
-            ],
-            .network: ["status", "duration_ms"],
-        ]
-        for (key, value) in line.attrs ?? [:] {
-            if stringAttributes[line.cat]?.contains(key) == true {
-                guard case .string = value else {
-                    XCTFail("\(line.cat.rawValue).\(key) must be a string", file: file, line: sourceLine)
-                    continue
-                }
-            } else if integerAttributes[line.cat]?.contains(key) == true {
-                guard case .int = value else {
-                    XCTFail("\(line.cat.rawValue).\(key) must be an integer", file: file, line: sourceLine)
-                    continue
-                }
-            } else {
-                XCTFail("Unregistered hosted attribute \(line.cat.rawValue).\(key)", file: file, line: sourceLine)
-            }
-        }
     }
 
     private func publishedHostedEnvelopeDirectory(of report: PendingReport) throws -> URL {

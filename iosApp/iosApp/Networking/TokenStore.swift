@@ -96,7 +96,6 @@ struct CapturedDurableAccountAuth: Sendable {
 
 /// One account signed out by `TokenStore.signOutActiveAccount()`.
 struct AccountSignOutResult: Equatable, Sendable {
-    let serverId: String
     /// The removed account. Callers delete the local data keyed by it. Nil
     /// when the server had no saved account.
     let localAccountId: String?
@@ -1542,7 +1541,7 @@ actor TokenStore {
                 outcome: "cleared",
                 reason: "temporaryScope"
             )
-            return AccountSignOutResult(serverId: temporaryScope.serverId, localAccountId: nil, durable: true)
+            return AccountSignOutResult(localAccountId: nil, durable: true)
         }
         let serverId = activeServerId
         var signedOut: String?
@@ -1571,7 +1570,7 @@ actor TokenStore {
                 outcome: "cleared",
                 reason: "noActiveServer"
             )
-            return AccountSignOutResult(serverId: serverId, localAccountId: nil, durable: true)
+            return AccountSignOutResult(localAccountId: nil, durable: true)
         }
         recordSessionEvent(
             phase: "clearTokens",
@@ -1584,7 +1583,7 @@ actor TokenStore {
         defaults.removeObject(forKey: profileIdDefaultsKey)
         clearMirroredTokensForExtension()
         removeDisplayTargets(registeredBy: serverId, account: signedOut)
-        return AccountSignOutResult(serverId: serverId, localAccountId: signedOut, durable: durable)
+        return AccountSignOutResult(localAccountId: signedOut, durable: durable)
     }
 
     /// The account whose credentials requests send on `serverId` now. Nil
@@ -1616,7 +1615,7 @@ actor TokenStore {
     func signOutInactiveAccount(_ expected: Account) -> AccountSignOutResult {
         let localAccountId = expected.localAccountId
         let serverId = expected.serverId
-        let refused = AccountSignOutResult(serverId: serverId, localAccountId: nil, durable: false)
+        let refused = AccountSignOutResult(localAccountId: nil, durable: false)
         guard !serverId.isEmpty, temporaryScope?.serverId != serverId else { return refused }
         if loadedAccountId(onServer: serverId) == localAccountId { return refused }
         do {
@@ -1635,7 +1634,7 @@ actor TokenStore {
         }
         recordSessionEvent(phase: "clearTokens", outcome: "cleared", reason: "inactiveAccount")
         removeDisplayTargets(registeredBy: serverId, account: localAccountId)
-        return AccountSignOutResult(serverId: serverId, localAccountId: localAccountId, durable: true)
+        return AccountSignOutResult(localAccountId: localAccountId, durable: true)
     }
 
     /// Delete every account on an arbitrary server. Used by the registry

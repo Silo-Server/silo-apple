@@ -15,8 +15,6 @@ final class SettingsViewModel {
     /// The server lists the titles the profile marked Not interested.
     private(set) var offersNotInterested = false
     var activeProfile: UserProfile?
-    var isLoading = false
-    var error: String?
 
     /// Active server URL. Reads through the registry so a server switch
     /// reflects here without a reload. Used by the account-card subtitle
@@ -38,10 +36,10 @@ final class SettingsViewModel {
     // screens follow a reset, a refresh or an in-player change without a copy.
 
     /// A summary of the quality pair, for the Playback row on the overview.
-    var preferredQualityLabel: String { PlayerSettings.shared.preferredQualityLabel }
+    var preferredQualityLabel: LocalizedStringResource { PlayerSettings.shared.preferredQualityLabel }
 
     /// The Resolution picker's value.
-    var qualityResolutionLabel: String {
+    var qualityResolutionLabel: LocalizedStringResource {
         SiloQualityPresets.resolutionLabel(PlayerSettings.shared.preferredQualityResolution)
     }
 
@@ -62,7 +60,7 @@ final class SettingsViewModel {
         var text = AppLanguage.string(
             resolution == SiloQualityPresets.resolutionAuto
                 ? .settingsQualityFooterOriginal
-                : .settingsQualityFooterUpTo(SiloQualityPresets.resolutionLabel(resolution))
+                : .settingsQualityFooterUpTo(AppLanguage.string(SiloQualityPresets.resolutionLabel(resolution)))
         )
         if PlayerSettings.shared.maxBitrateKbps != nil {
             text += " " + AppLanguage.string(.settingsQualityFooterBitrate)
@@ -73,7 +71,7 @@ final class SettingsViewModel {
     /// The selected cellular preset's id, or nil for a stored pair no preset
     /// covers; the picker then lists ``cellularQualityLabel`` on its own.
     var cellularQualityPresetId: String? { PlayerSettings.shared.currentCellularQualityPreset?.id }
-    var cellularQualityLabel: String { PlayerSettings.shared.cellularQualityLabel }
+    var cellularQualityLabel: LocalizedStringResource { PlayerSettings.shared.cellularQualityLabel }
     static let cellularQualityFooterText: LocalizedStringResource = .settingsQualityCellularFooter
 
     var bufferingQualityMode: BufferingQualityMode {
@@ -85,9 +83,45 @@ final class SettingsViewModel {
     /// `playback.buffering_quality_mode`; the player then plays `always`.
     var showsBufferingQualityMode: Bool { !PlayerSettings.shared.serverLacksBufferingQualityMode }
 
-    /// The manifest's label and description for `playback.buffering_quality_mode`.
+    /// The manifest's label for `playback.buffering_quality_mode`.
     static let bufferingQualityTitle: LocalizedStringResource = .settingsBufferingQualityTitle
-    static let bufferingQualityDescription: LocalizedStringResource = .settingsBufferingQualityDescription
+
+    /// Where live channels play and the server has the setting.
+    @MainActor
+    var showsLiveBuffer: Bool {
+        #if os(macOS)
+        false
+        #else
+        LiveTVFeatureStore.shared.bufferDefaultSeconds != nil
+        #endif
+    }
+
+    @MainActor
+    var liveBufferLabel: LocalizedStringResource {
+        usesProfileSetting(.liveBuffer) && !playerSettings.liveBufferFollowsProfile
+            ? liveBufferInheritedLabel : Self.liveBufferLabel(playerSettings.liveBufferSeconds)
+    }
+
+    /// The choice that removes this device's value. It names the server's
+    /// default only while that applies: the server does not say what is stored
+    /// beneath a value of this device's own, and the profile can have one.
+    @MainActor
+    var liveBufferInheritedLabel: LocalizedStringResource {
+        guard usesProfileSetting(.liveBuffer), !playerSettings.liveBufferFollowsProfile else {
+            return Self.useProfileSettingLabel
+        }
+        let seconds = LiveTVFeatureStore.shared.bufferDefaultSeconds ?? 0
+        return .settingsLiveBufferServerDefault(AppLanguage.string(Self.liveBufferLabel(seconds)))
+    }
+
+    /// A number another client stored stays on the list while it applies.
+    var liveBufferChoices: [Int] {
+        Set([0, 5, 10] + (usesProfileSetting(.liveBuffer) ? [] : [PlayerSettings.shared.liveBufferSeconds])).sorted()
+    }
+
+    static func liveBufferLabel(_ seconds: Int) -> LocalizedStringResource {
+        seconds == 0 ? .settingsLiveBufferAutomatic : .settingsLiveBufferExtra(seconds)
+    }
 
     var preferredAudioLanguage: String {
         get { PlayerSettings.shared.audioLanguage }
@@ -208,11 +242,6 @@ final class SettingsViewModel {
     var dolbyVisionEnabled: Bool {
         get { playerSettings.hdrEnabled && playerSettings.dolbyVisionEnabled }
         set { playerSettings.setDolbyVisionEnabled(newValue) }
-    }
-
-    var seekCacheEnabled: Bool {
-        get { PlayerSettings.shared.seekCacheEnabled }
-        set { PlayerSettings.shared.setSeekCacheEnabled(newValue) }
     }
 
     /// Local — it describes this device's audio sink, not the profile.
@@ -663,7 +692,6 @@ final class SettingsViewModel {
     /// showing the server's reading rather than that one.
     @ObservationIgnored private var unsavedMeasurementAt: Date?
 
-    static let connectionSectionTitle: LocalizedStringResource = .settingsConnectionTitle
     static let connectionSpeedTitle: LocalizedStringResource = .settingsConnectionSpeed
     static let directSpeedTitle: LocalizedStringResource = .settingsConnectionDirectSpeed
     static let directSpeedUnavailableText: LocalizedStringResource = .settingsConnectionDirectUnavailable
@@ -910,7 +938,7 @@ final class SettingsViewModel {
 
     /// Whether the row shows the profile's value rather than this device's.
     func usesProfileSetting(_ setting: ProfileBackedPlaybackSetting) -> Bool {
-        !PlayerSettings.shared.hasDeviceOverride(setting)
+        !playerSettings.hasDeviceOverride(setting)
     }
 
     /// The selected picker tag for a profile-backed Playback row. Resolution
@@ -923,6 +951,7 @@ final class SettingsViewModel {
         case .maxBitrate: return PlayerSettings.shared.maxBitrateKbps.map(String.init) ?? Self.noBitrateLimitTag
         case .cellularQuality: return cellularQualityPresetId ?? Self.customQualityTag
         case .bufferingQualityMode: return bufferingQualityMode.wireValue
+        case .liveBuffer: return String(PlayerSettings.shared.liveBufferSeconds)
         case .audioLanguage: return audioLanguageChoiceID
         case .introSkipMode: return introSkipMode.wireValue
         case .autoSkipRecap: return skipRecaps ? Self.onTag : Self.offTag
@@ -961,6 +990,9 @@ final class SettingsViewModel {
         case .bufferingQualityMode:
             guard let mode = BufferingQualityMode(wireValue: tag) else { return }
             bufferingQualityMode = mode
+        case .liveBuffer:
+            guard let seconds = Int(tag) else { return }
+            PlayerSettings.shared.setLiveBufferSeconds(seconds)
         case .audioLanguage:
             // "Original language" is stored as the contract's sentinel, not
             // as null: a null device row is also "Original language" from
@@ -1009,11 +1041,6 @@ final class SettingsViewModel {
     @MainActor
     func setSubtitleAppearance(_ appearance: SubtitleAppearance) async {
         await PlayerSettings.shared.setSubtitleAppearance(appearance)
-    }
-
-    @MainActor
-    func setSubtitleBrightness(_ brightness: SubtitleBrightness) async {
-        await PlayerSettings.shared.setSubtitleBrightness(brightness)
     }
 
     /// Stages a subtitle brightness edit synchronously so consecutive edits

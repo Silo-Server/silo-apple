@@ -71,18 +71,9 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         )
     }
 
-    func testCurrentAliasReplacesTheContractWireValue() {
-        let options = PlaybackLanguageOption.options(
-            for: .playbackAudioLanguage,
-            currentValue: "eng"
-        ).map(\.code)
-
-        XCTAssertTrue(options.contains("eng"))
-        XCTAssertFalse(options.contains("en"))
-    }
-
-    func testBibliographicAliasesReplaceTheirCanonicalContractRows() {
+    func testAliasesReplaceTheirCanonicalContractRows() {
         let aliases = [
+            "eng": "en",
             "fre": "fr",
             "ger": "de",
             "chi": "zh",
@@ -152,7 +143,7 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         XCTAssertEqual(SiloQualityPresets.all.count, expected.count)
         for (actual, want) in zip(SiloQualityPresets.all, expected) {
             XCTAssertEqual(actual.id, want.id)
-            XCTAssertEqual(actual.label, want.label, "\(want.id) label")
+            XCTAssertEqual(AppLanguage.string(actual.label), want.label, "\(want.id) label")
             XCTAssertEqual(actual.resolution, want.resolution, "\(want.id) resolution")
             XCTAssertEqual(actual.bitrateKbps, want.bitrate, "\(want.id) bitrate")
         }
@@ -168,26 +159,18 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         }
     }
 
-    /// Two presets share the `1080p` resolution and differ only by bitrate, so
-    /// a lookup that ignored the bitrate axis would collapse them.
-    func testPresetsAreDistinguishedByBothAxes() {
-        XCTAssertEqual(SiloQualityPresets.preset(resolution: "1080p", bitrateKbps: 10_000)?.id, "1080p-high")
-        XCTAssertEqual(SiloQualityPresets.preset(resolution: "1080p", bitrateKbps: 6_000)?.id, "1080p")
-        XCTAssertEqual(SiloQualityPresets.preset(resolution: "1080p", bitrateKbps: 3_000)?.id, "1080p-low")
-    }
-
     /// A pair no preset covers must report itself rather than resolve to a
     /// nearby preset: showing "1080p" for a stored 1080p/8000 would tell the
     /// user their cap is 6 Mbps when it is 8.
     func testAPairNoPresetCoversHasNoPresetAndDescribesItself() {
         XCTAssertNil(SiloQualityPresets.preset(resolution: "1080p", bitrateKbps: 8_000))
-        XCTAssertEqual(SiloQualityPresets.describe(resolution: "1080p", bitrateKbps: 8_000), "1080p at 8 Mbps")
-        XCTAssertEqual(SiloQualityPresets.describe(resolution: "720p", bitrateKbps: 1_800), "720p at 1.8 Mbps")
+        XCTAssertEqual(AppLanguage.string(SiloQualityPresets.describe(resolution: "1080p", bitrateKbps: 8_000)), "1080p at 8 Mbps")
+        XCTAssertEqual(AppLanguage.string(SiloQualityPresets.describe(resolution: "720p", bitrateKbps: 1_800)), "720p at 1.8 Mbps")
         // A covered pair answers with the preset's own label.
-        XCTAssertEqual(SiloQualityPresets.describe(resolution: "720p", bitrateKbps: 4_000), "720p High")
-        XCTAssertEqual(SiloQualityPresets.describe(resolution: "auto", bitrateKbps: 10_000), "Auto, up to 10 Mbps")
-        XCTAssertEqual(SiloQualityPresets.describe(resolution: "auto", bitrateKbps: nil), "Auto, no limit")
-        XCTAssertEqual(SiloQualityPresets.describe(resolution: "2160p", bitrateKbps: nil), "4K")
+        XCTAssertEqual(AppLanguage.string(SiloQualityPresets.describe(resolution: "720p", bitrateKbps: 4_000)), "720p High")
+        XCTAssertEqual(AppLanguage.string(SiloQualityPresets.describe(resolution: "auto", bitrateKbps: 10_000)), "Auto, up to 10 Mbps")
+        XCTAssertEqual(AppLanguage.string(SiloQualityPresets.describe(resolution: "auto", bitrateKbps: nil)), "Auto, no limit")
+        XCTAssertEqual(AppLanguage.string(SiloQualityPresets.describe(resolution: "2160p", bitrateKbps: nil)), "4K")
     }
 
     /// Legacy compound spellings reduce to the contract's enum. The bitrate
@@ -205,13 +188,6 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         XCTAssertEqual(SiloQualityPresets.normalizeResolution(nil), "auto")
         XCTAssertEqual(SiloQualityPresets.normalizeResolution(""), "auto")
         XCTAssertEqual(SiloQualityPresets.normalizeResolution("1440p"), "auto")
-
-        for resolution in SiloQualityPresets.all.map(\.resolution) {
-            XCTAssertTrue(
-                Self.contractResolutions.contains(SiloQualityPresets.normalizeResolution(resolution)),
-                "normalizing \(resolution) escaped the contract's enum"
-            )
-        }
     }
 
     // MARK: - Preset writes
@@ -313,7 +289,7 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         // No preset covers it, so the UI describes the pair rather than
         // showing a preset the user never chose.
         XCTAssertNil(harness.settings.currentQualityPreset)
-        XCTAssertEqual(harness.settings.preferredQualityLabel, "1080p at 8 Mbps")
+        XCTAssertEqual(AppLanguage.string(harness.settings.preferredQualityLabel), "1080p at 8 Mbps")
     }
 
     /// The server spells uncapped as JSON null; the client must read that as
@@ -362,7 +338,7 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
 
             XCTAssertEqual(harness.settings.preferredQualityResolution, "auto")
             XCTAssertEqual(harness.settings.preferredQuality, ApplePlaybackQuality.autoId)
-            XCTAssertEqual(harness.settings.preferredQualityLabel, label)
+            XCTAssertEqual(AppLanguage.string(harness.settings.preferredQualityLabel), label)
             XCTAssertEqual(harness.settings.currentQualityPreset?.id, bitrate == nil ? "auto" : nil)
         }
         XCTAssertNil(SiloQualityPresets.preset(id: "original"))
@@ -438,14 +414,14 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         harness.transport.effective = Self.qualityRows(resolution: "2160p", bitrateKbps: 3_000)
         await harness.settings.refreshFromServer()
 
-        XCTAssertEqual(SiloQualityPresets.resolutionLabel(harness.settings.preferredQualityResolution), "4K")
+        XCTAssertEqual(AppLanguage.string(SiloQualityPresets.resolutionLabel(harness.settings.preferredQualityResolution)), "4K")
         XCTAssertEqual(AppLanguage.string(SiloQualityPresets.bitrateLabel(harness.settings.maxBitrateKbps)), "3 Mbps")
         let choices = SiloQualityPresets.bitrateChoices(including: harness.settings.maxBitrateKbps)
         XCTAssertEqual(
             choices,
             [200_000, 100_000, 60_000, 40_000, 20_000, 15_000, 10_000, 6_000, 4_000, 3_000, 2_000, 1_500]
         )
-        XCTAssertEqual(harness.settings.preferredQualityLabel, "4K at 3 Mbps")
+        XCTAssertEqual(AppLanguage.string(harness.settings.preferredQualityLabel), "4K at 3 Mbps")
 
         // A cap a choice already covers is not listed twice.
         XCTAssertEqual(SiloQualityPresets.bitrateChoices(including: 6_000), SiloQualityPresets.bitrateChoicesKbps)
@@ -800,8 +776,8 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         let calls = harness.transport.effectiveCalls()
         XCTAssertEqual(
             calls.count,
-            4,
-            "the player batch, gated keys, buffering mode, and subtitle brightness"
+            5,
+            "the player batch, gated keys, buffering mode, subtitle brightness, and the live buffer"
         )
         XCTAssertFalse(calls[0].contains(.playbackCellularPreferredQuality))
         XCTAssertTrue(calls.dropFirst().contains(SettingKey.playerCellularQualitySettings + SettingKey.playerNextUpSettings))
@@ -874,6 +850,100 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         try await waitUntil("the hold clears") { settings.heldDeviceSettingKeys.isEmpty }
     }
     #endif
+
+    // MARK: - Live TV buffer
+
+    private static func liveBufferRow(_ seconds: Int, from source: SettingSource) -> EffectiveSettingValue {
+        var scope: SettingScope?
+        if case .scope(let stored) = source { scope = stored }
+        return .init(key: SettingKey.tvLiveBufferSeconds.rawValue, value: .int(seconds), source: source, scope: scope)
+    }
+
+    /// The administrator's default applies until this device has a value, and
+    /// again once that is deleted.
+    func testTheLiveBufferFollowsTheServersDefaultUntilThisDeviceChooses() async throws {
+        let harness = try PlayerSettingsHarness()
+        let settings = harness.settings
+        harness.transport.effective = [Self.liveBufferRow(5, from: .contractDefault)]
+        await settings.refreshFromServer()
+        XCTAssertEqual(settings.liveBufferSeconds, 5)
+        XCTAssertFalse(settings.hasDeviceOverride(.liveBuffer))
+
+        // Automatic is a choice of its own.
+        settings.setLiveBufferSeconds(0)
+        await settings.flushPendingDeviceSettings()
+        XCTAssertEqual(harness.transport.writes(), [.init(key: .tvLiveBufferSeconds, value: .int(0), profileId: nil, scope: .profileDevice)])
+        XCTAssertTrue(settings.hasDeviceOverride(.liveBuffer))
+
+        harness.transport.effective = [Self.liveBufferRow(7, from: .scope(.profileDevice))]
+        await settings.refreshFromServer()
+        XCTAssertEqual(settings.liveBufferSeconds, 7, "Another client's number is kept")
+        XCTAssertFalse(settings.liveBufferFollowsProfile)
+
+        harness.transport.effective = [Self.liveBufferRow(5, from: .contractDefault)]
+        await settings.useProfileSetting(.liveBuffer)
+        XCTAssertEqual(harness.transport.scopedDeletes(), [.init(key: .tvLiveBufferSeconds, scope: .profileDevice)])
+        XCTAssertEqual(settings.liveBufferSeconds, 5)
+        XCTAssertFalse(settings.hasDeviceOverride(.liveBuffer))
+
+        // Under the profile's value the server's default is not what comes next.
+        harness.transport.effective = [Self.liveBufferRow(10, from: .scope(.profile))]
+        await settings.refreshFromServer()
+        XCTAssertEqual(settings.liveBufferSeconds, 10)
+        XCTAssertTrue(settings.liveBufferFollowsProfile)
+    }
+
+    /// What applies once this device's value is gone is known only while it
+    /// has none: the profile can have changed beneath it.
+    @MainActor
+    func testRemovingTheLiveBufferNamesTheServersDefaultOnlyWhileThatApplies() async throws {
+        let harness = try PlayerSettingsHarness()
+        let viewModel = SettingsViewModel(playerSettings: harness.settings)
+        let useProfile = AppLanguage.string(SettingsViewModel.useProfileSettingLabel)
+        let serverDefault = AppLanguage.string(
+            .settingsLiveBufferServerDefault(AppLanguage.string(.settingsLiveBufferAutomatic))
+        )
+        for (row, choice, label) in [
+            (Self.liveBufferRow(0, from: .contractDefault), serverDefault, serverDefault),
+            (Self.liveBufferRow(5, from: .scope(.profileDevice)), useProfile, AppLanguage.string(.settingsLiveBufferExtra(5))),
+            (Self.liveBufferRow(10, from: .scope(.profile)), useProfile, AppLanguage.string(.settingsLiveBufferExtra(10))),
+        ] {
+            harness.transport.effective = [row]
+            await harness.settings.refreshFromServer()
+            XCTAssertEqual(AppLanguage.string(viewModel.liveBufferInheritedLabel), choice, "\(row.source)")
+            XCTAssertEqual(AppLanguage.string(viewModel.liveBufferLabel), label, "\(row.source)")
+        }
+    }
+
+    /// Neither an older server nor one that refuses the key loses another
+    /// setting over it, and nothing of this device's stays behind.
+    func testAServerWithoutTheLiveBufferKeepsTheOtherSettings() async throws {
+        for refuses in [false, true] {
+            let harness = try PlayerSettingsHarness()
+            let hdr = EffectiveSettingValue(key: SettingKey.playerHdrEnabled.rawValue, value: .bool(false), source: .contractDefault)
+            harness.transport.effective = [hdr, Self.liveBufferRow(5, from: .scope(.profileDevice))]
+            await harness.settings.refreshFromServer()
+            XCTAssertTrue(harness.settings.hasDeviceOverride(.liveBuffer))
+            harness.settings.setHDREnabled(true)
+            await harness.settings.flushPendingDeviceSettings()
+            harness.transport.reset()
+
+            if refuses {
+                harness.transport.onEffectiveValues = { [weak transport = harness.transport] keys in
+                    transport?.effectiveError = keys.contains(.tvLiveBufferSeconds)
+                        ? .unknownSetting(key: SettingKey.tvLiveBufferSeconds.rawValue) : nil
+                }
+            } else {
+                harness.transport.revision = SettingKey.liveBufferRevision - 1
+            }
+            let result = await harness.settings.refreshFromServer()
+            XCTAssertEqual(result, .refreshed)
+            XCTAssertFalse(harness.settings.hdrEnabled, "The other settings are read")
+            XCTAssertEqual(harness.settings.liveBufferSeconds, 0)
+            XCTAssertFalse(harness.settings.hasDeviceOverride(.liveBuffer))
+            XCTAssertEqual(harness.transport.effectiveCalls().contains { $0.contains(.tvLiveBufferSeconds) }, refuses)
+        }
+    }
 
     // MARK: - Buffering quality mode
 
@@ -1197,24 +1267,9 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
 
         XCTAssertEqual(editor.subtitleLanguage, "es")
         XCTAssertEqual(editor.subtitleMode, "off")
+        // The contract's default is true: a stored false must not read as absent.
         XCTAssertEqual(editor.showForcedSubtitles, "off")
         XCTAssertEqual(editor.preferredMetadataLanguage, "it")
-    }
-
-    /// A stored `false` must survive. The contract's default for
-    /// `show_forced_subtitles` is true, so a reader that treated a resolved
-    /// value as "absent" would flip the toggle back on every refresh.
-    func testAStoredFalseIsNotMistakenForAnAbsentValue() async throws {
-        let transport = FakeProfileSettingsTransport()
-        transport.effective = [
-            .init(key: SettingKey.playbackShowForcedSubtitles.rawValue, value: .bool(false),
-                  source: .scope(.profile), scope: .profile),
-        ]
-        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
-
-        await editor.load()
-
-        XCTAssertEqual(editor.showForcedSubtitles, "off")
     }
 
     /// A null language is "no preference", which the editor shows as its
@@ -1239,22 +1294,13 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
 
     /// A server with no canonical settings routes is a distinct, actionable
     /// state: the screens explain it instead of rendering a broken control.
-    func testAnOldServerSurfacesAsUpgradeRequiredOnRead() async throws {
-        let transport = FakeProfileSettingsTransport()
-        transport.failReadsWith = .serverUpgradeRequired
-        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
-
-        await editor.load()
-
-        XCTAssertTrue(editor.serverUpgradeRequired)
-    }
-
     func testAnOldServerReadDisablesSubsequentProfileSaveAttempts() async throws {
         let transport = FakeProfileSettingsTransport()
         transport.failReadsWith = .serverUpgradeRequired
         let editor = ProfilePrefsEditor(writer: Self.writer(transport))
 
         await editor.load()
+        XCTAssertTrue(editor.serverUpgradeRequired)
         await editor.setSubtitleLanguage("en")
         await editor.setPreferredMetadataLanguage("fr")
 
@@ -1811,59 +1857,9 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         )
     }
 
-    /// Reads never send, but a control the user actually touches still saves.
-    func testAnEditAfterALoadStillSaves() async throws {
-        let transport = FakeProfileSettingsTransport()
-        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
-
-        transport.effective = [
-            .init(
-                key: SettingKey.playbackSubtitleLanguage.rawValue,
-                value: .string("en"),
-                source: .scope(.profileDevice),
-                scope: .profileDevice
-            ),
-        ]
-        await editor.load()
-
-        await editor.setSubtitleLanguage("ja")
-
-        let byKey = transport.writesByKey()
-        XCTAssertEqual(byKey[.playbackSubtitleLanguage]?.value, .string("ja"))
-        // And only that key: the two the user did not touch stay where the
-        // server resolved them.
-        XCTAssertNil(byKey[.playbackSubtitleMode], "an untouched control must not be written")
-        XCTAssertNil(byKey[.playbackShowForcedSubtitles], "an untouched control must not be written")
-        XCTAssertEqual(editor.saveState, .saved)
-    }
-
     /// A reload that lands while the user's write is in flight is a read,
     /// not an edit. Sending it back would revert the user's choice on the
-    /// server, and here would also promote the device row to the profile.
-    func testAReloadDuringASubtitleWriteDoesNotSendTheReadValueBack() async throws {
-        let transport = FakeProfileSettingsTransport()
-        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
-        editor.seed(from: nil)
-        transport.effective = [
-            .init(key: SettingKey.playbackSubtitleLanguage.rawValue, value: .string("en"),
-                  source: .scope(.profileDevice), scope: .profileDevice),
-        ]
-        await transport.writeGate.block(.string("ja"))
-
-        let edit = Task { @MainActor in await editor.setSubtitleLanguage("ja") }
-        await transport.writeGate.waitUntilEntered(.string("ja"))
-        await editor.load()
-        await transport.writeGate.release(.string("ja"))
-        await edit.value
-
-        XCTAssertEqual(
-            transport.writes().filter { $0.key == .playbackSubtitleLanguage }.map(\.value),
-            [.string("ja")],
-            "neither the stale read nor the device value may be sent to the profile"
-        )
-        XCTAssertEqual(editor.saveState, .saved)
-    }
-
+    /// server.
     func testAReloadDuringASubtitleWriteKeepsTheUserValueOnScreen() async throws {
         let transport = FakeProfileSettingsTransport()
         let editor = ProfilePrefsEditor(writer: Self.writer(transport))

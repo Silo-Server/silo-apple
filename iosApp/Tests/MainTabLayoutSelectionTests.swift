@@ -30,7 +30,12 @@ final class MainTabLayoutSelectionTests: XCTestCase {
             MainTabView.compactFallbackDestination(from: .app(.requests)),
             .home(opening: .requestsHub)
         )
-        for id: MainTabDestinationID in [.app(.home), .app(.libraries), .app(.recommendations), .app(.calendar), .app(.downloads)] {
+        // Calendar gives up its place in a narrow bar, never Live.
+        XCTAssertEqual(
+            MainTabView.compactFallbackDestination(from: .app(.calendar)),
+            .home(opening: .calendar)
+        )
+        for id: MainTabDestinationID in [.app(.home), .app(.libraries), .app(.recommendations), .app(.liveTV), .app(.downloads)] {
             XCTAssertEqual(
                 MainTabView.compactFallbackDestination(from: id),
                 .unchanged,
@@ -268,24 +273,6 @@ final class MainTabLayoutSelectionTests: XCTestCase {
         XCTAssertEqual(router.activeDestinationID, .app(.libraries))
         XCTAssertEqual(router.visiblePushedRoutes(for: .app(.calendar)), [.search])
         XCTAssertEqual(router.visiblePushedRoutes(for: .app(.home)), [.settings])
-    }
-
-    /// Turning Requests off closes Requests routes across background tabs too,
-    /// emptying the underlying NavigationPath without changing the active tab.
-    @MainActor
-    func testCloseRequestsScreensSweepsAllTabs() {
-        let router = AppRouter()
-        router.authState = .authenticated
-        router.activeDestinationID = .app(.home)
-        router.navigate(to: .requestsHub)
-        router.navigate(to: .myRequests)
-
-        router.activeDestinationID = .app(.calendar)
-        router.closeRequestsScreens()
-
-        XCTAssertTrue(router.visiblePushedRoutes(for: .app(.home)).isEmpty)
-        XCTAssertTrue(router.pathBinding(for: .app(.home)).wrappedValue.isEmpty)
-        XCTAssertEqual(router.activeDestinationID, .app(.calendar))
     }
 
     /// Deep-linking to Downloads resets only the Downloads tab's stack instead

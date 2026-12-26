@@ -31,7 +31,9 @@ final class ProfileLaunchPreferences {
     ) {
         self.defaults = defaults
         self.persistenceOverride = persistenceOverride
-        let state = ProfileLaunchState.load(from: defaults)
+        var state = ProfileLaunchState.load(from: defaults)
+        // A clock set back to before someone left cannot tell how long that was.
+        if let left = state.backgroundedAt, left > .now { state.backgroundedAt = .distantPast }
         self.storedState = Mutex(state)
         _ = persist(state)
     }
@@ -88,22 +90,6 @@ final class ProfileLaunchPreferences {
     func rememberedProfile(forAccount localAccountID: String?) -> RememberedProfile? {
         guard let localAccountID else { return nil }
         return state.rememberedByAccountID[localAccountID]
-    }
-
-    func resolution(
-        forAccount localAccountID: String,
-        accountEpoch: String?,
-        hasStoredProfileToken: Bool,
-        knownProfileIDs: Set<String>? = nil,
-        now: Date = .now
-    ) -> ProfileLaunchResolution {
-        state.resolution(
-            forAccount: localAccountID,
-            accountEpoch: accountEpoch,
-            hasStoredProfileToken: hasStoredProfileToken,
-            knownProfileIDs: knownProfileIDs,
-            now: now
-        )
     }
 
     func requiresSelectionAfterBackground(at now: Date = .now) -> Bool {
@@ -333,3 +319,19 @@ final class ProfileLaunchPreferences {
         }
     }
 }
+
+#if os(iOS)
+extension ProfileLaunchPreferences {
+    /// A channel started or stopped, perhaps with the app in the background,
+    /// where views do not hear of it. Time spent playing is not time away.
+    @MainActor
+    func noteChannelPlayback(isPlaying: Bool) {
+        guard AuthService.shared.profileId != nil else { return }
+        if isPlaying {
+            holdAwayInterval()
+        } else if !SessionBootstrap.shared.isCarPlayAuthenticated, !Self.isAppOnScreen {
+            markBackgrounded(at: .now)
+        }
+    }
+}
+#endif

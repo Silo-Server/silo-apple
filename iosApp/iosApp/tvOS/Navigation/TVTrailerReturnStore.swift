@@ -38,11 +38,7 @@ struct TVTrailerReturnStore {
     /// consumed story.
     @MainActor private static var didAttemptColdLaunchRestore = false
 
-    private let defaults: UserDefaults
-
-    init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
-    }
+    private let defaults = UserDefaults.standard
 
     /// Record a handoff from the detail page for `contentId`. No-op when no
     /// profile or server is active — an anonymous record could be honored by
@@ -72,7 +68,7 @@ struct TVTrailerReturnStore {
     /// The detail route to restore on this cold launch, or nil. First call per
     /// process does the work; every call deletes any stored record.
     @MainActor
-    func consumeColdLaunchRestore(now: Date = Date()) -> Route? {
+    func consumeColdLaunchRestore() -> Route? {
         defer { clear() }
         guard !Self.didAttemptColdLaunchRestore else { return nil }
         Self.didAttemptColdLaunchRestore = true
@@ -83,7 +79,7 @@ struct TVTrailerReturnStore {
         }
         guard TrailerReturnPolicy.shouldRestore(
             record: record,
-            now: now,
+            now: Date(),
             activeServerId: ServerRegistry.shared.activeServerId,
             activeProfileId: AuthService.shared.profileId,
             activeLocalAccountId: ServerRegistry.shared.activeServerId.flatMap {

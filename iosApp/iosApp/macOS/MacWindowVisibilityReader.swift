@@ -1,4 +1,3 @@
-#if os(macOS)
 import AppKit
 import SwiftUI
 
@@ -51,4 +50,3 @@ struct MacWindowVisibilityReader: NSViewRepresentable {
         }
     }
 }
-#endif

@@ -450,7 +450,6 @@ struct TVItemDetailView: View {
                 isTranslatingEpisodes: viewModel.isTranslatingSeasonEpisodes,
                 onTranslateDescription: translateDescriptionAction,
                 userRating: viewModel.userRating,
-                canRate: viewModel.canRate,
                 onSetRating: { score in Task { await viewModel.setRating(score) } }
             )
             // Each row's ID and its spanned episodes' IDs: a refresh can add
@@ -467,8 +466,8 @@ struct TVItemDetailView: View {
                 do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
                 await viewModel.refreshSeriesEpisodePersonalLists(contentId: id)
             }
-            .task(id: seriesNextUpEpisodeContentId(for: detail)) {
-                await loadSeriesNextUpPlaybackDetail(for: detail)
+            .task(id: seriesNextUpEpisode()?.contentId) {
+                await loadSeriesNextUpPlaybackDetail()
             }
             // Library membership is in the ID: a selected season that gains
             // its first file (or loses its last) keeps its number, and its
@@ -554,7 +553,6 @@ struct TVItemDetailView: View {
                 synopsisStatus: viewModel.descriptionTranslationStatus,
                 onTranslateDescription: translateDescriptionAction,
                 userRating: viewModel.userRating,
-                canRate: viewModel.canRate,
                 onSetRating: { score in Task { await viewModel.setRating(score) } }
             )
         }
@@ -644,8 +642,7 @@ struct TVItemDetailView: View {
         seriesEpisodeSelectionRequest &+= 1
     }
 
-    private func seriesNextUpEpisode(for detail: ItemDetail) -> EpisodeListItem? {
-        guard detail.type == "series" else { return nil }
+    private func seriesNextUpEpisode() -> EpisodeListItem? {
         // A folded episode (E16 of E15–E16) resolves to its row before
         // `selectFoldedEpisodeAnchor` rewrites the active ID.
         if let activeSeriesEpisodeContentId,
@@ -655,12 +652,8 @@ struct TVItemDetailView: View {
         return viewModel.episodes.preferredResumeEpisode()
     }
 
-    private func seriesNextUpEpisodeContentId(for detail: ItemDetail) -> String? {
-        seriesNextUpEpisode(for: detail)?.contentId
-    }
-
-    private func loadSeriesNextUpPlaybackDetail(for detail: ItemDetail) async {
-        guard let nextUp = seriesNextUpEpisode(for: detail) else {
+    private func loadSeriesNextUpPlaybackDetail() async {
+        guard let nextUp = seriesNextUpEpisode() else {
             nextUpPlaybackDetail = nil
             nextUpCatalogDetail = nil
             viewModel.nextUpSelection.versionFileId = nil

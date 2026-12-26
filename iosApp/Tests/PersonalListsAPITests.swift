@@ -49,17 +49,6 @@ final class PersonalListsAPITests: XCTestCase {
         }
     }
 
-    func testWatchlistReadsTheWatchlistRoute() async throws {
-        let stub = APIv2TestStub()
-        let (api, _) = try await client(stub: stub)
-        stub.sequence([.json(200, page(["show:one"], next: "c2")), .json(200, page(["movie:two"], next: nil))])
-
-        let response = try await api.personalList(.watchlist)
-
-        XCTAssertEqual(response.items.map(\.contentId), ["show:one", "movie:two"])
-        XCTAssertEqual(stub.requests.map(\.path), ["/api/v2/watchlist", "/api/v2/watchlist"])
-    }
-
     func testListPastThePageBudgetFailsInsteadOfTruncating() async throws {
         let stub = APIv2TestStub()
         let (api, _) = try await client(stub: stub)

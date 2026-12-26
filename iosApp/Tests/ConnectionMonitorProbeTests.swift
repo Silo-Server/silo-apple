@@ -8,7 +8,9 @@ import XCTest
 final class ConnectionMonitorProbeTests: XCTestCase {
     private static let serverURL = "https://probe.example"
 
-    private func client(_ stub: StubURLProtocol.Handler, route: LocalRoute? = nil) async throws -> HTTPClient {
+    private func client(
+        _ stub: StubURLProtocol.Handler, route: LocalRoute? = nil, profileProof: String? = nil
+    ) async throws -> HTTPClient {
         let name = "ConnectionMonitorProbeTests.\(UUID().uuidString)"
         let suite = try XCTUnwrap(UserDefaults(suiteName: name))
         let tokens = TokenStore(keychain: SharedKeychain(service: name, accessGroup: nil),
@@ -26,9 +28,14 @@ final class ConnectionMonitorProbeTests: XCTestCase {
         await tokens.switchActiveServer(serverId: "server")
         await tokens.setServerUrl(Self.serverURL)
         await tokens.setProfileId("profile")
-        await tokens.setProfileToken("profile-token")
         let saved = await tokens.saveTokens(accessToken: "expired", refreshToken: "revoked")
         XCTAssertTrue(saved)
+        // A profile proof belongs to a signed-in account: set before the sign-in
+        // it is refused, and the probe would have none to leak.
+        if let profileProof {
+            let kept = await tokens.setProfileToken(profileProof)
+            XCTAssertTrue(kept)
+        }
         let http = HTTPClient(session: stub.makeSession(), tokenStore: tokens, localRoute: { route })
         await MainActor.run { ConnectionMonitor.shared.healthClientProvider = { http } }
         return http
@@ -43,7 +50,7 @@ final class ConnectionMonitorProbeTests: XCTestCase {
             // A dead session would answer 401 on any authenticated request.
             request.header("Authorization") == nil ? .json(#"{"status":"ok"}"#) : .status(401)
         }
-        let http = try await client(stub)
+        let http = try await client(stub, profileProof: "profile-token")
         await MainActor.run { ConnectionMonitor.shared.noteServerUnreachable() }
 
         let healthy = await ConnectionMonitor.shared.probeServer(using: http)

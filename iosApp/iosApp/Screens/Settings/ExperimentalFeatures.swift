@@ -2,28 +2,8 @@ import Foundation
 import Observation
 
 /// A feature that ships dark and is opted into per device from Settings.
-enum ExperimentalFeature: String, CaseIterable, Identifiable {
+enum ExperimentalFeature: String, CaseIterable {
     case watchParty
-
-    var id: String { rawValue }
-
-    var title: LocalizedStringResource {
-        switch self {
-        case .watchParty: return .settingsGeneralWatchPartyTitle
-        }
-    }
-
-    var subtitle: LocalizedStringResource {
-        switch self {
-        case .watchParty: return .settingsGeneralWatchPartySubtitle
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .watchParty: return "person.3"
-        }
-    }
 
     /// The Settings toggle's action: stores the choice and updates any live
     /// state the feature owns.
@@ -44,11 +24,11 @@ final class ExperimentalFeatures {
 
     @ObservationIgnored private let defaults: UserDefaults
 
-    init(defaults: UserDefaults = .standard, defaultOn: Bool = true) {
+    init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         enabled = Set(ExperimentalFeature.allCases.filter { feature in
             let key = Self.key(for: feature)
-            return defaults.object(forKey: key) == nil ? defaultOn : defaults.bool(forKey: key)
+            return defaults.object(forKey: key) == nil || defaults.bool(forKey: key)
         })
     }
 

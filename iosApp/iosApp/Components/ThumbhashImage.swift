@@ -108,9 +108,7 @@ enum ThumbHashDecoder {
     }
 
     static func decodeRGBA(_ encodedThumbhash: String) -> RGBAImage? {
-        let normalized = encodedThumbhash.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !normalized.isEmpty,
-              let hash = Data(base64Encoded: normalized),
+        guard let hash = Data(base64Encoded: encodedThumbhash),
               let header = validatedHeader(for: hash) else {
             return nil
         }

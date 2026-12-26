@@ -12,15 +12,11 @@ import Foundation
 /// forces a `subtitle_track_changed` replan, and a full engine reload, on
 /// every episode start.
 enum SubtitleTrackCandidates {
-    /// `ordinal` is the position in the returned combined order, not the
-    /// catalog offset the track came from.
-    static func indexedPlayerTracks(
-        from tracks: [SubtitleTrack]
-    ) -> [(ordinal: Int, track: PlayerTrack)] {
+    static func playerTracks(from tracks: [SubtitleTrack]) -> [PlayerTrack] {
         var externalOrdinal = 0
         let combinedOrder = tracks.filter { $0.external == true }
             + tracks.filter { $0.external != true }
-        return combinedOrder.enumerated().compactMap { ordinal, track in
+        return combinedOrder.map { track in
             let isExternal = track.external == true
             let trackId: Int64
             let sourceIndex: Int?
@@ -54,11 +50,7 @@ enum SubtitleTrackCandidates {
             )
             // The auto resolver never picks it, and a default fallback skips it.
             candidate.hasUnsupportedFormat = track.hasUnsupportedFormat
-            return (ordinal, candidate)
+            return candidate
         }
-    }
-
-    static func playerTracks(from tracks: [SubtitleTrack]) -> [PlayerTrack] {
-        indexedPlayerTracks(from: tracks).map(\.track)
     }
 }

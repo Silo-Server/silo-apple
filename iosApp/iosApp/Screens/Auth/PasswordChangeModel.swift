@@ -63,8 +63,7 @@ final class PasswordChangeModel {
     var newPassword = ""
     var confirmation = ""
     private(set) var phase: Phase = .editing
-    /// Settable so tests can stage the error the form shows.
-    var error: FormError?
+    private(set) var error: FormError?
     /// The account's username, once read. Nil while loading or when the read fails.
     private(set) var accountName: String?
     private(set) var requirements = PasswordRequirements.serverDefault

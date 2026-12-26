@@ -112,10 +112,8 @@ struct BrowsePrefsStore {
         "tv.browsePrefs"
         #elseif os(iOS)
         "ios.browsePrefs"
-        #elseif os(macOS)
-        "mac.browsePrefs"
         #else
-        "apple.browsePrefs"
+        "mac.browsePrefs"
         #endif
     }
 }

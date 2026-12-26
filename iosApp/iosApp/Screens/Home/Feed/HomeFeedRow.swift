@@ -24,17 +24,8 @@ struct HomeFeedRow: View {
 
     /// The widths this row's cards draw at: the page's, where it sets them,
     /// after the Poster Size setting.
-    private var rowStillWidth: CGFloat {
-        cardWidths.map { $0.still * Self.posterScale } ?? Self.stillWidth
-    }
-
-    private var rowPosterWidth: CGFloat {
-        cardWidths.map { $0.poster * Self.posterScale } ?? Self.posterWidth
-    }
-
-    private static var posterScale: CGFloat {
-        UICustomizationPreferences.shared.cardPresentation.posterSize.scale
-    }
+    private var rowStillWidth: CGFloat { Self.stillWidth(cardWidths) }
+    private var rowPosterWidth: CGFloat { Self.posterWidth(cardWidths) }
 
     /// Nil when the row already shows all its page would.
     private var exploreAll: (() -> Void)? {
@@ -62,24 +53,36 @@ struct HomeFeedRow: View {
         !section.items.isEmpty && section.items.allSatisfy(\.isAudiobook)
     }
 
-    private static var stillWidth: CGFloat {
-        HomeFeedMetrics.stillWidth * UICustomizationPreferences.shared.cardPresentation.posterSize.scale
+    private static func stillWidth(_ cardWidths: HomeFeedCardWidths?) -> CGFloat {
+        (cardWidths?.still ?? HomeFeedMetrics.stillWidth) * posterScale
     }
 
     /// Width of a poster card in a row, after the Poster Size setting.
-    static var posterWidth: CGFloat {
-        HomeFeedMetrics.posterWidth * UICustomizationPreferences.shared.cardPresentation.posterSize.scale
+    static func posterWidth(_ cardWidths: HomeFeedCardWidths?) -> CGFloat {
+        (cardWidths?.poster ?? HomeFeedMetrics.posterWidth) * posterScale
     }
 
-    /// The artwork a card in `section`'s row draws, and its size.
-    static func cardArtwork(for item: SectionItem, in section: ResolvedSection) -> CardArtwork? {
+    private static var posterScale: CGFloat {
+        UICustomizationPreferences.shared.cardPresentation.posterSize.scale
+    }
+
+    /// The artwork a card in `section`'s row draws, and its size on a page
+    /// that sets `cardWidths` (nil for the phone's).
+    static func cardArtwork(
+        for item: SectionItem, in section: ResolvedSection, cardWidths: HomeFeedCardWidths?
+    ) -> CardArtwork? {
         if usesStills(section) {
-            return CardArtwork(url: EpisodeThumbCard.imageURL(for: item), pointSize: HomeStillCard.artworkSize(width: stillWidth))
+            return CardArtwork(
+                url: EpisodeThumbCard.imageURL(for: item),
+                pointSize: HomeStillCard.artworkSize(width: stillWidth(cardWidths))
+            )
         }
         guard let url = item.posterUrl else { return nil }
         return CardArtwork(
             url: url,
-            pointSize: HomePosterCard.artworkSize(width: posterWidth, aspect: isAudiobookRow(section) ? .square : .poster)
+            pointSize: HomePosterCard.artworkSize(
+                width: posterWidth(cardWidths), aspect: isAudiobookRow(section) ? .square : .poster
+            )
         )
     }
 
@@ -159,7 +162,7 @@ struct HomeFeedRow: View {
                                 showsProgress: isResume,
                                 opensResumeContext: isResume,
                                 aspect: isAudiobookRow ? .square : .poster,
-                                episodeAccessibilityLabel: episodeAccessibilityLabel(for: item),
+                                episodeAccessibilityLabel: EpisodeCardCaption.accessibilityLabel(for: item, locale: locale),
                                 onRemoveFromContinueWatching: removalAction(for: item),
                                 onSetWatched: watchedAction(for: item)
                             )
@@ -194,7 +197,9 @@ struct HomeFeedRow: View {
     /// Decode the next cards before a swipe brings them into view.
     private func warmCards(after item: SectionItem) {
         guard let index = section.items.firstIndex(where: { $0.id == item.id }) else { return }
-        ArtworkLookahead.warmCards(after: index, in: section.items) { Self.cardArtwork(for: $0, in: section) }
+        ArtworkLookahead.warmCards(after: index, in: section.items) {
+            Self.cardArtwork(for: $0, in: section, cardWidths: cardWidths)
+        }
     }
 
     /// The page this row's card opens, matching the card tap.
@@ -208,12 +213,6 @@ struct HomeFeedRow: View {
             return section.items.first?.contentId
         }
         return preferred
-    }
-
-    /// Episode context for accessibility when episode-discovery cards are
-    /// visually captioned with their series name.
-    private func episodeAccessibilityLabel(for item: SectionItem) -> String? {
-        EpisodeCardCaption.accessibilityLabel(for: item, locale: locale)
     }
 
     /// Removal is only offered where it means something: Continue Watching

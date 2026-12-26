@@ -1,11 +1,7 @@
 import SwiftUI
 
-/// Tabs displayed in the main authenticated experience.
-///
-/// `switchProfile` / `switchServer` are tvOS-only sidebar action items — a
-/// proxy binding in `TVMainTabView` intercepts them and triggers the
-/// corresponding router action instead of ever making them the active tab,
-/// so they behave like shortcuts rather than real destinations.
+/// Tabs of the iPhone, iPad and Mac shell. Apple TV builds its own bar from
+/// `TVRootDestination`.
 enum AppTab: String, CaseIterable, Identifiable {
     case home = "Home"
     case search = "Search"
@@ -15,9 +11,8 @@ enum AppTab: String, CaseIterable, Identifiable {
     case downloads = "Downloads"
     /// macOS sidebar row only, shown while the server has Requests enabled.
     case requests = "Requests"
-    case settings = "Settings"
-    case switchProfile = "Profile"
-    case switchServer = "Server"
+    /// Shown for a profile with access to the guide on this server.
+    case liveTV = "Live TV"
 
     var id: String { rawValue }
 
@@ -32,33 +27,19 @@ enum AppTab: String, CaseIterable, Identifiable {
         case .calendar: return AppLanguage.string(.topBarCalendar)
         case .downloads: return AppLanguage.string(.tabDownloads)
         case .requests: return AppLanguage.string(.menuRequests)
-        case .settings: return AppLanguage.string(.menuSettings)
-        // Apple TV-only shortcuts that never become a labelled destination.
-        case .switchProfile, .switchServer: return rawValue
+        case .liveTV: return AppLanguage.string(.tvTitle)
         }
     }
 
-    /// Tabs that should actually be displayed for the current platform.
-    /// iOS/iPadOS excludes Search — the phone/tablet shell surfaces search
-    /// inline on Home/Libraries/Browse via a magnifying-glass affordance, so
-    /// a dedicated bottom-tab would duplicate the entry point. tvOS keeps
-    /// Search as a top-level tab because the 10-foot UI has no top-bar
-    /// search icon and focus-driven navigation benefits from a direct route.
-    /// Profile / Server switchers are tvOS-only sidebar shortcuts.
-    ///
-    /// iOS/iPadOS/macOS also exclude Settings — it's reached from the
-    /// top-bar profile menu (`TabTopBarActions`) rather than a tab, so the
-    /// bottom bar / sidebar stays focused on content destinations. tvOS
-    /// keeps Settings as a top-level item for its 10-foot navigation.
+    /// Tabs every shell shows. Search is not one of them: the phone and
+    /// tablet shell opens it from a magnifying glass on Home, Libraries and
+    /// Browse, so a tab would duplicate the entry point. Settings opens from
+    /// the top bar's profile menu (`TabTopBarActions`).
     static var visibleCases: [AppTab] {
-        #if os(tvOS)
-        return [.home, .libraries, .search, .recommendations, .settings, .switchProfile, .switchServer]
-        #else
         // Downloads is appended dynamically by `MainTabView` only when the
         // server advertises the capability, so it stays hidden when the
         // feature is off rather than showing an empty tab.
-        return [.home, .libraries, .recommendations, .calendar]
-        #endif
+        [.home, .libraries, .recommendations, .calendar]
     }
 
     /// SF Symbol name for the unselected state.
@@ -71,9 +52,7 @@ enum AppTab: String, CaseIterable, Identifiable {
         case .calendar: return "calendar"
         case .downloads: return "arrow.down.circle"
         case .requests: return "paperplane"
-        case .settings: return "gearshape"
-        case .switchProfile: return "person.crop.circle"
-        case .switchServer: return "server.rack"
+        case .liveTV: return "tv"
         }
     }
 
@@ -87,9 +66,7 @@ enum AppTab: String, CaseIterable, Identifiable {
         case .calendar: return "calendar"
         case .downloads: return "arrow.down.circle.fill"
         case .requests: return "paperplane.fill"
-        case .settings: return "gearshape.fill"
-        case .switchProfile: return "person.crop.circle.fill"
-        case .switchServer: return "server.rack"
+        case .liveTV: return "tv.fill"
         }
     }
 }

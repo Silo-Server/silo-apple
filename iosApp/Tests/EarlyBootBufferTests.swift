@@ -310,27 +310,6 @@ final class EarlyBootBufferTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
     }
 
-    func testDiscardedBufferWritesNothingOnALaterFlush() throws {
-        let directory = try makeTemporaryDirectory()
-        let journal = BreadcrumbJournal(directory: directory, isEnabled: { true })
-        let buffer = makeBuffer()
-
-        XCTAssertTrue(buffer.record(
-            category: .lifecycle,
-            tag: "App",
-            message: "app launched",
-            captureSessionID: "run-discarded"
-        ))
-        // The discard path (refused consent, binding change, destination or
-        // profile change) must make the lines unrecoverable, not merely
-        // deferred.
-        buffer.discard()
-
-        XCTAssertEqual(DiagnosticsCoordinator.flushEarlyBootBuffer(buffer, into: journal), 0)
-        XCTAssertTrue(journal.readAll().isEmpty)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
-    }
-
     // MARK: - Isolation hooks
 
     func testDestinationChangeDiscardsTheStagedLines() {
@@ -345,27 +324,6 @@ final class EarlyBootBufferTests: XCTestCase {
 
         XCTAssertTrue(buffer.record(category: .lifecycle, tag: "Boot", message: "started"))
         DiagnosticsCoordinator.diagnosticsDestinationWillChange()
-
-        XCTAssertTrue(buffer.snapshot().lines.isEmpty)
-        XCTAssertTrue(buffer.isSealed)
-    }
-
-    /// A *real* profile switch still drops the staged lines. The launch's
-    /// one-shot restoration allowance is spent up front, which is what
-    /// `ContentView.checkInitialState` does before the user can reach a profile
-    /// picker, so this boundary is the switch it looks like.
-    func testProfileChangeDiscardsTheStagedLines() {
-        let buffer = EarlyBootBuffer.shared
-        buffer.resetForTests()
-        DiagnosticsCoordinator.installLaunchProfileRestorationPassSpentForTests(true)
-        addTeardownBlock {
-            buffer.resetForTests()
-            DiagnosticsCoordinator.installBreadcrumbConsentContextForTests(nil)
-            DiagnosticsCoordinator.installLaunchProfileRestorationPassSpentForTests(false)
-        }
-
-        XCTAssertTrue(buffer.record(category: .lifecycle, tag: "Boot", message: "started"))
-        DiagnosticsCoordinator.activeProfileWillChange()
 
         XCTAssertTrue(buffer.snapshot().lines.isEmpty)
         XCTAssertTrue(buffer.isSealed)

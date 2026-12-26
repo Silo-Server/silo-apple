@@ -15,17 +15,17 @@ final class SeriesHeroSeasonCountTests: XCTestCase {
         let seasons = try [season(0, isSpecials: true), season(1), season(2)]
         XCTAssertEqual(
             DetailHeroMetadata.seriesFactsLine(from: detail, seasons: seasons),
-            [.text("2008"), .text("2 Seasons")]
+            ["2008", "2 Seasons"]
         )
         XCTAssertEqual(
             DetailHeroMetadata.seriesFactsLine(from: detail, seasons: try [season(1)]),
-            [.text("2008"), .text("1 Season")]
+            ["2008", "1 Season"]
         )
     }
 
     func testFactsLineOmitsCountUntilSeasonsLoad() throws {
         let detail = try seriesDetail(seasonCount: 5)
-        XCTAssertEqual(DetailHeroMetadata.seriesFactsLine(from: detail, seasons: []), [.text("2008")])
+        XCTAssertEqual(DetailHeroMetadata.seriesFactsLine(from: detail, seasons: []), ["2008"])
     }
 
     /// The year uses the format locale's digits, like the count beside it (D77).
@@ -33,7 +33,7 @@ final class SeriesHeroSeasonCountTests: XCTestCase {
         let detail = try seriesDetail(seasonCount: 5)
         XCTAssertEqual(
             DetailHeroMetadata.seriesFactsLine(from: detail, seasons: [], locale: Locale(identifier: "ar_EG")),
-            [.text("٢٠٠٨")]
+            ["٢٠٠٨"]
         )
     }
 

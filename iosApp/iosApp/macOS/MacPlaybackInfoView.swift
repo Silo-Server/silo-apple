@@ -1,4 +1,3 @@
-#if os(macOS)
 import SwiftUI
 
 /// Playback Info, in a popover from the control bar (⌘I): the shared stats
@@ -50,4 +49,3 @@ struct MacPlaybackInfoView: View {
         }
     }
 }
-#endif

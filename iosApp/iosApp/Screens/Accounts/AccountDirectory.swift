@@ -43,10 +43,9 @@ final class AccountDirectory {
     /// last list that could.
     private(set) var isReadable = true
 
-    private let store: AccountStore
+    private let store = AccountStore.shared
 
-    init(store: AccountStore = .shared) {
-        self.store = store
+    init() {
         reload()
     }
 

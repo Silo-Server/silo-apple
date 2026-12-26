@@ -51,14 +51,11 @@ enum PersonalStateNotice: Equatable {
         }
     }
 
-    static let heldMessage = "Silo sent this change but the server didn't answer, so it won't be sent again. "
-        + "Discard the held change to reload this item and try again."
-
-    var title: String {
+    var title: LocalizedStringResource {
         switch self {
-        case .failed(nil): return "Couldn't Update Item"
-        case .failed: return "Update Required"
-        case .held: return "Change Not Confirmed"
+        case .failed(nil): return .homeUpdateFailedTitle
+        case .failed: return .personalStateUpdateRequiredTitle
+        case .held: return .personalStateHeldTitle
         }
     }
 
@@ -70,11 +67,11 @@ enum PersonalStateNotice: Equatable {
         }
     }
 
-    var message: String {
+    var message: LocalizedStringResource {
         switch self {
-        case .failed(nil): return "Your change wasn't saved. Please try again."
-        case .failed(let requirement?): return requirement.message
-        case .held: return Self.heldMessage
+        case .failed(nil): return .personalStateFailedMessage
+        case .failed(let requirement?): return .verbatim(requirement.message)
+        case .held: return .personalStateHeldMessage
         }
     }
 }
@@ -109,7 +106,7 @@ private struct PersonalStateNoticeAlert: ViewModifier {
         content
             .sensoryFeedback(trigger: notice) { _, notice in notice?.haptic }
             .alert(
-                notice?.title ?? "",
+                Text(notice?.title ?? .verbatim("")),
                 isPresented: Binding(
                     get: { notice != nil },
                     set: { if !$0 { notice = nil } }
@@ -117,11 +114,11 @@ private struct PersonalStateNoticeAlert: ViewModifier {
                 presenting: notice
             ) { presented in
                 if case .held(let change) = presented {
-                    Button("Discard Held Change", role: .destructive) {
+                    Button(.settingsHeldChangeDiscard, role: .destructive) {
                         PersonalStateHolds.shared.discard(change)
                     }
                 }
-                Button("OK", role: .cancel) { }
+                Button(.homeUpdateFailedOk, role: .cancel) { }
             } message: { presented in
                 Text(presented.message)
             }

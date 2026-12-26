@@ -156,8 +156,8 @@ final class BoxSetTests: XCTestCase {
         XCTAssertEqual(set(2001, 2011).yearsText, "2001 – 2011")
         XCTAssertEqual(set(2021, 2021).yearsText, "2021")
         XCTAssertNil(set(nil, nil).yearsText)
-        XCTAssertEqual(set(nil, nil, count: 1).cardCaption, "1 film")
-        XCTAssertEqual(set(nil, nil, count: 4).filmCountText, "4 films")
+        XCTAssertEqual(set(nil, nil, count: 1).cardCaption(), "1 film")
+        XCTAssertEqual(set(nil, nil, count: 4).filmCountText(), "4 films")
         XCTAssertNil(set(nil, nil).watchedProgress)
     }
 

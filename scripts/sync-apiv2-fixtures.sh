@@ -6,6 +6,7 @@
 #                                                (SELECTED bodies, their index
 #                                                entries) + fixtures.schema.json
 #   iosApp/Tests/Fixtures/DiagnosticsContract <- docs/design/schemas/client-diagnostics/v1
+#                                                (without its *.schema.json files)
 #
 # Every byte comes from `git show <commit>:<path>` in the server repository,
 # never from its working tree or its current HEAD, so the commit recorded in
@@ -65,7 +66,6 @@ SELECTED=(
   playback_capability_available
   playback_capability_unconfigured
   playback_installation_changed
-  playback_invalid_protocol
   playback_progress_applied
   playback_progress_stale
   playback_start_opaque_ids
@@ -94,7 +94,6 @@ SELECTED=(
   poll_device_login_ok
   poll_device_login_opened
   cancel_device_login_ok
-  cancel_device_login_not_found
   get_device_login_capability_ok
   notification_apple_push_display
   # External sign-in: provider discovery, the native OAuth completion, account
@@ -143,7 +142,7 @@ COMMIT_DATE="$(git -C "$SERVER" show -s --format=%cs "$SHA")"
 show() { git -C "$SERVER" show "$SHA:$1"; }
 list_tree() { git -C "$SERVER" ls-tree -r --name-only "$SHA" -- "$1/"; }
 
-for path in "$APIV2_SRC/index.json" "$APIV2_SCHEMA" "$DIAG_SRC/manifest.schema.json"; do
+for path in "$APIV2_SRC/index.json" "$APIV2_SCHEMA" "$DIAG_SRC/attr-registry.json"; do
   git -C "$SERVER" cat-file -e "$SHA:$path" 2>/dev/null \
     || { echo "$path does not exist at $SHA" >&2; exit 1; }
 done
@@ -218,9 +217,11 @@ show "$APIV2_SCHEMA" > "$APIV2_DEST/fixtures.schema.json"
 
 # --- Diagnostics contract ----------------------------------------------------
 
-# Mirror the server directory exactly: drop files it no longer carries, keep
-# only this directory's own README.md and SOURCE.
-diag_files="$(list_tree "$DIAG_SRC" | sed "s|^$DIAG_SRC/||")"
+# Mirror the server directory without its JSON Schemas, which nothing here
+# reads: drop files it no longer carries, keep only this directory's own
+# README.md and SOURCE. grep fails on an empty list, which pipefail turns into
+# an exit; the attr-registry.json check above rules that out.
+diag_files="$(list_tree "$DIAG_SRC" | sed "s|^$DIAG_SRC/||" | grep -v '\.schema\.json$')"
 mkdir -p "$DIAG_DEST"
 find "$DIAG_DEST" -type f ! -path "$DIAG_DEST/README.md" ! -path "$DIAG_DEST/SOURCE" -delete
 find "$DIAG_DEST" -mindepth 1 -type d -empty -delete
@@ -233,9 +234,10 @@ done <<< "$diag_files"
   printf 'Source: silo-server %s\n' "$DIAG_SRC"
   printf 'Server ref: %s\n' "$REF"
   printf 'Server commit: %s (%s)\n\n' "$SHA" "$COMMIT_DATE"
-  printf 'Written by scripts/sync-apiv2-fixtures.sh %s, which mirrors the server\n' "$REF"
-  printf 'directory with git show <commit>:<path>. README.md and this SOURCE are the\n'
-  printf 'only files not copied from the server. Do not hand-edit the rest.\n\n'
+  printf 'Written by scripts/sync-apiv2-fixtures.sh %s, which copies the server\n' "$REF"
+  printf 'directory with git show <commit>:<path>, except its *.schema.json files: nothing\n'
+  printf 'here reads them. README.md and this SOURCE are the only files not copied from\n'
+  printf 'the server. Do not hand-edit the rest.\n\n'
   printf 'Vendored from the server, %d files:\n' "$(printf '%s\n' "$diag_files" | grep -c .)"
   printf '%s\n' "$diag_files" | sed 's/^/  /'
 } > "$DIAG_DEST/SOURCE"

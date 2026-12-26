@@ -190,7 +190,7 @@ struct CalendarView: View {
             HStack(spacing: 10) {
                 // The month is the page's title.
                 Text(viewModel.week.monthLabel)
-                    .rootPageTitleFont(.system(size: 17, weight: .semibold))
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundColor(.siloOnSurface)
 
                 if !viewModel.isCurrentWeek {
@@ -213,7 +213,6 @@ struct CalendarView: View {
                 week: viewModel.week,
                 selectedDay: viewModel.selectedDay,
                 isCurrentWeek: viewModel.isCurrentWeek,
-                hasEvents: { viewModel.hasEvents(on: $0) },
                 eventCount: { viewModel.events(on: $0).count },
                 onSelectDay: { selectDay($0, proxy: proxy) },
                 onPreviousWeek: { viewModel.goToPreviousWeek() },
@@ -304,7 +303,6 @@ struct CalendarView: View {
                         week: viewModel.week,
                         selectedDay: viewModel.selectedDay,
                         isCurrentWeek: viewModel.isCurrentWeek,
-                        hasEvents: { viewModel.hasEvents(on: $0) },
                         eventCount: { viewModel.events(on: $0).count },
                         onSelectDay: { selectDay($0, proxy: proxy) },
                         onPreviousWeek: { viewModel.goToPreviousWeek() },

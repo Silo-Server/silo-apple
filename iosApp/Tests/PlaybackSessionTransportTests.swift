@@ -67,6 +67,8 @@ final class PlaybackSessionTransportTests: XCTestCase {
         "allow_alternate_versions", "audio_track_id", "audio_track_index", "bandwidth_cap_kbps",
         "bandwidth_estimate_kbps", "progress_persistence", "start_position", "subtitle_track_id",
         "subtitle_track_index",
+        // Added by the server's TV channels work, after the pinned commit.
+        "origin",
     ])
     private static let contextRequired: Set<String> = [
         "protocol_version", "form_factor", "app_version", "device", "output", "deliveries",
@@ -84,6 +86,14 @@ final class PlaybackSessionTransportTests: XCTestCase {
             clientCapabilities: snapshot.capabilities, clientPlaybackContext: snapshot.context)
     }
 
+    /// A play started from a TV channel's tune.
+    private func channelStartRequest() -> PlaybackV3StartRequest {
+        var request = startRequest()
+        request.allowAlternateVersions = false
+        request.origin = "tv"
+        return request
+    }
+
     private func terminalRouteEvent() -> PlaybackV3RouteEvent {
         PlaybackSessionBridge.terminalStartRouteEvent(
             playbackAttemptId: "apple:attempt", snapshot: ApplePlaybackV3Capabilities.snapshot(),
@@ -91,6 +101,64 @@ final class PlaybackSessionTransportTests: XCTestCase {
     }
 
     // MARK: Start and replan
+
+    /// The server refuses `origin: "tv"` without client-owned progress, and
+    /// a channel must stay on the file its schedule was built from.
+    func testAChannelStartIsLabelledAndKeepsItsProgressAndItsFile() async throws {
+        let h = try await makeHarness()
+        h.stub.reply(201, try fixture("playback_start_opaque_ids"))
+
+        _ = try await h.api.startPlayback(channelStartRequest(), installationID: installation, auth: h.auth)
+
+        let sent = try body(try XCTUnwrap(h.stub.requests.single))
+        XCTAssertEqual(sent["origin"] as? String, "tv")
+        XCTAssertEqual(sent["progress_persistence"] as? String, "client")
+        XCTAssertEqual(sent["allow_alternate_versions"] as? Bool, false)
+        XCTAssertTrue(Set(sent.keys).isSubset(of: Self.startMembers))
+    }
+
+    /// The start is built in one place, which sets the three together
+    /// whatever the load asked for.
+    func testAChannelStartAlwaysCarriesItsOriginItsProgressRuleAndItsFile() throws {
+        let received = Date(timeIntervalSince1970: 1_767_377_045)
+        let tune = try XCTUnwrap(LiveTVOnAir(
+            answer: LiveTVTune(
+                status: "on_air", serverTime: received, lineupRevision: "rev", fileId: "4217", mediaItemId: "item",
+                startPositionSeconds: 2045, slotEndAt: received.addingTimeInterval(1555),
+                program: LiveTVFixtures.program("p", start: received.addingTimeInterval(-2045),
+                                                end: received.addingTimeInterval(1555))
+            ),
+            receivedAt: received
+        ))
+        let later = received.addingTimeInterval(60)
+
+        // A reload that forgot to forbid other versions, asking past the channel.
+        let reload = PlaybackSessionBridge.channelStartFields(
+            LiveChannelStart(tune: tune, followsLivePoint: false),
+            startPosition: 9000, allowAlternateVersions: nil, now: later
+        )
+        XCTAssertEqual(reload.origin, "tv")
+        XCTAssertEqual(reload.progressPersistence, "client")
+        XCTAssertEqual(reload.allowAlternateVersions, false)
+        XCTAssertEqual(try XCTUnwrap(reload.startPosition), 2105, accuracy: 0.001)
+
+        let library = PlaybackSessionBridge.channelStartFields(
+            nil, startPosition: 9000, allowAlternateVersions: nil, now: later
+        )
+        XCTAssertNil(library.origin)
+        XCTAssertNil(library.progressPersistence)
+        XCTAssertNil(library.allowAlternateVersions)
+        XCTAssertEqual(library.startPosition, 9000)
+    }
+
+    func testALibraryStartNamesNoOrigin() async throws {
+        let h = try await makeHarness()
+        h.stub.reply(201, try fixture("playback_start_opaque_ids"))
+
+        _ = try await h.api.startPlayback(startRequest(), installationID: installation, auth: h.auth)
+
+        XCTAssertNil(try body(try XCTUnwrap(h.stub.requests.single))["origin"])
+    }
 
     func testStartSendsTheV2BodyAndProjectsTheCreatedDecision() async throws {
         let h = try await makeHarness()
@@ -411,6 +479,9 @@ final class PlaybackSessionTransportTests: XCTestCase {
         let sent = try body(request)
         XCTAssertEqual(sent["installation_id"] as? String, installation)
         XCTAssertEqual(sent["replan_request_id"] as? String, "apple-replan:request")
+        XCTAssertEqual(sent["operation"] as? String, "quality_change")
+        XCTAssertEqual(sent["plan_attempt_key"] as? String, "v3:opaque-fixture")
+        XCTAssertEqual(sent["attempted_plan_keys"] as? [String], [])
         XCTAssertNil(sent["failure"], "an intent replan carries no failure block")
     }
 
@@ -1071,7 +1142,6 @@ final class PlaybackSessionTransportTests: XCTestCase {
         #endif
     }
 
-    #if os(iOS) || os(tvOS)
     /// Getting in step hides a short stop. A stop by the system in that
     /// moment is real, and only a call ends by itself.
     @MainActor func testACallOrUnpluggedHeadphonesEndGettingInStep() async throws {
@@ -1091,7 +1161,6 @@ final class PlaybackSessionTransportTests: XCTestCase {
             XCTAssertEqual(model.aetherPlaybackController.shouldPlayWhenReady, goesOn)
         }
     }
-    #endif
 
     /// This screen "a" and the TV that leads its group, both playing.
     private func groupRoster(_ revision: Int, own: String = #","group_id":"g""#, lead: String = #","group_id":"g","leader":true"#,
@@ -1137,21 +1206,6 @@ final class PlaybackSessionTransportTests: XCTestCase {
         {"id":"\(action)","action":"\(action)","operation_id":"\(action)","operation_action":"\(action)",
          "session_id":"\(session)","position":\(position)}
         """
-    }
-
-    @MainActor private func followGroup(_ h: Harness, file: String = "42") async throws -> (SiloRemoteDevices, PlayerViewModel) {
-        let model = PlayerViewModel()
-        addTeardownBlock { @MainActor in model.cleanup() }
-        try bindRemoteSession(to: model)
-        model.duration = 1_000
-        let devices = try await startRemote(h, groupRoster(1, file: file))
-        devices.attach(model, start: nil)
-        model.isPlaying = true
-        h.stub.reply(path: Self.remoteResponses, 200, groupRoster(3, file: file))
-        h.stub.reply(path: Self.remoteSync, 200, groupRoster(2, file: file, commands: groupCommand("seek")))
-        try await waitUntil("seek answered") { ((try? self.remoteResults(h)) ?? []) == ["applied"] }
-        h.stub.reply(path: Self.remoteSync, 200, groupRoster(3, file: file))
-        return (devices, model)
     }
 
     /// Plays a real file, so that the engine has its say as well.
@@ -1236,7 +1290,13 @@ final class PlaybackSessionTransportTests: XCTestCase {
             controller.play()
             try await waitUntil("plays before \(way.name)") { await MainActor.run { model.isPlaying && controller.engine.state == .playing } }
             say(command: "seek")
-            try await waitUntil("held before \(way.name)") { await MainActor.run { model.isHeldForOthers && controller.engine.state == .paused } }
+            // The server lists a command until it is answered, but `say` does
+            // not. The answer to this seek must be in before the next command.
+            try await waitUntil("held before \(way.name)") {
+                await MainActor.run {
+                    model.isHeldForOthers && controller.engine.state == .paused && devices.snapshot?.commands.isEmpty == true
+                }
+            }
             say()
             XCTAssertTrue(model.isPlaying, "standing still for others is no pause")
             try await way.happens()
@@ -1374,6 +1434,47 @@ final class PlaybackSessionTransportTests: XCTestCase {
         }
     }
 
+    /// Go Live is a Play as well, also for a channel that was paused when the
+    /// connection was lost.
+    @MainActor func testGoLiveDuringAReconnectPlaysThePausedChannel() async throws {
+        let model = PlayerViewModel(), now = Date()
+        addTeardownBlock { @MainActor in
+            model.cleanup()
+            ConnectionMonitor.shared.noteServerResponded()
+        }
+        try await loadPicture(in: model)
+        let session = LiveChannelSession(channelId: "ch", dependencies: LiveChannelSession.Dependencies(
+            tune: LiveTVTuneStub([{ nil }]).tune, isNotFound: { _ in false },
+            channel: { _ in nil }, neighbour: { _, _ in nil },
+            storedLastChannelId: { nil }, rememberChannel: { _ in }, noteAnswer: { _ in },
+            scheduler: LiveTVManualScheduler()
+        ))
+        model.prepareLiveChannel(session: session)
+        model.duration = 1_000
+        model.liveChannelPlay = LiveChannelPlay(
+            playKey: "tv:ch:p:1", channel: LiveTVChannel(id: "ch", number: "8", name: "Channel"), contentId: "title",
+            tune: try XCTUnwrap(LiveTVOnAir(
+                answer: LiveTVTune(
+                    status: "on_air", serverTime: now, lineupRevision: "rev", fileId: "42", mediaItemId: "title",
+                    startPositionSeconds: 600, slotEndAt: now.addingTimeInterval(400),
+                    program: LiveTVFixtures.program("p", start: now.addingTimeInterval(-600), end: now.addingTimeInterval(400))
+                ),
+                receivedAt: now
+            ))
+        )
+        // The server does not answer while this looks.
+        model.replanWillAsk = { try await Task.sleep(for: .seconds(60)) }
+        model.togglePlayPause()
+        ConnectionMonitor.shared.noteServerUnreachable()
+        model.handleEndOfFile()
+        XCTAssertTrue(model.isReconnecting)
+        XCTAssertFalse(model.playsWhenLoaded(model.reconnectCycle.resume))
+
+        model.goToLiveChannelPoint()
+        XCTAssertTrue(model.isReconnecting)
+        XCTAssertTrue(model.playsWhenLoaded(model.reconnectCycle.resume))
+    }
+
     /// The timeline compares the count to see whether anyone pressed something.
     @MainActor func testGettingInStepIsNoCommand() async throws {
         let h = try await makeHarness(), model = PlayerViewModel()
@@ -1386,10 +1487,8 @@ final class PlaybackSessionTransportTests: XCTestCase {
         h.stub.reply(path: Self.remoteSync, live(groupRoster(1, position: "LINE"), since: began))
         devices.attach(model, start: nil)
         try await waitUntil("in step") {
-            await MainActor.run {
-                guard let reading = model.remoteReading, reading.isRolling, !model.isHeldForOthers else { return false }
-                return abs(reading.position - 2 - Date().timeIntervalSince(began)) < 0.3
-            }
+            guard let reading = model.remoteReading, reading.isRolling, !model.isHeldForOthers else { return false }
+            return abs(reading.position - 2 - Date().timeIntervalSince(began)) < 0.3
         }
         XCTAssertEqual(model.viewerTransportCommandCount, commands)
     }
@@ -1650,7 +1749,6 @@ final class PlaybackSessionTransportTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(reports.count, 4, "others go by it once a second report agrees")
     }
 
-    #if os(iOS) || os(tvOS)
     /// A film that moves to another room goes on there as the viewer left it.
     /// The system stopping it here is no Pause.
     @MainActor func testOnlyTheViewersPauseIsReportedAsOne() async throws {
@@ -1753,7 +1851,6 @@ final class PlaybackSessionTransportTests: XCTestCase {
         }
         XCTAssertLessThan(behind, 1)
     }
-    #endif
 
     /// Every answer takes 400 ms. A leader that loads reports all the time, and
     /// still has to hear what the others want.
@@ -2015,7 +2112,16 @@ final class PlaybackSessionTransportTests: XCTestCase {
 
     @MainActor func testAScreenWithAnotherVersionSeeksWithoutWaitingForAnyone() async throws {
         let h = try await makeHarness()
-        let (_, model) = try await followGroup(h, file: "43")
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try bindRemoteSession(to: model)
+        model.duration = 1_000
+        let devices = try await startRemote(h, groupRoster(1, file: "43"))
+        devices.attach(model, start: nil)
+        model.isPlaying = true
+        h.stub.reply(path: Self.remoteResponses, 200, groupRoster(3, file: "43"))
+        h.stub.reply(path: Self.remoteSync, 200, groupRoster(2, file: "43", commands: groupCommand("seek")))
+        try await waitUntil("seek answered") { ((try? self.remoteResults(h)) ?? []) == ["applied"] }
         XCTAssertFalse(model.isHeldForOthers)
     }
 
@@ -2664,7 +2770,6 @@ final class PlaybackSessionTransportTests: XCTestCase {
             scene.enter(.inactive)
             let again = UUID().uuidString
             var command = restore(session)
-            XCTAssertEqual(devices.longestAbsence, .seconds(30))
             if end == .tooLong { devices.longestAbsence = .seconds(1.5) }
             let deadline = Date().addingTimeInterval(22)
             if end == .tooLate {

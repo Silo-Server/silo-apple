@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import os
 import XCTest
 @testable import Silo
@@ -165,6 +166,54 @@ final class WatchPartyStateTests: XCTestCase {
                                                   selection: scope.selection, roomId: "other"), after: nil))
         XCTAssertTrue(read.requestRetry(in: scope, after: "hide"))
         XCTAssertEqual(read.didRead(nil), .waiting, "Rejected signals must not schedule a retry")
+    }
+
+    @MainActor
+    func testCountdownReleasesAtAnchorWithoutLocalPlayback() async throws {
+        let countdown = WatchPartyCountdown()
+        var (snapshot, _) = titleChangeRooms()
+        countdown.update(snapshot, newEpoch: true, serverNow: now)
+        snapshot.upNext = nil
+        snapshot.anchorUpdatedAt = now.addingTimeInterval(0.05)
+        countdown.update(snapshot, newEpoch: false, serverNow: now)
+        XCTAssertEqual(countdown.transition?.transitionId, "one")
+        snapshot.anchorUpdatedAt = now.addingTimeInterval(30)
+        countdown.update(snapshot, newEpoch: false, serverNow: now)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertNil(countdown.transition)
+    }
+
+    @MainActor
+    func testCountdownReleaseCannotDismissReplacement() async throws {
+        let countdown = WatchPartyCountdown()
+        var (snapshot, _) = titleChangeRooms()
+        countdown.update(snapshot, newEpoch: true, serverNow: now)
+        snapshot.upNext = nil
+        snapshot.anchorUpdatedAt = now.addingTimeInterval(0.05)
+        countdown.update(snapshot, newEpoch: false, serverNow: now)
+        snapshot.upNext = .init(transitionId: "two", startsAt: now, readyCount: 0, participantCount: 1)
+        countdown.update(snapshot, newEpoch: false, serverNow: now)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(countdown.transition?.transitionId, "two")
+        snapshot.upNext = nil
+        countdown.update(snapshot, newEpoch: true, serverNow: now)
+        XCTAssertNil(countdown.transition)
+    }
+
+    @MainActor
+    func testCountdownClearsImmediatelyForPauseOrPastAnchor() {
+        let countdown = WatchPartyCountdown()
+        let (pending, _) = titleChangeRooms()
+        var released = pending
+        released.upNext = nil
+        countdown.update(pending, newEpoch: true, serverNow: now)
+        countdown.update(released, newEpoch: false, serverNow: now)
+        XCTAssertNil(countdown.transition)
+        countdown.update(pending, newEpoch: false, serverNow: now)
+        released.playbackState = .paused
+        released.anchorUpdatedAt = now.addingTimeInterval(1)
+        countdown.update(released, newEpoch: false, serverNow: now)
+        XCTAssertNil(countdown.transition)
     }
 
     private func titleChangeRooms() -> (WatchPartyRoom, WatchPartyRoom) {
@@ -346,15 +395,6 @@ final class WatchPartyStateTests: XCTestCase {
             candidate = command()
             candidate.positionSeconds = position
             XCTAssertFalse(state.receive(candidate, room: room(), sessionId: nil))
-        }
-    }
-
-    func testLatePlayingCommandsAdvanceFromExecutionTimeButWaitingAndPausedDoNot() {
-        let late = now.addingTimeInterval(3.5)
-        XCTAssertEqual(WatchPartyCommandState.projectedPosition(command(), serverNow: late), 102.5, accuracy: 0.001)
-        XCTAssertEqual(WatchPartyCommandState.projectedPosition(command(), serverNow: now), 100, accuracy: 0.001)
-        for playback in [WatchPartyPlaybackState.waiting, .paused] {
-            XCTAssertEqual(WatchPartyCommandState.projectedPosition(command(playback: playback), serverNow: late), 100, accuracy: 0.001)
         }
     }
 
@@ -598,12 +638,23 @@ final class WatchPartyStateTests: XCTestCase {
         #"{"revision":"test","state":"available","allowed":true,"socket_protocol":"silo.room.v2","connection_replaced":true,"staged_selection":true,"protocol_versions":[3],"features":["watch_party_coordinator_v1","fixed_media_file_v1"],"deliveries":[]}"#
     }
 
+    /// Removes everything a test stored under its own `name`. `clearTokens`
+    /// leaves an empty account index and its backup, and in SiloMacTests they
+    /// stay in the developer's own keychain. On tvOS the delete reaches
+    /// only the current user's keychain, so these tests keep every item there.
+    private static func removeStoredData(named name: String) {
+        UserDefaults().removePersistentDomain(forName: name)
+        SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                       kSecAttrService as String: name] as CFDictionary)
+    }
+
     @MainActor
     private func sessionClient(urlSession: URLSession) async throws -> WatchPartySession {
         let name = "WatchPartyStateTests.\(UUID().uuidString)"
         let suite = try XCTUnwrap(UserDefaults(suiteName: name))
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
-        let tokens = TokenStore(keychain: SharedKeychain(service: name, accessGroup: nil),
+        addTeardownBlock { Self.removeStoredData(named: name) }
+        let keychain = SharedKeychain(service: name, accessGroup: nil, usesUserIndependentKeychain: false)
+        let tokens = TokenStore(keychain: keychain,
             defaults: SharedDefaults(suite: suite, standard: suite))
         await tokens.switchActiveServer(serverId: "party-server")
         await tokens.setServerUrl("https://party.example")
@@ -612,7 +663,7 @@ final class WatchPartyStateTests: XCTestCase {
         let http = HTTPClient(session: urlSession, tokenStore: tokens)
         let api = APIv2Client(http: http, tokenStore: tokens, isUpdateRequired: { false })
         return WatchPartySession(api: api, tokenStore: tokens,
-            recentStore: WatchPartyRecentStore(keychain: SharedKeychain(service: name, accessGroup: nil)))
+            recentStore: WatchPartyRecentStore(keychain: keychain))
     }
 
     @MainActor
@@ -1056,8 +1107,8 @@ final class WatchPartyStateTests: XCTestCase {
     func testColdProfileVerificationRestoresRecentOnlyAfterMatchingIdentityReturns() async throws {
         let name = "WatchPartyColdRestoreTests.\(UUID().uuidString)"
         let suite = try XCTUnwrap(UserDefaults(suiteName: name))
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
-        let keychain = SharedKeychain(service: name, accessGroup: nil)
+        addTeardownBlock { Self.removeStoredData(named: name) }
+        let keychain = SharedKeychain(service: name, accessGroup: nil, usesUserIndependentKeychain: false)
         let tokens = TokenStore(keychain: keychain, defaults: SharedDefaults(suite: suite, standard: suite))
         await tokens.switchActiveServer(serverId: "party-server")
         await tokens.setServerUrl("https://party.example")
@@ -1097,8 +1148,8 @@ final class WatchPartyStateTests: XCTestCase {
     func testUnlockingAPINProfileAgainKeepsItsRestoredRecentParty() async throws {
         let name = "WatchPartyRelockTests.\(UUID().uuidString)"
         let suite = try XCTUnwrap(UserDefaults(suiteName: name))
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
-        let keychain = SharedKeychain(service: name, accessGroup: nil)
+        addTeardownBlock { Self.removeStoredData(named: name) }
+        let keychain = SharedKeychain(service: name, accessGroup: nil, usesUserIndependentKeychain: false)
         let tokens = TokenStore(keychain: keychain, defaults: SharedDefaults(suite: suite, standard: suite))
         await tokens.switchActiveServer(serverId: "party-server")
         await tokens.setServerUrl("https://party.example")

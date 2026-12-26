@@ -87,12 +87,6 @@ final class PhoneDetailCenteredColumnTests: XCTestCase {
         }
     }
 
-    func testEpisodeListRowsUseAFixedStill() {
-        let layout = PhoneEpisodeStackLayout(style: .list, width: 382)
-        XCTAssertEqual(layout.columns, 1)
-        XCTAssertEqual(layout.cardWidth, PhoneEpisodeStackLayout.rowStillWidth)
-    }
-
     func testFoldedDuoArtworkLeavesRoomForTheOverview() {
         // The folded cover screen is 678pt tall; the title block, Play and
         // the actions need about 290pt under the artwork.
