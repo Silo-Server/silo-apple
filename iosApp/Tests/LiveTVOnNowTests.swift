@@ -1037,16 +1037,24 @@ final class LiveTVOnNowTests: XCTestCase {
         scheduler.advance(by: 1)
         await settle()
 
+        let boundary = scheduler.now.addingTimeInterval(4)
         var rebuilt = item("a")
         rebuilt.now = LiveTVOnNowSlot(program: LiveTVProgram(
-            id: "changed", channelId: "a", startAt: scheduler.now, endAt: scheduler.now.addingTimeInterval(600),
+            id: "changed", channelId: "a", startAt: scheduler.now, endAt: boundary,
             title: "Changed"
+        ))
+        rebuilt.next = LiveTVOnNowSlot(program: LiveTVProgram(
+            id: "changed-next", channelId: "a", startAt: boundary,
+            endAt: boundary.addingTimeInterval(32), title: "Changed next"
         ))
         server.onNowFailure = nil
         server.items = { [rebuilt] }
         store.openChannelList()
         try await waitUntil("new lineup loaded") { store.lineupOnNow != nil }
         XCTAssertEqual(store.channelBrowserItems(search: "")?.first?.now?.program.id, "changed")
+
+        scheduler.advance(by: 4)
+        XCTAssertEqual(store.channelBrowserItems(search: "")?.first?.now?.program.id, "changed-next")
     }
 
     func testOpenChannelListRefreshesOutsideFavoritesAtTheReadFloorAndStopsOnClose() async {

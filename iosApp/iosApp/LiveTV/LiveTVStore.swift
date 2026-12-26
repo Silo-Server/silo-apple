@@ -695,14 +695,16 @@ final class LiveTVStore {
         for (index, row) in rows.enumerated() {
             let boundary = row.now?.program.endAt ?? row.next?.program.startAt
             let expired = boundary.map { $0 <= now } ?? false
-            // A rebuilt schedule may have reached the lineup before the
-            // station. Keep that answer while it still covers this slot.
-            if let watched, watched.id == row.id, expired || (readAt ?? .distantPast) <= watchedReadAt {
+            if expired { result[index] = row.at(now) }
+            guard let watched, watched.id == row.id else { continue }
+
+            // A newer lineup can still describe the next slot or a gap
+            // after its original program ends. Fall back only when exhausted.
+            let exhausted = expired && result[index].now == nil && result[index].next == nil
+            if exhausted || (readAt ?? .distantPast) <= watchedReadAt {
                 var current = watched.at(now)
                 current.channel = row.channel
                 result[index] = current
-            } else if expired {
-                result[index] = row.at(now)
             }
         }
         return result
