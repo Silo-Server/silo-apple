@@ -1496,7 +1496,14 @@ final class PlayerSettings {
         subtitleMatchesSystemAppearance = false
         if subtitleUsesDeviceAppearanceOverride {
             deviceSubtitleAppearance = sanitized
+        // Any edit sends the whole style, so a move can join one on its way.
+        let isFirstUnsaved = !flusher.unsettledKeys.contains(.subtitleAppearance)
+        let placement = subtitleAppearance.placement
         } else {
+        if isFirstUnsaved {
+            savedSubtitlePlacement = (placement, subtitleDisplayWriteScope, scopeIdentifier())
+            flusher.forgetStoredValue(of: .subtitleAppearance)
+        }
             inheritedSubtitleAppearance = sanitized
         }
         enqueueSubtitleAppearance(sanitized, scope: subtitleDisplayWriteScope)
@@ -1510,10 +1517,6 @@ final class PlayerSettings {
         rollBackRefusedSubtitlePlacement()
         var next = subtitleAppearance
         guard next.placement != placement else { return }
-        if !flusher.unsettledKeys.contains(.subtitleAppearance) {
-            savedSubtitlePlacement = (next.placement, subtitleDisplayWriteScope, scopeIdentifier())
-            flusher.forgetStoredValue(of: .subtitleAppearance)
-        }
         next.placement = placement
         stageSubtitleAppearance(next)
         subtitlePlacementSave?.cancel()

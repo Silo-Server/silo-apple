@@ -407,6 +407,52 @@ final class SubtitleMoveSessionTests: XCTestCase {
         XCTAssertEqual(harness.settings.subtitlePlacementFailures, 1)
     }
 
+    /// The move joins a style change on its way, so the server refuses both.
+    func testARefusedMoveMadeRightAfterAStyleChangeGoesBack() async throws {
+        let harness = try await movableHarness()
+        await harness.transport.writeGate.block()
+        var restyled = harness.settings.subtitleAppearance
+        restyled.fontSize = .small
+        harness.settings.stageSubtitleAppearance(restyled)
+        harness.settings.stageSubtitlePlacement(SubtitlePlacement(preset: .bottom, x: 3, y: 80))
+        harness.transport.failNextWrites(1, with: Self.refusal)
+        await harness.transport.writeGate.release()
+        await harness.settings.flushPendingDeviceSettings()
+        for _ in 0..<100 where harness.settings.subtitlePlacementFailures == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(harness.settings.subtitleAppearance.placement, .normal)
+    }
+
+    /// Neither move was ever stored, so the text does not stop at the first.
+    func testMovesRefusedOneAfterTheOtherGoBackToTheStoredPlace() async throws {
+        let harness = try await movableHarness()
+        harness.transport.failNextWrites(2, with: Self.refusal)
+        await harness.transport.writeGate.block()
+        harness.settings.stageSubtitlePlacement(SubtitlePlacement(preset: .bottom, x: 0, y: 60))
+        let flush = Task { await harness.settings.flushPendingDeviceSettings() }
+        await harness.transport.writeGate.waitUntilEntered()
+        harness.settings.stageSubtitlePlacement(SubtitlePlacement(preset: .bottom, x: 0, y: 90))
+        await harness.transport.writeGate.release()
+        await flush.value
+        await harness.settings.flushPendingDeviceSettings()
+        for _ in 0..<100 where harness.settings.subtitlePlacementFailures == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(harness.settings.subtitleAppearance.placement, .normal)
+        harness.transport.reset()
+        await harness.settings.flushPendingDeviceSettings()
+        XCTAssertTrue(harness.transport.writes().isEmpty, "a refused move is not sent again")
+    }
+
+    func testAMoveIsStillSavedForTheProfileWhenTheDeviceStartsItsOwnStyle() async throws {
+        let harness = try await movableHarness()
+        harness.settings.stageSubtitlePlacement(SubtitlePlacement(preset: .bottom, x: 0, y: 60))
+        await harness.settings.setUnifiedSubtitleDeviceOverrideEnabled(true)
+        let writes = harness.transport.writes().filter { $0.key == .playbackSubtitleAppearance }
+        XCTAssertEqual(Set(writes.map(\.scope)), [.profile, .profileDevice])
+        for write in writes {
+            guard case .object(let fields) = write.value else { return XCTFail("not an object") }
+            XCTAssertEqual(fields["positionY"], .int(60))
+        }
+    }
+
     func testARefusalSparesANewerMove() async throws {
         let harness = try await movableHarness()
         let newer = SubtitlePlacement(preset: .top, x: 0, y: 90)
