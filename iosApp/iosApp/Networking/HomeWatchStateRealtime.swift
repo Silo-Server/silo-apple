@@ -21,11 +21,8 @@ enum HomeWatchStateRealtime {
             let scope: String?
             let contentID: String?
             let seriesID: String?
-            let change: String?
-            let playbackStopped: Bool?
             enum CodingKeys: String, CodingKey {
-                case profileID = "profile_id", key, scope, contentID = "content_id", seriesID = "series_id", change
-                case playbackStopped = "playback_stopped"
+                case profileID = "profile_id", key, scope, contentID = "content_id", seriesID = "series_id"
             }
         }
         let type: String
@@ -46,11 +43,10 @@ enum HomeWatchStateRealtime {
                 && data?.profileID == profileID
         }
 
-        /// The title whose cards a watch-state change is about, and its series.
-        /// Players save a position every few seconds, this device's own too, so
-        /// it only counts once the play ends.
+        /// Synced offline progress can complete a title without a stop event.
+        /// Lists check these markers on return, so ticks don't trigger page reads.
         var changedTitles: Set<String> {
-            guard let data, data.change != "progress" || data.playbackStopped == true else { return [] }
+            guard let data else { return [] }
             return Set([data.contentID, data.seriesID].compactMap(\.self))
         }
 

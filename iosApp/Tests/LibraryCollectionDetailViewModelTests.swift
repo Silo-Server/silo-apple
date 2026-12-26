@@ -194,6 +194,42 @@ final class LibraryCollectionDetailViewModelTests: XCTestCase {
         XCTAssertEqual(model.items.map(\.contentId), ["first", "next"])
     }
 
+    func testSyncedProgressWithoutAStopRefreshesLaterCardsOnceOnReturn() async throws {
+        let handler = StubURLProtocol.Handler()
+        let first = Self.page("first", type: "movie", cursor: "second-page")
+        let movie = Self.page("download", type: "movie")
+        let completed = StubURLProtocol.Response.json(#"""
+        {"items":[{"content_id":"download","type":"movie","title":"download",
+          "user_state":{"played":true,"is_favorite":false,"in_watchlist":false}}],
+         "total":2,"total_exact":true,"page":{"has_more":false}}
+        """#)
+        handler.expect(StubURLProtocol.any) { _ in first }
+        handler.expect(StubURLProtocol.any) { _ in movie }
+        handler.route(StubURLProtocol.any) { $0.query["cursor"] == nil ? first : completed }
+        let (api, tokens) = try await client(handler)
+        let model = LibraryCollectionDetailViewModel(api: api, tokens: tokens)
+        await open(model)
+        await load(model, scope: .movie, reset: false)
+        XCTAssertEqual(model.items.last?.contentId, "download")
+        XCTAssertNotEqual(model.items.last?.userState?.played, true)
+
+        let payload = #"{"type":"event","channel":"user_state","event":"user_state.changed","data":{"profile_id":"profile-one","content_id":"download","change":"progress"}}"#
+        let frame = try JSONDecoder().decode(HomeWatchStateRealtime.Frame.self, from: Data(payload.utf8))
+        XCTAssertTrue(frame.isWatchStateChange(profileID: "profile-one"))
+        for _ in 0..<5 {
+            ResponseCache.shared.noteTitlesChanged(frame.changedTitles)
+        }
+        XCTAssertEqual(handler.requests.count, 2)
+
+        await open(model)
+        XCTAssertEqual(model.items.map(\.contentId), ["first", "download"])
+        XCTAssertEqual(model.items.last?.userState?.played, true)
+        await open(model)
+        XCTAssertEqual(model.items.last?.userState?.played, true)
+        XCTAssertEqual(handler.requests.map { $0.query["cursor"] },
+                       [nil, "second-page", nil, "second-page", nil])
+    }
+
     func testThePageAskedForBeforeLeavingIsLoadedOnReturn() async throws {
         let handler = StubURLProtocol.Handler()
         let gate = StubURLProtocol.Gate()
