@@ -357,6 +357,65 @@ final class SeekIntervalPreferencesTests: XCTestCase {
         XCTAssertTrue(store.allowsEditing)
     }
 
+    /// Closing the player or leaving the pane cancels the refresh it started,
+    /// and a cancelled probe is answered with `.unavailable`. That says nothing
+    /// about the server, so the rows another window shows stay usable.
+    func testACancelledRefreshKeepsTheLastAnswer() async {
+        let store = makeStore()
+        await store.refresh()
+        XCTAssertEqual(store.syncState, .supported)
+
+        var refresh: Task<Void, Never>?
+        transport.capabilities = .unavailable
+        transport.onCapabilityProbe = { refresh?.cancel() }
+        refresh = Task { await store.refresh() }
+        await refresh?.value
+
+        XCTAssertEqual(store.syncState, .supported)
+        XCTAssertTrue(store.allowsEditing)
+    }
+
+    /// Nobody finishes a cancelled check, so it must not go on showing as one.
+    func testACancelledRefreshDoesNotLeaveTheRowsChecking() async {
+        for wasUnavailable in [false, true] {
+            let store = makeStore()
+            transport.onCapabilityProbe = nil
+            transport.capabilities = .unavailable
+            if wasUnavailable { await store.refresh() }
+
+            var refresh: Task<Void, Never>?
+            transport.onCapabilityProbe = { refresh?.cancel() }
+            refresh = Task { await store.refresh() }
+            await refresh?.value
+
+            XCTAssertEqual(store.syncState, .unavailable, "unavailable before: \(wasUnavailable)")
+            XCTAssertNotNil(store.statusMessage)
+        }
+    }
+
+    func testCancelledProbeSupersedingTheFirstReadLeavesARecoverableState() async {
+        let store = makeStore()
+        transport.beforeEffectiveReadReturns = { [unowned self] in
+            self.transport.beforeEffectiveReadReturns = nil
+            var second: Task<Void, Never>?
+            self.transport.onCapabilityProbe = { second?.cancel() }
+            second = Task { await store.refresh() }
+            await second?.value
+            self.transport.onCapabilityProbe = nil
+        }
+        await store.refresh()
+
+        XCTAssertEqual(transport.capabilityProbes, 2)
+        XCTAssertEqual(transport.effectiveReads, 1)
+        XCTAssertNil(store.values)
+        XCTAssertEqual(store.syncState, .unavailable)
+        XCTAssertNotNil(store.statusMessage)
+
+        await store.refresh()
+        XCTAssertTrue(store.allowsEditing)
+        XCTAssertNil(store.statusMessage)
+    }
+
     func testAChoiceMadeDuringTheProbeSurvivesAStaleRead() async {
         transport.effective = ["player.video_skip_forward_seconds": 45]
         let store = makeStore()

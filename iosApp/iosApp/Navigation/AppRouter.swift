@@ -1684,6 +1684,8 @@ final class AppRouter {
     func expiredSession() {
         // The switch routes for this account itself, or already has.
         guard !isOpeningAccount, !isRenewingAccountOnActiveServer else { return }
+        // Left set, it would open again over the next sign-in.
+        presentedPlayer = nil
         if let opened = justOpenedAccount,
            accountStores.needsSignIn(opened.localAccountId, onServer: opened.serverId) {
             showExpiredSignIn(account: opened.localAccountId, onServer: opened.serverId)

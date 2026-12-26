@@ -1073,7 +1073,7 @@ struct MobilePlayerTimeline: View {
     private func cancelTimelineDrag() {
         guard ownsTimelineScrub else { return }
         ownsTimelineScrub = false
-        if viewModel.isScrubbing { viewModel.cancelScrub() }
+        cancelPreview()
     }
 
     private func cancelPreview() {

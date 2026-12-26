@@ -271,6 +271,9 @@ final class AetherPlaybackStatsProjectionTests: XCTestCase {
             (1_280, 800, 3.0 / 2.0, "1080p"),
             (1_280, 720, 1, "720p"),
             (720, 480, 32.0 / 27.0, "480p"),
+            // Filmed upright: the class is that of the same picture on its side.
+            (1_080, 1_920, 1, "1080p"),
+            (720, 1_280, 1, "720p"),
         ]
         for (width, height, pixelAspectRatio, expected) in cases {
             let stats = AetherPlaybackStatsProjection.make(

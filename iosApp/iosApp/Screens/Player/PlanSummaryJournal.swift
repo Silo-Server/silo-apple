@@ -69,6 +69,9 @@ final class PlanSummaryJournal {
 
     /// How long a playback attempt stays current.
     static let attemptLifetime: TimeInterval = 24 * 60 * 60
+    /// The most summaries kept. A replay sends them at once, and the server
+    /// takes 120 events a minute from one attempt.
+    static let entryLimit = 100
     /// How long a playback start or a connection read waits for the summaries
     /// on their way (``waitForSends()``).
     static let sendWait: Duration = .milliseconds(1000)
@@ -107,9 +110,17 @@ final class PlanSummaryJournal {
         return (try? JSONDecoder().decode([Entry].self, from: data)) ?? []
     }
 
-    /// Keeps `entry`, replacing an earlier summary of the same plan.
+    /// Keeps `entry`, replacing an earlier summary of the same plan. Forgets
+    /// what is too old to send, and the oldest past ``entryLimit``: a server
+    /// that stays down while the app plays on would grow the list without end.
     func keep(_ entry: Entry) {
-        store(entries.filter { $0.eventId != entry.eventId } + [entry])
+        let now = Date()
+        var current = entries.filter { Self.isCurrent($0, at: now) }
+        if Self.isCurrent(entry, at: now) {
+            current.removeAll { $0.eventId == entry.eventId }
+            current.append(entry)
+        }
+        store(Array(current.suffix(Self.entryLimit)))
     }
 
     func forget(eventId: String) {
@@ -149,7 +160,7 @@ final class PlanSummaryJournal {
     /// Sends what an earlier run kept for `owner`'s server and profile, and
     /// forgets what is too old to send. The rest waits for its own sign-in.
     func replay(as owner: CapturedOrdinaryRequestAuth, now: Date = Date()) async {
-        let current = entries.filter { now.timeIntervalSince($0.planStartedAt) < Self.attemptLifetime }
+        let current = entries.filter { Self.isCurrent($0, at: now) }
         if current.count != entries.count { store(current) }
         for entry in current
         where entry.serverId == owner.account.serverId && entry.profileId == owner.profileId
@@ -195,8 +206,8 @@ final class PlanSummaryJournal {
         do {
             try await send(entry, owner)
             forget(eventId: entry.eventId)
-        } catch where Self.serverAnswered(error) {
-            // Refused: sending it again would be refused the same way.
+        } catch where Self.isFinalRefusal(error) {
+            // Sending it again would be refused the same way.
             Self.logger.warning("plan summary refused: \(MediaLogRedactor.sanitize(error), privacy: .public)")
             forget(eventId: entry.eventId)
         } catch {
@@ -204,17 +215,20 @@ final class PlanSummaryJournal {
         }
     }
 
-    /// Whether `error` is the server's answer rather than a request that
-    /// never got one.
-    nonisolated static func serverAnswered(_ error: Error) -> Bool {
-        if error is CancellationError { return false }
-        guard let httpError = error as? HTTPError else { return true }
-        switch httpError {
-        case .network, .requestIdentityChanged, .authorityChanged:
+    /// Whether `error` is the server's last word on the event, rather than a
+    /// request that never got an answer or one that can pass on another try:
+    /// a 5xx from the server or its proxy, a 408, or a sign-in to renew. A 429
+    /// is final: the server's contract says to drop the event.
+    nonisolated static func isFinalRefusal(_ error: Error) -> Bool {
+        let status: Int
+        switch error {
+        case is CancellationError, HTTPError.network, HTTPError.requestIdentityChanged, HTTPError.authorityChanged:
             return false
-        default:
-            return true
+        case APIv2Error.problem(let problem): status = problem.status
+        case APIv2Error.httpStatus(let code), HTTPError.http(let code, _): status = code
+        default: return true
         }
+        return status < 500 && status != 401 && status != 408
     }
 
     /// Claimed once, by whichever caller gets there first.
@@ -226,6 +240,10 @@ final class PlanSummaryJournal {
             defer { claimed = true }
             return !claimed
         }
+    }
+
+    private static func isCurrent(_ entry: Entry, at now: Date) -> Bool {
+        now.timeIntervalSince(entry.planStartedAt) < attemptLifetime
     }
 
     private func store(_ entries: [Entry]) {

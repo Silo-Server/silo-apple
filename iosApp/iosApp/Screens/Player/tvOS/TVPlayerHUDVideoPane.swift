@@ -27,13 +27,13 @@ struct HUDVideoPane: View {
     }
 
     private var firstField: Field {
-        viewModel.chapters.isEmpty ? .detail(.info) : .detail(.chapters)
+        viewModel.offersChapterJumps ? .detail(.chapters) : .detail(.info)
     }
 
     var body: some View {
         HUDMenuList {
             VStack(spacing: 2) {
-                if !viewModel.chapters.isEmpty {
+                if viewModel.offersChapterJumps {
                     HUDSettingRow(label: .optionsTabChapters, value: "", systemImage: "rectangle.stack") {
                         viewModel.tvPlaybackDetail = .chapters
                     }

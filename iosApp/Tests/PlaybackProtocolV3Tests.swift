@@ -2147,15 +2147,26 @@ final class PlaybackProtocolV3Tests: XCTestCase {
             startFromBeginning: false, preferredQualityOverride: "1080p"
         )
 
+        // The server's 1080p Medium. The local ladder has a rung of that name
+        // at 12 Mbps, which the next start must not ask for instead.
+        let pick = ApplePlaybackV3QualitySelection(
+            clientQualityId: "1080p-medium", serverPreference: "1080p-medium",
+            bandwidthCapKbps: 6_000, isServerOwned: true
+        )
         let candidate = request.adoptingProtocolV3Intent(
-            plan: makePlan(), selectedVersion: version, viewerQualityId: "720p"
+            plan: makePlan(), selectedVersion: version, viewerQuality: pick
         )
-        XCTAssertEqual(candidate.preferredQualityOverride, "720p")
-        XCTAssertEqual(
-            candidate.adoptingProtocolV3Intent(plan: makePlan(), selectedVersion: version).preferredQualityOverride,
-            "720p",
-            "a later renewal keeps it"
+        XCTAssertEqual(candidate.preferredQualityOverride, "1080p-medium")
+        let renewal = candidate.adoptingProtocolV3Intent(plan: makePlan(), selectedVersion: version)
+        XCTAssertEqual(renewal.preferredQualityOverride, "1080p-medium", "a later renewal keeps it")
+        let start = PlaybackSessionBridge.startQuality(
+            preferredQualityOverride: renewal.preferredQualityOverride,
+            viewerQuality: renewal.viewerQuality,
+            settingsQuality: .auto
         )
+        XCTAssertEqual(start.preferredQuality, "1080p-medium")
+        XCTAssertTrue(start.usesServerQualityPreference, "sent as the server named it")
+        XCTAssertEqual(start.bandwidthCapKbps, 6_000)
 
         let automatic = request.adoptingProtocolV3Intent(plan: makePlan(), selectedVersion: version)
         XCTAssertEqual(automatic.preferredQualityOverride, "1080p", "an automatic replan leaves the viewer's quality alone")
@@ -2535,6 +2546,36 @@ final class PlaybackProtocolV3Tests: XCTestCase {
         XCTAssertTrue(WatchPartyCorrection.seeks(drift: 5.1))
         XCTAssertTrue(WatchPartyCorrection.seeks(drift: -5.1))
     }
+
+    #if os(tvOS)
+    func testTimelineSelectCannotPauseTheRoomWithoutSeekPermission() {
+        let player = PlayerViewModel()
+        let adapter = WatchPartyPlaybackAdapter(player: player)
+        defer { adapter.stop() }
+        adapter.prepare(WatchPartyPlaybackContext(
+            roomId: "room", selectionRevision: 1, contentId: "movie",
+            fileId: 42, libraryId: nil, startPosition: 0
+        ))
+        player.duration = 100
+        player.chapters = [.init(index: 0, title: nil, time: 0)]
+        var requests: [WatchPartyPlaybackAction] = []
+        adapter.onUserTransport = { action, _, _ in requests.append(action); return true }
+        adapter.canSeek = false
+        for canPlayPause in [false, true] {
+            adapter.canPlayPause = canPlayPause
+            XCTAssertFalse(player.offersChapterJumps)
+            XCTAssertNil(player.openTimelineSelection())
+            XCTAssertFalse(player.isScrubbing)
+            XCTAssertTrue(requests.isEmpty)
+        }
+
+        adapter.canSeek = true
+        XCTAssertTrue(player.offersChapterJumps)
+        XCTAssertNotNil(player.openTimelineSelection())
+        XCTAssertTrue(player.isScrubbing)
+        XCTAssertEqual(requests, [.pause])
+    }
+    #endif
 
     func testWatchPartyScrubResumeIsPartOfTheSeekRequest() {
         let player = PlayerViewModel()

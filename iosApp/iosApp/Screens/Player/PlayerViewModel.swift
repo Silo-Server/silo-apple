@@ -1935,6 +1935,8 @@ class PlayerViewModel {
         /// Explicit quality for this load (mid-stream quality-change replan);
         /// wins over `PlayerSettings.preferredQuality` in the bridge.
         var preferredQualityOverride: String? = nil
+        /// That quality as the replan for the viewer's pick sent it.
+        var viewerQuality: ApplePlaybackV3QualitySelection? = nil
         /// Continue Watching only: select the server's last-used source file
         /// before applying the profile-wide automatic quality preference.
         var prefersLastUsedVersion = false
@@ -1978,6 +1980,7 @@ class PlayerViewModel {
                 preferredQualityOverride: preferredQualityOverride
             )
             request.libraryId = libraryId
+            request.viewerQuality = viewerQuality
             // A completed download can be selected after the last server plan.
             // Ask the replacement session for that combined ordinal; retaining
             // the old plan's ordinal would reselect its embedded subtitle.
@@ -2030,14 +2033,14 @@ class PlayerViewModel {
         /// The session's quality is not adopted. The request keeps only a
         /// quality the viewer picked in the player; an automatic one is
         /// derived again from the saved pair for the connection, with its
-        /// exact cap rather than the nearest local rung's. `viewerQualityId`
-        /// is the quality a viewer's switch asked for, carried into the
-        /// candidate's recovery intent before it loads.
+        /// exact cap rather than the nearest local rung's. `viewerQuality`
+        /// is what a viewer's switch asked for, carried into the candidate's
+        /// recovery intent before it loads.
         func adoptingProtocolV3Intent(
             plan: PlaybackV3Plan,
             selectedVersion: FileVersion,
             keepsExplicitOff: Bool = false,
-            viewerQualityId: String? = nil
+            viewerQuality: ApplePlaybackV3QualitySelection? = nil
         ) -> LoadRequest {
             // Shared resolution order; see
             // `PlaybackV3Plan.selectedSubtitleInventoryItem`. An `off` plan
@@ -2071,8 +2074,9 @@ class PlayerViewModel {
                 offlineDownloadId: offlineDownloadId
             )
             request.preferredProtocolV3SubtitleIndex = selectedSubtitleIndex
-            if let viewerQualityId {
-                request.preferredQualityOverride = viewerQualityId
+            if let viewerQuality {
+                request.preferredQualityOverride = viewerQuality.clientQualityId
+                request.viewerQuality = viewerQuality
             }
             return request
         }
@@ -4091,7 +4095,7 @@ class PlayerViewModel {
                 // too. A rejected candidate restores the prior request.
                 self.adoptProtocolV3RenewalIntent(
                     from: prepared,
-                    viewerQualityId: qualitySwitchNetworkTier == nil ? nil : prepared.activeQualityId
+                    viewerQuality: qualitySwitchNetworkTier == nil ? nil : prepared.requestedQuality
                 )
                 if classification == "audio_track_changed" {
                     self.reopenAutoSubtitlePolicyForAudioChange()
@@ -4763,13 +4767,19 @@ class PlayerViewModel {
         let nextSeason = seasons.first { season in
             !(season.isSpecials ?? false) && season.seasonNumber > seasonNumber
         }
+        var nextSeasonError: Error?
         if let nextSeason {
-            let nextSeasonEpisodes = try await api.episodes(
-                seriesId: seriesId,
-                seasonNumber: nextSeason.seasonNumber,
-                libraryId: libraryId
-            )
-            episodes.append(contentsOf: nextSeasonEpisodes.episodes)
+            do {
+                let nextSeasonEpisodes = try await api.episodes(
+                    seriesId: seriesId,
+                    seasonNumber: nextSeason.seasonNumber,
+                    libraryId: libraryId
+                )
+                episodes.append(contentsOf: nextSeasonEpisodes.episodes)
+            } catch {
+                // Only the end of this season needs the next one.
+                nextSeasonError = error
+            }
         }
 
         let orderedEpisodes = episodes.sorted { lhs, rhs in
@@ -4790,6 +4800,7 @@ class PlayerViewModel {
                     && episodeNumber <= ($0.episodeNumberEnd ?? $0.episodeNumber)
             }
         guard let currentIndex, currentIndex < orderedEpisodes.index(before: orderedEpisodes.endIndex) else {
+            if let nextSeasonError { throw nextSeasonError }
             return nil
         }
 
@@ -5966,12 +5977,12 @@ class PlayerViewModel {
         if streamRequest.isGateway {
             gatewayAuthorizationGeneration = DirectConnections.shared.authorizationGeneration
         }
-        #if os(tvOS)
         // Probing the original file can suspend before the new transport
         // exists. A Play or Pause during that wait supersedes the initial
         // intent. A Watch Party still waits for the room to release it.
         let playOnLoad = isWatchPartyPlayback ? shouldPlayWhenReady
             : playIntent(since: commandCountAtOpen, fallback: shouldPlayWhenReady)
+        #if os(tvOS)
         // Aether asks the TV for a picture mode for each file it opens, but for
         // server HLS only in HDR, and leaves the mode of the stream before in
         // place. A channel's next program would play in it to the end.
@@ -5982,8 +5993,6 @@ class PlayerViewModel {
             activeAetherLoadEpoch = nil
             aetherPlaybackController.returnPictureMode()
         }
-        #else
-        let playOnLoad = shouldPlayWhenReady
         #endif
         let loadEpoch = aetherPlaybackController.beginLoad(
             spec,
@@ -7172,7 +7181,9 @@ class PlayerViewModel {
         return lastLoadRequest?.preferredSidecarSubtitleTrackId
     }
 
-    private func adoptProtocolV3RenewalIntent(from prepared: PreparedPlayback, viewerQualityId: String? = nil) {
+    private func adoptProtocolV3RenewalIntent(
+        from prepared: PreparedPlayback, viewerQuality: ApplePlaybackV3QualitySelection? = nil
+    ) {
         guard let protocolV3 = prepared.protocolV3,
               let lastLoadRequest,
               lastLoadRequest.offlineDownloadId == nil else {
@@ -7182,7 +7193,7 @@ class PlayerViewModel {
             plan: protocolV3.plan,
             selectedVersion: prepared.selectedVersion,
             keepsExplicitOff: hasExplicitSubtitleChoice,
-            viewerQualityId: viewerQualityId
+            viewerQuality: viewerQuality
         )
         // A seek candidate still carries the server's frozen subtitle. Save
         // the user's newer choice before loading: a failed candidate can be
@@ -7885,9 +7896,10 @@ class PlayerViewModel {
 
     /// Race `sessionBridge.startSession` against an optional timeout. A nil
     /// `timeout` runs unbounded (matches the historical behavior). A non-nil
-    /// timeout cancels the in-flight start when it elapses; URLSession's
-    /// cancellation propagates as `CancellationError`, which we translate to
-    /// `BeginFreshLoadError.startSessionTimeout` for the caller's catch block.
+    /// timeout cancels the in-flight start when it elapses. However the start
+    /// then ends (a cancelled request arrives as a network error), we translate
+    /// it to `BeginFreshLoadError.startSessionTimeout` for the caller's catch
+    /// block.
     /// If the surrounding `freshLoadTask` itself is cancelled (e.g. user
     /// navigated away), we propagate the cancellation unchanged.
     private func runStartSession(
@@ -7953,6 +7965,7 @@ class PlayerViewModel {
                 allowNearEndResume: allowNearEndResume,
                 prefersLastUsedVersion: request.prefersLastUsedVersion,
                 preferredQualityOverride: request.preferredQualityOverride,
+                viewerQuality: request.viewerQuality,
                 networkTier: networkTier,
                 bufferingQualityMode: bufferingQualityMode,
                 probeEstimateKbps: probeEstimateKbps,
@@ -7988,10 +8001,11 @@ class PlayerViewModel {
             } onCancel: {
                 startTask.cancel()
             }
-        } catch is CancellationError {
+        } catch {
             if Task.isCancelled {
                 throw CancellationError()
             }
+            guard startTask.isCancelled || error is CancellationError else { throw error }
             throw BeginFreshLoadError.startSessionTimeout
         }
     }
@@ -8889,11 +8903,12 @@ class PlayerViewModel {
     }
 
     /// Select on the timeline before a place is chosen there: pauses, and
-    /// returns whether the Select that ends the choice plays again. Nil when
-    /// this one plays instead: the channel's program came up paused, because
-    /// the viewer had paused the one before it.
+    /// returns whether the Select that ends the choice plays again. Nil if
+    /// it joined a channel that came up paused or cannot open a scrub.
     func openTimelineSelection() -> Bool? {
         if joinLiveChannelAfterPause() { return nil }
+        // A pause here would reach the room even if the guest cannot seek.
+        guard canBeginScrub else { return nil }
         // A resume still landing its seek is held by the scrub and given
         // back on its commit, not left to cancel the scrub.
         let resumesPlayback = isPlaying || isResumePending
@@ -10071,6 +10086,11 @@ class PlayerViewModel {
         return "\(contentId):\(fileId):recap:\(range.start):\(range.end)"
     }
 
+    #if os(tvOS)
+    /// A chapter is a seek, which a party can leave to its host.
+    var offersChapterJumps: Bool { !chapters.isEmpty && canRequestSeek }
+    #endif
+
     /// Whether `beginScrub` would start a scrub now.
     var canBeginScrub: Bool {
         canRequestSeek && !refusesSeekAtEndOfFile && duration > 0
@@ -10247,6 +10267,17 @@ class PlayerViewModel {
     // Aether's media-track id namespace.
 
     func selectAudio(_ track: PlayerTrack) {
+        // The menu opens on the playing track. Choosing it is still the
+        // viewer's pick to remember, but a switch would reload the stream. A
+        // server remux or transcode keeps its plan's own ordinal pending. A
+        // replan under way may be bringing another track, which this pick has
+        // to replace.
+        if track.trackId == selectedAudioId, protocolV3ReplanTask == nil,
+           pendingAudioFfIndex == nil || pendingAudioFfIndex == audioSelectionIndex(for: track) {
+            persistAudioSelection(track)
+            scheduleHideControls()
+            return
+        }
         if activePreparedProtocolV3 != nil {
             // The server owns the switch on this path, so the track must not
             // be applied locally before its plan arrives. The selection is

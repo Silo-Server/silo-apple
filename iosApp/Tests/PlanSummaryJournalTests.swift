@@ -27,7 +27,7 @@ final class PlanSummaryJournalTests: XCTestCase {
 
     private var sent = Sent()
     private var journal: PlanSummaryJournal!
-    private let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+    private let now = Date()
 
     override func setUp() async throws {
         let name = "PlanSummaryJournalTests.\(UUID().uuidString)"
@@ -78,9 +78,9 @@ final class PlanSummaryJournalTests: XCTestCase {
         journal.keep(entry("mine"))
         journal.keep(entry("other profile", profile: "someone else"))
         journal.keep(entry("other server", server: "elsewhere"))
-        journal.keep(entry("too old", startedHoursAgo: 25))
+        journal.keep(entry("too old", startedHoursAgo: 23))
 
-        await journal.replay(as: owner(), now: now)
+        await journal.replay(as: owner(), now: now.addingTimeInterval(3_600))
 
         XCTAssertEqual(sent.eventIds, ["mine"])
         XCTAssertEqual(journal.entries.map(\.eventId), ["other profile", "other server"])
@@ -98,6 +98,59 @@ final class PlanSummaryJournalTests: XCTestCase {
         await journal.replay(as: owner(), now: now)
         XCTAssertTrue(journal.entries.isEmpty)
         XCTAssertEqual(sent.eventIds, ["a", "a"], "the same event_id both times")
+    }
+
+    /// A server that is restarting answers through its proxy, or says itself
+    /// that it cannot take the event now. That passes, so the summary waits
+    /// for the next launch. A 429 means drop it, by the server's contract.
+    func testASummaryTheServerCouldNotTakeYetIsKept() async throws {
+        func problem(_ status: Int, _ type: String) throws -> Error {
+            APIv2Error.problem(try HTTPClient.makeJSONDecoder().decode(APIv2Problem.self, from: Data(
+                #"{"type":"https://siloserver.org/docs/api/v2/problems/\#(type)","title":"t","status":\#(status),"detail":"d"}"#.utf8)))
+        }
+        let cases: [(error: Error, kept: Bool)] = [
+            (APIv2Error.httpStatus(502), true),
+            (try problem(503, "dependency_unavailable"), true),
+            (try problem(401, "unauthorized"), true),
+            (APIv2Error.httpStatus(408), true),
+            (try problem(429, "rate_limited"), false),
+            (try problem(422, "validation_failed"), false),
+        ]
+        for (error, kept) in cases {
+            journal.keep(entry("a"))
+            sent.failure = error
+            await journal.replay(as: owner(), now: now)
+            XCTAssertEqual(journal.entries.map(\.eventId), kept ? ["a"] : [], "\(error)")
+        }
+    }
+
+    /// A server that stays down while the app plays on takes no summary, and
+    /// no launch replays them: what is too old to send goes, then the oldest.
+    func testTheListStaysBoundedWhileTheServerIsDown() async {
+        journal.keep(entry("yesterday", startedHoursAgo: 25))
+        journal.keep(entry("first"))
+        XCTAssertEqual(journal.entries.map(\.eventId), ["first"])
+
+        sent.failure = APIv2Error.httpStatus(503)
+        let auth = owner()
+        let later = (1...100).map { "plan \($0)" }
+        for plan in later {
+            let final = entry(plan)
+            journal.record(sending: true) { (final, auth) }
+            await journal.waitForWork(upTo: .seconds(5))
+        }
+        XCTAssertEqual(sent.eventIds, later)
+        XCTAssertEqual(journal.entries.map(\.eventId), later)
+    }
+
+    func testExpiredIncomingSummaryCannotEvictOrReplaceACurrentPlan() {
+        let plans = (1...PlanSummaryJournal.entryLimit).map { entry("plan \($0)") }
+        for plan in plans { journal.keep(plan) }
+
+        journal.keep(entry("expired", startedHoursAgo: 25))
+        XCTAssertEqual(journal.entries, plans)
+        journal.keep(entry("plan 1", startedHoursAgo: 25))
+        XCTAssertEqual(journal.entries, plans)
     }
 
     /// A quitting Mac waits no longer than its limit, even for a send that

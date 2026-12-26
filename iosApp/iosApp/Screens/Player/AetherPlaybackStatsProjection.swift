@@ -312,7 +312,8 @@ enum AetherPlaybackStatsProjection {
     /// "4K", "1080p" and so on, for the picture as displayed. Either
     /// dimension reaching a class's size is enough: a scope crop of a 1080p
     /// master (1920×800) and a 4:3 picture (1440×1080) are both 1080p. An
-    /// anamorphic stream counts its displayed width, as `dimensionLabel` does.
+    /// upright picture (1080×1920) has the class of the same one on its side.
+    /// An anamorphic stream counts its displayed width, as `dimensionLabel` does.
     private static func resolutionClass(width: Int32, height: Int32, pixelAspectRatio: Double) -> String? {
         guard width > 0, height > 0 else { return nil }
         let hasSquarePixels = !(pixelAspectRatio.isFinite && pixelAspectRatio > 0)
@@ -326,8 +327,9 @@ enum AetherPlaybackStatsProjection {
             (1_900, 1_060, "1080p"),
             (1_260, 700, "720p"),
         ]
-        let match = classes.first { displayWidth >= $0.width || Int(height) >= $0.height }
-        return match?.label ?? "\(height)p"
+        let long = max(displayWidth, Int(height)), short = min(displayWidth, Int(height))
+        let match = classes.first { long >= $0.width || short >= $0.height }
+        return match?.label ?? "\(short)p"
     }
 
     private static func videoCodecLabel(_ codec: String) -> String {

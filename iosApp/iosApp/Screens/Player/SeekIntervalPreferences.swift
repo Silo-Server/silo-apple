@@ -173,13 +173,27 @@ final class SeekIntervalPreferences {
         let mutationRevision = localMutationRevision
         let settledBefore = settledWrites[context.cacheKey, default: 0]
         // `loadCache` already reset the state if the identity changed.
+        let shown = (state: syncState, readError: readErrorMessage)
         if syncState != .supported {
             syncState = .checking
         }
         readErrorMessage = nil
+        // A caller that went away learned nothing about the server, so what
+        // was shown stays, except a check that nobody finishes any more.
+        func isCancelled() -> Bool {
+            guard Task.isCancelled else { return false }
+            if refreshSequence == sequence, isCurrent(context) {
+                // An earlier refresh may have passed its probe but still be
+                // awaiting the first values. Its answer is now superseded.
+                let unfinished = shown.state == .checking || (shown.state == .supported && values == nil)
+                syncState = unfinished ? .unavailable : shown.state
+                readErrorMessage = shown.readError
+            }
+            return true
+        }
 
         let capabilities = await transport.contractCapabilities(requestIdentity: identity)
-        guard refreshSequence == sequence, isCurrent(context) else { return }
+        guard !isCancelled(), refreshSequence == sequence, isCurrent(context) else { return }
         switch capabilities {
         case .available(let capabilities) where SeekIntervalContract.isSupported(by: capabilities):
             syncState = .supported
@@ -198,7 +212,7 @@ final class SeekIntervalPreferences {
                 keys: SeekIntervalContract.keys,
                 requestIdentity: identity
             )
-            guard refreshSequence == sequence, isCurrent(context) else { return }
+            guard !isCancelled(), refreshSequence == sequence, isCurrent(context) else { return }
             // A write made or settled while this refresh ran is newer than the
             // answer; keep it and let the next refresh reconcile.
             guard localMutationRevision == mutationRevision,
@@ -212,7 +226,7 @@ final class SeekIntervalPreferences {
             apply(resolved, cacheKey: context.cacheKey)
             persistConfirmed(cacheKey: context.cacheKey)
         } catch {
-            guard refreshSequence == sequence, isCurrent(context) else { return }
+            guard !isCancelled(), refreshSequence == sequence, isCurrent(context) else { return }
             if SettingsAPIError.from(error) == .serverUpgradeRequired {
                 syncState = .serverUpgradeRequired
                 clearServerValues(cacheKey: context.cacheKey)

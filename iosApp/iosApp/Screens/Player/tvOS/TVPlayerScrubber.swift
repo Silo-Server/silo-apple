@@ -384,6 +384,8 @@ struct TVPlayerScrubber: View {
     }
 
     private func handleArrowHoldBegin(_ direction: TVPressCaptureView.ArrowDirection) {
+        // A party member who can't seek has no timeline to work.
+        guard isTimelineScrubbing || viewModel.canBeginScrub else { return }
         switch direction {
         case .left:
             beginTimelineAutoSeek(direction: -1)
