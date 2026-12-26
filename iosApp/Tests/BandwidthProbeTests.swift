@@ -449,11 +449,11 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
         XCTAssertEqual(server.modes, [], "it proves the link")
     }
 
-    func testAPlaybackSampleIsALowerBound() async {
+    func testAPlaybackSampleAloneCanSkipATestButCannotSetTheStartEstimate() async {
         server.stored.playbackSample = sample(kbps: 120_000, ageDays: 1)
         await signIn()
         XCTAssertEqual(server.modes, [], "above the target, it proves the link")
-        XCTAssertEqual(scheduler.freshEstimateKbps(), 120_000)
+        XCTAssertNil(scheduler.freshEstimateKbps())
 
         let slow = FakeProbeServer()
         slow.stored.playbackSample = sample(kbps: 51_200, ageDays: 1)
@@ -463,6 +463,28 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
         other.setActiveServer("server")
         await advance(seconds: 5)
         XCTAssertEqual(slow.modes, [.quick(targetKbps: 115_000)], "below the target, it does not")
+    }
+
+    func testAStartBeforeTheQuickTestIgnoresAPlaybackSampleAlone() async {
+        server.stored.playbackSample = sample(kbps: 15_858, ageDays: 0)
+        scheduler.networkChanged(Self.wifi)
+        scheduler.setActiveServer("server")
+        await advance(seconds: 1)
+        XCTAssertEqual(scheduler.playbackSample, server.stored.playbackSample)
+        XCTAssertNil(scheduler.freshEstimateKbps(forServer: "server", overLocalRoute: false))
+    }
+
+    func testAStartAfterTheProbeExpiresIgnoresTheStillCurrentSample() async {
+        server.maxAge = Self.day
+        server.targetKbps = 45_000
+        server.stored.probe = probe(kbps: 45_908, lowerBound: true, ageDays: 0.5)
+        server.stored.playbackSample = sample(kbps: 15_512, ageDays: 0)
+        await signIn()
+        XCTAssertEqual(scheduler.freshEstimateKbps(), 45_908)
+
+        await advance(seconds: Self.day / 2)
+        XCTAssertNil(scheduler.freshEstimateKbps())
+        XCTAssertEqual(server.storedCount, 1, "no refresh between starts")
     }
 
     func testAStartSendsTheHighestCurrentReading() async {
@@ -1195,6 +1217,7 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
 
     /// A failed connection read changes nothing held and runs no test.
     func testAFailedReadChangesNothingAndRunsNoTest() async {
+        server.stored.probe = probe(kbps: 48_000, ageDays: 1)
         server.stored.playbackSample = sample(kbps: 120_000, ageDays: 1)
         await signIn()
         XCTAssertEqual(scheduler.freshEstimateKbps(), 120_000)
@@ -1501,6 +1524,17 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
         scheduler.setForeground(true)
         await advance(seconds: 1)
         XCTAssertEqual(scheduler.probeReading, server.stored.probe, "the server's replacement, as it stored it")
+    }
+
+    func testPlaybackRecoveryCannotReviveAProbeThatExpiredDuringPlayback() async {
+        server.maxAge = Self.day
+        server.stored.probe = probe(kbps: 10_000, ageDays: 0.5)
+        await signIn()
+        XCTAssertEqual(scheduler.freshEstimateKbps(), 10_000)
+
+        await advance(seconds: Self.day / 2)
+        scheduler.notePlaybackRecovery(headroomKbps: 40_000, cleanPlayedMs: 180_000)
+        XCTAssertNil(scheduler.freshEstimateKbps())
     }
 
     /// Only an outgrown settled probe is replaced: one measured before the
