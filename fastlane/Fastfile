@@ -80,8 +80,8 @@ end
 
 # Returns the CI-injected BUILD_NUMBER, or nil when it is unset or blank.
 #
-# The release workflow passes the build number its prepare job picked for both
-# platforms; the sideload workflow passes its run number. The value flows
+# The release workflow passes the build number its prepare job picked for every
+# platform; the sideload workflow passes its run number. The value flows
 # into xcodebuild's xcargs as CURRENT_PROJECT_VERSION, a shell string, so it
 # must be a plain integer with no spaces or shell metacharacters (same threat
 # model as marketing_version_xcarg).
@@ -131,8 +131,8 @@ end
 # app links it from Settings > About > Source Code; without it the app links
 # the repository. Same threat model as marketing_version_xcarg: the value joins
 # xcodebuild's xcargs as a shell string, so only the exact release-asset shape
-# release-source.yml uploads is accepted. The tag segment allows `+` and its
-# `%2B` encoding for single-platform tags such as v1.4.0+ios.
+# release-source.yml uploads is accepted. No current tag contains the `+` or `%`
+# the tag segment also allows; neither is special to the shell.
 SOURCE_ARCHIVE_URL = %r{\Ahttps://github\.com/Silo-Server/silo-apple/releases/download/[A-Za-z0-9._%+-]+/Silo-source-[0-9a-f]{40}\.tar\.gz\z}
 
 def source_url_xcarg
@@ -164,8 +164,8 @@ TVOS_SIDELOAD_KEYCHAIN_XCARG = "SILO_USER_INDEPENDENT_KEYCHAIN=NO ".freeze
 
 # Returns the build number to stamp on a TestFlight build.
 #
-# In CI the release workflow picks one number for both platforms once and passes
-# it to the (parallel) ios/tvos jobs via BUILD_NUMBER — so the two jobs never
+# In CI the release workflow picks one number for every platform once and passes
+# it to the (parallel) ios/tvos/macos jobs via BUILD_NUMBER — so the jobs never
 # race latest_testflight_build_number against each other. Local and
 # ad-hoc runs leave BUILD_NUMBER unset and fall back to querying App Store
 # Connect directly. injected_build_number validates the injected value.
@@ -378,7 +378,7 @@ def testflight_release(platform)
   api_key = setup_api_key
   team_id = ENV["TEAM_ID"]
   # The release workflow always sets TESTFLIGHT_DISTRIBUTION=external (see
-  # .github/workflows/release.yml): every tag and manual dispatch distributes
+  # .github/workflows/release.yml): every release run distributes
   # to TESTFLIGHT_EXTERNAL_GROUPS and notifies testers. Internal remains the
   # default only for ad-hoc local runs with the env var unset.
   testflight_upload = testflight_upload_config

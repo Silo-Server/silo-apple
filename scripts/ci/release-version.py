@@ -28,7 +28,7 @@ import re
 import subprocess
 import sys
 
-TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+(\d+))?")
+TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?")
 BETA = re.compile(r"beta\.(\d+)")
 VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 
@@ -45,12 +45,7 @@ def parse_tag(name):
     version = tuple(int(part) for part in match.group(1, 2, 3))
     prerelease = match.group(4)
     beta = BETA.fullmatch(prerelease or "")
-    if beta:
-        build = int(beta.group(1))
-    elif match.group(5):
-        build = int(match.group(5))
-    else:
-        build = None
+    build = int(beta.group(1)) if beta else None
     return version, prerelease, build
 
 
@@ -61,9 +56,8 @@ def version_text(version):
 def next_release(tags, bump, version=None, min_build=None, drafts=()):
     tags = [*tags, *drafts]
     parsed = {name: tag for name in tags if (tag := parse_tag(name))}
-    # Only an exact vX.Y.Z tag marks a store release. Older tags with build
-    # metadata (v1.0.0+21) were tester builds.
-    released = {tag[0] for name, tag in parsed.items() if tag[1] is None and "+" not in name}
+    # Only an exact vX.Y.Z tag marks a store release.
+    released = {tag[0] for tag in parsed.values() if tag[1] is None}
     latest_release = max(released, default=None)
     with_builds = [(tag[2], name) for name, tag in parsed.items() if tag[2] is not None]
     previous_build, previous_tag = max(with_builds, default=(0, None))
@@ -113,10 +107,10 @@ def next_release(tags, bump, version=None, min_build=None, drafts=()):
 def previous_release(tags, name):
     """The newest App Store release (an exact vX.Y.Z tag) older than name."""
     target = parse_tag(name)
-    if not target or target[1] is not None or "+" in name:
+    if not target or target[1] is not None:
         raise ReleaseError(f"{name!r} is not a store release tag like v1.2.0.")
-    older = [tag[0] for tag_name, tag in ((n, parse_tag(n)) for n in tags)
-             if tag and tag[1] is None and "+" not in tag_name and tag[0] < target[0]]
+    older = [tag[0] for tag in map(parse_tag, tags)
+             if tag and tag[1] is None and tag[0] < target[0]]
     return {"previous_release": f"v{version_text(max(older))}" if older else ""}
 
 
@@ -128,7 +122,6 @@ def beta_release(name):
     return {
         "version": version_text(version),
         "build": str(build),
-        "tag": name,
         "release_tag": f"v{version_text(version)}",
     }
 

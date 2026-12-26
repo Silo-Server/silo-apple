@@ -51,18 +51,22 @@ request="$(jq -n --arg system "$system" --arg titles "$titles" '{
   messages: [{role: "user", content: ("<pull_requests>\n" + $titles + "\n</pull_requests>")}]
 }')"
 
-if ! response="$(curl --silent --show-error --fail-with-body --max-time 120 --retry 1 \
-  https://api.anthropic.com/v1/messages \
+# Into a file: curl empties it before a retry. Captured from stdout, the failed
+# reply would stay in front of the good one.
+response="$(mktemp)"
+trap 'rm -f "$response"' EXIT
+if ! curl --silent --show-error --fail-with-body --max-time 120 --retry 1 \
+  --output "$response" https://api.anthropic.com/v1/messages \
   -H "content-type: application/json" \
   -H "anthropic-version: 2023-06-01" \
   -H "anthropic-beta: server-side-fallback-2026-07-01" \
   -H @<(printf 'x-api-key: %s\n' "$ANTHROPIC_API_KEY") \
-  --data-binary @- <<<"$request")"; then
-  echo "The Claude API request failed: $(jq -r '.error.message // empty' <<<"$response" 2>/dev/null)" >&2
+  --data-binary @- <<<"$request"; then
+  echo "The Claude API request failed: $(jq -r '.error.message // empty' "$response" 2>/dev/null)" >&2
   exit 1
 fi
 
-stop_reason="$(jq -r '.stop_reason' <<<"$response")"
+stop_reason="$(jq -r '.stop_reason' "$response")"
 if [[ "$stop_reason" != "end_turn" ]]; then
   echo "Claude stopped with $stop_reason instead of finishing the summary." >&2
   exit 1
@@ -75,4 +79,4 @@ jq -r --argjson limit "$limit" '
     # Testers get a notification with this text, and a pull request title can
     # be edited after it merges, so a link in the summary is never trusted.
     elif test("://|www\\."; "i") then error("The summary contains a link.")
-    else . end' <<<"$response"
+    else . end' "$response"

@@ -64,6 +64,7 @@ body:
     attributes:
       label: Installed from
       options:
+        - "App Store"
         - "TestFlight"
         - "Sideloaded IPA from GitHub Releases"
         - "Built from source"

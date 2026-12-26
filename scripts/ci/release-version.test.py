@@ -93,7 +93,7 @@ class PreviousReleaseTest(unittest.TestCase):
 class BetaReleaseTest(unittest.TestCase):
     def test_beta_tag_resolves_to_its_store_release(self):
         self.assertEqual(
-            {"version": "1.0.0", "build": "66", "tag": "v1.0.0-beta.66", "release_tag": "v1.0.0"},
+            {"version": "1.0.0", "build": "66", "release_tag": "v1.0.0"},
             release.beta_release("v1.0.0-beta.66"),
         )
 

@@ -30,8 +30,6 @@ jobs:
           bash scripts/ci/summarize-what-to-test.test.sh
       - name: Test release source archive
         run: python3 scripts/ci/package-release-source.test.py
-      - name: Test published source proof reuse
-        run: python3 scripts/ci/release-source-proof.test.py
       - name: Test Apple build metadata
         run: python3 scripts/ci/apple-build-metadata.test.py
       - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0

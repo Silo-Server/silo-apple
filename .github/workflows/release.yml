@@ -49,7 +49,6 @@ permissions:
 env:
   TESTFLIGHT_DISTRIBUTION: external
   TESTFLIGHT_NOTIFY_EXTERNAL_TESTERS: "true"
-  SILO_CACHE_NAMESPACE: production
 
 jobs:
   # Choose the version, build number and tag once so every job agrees on them.
@@ -124,7 +123,6 @@ jobs:
   # the app links its source archive, which must be public first.
   release:
     needs: prepare
-    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write # create the release (and generate its notes)
@@ -214,26 +212,21 @@ jobs:
 
   source:
     needs: [prepare, release]
-    if: ${{ !cancelled() && needs.release.result == 'success' }}
     permissions:
       contents: write
-      actions: read
     uses: ./.github/workflows/release-source.yml
     with:
       release_tag: ${{ needs.prepare.outputs.tag }}
 
   ios:
     needs: [prepare, release, source]
-    if: >-
-      !cancelled() && needs.prepare.result == 'success' && needs.source.result == 'success' &&
-      (inputs.platform == 'all' || inputs.platform == 'ios')
+    if: inputs.platform == 'all' || inputs.platform == 'ios'
     runs-on: xcode-27
     env:
       SILO_SOURCE_PACKAGES_PATH: ${{ github.workspace }}/.ci-cache/packages
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
 
       - name: Select Xcode 27.1
@@ -256,13 +249,8 @@ jobs:
         uses: ./.github/actions/cache-spm
         with:
           operation: restore
-          root: '.'
-          mode: dependencies
-          namespace: ${{ env.SILO_CACHE_NAMESPACE }}
           toolchain-key: ${{ steps.metadata.outputs.toolchain_key }}
           lock-key: ${{ steps.metadata.outputs.lock_sha256 }}
-          project-key: ${{ steps.metadata.outputs.build_config_sha256 }}-xcodegen2.49.1
-          source-sha: ${{ steps.metadata.outputs.source_sha }}
           scheme: Silo-device
 
       - name: Build and upload iOS to TestFlight
@@ -282,45 +270,25 @@ jobs:
           TESTFLIGHT_EXTERNAL_GROUPS: ${{ secrets.TESTFLIGHT_EXTERNAL_GROUPS }}
           SILO_RELEASE_SOURCE_URL: ${{ needs.source.outputs.source_url }}
 
-      - name: Report archive package cache size
-        continue-on-error: true
-        run: |
-          if [ -d "$SILO_SOURCE_PACKAGES_PATH" ]; then
-            size_kib=$(du -sk "$SILO_SOURCE_PACKAGES_PATH" | cut -f1)
-            echo "Package cache: $size_kib KiB" | tee -a "$GITHUB_STEP_SUMMARY"
-          else
-            echo "No package cache directory was produced" | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
-
       - name: Save release packages after successful upload
         continue-on-error: true
         uses: ./.github/actions/cache-spm
         with:
           operation: save
-          root: '.'
-          mode: dependencies
-          namespace: ${{ env.SILO_CACHE_NAMESPACE }}
           toolchain-key: ${{ steps.metadata.outputs.toolchain_key }}
           lock-key: ${{ steps.metadata.outputs.lock_sha256 }}
-          project-key: ${{ steps.metadata.outputs.build_config_sha256 }}-xcodegen2.49.1
-          source-sha: ${{ steps.metadata.outputs.source_sha }}
           scheme: Silo-device
-          save-cache: 'true'
-          save-dependencies: 'true'
           spm-cache-hit: ${{ steps.cache.outputs.spm-cache-hit }}
 
   tvos:
     needs: [prepare, release, source]
-    if: >-
-      !cancelled() && needs.prepare.result == 'success' && needs.source.result == 'success' &&
-      (inputs.platform == 'all' || inputs.platform == 'tvos')
+    if: inputs.platform == 'all' || inputs.platform == 'tvos'
     runs-on: xcode-27
     env:
       SILO_SOURCE_PACKAGES_PATH: ${{ github.workspace }}/.ci-cache/packages
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
 
       - name: Select Xcode 27.1
@@ -343,13 +311,8 @@ jobs:
         uses: ./.github/actions/cache-spm
         with:
           operation: restore
-          root: '.'
-          mode: dependencies
-          namespace: ${{ env.SILO_CACHE_NAMESPACE }}
           toolchain-key: ${{ steps.metadata.outputs.toolchain_key }}
           lock-key: ${{ steps.metadata.outputs.lock_sha256 }}
-          project-key: ${{ steps.metadata.outputs.build_config_sha256 }}-xcodegen2.49.1
-          source-sha: ${{ steps.metadata.outputs.source_sha }}
           scheme: SiloTV-device
 
       - name: Build and upload tvOS to TestFlight
@@ -369,46 +332,26 @@ jobs:
           TESTFLIGHT_EXTERNAL_GROUPS: ${{ secrets.TESTFLIGHT_EXTERNAL_GROUPS }}
           SILO_RELEASE_SOURCE_URL: ${{ needs.source.outputs.source_url }}
 
-      - name: Report archive package cache size
-        continue-on-error: true
-        run: |
-          if [ -d "$SILO_SOURCE_PACKAGES_PATH" ]; then
-            size_kib=$(du -sk "$SILO_SOURCE_PACKAGES_PATH" | cut -f1)
-            echo "Package cache: $size_kib KiB" | tee -a "$GITHUB_STEP_SUMMARY"
-          else
-            echo "No package cache directory was produced" | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
-
       - name: Save release packages after successful upload
         continue-on-error: true
         uses: ./.github/actions/cache-spm
         with:
           operation: save
-          root: '.'
-          mode: dependencies
-          namespace: ${{ env.SILO_CACHE_NAMESPACE }}
           toolchain-key: ${{ steps.metadata.outputs.toolchain_key }}
           lock-key: ${{ steps.metadata.outputs.lock_sha256 }}
-          project-key: ${{ steps.metadata.outputs.build_config_sha256 }}-xcodegen2.49.1
-          source-sha: ${{ steps.metadata.outputs.source_sha }}
           scheme: SiloTV-device
-          save-cache: 'true'
-          save-dependencies: 'true'
           spm-cache-hit: ${{ steps.cache.outputs.spm-cache-hit }}
 
 
   macos:
     needs: [prepare, release, source]
-    if: >-
-      !cancelled() && needs.prepare.result == 'success' && needs.source.result == 'success' &&
-      (inputs.platform == 'all' || inputs.platform == 'macos')
+    if: inputs.platform == 'all' || inputs.platform == 'macos'
     runs-on: xcode-27
     env:
       SILO_SOURCE_PACKAGES_PATH: ${{ github.workspace }}/.ci-cache/packages
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
 
       - name: Select Xcode 27.1
@@ -431,13 +374,8 @@ jobs:
         uses: ./.github/actions/cache-spm
         with:
           operation: restore
-          root: '.'
-          mode: dependencies
-          namespace: ${{ env.SILO_CACHE_NAMESPACE }}
           toolchain-key: ${{ steps.metadata.outputs.toolchain_key }}
           lock-key: ${{ steps.metadata.outputs.lock_sha256 }}
-          project-key: ${{ steps.metadata.outputs.build_config_sha256 }}-xcodegen2.49.1
-          source-sha: ${{ steps.metadata.outputs.source_sha }}
           scheme: SiloMac-device
 
       - name: Build and upload macOS to TestFlight
@@ -457,38 +395,18 @@ jobs:
           TESTFLIGHT_EXTERNAL_GROUPS: ${{ secrets.TESTFLIGHT_EXTERNAL_GROUPS }}
           SILO_RELEASE_SOURCE_URL: ${{ needs.source.outputs.source_url }}
 
-      - name: Report archive package cache size
-        continue-on-error: true
-        run: |
-          if [ -d "$SILO_SOURCE_PACKAGES_PATH" ]; then
-            size_kib=$(du -sk "$SILO_SOURCE_PACKAGES_PATH" | cut -f1)
-            echo "Package cache: $size_kib KiB" | tee -a "$GITHUB_STEP_SUMMARY"
-          else
-            echo "No package cache directory was produced" | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
-
       - name: Save release packages after successful upload
         continue-on-error: true
         uses: ./.github/actions/cache-spm
         with:
           operation: save
-          root: '.'
-          mode: dependencies
-          namespace: ${{ env.SILO_CACHE_NAMESPACE }}
           toolchain-key: ${{ steps.metadata.outputs.toolchain_key }}
           lock-key: ${{ steps.metadata.outputs.lock_sha256 }}
-          project-key: ${{ steps.metadata.outputs.build_config_sha256 }}-xcodegen2.49.1
-          source-sha: ${{ steps.metadata.outputs.source_sha }}
           scheme: SiloMac-device
-          save-cache: 'true'
-          save-dependencies: 'true'
           spm-cache-hit: ${{ steps.cache.outputs.spm-cache-hit }}
 
   ios-distribution:
     needs: [ios, prepare, release, source]
-    if: >-
-      !cancelled() && needs.ios.result == 'success' &&
-      needs.prepare.result == 'success' && needs.source.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -512,9 +430,6 @@ jobs:
 
   tvos-distribution:
     needs: [tvos, prepare, release, source]
-    if: >-
-      !cancelled() && needs.tvos.result == 'success' &&
-      needs.prepare.result == 'success' && needs.source.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -539,9 +454,6 @@ jobs:
 
   macos-distribution:
     needs: [macos, prepare, release, source]
-    if: >-
-      !cancelled() && needs.macos.result == 'success' &&
-      needs.prepare.result == 'success' && needs.source.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

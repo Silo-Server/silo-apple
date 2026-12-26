@@ -85,28 +85,13 @@ TestApp = Struct.new(:id, :groups) do
   end
 end
 
-class FastlaneReleaseTest < Minitest::Test
-  ENV_KEYS = %w[
-    MARKETING_VERSION BUILD_NUMBER TEAM_ID SILO_SOURCE_PACKAGES_PATH
-    SILO_DEFER_TESTFLIGHT_DISTRIBUTION TESTFLIGHT_DISTRIBUTION
-    TESTFLIGHT_INTERNAL_GROUPS TESTFLIGHT_EXTERNAL_GROUPS
-    TESTFLIGHT_NOTIFY_EXTERNAL_TESTERS TESTFLIGHT_CHANGELOG SILO_RELEASE_SOURCE_URL
-    APP_STORE_CONNECT_API_KEY_KEY_ID APP_STORE_CONNECT_API_KEY_ISSUER_ID
-    APP_STORE_CONNECT_API_KEY_KEY FL_ORIG_DEFAULT_KC FL_ORIG_KC_LIST FL_CI_KEYCHAIN_MANAGED
-  ].freeze
+class FastlaneReleaseTest < FastlaneLaneTest
   SOURCE_URL = "https://github.com/Silo-Server/silo-apple/releases/download/v1.4.0/Silo-source-#{'a' * 40}.tar.gz".freeze
 
   def setup
-    @saved_env = ENV_KEYS.to_h { |key| [key, ENV[key]] }
-    ENV_KEYS.each { |key| ENV.delete(key) }
-    ENV.update(
-      "MARKETING_VERSION" => "1.4.0", "BUILD_NUMBER" => "7", "TEAM_ID" => "TESTTEAM",
-      "TESTFLIGHT_CHANGELOG" => "Test release", "TESTFLIGHT_DISTRIBUTION" => "external",
-      "TESTFLIGHT_EXTERNAL_GROUPS" => "Public Beta", "SILO_RELEASE_SOURCE_URL" => SOURCE_URL,
-      "APP_STORE_CONNECT_API_KEY_KEY_ID" => "TESTKEY",
-      "APP_STORE_CONNECT_API_KEY_ISSUER_ID" => "test-issuer",
-      "APP_STORE_CONNECT_API_KEY_KEY" => ["test-key"].pack("m0")
-    )
+    super
+    ENV.update("TESTFLIGHT_DISTRIBUTION" => "external", "TESTFLIGHT_EXTERNAL_GROUPS" => "Public Beta",
+               "SILO_RELEASE_SOURCE_URL" => SOURCE_URL)
     @app = TestApp.new("app-1", [])
     @build = TestBuild.new("build-7", "7", "1.4.0", "IOS", "VALID", false, TestBetaDetail.new(true), @app)
     @group = TestGroup.new("group-1", "Public Beta", false, [@build])
@@ -116,12 +101,6 @@ class FastlaneReleaseTest < Minitest::Test
     Spaceship::ConnectAPI.calls = []
     Spaceship::ConnectAPI.test_wait_failure = nil
     Spaceship::ConnectAPI.test_refreshed_build = nil
-    FastlaneCore::Helper.test_mac = false
-    @lane = FastfileHarness.new
-  end
-
-  def teardown
-    @saved_env.each { |key, value| value.nil? ? ENV.delete(key) : ENV[key] = value }
   end
 
   def test_deferred_upload_never_waits_for_changelog_or_distributes
@@ -405,10 +384,6 @@ class FastlaneReleaseTest < Minitest::Test
   end
 
   private
-
-  def action_options(name)
-    @lane.actions.reverse.find { |action, _| action == name }.last
-  end
 
   def distribution_options
     Spaceship::ConnectAPI.calls.reverse.find { |call| call.first == :distribute }[1]

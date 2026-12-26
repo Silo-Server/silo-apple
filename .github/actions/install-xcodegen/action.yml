@@ -2,39 +2,19 @@ name: Install XcodeGen
 description: >-
   Restore or download the pinned XcodeGen archive, verify its SHA-256 before
   unpacking it, and put it on PATH for later steps. Runs without sudo.
-inputs:
-  cache:
-    description: Restore and save the verified release archive
-    default: 'true'
-  namespace:
-    description: Isolate archives for controlled cache comparisons
-    default: production
-  save-cache:
-    description: Allow a trusted caller to save the verified release archive
-    default: 'true'
-outputs:
-  cache-hit:
-    description: Whether the exact pinned archive was restored
-    value: ${{ steps.restore.outputs.cache-hit }}
 runs:
   using: composite
   steps:
     - name: Define pinned XcodeGen archive
       id: archive
       shell: bash
-      env:
-        CACHE_NAMESPACE: ${{ inputs.namespace }}
-      run: |
-        set -euo pipefail
-        [[ "$CACHE_NAMESPACE" =~ ^[a-z0-9_-]{1,32}$ ]] || { echo "::error::Invalid cache namespace"; exit 1; }
-        echo "path=$RUNNER_TEMP/xcodegen-2.49.1.zip" >> "$GITHUB_OUTPUT"
+      run: echo "path=$RUNNER_TEMP/xcodegen-2.49.1.zip" >> "$GITHUB_OUTPUT"
     - name: Restore pinned XcodeGen archive
-      if: inputs.cache == 'true'
       id: restore
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.archive.outputs.path }}
-        key: xcodegen-${{ inputs.namespace }}-${{ runner.os }}-${{ runner.arch }}-2.49.1-85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
+        key: xcodegen-production-${{ runner.os }}-${{ runner.arch }}-2.49.1-85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
     - name: Install XcodeGen (pinned, checksum-verified)
       shell: bash
       env:
@@ -56,13 +36,8 @@ runs:
         echo "$dist/xcodegen/bin" >> "$GITHUB_PATH"
         "$dist/xcodegen/bin/xcodegen" --version
     - name: Save verified XcodeGen archive
-      if: >-
-        inputs.cache == 'true' && inputs.save-cache == 'true' &&
-        steps.restore.outputs.cache-hit != 'true' &&
-        (github.event_name == 'workflow_dispatch' ||
-         (github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) ||
-         (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+      if: steps.restore.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.archive.outputs.path }}
-        key: xcodegen-${{ inputs.namespace }}-${{ runner.os }}-${{ runner.arch }}-2.49.1-85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
+        key: xcodegen-production-${{ runner.os }}-${{ runner.arch }}-2.49.1-85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b

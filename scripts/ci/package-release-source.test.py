@@ -4,6 +4,7 @@ from concurrent.futures import Future
 import io
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tarfile
@@ -112,14 +113,6 @@ class ReleaseSourceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Update swift-libass-sources.json"):
                 release_source.package_sources(self.repo, Path(scratch))
             fetch.assert_not_called()
-
-    def test_builder_tag_drift_blocks_source_archive(self):
-        self.pins["libraries"][0]["tag"] = "unexpected-version"
-        with tempfile.TemporaryDirectory() as scratch, patch.object(
-                release_source, "urlopen", side_effect=self.source_response):
-            with self.assertRaisesRegex(ValueError, "Subtitle builder no longer matches"):
-                release_source.package_sources(self.repo, Path(scratch))
-            self.assertEqual(list(Path(scratch).iterdir()), [])
 
     def sources(self, root):
         return [(name, f"https://github.com/fixture/{name}", str(index) * 40, root / name)
@@ -271,45 +264,6 @@ class ReleaseSourceTests(unittest.TestCase):
             self.assertEqual(list(Path(scratch).iterdir()), [])
         self.assertEqual(len(urls), 2, "Only the package and validated builder may download")
 
-    def test_package_and_builder_finish_before_dependent_downloads(self):
-        self.resolved["pins"].extend([
-            {"identity": "alpha", "location": "https://github.com/fixture/alpha",
-             "state": {"revision": "1" * 40}},
-            {"identity": "beta", "location": "https://github.com/fixture/beta",
-             "state": {"revision": "2" * 40}},
-        ])
-        expected_packages = {pin["identity"] for pin in self.resolved["pins"]}
-        finished_packages = set()
-        finished_libraries = set()
-        builder_finished = False
-        lock = threading.Lock()
-        original_download = release_source.download_source
-
-        def download(repository, revision, destination):
-            nonlocal builder_finished
-            with lock:
-                if destination.name == "ffmpeg-kit":
-                    self.assertEqual(finished_packages, expected_packages)
-                elif destination.parent.name == "src":
-                    self.assertTrue(builder_finished, "Native sources require the extracted builder")
-            result = original_download(repository, revision, destination)
-            with lock:
-                if destination.parent.name == "packages":
-                    finished_packages.add(destination.name)
-                elif destination.name == "ffmpeg-kit":
-                    builder_finished = True
-                elif destination.parent.name == "src":
-                    finished_libraries.add(destination.name)
-            return result
-
-        with tempfile.TemporaryDirectory() as scratch, patch.object(
-                release_source, "urlopen", side_effect=self.source_response), patch.object(
-                release_source, "download_source", side_effect=download):
-            release_source.package_sources(self.repo, Path(scratch))
-        self.assertEqual(finished_packages, expected_packages)
-        self.assertTrue(builder_finished)
-        self.assertEqual(finished_libraries, {library["name"] for library in self.pins["libraries"]})
-
     def test_native_download_failure_creates_no_archive(self):
         failed_revision = self.pins["libraries"][0]["revision"]
         urls = []
@@ -376,6 +330,39 @@ class ReleaseSourceTests(unittest.TestCase):
                 self.assertIn(prefix + "app/iosApp/project.yml", archive.getnames())
                 self.assertIn(prefix + "packages/swift-libass/build-local.sh", archive.getnames())
                 self.assertIn(prefix + "REBUILD.md", archive.getnames())
+
+
+class CommittedPinTests(unittest.TestCase):
+    """Read the committed files, so a bad dependency bump fails here instead of during a release."""
+
+    def setUp(self):
+        self.pins = json.loads((release_source.ROOT / release_source.RESOLVED).read_text())["pins"]
+
+    def test_every_declared_package_is_pinned_once(self):
+        project = (release_source.ROOT / "iosApp/project.yml").read_text()
+        declared = set(re.findall(r"^    url: (https://\S+)$", project, re.MULTILINE))
+        pinned = [pin["location"] for pin in self.pins]
+        self.assertTrue(declared)
+        self.assertEqual(declared - set(pinned), set())
+        self.assertEqual(len(pinned), len(set(pinned)))
+
+    def test_every_resolved_package_can_be_archived(self):
+        for pin in self.pins:
+            with self.subTest(pin["identity"]):
+                release_source.source_url(pin["location"], pin["state"]["revision"])
+        native = json.loads((release_source.ROOT / "scripts/ci/swift-libass-sources.json").read_text())
+        libass = next(pin for pin in self.pins if pin["identity"] == "swift-libass")
+        self.assertEqual(native["swift_libass_revision"], libass["state"]["revision"])
+
+    def test_license_notices_link_the_source_the_app_is_built_from(self):
+        for notice in ("THIRD_PARTY_NOTICES.md", "iosApp/Resources/OpenSourceLicenses/README.txt"):
+            text = (release_source.ROOT / notice).read_text()
+            for pin in self.pins:
+                linked = set(re.findall(re.escape(pin["location"]) + r"/(?:tree|blob)/([0-9a-f]{40})", text))
+                # SMBClient resolves but doesn't ship, so the notices don't link it.
+                shipped = set() if pin["identity"] == "smbclient" else {pin["state"]["revision"]}
+                with self.subTest(notice=notice, package=pin["identity"]):
+                    self.assertEqual(linked, shipped)
 
 
 if __name__ == "__main__":
