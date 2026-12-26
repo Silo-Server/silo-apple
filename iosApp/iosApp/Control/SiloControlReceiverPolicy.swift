@@ -138,10 +138,12 @@ enum SiloControlReceiverPolicy {
     /// replacement is starting.
     static func canReplaceInPlayer(
         playerGeneration: UUID?, activeGeneration: UUID?,
-        playerIsDisposed: Bool, playerIsWatchParty: Bool,
+        playerIsDisposed: Bool, playerIsWatchParty: Bool, playerIsChannel: Bool,
         launchUsesOwnIdentity: Bool = false
     ) -> Bool {
-        guard !playerIsDisposed, !playerIsWatchParty else { return false }
+        // A scheduled channel owns a tuner and cannot load a phone title
+        // in place, even under the TV's own profile.
+        guard !playerIsDisposed, !playerIsWatchParty, !playerIsChannel else { return false }
         if canLaunch(readyGeneration: playerGeneration, activeGeneration: activeGeneration) {
             return true
         }
