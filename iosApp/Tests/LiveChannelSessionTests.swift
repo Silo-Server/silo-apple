@@ -14,6 +14,8 @@ final class LiveChannelSessionTests: XCTestCase {
         }
 
         var calls: [Call] = []
+        var prepared: LiveTVProgram?
+        func preloadChannelProgram(_ program: LiveTVProgram?) { prepared = program }
 
         var starts: [Call] {
             calls.filter { if case .start = $0 { return true } else { return false } }
@@ -52,7 +54,8 @@ final class LiveChannelSessionTests: XCTestCase {
     private var t0: Date { LiveTVManualScheduler.epoch }
 
     private func session(
-        _ stub: LiveTVTuneStub, channelId: String = "one", onSelect: ((LiveTVChannel) -> Void)? = nil
+        _ stub: LiveTVTuneStub, channelId: String = "one",
+        next: LiveTVProgram? = nil, onSelect: ((LiveTVChannel) -> Void)? = nil
     ) -> LiveChannelSession {
         let channels = self.channels
         let session = LiveChannelSession(
@@ -69,6 +72,7 @@ final class LiveChannelSessionTests: XCTestCase {
                 storedLastChannelId: { [unowned self] in self.storedLastChannel },
                 rememberChannel: { [unowned self] in self.remembered.append($0) },
                 noteAnswer: { _ in },
+                nextProgram: { _ in next },
                 scheduler: scheduler
             )
         )
@@ -89,6 +93,23 @@ final class LiveChannelSessionTests: XCTestCase {
     }
 
     // MARK: Programs
+
+    func testPreloadKeepsOneSessionAndIsDroppedWhenChangingChannel() {
+        let end = t0.addingTimeInterval(60)
+        var next = LiveTVFixtures.program("p1", channelId: "one", start: end, end: end.addingTimeInterval(60))
+        next.mediaItemId = "item-p1"
+        let session = session(rollingChannel(slot: 60), next: next)
+        session.start()
+        scheduler.advance(by: 50)
+        XCTAssertNil(player.prepared)
+        scheduler.advance(by: 5)
+        XCTAssertEqual(player.prepared, next)
+        XCTAssertEqual(player.starts.count, 1)
+        session.switchTo(channelId: "two")
+        XCTAssertNil(player.prepared)
+        scheduler.advance(by: 2)
+        XCTAssertNil(player.prepared)
+    }
 
     func testAProgramStartsOnceWithItsCatalogItemAndTunedFile() {
         let session = session(LiveTVTuneStub([{ self.onAir("p", "4217", end: self.t0.addingTimeInterval(1800)) }]))

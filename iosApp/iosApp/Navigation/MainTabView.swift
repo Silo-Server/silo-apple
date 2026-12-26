@@ -466,6 +466,7 @@ struct MainTabView: View {
         .modifier(AudioPlayerPresentationModifier(router: router))
         .modifier(PlayerPresentationModifier(router: router))
         .modifier(LiveTVPlayerHost(router: router))
+        .modifier(AirPlayPlaybackHost())
         .modifier(ItemDetailPresentationModifier(router: router, zoomNamespace: detailZoomNamespace))
         .onGeometryChange(for: CGSize.self) { proxy in
             CGSize(width: proxy.size.width.rounded(), height: proxy.size.height.rounded())
