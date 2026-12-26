@@ -525,6 +525,93 @@ final class PlaybackMediaTransportTests: XCTestCase {
         }
     }
 
+    /// A player that closes while an AirPlay TV shows its title leaves the
+    /// title playing. Any other goes with its screen.
+    @MainActor
+    func testATitleOnAnAirPlayTVOutlivesItsPlayer() throws {
+        let playback = AirPlayPlayback.shared
+        func player(forReceiver: Bool = true) throws -> PlayerViewModel {
+            let model = PlayerViewModel()
+            model.lastLoadRequest = .init(
+                contentId: "title", preferredFileId: nil, preferredAudioTrackIndex: nil,
+                preferredSubtitleTrackIndex: nil, preferredSidecarSubtitleTrackId: nil, startFromBeginning: false)
+            try playPlan(on: model, gateway: !forReceiver, accountSetTo: .automatic, forReceiver: forReceiver)
+            addTeardownBlock { @MainActor in
+                playback.letGo(of: model)
+                model.cleanup()
+            }
+            return model
+        }
+
+        let onTV = try player()
+        XCTAssertTrue(playback.keep(onTV, onReceiver: true))
+        onTV.playerPresentationDidDisappear()
+        XCTAssertFalse(onTV.needsReplacementForPresentation, "it plays on")
+        playback.stop()
+        XCTAssertNil(playback.player)
+        XCTAssertTrue(onTV.needsReplacementForPresentation, "the bar's stop ends it")
+
+        let here = try player(forReceiver: false)
+        XCTAssertFalse(playback.keep(here, onReceiver: true))
+        let onSpeaker = try player()
+        XCTAssertFalse(playback.keep(onSpeaker, onReceiver: false))
+        let ended = try player()
+        ended.hasReachedEndOfFile = true
+        XCTAssertFalse(playback.keep(ended, onReceiver: true))
+        let stopped = try player()
+        stopped.leaveServerEndedSession(reason: .administrator)
+        XCTAssertFalse(playback.keep(stopped, onReceiver: true))
+        here.playerPresentationDidDisappear()
+        XCTAssertTrue(here.needsReplacementForPresentation)
+    }
+
+    /// A locked phone counts the time since the title paused or ended as time
+    /// away, so that the profile is asked for again.
+    @MainActor
+    func testAPausedOrEndedTitleOnTheTVIsTimeAwayFromTheProfile() async throws {
+        let playback = AirPlayPlayback.shared
+        let note = playback.notePlayback
+        defer { playback.notePlayback = note }
+        var noted: [Bool] = []
+        playback.notePlayback = { noted.append($0) }
+        func wait(for count: Int) async {
+            for _ in 0..<200 where noted.count < count { try? await Task.sleep(for: .milliseconds(10)) }
+        }
+
+        let model = PlayerViewModel()
+        try playPlan(on: model, accountSetTo: .automatic, forReceiver: true)
+        model.isPlaying = true
+        XCTAssertTrue(playback.keep(model, onReceiver: true))
+        await wait(for: 1)
+        model.isPlaying = false
+        await wait(for: 2)
+        model.isPlaying = true
+        await wait(for: 3)
+        playback.stop()
+        await wait(for: 4)
+        XCTAssertEqual(noted, [true, false, true, false])
+    }
+
+    /// The TV let go while no player was open. The title must not start to
+    /// play on a phone that shows none of it.
+    @MainActor
+    func testATitleWhoseTVLeavesWaitsPaused() throws {
+        let model = PlayerViewModel()
+        defer {
+            AirPlayPlayback.shared.letGo(of: model)
+            model.cleanup()
+        }
+        model.lastLoadRequest = .init(
+            contentId: "title", preferredFileId: nil, preferredAudioTrackIndex: nil,
+            preferredSubtitleTrackIndex: nil, preferredSidecarSubtitleTrackId: nil, startFromBeginning: false)
+        try playPlan(on: model, accountSetTo: .automatic, forReceiver: true)
+        model.aetherPlaybackController.playWhenReplacementLoads()
+        XCTAssertTrue(AirPlayPlayback.shared.keep(model, onReceiver: true))
+        XCTAssertTrue(model.followReceiver(airPlayRoute: false))
+        XCTAssertFalse(model.aetherPlaybackController.shouldPlayWhenReady)
+        XCTAssertTrue(AirPlayPlayback.shared.player === model, "the bar still offers it")
+    }
+
     /// A receiver fetches the media itself: the account's credential stays
     /// here, and an address only this device can reach is refused.
     func testAReceiversMediaCarriesNoCredentialAndNeverComesFromThisDevice() throws {

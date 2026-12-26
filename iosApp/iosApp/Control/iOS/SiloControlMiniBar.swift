@@ -9,7 +9,6 @@ struct SiloControlMiniBar: View {
     let controller: SiloControlClient
     var style: NowPlayingBarStyle = .card
     @State private var artwork = SiloControlArtworkResolver()
-    @State private var spoilers = EpisodeSpoilerPreferences.shared
     /// `.inline` is the minimized-tab-bar slot — collapse to a single line so the
     /// bar fits the compact pill without truncating.
     @Environment(\.nowPlayingAccessoryIsInline) private var isInline
@@ -58,7 +57,7 @@ struct SiloControlMiniBar: View {
     var body: some View {
         Button { controller.showRemoteControl() } label: {
             HStack(spacing: 12) {
-                thumb
+                NowPlayingPosterThumb(slot: displayedTilePosterSlot, style: style)
                 VStack(alignment: .leading, spacing: 2) {
                     Group {
                         if controller.isReconnecting {
@@ -177,35 +176,6 @@ struct SiloControlMiniBar: View {
             Text(.castPlayingOn(SiloRemoteDevices.shared.roomNames(playing: controller.state?.sessionId) ?? targetName))
         } else {
             Text(.castMiniBarToTv(targetName))
-        }
-    }
-
-    /// 2:3 poster sized to sit inside the bar. The system accessory has a fixed
-    /// height (about 48pt expanded, less when inline) and clips anything taller,
-    /// so only the self-sizing card gets the full-size poster.
-    private var thumbSize: CGSize {
-        if isInline { return CGSize(width: 22, height: 33) }
-        if style == .accessory { return CGSize(width: 24, height: 36) }
-        return CGSize(width: 34, height: 50)
-    }
-
-    @ViewBuilder
-    private var thumb: some View {
-        let shape = RoundedRectangle(cornerRadius: style == .accessory ? 4 : 6, style: .continuous)
-        if let slot = displayedTilePosterSlot, !slot.url.isEmpty {
-            AsyncImageView(url: slot.url, contentMode: .fill)
-                .episodeSpoilerBlur(slot.hidesSpoiler(with: spoilers.settings))
-                .frame(width: thumbSize.width, height: thumbSize.height)
-                .clipShape(shape)
-        } else {
-            shape
-                .fill(Color.siloSurfaceElevated)
-                .frame(width: thumbSize.width, height: thumbSize.height)
-                .overlay {
-                    Image(systemName: "tv")
-                        .font(isInline ? .caption2 : .body)
-                        .foregroundStyle(Color.siloSecondaryText)
-                }
         }
     }
 }
