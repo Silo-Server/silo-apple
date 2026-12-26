@@ -209,6 +209,16 @@ final class LocaleFormatTests: XCTestCase {
         }
     }
 
+    /// The app's locale holds the device's region as an override, which must
+    /// not cost a label the capitals of its language.
+    func testCapitalsFollowTheLanguageOfTheAppLocale() {
+        for device in ["tr_TR", "en_US"] {
+            let base = Locale(identifier: device)
+            XCTAssertEqual(LocaleFormat.uppercased("Kitap 2", locale: AppLanguage.locale(for: "tr", base: base)), "KİTAP 2")
+            XCTAssertEqual(LocaleFormat.uppercased("Kitap 2", locale: AppLanguage.locale(for: "en", base: base)), "KITAP 2")
+        }
+    }
+
     /// Compares the digits in `text` by scalar. Foundation's `contains`
     /// matches "١٩٩٠" against "1990", so it can't tell the systems apart.
     private func assertDigits(_ text: String, _ expected: String, line: UInt = #line) {

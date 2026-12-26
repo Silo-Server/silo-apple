@@ -204,6 +204,20 @@ struct AudiobookInterruption {
             else { return serverPosition }
             return position
         }
+
+        /// For Try Again, after this player's own last save. The server resets
+        /// a book saved past 90% and ignores a place below 5%. Any other
+        /// reset, or a place this player doesn't know, comes from another
+        /// device and wins.
+        /// A rewind there to a place it does know looks the same without a timestamp.
+        func retryPosition(serverPosition: Double, played: Bool, duration: Double) -> Double {
+            if serverPosition == 0, duration > 0 {
+                if position > duration * 0.9 { return position }
+                // A discarded short save cannot change completion on the server.
+                if position < duration * 0.05, played == wasPlayed { return position }
+            }
+            return resumePosition(serverPosition: serverPosition, played: serverPosition > 0 ? wasPlayed : played)
+        }
     }
 
     private let key: String

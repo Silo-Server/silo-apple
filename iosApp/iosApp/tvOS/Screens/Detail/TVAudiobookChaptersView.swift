@@ -26,10 +26,12 @@ struct TVAudiobookChaptersView: View {
     private let rows: [Row]
     private let defaultRowId: String?
 
-    init(detail: ItemDetail, libraryId: Int? = nil) {
+    /// `isFinished` is the page's live value: the payload's follows a Finished
+    /// press only after a reload.
+    init(detail: ItemDetail, libraryId: Int? = nil, isFinished: Bool) {
         self.detail = detail
         self.libraryId = libraryId
-        let model = TVAudiobookViewModel(detail: detail)
+        let model = TVAudiobookViewModel(detail: detail, isMarkedFinished: isFinished)
         let rows = Self.makeRows(model)
         self.model = model
         self.rows = rows

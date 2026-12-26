@@ -264,9 +264,23 @@ final class AudiobookDirectOnlyTests: XCTestCase {
         XCTAssertEqual(saved.resumePosition(serverPosition: 390, played: false), 390)
         XCTAssertEqual(saved.resumePosition(serverPosition: 240, played: false), 240, "Respect a later rewind")
         XCTAssertEqual(saved.resumePosition(serverPosition: 300, played: true), 300)
+        XCTAssertEqual(saved.retryPosition(serverPosition: 0, played: true, duration: 360), 345, "The last save can finish the book")
+        XCTAssertEqual(saved.retryPosition(serverPosition: 0, played: true, duration: 1800), 0, "Finished on another device")
+        XCTAssertEqual(saved.retryPosition(serverPosition: 0, played: false, duration: 1800), 345, "Nothing was saved yet")
+        XCTAssertEqual(saved.retryPosition(serverPosition: 300, played: true, duration: 1800), 345)
+        XCTAssertEqual(saved.retryPosition(serverPosition: 390, played: false, duration: 1800), 390)
         store.save(.init(position: 600, previousPositions: [580], wasPlayed: false, sampledAt: .now))
         store.clear(first)
         XCTAssertEqual(store.current?.position, 600, "A late answer cannot clear a newer interruption")
+    }
+
+    func testShortRetryRespectsCompletionChangesFromAnotherDevice() {
+        for wasPlayed in [false, true] {
+            let sample = AudiobookInterruption.Sample(position: 60, previousPositions: [30], wasPlayed: wasPlayed, sampledAt: .now)
+            XCTAssertEqual(sample.retryPosition(serverPosition: 0, played: wasPlayed, duration: 1800), 60)
+            XCTAssertEqual(sample.retryPosition(serverPosition: 0, played: !wasPlayed, duration: 1800), 0)
+            XCTAssertEqual(sample.retryPosition(serverPosition: 0, played: wasPlayed, duration: 1200), 0)
+        }
     }
 
     func testDirectOnlyDuringADownloadedReplacementLeavesTheLocalLoadInCharge() async throws {

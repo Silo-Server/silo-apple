@@ -232,11 +232,11 @@ struct TVItemDetailView: View {
             guard hasStartedDetailLoad, isPageVisible, let playback = takePlaybackReturn() else { return }
             Task { await applySeriesPlaybackReturn(playback) }
         }
-        .onChange(of: audioStore.player.completedBookCloseCount) {
+        .onChange(of: audioStore.player.completedCloses[contentId]) {
             // Leaving the audiobook player stops the book. Its last position
             // is saved after this page is back on screen, so reload it then,
             // without joining a read that started before the save.
-            guard hasStartedDetailLoad, viewModel.detail?.isAudiobook == true else { return }
+            guard hasStartedDetailLoad else { return }
             Task { await viewModel.loadDetail(contentId: contentId, coalescesMetadataRequests: false) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .collectionItemsDidChange)) { _ in

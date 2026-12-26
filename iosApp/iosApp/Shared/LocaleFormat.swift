@@ -51,6 +51,13 @@ enum LocaleFormat {
         (Double(wholePercent) / 100).formatted(.percent.precision(.fractionLength(0)).grouping(.never).locale(locale))
     }
 
+    /// `text` in capitals by the rules of the locale's language: "Kitap" is
+    /// "KİTAP" in Turkish. `uppercased(with:)` alone skips those rules for the
+    /// app's locale, whose region override (`tr@rg=trzzzz`) it doesn't read.
+    static func uppercased(_ text: String, locale: Locale = AppLanguage.formattingLocale) -> String {
+        text.uppercased(with: Locale(identifier: locale.language.minimalIdentifier))
+    }
+
     /// A playback rate: "1×", "1.25×".
     static func rate(_ value: Double, locale: Locale = AppLanguage.formattingLocale) -> String {
         trimmed(value, locale: locale) + "×"
