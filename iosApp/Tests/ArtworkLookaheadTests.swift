@@ -42,6 +42,25 @@ final class ArtworkLookaheadTests: XCTestCase {
         #endif
     }
 
+    #if !os(tvOS)
+    func testOnlyResumeRowsShowProgressOnPosters() throws {
+        for type in ["movie", "audiobook"] {
+            let item = try JSONDecoder().decode(SectionItem.self, from: Data(
+                #"{"contentId":"id","type":"\#(type)","title":"Title","positionSeconds":15,"durationSeconds":60}"#.utf8
+            ))
+            for kind in ["continue_watching", "in_progress", "trending"] {
+                let shelf = section(kind, [item])
+                let row = MediaRow(title: kind, items: shelf.items, onItemTap: { _ in },
+                                   layout: SectionRow.layout(for: shelf), isContinueWatching: shelf.isContinueWatchingSection)
+                let expected: Double? = kind == "trending" ? nil : 0.25
+                XCTAssertEqual(row.layout, .poster)
+                XCTAssertEqual(row.posterProgress(for: item), expected)
+                XCTAssertEqual(HomeFeed.isResume(shelf) ? HomeFeedMeta.progress(for: item) : nil, expected)
+            }
+        }
+    }
+    #endif
+
     /// The lookahead decodes the cards after the one shown, at the size the
     /// card draws, so the card later paints from that decode.
     func testWarmsTheNextCardsAtTheSizeTheCardDraws() throws {

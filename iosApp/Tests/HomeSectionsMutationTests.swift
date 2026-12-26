@@ -174,7 +174,7 @@ final class HomeSectionsMutationTests: XCTestCase {
         })
 
         let load = Task { await viewModel.loadRecommendations() }
-        while !viewModel.isLoading && !viewModel.isRefreshing { await Task.yield() }
+        guard await eventually({ viewModel.isLoading || viewModel.isRefreshing }) else { return XCTFail("the For You load never started") }
         viewModel.removeNotInterested(contentId: target.contentId)
         gate.continuation.yield(())
         await load.value

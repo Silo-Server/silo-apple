@@ -7,7 +7,9 @@ struct MediaStateMenuItems: View {
     let isFavorite: Bool
     let inWatchlist: Bool
     var isNotInterested = false
-    var watchedSubject: String? = nil
+    /// Names the episode in the watched action, where the menu sits on an
+    /// episode of the page's series.
+    var namesEpisode = false
     /// A book is finished, not watched.
     var isBook = false
     var isUpdating = false
@@ -33,7 +35,7 @@ struct MediaStateMenuItems: View {
             if let onToggleFavorite {
                 Button(action: onToggleFavorite) {
                     Label(
-                        isFavorite ? "Remove from Favorites" : "Add to Favorites",
+                        isFavorite ? .detailMoreRemoveFavorite : .detailMoreAddFavorite,
                         systemImage: isFavorite ? "heart.slash" : "heart"
                     )
                 }
@@ -41,7 +43,7 @@ struct MediaStateMenuItems: View {
             if let onToggleWatchlist {
                 Button(action: onToggleWatchlist) {
                     Label(
-                        inWatchlist ? "Remove from Watchlist" : "Add to Watchlist",
+                        inWatchlist ? .personalWatchlistRemove : .cardMenuAddWatchlist,
                         systemImage: inWatchlist ? "bookmark.slash" : "bookmark"
                     )
                 }
@@ -83,9 +85,11 @@ struct MediaStateMenuItems: View {
         isWatched ? .detailAudiobookMarkNotFinished : .detailAudiobookMarkFinished
     }
 
-    private var watchedTitle: String {
-        let subject = watchedSubject ?? "as"
-        return isWatched ? "Mark \(subject) Unwatched" : "Mark \(subject) Watched"
+    private var watchedTitle: LocalizedStringResource {
+        if namesEpisode {
+            return isWatched ? .detailMoreMarkEpisodeUnwatched : .detailMoreMarkEpisodeWatched
+        }
+        return isWatched ? .detailMoreMarkUnwatched : .detailMoreMarkWatched
     }
 }
 
@@ -192,19 +196,14 @@ extension View {
         hasStateActions: Bool,
         hasExtraActions: Bool = false,
         @ViewBuilder extra: @escaping () -> Extra = { EmptyView() },
-        playTitle: String? = nil,
-        play: (() -> Void)? = nil,
         detailTitle: String? = nil,
         openDetail: (() -> Void)? = nil,
         removalTitle: LocalizedStringResource = .cardMenuRemoveContinueWatching,
         remove: (() -> Void)? = nil,
         stateMenu: @escaping () -> MediaStateMenuItems?
     ) -> some View {
-        if hasExtraActions || hasStateActions || (playTitle != nil && play != nil) || openDetail != nil || remove != nil {
+        if hasExtraActions || hasStateActions || openDetail != nil || remove != nil {
             contextMenu {
-                if let playTitle, let play {
-                    Button(action: play) { Label(playTitle, systemImage: "play.fill") }
-                }
                 if let detailTitle, let openDetail {
                     Button(action: openDetail) { Label(detailTitle, systemImage: "info.circle") }
                 }

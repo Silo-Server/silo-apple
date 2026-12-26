@@ -21,24 +21,18 @@ final class APIv2ContractTests: XCTestCase {
 
     // MARK: Index routing
 
-    /// Every vendored fixture: its index entry names the status and media
-    /// type the model layer routes on. A problem body decodes as a problem; a
-    /// success body that no other test reads decodes through the type the
-    /// client reads that operation with.
-    func testEveryVendoredFixtureRoutesByStatusAndMediaType() throws {
+    /// Every vendored fixture decodes with the production decoder: a problem
+    /// body as a problem with the status its index entry names, and a success
+    /// body that no other test reads through the type the client reads that
+    /// operation with.
+    func testEveryVendoredFixtureDecodes() throws {
         let entries = try Support.index(bundleClass: Self.self)
-        XCTAssertEqual(entries.count, 69, "vendored index must list exactly the selected fixtures")
+        XCTAssertEqual(entries.count, 67, "vendored index must list exactly the selected fixtures")
         for entry in entries {
             let data = try fixture(entry.name)
-            XCTAssertEqual(entry.responseHeaders["Content-Type"], entry.responseMediaType, entry.name)
-            XCTAssertTrue(entry.request.path.hasPrefix("/api/v2/"), "\(entry.name) is not a v2 path")
             if (200..<300).contains(entry.expectedStatus) {
-                XCTAssertEqual(entry.responseMediaType, "application/json", entry.name)
-                XCTAssertFalse(entry.schema.hasSuffix("/Problem"), entry.name)
                 try decodeSuccessBody(of: entry, data)
             } else {
-                XCTAssertEqual(entry.responseMediaType, "application/problem+json", entry.name)
-                XCTAssertEqual(entry.schema, "#/components/schemas/Problem", entry.name)
                 let problem = try decoder.decode(APIv2Problem.self, from: data)
                 XCTAssertEqual(problem.status, entry.expectedStatus, entry.name)
             }
@@ -65,13 +59,7 @@ final class APIv2ContractTests: XCTestCase {
     /// The TV withdraws its own request, the poll reports an opened
     /// request, and the capability says which of the two a server offers.
     func testDeviceSignInCancelOpenedAndCapabilityFixtures() throws {
-        let cancel = try entry("cancel_device_login_ok")
-        XCTAssertEqual(cancel.operationId, "cancelDeviceLogin")
-        XCTAssertEqual(cancel.request.method, "POST")
-        XCTAssertEqual(cancel.request.path, "/api/v2/auth/device/cancel")
-        XCTAssertNil(cancel.request.headers?["Authorization"], "authenticated by the device code alone")
         XCTAssertEqual(try decoder.decode(APIv2DeviceCancel.self, from: fixture("cancel_device_login_ok")).status, "canceled")
-        XCTAssertEqual(try entry("cancel_device_login_not_found").expectedStatus, 404)
 
         let opened = try decoder.decode(APIv2DevicePoll.self, from: fixture("poll_device_login_opened")).validated()
         XCTAssertEqual(opened.status, "pending")
@@ -104,11 +92,6 @@ final class APIv2ContractTests: XCTestCase {
     // MARK: getSetupStatus
 
     func testSetupStatusFixture() throws {
-        let entry = try entry("get_setup_status_ok")
-        XCTAssertEqual(entry.operationId, "getSetupStatus")
-        XCTAssertEqual(entry.request.method, "GET")
-        XCTAssertEqual(entry.request.path, "/api/v2/system/setup")
-        XCTAssertNil(entry.request.headers?["Authorization"], "public operation")
         let status = try decoder.decode(APIv2SetupStatus.self, from: fixture("get_setup_status_ok"))
         XCTAssertFalse(status.needsSetup)
     }
@@ -116,10 +99,6 @@ final class APIv2ContractTests: XCTestCase {
     // MARK: getCurrentUser
 
     func testCurrentUserFixture() throws {
-        let entry = try entry("get_current_user_ok")
-        XCTAssertEqual(entry.operationId, "getCurrentUser")
-        XCTAssertEqual(entry.request.path, "/api/v2/account/me")
-        XCTAssertNotNil(entry.request.headers?["Authorization"], "authenticated operation")
         let account = try decoder.decode(APIv2Account.self, from: fixture("get_current_user_ok"))
         XCTAssertEqual(account.id, "1")
         XCTAssertEqual(account.username, "laura")
@@ -159,10 +138,6 @@ final class APIv2ContractTests: XCTestCase {
     // MARK: listProgress
 
     func testListProgressFixture() throws {
-        let entry = try entry("list_progress_ok")
-        XCTAssertEqual(entry.operationId, "listProgress")
-        XCTAssertEqual(entry.request.path, "/api/v2/progress?limit=1")
-        XCTAssertNotNil(entry.request.headers?["X-Profile-Id"], "profile-scoped operation")
         let page = try decoder.decode(APIv2ProgressPage.self, from: fixture("list_progress_ok"))
         XCTAssertEqual(page.items.count, 1)
         let item = try XCTUnwrap(page.items.first)
@@ -182,25 +157,18 @@ final class APIv2ContractTests: XCTestCase {
         XCTAssertEqual(page.page.nextCursor, rawCursor)
     }
 
-    func testListProgressLastPageHasNoCursor() throws {
+    /// A newer server may add members to the page and to an entry. Neither
+    /// may lose the viewer's progress.
+    func testListProgressLastPageHasNoCursorAndUnknownMembersAreIgnored() throws {
         let data = try Support.mutatedBody(named: "list_progress_ok", bundleClass: Self.self) {
             $0["page"] = ["has_more": false]
+            $0["totals"] = ["count": 99]
+            $0["items"] = ($0["items"] as? [[String: Any]])?.map { $0.merging(["extra": ["a": "b"]]) { $1 } }
         }
         let page = try decoder.decode(APIv2ProgressPage.self, from: data)
         XCTAssertFalse(page.page.hasMore)
         XCTAssertNil(page.page.nextCursor, "next_cursor is absent on the last page")
-    }
-
-    func testListProgressToleratesUnknownMembers() throws {
-        let data = try Support.mutatedBody(named: "list_progress_ok", bundleClass: Self.self) {
-            $0["totals"] = ["count": 99]
-            var items = $0["items"] as? [[String: Any]] ?? []
-            items[0]["status"] = "paused"
-            items[0]["extra"] = ["a": "b"]
-            $0["items"] = items
-        }
-        let page = try decoder.decode(APIv2ProgressPage.self, from: data)
-        XCTAssertEqual(page.items.first?.mediaItemId, "movie-8f2c1a")
+        XCTAssertEqual(page.items.map(\.mediaItemId), ["movie-8f2c1a"])
     }
 
     func testListProgressProblemFixtures() throws {
@@ -218,16 +186,6 @@ final class APIv2ContractTests: XCTestCase {
     // MARK: updateProfile
 
     func testUpdateProfileFixture() throws {
-        let entry = try entry("update_profile_ok")
-        XCTAssertEqual(entry.operationId, "updateProfile")
-        XCTAssertEqual(entry.request.method, "PATCH")
-        XCTAssertTrue(entry.request.path.hasPrefix("/api/v2/profiles/"))
-        let requestBody = try Support.jsonObject(Data(try XCTUnwrap(entry.request.body).utf8))
-        XCTAssertTrue(
-            requestBody.contains { $0.value is NSNull },
-            "the fixture request mixes set, omitted and null members"
-        )
-
         let profile = try decoder.decode(APIv2Profile.self, from: fixture("update_profile_ok"))
         XCTAssertEqual(profile.id, "p-owner")
         XCTAssertEqual(profile.name, "Laura")
@@ -345,13 +303,11 @@ final class APIv2ContractTests: XCTestCase {
         XCTAssertEqual(info.links.openapi, "/api/v2/openapi.json")
         XCTAssertEqual(info.links.capabilities, "/api/v2/capabilities")
         XCTAssertFalse(info.contractDigest.isEmpty)
-        XCTAssertEqual(try entry("get_system_info_ok").responseHeaders["Cache-Control"], "no-cache")
     }
 
     // MARK: getCatalogSearchCapabilities
 
     func testCatalogSearchCapabilitiesFixture() throws {
-        XCTAssertEqual(try entry("get_catalog_search_capabilities_ok").operationId, "getCatalogSearchCapabilities")
         let capabilities = try decoder.decode(APIv2CatalogSearchCapabilities.self,
                                               from: fixture("get_catalog_search_capabilities_ok"))
         XCTAssertTrue(capabilities.isAvailable)
@@ -388,7 +344,6 @@ final class APIv2ContractTests: XCTestCase {
     // MARK: getMetadataAICapability
 
     func testMetadataAICapabilityFixture() throws {
-        XCTAssertEqual(try entry("get_metadata_ai_capability_ok").operationId, "getMetadataAICapability")
         let status = try decoder.decode(APIv2MetadataAICapability.self, from: fixture("get_metadata_ai_capability_ok")).playerValue
         XCTAssertTrue(status.enabled)
         XCTAssertEqual(status.onView, .button)

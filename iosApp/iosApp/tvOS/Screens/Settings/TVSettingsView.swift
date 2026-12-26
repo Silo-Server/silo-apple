@@ -1,10 +1,9 @@
 #if os(tvOS)
 import SwiftUI
+import TVServices
 
-/// Theatre Glass tvOS Settings: unified 6-category split layout with a left
-/// category rail, open translucent detail rows, green `#30D158` switches,
-/// single-button inline segmented cycle rows, docked right-hand subtitle
-/// preview, and a wrapping bottom contextual caption bar.
+/// Apple TV Settings: a category rail on the left, the selected category's
+/// rows on the right and a caption bar for the focused row below them.
 ///
 /// Focus model (`docs/tvos-focus.md`): one native graph with one preferred
 /// owner. Each pane is a `.focusSection()`; vertical movement stays in-pane
@@ -37,7 +36,9 @@ struct TVSettingsView: View {
     // The pane controls already observe their model and focus bindings.
     // Moving the caption or preferred focus needn't rebuild every control.
     private let paneInputs = TVFocusInputs()
-    private let appleTVUserContext = AppleTVUserContext.current
+    /// Whether this Apple TV keeps preferences apart for the current user. The
+    /// system reports nothing else about its users since tvOS 16.
+    private static let storesPreferencesForCurrentUser = TVUserManager().shouldStorePreferencesForCurrentUser
 
     var body: some View {
         let _ = locale
@@ -84,6 +85,10 @@ struct TVSettingsView: View {
                 preferredFocusOwner = .detail
                 syncSubtitlePreviewRange(for: focus)
             }
+        }
+        .onChange(of: WatchPartySession.shared.isEngaged) { _, engaged in
+            // The party ended while the question was open.
+            if !engaged, case .leaveWatchParty = modal { closeModal() }
         }
     }
 
@@ -140,7 +145,7 @@ struct TVSettingsView: View {
         case .leaveWatchParty:
             TVSettingsConfirmationOverlay(
                 title: .watchPartyOptionsLeave,
-                message: .settingsGeneralWatchPartySubtitle,
+                message: WatchPartyEntry.turnOffMessage,
                 confirmTitle: .watchPartyOptionsLeave,
                 cancel: closeModal,
                 confirm: {
@@ -598,7 +603,7 @@ struct TVSettingsView: View {
 
     // MARK: - Passive 1-line Contextual Caption Derivation
 
-    private var activeCaptionText: String? {
+    private var activeCaptionText: String {
         if let focus = detailFocus {
             return caption(for: focus)
         }
@@ -626,7 +631,7 @@ struct TVSettingsView: View {
         case .generalProfileLaunch:
             return AppLanguage.string(launchPreferences.behavior.tvDescription, locale: locale)
         case .generalAppleTVUser:
-            let resource: LocalizedStringResource = appleTVUserContext.shouldStorePreferencesForCurrentUser
+            let resource: LocalizedStringResource = Self.storesPreferencesForCurrentUser
                 ? .settingsGeneralPairingSeparateShort
                 : .settingsGeneralPairingSharedShort
             return AppLanguage.string(resource, locale: locale)

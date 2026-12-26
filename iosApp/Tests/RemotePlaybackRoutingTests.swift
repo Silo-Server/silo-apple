@@ -154,9 +154,7 @@ final class RemotePlaybackRoutingTests: XCTestCase {
 
     // MARK: - Engaged predicate
 
-    /// The mode button, mini-bar, and routing all read one predicate. A
-    /// fresh client has nothing engaged, and the predicate is what the
-    /// legacy per-site `hasActiveSession` checks were replaced with.
+    /// The mode button, mini-bar, and routing all read one predicate.
     func testFreshClientIsNotEngagedAndLaunchOnEngagedTVDeclines() async {
         let client = SiloControlClient()
         XCTAssertFalse(client.remotePlaybackEngaged)
@@ -312,66 +310,7 @@ final class RemotePlaybackRoutingTests: XCTestCase {
         window.rootViewController = nil
     }
 
-    func testRemoteNowPlayingLandscapeAndPortraitRenderWithoutClipping() {
-        let clock = RemotePlaybackClock()
-        let movieState = SiloControlPlaybackState(
-            contentId: "movie-1",
-            sessionId: "s1",
-            title: "The Man with the Bag",
-            subtitle: "2026 · 1h 54m",
-            isPlaying: true,
-            isLoading: false,
-            isBuffering: false,
-            currentTime: 2245,
-            duration: 6840,
-            audioTracks: [SiloControlTrack(kind: "audio", trackId: 1, title: "English 5.1", detail: "EAC3")],
-            subtitleTracks: [SiloControlTrack(kind: "subtitle", trackId: 10, title: "English", detail: "SRT")],
-            selectedAudioTrackId: 1,
-            selectedSubtitleTrackId: 10,
-            qualityOptions: [
-                SiloControlOption(id: "original", label: "Original (4K DV)", detail: nil),
-                SiloControlOption(id: "1080", label: "1080p", detail: nil),
-            ],
-            activeQualityId: "original",
-            isQualitySwitching: false,
-            playbackSpeed: 1.0,
-            videoGravity: VideoGravity.fit.rawValue,
-            hdrEnabled: true,
-            supportsVideoGravity: true,
-            volume: 0.72,
-            isMuted: false,
-            hasNextEpisode: false,
-            nextEpisodeTitle: nil,
-            error: nil
-        )
-        let episodeState = SiloControlPlaybackState(
-            contentId: "ep-1",
-            sessionId: "s2",
-            title: "The Bear",
-            subtitle: "Season 3 · Episode 4 · Children",
-            isPlaying: false,
-            isLoading: false,
-            isBuffering: false,
-            currentTime: 1104,
-            duration: 2895,
-            audioTracks: movieState.audioTracks,
-            subtitleTracks: movieState.subtitleTracks,
-            selectedAudioTrackId: 1,
-            selectedSubtitleTrackId: nil,
-            qualityOptions: movieState.qualityOptions,
-            activeQualityId: "original",
-            isQualitySwitching: false,
-            playbackSpeed: 1.0,
-            videoGravity: VideoGravity.fit.rawValue,
-            hdrEnabled: false,
-            supportsVideoGravity: true,
-            volume: 0.6,
-            isMuted: false,
-            hasNextEpisode: true,
-            nextEpisodeTitle: "Forks",
-            error: nil
-        )
-
+    func testRemoteNowPlayingSplitsOnlyOnALandscapePhone() {
         // Layout split predicate: portrait stays stacked; open Duo landscape,
         // closed Duo landscape, and regular iPhone landscape split cleanly on
         // phone idioms while iPad stays stacked at every size.
@@ -383,95 +322,6 @@ final class RemotePlaybackRoutingTests: XCTestCase {
         XCTAssertTrue(RemoteNowPlayingContent.splits(CGSize(width: 734, height: 372), isPhoneIdiom: true), "Regular iPhone Landscape")
         XCTAssertFalse(RemoteNowPlayingContent.splits(CGSize(width: 869, height: 669), isPhoneIdiom: false), "iPad Landscape stays stacked")
         XCTAssertFalse(RemoteNowPlayingContent.splits(CGSize(width: 734, height: 372), isPhoneIdiom: false), "iPad compact landscape stays stacked")
-
-        let cases: [(name: String, size: CGSize, state: SiloControlPlaybackState, ratio: CGFloat)] = [
-            ("remote_portrait_movie", CGSize(width: 669, height: 951), movieState, 2.0 / 3.0),
-            ("remote_landscape_movie", CGSize(width: 869, height: 669), movieState, 2.0 / 3.0),
-            ("remote_landscape_episode", CGSize(width: 869, height: 669), episodeState, 16.0 / 9.0),
-            ("remote_landscape_closed_duo", CGSize(width: 596, height: 466), movieState, 2.0 / 3.0),
-            ("remote_landscape_phone", CGSize(width: 734, height: 372), movieState, 2.0 / 3.0),
-        ]
-
-        let activeScene = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .first { $0.activationState == .foregroundActive }
-            ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-
-        let snapshotDir = ProcessInfo.processInfo.environment["SILO_REMOTE_SNAPSHOT_DIR"]
-        for entry in cases {
-            let view = ZStack {
-                // Warm poster-tinted backdrop approximating blurred artwork
-                LinearGradient(
-                    colors: [
-                        Color(red: 0.22, green: 0.14, blue: 0.10),
-                        Color(red: 0.08, green: 0.06, blue: 0.06),
-                        Color.black,
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                .ignoresSafeArea()
-                RemoteNowPlayingContent(
-                    state: entry.state,
-                    clock: clock,
-                    targetName: "Apple TV",
-                    posterURL: nil,
-                    posterAspectRatio: entry.ratio,
-                    onCommand: { _ in },
-                    onTogglePlayPause: {},
-                    skipIntervals: SeekIntervalSurface.videoRemoteControl.legacy,
-                    onSeek: { _ in },
-                    onPlayNext: {},
-                    onSetVolume: { _ in },
-                    onSetMuted: { _ in }
-                )
-            }
-            .preferredColorScheme(.dark)
-
-            let container = UIViewController()
-            container.overrideUserInterfaceStyle = .dark
-            container.view.backgroundColor = .black
-            container.view.clipsToBounds = false
-
-            let host = UIHostingController(rootView: view)
-            host.overrideUserInterfaceStyle = .dark
-            container.addChild(host)
-            host.view.translatesAutoresizingMaskIntoConstraints = true
-            host.view.frame = CGRect(origin: .zero, size: entry.size)
-            container.view.addSubview(host.view)
-            host.didMove(toParent: container)
-
-            let window: UIWindow
-            if let activeScene {
-                window = UIWindow(windowScene: activeScene)
-            } else {
-                window = UIWindow(frame: CGRect(origin: .zero, size: entry.size))
-            }
-            window.windowLevel = .alert + 1
-            window.clipsToBounds = false
-            window.rootViewController = container
-            window.makeKeyAndVisible()
-            container.view.layoutIfNeeded()
-            host.view.frame = CGRect(origin: .zero, size: entry.size)
-            host.view.setNeedsLayout()
-            host.view.layoutIfNeeded()
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
-
-            XCTAssertEqual(host.view.bounds.size, entry.size, entry.name)
-
-            if let snapshotDir, !snapshotDir.isEmpty {
-                let renderer = UIGraphicsImageRenderer(size: entry.size)
-                let image = renderer.image { _ in
-                    host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
-                }
-                if let png = image.pngData() {
-                    let url = URL(fileURLWithPath: snapshotDir).appendingPathComponent("\(entry.name).png")
-                    try? png.write(to: url)
-                }
-            }
-            window.isHidden = true
-            window.rootViewController = nil
-        }
     }
 }
 

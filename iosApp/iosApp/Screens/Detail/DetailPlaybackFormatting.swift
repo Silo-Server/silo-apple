@@ -94,16 +94,7 @@ enum DetailPlaybackFormatting {
         currentVersion: FileVersion?,
         variants: [PlaybackVariant]? = nil
     ) -> [FileVersion] {
-        let editions = PlaybackEditions.editions(from: versions, variants: variants)
-        if editions.count > 1,
-           let currentEdition = currentEdition(
-               versions: versions,
-               currentVersion: currentVersion,
-               variants: variants
-           ) {
-            return currentEdition.versions
-        }
-        return editions.first?.versions ?? versions
+        currentEdition(versions: versions, currentVersion: currentVersion, variants: variants)?.versions ?? versions
     }
 
     static func shouldEnableVersionSelector(
@@ -266,7 +257,7 @@ enum DetailPlaybackFormatting {
             return nil
         }
         let tokens = [
-            languageDisplayName(track.language),
+            TrackLabels.languageName(track.language),
             compactAudioLayout(track),
         ].compactMap { $0 }
         if !tokens.isEmpty {
@@ -277,7 +268,7 @@ enum DetailPlaybackFormatting {
 
     private static func audioSummary(_ track: AudioTrack, ordinal: Int) -> String {
         let tokens = [
-            languageDisplayName(track.language),
+            TrackLabels.languageName(track.language),
             nonEmpty(normalizedAudioCodec(track.codec)),
             compactAudioLayout(track),
         ].compactMap { $0 }
@@ -646,7 +637,7 @@ enum DetailPlaybackFormatting {
         if let title = TrackLabels.qualifier(meaningfulSubtitleTitle(track), name: subtitleTitle(track, ordinal: ordinal)) {
             tokens.append(title)
         }
-        if let codec = normalizedSubtitleCodec(track.codec) {
+        if let codec = TrackLabels.subtitleCodec(track.codec) {
             tokens.append(codec)
         }
         if isForced(track) {
@@ -678,7 +669,7 @@ enum DetailPlaybackFormatting {
         if isForced(track), !name.localizedCaseInsensitiveContains("forced") {
             name = AppLanguage.string(.detailTrackWithFlag(name, AppLanguage.string(.detailTrackForced)))
         }
-        guard let codec = normalizedSubtitleCodec(track.codec) else { return name }
+        guard let codec = TrackLabels.subtitleCodec(track.codec) else { return name }
         return "\(name) · \(codec)"
     }
 
@@ -699,10 +690,6 @@ enum DetailPlaybackFormatting {
 
     static func normalizedAudioCodec(_ codec: String?) -> String? {
         TrackLabels.audioCodec(codec)
-    }
-
-    static func normalizedSubtitleCodec(_ codec: String?) -> String? {
-        TrackLabels.subtitleCodec(codec)
     }
 
     static func formatFileSize(_ bytes: Int64) -> String {
@@ -737,7 +724,7 @@ enum DetailPlaybackFormatting {
         if track.forced == true {
             return "Forced" // i18n-ignore: type tag compared below, never shown
         }
-        if let codec = normalizedSubtitleCodec(track.codec) {
+        if let codec = TrackLabels.subtitleCodec(track.codec) {
             return codec
         }
         return nil
@@ -775,10 +762,6 @@ enum DetailPlaybackFormatting {
             || words.contains("cc")
             || words.contains("hi")
             || lowered.contains("hearing impaired")
-    }
-
-    private static func languageDisplayName(_ value: String?) -> String? {
-        TrackLabels.languageName(value)
     }
 
     private static func normalizedFileName(_ value: String?) -> String? {

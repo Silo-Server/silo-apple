@@ -71,7 +71,7 @@ struct PlaybackSettingsView: View {
             choiceRow(
                 .settingsControlResolution,
                 .resolution,
-                value: .verbatim(viewModel.qualityResolutionLabel),
+                value: viewModel.qualityResolutionLabel,
                 options: resolutionChoices
             )
 
@@ -91,7 +91,7 @@ struct PlaybackSettingsView: View {
                 .settingsPlaybackCellularQuality,
                 .cellularQuality,
                 subtitle: .settingsPlaybackCellularQualityCaption,
-                value: .verbatim(viewModel.cellularQualityLabel),
+                value: viewModel.cellularQualityLabel,
                 options: cellularQualityChoices
             )
             #endif
@@ -507,7 +507,7 @@ struct PlaybackSettingsView: View {
 
     private var resolutionChoices: [SettingsChoice] {
         SiloQualityPresets.resolutionChoices.map {
-            SettingsChoice(id: $0, label: .verbatim(SiloQualityPresets.resolutionLabel($0)))
+            SettingsChoice(id: $0, label: SiloQualityPresets.resolutionLabel($0))
         }
     }
 
@@ -524,10 +524,10 @@ struct PlaybackSettingsView: View {
         if !viewModel.usesProfileSetting(.cellularQuality), viewModel.cellularQualityPresetId == nil {
             choices.append(SettingsChoice(
                 id: SettingsViewModel.customQualityTag,
-                label: .verbatim(viewModel.cellularQualityLabel)
+                label: viewModel.cellularQualityLabel
             ))
         }
-        return choices + SiloQualityPresets.all.map { SettingsChoice(id: $0.id, label: .verbatim($0.label)) }
+        return choices + SiloQualityPresets.all.map { SettingsChoice(id: $0.id, label: $0.label) }
     }
     #endif
 
@@ -544,9 +544,9 @@ struct PlaybackSettingsView: View {
 
     private var bufferingModeOptions: [TheatreGlassSegmentedOption<BufferingQualityMode>] {
         [
-            TheatreGlassSegmentedOption(id: .always, label: .optionsAuto, accessibilityLabel: .settingsBufferingQualityAlways),
-            TheatreGlassSegmentedOption(id: .ask, label: .settingsPlaybackNextEpisodeAsk, accessibilityLabel: .settingsBufferingQualityAsk),
-            TheatreGlassSegmentedOption(id: .never, label: .settingsBufferingQualityNever, accessibilityLabel: .settingsBufferingQualityNever),
+            TheatreGlassSegmentedOption(id: .always, label: .settingsBufferingQualityAlways),
+            TheatreGlassSegmentedOption(id: .ask, label: .settingsBufferingQualityAsk),
+            TheatreGlassSegmentedOption(id: .never, label: .settingsBufferingQualityNever),
         ]
     }
 
@@ -558,9 +558,9 @@ struct PlaybackSettingsView: View {
 
     private var introSkipOptions: [TheatreGlassSegmentedOption<IntroSkipMode>] {
         [
-            TheatreGlassSegmentedOption(id: .never, label: .settingsIntroSkipNever, accessibilityLabel: .settingsIntroSkipNever),
-            TheatreGlassSegmentedOption(id: .ask, label: .settingsPlaybackNextEpisodeAsk, accessibilityLabel: .settingsIntroSkipAsk),
-            TheatreGlassSegmentedOption(id: .always, label: .optionsAuto, accessibilityLabel: .settingsIntroSkipAlways),
+            TheatreGlassSegmentedOption(id: .never, label: .settingsIntroSkipNever),
+            TheatreGlassSegmentedOption(id: .ask, label: .settingsIntroSkipAsk),
+            TheatreGlassSegmentedOption(id: .always, label: .settingsIntroSkipAlways),
         ]
     }
 }

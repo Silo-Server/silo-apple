@@ -1,36 +1,13 @@
 import Foundation
 
-/// The book formats the shared detail page can present. Everything that
-/// differs between formats — wording, cover shape, placeholder mark — lives
-/// here, so supporting ebooks later is one new case rather than a new page.
-enum BookDetailKind {
-    case audiobook
-
-    /// Width ÷ height of the cover's slot, upright as on every card. An
-    /// audiobook's own cover is square and is shown whole inside it.
-    var coverAspectRatio: CGFloat { 2.0 / 3.0 }
-
-    var placeholderSymbol: String { ArtworkPlaceholderSymbol.audiobook }
-
-    /// Short label above the title in the wide (iPad/Mac) hero.
-    var eyebrow: LocalizedStringResource { .detailTypeAudiobook }
-
-    /// The watchlist action, in the format's own verb.
-    var queueLabel: LocalizedStringResource { .detailAudiobookWantToListen }
-
-    /// Spoken labels for adding to and removing from the format's queue.
-    var queueAddLabel: LocalizedStringResource { .detailAudiobookWantToListenAdd }
-
-    var queueRemoveLabel: LocalizedStringResource { .detailAudiobookWantToListenRemove }
-
-    /// The watched action. Books are finished, not watched.
-    var finishedLabel: LocalizedStringResource { .detailAudiobookFinished }
-}
-
 /// Pure, SwiftUI-free projection of an audiobook `ItemDetail` into the
 /// strings and decisions the shared detail hero needs. Kept separate from the
 /// view so the rules can be unit tested on every platform.
 struct BookDetailPresentation {
+    /// Width ÷ height of the cover's slot, upright as on every card. An
+    /// audiobook's own cover is square and is shown whole inside it.
+    static let coverAspectRatio: CGFloat = 2.0 / 3.0
+
     let detail: ItemDetail
     /// The live "Finished" state from the detail view model. It wins over the
     /// payload's `played` flag so toggling Finished updates the Play label
@@ -143,10 +120,7 @@ struct BookDetailPresentation {
     }
 
     var resumePosition: Double? {
-        AudiobookProgress.resumePosition(
-            position: detail.userData?.positionSeconds,
-            totalDuration: totalDurationSeconds
-        )
+        PlaybackResumePoint.position(detail.userData?.positionSeconds, duration: totalDurationSeconds)
     }
 
     var isFinished: Bool {

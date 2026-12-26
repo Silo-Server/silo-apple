@@ -15,8 +15,6 @@ final class SettingsViewModel {
     /// The server lists the titles the profile marked Not interested.
     private(set) var offersNotInterested = false
     var activeProfile: UserProfile?
-    var isLoading = false
-    var error: String?
 
     /// Active server URL. Reads through the registry so a server switch
     /// reflects here without a reload. Used by the account-card subtitle
@@ -38,10 +36,10 @@ final class SettingsViewModel {
     // screens follow a reset, a refresh or an in-player change without a copy.
 
     /// A summary of the quality pair, for the Playback row on the overview.
-    var preferredQualityLabel: String { PlayerSettings.shared.preferredQualityLabel }
+    var preferredQualityLabel: LocalizedStringResource { PlayerSettings.shared.preferredQualityLabel }
 
     /// The Resolution picker's value.
-    var qualityResolutionLabel: String {
+    var qualityResolutionLabel: LocalizedStringResource {
         SiloQualityPresets.resolutionLabel(PlayerSettings.shared.preferredQualityResolution)
     }
 
@@ -62,7 +60,7 @@ final class SettingsViewModel {
         var text = AppLanguage.string(
             resolution == SiloQualityPresets.resolutionAuto
                 ? .settingsQualityFooterOriginal
-                : .settingsQualityFooterUpTo(SiloQualityPresets.resolutionLabel(resolution))
+                : .settingsQualityFooterUpTo(AppLanguage.string(SiloQualityPresets.resolutionLabel(resolution)))
         )
         if PlayerSettings.shared.maxBitrateKbps != nil {
             text += " " + AppLanguage.string(.settingsQualityFooterBitrate)
@@ -73,7 +71,7 @@ final class SettingsViewModel {
     /// The selected cellular preset's id, or nil for a stored pair no preset
     /// covers; the picker then lists ``cellularQualityLabel`` on its own.
     var cellularQualityPresetId: String? { PlayerSettings.shared.currentCellularQualityPreset?.id }
-    var cellularQualityLabel: String { PlayerSettings.shared.cellularQualityLabel }
+    var cellularQualityLabel: LocalizedStringResource { PlayerSettings.shared.cellularQualityLabel }
     static let cellularQualityFooterText: LocalizedStringResource = .settingsQualityCellularFooter
 
     var bufferingQualityMode: BufferingQualityMode {
@@ -85,9 +83,8 @@ final class SettingsViewModel {
     /// `playback.buffering_quality_mode`; the player then plays `always`.
     var showsBufferingQualityMode: Bool { !PlayerSettings.shared.serverLacksBufferingQualityMode }
 
-    /// The manifest's label and description for `playback.buffering_quality_mode`.
+    /// The manifest's label for `playback.buffering_quality_mode`.
     static let bufferingQualityTitle: LocalizedStringResource = .settingsBufferingQualityTitle
-    static let bufferingQualityDescription: LocalizedStringResource = .settingsBufferingQualityDescription
 
     /// Where live channels play and the server has the setting.
     @MainActor
@@ -245,11 +242,6 @@ final class SettingsViewModel {
     var dolbyVisionEnabled: Bool {
         get { playerSettings.hdrEnabled && playerSettings.dolbyVisionEnabled }
         set { playerSettings.setDolbyVisionEnabled(newValue) }
-    }
-
-    var seekCacheEnabled: Bool {
-        get { PlayerSettings.shared.seekCacheEnabled }
-        set { PlayerSettings.shared.setSeekCacheEnabled(newValue) }
     }
 
     /// Local — it describes this device's audio sink, not the profile.
@@ -700,7 +692,6 @@ final class SettingsViewModel {
     /// showing the server's reading rather than that one.
     @ObservationIgnored private var unsavedMeasurementAt: Date?
 
-    static let connectionSectionTitle: LocalizedStringResource = .settingsConnectionTitle
     static let connectionSpeedTitle: LocalizedStringResource = .settingsConnectionSpeed
     static let directSpeedTitle: LocalizedStringResource = .settingsConnectionDirectSpeed
     static let directSpeedUnavailableText: LocalizedStringResource = .settingsConnectionDirectUnavailable
@@ -1050,11 +1041,6 @@ final class SettingsViewModel {
     @MainActor
     func setSubtitleAppearance(_ appearance: SubtitleAppearance) async {
         await PlayerSettings.shared.setSubtitleAppearance(appearance)
-    }
-
-    @MainActor
-    func setSubtitleBrightness(_ brightness: SubtitleBrightness) async {
-        await PlayerSettings.shared.setSubtitleBrightness(brightness)
     }
 
     /// Stages a subtitle brightness edit synchronously so consecutive edits

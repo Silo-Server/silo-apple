@@ -48,9 +48,6 @@ struct TVMovieDetailView: View {
     var onTranslateDescription: (() -> Void)? = nil
     /// The viewer's rating, 1...10, nil when unrated.
     var userRating: Int? = nil
-    /// False on the card's provisional copy of the page: the star button is
-    /// shown but takes no input yet.
-    var canRate = false
     /// Nil removes the rating. Nil hides the star button.
     var onSetRating: ((Int?) -> Void)? = nil
 
@@ -230,7 +227,6 @@ struct TVMovieDetailView: View {
             score: userRating,
             isSeries: false,
             isWatched: isWatched,
-            isAvailable: canRate,
             onChange: onSetRating
         )
     }
@@ -358,7 +354,6 @@ struct TVMovieDetailView: View {
         TVTrailersRail(
             entries: trailerEntries,
             onSelect: onSelectTrailer,
-            focusScale: 1.0,
             onFocusChange: centerOnFocus(ScrollSection.trailers)
         )
         .tvDetailScrollAnchor(pageScroller, id: ScrollSection.trailers)

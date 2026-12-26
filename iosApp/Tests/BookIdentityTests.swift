@@ -472,6 +472,22 @@ final class BookIdentityTests: XCTestCase {
         XCTAssertEqual(try row("recently_added", [("b", "book")]).hidingContinueListening()?.items.map(\.id), ["b"])
     }
 
+    /// A shuffle plays movies and episodes, so the page of a row of books
+    /// offers none.
+    func testOnlyACollectionRowWithMoviesOrShowsCanBeShuffled() throws {
+        func offersShuffle(_ types: String...) throws -> Bool {
+            let cards = try types.map {
+                try Support.decoder.decode(SectionItem.self, from: Data(#"{"content_id":"\#($0)","type":"\#($0)","title":"T"}"#.utf8))
+            }
+            let row = ResolvedSection(id: "row", sectionType: ResolvedSection.collectionType, title: "Row", featured: nil,
+                                      itemLimit: nil, totalCount: nil, isCustom: nil, customized: nil, items: cards)
+            return SectionCatalogTarget(row, scope: .home).isCollection
+        }
+        XCTAssertTrue(try offersShuffle("movie"))
+        XCTAssertTrue(try offersShuffle("book", "movie"))
+        XCTAssertFalse(try offersShuffle("book", "audiobook"))
+    }
+
     /// Without Continue Listening, a Live TV row after it moves up by one
     /// section and not to the top of Home.
     func testALiveTVRowAfterHiddenContinueListeningKeepsItsPlace() {

@@ -248,13 +248,6 @@ final class LibraryMediaScopeTests: XCTestCase {
         XCTAssertTrue(result.section.items.isEmpty)
     }
 
-    func testMoviesRejectSeriesAndEpisodes() {
-        XCTAssertTrue(LibraryMediaScope.movie.contains(" Movie "))
-        XCTAssertFalse(LibraryMediaScope.movie.contains("series"))
-        XCTAssertFalse(LibraryMediaScope.movie.contains("episode"))
-        XCTAssertFalse(LibraryMediaScope.series.contains("audiobook"))
-    }
-
     func testFilmAliasSurvivesLibraryAndHomeFilteringAndCanPlay() throws {
         let type = " FiLm "
         let library = Library(id: 8, name: "Cinema", type: type, sortOrder: nil)
@@ -277,6 +270,7 @@ final class LibraryMediaScopeTests: XCTestCase {
             XCTAssertTrue(LibraryMediaScope.series.contains(type), type)
             XCTAssertFalse(LibraryMediaScope.movie.contains(type), type)
         }
+        XCTAssertFalse(LibraryMediaScope.series.contains("audiobook"))
     }
 
     #if os(tvOS)

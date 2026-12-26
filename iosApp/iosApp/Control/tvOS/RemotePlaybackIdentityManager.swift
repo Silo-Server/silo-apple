@@ -339,9 +339,13 @@ final class RemotePlaybackIdentityManager {
         }
         // The phone's address was unreachable: name the provider behind it
         // when the deployment lists it, so the help says what to set up.
-        let help = offer.serverEndpoints?
-            .first { $0.kind == .provider && $0.url == offeredURL }?
-            .unreachableHelp(serverName: offer.serverName ?? "the phone's server")
+        // The phone shows this text, so it stays English like every other
+        // handoff error.
+        let help = AppLanguage.inEnglish {
+            offer.serverEndpoints?
+                .first { $0.kind == .provider && $0.url == offeredURL }?
+                .unreachableHelp(serverName: offer.serverName ?? "the phone's server")
+        }
         throw HandoffError.serverUnreachable(serverName: offer.serverName, help: help)
     }
 

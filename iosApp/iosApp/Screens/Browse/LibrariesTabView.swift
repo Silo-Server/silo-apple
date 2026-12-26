@@ -14,14 +14,6 @@ enum LibraryMediaCategory: CaseIterable {
         case .audiobooks: return library.isAudiobookLibrary
         }
     }
-
-    var navigationIcon: String {
-        switch self {
-        case .movies: return LibraryIcon.movies
-        case .series: return LibraryIcon.series
-        case .audiobooks: return LibraryIcon.books
-        }
-    }
 }
 
 private func sharesMediaCategory(_ lhs: Library, _ rhs: Library) -> Bool {
@@ -108,6 +100,7 @@ func mixedLibraryVideoScope(libraryType: String, selection: LibraryMediaScope) -
     SiloMediaType.isMixedLibrary(libraryType) ? selection : nil
 }
 
+#if !os(tvOS)
 struct LibraryVideoScopePicker: View {
     @Binding var selection: LibraryMediaScope
 
@@ -170,7 +163,7 @@ struct LibrariesTabView: View {
     /// the header caption.
     @State private var libraryCounts: [String: Int] = [:]
     /// Titles the Browse page's filters leave, by the same keys, while its
-    /// filters or letter narrow the list.
+    /// filters narrow the list.
     @State private var filteredCounts: [String: BrowseViewModel.FilteredTotal] = [:]
     /// Bumped when a page or the library list is refreshed, to read the
     /// header's count again.
@@ -334,26 +327,12 @@ struct LibrariesTabView: View {
                 collectionScope: .ofCollections(in: activeLibrary, view: videoScope(for: activeLibrary))
             )
         case .library:
-            #if os(tvOS)
-            TVLibraryGridView(
-                libraryId: activeLibrary.id,
-                libraryName: activeLibrary.name,
-                libraryType: activeLibrary.type,
-                mediaScope: videoScope(for: activeLibrary),
-                showsHeader: false
-            )
-            #else
-            BrowseView(libraryId: activeLibrary.id, title: nil, showsSearchShortcut: false, libraryType: activeLibrary.type, mediaScope: videoScope(for: activeLibrary))
-            #endif
+            BrowseView(libraryId: activeLibrary.id, libraryType: activeLibrary.type, mediaScope: videoScope(for: activeLibrary))
         case .collections:
-            #if os(tvOS)
-            TVLibraryCollectionsView(library: activeLibrary, mediaScope: videoScope(for: activeLibrary), onMoveUp: nil)
-            #else
             LibraryCollectionsView(
                 libraryId: activeLibrary.id,
                 mediaScope: .ofCollections(in: activeLibrary, view: videoScope(for: activeLibrary))
             )
-            #endif
         }
     }
 
@@ -361,18 +340,15 @@ struct LibrariesTabView: View {
     @ViewBuilder
     private func topChrome(activeLibrary: Library) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            LibrariesTopBar(
-                activeLibrary: activeLibrary,
-                chromeScrollState: chromeScrollState
-            )
-            .padding(.horizontal, SiloTheme.padding)
-            .padding(.top, SiloTheme.smallPadding)
-            .padding(.bottom, SiloTheme.smallPadding)
+            LibrariesTopBar(activeLibrary: activeLibrary)
+                .padding(.horizontal, SiloTheme.padding)
+                .padding(.top, SiloTheme.smallPadding)
+                .padding(.bottom, SiloTheme.smallPadding)
 
             if activeLibrary.isMixedLibrary {
                 LibraryVideoScopePicker(selection: $selectedVideoScope)
             }
-            LibraryPageTabSelector(selectedTab: $selectedTab, scrolls: true)
+            LibraryPageTabSelector(selectedTab: $selectedTab)
                 .padding(.bottom, SiloTheme.padding)
         }
     }
@@ -730,15 +706,10 @@ struct LibrariesTabView: View {
 /// Library header title on macOS.
 private struct LibrariesTopBar: View {
     let activeLibrary: Library
-    let chromeScrollState: PageChromeScrollState
 
     var body: some View {
         HStack(spacing: 12) {
             LibrarySelectorButton(library: activeLibrary)
-                .pageChromePill(
-                    scrollState: chromeScrollState,
-                    sideOutset: (leading: 10, trailing: 14)
-                )
                 .padding(.leading, 8)
 
             Spacer(minLength: 8)
@@ -789,22 +760,22 @@ private enum LibraryCollectionPresence {
         "\(authority?.serverId ?? "none"):\(authority?.profileId ?? "none"):\(libraryId)"
     }
 
-    static func remembered(authority: MainTabLibraryAuthority?, libraryId: Int, defaults: UserDefaults = .standard) -> Bool {
-        let stored = defaults.dictionary(forKey: storageKey) as? [String: Bool]
+    static func remembered(authority: MainTabLibraryAuthority?, libraryId: Int) -> Bool {
+        let stored = UserDefaults.standard.dictionary(forKey: storageKey) as? [String: Bool]
         return stored?[key(authority: authority, libraryId: libraryId)] ?? true
     }
 
     static func remember(
         _ hasCollections: Bool,
         authority: MainTabLibraryAuthority?,
-        libraryId: Int,
-        defaults: UserDefaults = .standard
+        libraryId: Int
     ) {
-        var stored = defaults.dictionary(forKey: storageKey) as? [String: Bool] ?? [:]
+        var stored = UserDefaults.standard.dictionary(forKey: storageKey) as? [String: Bool] ?? [:]
         let key = key(authority: authority, libraryId: libraryId)
         guard stored[key] != hasCollections else { return }
         stored[key] = hasCollections
-        defaults.set(stored, forKey: storageKey)
+        UserDefaults.standard.set(stored, forKey: storageKey)
     }
 }
+#endif
 #endif

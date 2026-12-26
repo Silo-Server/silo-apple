@@ -183,7 +183,6 @@ final class MediaAuthorizationPlaybackTests: XCTestCase {
         XCTAssertEqual(before.acceptedLaterSegments, 0, "Future segments must remain unavailable before rotation")
         XCTAssertLessThan(timeBeforeRotation, Double(RotatingMediaOrigin.firstGatedSegment))
         XCTAssertTrue(auth.stub.requests.isEmpty, "Opening healthy media must not refresh credentials")
-        print("MEDIA_AUTH_PLAYBACK before release rotation=\(rotation.rawValue) time=\(timeBeforeRotation)\n\(before.description)")
 
         if rotation == .progressRequest {
             // Exercise the ordinary API 401/refresh/retry path while playback
@@ -221,7 +220,6 @@ final class MediaAuthorizationPlaybackTests: XCTestCase {
         let evidence = "rotation=\(rotation.rawValue) initialTime=\(timeBeforeRotation) "
             + "refreshRequests=\(auth.stub.requests.filter { $0.path == Self.refreshPath }.count) "
             + diagnostics(player, origin: origin)
-        print("MEDIA_AUTH_PLAYBACK after release \(evidence)")
         let attachment = XCTAttachment(string: evidence)
         attachment.name = "Media authorization playback: \(rotation.rawValue)"
         attachment.lifetime = .keepAlways

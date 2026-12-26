@@ -637,7 +637,7 @@ final class CarPlayController: NSObject {
         guard isActiveScope(expectedScope, generation: expectedGeneration) else { return }
         let template = CarPlayTemplates.bookDetail(row) { [weak self] action, finish in
             guard let self else { return finish() }
-            self.play(row, selection: .list(action), expectedScope: expectedScope,
+            self.play(row, item: action, expectedScope: expectedScope,
                       expectedGeneration: expectedGeneration, completion: finish)
         }
         installAccountButton(on: template)
@@ -653,7 +653,7 @@ final class CarPlayController: NSObject {
     /// fails, or after the spinner limit, whichever comes first.
     private func play(
         _ row: CarPlayBookRow,
-        selection: CarPlayBookLoading.Selection,
+        item: CPListItem,
         expectedScope scope: AccountScope?,
         expectedGeneration generation: Int,
         completion: @escaping () -> Void
@@ -661,7 +661,7 @@ final class CarPlayController: NSObject {
         guard isActiveScope(scope, generation: generation) else {
             return completion()
         }
-        let restore = loading.begin(selection)
+        let restore = loading.begin(item)
         let finish = CompletionOnce(completion)
         Task { @MainActor in
             try? await Task.sleep(for: Self.rowSpinnerLimit)
@@ -856,11 +856,6 @@ extension CarPlayController: CPTabBarTemplateDelegate {
 /// selected book marked until its start ends or another selection replaces it.
 @MainActor
 final class CarPlayBookLoading {
-    enum Selection {
-        case list(CPListItem)
-        case cover(CPListImageRowItem, Int)
-    }
-
     private var restore: CompletionOnce?
 
     func clear() {
@@ -868,30 +863,11 @@ final class CarPlayBookLoading {
         restore = nil
     }
 
-    func begin(_ selection: Selection) -> () -> Void {
+    func begin(_ item: CPListItem) -> () -> Void {
         clear()
-        let message = AppLanguage.string(.commonLoading)
-        let reset: CompletionOnce
-        switch selection {
-        case .list(let item):
-            let detail = item.detailText
-            item.setDetailText(message)
-            reset = CompletionOnce { [weak item] in item?.setDetailText(detail) }
-        case .cover(let item, let index):
-            guard #available(iOS 26.0, *),
-                  item.elements.indices.contains(index) else { return {} }
-            let elements = item.elements
-            guard let element = elements[index] as? CPListImageRowItemRowElement else { return {} }
-            let subtitle = element.subtitle
-            element.subtitle = message
-            item.elements = elements
-            reset = CompletionOnce { [weak item] in
-                guard let item else { return }
-                element.subtitle = subtitle
-                let elements = item.elements
-                item.elements = elements
-            }
-        }
+        let detail = item.detailText
+        item.setDetailText(AppLanguage.string(.commonLoading))
+        let reset = CompletionOnce { [weak item] in item?.setDetailText(detail) }
         // Once cleared, an older start cannot undo a second tap on the same book.
         restore = reset
         return { reset() }

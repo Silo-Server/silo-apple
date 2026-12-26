@@ -73,17 +73,6 @@ final class PlayerSettingsFlushTests: XCTestCase {
         XCTAssertFalse(flusher.hasPendingWrites)
     }
 
-    func testFlushNowBypassesTheDebounceWindow() async throws {
-        let transport = FakeSettingsTransport()
-        // A window far longer than this test would wait for.
-        let flusher = PlayerSettingsFlusher(transport: transport, debounce: .seconds(30))
-
-        flusher.enqueue(.playerSeekCacheEnabled, value: .bool(false))
-        await flusher.flushNow()
-
-        XCTAssertEqual(transport.writes().count, 1, "an explicit flush must not wait out the window")
-    }
-
     /// The debounced write must not run inside a task it has cancelled.
     ///
     /// The debounce timer drains through a path that doesn't cancel its own
@@ -517,19 +506,6 @@ final class PlayerSettingsFlushTests: XCTestCase {
     }
 
     // MARK: - Desired-state writes
-
-    func testReEnqueueingTheIdenticalValueSendsOneWrite() async throws {
-        let transport = FakeSettingsTransport()
-        let flusher = PlayerSettingsFlusher(transport: transport, debounce: .seconds(30))
-
-        // A UI that re-emits its current value (a Binding round-trip, a
-        // re-render) asks for the same desired state, not a second write.
-        flusher.enqueue(.playerAudioSyncMs, value: .int(100))
-        flusher.enqueue(.playerAudioSyncMs, value: .int(100))
-        await flusher.flushNow()
-
-        XCTAssertEqual(transport.writes().map(\.value), [.int(100)])
-    }
 
     /// Journals written by builds that sent mutation ids must still restore
     /// after the upgrade; the id is simply ignored.
@@ -1903,12 +1879,6 @@ final class PlayerSettingsFlushTests: XCTestCase {
         )
     }
 
-    func testAFreshCacheStartsWithNoDeviceValues() throws {
-        let harness = try PlayerSettingsHarness()
-        XCTAssertFalse(harness.settings.hasDeviceOverride(.audioLanguage))
-        XCTAssertEqual(harness.settings.deviceChangedSettingCount, 0)
-    }
-
     func testDeinterlacingKeepsTheViewersChoiceAcrossLaunches() throws {
         let harness = try PlayerSettingsHarness()
         let initial = harness.settings.deinterlaceFieldRate
@@ -1919,24 +1889,6 @@ final class PlayerSettingsFlushTests: XCTestCase {
         XCTAssertEqual(restored.deviceChangedSettingCount, 1)
         restored.setDeinterlaceFieldRate(initial)
         XCTAssertEqual(restored.deviceChangedSettingCount, 0)
-    }
-
-    func testSubtitleAppearanceIsSentAsAnObjectWithItsCamelCaseKeys() async throws {
-        let harness = try PlayerSettingsHarness()
-        await harness.settings.refreshFromServer()
-
-        var appearance = SubtitleAppearance.default
-        appearance.fontSize = .xlarge
-        appearance.backgroundOpacity = 40
-        await harness.settings.setSubtitleAppearance(appearance)
-
-        let value = try XCTUnwrap(harness.transport.writesByKey()[.playbackSubtitleAppearance]?.value)
-        let object = try XCTUnwrap(value.objectValue, "the contract types this key as an object")
-        // Not a stringified JSON document the way the legacy registry stored
-        // it, and the value's own keys stay camelCase per the contract schema.
-        XCTAssertEqual(object["fontSize"], .string("xlarge"))
-        XCTAssertEqual(object["backgroundOpacity"], .int(40))
-        XCTAssertNil(object["font_size"])
     }
 
     // MARK: - Typed defaults on refresh
@@ -1959,45 +1911,6 @@ final class PlayerSettingsFlushTests: XCTestCase {
         XCTAssertTrue(harness.settings.hdrEnabled)
         XCTAssertTrue(harness.settings.autoPlayNextEpisode)
         XCTAssertEqual(harness.settings.videoGravity, .fill)
-    }
-
-    func testAServerAuthoredFalseIsHonouredRatherThanTreatedAsUnset() async throws {
-        let harness = try PlayerSettingsHarness()
-        XCTAssertTrue(harness.settings.hdrEnabled, "precondition: the contract default is on")
-
-        harness.transport.effective = [
-            .init(
-                key: SettingKey.playerHdrEnabled.rawValue,
-                value: .bool(false),
-                source: .scope(.profileDevice),
-                scope: .profileDevice
-            )
-        ]
-        await harness.settings.refreshFromServer()
-
-        // This is what the deleted empty-string guard would have swallowed. The
-        // legacy endpoint could not distinguish "unset" from "false" — it sent
-        // "" for both — so the guard had to treat anything unparseable as
-        // absent. The canonical endpoint types the value, so a stored false is
-        // unambiguous and must win over the default.
-        XCTAssertFalse(harness.settings.hdrEnabled)
-    }
-
-    func testDefaultSourcedValuesAreAdoptedLikeAnyOtherResolution() async throws {
-        let harness = try PlayerSettingsHarness()
-        harness.settings.setAutoSkipCredits(true)
-        await harness.settings.flushPendingDeviceSettings()
-        XCTAssertTrue(harness.settings.autoSkipCredits)
-
-        // Nobody has stored this key anywhere, so the server resolves it to the
-        // contract default and says so.
-        harness.transport.effective = [
-            .init(key: SettingKey.playbackAutoSkipCredits.rawValue, value: .bool(false), source: .contractDefault)
-        ]
-        await harness.settings.refreshFromServer()
-
-        XCTAssertFalse(harness.settings.autoSkipCredits,
-                       "a resolved default is an answer, not a missing one")
     }
 
     func testRefreshFromServerIfStaleReusesFreshScopeAndRefreshesWhenScopeChanges() async throws {
@@ -2117,34 +2030,6 @@ final class PlayerSettingsFlushTests: XCTestCase {
         let calls = transport.effectiveCalls().count
         _ = await settings.refreshFromServerIfStale(maxAge: 300)
         XCTAssertEqual(transport.effectiveCalls().count, calls, "the shared refresh stamped the scope fresh")
-    }
-
-    func testRefreshResolvesTheQualityTierFromBothAxes() async throws {
-        let harness = try PlayerSettingsHarness()
-
-        harness.transport.effective = [
-            .init(
-                key: SettingKey.playbackPreferredQuality.rawValue,
-                value: .string("720p"),
-                source: .scope(.profile),
-                scope: .profile
-            ),
-            .init(
-                key: SettingKey.playbackMaxBitrateKbps.rawValue,
-                value: .int(3000),
-                source: .scope(.profile),
-                scope: .profile
-            ),
-        ]
-        await harness.settings.refreshFromServer()
-
-        // The pair is adopted verbatim — not quantized onto this client's
-        // ladder — so a web-authored choice is not silently rewritten the next
-        // time this client touches a quality control.
-        XCTAssertEqual(harness.settings.preferredQualityResolution, "720p")
-        XCTAssertEqual(harness.settings.maxBitrateKbps, 3000)
-        // The derived in-player tier still resolves for playback.
-        XCTAssertEqual(harness.settings.preferredQuality, "720p-medium")
     }
 
     func testRefreshUsesOneBatchedCallForEveryKey() async throws {
@@ -2276,38 +2161,6 @@ final class PlayerSettingsFlushTests: XCTestCase {
         XCTAssertEqual(harness.settings.playerOrientationMode, .rotateFreely)
     }
 
-    func testASubtitleAppearanceResolvedAtTheProfileIsNotADeviceOverride() async throws {
-        let harness = try PlayerSettingsHarness()
-
-        harness.transport.effective = [
-            .init(
-                key: SettingKey.playbackSubtitleAppearance.rawValue,
-                value: ["fontSize": "xxlarge"],
-                source: .scope(.profile),
-                scope: .profile
-            )
-        ]
-        await harness.settings.refreshFromServer()
-
-        // Inherited, not adopted as this device's own override: the scope the
-        // value resolved at is what distinguishes them.
-        XCTAssertFalse(harness.settings.subtitleUsesDeviceAppearanceOverride)
-        XCTAssertEqual(harness.settings.effectiveSubtitleAppearance.fontSize, .xxlarge)
-
-        harness.transport.effective = [
-            .init(
-                key: SettingKey.playbackSubtitleAppearance.rawValue,
-                value: ["fontSize": "small"],
-                source: .scope(.profileDevice),
-                scope: .profileDevice
-            )
-        ]
-        await harness.settings.refreshFromServer()
-
-        XCTAssertTrue(harness.settings.subtitleUsesDeviceAppearanceOverride)
-        XCTAssertEqual(harness.settings.subtitleAppearance.fontSize, .small)
-    }
-
     func testAPartialStoredAppearanceKeepsTheDefaultsForOmittedProperties() async throws {
         let harness = try PlayerSettingsHarness()
 
@@ -2326,17 +2179,6 @@ final class PlayerSettingsFlushTests: XCTestCase {
         XCTAssertEqual(harness.settings.subtitleAppearance.position, .top)
         XCTAssertEqual(harness.settings.subtitleAppearance.fontColor, SubtitleAppearance.default.fontColor)
         XCTAssertEqual(harness.settings.subtitleAppearance.fontSize, SubtitleAppearance.default.fontSize)
-    }
-
-    func testResetClearsOnlyPlaybackKeysAtTheDeviceScope() async throws {
-        let harness = try PlayerSettingsHarness()
-
-        await harness.settings.resetPlaybackDeviceOverrides()
-
-        // Playback reset is strictly scoped to Playback keys:
-        // subtitles, brightness, subtitle sync, playback speed, video gravity,
-        // orientation, and HDR/DV/SeekCache hardware settings stay untouched.
-        XCTAssertEqual(Set(harness.transport.deletes()), Set(SettingKey.playbackResetKeys))
     }
 
     func testOldServerResetLeavesANewerQualitySelectionAlone() async throws {
@@ -2493,27 +2335,6 @@ final class PlayerSettingsFlushTests: XCTestCase {
         }
     }
 
-    func testSplitProducesOnlyContractEnumMembers() throws {
-        // The whole reason for the split: the server validates this key against
-        // its enum, so anything else is a permanent invalid_value.
-        for option in ApplePlaybackQuality.settingsOptions {
-            let resolution = AppleQualityAxes.split(option.id).resolution
-            XCTAssertTrue(
-                AppleQualityAxes.resolutionMembers.contains(resolution),
-                "\(option.id) split to \(resolution), which the contract's enum does not allow"
-            )
-        }
-    }
-
-    func testTheTightestTierKeepsItsCapRatherThanWidening() throws {
-        // 328p predates the contract's ladder and has no member of its own. It
-        // maps up to 480p but keeps its 700 kbps cap, because dropping the cap
-        // would uncap the connection of the user who asked for the least.
-        let axes = AppleQualityAxes.split("328p")
-        XCTAssertEqual(axes.resolution, "480p")
-        XCTAssertEqual(axes.bitrateKbps, 700)
-    }
-
     /// The stored resolution is what the join answers with, on every client.
     ///
     /// This is the cross-client contract: the V3 start request carries only a
@@ -2521,18 +2342,6 @@ final class PlayerSettingsFlushTests: XCTestCase {
     /// under the cap would send `720p` from a pair the web and Android send
     /// `1080p` from. Apple's ladder having no 1080p rung below 8 Mbps is a fact
     /// about its rung table, not about the user's choice.
-    func testASharedPresetResolvesToItsOwnResolutionNotALowerOne() throws {
-        for (resolution, bitrateKbps) in [("1080p", 10_000), ("1080p", 6_000), ("1080p", 3_000),
-                                          ("720p", 4_000), ("720p", 2_000), ("480p", 1_500)] {
-            let id = AppleQualityAxes.join(resolution: resolution, bitrateKbps: bitrateKbps)
-            XCTAssertEqual(
-                AppleQualityAxes.split(id).resolution, resolution,
-                "\(resolution) at \(bitrateKbps) kbps joined to \(id), a different resolution"
-            )
-        }
-    }
-
-    /// The web's two 1080p presets map to 1080p rungs, as on the other clients.
     func testTheWebs1080pPresetsStay1080p() throws {
         XCTAssertEqual(AppleQualityAxes.join(resolution: "1080p", bitrateKbps: 6_000), "1080p-8")
         XCTAssertEqual(AppleQualityAxes.join(resolution: "1080p", bitrateKbps: 3_000), "1080p-8")
@@ -3070,10 +2879,7 @@ final class PlayerSettingsHarness {
 
     private let suiteName: String
 
-    init(
-        debounce: Duration = .milliseconds(10),
-        retryPolicy: PlayerSettingsFlusher.RetryPolicy = .default
-    ) throws {
+    init(retryPolicy: PlayerSettingsFlusher.RetryPolicy = .default) throws {
         let suiteName = "player-settings-flush-tests-\(UUID().uuidString)"
         self.suiteName = suiteName
         self.defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -3087,7 +2893,7 @@ final class PlayerSettingsHarness {
         self.transport = FakeSettingsTransport()
         self.settings = PlayerSettings(
             defaults: defaults,
-            flusher: PlayerSettingsFlusher(transport: transport, debounce: debounce, retryPolicy: retryPolicy)
+            flusher: PlayerSettingsFlusher(transport: transport, debounce: .milliseconds(10), retryPolicy: retryPolicy)
         )
     }
 

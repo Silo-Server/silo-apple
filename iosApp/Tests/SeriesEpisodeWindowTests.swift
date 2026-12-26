@@ -112,6 +112,8 @@ final class SeriesEpisodeWindowTests: XCTestCase {
         let seasons = try (1...38).map(season)
         model.initialResumeSeasonNumber = 38
         XCTAssertEqual(model.preferredInitialSeason(seasons: seasons)?.seasonNumber, 38)
+        model.initialResumeSeasonNumber = 0
+        XCTAssertEqual(model.preferredInitialSeason(seasons: try [1, 0].map(season))?.seasonNumber, 0, "Specials count too")
         model.initialResumeSeasonNumber = nil
         XCTAssertEqual(model.preferredInitialSeason(seasons: seasons)?.seasonNumber, 1)
     }
@@ -132,20 +134,18 @@ final class SeriesEpisodeWindowTests: XCTestCase {
         XCTAssertEqual([watched].preferredResumeEpisode()?.contentId, "s1e1")
     }
 
-    func testParentSeriesRouteRetainsExactEpisodeAcrossCopies() throws {
+    func testParentSeriesRouteRetainsExactEpisode() throws {
         let item = try JSONDecoder().decode(SectionItem.self, from: Data(
             #"{"contentId":"episode-38-1","type":"episode","title":"Episode","seriesId":"series","seriesTitle":"Series","seasonNumber":38,"episodeNumber":1}"#.utf8
         ))
         let route = Route.itemDetail(destinationContentId: "series", sectionItem: item)
-        let routeCopy = route
-        guard case .itemDetail(let id, _, _, let context, _) = routeCopy else {
+        guard case .itemDetail(let id, _, _, let context, _) = route else {
             return XCTFail("Expected item detail")
         }
         XCTAssertEqual(id, "series")
         XCTAssertEqual(context?.seriesContentId, "series")
         XCTAssertEqual(context?.seasonNumber, 38)
         XCTAssertEqual(context?.episodeContentId, "episode-38-1")
-        XCTAssertEqual(route, routeCopy)
     }
 
     func testUnrelatedDestinationDoesNotReceiveEpisodeIntent() throws {

@@ -4,13 +4,11 @@ import SwiftUI
 /// "Next Up", "Continue Watching", etc.
 ///
 /// Shows the episode still / backdrop, series title, and episode metadata.
-/// Episode numbering stays in accessibility and detail metadata rather than
-/// being drawn over the artwork.
+/// Episode numbers go in the caption, never over the artwork.
 /// On tvOS the image sits inside an outlined card button for its focus lift and
 /// a FocusState binding drives the title highlight.
 struct EpisodeThumbCard: View {
     let item: SectionItem
-    var showProgress: Bool = false
     let action: () -> Void
     /// Some hosts use thumbnail taps for an immediate action rather than
     /// opening detail. Player "On Deck" is the concrete case: selecting a
@@ -234,7 +232,7 @@ struct EpisodeThumbCard: View {
     }
 
     private var resumeCaption: String? {
-        showProgress ? HomeFeedMeta.resumeCaption(for: item, locale: locale) : nil
+        HomeFeedMeta.resumeCaption(for: item, locale: locale)
     }
 
     private var reservesResumeCaption: Bool {
@@ -263,7 +261,7 @@ struct EpisodeThumbCard: View {
     private var thumbnail: some View {
         let shape = RoundedRectangle(cornerRadius: SiloTheme.stillCornerRadius, style: .continuous)
         let artwork = Self.artwork(for: item)
-        let barProgress = showProgress ? item.cardProgress : nil
+        let barProgress = item.cardProgress
         return ZStack(alignment: .bottomLeading) {
             AsyncImageView(
                 url: artwork.url,
@@ -454,8 +452,6 @@ struct EpisodeThumbCard: View {
         #else
         return button.mediaCardMenu(
             hasStateActions: item.userState != nil || onSetWatched != nil,
-            playTitle: contextPlayTitle,
-            play: playAction,
             detailTitle: contextDetailTitle,
             openDetail: onOpenContextDetail,
             removalTitle: removalTitle,

@@ -80,30 +80,30 @@ final class AudiobookProgressTests: XCTestCase {
     // MARK: - resumePosition
 
     func testResumeNilUnderThirtySeconds() {
-        XCTAssertNil(AudiobookProgress.resumePosition(position: 12, totalDuration: 3600))
+        XCTAssertNil(PlaybackResumePoint.position(12, duration: 3600))
     }
 
     func testResumeValueAboveThreshold() {
-        XCTAssertEqual(AudiobookProgress.resumePosition(position: 900, totalDuration: 3600), 900)
+        XCTAssertEqual(PlaybackResumePoint.position(900, duration: 3600), 900)
     }
 
     func testResumeNilWithinFiveSecondsOfEnd() {
-        XCTAssertNil(AudiobookProgress.resumePosition(position: 3597, totalDuration: 3600))
+        XCTAssertNil(PlaybackResumePoint.position(3597, duration: 3600))
     }
 
     func testResumeNilForNonFinitePosition() {
-        XCTAssertNil(AudiobookProgress.resumePosition(position: .infinity, totalDuration: 3600))
-        XCTAssertNil(AudiobookProgress.resumePosition(position: .nan, totalDuration: 3600))
+        XCTAssertNil(PlaybackResumePoint.position(.infinity, duration: 3600))
+        XCTAssertNil(PlaybackResumePoint.position(.nan, duration: 3600))
     }
 
     func testResumeNilForNilPosition() {
-        XCTAssertNil(AudiobookProgress.resumePosition(position: nil, totalDuration: 3600))
+        XCTAssertNil(PlaybackResumePoint.position(nil, duration: 3600))
     }
 
     func testResumeIgnoresEndGuardWhenDurationUnknown() {
         // With no known duration the end guard can't apply, so any position
         // past the intro grace still resumes.
-        XCTAssertEqual(AudiobookProgress.resumePosition(position: 5000, totalDuration: 0), 5000)
+        XCTAssertEqual(PlaybackResumePoint.position(5000, duration: 0), 5000)
     }
 
     // MARK: - isFinished

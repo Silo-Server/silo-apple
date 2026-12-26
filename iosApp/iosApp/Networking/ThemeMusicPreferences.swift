@@ -70,7 +70,7 @@ final class ThemeMusicPreferences {
     /// The answer for ``loadedIdentity``; nil before one arrives or on a
     /// server without the keys.
     private(set) var setting: ThemeMusicSetting?
-    private(set) var errorMessage: String?
+    private(set) var errorMessage: LocalizedStringResource?
     /// Observed so views re-render when a refresh adopts another identity.
     private var loadedIdentity: HTTPRequestIdentity?
 
@@ -303,14 +303,14 @@ final class ThemeMusicPreferences {
         await read(identity: identity, sequence: refreshSequence)
     }
 
-    static func writeFailureMessage(for error: Error) -> String {
+    static func writeFailureMessage(for error: Error) -> LocalizedStringResource {
         switch SettingsAPIError.from(error) {
         case .transport:
-            return "Couldn't save the theme music setting. Check the connection and try again."
+            return .settingsThemeMusicSaveConnection
         case .serverUpgradeRequired, .unknownSetting, .scopeNotAllowed:
-            return "This server can't save the theme music setting."
+            return .settingsThemeMusicSaveUnsupported
         default:
-            return "The server didn't save the theme music setting. Try again."
+            return .settingsThemeMusicSaveRejected
         }
     }
 }

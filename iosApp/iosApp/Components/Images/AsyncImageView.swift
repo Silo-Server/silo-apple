@@ -148,7 +148,7 @@ struct AsyncImageView: View {
                 .framed(frame, alignment: contentAlignment)
                 .clipped()
                 .transition(.opacity)
-                .onAppear(perform: notifyImageLoaded)
+                .onAppear(perform: onImageLoaded)
                 #if DEBUG
                 .onAppear { DetailLoadTrace.artworkShown(url: url, request: resolved.request, isFullSize: true) }
                 #endif
@@ -263,19 +263,15 @@ struct AsyncImageView: View {
             WholeCover(image: image, thumbhash: thumbhash)
                 .framed(frame)
                 .clipped()
-                .onAppear(perform: notifyImageLoaded)
+                .onAppear(perform: onImageLoaded)
         } else {
             Image(platformImage: image)
                 .resizable()
                 .aspectRatio(contentMode: contentMode)
                 .framed(frame, alignment: contentAlignment)
                 .clipped()
-                .onAppear(perform: notifyImageLoaded)
+                .onAppear(perform: onImageLoaded)
         }
-    }
-
-    private func notifyImageLoaded() {
-        onImageLoaded?()
     }
 
     private func placeholder(frame: CGSize?) -> some View {

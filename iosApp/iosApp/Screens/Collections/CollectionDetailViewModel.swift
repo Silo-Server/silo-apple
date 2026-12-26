@@ -168,7 +168,7 @@ final class CollectionDetailViewModel {
             if isFirstPage {
                 batch.cards = []
                 seen = []
-                batch.total = Self.exactTotal(page.response)
+                batch.total = page.response.listSize
                 ResponseCache.shared.set(CachedPage(owner: requestOwner, response: page.response),
                                          for: CacheKey.catalogCollectionItems(id), fetchedAt: batch.token)
             }
@@ -227,13 +227,9 @@ final class CollectionDetailViewModel {
         var seen: Set<String> = []
         items = cached.response.items.filter { seen.insert($0.id).inserted }
         firstPageCount = items.count
-        total = Self.exactTotal(cached.response)
+        total = cached.response.listSize
         hasMore = cached.response.hasMore ?? false
         readToken = ResponseCache.shared.writeToken
-    }
-
-    private static func exactTotal(_ response: CatalogResponse) -> Int? {
-        response.totalExact == false ? nil : response.total
     }
 
     private func clear() {

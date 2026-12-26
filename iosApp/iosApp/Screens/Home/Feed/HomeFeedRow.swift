@@ -41,14 +41,10 @@ struct HomeFeedRow: View {
     /// the exception: they have a cover and no backdrop, so they keep the
     /// poster card, which carries its own progress rail on resume rows.
     private static func usesStills(_ section: ResolvedSection) -> Bool {
-        guard !isBookRow(section) else { return false }
+        guard !section.holdsOnlyBooks else { return false }
         if HomeFeed.isResume(section) { return true }
         return section.isNextUpSection
             && section.items.contains { $0.type.lowercased() == "episode" }
-    }
-
-    private static func isBookRow(_ section: ResolvedSection) -> Bool {
-        !section.items.isEmpty && section.items.allSatisfy(\.isBookOrAudiobook)
     }
 
     private static func stillWidth(_ cardWidths: HomeFeedCardWidths?) -> CGFloat {
@@ -157,7 +153,7 @@ struct HomeFeedRow: View {
                                 width: rowPosterWidth,
                                 showsProgress: isResume,
                                 opensResumeContext: isResume,
-                                episodeAccessibilityLabel: episodeAccessibilityLabel(for: item),
+                                episodeAccessibilityLabel: EpisodeCardCaption.accessibilityLabel(for: item, locale: locale),
                                 onRemoveFromContinueWatching: removalAction(for: item),
                                 onSetWatched: watchedAction(for: item)
                             )
@@ -208,12 +204,6 @@ struct HomeFeedRow: View {
             return section.items.first?.contentId
         }
         return preferred
-    }
-
-    /// Episode context for accessibility when episode-discovery cards are
-    /// visually captioned with their series name.
-    private func episodeAccessibilityLabel(for item: SectionItem) -> String? {
-        EpisodeCardCaption.accessibilityLabel(for: item, locale: locale)
     }
 
     /// Removal is only offered where it means something: Continue Watching

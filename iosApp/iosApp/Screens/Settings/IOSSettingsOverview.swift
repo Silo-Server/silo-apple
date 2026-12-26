@@ -421,7 +421,7 @@ struct IOSSettingsOverview: View {
         case .appearance:
             return uiCustomization.cardPresentation.posterSize.title
         case .playback:
-            return .verbatim(viewModel.preferredQualityLabel)
+            return viewModel.preferredQualityLabel
         case .subtitles:
             return .verbatim(viewModel.subtitleLanguageName)
         case .downloads:

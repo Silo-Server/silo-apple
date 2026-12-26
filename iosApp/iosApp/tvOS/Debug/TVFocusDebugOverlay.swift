@@ -195,12 +195,11 @@ struct FocusDebugSnapshot: Equatable {
             // section's items to UIKit, so neither the engine nor the
             // heuristic can see those destinations. No marker is drawn for
             // a cross-section hop.
-            if FocusEngineQuery.isAvailable,
-               let item = FocusEngineQuery.nextFocusedItem(
-                   from: focusedItem,
-                   heading: direction.focusHeading,
-                   in: window
-               ), item !== focusedItem {
+            if let item = FocusEngineQuery.nextFocusedItem(
+                from: focusedItem,
+                heading: direction.focusHeading,
+                in: window
+            ), item !== focusedItem {
                 let frame = frames.first { $0.item === item }?.frame
                     ?? (item as? UIView).map { $0.convert($0.bounds, to: window) }
                     ?? frameByWalkingContainers(of: item, in: window)

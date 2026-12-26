@@ -28,16 +28,16 @@ vendors every file from one commit and drops this note.
 
 Newer files: get_catalog_item_book.json and list_catalog_items_books.json and
 their index.json entries are read with git show from server branch
-feat/book-work-deterministic-ids at 52d1cde3c7eb285c86e25c77874bf334b9e5a328
-(52d1cde3c, books with their editions), after the commit above. The next run
-of the script vendors every file from one commit and drops this note.
+feat/book-work-deterministic-ids at f7b0da85266144770c895d716deecf9b32628831
+(f7b0da852, silo-server#7040, books with their editions), after the commit
+above. The next run of the script vendors every file from one commit and drops
+this note.
 
-Vendored from the server, 71 files: the SELECTED bodies in the script,
+Vendored from the server, 69 files: the SELECTED bodies in the script,
 index.json filtered to those entries, and fixtures.schema.json.
   fixtures.schema.json
   index.json
   authentication_required.json
-  cancel_device_login_not_found.json
   cancel_device_login_ok.json
   complete_account_identity_link_invalid_grant.json
   complete_oauth_login_invalid_grant.json
@@ -78,7 +78,6 @@ index.json filtered to those entries, and fixtures.schema.json.
   playback_capability_available.json
   playback_capability_unconfigured.json
   playback_installation_changed.json
-  playback_invalid_protocol.json
   playback_progress_applied.json
   playback_progress_stale.json
   playback_start_opaque_ids.json

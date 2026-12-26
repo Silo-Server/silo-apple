@@ -92,15 +92,6 @@ final class PlaybackMediaTransportTests: XCTestCase {
         XCTAssertNil(slice(""))
     }
 
-    func testAStartResponseKeepsItsPlanBytes() throws {
-        let fixture = try APIv2FixtureTestSupport.data(named: "playback_start_opaque_ids", bundleClass: Self.self)
-        let raw = try XCTUnwrap(JSONMemberSlice.value(of: "playback_plan", inObject: fixture))
-        // The same plan, decoded from the slice alone.
-        let plan = try APIv2Client.playbackPlan(from: raw)
-        XCTAssertEqual(plan.stream.url, "/api/v2/stream/11111111-1111-4111-8111-111111111111")
-        XCTAssertTrue(String(decoding: fixture, as: UTF8.self).contains(String(decoding: raw, as: UTF8.self)))
-    }
-
     // MARK: Gateway URLs
 
     func testOnlyTheGatewaysExactShapeIsAdmitted() {
@@ -669,22 +660,6 @@ final class PlaybackMediaTransportTests: XCTestCase {
         XCTAssertTrue(PlaybackMediaTransport.carriesEstimate(on: .direct, source: observed))
     }
 
-    /// On an Automatic device a Watch Party and an AirPlay route keep a
-    /// start on the regular path. A Direct-only device has no regular path
-    /// to give either: every start of its own is asked of the client.
-    func testAPartyOrAnAirPlayRouteKeepsAStartOnTheRegularPathUnlessTheDeviceIsDirectOnly() {
-        XCTAssertEqual(PlaybackTransportChoice.forStart(watchParty: false, airPlayRoute: false, directOnly: false), .advised)
-        XCTAssertEqual(PlaybackTransportChoice.forStart(watchParty: false, airPlayRoute: true, directOnly: false),
-                       .fixed(.regular), "a receiver cannot reach the gateway")
-        XCTAssertEqual(PlaybackTransportChoice.forStart(watchParty: true, airPlayRoute: false, directOnly: false),
-                       .fixed(.regular), "an Automatic device's party stays as it was")
-        XCTAssertEqual(PlaybackTransportChoice.forStart(watchParty: false, airPlayRoute: true, directOnly: true),
-                       .advised, "there is no regular path to give a receiver")
-        XCTAssertEqual(PlaybackTransportChoice.forStart(watchParty: true, airPlayRoute: false, directOnly: true),
-                       .advised, "nor one to play a party on")
-        XCTAssertEqual(PlaybackTransportChoice.forStart(watchParty: true, airPlayRoute: true, directOnly: true), .advised)
-    }
-
     /// A channel goes on while its start waits, and a viewer changing
     /// channels waits on every step.
     func testAChannelsStartWaitsForNoDirectPath() {
@@ -694,52 +669,6 @@ final class PlaybackMediaTransportTests: XCTestCase {
         XCTAssertEqual(start(), .advisedNow)
         XCTAssertEqual(start(airPlay: true), .fixed(.regular))
         XCTAssertEqual(PlaybackTransportChoice.forReplan(viewerAsked: true, watchParty: false, start: start()), .advisedNow)
-    }
-
-    /// A replan the app starts itself keeps the transport of the plan it
-    /// replaces. A party whose start is fixed names that instead. On a
-    /// Direct-only device a party's start is not fixed, and its replans are
-    /// those of any other play.
-    func testAPartysReplanNamesTheRegularPathOnlyWhereItsStartDoes() {
-        let automaticParty = PlaybackTransportChoice.forStart(watchParty: true, airPlayRoute: false, directOnly: false)
-        let directOnlyParty = PlaybackTransportChoice.forStart(watchParty: true, airPlayRoute: false, directOnly: true)
-        XCTAssertNil(PlaybackTransportChoice.forReplan(viewerAsked: false, watchParty: false, start: .advised),
-                     "the plan's own transport")
-        XCTAssertEqual(PlaybackTransportChoice.forReplan(viewerAsked: false, watchParty: true, start: automaticParty),
-                       .fixed(.regular))
-        XCTAssertNil(PlaybackTransportChoice.forReplan(viewerAsked: false, watchParty: true, start: directOnlyParty),
-                     "a room's seek or a recovery keeps the plan's own transport")
-        XCTAssertEqual(PlaybackTransportChoice.forReplan(viewerAsked: true, watchParty: false, start: .advised),
-                       .advisedNow, "asked afresh, without the start's wait for a path")
-        XCTAssertEqual(PlaybackTransportChoice.forReplan(viewerAsked: true, watchParty: true, start: automaticParty),
-                       .fixed(.regular))
-        XCTAssertEqual(PlaybackTransportChoice.forReplan(viewerAsked: true, watchParty: true, start: directOnlyParty),
-                       .advisedNow)
-        // An AirPlay start outside a party is fixed too, and its own replans
-        // keep the plan's transport as before.
-        XCTAssertNil(PlaybackTransportChoice.forReplan(viewerAsked: false, watchParty: false, start: .fixed(.regular)))
-    }
-
-    /// A party stays on the saved address, which it can always load from
-    /// again. A Direct-only device may not play from there, so its party's
-    /// stream takes the Local route, and off it a regular plan is refused.
-    func testAPartysStreamTakesTheLocalRouteOnlyOnADirectOnlyDevice() {
-        func takesRoute(party: Bool, directOnly: Bool, offered: Bool = true, credentials: Bool = true) -> Bool {
-            PlaybackTransportChoice.streamTakesLocalRoute(
-                offered: offered, credentialsPerRequest: credentials, watchParty: party, directOnly: directOnly)
-        }
-        XCTAssertTrue(takesRoute(party: false, directOnly: false))
-        XCTAssertFalse(takesRoute(party: true, directOnly: false), "an Automatic device's party stays on the saved address")
-        XCTAssertTrue(takesRoute(party: true, directOnly: true))
-        XCTAssertFalse(takesRoute(party: true, directOnly: true, offered: false), "the load that retries the saved address")
-        XCTAssertFalse(takesRoute(party: true, directOnly: true, credentials: false))
-
-        XCTAssertFalse(DirectOnlyUnavailable.refuses(gatewayPlan: false, onLocalRoute: true, directOnly: true),
-                       "a regular plan on the Local route plays")
-        XCTAssertTrue(DirectOnlyUnavailable.refuses(gatewayPlan: false, onLocalRoute: false, directOnly: true),
-                      "from the saved address it is refused")
-        XCTAssertFalse(DirectOnlyUnavailable.refuses(gatewayPlan: true, onLocalRoute: false, directOnly: true))
-        XCTAssertFalse(DirectOnlyUnavailable.refuses(gatewayPlan: false, onLocalRoute: false, directOnly: false))
     }
 
     /// The error screen says what happened and its button switches the

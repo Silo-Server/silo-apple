@@ -1,15 +1,8 @@
 #if os(tvOS)
 import SwiftUI
 
-/// Unified tvOS Subtitles pane: Tracks (Subtitle language, Subtitle mode inline
-/// pills, Forced subtitles), Appearance (Use system captions collapsing manual
-/// controls, Font size/family, inline color swatches, opacity & dynamic-range
-/// brightness meters, Background style & Position inline pills), ONE unified
-/// `This device only` switch, and `Reset subtitle style`.
-///
-/// The live cinema subtitle preview stays docked in the right column of
-/// `TVSettingsView` so the viewer sees every change in real time without
-/// scrolling back up.
+/// The Subtitles pane's controls. Their live preview stays docked in the right
+/// column of `TVSettingsView`, so every change shows without scrolling back up.
 struct TVSubtitleSettingsPane: View {
     @Bindable var viewModel: SettingsViewModel
     @Binding var previewRange: SubtitleDynamicRange

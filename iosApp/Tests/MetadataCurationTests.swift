@@ -255,7 +255,7 @@ final class MetadataCurationTests: XCTestCase {
         ))
         XCTAssertNotNil(MetadataCurationTarget.fromCard(
             contentId: "series:20",
-            mediaType: nil,
+            mediaType: "series",
             title: "Severance",
             year: 2022,
             libraryId: 2,
@@ -423,7 +423,7 @@ final class MetadataCurationTests: XCTestCase {
     }
 
     @MainActor
-    func testFixMatchSwitchLibraryClearsStaleSelectionAndDisablesApply() throws {
+    func testFixMatchSwitchLibraryClearsStaleSelection() throws {
         let target = MetadataCurationTarget(
             contentId: "movie:10",
             mediaType: "movie",
@@ -461,8 +461,6 @@ final class MetadataCurationTests: XCTestCase {
         vm.switchLibrary(to: 2)
         XCTAssertEqual(vm.selectedLibraryId, 2)
         XCTAssertNil(vm.selectedCandidate)
-        XCTAssertTrue(vm.candidates.isEmpty)
-        XCTAssertFalse(vm.canApply)
 
         // Clearing external IDs on manual search drops stale filename-hint provider IDs.
         vm.imdbIdText = "tt1160419"

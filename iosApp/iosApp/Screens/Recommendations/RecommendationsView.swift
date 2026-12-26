@@ -87,13 +87,8 @@ struct RecommendationsView: View {
     private var topChrome: some View {
         HStack(spacing: 12) {
             Text(.forYouRecommendations)
-                .rootPageTitleFont()
+                .font(.siloTitle)
                 .foregroundColor(.siloOnSurface)
-                .pageChromeBacking(
-                    scrollState: chromeScrollState,
-                    outset: EdgeInsets(top: 6, leading: 10, bottom: 6, trailing: 10)
-                )
-                .pageChromeTitleFadesOut(scrollState: chromeScrollState)
 
             Spacer(minLength: 8)
         }
@@ -118,10 +113,10 @@ struct RecommendationsView: View {
                 detailReturnFocusRequest: detailReturnFocusRequest,
                 isTopMenuFocused: isTopMenuFocused,
                 onTopMenuFocusRequest: onTopMenuFocusRequest,
-                onItemTap: { destinationContentId, item, _ in
+                onItemTap: { item, _ in
                     router.navigate(
                         to: .itemDetail(
-                            destinationContentId: destinationContentId,
+                            destinationContentId: item.contentId,
                             sectionItem: item
                         )
                     )
@@ -269,10 +264,10 @@ struct RecommendationsView: View {
                 ForEach(viewModel.sections) { section in
                     SectionRow(
                         section: section,
-                        onItemTap: { destinationContentId, item in
+                        onItemTap: { item in
                             router.navigate(
                                 to: .itemDetail(
-                                    destinationContentId: destinationContentId,
+                                    destinationContentId: item.contentId,
                                     sectionItem: item
                                 )
                             )
@@ -280,9 +275,6 @@ struct RecommendationsView: View {
                     )
                 }
             }
-            #if os(iOS)
-            .padding(.top, SiloTheme.smallPadding)
-            #endif
             .padding(.bottom, SiloTheme.largePadding)
         }
         .reportsPageChromeScroll()

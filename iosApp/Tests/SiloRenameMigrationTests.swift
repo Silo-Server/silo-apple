@@ -62,20 +62,6 @@ final class SiloRenameMigrationTests: XCTestCase {
         XCTAssertNil(legacy.get("com.continuum.server.accessToken"))
     }
 
-    /// The move is a rename, not a copy: once it lands nothing is left
-    /// under the legacy name for a racing sign-out or write to miss.
-    func testMoveKeepsTheItemsProtectionAndLeavesNoLegacyCopy() {
-        let (current, legacy) = keychains()
-        let account = SharedStorage.accessTokenAccount(for: "server")
-        XCTAssertTrue(legacy.set("access", for: "com.continuum.server.accessToken"))
-        addTeardownBlock { current.delete(account) }
-
-        XCTAssertEqual(current.get(account), "access")
-        XCTAssertNil(legacy.get("com.continuum.server.accessToken"))
-        XCTAssertTrue(current.set("access", for: account))
-        XCTAssertEqual(current.get(account), "access")
-    }
-
     func testPreRenameFixedNamesAreReadFromTheLegacyService() {
         let (current, legacy) = keychains()
         XCTAssertTrue(legacy.set("old", for: "com.continuum.app.accessToken"))

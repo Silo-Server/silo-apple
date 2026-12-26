@@ -7,13 +7,8 @@ import XCTest
 /// and the per-monitor, per-page sync that keeps its validator and cursor on
 /// retry and starts over after a 409.
 final class DownloadSubscriptionsV2Tests: XCTestCase {
-    private var stub = APIv2TestStub()
+    private let stub = APIv2TestStub()
     private let device = AppleDeviceIdentity.current.id
-
-    override func setUp() {
-        super.setUp()
-        stub = APIv2TestStub()
-    }
 
     private func client() async throws -> (APIv2Client, CapturedOrdinaryRequestAuth) {
         let name = "DownloadSubscriptionsV2Tests.\(UUID().uuidString)"

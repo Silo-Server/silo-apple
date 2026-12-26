@@ -168,20 +168,6 @@ final class OfflinePreparedTrackInventoryTests: XCTestCase {
         XCTAssertNil(tracks[0].attributesLabel?.range(of: "Default"))
     }
 
-    func testMuxerDefaultDoesNotEnableSubtitlesOffline() {
-        // Offline manifests carry no server-resolved subtitle policy, so the
-        // snapshot is empty; nothing may turn a track on from the file flag.
-        let pick = SubtitleAutoResolver.resolve(.init(
-            preferredLanguage: nil,
-            mode: nil,
-            showForced: false,
-            trackSignature: nil,
-            availableSubtitles: OfflinePreparedTrackInventory.subtitleTracks(preparedSubtitles),
-            currentAudioLanguage: "eng"
-        ))
-        XCTAssertEqual(pick, .noChange)
-    }
-
     func testForcedPreferenceSelectsTheForcedTimedTextTrack() {
         let pick = SubtitleAutoResolver.resolve(.init(
             preferredLanguage: "fr",

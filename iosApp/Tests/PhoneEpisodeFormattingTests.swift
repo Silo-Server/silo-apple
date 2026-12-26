@@ -3,13 +3,6 @@ import XCTest
 @testable import Silo
 
 final class PhoneEpisodeFormattingTests: XCTestCase {
-    func testTitleLeadsWithSeasonAndEpisodeCode() {
-        XCTAssertEqual(
-            EpisodeCardCaption.railTitle(for: episode(season: 1, number: 2, title: "Pilot")),
-            "S01E02 · Pilot"
-        )
-    }
-
     func testSpecialsKeepSeasonZeroCode() {
         XCTAssertEqual(
             EpisodeCardCaption.railTitle(for: episode(season: 0, number: 1, title: "Behind the Scenes")),

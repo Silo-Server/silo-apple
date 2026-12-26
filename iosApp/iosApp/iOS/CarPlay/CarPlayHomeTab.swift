@@ -75,11 +75,7 @@ final class CarPlayHomeTab {
                           self.controller?.isActiveScope(expectedScope, generation: expectedGeneration) == true else {
                         return
                     }
-                    self.showUnreachable { [weak self] in
-                        guard let self else { return }
-                        CarPlayTemplates.showLoading(self.template)
-                        self.load(library)
-                    }
+                    self.showUnreachable { [weak self] in self?.load(library) }
                     return
                 }
             }

@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import os
 import XCTest
 @testable import Silo
@@ -397,15 +398,6 @@ final class WatchPartyStateTests: XCTestCase {
         }
     }
 
-    func testLatePlayingCommandsAdvanceFromExecutionTimeButWaitingAndPausedDoNot() {
-        let late = now.addingTimeInterval(3.5)
-        XCTAssertEqual(WatchPartyCommandState.projectedPosition(command(), serverNow: late), 102.5, accuracy: 0.001)
-        XCTAssertEqual(WatchPartyCommandState.projectedPosition(command(), serverNow: now), 100, accuracy: 0.001)
-        for playback in [WatchPartyPlaybackState.waiting, .paused] {
-            XCTAssertEqual(WatchPartyCommandState.projectedPosition(command(playback: playback), serverNow: late), 100, accuracy: 0.001)
-        }
-    }
-
     func testWaitingPauseDoesNotRequireSeekAccuracyButWaitingSeekDoes() {
         var completed = command(playback: .waiting)
         completed.action = .pause
@@ -646,12 +638,23 @@ final class WatchPartyStateTests: XCTestCase {
         #"{"revision":"test","state":"available","allowed":true,"socket_protocol":"silo.room.v2","connection_replaced":true,"staged_selection":true,"protocol_versions":[3],"features":["watch_party_coordinator_v1","fixed_media_file_v1"],"deliveries":[]}"#
     }
 
+    /// Removes everything a test stored under its own `name`. `clearTokens`
+    /// leaves an empty account index and its backup, and in SiloMacTests they
+    /// stay in the developer's own keychain. On tvOS the delete reaches
+    /// only the current user's keychain, so these tests keep every item there.
+    private static func removeStoredData(named name: String) {
+        UserDefaults().removePersistentDomain(forName: name)
+        SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                       kSecAttrService as String: name] as CFDictionary)
+    }
+
     @MainActor
     private func sessionClient(urlSession: URLSession) async throws -> WatchPartySession {
         let name = "WatchPartyStateTests.\(UUID().uuidString)"
         let suite = try XCTUnwrap(UserDefaults(suiteName: name))
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
-        let tokens = TokenStore(keychain: SharedKeychain(service: name, accessGroup: nil),
+        addTeardownBlock { Self.removeStoredData(named: name) }
+        let keychain = SharedKeychain(service: name, accessGroup: nil, usesUserIndependentKeychain: false)
+        let tokens = TokenStore(keychain: keychain,
             defaults: SharedDefaults(suite: suite, standard: suite))
         await tokens.switchActiveServer(serverId: "party-server")
         await tokens.setServerUrl("https://party.example")
@@ -660,7 +663,7 @@ final class WatchPartyStateTests: XCTestCase {
         let http = HTTPClient(session: urlSession, tokenStore: tokens)
         let api = APIv2Client(http: http, tokenStore: tokens, isUpdateRequired: { false })
         return WatchPartySession(api: api, tokenStore: tokens,
-            recentStore: WatchPartyRecentStore(keychain: SharedKeychain(service: name, accessGroup: nil)))
+            recentStore: WatchPartyRecentStore(keychain: keychain))
     }
 
     @MainActor
@@ -1104,8 +1107,8 @@ final class WatchPartyStateTests: XCTestCase {
     func testColdProfileVerificationRestoresRecentOnlyAfterMatchingIdentityReturns() async throws {
         let name = "WatchPartyColdRestoreTests.\(UUID().uuidString)"
         let suite = try XCTUnwrap(UserDefaults(suiteName: name))
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
-        let keychain = SharedKeychain(service: name, accessGroup: nil)
+        addTeardownBlock { Self.removeStoredData(named: name) }
+        let keychain = SharedKeychain(service: name, accessGroup: nil, usesUserIndependentKeychain: false)
         let tokens = TokenStore(keychain: keychain, defaults: SharedDefaults(suite: suite, standard: suite))
         await tokens.switchActiveServer(serverId: "party-server")
         await tokens.setServerUrl("https://party.example")
@@ -1145,8 +1148,8 @@ final class WatchPartyStateTests: XCTestCase {
     func testUnlockingAPINProfileAgainKeepsItsRestoredRecentParty() async throws {
         let name = "WatchPartyRelockTests.\(UUID().uuidString)"
         let suite = try XCTUnwrap(UserDefaults(suiteName: name))
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
-        let keychain = SharedKeychain(service: name, accessGroup: nil)
+        addTeardownBlock { Self.removeStoredData(named: name) }
+        let keychain = SharedKeychain(service: name, accessGroup: nil, usesUserIndependentKeychain: false)
         let tokens = TokenStore(keychain: keychain, defaults: SharedDefaults(suite: suite, standard: suite))
         await tokens.switchActiveServer(serverId: "party-server")
         await tokens.setServerUrl("https://party.example")

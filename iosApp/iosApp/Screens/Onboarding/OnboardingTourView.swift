@@ -13,9 +13,7 @@ struct OnboardingTourView: View {
     #endif
     var router: AppRouter
     var resumeStepId: String? = nil
-    /// Set when presented as a cover (the tour gate); falls back to a router
-    /// reset when pushed as a route.
-    var onDismiss: (() -> Void)? = nil
+    let onDismiss: () -> Void
     @State private var viewModel = OnboardingTourViewModel()
 
     var body: some View {
@@ -43,11 +41,7 @@ struct OnboardingTourView: View {
             .task { await viewModel.load(resumeStepId: resumeStepId) }
             .onChange(of: viewModel.finished) { _, finished in
                 guard finished else { return }
-                if let onDismiss {
-                    onDismiss()
-                } else {
-                    router.resetToHome()
-                }
+                onDismiss()
                 apply(route: viewModel.completionRoute)
             }
     }

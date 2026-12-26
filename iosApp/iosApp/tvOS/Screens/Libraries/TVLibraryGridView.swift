@@ -266,7 +266,7 @@ struct TVLibraryGridView: View {
         switch viewModel.emptyReason {
         case .libraryEmpty:
             EmptyStateView(
-                icon: emptyGridIcon,
+                icon: LibraryIcon.forMediaType(libraryType),
                 title: AppLanguage.string(.libraryEmpty, locale: locale),
                 subtitle: AppLanguage.string(.libraryEmptyBody, locale: locale)
             )
@@ -280,10 +280,6 @@ struct TVLibraryGridView: View {
         // first pill instead of leaving the focus engine to guess.
         controlFocusRequest += 1
         Task { await viewModel.clearFilters() }
-    }
-
-    private var emptyGridIcon: String {
-        LibraryIcon.forMediaType(libraryType)
     }
 
     // MARK: - Header

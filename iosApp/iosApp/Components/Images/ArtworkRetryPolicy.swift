@@ -26,13 +26,6 @@ enum ArtworkRetryPolicy {
         .dataNotAllowed,
     ]
 
-    /// The wait before the next attempt after `failedAttempts` consecutive
-    /// failures ending in `error`, or nil when the load should stay failed.
-    static func delay(afterFailure error: Error, failedAttempts: Int) -> Duration? {
-        guard isRetryable(error), delays.indices.contains(failedAttempts - 1) else { return nil }
-        return delays[failedAttempts - 1]
-    }
-
     /// Whether the app becoming active should start a fresh load: the
     /// current load failed on a retryable error and loading is allowed.
     static func retriesOnActivation(after error: Error?, loadingEnabled: Bool) -> Bool {
@@ -72,7 +65,8 @@ struct ArtworkRetryBackoff: Equatable {
     mutating func delay(afterFailure error: Error) -> Duration? {
         guard ArtworkRetryPolicy.isRetryable(error) else { return nil }
         failedAttempts += 1
-        return ArtworkRetryPolicy.delay(afterFailure: error, failedAttempts: failedAttempts)
+        let delays = ArtworkRetryPolicy.delays
+        return failedAttempts <= delays.count ? delays[failedAttempts - 1] : nil
     }
 
     /// After a successful load, a new URL, or the app becoming active.

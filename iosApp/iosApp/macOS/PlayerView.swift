@@ -1,4 +1,3 @@
-#if os(macOS)
 import AetherEngine
 import AppKit
 import SwiftUI
@@ -397,7 +396,7 @@ private struct MacPlayerScreen: View {
         // What is playing shows in the HUD, as on web; the title bar keeps
         // only the back button. The title still names the window in the
         // Window menu and Mission Control.
-        .navigationTitle(viewModel.title.isEmpty ? "Silo" : viewModel.title)
+        .navigationTitle(viewModel.title.isEmpty ? "Silo" : viewModel.title) // i18n-ignore: app name
         .toolbar(removing: .title)
         .animation(.easeOut(duration: 0.16), value: shouldShowControls)
         .animation(.easeOut(duration: 0.2), value: viewModel.showIntroSkip)
@@ -548,7 +547,7 @@ private struct MacPlayerScreen: View {
                     .foregroundStyle(Color.siloBackground)
                 }
 
-                Button("Close") {
+                Button(.playerGoBack) {
                     closePlayer()
                 }
                 .keyboardShortcut(.cancelAction)
@@ -586,4 +585,3 @@ private struct MacSubtitleLayer: View {
         )
     }
 }
-#endif

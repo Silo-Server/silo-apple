@@ -2707,9 +2707,7 @@ actor DiagnosticsCoordinator {
     }
 
     /// The restoration allowance is process-wide and one-way within a launch,
-    /// so a test reproducing a cold boot must hand it back, and a test
-    /// reproducing a post-launch switch must be able to spend it without
-    /// driving `ContentView.checkInitialState`.
+    /// so a test reproducing a cold boot must hand it back.
     nonisolated static func installLaunchProfileRestorationPassSpentForTests(_ spent: Bool) {
         breadcrumbContextLock.lock()
         launchProfileRestorationPassSpent = spent

@@ -1013,34 +1013,6 @@ final class RequestsV2Tests: XCTestCase {
         XCTAssertEqual(model.progress?.display, .inLibrary)
     }
 
-    // MARK: No request administration
-
-    /// Request administration stays in the web admin: probing the feature
-    /// and opening a title someone else requested read only the viewer's
-    /// own request surface, never `/api/v2/admin/requests`.
-    @MainActor
-    func testRequestsNeverReachTheAdminModerationAPI() async throws {
-        let tokens = try await tokens()
-        let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
-        stub.reply(path: "/api/v2/requests/status", 200,
-            #"{"requests_enabled":true,"rating_restrictions_enforced":false,"revision":"r","state":"available","allowed":true}"#)
-        let store = RequestsFeatureStore(api: api)
-        await store.refresh()
-        XCTAssertTrue(store.isEnabled)
-
-        let requestedBySomeoneElse = Self.detail.replacingOccurrences(of: #""request":{"requestable":true}"#,
-            with: #""request":{"requestable":false,"status":"pending","reason":"already_requested"}"#)
-        stub.reply(path: "/api/v2/requests/detail/movie/949", 200, requestedBySomeoneElse)
-        stub.reply(path: "/api/v2/requests/mine", 200, #"{"items":[],"page":{"has_more":false}}"#)
-        let model = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api, cache: RequestDetailCache())
-        await model.load()
-        XCTAssertEqual(model.primaryAction, .status(.pending))
-        XCTAssertFalse(model.canCancel, "someone else's request offers no action")
-
-        XCTAssertEqual(stub.requestedPaths,
-            ["/api/v2/requests/status", "/api/v2/requests/detail/movie/949", "/api/v2/requests/mine"])
-    }
-
     // MARK: Follow
 
     private static let followedState = #"{"status":"pending","state":"pending","requestable":false,"reason":"already_requested","request_id":"request-two","following":true,"requested_by_viewer":false}"#
@@ -1051,16 +1023,6 @@ final class RequestsV2Tests: XCTestCase {
     private static func requestedByOther(following: Bool = false, byViewer: Bool = false) -> String {
         Self.detail.replacingOccurrences(of: #""request":{"requestable":true}"#,
             with: #""request":{"requestable":false,"status":"pending","state":"pending","reason":"already_requested","request_id":"request-two","following":\#(following),"requested_by_viewer":\#(byViewer)}"#)
-    }
-
-    func testStatusDecodesFollowSupport() async throws {
-        let (api, _) = try await client()
-        stub.reply(200, Self.statusWithFollow)
-        let supported = try await api.requestsStatus()
-        XCTAssertEqual(supported.followSupported, true)
-        stub.reply(200, Self.statusWithoutFollow)
-        let older = try await api.requestsStatus()
-        XCTAssertNil(older.followSupported, "an older server without the field reads as unsupported")
     }
 
     func testFollowPutsTheTitleAndDecodesItsState() async throws {
@@ -1121,6 +1083,9 @@ final class RequestsV2Tests: XCTestCase {
         let model = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api,
             cache: cache ?? RequestDetailCache(), features: features)
         await model.load()
+        // Opening a title never reads the moderation queue, not even for
+        // someone else's request.
+        XCTAssertEqual(stub.requestedPaths.filter { $0.hasPrefix("/api/v2/admin/") }, [])
         stub.reset()
         return (model, features)
     }
@@ -2146,6 +2111,7 @@ final class RequestsV2Tests: XCTestCase {
         XCTAssertEqual(stub.requests.map(\.method), ["GET"])
         await model.load()
         XCTAssertEqual(model.primaryAction, .status(.pending))
+        XCTAssertFalse(model.canCancel, "someone else's request offers no Cancel")
         XCTAssertNil(model.actionErrorMessage)
     }
 

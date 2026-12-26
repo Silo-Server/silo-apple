@@ -27,7 +27,6 @@ struct TVCollectionsRow: View {
     /// title posters in the rows around them.
     var cardWidth: CGFloat? = nil
     var cardVerticalPadding: CGFloat? = nil
-    var onMoveDown: (() -> Void)? = nil
     /// Live ownership gate for focus restoration; see
     /// `MediaRow.focusRestorationOwner`.
     var focusRestorationOwner: TVRowRestoration? = nil
@@ -71,7 +70,7 @@ struct TVCollectionsRow: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .focusSection()
-        .modifier(TVRowMoveHandler(onMoveUp: onMoveUp, onMoveDown: onMoveDown))
+        .modifier(TVCatalogFirstRowBoundary(onMoveUp: onMoveUp))
         .modifier(TVRowFocusObserver(focusedItemId: $focusedKey) { key in
             guard let index = cards.firstIndex(where: { $0.rowKey == key }) else { return }
             lastFocusedKey = key

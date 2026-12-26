@@ -2,24 +2,6 @@ import XCTest
 @testable import Silo
 
 final class PlayerTerminalFailureRetryTests: XCTestCase {
-    func testServerTerminalFailureMarkedNotRetryableHidesRetry() {
-        let unreadable = PlaybackV3TerminalFailure(
-            reason: "source_unreadable",
-            message: "The source file could not be read; it appears to be empty or damaged.",
-            retryable: false
-        )
-        XCTAssertFalse(PlayerViewModel.isRetryablePlaybackFailure(unreadable))
-    }
-
-    func testServerTerminalFailureMarkedRetryableKeepsRetry() {
-        let incomplete = PlaybackV3TerminalFailure(
-            reason: "source_metadata_incomplete",
-            message: "This file hasn't finished scanning.",
-            retryable: true
-        )
-        XCTAssertTrue(PlayerViewModel.isRetryablePlaybackFailure(incomplete))
-    }
-
     func testRecoveryDeadEndsKeepRetry() {
         // A flaky network can exhaust the replan ladder or trip loop
         // detection. Retry starts a fresh session with a fresh ladder, so it

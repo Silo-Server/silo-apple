@@ -72,14 +72,10 @@ struct ServerEndpoint: Codable, Hashable, Sendable {
     /// The wording never claims the provider app is missing: a failed request
     /// proves only that this device could not reach the address.
     func unreachableHelp(serverName: String) -> String {
-        switch kind {
-        case .provider:
-            let name = ServerIdentity.usable(displayName) ?? "its network provider"
-            return "This device can't reach \(serverName) through \(name). "
-                + "Install or open the \(name) app on this device and make sure it has access to the server's network, then try again."
-        case .public:
-            return "This device can't reach \(serverName) at \(url). Check the network connection and try again."
+        if kind == .provider, let name = ServerIdentity.usable(displayName) {
+            return AppLanguage.string(.tvPairingUnreachableProviderDevice(serverName, name))
         }
+        return AppLanguage.string(.tvPairingUnreachablePublicAppleTv(serverName, url))
     }
 }
 

@@ -11,7 +11,6 @@ import SwiftUI
 /// inside the card.
 struct MarqueeCodeTiles: View {
     let code: String
-    var maxWidth: CGFloat = 520
 
     var body: some View {
         Text(code.uppercased())
@@ -19,7 +18,7 @@ struct MarqueeCodeTiles: View {
             .foregroundStyle(Color.siloOnSurface)
             .lineLimit(1)
             .minimumScaleFactor(0.4)
-            .frame(maxWidth: maxWidth)
+            .frame(maxWidth: 520)
             // A code reads left to right in every locale.
             .environment(\.layoutDirection, .leftToRight)
             .accessibilityLabel(code.uppercased().map(String.init).joined(separator: ", "))

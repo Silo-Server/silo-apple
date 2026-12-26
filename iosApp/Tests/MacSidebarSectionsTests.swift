@@ -104,30 +104,12 @@ final class MacSidebarSectionsTests: XCTestCase {
         XCTAssertNil(built.first?.title)
     }
 
-    func testRequestsFollowsForYouOnlyWhileEnabled() {
-        // Compared with the list Requests is off for, since `AppTab.visibleCases`
-        // differs on tvOS, whose shell does not use it.
-        let off = ids(.discover, in: sections(libraries: allLibraries)) ?? []
-        XCTAssertFalse(off.contains(.app(.requests)))
-        var expected = off
-        let afterForYou = expected.firstIndex(of: .app(.recommendations)).map { $0 + 1 } ?? 1
-        expected.insert(.app(.requests), at: afterForYou)
-        XCTAssertEqual(
-            ids(.discover, in: sections(libraries: allLibraries, requests: true)),
-            expected
-        )
-        XCTAssertEqual(
-            ids(.discover, in: sections(libraries: allLibraries, requests: true))?.prefix(3),
-            [.app(.search), .app(.recommendations), .app(.requests)]
-        )
-    }
-
     /// A library row and its media-type group show the same symbol on every
     /// surface (sidebars, the iPhone library menu, the Apple TV cascade).
     func testLibraryRowsUseMediaTypeIcons() {
-        XCTAssertEqual(movies.navigationIcon, LibraryMediaCategory.movies.navigationIcon)
-        XCTAssertEqual(series.navigationIcon, LibraryMediaCategory.series.navigationIcon)
-        XCTAssertEqual(audiobooks.navigationIcon, LibraryMediaCategory.audiobooks.navigationIcon)
+        XCTAssertEqual(movies.navigationIcon, LibraryIcon.movies)
+        XCTAssertEqual(series.navigationIcon, LibraryIcon.series)
+        XCTAssertEqual(audiobooks.navigationIcon, LibraryIcon.books)
         let rows = sections(libraries: [movies, series, audiobooks], requests: false)
             .first { $0.id == .libraries }?.items ?? []
         XCTAssertEqual(rows.map(\.icon), [movies, series, audiobooks].map(\.navigationIcon))

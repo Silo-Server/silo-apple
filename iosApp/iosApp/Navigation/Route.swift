@@ -130,6 +130,9 @@ struct SectionCatalogTarget: Hashable {
     /// on screen when it appears and after a switch.
     var titleKey: String? = nil
     var titleArgs: [String: String]? = nil
+    /// The row lists one collection's titles, so the page can shuffle it. Not
+    /// set for a row of books: a shuffle plays movies and episodes.
+    var isCollection: Bool = false
 
     func displayTitle(in locale: Locale) -> String {
         AppLanguage.serverText(title, key: titleKey, args: titleArgs, language: AppLanguage.language(of: locale))
@@ -140,7 +143,9 @@ extension SectionCatalogTarget {
     init(_ section: ResolvedSection, scope: Scope, mediaScope: LibraryMediaScope? = nil) {
         self.init(
             scope: scope, sectionId: section.id, title: section.title, mediaScope: mediaScope,
-            titleKey: section.titleKey, titleArgs: section.titleArgs
+            titleKey: section.titleKey, titleArgs: section.titleArgs,
+            isCollection: section.sectionType == ResolvedSection.collectionType
+                && !section.holdsOnlyBooks
         )
     }
 }

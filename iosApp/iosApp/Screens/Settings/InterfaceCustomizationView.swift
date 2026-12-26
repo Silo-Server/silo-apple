@@ -210,13 +210,13 @@ struct InterfaceCustomizationView: View {
             }
         }
         if let err = titleArt.errorMessage ?? titleArt.readErrorMessage {
-            lines.append(err)
+            lines.append(AppLanguage.string(err, locale: locale))
         }
         if let err = themeMusic.errorMessage {
-            lines.append(err)
+            lines.append(AppLanguage.string(err, locale: locale))
         }
         if let err = advisoryAgePreference.writeError {
-            lines.append(err)
+            lines.append(AppLanguage.string(err, locale: locale))
         }
         guard !lines.isEmpty else { return nil }
         return .verbatim(lines.joined(separator: "\n"))

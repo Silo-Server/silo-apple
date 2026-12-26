@@ -19,24 +19,6 @@
       "body_file": "authentication_required.json"
     },
     {
-      "name": "cancel_device_login_not_found",
-      "operation_id": "cancelDeviceLogin",
-      "scenario": "Canceling with an unknown device code.",
-      "request": {
-        "method": "POST",
-        "path": "/api/v2/auth/device/cancel",
-        "body": "{\"device_code\":\"nope\"}"
-      },
-      "expected_status": 404,
-      "response_headers": {
-        "Cache-Control": "no-store",
-        "Content-Type": "application/problem+json"
-      },
-      "response_media_type": "application/problem+json",
-      "schema": "#/components/schemas/Problem",
-      "body_file": "cancel_device_login_not_found.json"
-    },
-    {
       "name": "cancel_device_login_ok",
       "operation_id": "cancelDeviceLogin",
       "scenario": "The device leaves its sign-in screen and withdraws its request, so the code can no longer be approved.",
@@ -834,28 +816,6 @@
       "response_media_type": "application/problem+json",
       "schema": "#/components/schemas/Problem",
       "body_file": "playback_installation_changed.json"
-    },
-    {
-      "name": "playback_invalid_protocol",
-      "operation_id": "startPlayback",
-      "scenario": "Protocol-version validation uses the v2 422 status.",
-      "request": {
-        "method": "POST",
-        "path": "/api/v2/playback/start",
-        "headers": {
-          "Authorization": "Bearer tok-member",
-          "X-Profile-Id": "p-owner"
-        },
-        "body": "{\"audio_track_id\":\"file:42:audio:0\",\"audio_track_index\":0,\"client_capabilities\":{\"audio_evidence\":\"exact\",\"codecs_audio\":[\"aac\"],\"codecs_video\":[\"h264\"],\"codecs_video_hardware\":[\"h264\"],\"containers\":[\"mp4\"],\"hdr\":false,\"max_resolution\":\"1080p\",\"video_decode\":[{\"bit_depths\":[8],\"codec\":\"h264\",\"hardware\":true,\"levels\":[41],\"max_bitrate_kbps\":20000,\"max_frame_rate\":60,\"max_height\":1080,\"max_width\":1920,\"profiles\":[\"high\"]}],\"video_evidence\":\"exact\"},\"client_features\":[\"playback_plan_v3\"],\"client_playback_context\":{\"app_version\":\"3.0-test\",\"deliveries\":{\"original_http\":{\"audio_decode_codecs\":[\"aac\"],\"audio_passthrough_codecs\":[],\"auth_header_refresh\":true,\"containers\":[\"mp4\"],\"enabled\":true,\"features\":[],\"subtitles\":{\"ass_styling\":false,\"embedded_bitmap\":false,\"embedded_text\":true,\"font_attachments\":false,\"sidecar_bitmap\":false,\"sidecar_text\":true},\"supported_on_device\":true,\"transformations\":[],\"validated_claims\":[],\"video_codecs\":[\"h264\"]}},\"device\":{\"manufacturer\":\"NVIDIA\",\"model\":\"SHIELD Android TV\",\"os_version\":\"15\",\"platform\":\"android\",\"platform_details\":{\"abis\":\"arm64-v8a\",\"sdk_int\":\"35\"}},\"form_factor\":\"tv\",\"output\":{\"output_context_id\":\"7\"},\"protocol_version\":3},\"file_id\":\"42\",\"installation_id\":\"11111111-1111-4111-8111-111111111111\",\"metered\":false,\"playback_attempt_id\":\"attempt-golden-0001\",\"profile_id\":\"p-owner\",\"progress_persistence\":\"client\",\"protocol_version\":2,\"quality_preference\":\"original\",\"start_position\":12.5,\"subtitle_fidelity_preference\":\"compatible\"}"
-      },
-      "expected_status": 422,
-      "response_headers": {
-        "Cache-Control": "no-store",
-        "Content-Type": "application/problem+json"
-      },
-      "response_media_type": "application/problem+json",
-      "schema": "#/components/schemas/Problem",
-      "body_file": "playback_invalid_protocol.json"
     },
     {
       "name": "playback_progress_applied",

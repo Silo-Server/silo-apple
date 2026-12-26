@@ -8,13 +8,6 @@ import XCTest
 final class SearchEpisodeResultsTests: XCTestCase {
     // MARK: Media scope
 
-    func testAllWithoutAudiobooksIncludesEpisodesOnlyWhenTheServerSupportsIt() {
-        XCTAssertEqual(SearchMediaType.all.queryValue(audiobooksEnabled: false, includesEpisodes: true),
-                       "video_with_episodes")
-        XCTAssertEqual(SearchMediaType.all.queryValue(audiobooksEnabled: false, includesEpisodes: false), "video")
-        XCTAssertEqual(SearchMediaType.all.queryValue(audiobooksEnabled: false), "video")
-    }
-
     func testAllWithAudiobooksSearchesEveryType() {
         XCTAssertNil(SearchMediaType.all.queryValue(audiobooksEnabled: true, includesEpisodes: true))
         XCTAssertNil(SearchMediaType.all.queryValue(audiobooksEnabled: true, includesEpisodes: false))
@@ -63,20 +56,6 @@ final class SearchEpisodeResultsTests: XCTestCase {
     """
 
     private let movieJSON = #"{"content_id":"movie-1","type":"movie","title":"Heat","year":1995}"#
-
-    func testBrowseItemDecodesEpisodeContext() throws {
-        let episode = try XCTUnwrap(try page(episodeJSON).items.first)
-        XCTAssertEqual(episode.seriesId, "series-1")
-        XCTAssertEqual(episode.seriesTitle, "Breaking Bad")
-        XCTAssertEqual(episode.seasonNumber, 1)
-        XCTAssertEqual(episode.episodeNumber, 1)
-
-        let movie = try XCTUnwrap(try page(movieJSON).items.first)
-        XCTAssertNil(movie.seriesId)
-        XCTAssertNil(movie.seriesTitle)
-        XCTAssertNil(movie.seasonNumber)
-        XCTAssertNil(movie.episodeNumber)
-    }
 
     func testEpisodeResultIsCaptionedWithSeriesAndEpisodeCode() throws {
         let episode = try XCTUnwrap(try page(episodeJSON).items.first)

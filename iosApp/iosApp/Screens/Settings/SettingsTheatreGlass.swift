@@ -66,9 +66,6 @@ extension View {
 /// Scroll container for Theatre Glass settings screens. Adapts horizontal
 /// gutters on iPhone, iPad split detail panes, and macOS Settings windows.
 struct TheatreGlassScrollPage<Content: View>: View {
-    var maxContentWidth: CGFloat = 620
-    var topPadding: CGFloat = 12
-    var bottomPadding: CGFloat = 32
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -76,10 +73,10 @@ struct TheatreGlassScrollPage<Content: View>: View {
             VStack(alignment: .leading, spacing: 18) {
                 content
             }
-            .frame(maxWidth: maxContentWidth, alignment: .leading)
+            .frame(maxWidth: 620, alignment: .leading)
             .padding(.horizontal, 18)
-            .padding(.top, topPadding)
-            .padding(.bottom, bottomPadding)
+            .padding(.top, 12)
+            .padding(.bottom, 32)
             .frame(maxWidth: .infinity, alignment: .center)
         }
         #if os(iOS)
@@ -303,11 +300,10 @@ struct TheatreGlassToggleRow: View {
 
 struct TheatreGlassInfoRow: View {
     let title: LocalizedStringResource
-    var subtitle: LocalizedStringResource? = nil
     let value: LocalizedStringResource
 
     var body: some View {
-        SettingsRowText(title: title, subtitle: subtitle, value: value)
+        SettingsRowText(title: title, value: value)
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
             .frame(minHeight: 46)
@@ -319,19 +315,17 @@ struct TheatreGlassActionRow: View {
     let title: LocalizedStringResource
     var subtitle: LocalizedStringResource? = nil
     var systemImage: String? = nil
-    var value: LocalizedStringResource? = nil
     var isDestructive: Bool = false
     var showsChevron: Bool = false
-    var trailingIcon: String? = nil
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
                 if let systemImage { TheatreGlassIconChip(systemImage: systemImage) }
-                SettingsRowText(title: title, subtitle: subtitle, value: value, destructive: isDestructive)
-                if let icon = trailingIcon ?? (showsChevron ? "chevron.forward" : nil) {
-                    Image(systemName: icon)
+                SettingsRowText(title: title, subtitle: subtitle, destructive: isDestructive)
+                if showsChevron {
+                    Image(systemName: "chevron.forward")
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(Color.siloSettingsTextTertiary)
                         .accessibilityHidden(true)
@@ -396,7 +390,6 @@ struct TheatreGlassNavigationLabel: View {
 struct TheatreGlassSegmentedOption<ID: Hashable>: Identifiable {
     let id: ID
     let label: LocalizedStringResource
-    var accessibilityLabel: LocalizedStringResource? = nil
 }
 
 /// Inline segmented pill track for 2–5 discrete options (`Poster size`,
@@ -443,7 +436,7 @@ struct TheatreGlassSegmentedRow<ID: Hashable>: View {
                 if !selected { selection = option.id }
             } label: {
                 HStack(spacing: 6) {
-                    Text(option.accessibilityLabel ?? option.label)
+                    Text(option.label)
                         .font(.subheadline.weight(selected ? .semibold : .medium))
                         .fixedSize(horizontal: !stacked, vertical: true)
                         .multilineTextAlignment(.leading)
@@ -463,7 +456,6 @@ struct TheatreGlassSegmentedRow<ID: Hashable>: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("\(title.key).\(option.id)")
-            .accessibilityLabel(Text(option.accessibilityLabel ?? option.label))
             .accessibilityAddTraits(selected ? .isSelected : [])
         }
     }

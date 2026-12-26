@@ -188,7 +188,7 @@ final class AdvisoryAgePreferenceStoreTests: XCTestCase {
         await store.setShowsAdvisoryAge(true)
 
         XCTAssertFalse(store.showsAdvisoryAge)
-        XCTAssertEqual(store.writeError, "Couldn't save Show Advisory Age. Check the connection and try again.")
+        XCTAssertEqual(store.writeError.map { AppLanguage.string($0) }, "Couldn't save Show Advisory Age. Check the connection and try again.")
         transport.writeError = nil
         await store.setShowsAdvisoryAge(true)
         XCTAssertTrue(store.showsAdvisoryAge)

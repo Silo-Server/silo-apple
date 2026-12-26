@@ -1,6 +1,5 @@
 import SwiftUI
 
-#if os(macOS)
 private struct OnboardingTourGateModifier: ViewModifier {
     var router: AppRouter
     @State private var model = OnboardingTourGateModel()
@@ -31,4 +30,3 @@ extension View {
         modifier(OnboardingTourGateModifier(router: router))
     }
 }
-#endif

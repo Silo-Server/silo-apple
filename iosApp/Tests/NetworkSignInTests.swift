@@ -190,7 +190,6 @@ final class NetworkSignInTests: XCTestCase {
     func testSignInPostsAnEmptyJSONObjectAndInstallsTheTokenPair() async throws {
         let (auth, tokens) = try await makeAuth()
         let entry = try Support.entry(named: "sign_in_with_network_identity_ok", bundleClass: Self.self)
-        XCTAssertEqual(entry.operationId, "signInWithNetworkIdentity")
         XCTAssertEqual(entry.request.body, "{}")
         let sent = "/media" + Self.apiPath
         stub.reply(path: sent, 200, fixture("sign_in_with_network_identity_ok"))
@@ -260,7 +259,7 @@ final class NetworkSignInTests: XCTestCase {
         stub.reply(path: sent, 200, fixture("sign_in_with_network_identity_ok"))
         stub.hold(path: sent)
         let router = AppRouter()
-        router.resetToLogin()
+        router.resetAfterServerResolution(to: .needsLogin)
         let model = LoginViewModel(auth: auth)
 
         let signIn = Task { await model.signInWithNetworkIdentity(Self.network(), router: router) }
@@ -361,9 +360,8 @@ final class NetworkSignInTests: XCTestCase {
     /// Like directory linking, the local password goes once, under the
     /// account's own bearer; this device's owner is what the server links.
     func testLinkSendsOnlyTheSiloPasswordOnceUnderTheAccount() async throws {
-        let (api, account) = try await makeSignedInAPI()
+        let (api, account, _) = try await makeSignedInStack()
         let entry = try Support.entry(named: "link_account_identity_with_network_ok", bundleClass: Self.self)
-        XCTAssertEqual(entry.operationId, "linkAccountIdentityWithNetwork")
         XCTAssertEqual(entry.request.path, APIv2Client.identityLinkNetworkPath)
         stub.reply(path: APIv2Client.identityLinkNetworkPath, 201, fixture("link_account_identity_with_network_ok"))
 
@@ -462,10 +460,5 @@ final class NetworkSignInTests: XCTestCase {
             isUpdateRequired: { false })
         let identity = await tokens.refreshAccountIdentity()
         return (api, try XCTUnwrap(identity), tokens)
-    }
-
-    private func makeSignedInAPI() async throws -> (APIv2Client, RefreshAccountIdentity) {
-        let (api, account, _) = try await makeSignedInStack()
-        return (api, account)
     }
 }

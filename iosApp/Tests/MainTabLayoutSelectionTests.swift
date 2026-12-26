@@ -275,24 +275,6 @@ final class MainTabLayoutSelectionTests: XCTestCase {
         XCTAssertEqual(router.visiblePushedRoutes(for: .app(.home)), [.settings])
     }
 
-    /// Turning Requests off closes Requests routes across background tabs too,
-    /// emptying the underlying NavigationPath without changing the active tab.
-    @MainActor
-    func testCloseRequestsScreensSweepsAllTabs() {
-        let router = AppRouter()
-        router.authState = .authenticated
-        router.activeDestinationID = .app(.home)
-        router.navigate(to: .requestsHub)
-        router.navigate(to: .myRequests)
-
-        router.activeDestinationID = .app(.calendar)
-        router.closeRequestsScreens()
-
-        XCTAssertTrue(router.visiblePushedRoutes(for: .app(.home)).isEmpty)
-        XCTAssertTrue(router.pathBinding(for: .app(.home)).wrappedValue.isEmpty)
-        XCTAssertEqual(router.activeDestinationID, .app(.calendar))
-    }
-
     /// Deep-linking to Downloads resets only the Downloads tab's stack instead
     /// of wiping the currently selected tab.
     @MainActor

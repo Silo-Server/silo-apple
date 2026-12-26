@@ -140,6 +140,9 @@ struct CatalogResponse: Codable {
     /// app leaves out.
     private(set) var total: Int?
     private(set) var totalExact: Bool?
+    /// The exact size the server gave, with the books this app leaves out. It
+    /// tells whether a list changed, and is not a number to show.
+    private(set) var listSize: Int?
     let hasMore: Bool?
     /// Without the books the apps can't open: a list can mix in books that
     /// are only ebooks.
@@ -152,6 +155,7 @@ struct CatalogResponse: Codable {
         self.items = shown
         self.total = total
         self.totalExact = totalExact
+        self.listSize = totalExact == false ? nil : total
         self.hasMore = hasMore
         self.leavesOutBooks = false
         guard shown.count < items.count else { return }
@@ -196,6 +200,7 @@ struct CatalogResponse: Codable {
         )
         // A cached response holds only the items it shows.
         if try c.decodeIfPresent(Bool.self, forKey: .leavesOutBooks) == true { leavesOutBooks = true }
+        if let size = try c.decodeIfPresent(Int.self, forKey: .listSize) { listSize = size }
     }
 }
 
@@ -684,6 +689,8 @@ struct LossyElement<Element: Decodable>: Decodable {
 struct ResolvedSection: Codable, Identifiable {
     /// A row whose cards are collections rather than titles.
     static let collectionPostersType = "collection_posters"
+    /// A row of one collection's titles.
+    static let collectionType = "collection"
 
     let id: String
     let sectionType: String

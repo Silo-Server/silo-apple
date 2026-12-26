@@ -10,10 +10,6 @@ struct TVDetailRating {
     /// The title is watched (for a series, the whole series): an unrated,
     /// unfocused button gets the accent nudge ring.
     let isWatched: Bool
-    /// False on the card's provisional copy of the page. The button is
-    /// already in place, so the row does not reflow when the page loads, but
-    /// it takes no input until it can save.
-    let isAvailable: Bool
     /// Nil removes the rating.
     let onChange: (Int?) -> Void
 }
@@ -94,7 +90,6 @@ struct TVRatingActionButton: View {
             holdFired = false
             return
         }
-        guard rating.isAvailable else { return }
         onSelect()
     }
 
@@ -103,7 +98,7 @@ struct TVRatingActionButton: View {
         holdTask = nil
         guard pressed else { return }
         holdFired = false
-        guard Self.supportsHold, rating.isAvailable, !editor.isEditing, score.isRated else { return }
+        guard Self.supportsHold, !editor.isEditing, score.isRated else { return }
         holdTask = Task { @MainActor in
             try? await Task.sleep(for: Self.holdDuration)
             guard !Task.isCancelled, isPressed else { return }
