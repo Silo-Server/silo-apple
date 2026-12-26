@@ -26,6 +26,22 @@ struct StatusColumnLayout: Equatable {
         }
     }
 
+    /// From the window's own insets. A player that hides the status bar gets
+    /// none in its safe area, yet the phone keeps the column's touches.
+    init?(window: UIEdgeInsets, direction: LayoutDirection) {
+        let rightToLeft = direction == .rightToLeft
+        self.init(safeArea: EdgeInsets(
+            top: window.top, leading: rightToLeft ? window.right : window.left,
+            bottom: window.bottom, trailing: rightToLeft ? window.left : window.right
+        ))
+    }
+
+    /// iOS measures a corner from the edge of the window, so the safe area is
+    /// part of it.
+    static func cornerBeyondSafeArea(_ corner: CGFloat, safeArea: CGFloat) -> CGFloat {
+        max(0, corner - safeArea)
+    }
+
     /// The page side the column sits on.
     var edgeSet: Edge.Set { edge == .leading ? .leading : .trailing }
 
@@ -178,10 +194,115 @@ extension View {
             .frame(width: layout.width, alignment: layout.edge == .trailing ? .leading : .trailing)
     }
 
+    /// Reports the window's status column, also while the status bar is hidden.
+    func onWindowStatusColumnChange(_ action: @escaping (StatusColumnLayout?) -> Void) -> some View {
+        background(WindowStatusColumnReader(action: action).allowsHitTesting(false).accessibilityHidden(true))
+    }
+
+    /// Reports what iOS keeps free in the window's corners. Read it from a
+    /// view that fills the window: iOS relates a corner to the view that asks.
+    func onWindowCornersChange(_ action: @escaping (WindowCorners) -> Void) -> some View {
+        modifier(WindowCornersReader(action: action))
+    }
+
     /// Lets a sheet use the full width of the iPhone Duo's folded screen
     /// while its top sits below the time and connection status.
     func statusColumnSheetWidth() -> some View {
         modifier(StatusColumnSheetWidthModifier())
+    }
+}
+
+private struct WindowStatusColumnReader: UIViewRepresentable {
+    let action: (StatusColumnLayout?) -> Void
+    @Environment(\.layoutDirection) private var direction
+
+    func makeUIView(context: Context) -> Reader { Reader() }
+
+    func updateUIView(_ view: Reader, context: Context) {
+        view.action = action
+        view.direction = direction
+        view.report()
+    }
+
+    final class Reader: UIView {
+        var action: (StatusColumnLayout?) -> Void = { _ in }
+        var direction = LayoutDirection.leftToRight
+        private var reported: StatusColumnLayout?
+        private let watcher = WindowInsetsWatcher()
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            watcher.removeFromSuperview()
+            if let window {
+                watcher.onChange = { [weak self] in self?.report() }
+                watcher.isHidden = true
+                watcher.frame = window.bounds
+                watcher.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                window.insertSubview(watcher, at: 0)
+            }
+            report()
+        }
+
+        func report() {
+            guard let window else { return }
+            let column = StatusColumnLayout(window: window.safeAreaInsets, direction: direction)
+            guard column != reported else { return }
+            reported = column
+            DispatchQueue.main.async { [action] in action(column) }
+        }
+    }
+}
+
+/// Hears of the window's own insets. After a turn they change last, and the
+/// player's views, which have none while the status is hidden, don't hear it.
+private final class WindowInsetsWatcher: UIView {
+    var onChange: () -> Void = {}
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        onChange()
+    }
+}
+
+/// The rounded corners of the window on their physical sides, or the status
+/// and the camera where an iPhone Duo has them. Widths count from the safe
+/// area, heights from the window's edge.
+struct WindowCorners: Equatable {
+    var upperLeft = CGSize.zero
+    var upperRight = CGSize.zero
+    var lowerLeft = CGSize.zero
+    var lowerRight = CGSize.zero
+}
+
+private struct WindowCornersReader: ViewModifier {
+    let action: (WindowCorners) -> Void
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.background {
+                Color.clear
+                    .onGeometryChange(for: WindowCorners.self) { proxy in
+                        let corners = proxy.containerCornerInsets, safeArea = proxy.safeAreaInsets
+                        func beyond(_ corner: CGSize, _ inset: CGFloat) -> CGSize {
+                            CGSize(width: StatusColumnLayout.cornerBeyondSafeArea(corner.width, safeArea: inset),
+                                   height: corner.height.rounded())
+                        }
+                        return WindowCorners(
+                            upperLeft: beyond(corners.topLeading, safeArea.leading),
+                            upperRight: beyond(corners.topTrailing, safeArea.trailing),
+                            lowerLeft: beyond(corners.bottomLeading, safeArea.leading),
+                            lowerRight: beyond(corners.bottomTrailing, safeArea.trailing)
+                        )
+                    } action: { action($0) }
+                    // Leading is then the physical left. Right to left, iOS
+                    // also reports no size for some of the corners.
+                    .environment(\.layoutDirection, .leftToRight)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        } else {
+            content
+        }
     }
 }
 

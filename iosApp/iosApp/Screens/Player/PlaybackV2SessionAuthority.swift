@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Who a v2 playback session acts for. Every request of the session carries
 /// the server's playback installation and runs fenced to the owner captured
@@ -7,6 +8,21 @@ import Foundation
 struct PlaybackV2SessionAuthority: Sendable {
     let owner: CapturedOrdinaryRequestAuth
     let installationID: String
+    /// `owner` with the newest access token seen, for every copy of this
+    /// authority. The token changes while a session plays, and the session's
+    /// stop can come after another login took over.
+    private let login: Login
+
+    private final class Login: Sendable {
+        let newest: Mutex<CapturedOrdinaryRequestAuth>
+        init(_ owner: CapturedOrdinaryRequestAuth) { newest = Mutex(owner) }
+    }
+
+    init(owner: CapturedOrdinaryRequestAuth, installationID: String) {
+        self.owner = owner
+        self.installationID = installationID
+        login = Login(owner)
+    }
 
     /// A token refresh can supply a new bearer. A different login or profile
     /// may never supply the credentials for an already prepared plan.
@@ -126,20 +142,50 @@ struct PlaybackV2SessionAuthority: Sendable {
         _ = try await http.mediaRequestHeaders(expectedAuth: owner, baseHeaders: [:], rejectedHeaders: rejectedHeaders)
     }
 
+    /// Remembers the access token the login uses now. Does nothing once the
+    /// login or profile has been replaced.
+    func keepNewestLogin(from tokens: TokenStore = .shared) async {
+        guard let current = await tokens.currentOrdinaryRequestAuth(matchingIdentityOf: owner) else { return }
+        login.newest.withLock { $0 = current }
+    }
+
+    func reportProgress(_ sample: PlaybackSequencedSample, for sessionID: String,
+                        api: APIv2Client = SiloAPI.shared.apiV2Client) async throws {
+        _ = try await api.updatePlaybackProgress(sessionID: sessionID, sample: sample,
+            installationID: installationID, auth: owner)
+        await keepNewestLogin(from: api.tokenStore)
+    }
+
     /// Stops `sessionID`, carrying the final sample when there is one. One
     /// `stop_id` covers the request and its single resend after a transport
-    /// failure; the server records one stop per session and replays it.
-    @discardableResult
+    /// failure; the server records one stop per session and replays it. When
+    /// another login or profile takes over before the answer, the stop still
+    /// goes out as the owner that started the session.
+    ///
+    /// Leaving the player cancels the load that may be stopping its session,
+    /// so the stop does not run in the caller's task.
     func stop(_ sessionID: String, finalSample: PlaybackSequencedSample?,
-              api: APIv2Client = SiloAPI.shared.apiV2Client) async throws -> APIv2PlaybackMutation {
+              api: APIv2Client = SiloAPI.shared.apiV2Client) async throws {
+        try await Task { try await finish(sessionID, finalSample: finalSample, api: api) }.value
+    }
+
+    private func finish(_ sessionID: String, finalSample: PlaybackSequencedSample?, api: APIv2Client) async throws {
         let stopID = UUID().uuidString.lowercased()
+        func send() async throws {
+            _ = try await api.stopPlayback(sessionID: sessionID, stopID: stopID, finalSample: finalSample,
+                installationID: installationID, auth: owner)
+        }
+        await keepNewestLogin(from: api.tokenStore)
         do {
-            return try await api.stopPlayback(sessionID: sessionID, stopID: stopID, finalSample: finalSample,
-                installationID: installationID, auth: owner)
-        } catch let error as HTTPError {
-            guard case .network = error else { throw error }
-            return try await api.stopPlayback(sessionID: sessionID, stopID: stopID, finalSample: finalSample,
-                installationID: installationID, auth: owner)
+            do {
+                try await send()
+            } catch HTTPError.network {
+                try await send()
+            }
+        } catch {
+            guard await api.wasReplaced(owner, after: error) else { throw error }
+            try await api.finishPlayback(sessionID: sessionID, stopID: stopID, finalSample: finalSample,
+                installationID: installationID, auth: login.newest.withLock { $0 })
         }
     }
 
