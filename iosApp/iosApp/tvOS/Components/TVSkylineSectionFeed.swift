@@ -454,7 +454,7 @@ struct TVSkylineSectionFeed: View {
             runtimeMetaIndex: meta.count, runtimeText: nil, synopsis: card.overview,
             backdropUrl: card.backdropUrl, backdropThumbhash: card.backdropThumbhash,
             fallbackArtworkUrl: card.posterUrl, fallbackArtworkThumbhash: card.posterThumbhash,
-            fallbackArtworkAspect: .poster, baseOverlayData: nil, contentRatingBadge: card.rating,
+            fallbackArtworkIsCover: true, baseOverlayData: nil, contentRatingBadge: card.rating,
             progressUpdatedAt: nil, prefersLastUsedPlaybackMetadata: false,
             isEpisode: false, protectsEpisodeImages: false, seriesContextId: nil,
             seriesContextSeasonNumber: nil

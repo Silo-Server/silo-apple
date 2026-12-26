@@ -457,6 +457,30 @@ final class BookIdentityTests: XCTestCase {
         XCTAssertEqual(try row("recently_added", [("b", "book")]).hidingContinueListening()?.items.map(\.id), ["b"])
     }
 
+    /// Without Continue Listening, a Live TV row after it moves up by one
+    /// section and not to the top of Home.
+    func testALiveTVRowAfterHiddenContinueListeningKeepsItsPlace() {
+        func section(_ id: String) -> ResolvedSection {
+            ResolvedSection(id: id, sectionType: id, title: id, featured: nil, itemLimit: nil, totalCount: nil,
+                            isCustom: nil, customized: nil, items: [])
+        }
+        func rail(_ id: String, after: String?) -> LiveTVHomeRail {
+            LiveTVHomeRail(
+                row: LiveTVHomeRow(id: id, title: "", source: "favorites", itemLimit: 1, after: after, hidden: false, available: true),
+                destination: LiveTVHomeDestination(favoritesOnly: true), items: [], timeZone: .gmt, clockOffset: 0, refreshAt: .now
+            )
+        }
+        func layout(_ rails: [LiveTVHomeRail], _ all: [String], shown: [String]) -> [String] {
+            let shown = shown.map(section)
+            return HomeFeedSlot.layout(shown, with: rails.map { $0.placed(in: all.map(section), shown: shown) }).map(\.id)
+        }
+        let rails = [rail("top", after: nil), rail("tv", after: "listening"), rail("last", after: "movies")]
+        XCTAssertEqual(layout(rails, ["watching", "listening", "movies"], shown: ["watching", "movies"]),
+                       ["tv-home/top", "watching", "tv-home/tv", "movies", "tv-home/last"])
+        XCTAssertEqual(layout(rails, ["listening", "movies"], shown: ["movies"]),
+                       ["tv-home/top", "tv-home/tv", "movies", "tv-home/last"], "nothing is shown before it")
+    }
+
     /// The same limits as the web: a square cover in an upright card is shown
     /// whole, one a little off 2:3 still fills it.
     func testOnlyCoversOfAnotherShapeAreShownWhole() {

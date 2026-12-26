@@ -72,7 +72,8 @@ struct HomeView: View {
     /// other rows of Home do.
     private var visibleTVRails: [LiveTVHomeRail] {
         guard let loadedTVScope, loadedTVScope == tvService.homeScope() else { return [] }
-        return liveRails
+        let shown = visibleSections
+        return liveRails.map { $0.placed(in: viewModel.sections, shown: shown) }
     }
 
     private var tvRead: TVRead {
