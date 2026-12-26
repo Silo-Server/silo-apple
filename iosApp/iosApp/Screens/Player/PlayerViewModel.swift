@@ -857,6 +857,12 @@ class PlayerViewModel {
     /// Set while the viewer moves the subtitles on the picture. The controls
     /// stay down and the player's own gestures and keys are off meanwhile.
     private(set) var subtitleMove: SubtitleMoveSession?
+    #if !os(tvOS)
+    /// True just after Done, so a second tap on it does not reach the player.
+    private(set) var ignoresTapsAfterSubtitleMove = false
+    #endif
+    /// Set while a panel with a height to step is open over the picture.
+    var subtitlePanelMeasurement: SubtitleStackMeasurement?
     #if os(tvOS)
     /// The Subtitles menu opens on its Position row once.
     var focusesSubtitlePositionRow = false
@@ -6552,6 +6558,11 @@ class PlayerViewModel {
         focusesSubtitlePositionRow = true
         openHUD(.subtitles)
         #else
+        ignoresTapsAfterSubtitleMove = true
+        Task {
+            try? await Task.sleep(for: .milliseconds(400))
+            ignoresTapsAfterSubtitleMove = false
+        }
         revealControls()
         #endif
     }

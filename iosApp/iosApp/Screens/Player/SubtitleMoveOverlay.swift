@@ -80,8 +80,8 @@ struct SubtitleMoveOverlay: View {
     #endif
 }
 
-/// Ends the move when something else takes the picture, and says when a move
-/// could not be saved. On the player itself, which outlives the overlay.
+/// Ends the move when something else takes the picture, says when a move could
+/// not be saved, and keeps a second tap on Done from the player. On the player itself, which outlives the overlay.
 struct SubtitleMoveSupervision: ViewModifier {
     let viewModel: PlayerViewModel
     /// Something the player shows in place of the picture's controls.
@@ -89,6 +89,17 @@ struct SubtitleMoveSupervision: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            #if !os(tvOS)
+            .overlay {
+                if viewModel.ignoresTapsAfterSubtitleMove {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .ignoresSafeArea()
+                        .onTapGesture {}
+                        .accessibilityHidden(true)
+                }
+            }
+            #endif
             .onChange(of: viewModel.subtitleMove != nil && (isInterrupted || !viewModel.canKeepMovingSubtitles)) { _, ends in
                 if ends { viewModel.endMovingSubtitles(returnsToMenu: false) }
             }
