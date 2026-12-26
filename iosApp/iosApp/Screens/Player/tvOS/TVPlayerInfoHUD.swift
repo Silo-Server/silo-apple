@@ -165,12 +165,28 @@ extension View {
         item: Item?,
         @ViewBuilder content: @escaping (Item) -> Dialog
     ) -> some View {
-        tvFocusCover(item: item) { item in
-            content(item)
-                .fixedSize(horizontal: false, vertical: true)
-                .playerMenuPosition()
-                .ignoresSafeArea()
-        }
+        modifier(PlayerDialogCover(item: item, dialog: content))
+    }
+}
+
+/// The dialog can be wider than the menu under it, and preferences do not
+/// leave a cover, so the menu reports the dialog's width.
+private struct PlayerDialogCover<Item: Identifiable, Dialog: View>: ViewModifier {
+    let item: Item?
+    @ViewBuilder let dialog: (Item) -> Dialog
+
+    @State private var dialogWidth: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .background { Color.clear.preference(key: TVPlayerMenuWidth.self, value: item == nil ? 0 : dialogWidth) }
+            .tvFocusCover(item: item) { item in
+                dialog(item)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onPreferenceChange(TVPlayerMenuWidth.self) { dialogWidth = $0 }
+                    .playerMenuPosition()
+                    .ignoresSafeArea()
+            }
     }
 }
 #endif

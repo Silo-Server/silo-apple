@@ -290,6 +290,9 @@ struct SiloControlPlaybackState: Codable, Equatable, Sendable {
     var subtitlePosition: String? = nil
     var supportsSubtitleDelay: Bool? = nil
     var supportsSubtitlePosition: Bool? = nil
+    /// False while the title plays at one speed only, as a channel does.
+    /// Older peers ignore it.
+    var supportsPlaybackSpeed: Bool? = nil
     // `var` so the iOS remote can apply optimistic volume/mute updates between
     // TV state acknowledgements.
     var volume: Double
@@ -306,6 +309,10 @@ struct SiloControlPlaybackState: Codable, Equatable, Sendable {
     var overview: String? = nil
     var contextActions: [SiloControlContextAction]? = nil
     var revision: Int64? = nil
+
+    func allowsSpeedChanges(receiverSupportsSpeed: Bool) -> Bool {
+        receiverSupportsSpeed && contentId != nil && supportsPlaybackSpeed != false
+    }
 }
 
 /// Thrown by `SiloControlCommand.init(from:)` for a command name this build

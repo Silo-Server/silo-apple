@@ -94,6 +94,9 @@ final class PictureInPictureCoordinator {
     @ObservationIgnored private var shouldStopForSourceChange = false
     /// The app came back to its on-screen player while PiP was still starting.
     @ObservationIgnored private var shouldStopForForegroundReturn = false
+    /// Offer no skips in the window. A scheduled channel must not be moved
+    /// past the point it has reached, and AVKit seeks without asking.
+    @ObservationIgnored private var playsLinearly = false
 
     private init() {}
 
@@ -145,6 +148,7 @@ final class PictureInPictureCoordinator {
 
         self.engine = engine
         lifecycleOwner = owner
+        playsLinearly = (owner as? PlayerViewModel)?.isLiveChannelPlayback == true
         self.onEngagementEnded = retainedEngagementHandler
         self.onRestoreUserInterface = retainedRestoreHandler
         self.onStartFailure = retainedStartFailureHandler
@@ -229,6 +233,24 @@ final class PictureInPictureCoordinator {
 
         adoptCurrentEngineSource()
         refreshExternalPlaybackState()
+    }
+
+    /// Bind a player that Aether does not run: a live channel's own
+    /// `AVPlayer` and the one layer that shows it.
+    func bind(
+        layer: AVPlayerLayer,
+        owner: AnyObject,
+        onEngagementEnded: @escaping () -> Void,
+        onRestoreUserInterface: @escaping (@escaping (Bool) -> Void) -> Void
+    ) {
+        guard lifecycleOwner !== owner else { return }
+        tearDownBoundSession(continuingOwner: owner)
+        lifecycleOwner = owner
+        playsLinearly = false
+        self.onEngagementEnded = onEngagementEnded
+        self.onRestoreUserInterface = onRestoreUserInterface
+        receiveNativePlayer(layer.player)
+        bindNativeLayer(layer)
     }
 
     /// Owner-keyed teardown prevents an outgoing view from releasing a newer
@@ -457,6 +479,9 @@ final class PictureInPictureCoordinator {
                     sampleBufferDisplayLayer: source.layer,
                     playbackDelegate: proxy
                 )
+                // Aether clears this when it stops a software stream. Without
+                // it, the next one loses its picture in the background.
+                engine?.pictureInPictureActive = true
                 hasSource = true
                 pendingRebind = false
                 shouldStopForSourceChange = false
@@ -500,6 +525,7 @@ final class PictureInPictureCoordinator {
         delegateProxy = proxy
         pictureInPicture.delegate = proxy
         pictureInPicture.canStartPictureInPictureAutomaticallyFromInline = true
+        pictureInPicture.requiresLinearPlayback = playsLinearly
         possibleObservation = pictureInPicture.observe(
             \.isPictureInPicturePossible,
             options: [.initial, .new]
@@ -614,7 +640,7 @@ final class PictureInPictureCoordinator {
 
     // MARK: - AVKit delegate callbacks
 
-    fileprivate func handleWillStart() {
+    func handleWillStart() {
         // This callback is synchronous on the main thread. Set Aether first so
         // its did-enter-background observer sees PiP as a keepalive reason.
         engine?.pictureInPictureActive = true

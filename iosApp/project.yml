@@ -409,6 +409,8 @@ targets:
       - path: Tests
         includes:
           - "WatchParty*Tests.swift"
+          - "LiveTVTestSupport.swift"
+          - "LiveTVOnNowTests.swift"
           # The Silo Direct bundle's key store needs a signed, provisioned
           # process on macOS, which this bundle's host app is.
           - "DirectConnections*Tests.swift"

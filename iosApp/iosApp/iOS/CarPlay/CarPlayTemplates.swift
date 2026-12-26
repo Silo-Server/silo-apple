@@ -17,14 +17,10 @@ enum CarPlayTemplates {
         category: "CarPlay"
     )
 
-    static func canPush(on controller: CPInterfaceController) -> Bool {
-        controller.templates.count < maximumDepth
-    }
-
     /// Pushes `template` unless the stack is full. Returns whether it tried.
     @discardableResult
     static func push(_ template: CPTemplate, on controller: CPInterfaceController) -> Bool {
-        guard canPush(on: controller) else {
+        guard controller.templates.count < maximumDepth else {
             logger.notice("CarPlay push refused: the stack is at its limit")
             return false
         }

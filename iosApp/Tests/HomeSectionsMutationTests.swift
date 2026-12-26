@@ -174,7 +174,7 @@ final class HomeSectionsMutationTests: XCTestCase {
         })
 
         let load = Task { await viewModel.loadRecommendations() }
-        while !viewModel.isLoading && !viewModel.isRefreshing { await Task.yield() }
+        guard await eventually({ viewModel.isLoading || viewModel.isRefreshing }) else { return XCTFail("the For You load never started") }
         viewModel.removeNotInterested(contentId: target.contentId)
         gate.continuation.yield(())
         await load.value
@@ -768,6 +768,31 @@ final class HomeSectionsMutationTests: XCTestCase {
         XCTAssertNil(viewModel.error)
         XCTAssertFalse(viewModel.isLoading)
         XCTAssertEqual(viewModel.sections.map(\.id), ["continue"])
+    }
+
+    @MainActor
+    func testColdCatalogFailureKeepsRetryWithTVRowsAndClearsOnSuccess() async throws {
+        ResponseCache.shared.remove(CacheKey.homeSections)
+        let section = makeSection(id: "movies", type: "movies", totalCount: 1,
+                                  items: [try makeItem(contentId: "target")])
+        var attempts = 0
+        let model = HomeViewModel(fetchHomeSections: {
+            attempts += 1
+            if attempts == 1 { throw APIv2Error.httpStatus(404) }
+            return SectionsResponse(sections: [section])
+        })
+
+        await model.loadSections()
+        let error = try XCTUnwrap(model.error)
+        XCTAssertEqual(HomePresentation(model, hasTVRows: true), .feed(catalogError: error))
+        // A refusal or profile change can withdraw the TV rows before Retry.
+        XCTAssertEqual(HomePresentation(model, hasTVRows: false), .failure(error))
+
+        await model.loadSections()
+        XCTAssertEqual(model.sections.map(\.id), ["movies"])
+        XCTAssertEqual(HomePresentation(model, hasTVRows: true), .feed(catalogError: nil))
+        XCTAssertEqual(HomePresentation(model, hasTVRows: false), .feed(catalogError: nil))
+        XCTAssertEqual(attempts, 2)
     }
 
     /// Home stays mounted while the app is away, so returning to the app

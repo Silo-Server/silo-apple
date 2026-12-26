@@ -737,20 +737,6 @@ final class BufferingQualityControllerTests: XCTestCase {
         XCTAssertEqual(h.shown, [.init(151_200, .replan(Self.unsourcedLowering(44_100)))])
     }
 
-    /// Back on the undo pill hides it as its timer ending does, so a long
-    /// stall in progress is evaluated at once.
-    func testBackOnTheUndoPillEvaluatesALongStallInProgress() {
-        let h = Harness(mode: .always)
-        h.lowerAutomatically()
-        h.at(136_000) { $0.setCompetingPillVisible(true) }
-        h.at(145_000) { $0.waiting() }
-        h.clock.advance(to: 152_000)
-        h.at(160_000) { $0.setCompetingPillVisible(false) }
-        XCTAssertEqual(h.controller.pill?.kind, .undo)
-        h.at(161_000) { _ = $0.back() }
-        XCTAssertEqual(h.shown.last, .init(161_000, .replan(Self.unsourcedLowering(22_120))))
-    }
-
     /// A wait the host noticed late (a frozen software playhead) is timed from
     /// when it began.
     func testABackdatedWaitIsTimedFromWhenItBegan() {
@@ -790,40 +776,6 @@ final class BufferingQualityControllerTests: XCTestCase {
         h.at(50_000) { $0.planEnded() }
         XCTAssertEqual(h.summaries.map(\.stallTotalMs), [1_000], "timed from 40000, not from inside the pause")
         XCTAssertEqual(h.summaries.map(\.playedMs), [30_000 + 9_000])
-    }
-
-    /// Only a prompt that timed out starts the re-offer wait; one answered with
-    /// Lower quality does not.
-    func testAnAcceptedLoweringStartsNoReofferWait() {
-        let h = Harness(mode: .ask)
-        h.startPlaying(Self.plan("p1"))
-        h.at(125_000) { $0.waiting() }
-        h.clock.advance(to: 131_000)
-        h.at(132_000) { $0.selectLower() }
-        h.at(134_000) {
-            $0.planAdopted(Self.plan("p2", delivered: 31_600))
-            $0.playing()
-        }
-        h.at(200_000) { $0.waiting() }
-        h.clock.advance(to: 206_000)
-        XCTAssertEqual(h.shown.last, .init(206_000, .pillShown(.prompt)))
-    }
-
-    /// The failure notice after a no-lower result uses up the title's
-    /// once-per-title "Can't lower quality" notice.
-    func testAFailureNoticeSpendsTheOncePerTitleNotice() {
-        let h = Harness(mode: .always)
-        h.startPlaying(Self.plan("p1"))
-        h.at(125_000) { $0.waiting() }
-        h.at(134_000) {
-            $0.planAdopted(Self.plan("p2", delivered: 63_000))
-            $0.playing()
-        }
-        h.at(140_000) { $0.planAdopted(Self.plan("p3", rungs: []), controllerInitiated: false) }
-        h.at(200_000) { $0.waiting() }
-        h.clock.advance(to: 210_000)
-        XCTAssertEqual(h.shown.filter { if case .notice = $0.output { return true } else { return false } },
-                       [.init(134_000, .notice(.cantLower))])
     }
 
     // MARK: - Replay

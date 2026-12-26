@@ -44,8 +44,6 @@ actor FakeUICustomizationTransport: ScopedSettingTransport {
 
     enum Target: Equatable, Sendable {
         case reads
-        /// A read whose key list equals `keys`.
-        case read(keys: [SettingKey])
         case puts
         case put(SettingKey)
         case deletes
@@ -55,8 +53,6 @@ actor FakeUICustomizationTransport: ScopedSettingTransport {
             switch (self, call) {
             case (.reads, .read), (.puts, .put), (.deletes, .delete):
                 return true
-            case (.read(let keys), .read(let callKeys, _)):
-                return keys == callKeys
             case (.put(let key), .put(let callKey, _, _, _)):
                 return key == callKey
             case (.delete(let key), .delete(let callKey, _, _)):
@@ -110,12 +106,6 @@ actor FakeUICustomizationTransport: ScopedSettingTransport {
             case .read: return nil
             case .put(let key, _, _, _), .delete(let key, _, _): return key
             }
-        }
-
-        /// The keys a read requested.
-        var keys: [SettingKey]? {
-            guard case .read(let keys, _) = self else { return nil }
-            return keys
         }
 
         var scope: SettingScopeIdentity? {
@@ -236,14 +226,6 @@ actor FakeUICustomizationTransport: ScopedSettingTransport {
 
     // MARK: Configuration
 
-    func setRow(_ row: Row) {
-        rows[Slot(key: row.key, scope: row.scope)] = row.value
-    }
-
-    func removeRow(_ key: SettingKey, at scope: SettingScope) {
-        rows[Slot(key: key, scope: scope)] = nil
-    }
-
     func setCapabilities(_ result: SettingsCapabilitiesResult) {
         capabilitiesResult = result
     }
@@ -307,13 +289,6 @@ actor FakeUICustomizationTransport: ScopedSettingTransport {
 
     func calls(_ kind: Kind) -> [Call] {
         history.filter { Self.kind($0.kind, isIn: kind) }
-    }
-
-    func decodedPuts<T: Decodable>(_ key: SettingKey, as type: T.Type) -> [T] {
-        history.compactMap { call in
-            guard case .put(let putKey, _, let value, _) = call, putKey == key else { return nil }
-            return try? value.decoded(as: type)
-        }
     }
 
     // MARK: ScopedSettingTransport

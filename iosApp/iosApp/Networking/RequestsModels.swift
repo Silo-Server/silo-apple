@@ -29,12 +29,12 @@ enum RequestMediaType: String, Codable, Hashable, CaseIterable, Identifiable, Fa
 
     static var fallback: Self { .unknown }
 
-    var displayName: String {
+    var displayName: LocalizedStringResource {
         switch self {
-        case .movie: "Movie"
-        case .series: "Series"
-        case .all: "All"
-        case .unknown: "Title"
+        case .movie: .requestsMediaTypeMovie
+        case .series: .requestsMediaTypeSeries
+        case .all: .searchFilterAll
+        case .unknown: .requestsMediaTypeUnknown
         }
     }
 }

@@ -1,6 +1,5 @@
 import SwiftUI
 
-#if os(macOS)
 /// The Mac's layout of the first-run tour: a fixed landscape sheet with a
 /// stage on the left and the step on the right. The stage draws Silo's
 /// signal line from the sign-in backdrop, with one point per step, so the
@@ -418,4 +417,3 @@ private struct MacTourButtonBody: View {
         }
     }
 }
-#endif

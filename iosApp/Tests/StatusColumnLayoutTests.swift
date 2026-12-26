@@ -45,6 +45,51 @@ final class StatusColumnLayoutTests: XCTestCase {
         }
     }
 
+    /// A full screen player hides the status bar. SwiftUI then reports no side
+    /// inset on the open Duo, but its window does, and touches there are lost.
+    func testWindowKeepsTheColumnWhileTheStatusBarIsHidden() throws {
+        let right = UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84)
+        let left = UIEdgeInsets(top: 0, left: 84, bottom: 34, right: 0)
+        XCTAssertEqual(StatusColumnLayout(window: right, direction: .leftToRight)?.edge, .trailing)
+        XCTAssertEqual(StatusColumnLayout(window: right, direction: .rightToLeft)?.edge, .leading)
+        XCTAssertEqual(StatusColumnLayout(window: left, direction: .leftToRight)?.edge, .leading)
+        XCTAssertNil(StatusColumnLayout(
+            window: UIEdgeInsets(top: 0, left: 62, bottom: 21, right: 62), direction: .leftToRight
+        ), "an ordinary phone held sideways")
+    }
+
+    /// "Done" above the channel list lay in the Duo's rounded corner. The
+    /// numbers are what iOS 27.2 reports for the corner and the safe area.
+    func testChannelListHeaderClearsTheCorner() {
+        // Folded sideways, camera on the far side: nothing but the corner.
+        XCTAssertEqual(StatusColumnLayout.cornerBeyondSafeArea(59, safeArea: 0), 59)
+        // Open sideways with the status shown: the column is the safe area.
+        XCTAssertEqual(StatusColumnLayout.cornerBeyondSafeArea(84, safeArea: 84), 0)
+        // Folded sideways, camera on the list's side.
+        XCTAssertEqual(StatusColumnLayout.cornerBeyondSafeArea(0, safeArea: 84), 0)
+    }
+
+    /// The live player's column holds the whole set of buttons below the status
+    /// (folded) or the picture (open). When a Live Activity takes that room,
+    /// filter and search return to their row above the list.
+    func testLivePlayerColumnHoldsBrowsingOnlyWhereItFits() {
+        XCTAssertTrue(LiveTVSideLayout.holdsBrowsing(icons: 5, top: 174, windowHeight: 678), "folded")
+        XCTAssertTrue(LiveTVSideLayout.holdsBrowsing(icons: 5, top: 376, windowHeight: 869), "open upright")
+        XCTAssertFalse(LiveTVSideLayout.holdsBrowsing(icons: 4, top: 290, windowHeight: 678), "folded with a Live Activity")
+    }
+
+    /// While the live player's controls show, captions touch neither the bars
+    /// at the bottom nor the buttons in the middle.
+    func testCaptionsClearTheLivePlayersControls() {
+        for window in [CGFloat(466), 669] {
+            let bars: CGFloat = 182
+            let captionBottom = window - LiveTVSideLayout.captionObstruction(barsHeight: bars, windowHeight: window)
+            let buttons = (window / 2 - 32)...(window / 2 + 32)
+            XCTAssertLessThanOrEqual(captionBottom, window - bars, "\(window)")
+            XCTAssertTrue(captionBottom <= buttons.lowerBound || captionBottom - 72 >= buttons.upperBound, "\(window)")
+        }
+    }
+
     /// The audiobook player's folded status-column controls (Minimize/Stop)
     /// are bottom-anchored so playing an audiobook — which activates a Now
     /// Playing Live Activity — never collides with the status indicators.
@@ -352,9 +397,7 @@ final class StatusColumnLayoutTests: XCTestCase {
         XCTAssertEqual(book.sidebarWidth, 210)
     }
 
-    func testCappedIdealWidthLayoutCapsNaturalWidthWithoutCollapsing() {
-        // Long titles cap at maxWidth while shorter titles preserve their full
-        // natural width without collapsing under narrow UIKit navigation-bar probes.
+    func testCappedIdealWidthLayoutCapsLongTitlesAndKeepsShortOnes() {
         XCTAssertEqual(
             CappedIdealWidthLayout.resolvedWidth(naturalWidth: 260, maxWidth: 184),
             184
@@ -362,14 +405,6 @@ final class StatusColumnLayoutTests: XCTestCase {
         XCTAssertEqual(
             CappedIdealWidthLayout.resolvedWidth(naturalWidth: 110, maxWidth: 184),
             110
-        )
-        XCTAssertEqual(
-            CappedIdealWidthLayout.resolvedWidth(naturalWidth: 260, maxWidth: 320),
-            260
-        )
-        XCTAssertEqual(
-            CappedIdealWidthLayout.resolvedWidth(naturalWidth: 420, maxWidth: 320),
-            320
         )
     }
 

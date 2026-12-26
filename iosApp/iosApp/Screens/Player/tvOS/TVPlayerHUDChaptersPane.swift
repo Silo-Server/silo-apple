@@ -5,6 +5,15 @@ struct HUDChaptersPane: View {
     let viewModel: PlayerViewModel
     let previews: ServerTrickplaySheets?
 
+    init(viewModel: PlayerViewModel, previews: ServerTrickplaySheets?) {
+        self.viewModel = viewModel
+        // Chapter times span the entire file, including scenes the channel
+        // has yet to air. Only the scrubber limits previews to the live point.
+        self.previews = viewModel.isLiveChannelPlayback ? nil : previews
+    }
+
+    private static let edgeFade: CGFloat = 14
+
     @Environment(\.locale) private var locale
     @FocusState private var focusedChapter: Int?
     @State private var currentIndex: Int?
@@ -13,27 +22,23 @@ struct HUDChaptersPane: View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 // Keep all focus targets mounted. Only visible cards ask for images.
-                HStack(spacing: 10) {
-                    ForEach(Array(viewModel.chapters.enumerated()), id: \.offset) { index, chapter in
-                        let title = chapter.title ?? AppLanguage.string(
-                            .optionsChapterNumbered(LocaleFormat.integer(index + 1, locale: locale)), locale: locale
-                        )
-                        let time = PlayerTimeFormatter.formatHMS(chapter.time)
-                        Button {
-                            viewModel.jumpToChapter(at: chapter.time)
-                            viewModel.closeHUD()
-                        } label: {
-                            HUDChapterCard(
-                                chapter: chapter, title: title, time: time, number: index + 1,
-                                isCurrent: currentIndex == index, previews: previews
-                            )
+                TVChannelClock(player: viewModel) { channel in
+                    HStack(spacing: 10) {
+                        ForEach(Array(viewModel.chapters.enumerated()), id: \.offset) { index, chapter in
+                            card(chapter, at: index, later: channel?.hasAired(chapter.time) == false)
                         }
-                        .buttonStyle(HUDRowButtonStyle(cornerRadius: 18, isSelected: currentIndex == index))
-                        .focused($focusedChapter, equals: index)
-                        .accessibilityLabel(Text(verbatim: "\(title), \(time)"))
-                        .accessibilityValue(currentIndex == index ? Text(.playerHudCurrentlyPlaying) : Text(verbatim: ""))
-                        .id(index)
                     }
+                }
+            }
+            // The first and last card rest beside the fade, not under it.
+            .contentMargins(.horizontal, Self.edgeFade, for: .scrollContent)
+            .mask {
+                HStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: Self.edgeFade)
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: Self.edgeFade)
                 }
             }
             .defaultFocus($focusedChapter, currentIndex)
@@ -50,6 +55,30 @@ struct HUDChaptersPane: View {
         .background {
             HUDCurrentChapterIndexReader(viewModel: viewModel, index: $currentIndex)
         }
+    }
+
+    private func card(_ chapter: PlayerChapterInfo, at index: Int, later: Bool) -> some View {
+        let title = chapter.title ?? AppLanguage.string(
+            .optionsChapterNumbered(LocaleFormat.integer(index + 1, locale: locale)), locale: locale
+        )
+        let time = PlayerTimeFormatter.formatHMS(chapter.time)
+        let current = currentIndex == index
+        return Button {
+            // The chapter action also goes through the channel's seek limit.
+            viewModel.jumpToChapter(at: chapter.time)
+            viewModel.closeHUD()
+        } label: {
+            HUDChapterCard(
+                chapter: chapter, title: title, time: time, number: index + 1,
+                isCurrent: current, later: later, previews: previews
+            )
+        }
+        .buttonStyle(HUDRowButtonStyle(cornerRadius: 18, isSelected: current))
+        .focused($focusedChapter, equals: index)
+        .accessibilityLabel(Text(verbatim: "\(title), \(time)"))
+        .accessibilityValue(later ? Text(.tvGuideLater) : current ? Text(.playerHudCurrentlyPlaying) : Text(verbatim: ""))
+        .accessibilityHint(later ? Text(.tvPlayerGoLive) : Text(verbatim: ""))
+        .id(index)
     }
 }
 
@@ -74,6 +103,7 @@ private struct HUDChapterCard: View {
     let time: String
     let number: Int
     let isCurrent: Bool
+    let later: Bool
     let previews: ServerTrickplaySheets?
 
     @Environment(\.isFocused) private var isFocused
@@ -94,6 +124,7 @@ private struct HUDChapterCard: View {
                         .overlay {
                             Text(verbatim: LocaleFormat.localized(String(format: "%02d", number)))
                                 .font(.system(size: 48, weight: .bold, design: .rounded))
+                                .opacity(later ? 0.45 : 1)
                         }
                 }
                 Text(time)
@@ -106,6 +137,21 @@ private struct HUDChapterCard: View {
             }
             .foregroundStyle(.white)
             .frame(width: 256, height: 144)
+            .overlay(alignment: .topLeading) {
+                if later {
+                    Label {
+                        Text(.tvGuideLater).lineLimit(1)
+                    } icon: {
+                        Image(systemName: "clock")
+                    }
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(.black.opacity(0.75), in: Capsule())
+                    .padding(8)
+                }
+            }
             .clipShape(RoundedRectangle(cornerRadius: 12))
             HStack(spacing: 8) {
                 if isCurrent { Image(systemName: "play.fill").font(.system(size: 16)) }

@@ -140,8 +140,14 @@ extension PlaybackTransportChoice {
     /// has no regular path to give either, so it keeps the advice: its party
     /// plays over the direct path or the Local route or is stopped, like any
     /// other start of its own, and it plays on the device, not the receiver.
-    static func forStart(watchParty: Bool, airPlayRoute: Bool, directOnly: Bool) -> Self {
-        (watchParty || airPlayRoute) && !directOnly ? .fixed(.regular) : .advised
+    ///
+    /// A TV channel goes on while its start waits, and the viewer may be on
+    /// the way to the next one. Its start takes the direct path when that is
+    /// up and waits for none.
+    static func forStart(watchParty: Bool, airPlayRoute: Bool, directOnly: Bool, channel: Bool = false) -> Self {
+        if channel { return .advisedNow }
+        if watchParty || airPlayRoute, !directOnly { return .fixed(.regular) }
+        return .advised
     }
 
     /// The transport of a replan. One the viewer asked for (a track, a

@@ -104,10 +104,6 @@ struct ErrorView: View {
         }
     }
 
-    nonisolated static func headline(for state: ErrorState) -> String {
-        AppLanguage.string(headlineResource(for: state))
-    }
-
     nonisolated static func headlineResource(for state: ErrorState) -> LocalizedStringResource {
         if state.updateRequirement != nil { return .shellErrorViewUpdateRequired }
         if state.isAuthFailure { return .shellErrorViewSessionExpired }

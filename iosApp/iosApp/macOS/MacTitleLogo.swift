@@ -1,4 +1,3 @@
-#if os(macOS)
 import Nuke
 import NukeUI
 import SwiftUI
@@ -34,4 +33,3 @@ struct MacTitleLogo: View {
         return PosterImageCache.displayRequest(url: url, pointSize: size, scale: displayScale)
     }
 }
-#endif

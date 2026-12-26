@@ -175,18 +175,12 @@ final class DetailEditionSelectionTests: XCTestCase {
         XCTAssertEqual(shown(pinned: 32, edition: "director_cut", quality: "1080p"), 32)
     }
 
-    /// Version opens only when the current edition has a choice.
-    func testVersionOpensOnlyWithTwoFilesInTheEdition() {
-        let byId = Dictionary(uniqueKeysWithValues: versions.map { ($0.fileId, $0) })
-        XCTAssertFalse(DetailPlaybackFormatting.shouldEnableVersionSelector(versions: versions, currentVersion: byId[18]))
-        XCTAssertTrue(DetailPlaybackFormatting.shouldEnableVersionSelector(versions: versions, currentVersion: byId[185]))
-    }
-
     /// Within a cut Auto preserves the server's file order without re-sorting
     /// and applies only the local resolution cap. The last-played file breaks no tie.
     func testAutoFollowsTheServersFileOrder() {
         let files = decode("""
         [
+          { "file_id": 38, "resolution": "720p" },
           { "file_id": 43, "resolution": "4320p" },
           { "file_id": 42, "resolution": "2160p", "hdr": true, "file_size": 60 },
           { "file_id": 41, "resolution": "2160p", "hdr": true, "file_size": 40 },
@@ -206,6 +200,7 @@ final class DetailEditionSelectionTests: XCTestCase {
         XCTAssertEqual(auto([43, 42, 41, 40]), 43)
         XCTAssertEqual(auto([42, 41], lastFileId: 41), 42, "first in server order, not last-played")
         XCTAssertEqual(auto([43, 40, 39], quality: "1080p"), 39, "first fitting file under local cap")
+        XCTAssertEqual(auto([38, 43]), 38, "a smaller file listed first is not passed over for a better one")
     }
 
     /// A file of unknown resolution never fits a cap: one above the cap

@@ -12,32 +12,6 @@ final class OverlayPrefsStoreTests: XCTestCase {
     /// A saved document that differs from the registry defaults.
     nonisolated private static let savedDocument = #"{"version":2,"preset":"minimal","order":[],"items":{}}"#
 
-    func testServerWithoutCanonicalSettingsReportsUpdateRequired() async throws {
-        let stub = StubURLProtocol.Handler()
-        stub.route(StubURLProtocol.pathSuffix(Self.configPath)) { _ in
-            .json(#"{"enabled":true,"quick_actions_enabled":false,"quick_actions_default":"both"}"#)
-        }
-        // The router's own 404: the canonical routes are not mounted.
-        stub.route(StubURLProtocol.pathSuffix(Self.effectivePath)) { _ in
-            .text("404 page not found", status: 404)
-        }
-        let (api, _) = try await makeAPI(stub: stub, profileId: "profile-a")
-        let store = OverlayPrefsStore(api: api)
-
-        await store.refresh()
-
-        XCTAssertEqual(store.lastError, UpdateRequirement.serverMessage)
-        XCTAssertEqual(store.prefs, OverlaySchema.buildDefaults())
-        XCTAssertEqual(
-            stub.requests.map(\.path).filter { !$0.hasSuffix(Self.configPath) && !$0.hasSuffix(Self.effectivePath) },
-            [],
-            "no request may fall back to the retired string setting"
-        )
-        XCTAssertTrue(stub.unmatched.isEmpty)
-        let retried = await store.hydrateIfNeeded()
-        XCTAssertTrue(retried, "an update-required answer must not mark the store hydrated")
-    }
-
     func testUpdateRequiredServerRendersTheAdminBaseline() async throws {
         // The router 404 and a settings revision behind this app's contract
         // both mean the user value can't be read; neither may drop the admin
@@ -63,6 +37,7 @@ final class OverlayPrefsStoreTests: XCTestCase {
             XCTAssertNotEqual(store.prefs, OverlaySchema.buildDefaults())
             let retried = await store.hydrateIfNeeded()
             XCTAssertTrue(retried, "an update-required answer must not mark the store hydrated")
+            XCTAssertTrue(stub.unmatched.isEmpty, "no request may fall back to the retired string setting")
         }
     }
 

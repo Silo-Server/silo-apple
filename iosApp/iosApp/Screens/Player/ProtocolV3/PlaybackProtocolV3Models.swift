@@ -358,6 +358,9 @@ struct PlaybackV3StartRequest: Codable, Equatable {
     /// alongside the feature.
     var bandwidthEstimateSource: String? = nil
     var learnedLimit: String? = nil
+    /// `tv` for a play started from a TV channel's tune; omitted for a
+    /// library play. The server requires `progressPersistence` `client` with it.
+    var origin: String? = nil
     /// `regular` or `direct`, set when the body is encoded
     /// (``applying(_:)``). Nil names no transport, which plans as regular
     /// and is all a server from before Direct connections accepts.

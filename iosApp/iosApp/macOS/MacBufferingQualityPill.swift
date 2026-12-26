@@ -1,4 +1,3 @@
-#if os(macOS)
 import SwiftUI
 
 /// The macOS buffering pill: "Playback keeps buffering" with **Lower quality**
@@ -42,5 +41,4 @@ struct MacBufferingQualityPill: View {
         .frame(width: 900)
         .background(Color.gray)
 }
-#endif
 #endif

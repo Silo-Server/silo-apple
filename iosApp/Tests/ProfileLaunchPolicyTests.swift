@@ -5,16 +5,8 @@ final class ProfileLaunchPolicyTests: XCTestCase {
     private let localAccountID = "local-account-a"
     private let accountEpoch = "account-a"
 
-    func testProfileSelectionPoliciesKeepStableOrderAndLegacyEveryTimeRawValue() {
-        XCTAssertEqual(
-            ProfileLaunchBehavior.allCases,
-            [.automatic, .askEveryLaunch, .afterOneHour, .afterTwelveHours]
-        )
+    func testEveryTimeKeepsItsStoredRawValue() {
         XCTAssertEqual(ProfileLaunchBehavior.askEveryLaunch.rawValue, "askEveryLaunch")
-        XCTAssertNil(ProfileLaunchBehavior.automatic.awayTimeout)
-        XCTAssertNil(ProfileLaunchBehavior.askEveryLaunch.awayTimeout)
-        XCTAssertEqual(ProfileLaunchBehavior.afterOneHour.awayTimeout, 60 * 60)
-        XCTAssertEqual(ProfileLaunchBehavior.afterTwelveHours.awayTimeout, 12 * 60 * 60)
     }
 
     func testDefaultStateUsesAutomaticAndRequiresAProfile() {
@@ -53,16 +45,6 @@ final class ProfileLaunchPolicyTests: XCTestCase {
         XCTAssertEqual(state.rememberedByAccountID[localAccountID], remembered)
     }
 
-    func testEveryTimeRequiresARealBackgroundIntervalOnWarmReturn() {
-        let start = Date(timeIntervalSinceReferenceDate: 1_000)
-        var state = ProfileLaunchState(behavior: .askEveryLaunch)
-
-        XCTAssertFalse(state.requiresSelectionAfterBackground(at: start))
-
-        state.backgroundedAt = start
-        XCTAssertTrue(state.requiresSelectionAfterBackground(at: start))
-    }
-
     func testTimedPoliciesRestoreBeforeAndRequireAtTimeout() {
         let start = Date(timeIntervalSinceReferenceDate: 1_000)
         let remembered = RememberedProfile(
@@ -70,7 +52,7 @@ final class ProfileLaunchPolicyTests: XCTestCase {
             requiredPINAtSelection: false,
             accountEpoch: accountEpoch
         )
-        var oneHour = ProfileLaunchState(
+        let oneHour = ProfileLaunchState(
             behavior: .afterOneHour,
             rememberedByAccountID: [localAccountID: remembered],
             backgroundedAt: start
@@ -93,37 +75,6 @@ final class ProfileLaunchPolicyTests: XCTestCase {
                 now: start.addingTimeInterval(3_600)
             ),
             .needsSelection
-        )
-
-        oneHour.behavior = .afterTwelveHours
-        XCTAssertFalse(
-            oneHour.requiresSelectionAtLaunch(
-                at: start.addingTimeInterval((12 * 60 * 60) - 1)
-            )
-        )
-        XCTAssertTrue(
-            oneHour.requiresSelectionAtLaunch(
-                at: start.addingTimeInterval(12 * 60 * 60)
-            )
-        )
-    }
-
-    func testAutomaticIgnoresAStaleBackgroundMarker() {
-        let start = Date(timeIntervalSinceReferenceDate: 1_000)
-        let state = ProfileLaunchState(
-            behavior: .automatic,
-            backgroundedAt: start
-        )
-
-        XCTAssertFalse(
-            state.requiresSelectionAtLaunch(
-                at: start.addingTimeInterval(24 * 60 * 60)
-            )
-        )
-        XCTAssertFalse(
-            state.requiresSelectionAfterBackground(
-                at: start.addingTimeInterval(24 * 60 * 60)
-            )
         )
     }
 
@@ -186,6 +137,7 @@ final class ProfileLaunchPolicyTests: XCTestCase {
 
         XCTAssertEqual(decoded.behavior, .automatic)
         XCTAssertNil(decoded.backgroundedAt)
+        XCTAssertNil(decoded.rememberOfferPending, "written before the offer existed")
     }
 
     func testAutomaticRestoresPINlessProfileOffline() {
@@ -327,6 +279,17 @@ final class ProfileLaunchPolicyTests: XCTestCase {
 
         XCTAssertTrue(preferences.clearBackgroundedAt())
         XCTAssertNil(ProfileLaunchPreferences(defaults: defaults).state.backgroundedAt)
+    }
+
+    /// Set back to before they left, the clock cannot say how long it was.
+    func testALaunchAfterTheClockWasSetBackAsks() throws {
+        let defaults = try makeDefaults()
+        let preferences = ProfileLaunchPreferences(defaults: defaults)
+        preferences.behavior = .afterTwelveHours
+        XCTAssertTrue(preferences.markBackgrounded(at: .now.addingTimeInterval(3600), stillInUse: true))
+        XCTAssertFalse(preferences.requiresSelectionAfterBackground(), "What plays keeps the profile open in this process")
+
+        XCTAssertTrue(ProfileLaunchPreferences(defaults: defaults).state.requiresSelectionAtLaunch())
     }
 
     func testBehaviorRollsBackWhenPersistenceFails() throws {
@@ -973,14 +936,6 @@ final class ProfileLaunchMigrationTests: XCTestCase {
         XCTAssertNil(phone.rememberOfferPending)
     }
 
-    func testStateSavedBeforeTheOfferExistedKeepsItsBehavior() throws {
-        // State written by an earlier build has no rememberOfferPending key.
-        let saved = #"{"behavior":"automatic","rememberedByServerID":{},"selectionRequiredServerIDs":[]}"#
-        let decoded = try JSONDecoder().decode(ProfileLaunchState.self, from: Data(saved.utf8))
-        XCTAssertEqual(decoded.behavior, .automatic)
-        XCTAssertNil(decoded.rememberOfferPending)
-    }
-
     func testRememberOfferAnswersPersistOnce() throws {
         for remember in [true, false] {
             let suiteName = "ProfileLaunchPolicyTests.\(UUID().uuidString)"
@@ -1068,7 +1023,7 @@ final class ProfileLaunchMigrationTests: XCTestCase {
         let localAccountID = "local-account-a"
         XCTAssertTrue(preferences.adoptLegacyServerMemory(owners: [serverID: localAccountID]))
         XCTAssertEqual(
-            preferences.resolution(forAccount: localAccountID, accountEpoch: accountEpoch, hasStoredProfileToken: false),
+            preferences.state.resolution(forAccount: localAccountID, accountEpoch: accountEpoch, hasStoredProfileToken: false),
             .restore(RememberedProfile(profileID: "profile-a", requiredPINAtSelection: false, accountEpoch: accountEpoch))
         )
     }

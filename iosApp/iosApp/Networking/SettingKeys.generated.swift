@@ -135,6 +135,14 @@ public enum SettingKey: String, CaseIterable, Sendable {
     case searchMediaScope = "search.media_scope"
     /// Match device caption settings
     case subtitleMatchesDevice = "subtitle.matches_device"
+    /// Last channel
+    case tvLastChannel = "tv.last_channel"
+    /// Live TV buffer
+    case tvLiveBufferSeconds = "tv.live_buffer_seconds"
+    /// Channel logos on screen
+    case tvOnScreenLogos = "tv.on_screen_logos"
+    /// TV time zone
+    case tvTimezone = "tv.timezone"
     /// App language
     case uiAppLanguage = "ui.app_language"
     /// Poster badges
@@ -149,6 +157,8 @@ public enum SettingKey: String, CaseIterable, Sendable {
     case uiCardQuickActionsEnabled = "ui.card_quick_actions_enabled"
     /// Episode counts on unstarted shows
     case uiCardUnstartedEpisodeCounts = "ui.card_unstarted_episode_counts"
+    /// Custom poster badges
+    case uiCustomCardOverlays = "ui.custom_card_overlays"
     /// Custom CSS
     case uiCustomCss = "ui.custom_css"
     /// Custom theme variables
@@ -190,7 +200,7 @@ public enum SettingKey: String, CaseIterable, Sendable {
 }
 
 public extension SettingKey {
-    static let revision = 37
+    static let revision = 39
 
     /// Keys the server stores. The rest never leave the device.
     static let remote: [SettingKey] = [
@@ -240,6 +250,10 @@ public extension SettingKey {
         .playerVideoSkipForwardSeconds,
         .requestsWatchlistAutoRequest,
         .searchMediaScope,
+        .tvLastChannel,
+        .tvLiveBufferSeconds,
+        .tvOnScreenLogos,
+        .tvTimezone,
         .uiAppLanguage,
         .uiCardOverlays,
         .uiCardOverlaysEnabled,
@@ -247,6 +261,7 @@ public extension SettingKey {
         .uiCardQuickActions,
         .uiCardQuickActionsEnabled,
         .uiCardUnstartedEpisodeCounts,
+        .uiCustomCardOverlays,
         .uiCustomCss,
         .uiCustomThemeVars,
         .uiDateFormat,
@@ -295,6 +310,7 @@ public extension SettingKey {
     static let serverLocal: Set<SettingKey> = [
         .navShortcuts,
         .uiCardOverlays,
+        .uiCustomCardOverlays,
         .uiDisabledLibraryIds,
         .uiLibraryOrder,
         .uiSidebarPins,

@@ -67,9 +67,7 @@ struct HomeCollectionsRow: View {
                 collection: collection,
                 // The page's poster width, where it sets one, so these
                 // cards match the title rails around them.
-                cardWidthOverride: cardWidths.map {
-                    $0.poster * UICustomizationPreferences.shared.cardPresentation.posterSize.scale
-                } ?? HomeFeedRow.posterWidth,
+                cardWidthOverride: HomeFeedRow.posterWidth(cardWidths),
                 showItemCount: showsCount,
                 byline: byline
             )
@@ -83,13 +81,17 @@ struct HomeCollectionsRow: View {
 
     /// Decode the next posters before a swipe brings them into view.
     private func warmCards(after index: Int) {
-        ArtworkLookahead.warmCards(after: index, in: section.collections, artwork: Self.cardArtwork)
+        ArtworkLookahead.warmCards(after: index, in: section.collections) {
+            Self.cardArtwork(for: $0, cardWidths: cardWidths)
+        }
     }
 
     /// The poster a card in this row draws, at the size it draws it.
-    static func cardArtwork(for card: SectionCollectionCard) -> CardArtwork? {
+    static func cardArtwork(for card: SectionCollectionCard, cardWidths: HomeFeedCardWidths?) -> CardArtwork? {
         guard let url = card.posterUrl else { return nil }
-        return CardArtwork(url: url, pointSize: LibraryCollectionCard.artworkSize(width: HomeFeedRow.posterWidth))
+        return CardArtwork(
+            url: url, pointSize: LibraryCollectionCard.artworkSize(width: HomeFeedRow.posterWidth(cardWidths))
+        )
     }
 }
 #endif

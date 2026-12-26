@@ -10,15 +10,25 @@ struct TVPlayerTransportCluster: View {
     /// button out of the focus graph so a Down press/swipe on the puck finds
     /// no target and focus stays on the scrub.
     var allowsFocus: Bool = true
+    /// Set while the player shows a TV channel: the row then carries the
+    /// channel's own controls.
+    var channelSession: LiveChannelSession? = nil
+    var onShowChannels: () -> Void = {}
+    var onShowGuide: () -> Void = {}
 
     @FocusState.Binding var focusedButton: FocusTarget?
 
     enum FocusTarget: Hashable {
         case skipBack, playPause, skipForward, nextUp, menu(TVPlayerMenu), dismiss
+        case goLive, channelDown, channelUp, channels, guide
 
         @MainActor
         func isAvailable(in player: PlayerViewModel) -> Bool {
             switch self {
+            case .goLive: liveChannelIsBehind(player)
+            case .channelDown, .channelUp:
+                player.liveChannelSession.map { LiveTVStore.shared.canStep(from: $0.channelId) } == true
+            case .channels, .guide: player.isLiveChannelPlayback
             case .nextUp: player.canShowNextUpScreen
             case .menu(let menu): TVPlayerMenu.controls(for: player).contains(menu)
             default: true
@@ -34,6 +44,11 @@ struct TVPlayerTransportCluster: View {
             case .nextUp: "player.next"
             case .menu(let menu): "player.\(menu)"
             case .dismiss: "player.close"
+            case .goLive: "player.go-live"
+            case .channelDown: "player.channel-down"
+            case .channelUp: "player.channel-up"
+            case .channels: "player.channels"
+            case .guide: "player.guide"
             }
         }
     }
@@ -75,9 +90,9 @@ struct TVPlayerTransportCluster: View {
             ) { viewModel.skipBackward() }
 
             iconButton(
-                systemName: viewModel.isPlaying ? "pause.fill" : "play.fill",
+                systemName: viewModel.offersPause ? "pause.fill" : "play.fill",
                 focus: .playPause,
-                accessibilityLabel: Text(viewModel.isPlaying ? LocalizedStringResource.playerAudioPause : .playerAudioPlay),
+                accessibilityLabel: Text(viewModel.offersPause ? LocalizedStringResource.playerAudioPause : .playerAudioPlay),
                 isPrimary: true
             ) { viewModel.togglePlayPause() }
 
@@ -91,6 +106,44 @@ struct TVPlayerTransportCluster: View {
 
     private var secondaryRow: some View {
         HStack(spacing: 10) {
+            if let channelSession {
+                // Offered only while the viewer is behind the channel: at
+                // the live point there is nowhere to go.
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    if liveChannelIsBehind(viewModel, at: context.date) {
+                        labeledButton(
+                            systemName: "dot.radiowaves.left.and.right",
+                            title: .tvPlayerGoLive,
+                            focus: .goLive
+                        ) {
+                            viewModel.goToLiveChannelPoint()
+                        }
+                    }
+                }
+                if LiveTVStore.shared.canStep(from: channelSession.channelId) {
+                    iconButton(
+                        systemName: "chevron.up", focus: .channelDown,
+                        accessibilityLabel: Text(.tvPlayerChannelDown)
+                    ) { LiveTVStore.shared.stepChannel(-1) }
+                    iconButton(
+                        systemName: "chevron.down", focus: .channelUp,
+                        accessibilityLabel: Text(.tvPlayerChannelUp)
+                    ) { LiveTVStore.shared.stepChannel(1) }
+                }
+                labeledButton(
+                    systemName: "tablecells",
+                    title: .tvGuideGuide,
+                    focus: .guide,
+                    action: onShowGuide
+                )
+                // The browser can search beyond a single channel or a partial lineup.
+                labeledButton(
+                    systemName: "list.bullet",
+                    title: .tvPlayerChannels,
+                    focus: .channels,
+                    action: onShowChannels
+                )
+            }
             if viewModel.canShowNextUpScreen {
                 iconButton(
                     systemName: "forward.end.fill",
@@ -176,7 +229,7 @@ struct TVPlayerTransportCluster: View {
         let isFocused = focusedButton == focus && !viewModel.isHUDPresented
         let isOpen = viewModel.isHUDPresented && focus == .menu(viewModel.tvMenu)
 
-        HStack(spacing: 10) {
+        HStack(spacing: channelSession == nil ? 10 : 7) {
             Image(systemName: systemName)
                 .font(.system(size: Self.secondarySymbolSize, weight: .semibold))
             Text(title)
@@ -185,7 +238,7 @@ struct TVPlayerTransportCluster: View {
                 .minimumScaleFactor(0.8)
         }
         .foregroundStyle(isFocused ? Color.black : Color.white)
-        .padding(.horizontal, 19)
+        .padding(.horizontal, channelSession == nil ? 19 : 14)
         .frame(height: Self.buttonSize)
         .background(
             Capsule().fill(isFocused ? Color.white : isOpen ? Color.white.opacity(0.22) : Color.black.opacity(0.35))

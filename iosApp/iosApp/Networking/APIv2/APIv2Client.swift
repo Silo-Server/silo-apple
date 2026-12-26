@@ -1445,6 +1445,16 @@ struct APIv2Client: Sendable {
         await tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: auth) != nil
     }
 
+    /// Whether a request of `owner` failed with `error` because another login
+    /// or profile took over. The server in use then can also have refused it
+    /// first, on its own account: one that needs an update refuses everything.
+    func wasReplaced(_ owner: CapturedOrdinaryRequestAuth, after error: Error) async -> Bool {
+        switch error {
+        case HTTPError.requestIdentityChanged, HTTPError.authorityChanged, is APIv2OwnerChangedBeforeDispatch: true
+        default: await !isCurrentOwner(owner)
+        }
+    }
+
     /// Sends one request with a caller-built body under `auth` and returns the
     /// undecoded 2xx response; the caller asserts the exact status. A non-2xx
     /// answer throws `APIv2Error`. Never retried here.

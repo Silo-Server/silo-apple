@@ -74,16 +74,9 @@ final class SessionBootstrap {
     /// probe the keychain instead and wait for unlock only when it reports
     /// `errSecInteractionNotAllowed` (before first unlock after a reboot).
     static func waitForAfterFirstUnlockKeychain(
-        isKeychainLocked: @escaping @MainActor () -> Bool = { SessionBootstrap.isAccountStoreKeychainLocked() },
-        unlockNotifications: AsyncStream<Void>? = nil
+        isKeychainLocked: @escaping @MainActor () -> Bool = { SessionBootstrap.isAccountStoreKeychainLocked() }
     ) async {
         guard isKeychainLocked() else { return }
-        if let unlockNotifications {
-            for await _ in unlockNotifications {
-                if !isKeychainLocked() { return }
-            }
-            return
-        }
         // Observing starts before re-checking, so an unlock in between is seen.
         let unlocks = NotificationCenter.default.notifications(
             named: UIApplication.protectedDataDidBecomeAvailableNotification

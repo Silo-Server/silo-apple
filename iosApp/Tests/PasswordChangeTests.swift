@@ -303,7 +303,7 @@ final class PasswordChangeTests: XCTestCase {
 
         account = SignedInAccount(serverID: "server", accountID: "1")
         router.showPasswordChange()
-        router.resetToLogin()
+        router.resetAfterServerResolution(to: .needsLogin)
         router.showProfileSelection()
         XCTAssertEqual(router.authState, .needsProfile)
     }

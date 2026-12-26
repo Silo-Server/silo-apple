@@ -395,9 +395,13 @@ final class TVControlReceiver {
         if !isSwappingIdentityForHandoff, router?.presentedPlayer == nil, pendingHandoff == nil {
             clearRemoteTransition()
         }
-        refreshStandbyState()
-        broadcastState()
-        setPlaybackAdvertised(false)
+        // The incoming title already owns the presentation. Sending idle
+        // here would disconnect a phone before that player can register.
+        if !viewModel.isLiveChannelPlayback || router?.presentedPlayer == nil {
+            refreshStandbyState()
+            broadcastState()
+            setPlaybackAdvertised(false)
+        }
         switch SiloControlReceiverPolicy.playerExit(
             playerGeneration: endingGeneration,
             activeGeneration: RemotePlaybackIdentityManager.shared.activeIdentity?.generationID,
@@ -898,6 +902,10 @@ final class TVControlReceiver {
         } else if manager.activeIdentity != nil {
             stopRemotePlayback(preserveTransition: true)
         }
+        // A live stream has no registered library model. Its grant still
+        // belongs to the outgoing profile, including while it is docked.
+        let stream = LiveTVStore.shared.stream
+        await stream.stopBeforeSwitch {}
         // Also covers a stop an earlier, replaced handoff started.
         if let cleanup = playerCleanupTask {
             await cleanup.value
@@ -906,7 +914,7 @@ final class TVControlReceiver {
         try Task.checkCancellation()
         // Something started playing on the TV meanwhile; swapping the identity
         // now would strand that player's session instead.
-        guard playerViewModel == nil else { throw PlaybackStartedDuringHandoff() }
+        guard playerViewModel == nil, stream.channel == nil else { throw PlaybackStartedDuringHandoff() }
         if manager.activeIdentity != nil {
             await manager.end()
         }
@@ -928,7 +936,7 @@ final class TVControlReceiver {
     ) -> SiloControlNowPlayingSummary? {
         let nowPlaying = nowPlayingSummary()
         let needsConsent = SiloControlReceiverPolicy.needsReplaceConfirmation(
-            titleOnScreen: isTitleOnScreen,
+            titleOnScreen: isTitleOnScreen || LiveTVStore.shared.stream.channel != nil,
             playingUnderOfferedProfile: isPlaying(underProfileOf: offer),
             replaceConfirmed: SiloControlReceiverPolicy.confirmationCovers(
                 onScreenContentId: nowPlaying.contentId,
@@ -1015,6 +1023,7 @@ final class TVControlReceiver {
 
     private func nowPlayingSummary() -> SiloControlNowPlayingSummary {
         let state = playerViewModel?.makeSiloControlPlaybackState(contentId: playerContentId)
+        let channel = LiveTVStore.shared.stream.channel
         let identity = RemotePlaybackIdentityManager.shared.activeIdentity
         let startedByPhone = identity != nil && playerHandoffGeneration == identity?.generationID
         // Under a borrowed identity only its own name is right. Phones that
@@ -1022,8 +1031,8 @@ final class TVControlReceiver {
         // says "Someone" rather than naming the TV's own profile.
         let profileName = identity.map(\.profileName) ?? CurrentProfileStore.shared.profile?.name
         return SiloControlNowPlayingSummary(
-            contentId: state?.contentId ?? playerContentId,
-            title: state?.title ?? "a title", // i18n-ignore: sent to the phone (D44, D50)
+            contentId: state?.contentId ?? playerContentId ?? channel?.id,
+            title: state?.title ?? channel?.displayName ?? "a title", // i18n-ignore: sent to the phone (D44, D50)
             subtitle: state?.subtitle,
             profileName: profileName,
             controllerName: startedByPhone ? identity?.controllerDeviceName : nil
@@ -1091,6 +1100,7 @@ final class TVControlReceiver {
                playerGeneration: playerHandoffGeneration, activeGeneration: generation,
                playerIsDisposed: player.needsReplacementForPresentation,
                playerIsWatchParty: player.isWatchPartyPlayback,
+               playerIsChannel: player.isLiveChannelPlayback,
                launchUsesOwnIdentity: launchUsesOwnIdentity
            ) {
             readyTimeoutTask?.cancel()
@@ -1123,6 +1133,11 @@ final class TVControlReceiver {
             posterURL: cachedDetail?.posterUrl,
             backdropURL: cachedDetail?.backdropUrl
         )
+        // Queue the new presentation before stopping either channel mode.
+        // The root waits for both grant retirement and cover dismissal.
+        if router?.presentedPlayer != nil {
+            LiveTVStore.shared.stream.stop()
+        }
         broadcast(.state(placeholderState(contentId: playback.contentId, title: resolvedTitle ?? "Loading", isLoading: true))) // i18n-ignore: sent to the phone, English (D44)
     }
 
@@ -1248,6 +1263,7 @@ final class TVControlReceiver {
             isSwappingIdentityForHandoff = false
             clearRemoteTransition()
         }
+        LiveTVStore.shared.stream.stop()
         playerViewModel?.onSiloControlStateChange = nil
         playerViewModel?.stopAndClose()
         playerViewModel = nil

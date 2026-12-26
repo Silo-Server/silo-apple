@@ -245,10 +245,10 @@ struct ForYouDockedView: View {
                     ForEach(sections) { section in
                         SectionRow(
                             section: section,
-                            onItemTap: { destinationContentId, item in
+                            onItemTap: { item in
                                 router.navigate(
                                     to: .itemDetail(
-                                        destinationContentId: destinationContentId,
+                                        destinationContentId: item.contentId,
                                         sectionItem: item
                                     )
                                 )

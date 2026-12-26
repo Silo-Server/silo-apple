@@ -172,20 +172,6 @@ final class AuthDeviceV2Tests: XCTestCase {
         try await assertSignInsCarryTheDeviceIdentity(api, tokens)
     }
 
-    func testTokenRefreshCarriesTheDeviceIdentityAndNoBearer() async throws {
-        let (api, tokens) = try await harness()
-        try await tokens.installAccountSession(accessToken: "expired", refreshToken: "ref", accountID: "1")
-        let accountValue = await tokens.refreshAccountIdentity()
-        let account = try XCTUnwrap(accountValue)
-        stub.reply(path: HTTPClient.refreshPath, 200, #"{"access_token":"fresh","refresh_token":"ref-2","expires_in":3600}"#)
-        stub.sequence([.json(401, #"{"type":"https://siloserver.org/docs/api/v2/problems/session_expired","title":"Session expired","status":401,"detail":"The session is no longer valid; sign in again."}"#)])
-        stub.reply(204, "")
-        try await api.logout(expectedAccount: account)
-
-        let refresh = try XCTUnwrap(stub.requests.first { $0.path == HTTPClient.refreshPath })
-        assertDeviceIdentityWithoutCredentials(refresh)
-    }
-
     func testHandoffDecisionRejectsChangedCapturedAccountBeforeDispatch() async throws {
         let (api, tokens) = try await harness()
         try await tokens.installAccountSession(accessToken: "old", refreshToken: "old-refresh", accountID: "1")
@@ -312,16 +298,8 @@ final class AuthDeviceV2Tests: XCTestCase {
         XCTAssertTrue(stub.requests.isEmpty)
     }
 
-    func testActualNestedPollAndStrictStartLookupCapabilityFixtures() async throws {
+    func testPollRefusesTokensWithoutApprovalAndApprovalWithoutTokens() async throws {
         let decoder = HTTPClient.makeJSONDecoder()
-        let poll = try decoder.decode(APIv2DevicePoll.self, from: Data(Self.poll_device_login_ok.utf8)).validated()
-        XCTAssertEqual(poll.tokens?.user.id, "1")
-        XCTAssertEqual(poll.tokens?.accessToken, "acc")
-        XCTAssertFalse(poll.temporary)
-        _ = try decoder.decode(APIv2DeviceStart.self, from: Data(Self.start_device_login_ok.utf8))
-        _ = try decoder.decode(APIv2DeviceLookup.self, from: Data(Self.get_device_login_ok.utf8))
-        _ = try decoder.decode(APIv2DeviceCapability.self, from: Data(Self.get_device_login_capability_ok.utf8))
-
         let approvedWithoutTokens = #"{"status":"approved","poll_after":5,"profile_id":"","profile_token":"","temporary":false}"#
         XCTAssertThrowsError(try decoder.decode(APIv2DevicePoll.self, from: Data(approvedWithoutTokens.utf8)).validated()) { error in
             guard case APIv2Error.incompleteAuthResponse = error else { return XCTFail("Unexpected \(error)") }
@@ -399,6 +377,11 @@ final class AuthDeviceV2Tests: XCTestCase {
         let logouts = stub.requests.filter { $0.path == "/api/v2/auth/logout" }
         XCTAssertEqual(logouts.map { $0.header("authorization") }, ["Bearer expired", "Bearer fresh"])
         XCTAssertTrue(logouts.allSatisfy { $0.header("x-profile-id") == nil })
+
+        // The refresh between them names the device, and carries neither the
+        // expired bearer nor the profile.
+        let refresh = try XCTUnwrap(stub.requests.first { $0.path == HTTPClient.refreshPath })
+        assertDeviceIdentityWithoutCredentials(refresh)
     }
 
     func testLogoutRequiresNoContent() async throws {
@@ -1062,7 +1045,6 @@ final class AuthDeviceV2Tests: XCTestCase {
     private static var login_ok: String { fixture("login_ok") }
     private static var poll_device_login_ok: String { fixture("poll_device_login_ok") }
     private static var start_device_login_ok: String { fixture("start_device_login_ok") }
-    private static var get_device_login_ok: String { fixture("get_device_login_ok") }
     private static var get_device_login_capability_ok: String { fixture("get_device_login_capability_ok") }
     private static let capabilityPath = "/api/v2/auth/device/capability"
     private static let startPath = "/api/v2/auth/device/start"

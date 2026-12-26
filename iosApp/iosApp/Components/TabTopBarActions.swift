@@ -28,13 +28,12 @@ extension View {
     /// these items natively across horizontal and vertical edge bars.
     func siloRootToolbar(
         showsSearch: Bool = true,
-        isEnabled: Bool = true,
-        minimizesNavigationBar: Bool = true
+        isEnabled: Bool = true
     ) -> some View {
         modifier(SiloRootToolbarModifier(
             showsSearch: showsSearch,
             isEnabled: isEnabled,
-            minimizesNavigationBar: minimizesNavigationBar,
+            minimizesNavigationBar: true,
             hasLeadingAction: false,
             leadingAction: EmptyView()
         ))
@@ -44,17 +43,14 @@ extension View {
     /// leading control grouped into the primary action pill (ahead of Search
     /// and Remote), keeping vertical edge bars compact and evenly spaced.
     func siloRootToolbar<LeadingAction: View>(
-        showsSearch: Bool = true,
-        isEnabled: Bool = true,
         minimizesNavigationBar: Bool = true,
-        showsLeadingAction: Bool = true,
         @ViewBuilder leadingAction: () -> LeadingAction
     ) -> some View {
         modifier(SiloRootToolbarModifier(
-            showsSearch: showsSearch,
-            isEnabled: isEnabled,
+            showsSearch: true,
+            isEnabled: true,
             minimizesNavigationBar: minimizesNavigationBar,
-            hasLeadingAction: showsLeadingAction,
+            hasLeadingAction: true,
             leadingAction: leadingAction()
         ))
     }
@@ -327,13 +323,19 @@ private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
 }
 #endif
 
+#if os(iOS)
+extension EnvironmentValues {
+    @Entry var hasCalendarTab = true
+}
+#endif
+
 /// The iOS toolbar popover and Mac sidebar menu share the same actions.
 struct ProfileAvatarMenu: View {
+    #if os(iOS)
+    @Environment(\.hasCalendarTab) private var hasCalendarTab
+    #endif
     @Environment(AppRouter.self) private var router
     let profile: UserProfile?
-    /// Shows the profile name beside the avatar as a full-width row, for the
-    /// Mac sidebar.
-    var showsName = false
     #if os(iOS)
     @State private var isPresented = false
     /// The header was tapped. iOS drops a sheet presented while this menu is
@@ -343,7 +345,6 @@ struct ProfileAvatarMenu: View {
     #endif
     let onOpenSettings: () -> Void
     let onOpenRequests: () -> Void
-    var onOpenWatchParty: (() -> Void)? = nil
     let onSignOut: () -> Void
     private let directory = AccountDirectory.shared
 
@@ -355,6 +356,14 @@ struct ProfileAvatarMenu: View {
 
     private var showsWatchParty: Bool {
         WatchPartyEntry.showsMenuEntry
+    }
+
+    /// Whether the menu has a group above the account's own actions.
+    private var showsFeatures: Bool {
+        #if os(iOS)
+        if !hasCalendarTab { return true }
+        #endif
+        return requestsEnabled || showsWatchParty || LiveTVFeatureStore.shared.isEnabled
     }
 
     private func menuButton(
@@ -385,6 +394,20 @@ struct ProfileAvatarMenu: View {
 
     @ViewBuilder
     private var featureActions: some View {
+        if LiveTVFeatureStore.shared.isEnabled {
+            menuButton(.tvTitle, systemImage: "tv") {
+                #if os(iOS)
+                router.switchTab(to: .liveTV)
+                #else
+                router.navigate(to: .liveTV)
+                #endif
+            }
+        }
+        #if os(iOS)
+        if !hasCalendarTab {
+            menuButton(.topBarCalendar, systemImage: "calendar") { router.navigate(to: .calendar) }
+        }
+        #endif
         if requestsEnabled {
             menuButton(.menuRequests, systemImage: "sparkles", action: onOpenRequests)
         }
@@ -393,11 +416,7 @@ struct ProfileAvatarMenu: View {
                 WatchPartySession.shared.isEngaged ? .watchPartyMenuReturn : .watchPartyMenuOpen,
                 systemImage: "person.3"
             ) {
-                if let onOpenWatchParty {
-                    onOpenWatchParty()
-                } else {
-                    router.navigate(to: .watchParty)
-                }
+                router.navigate(to: .watchParty)
             }
         }
     }
@@ -426,10 +445,6 @@ struct ProfileAvatarMenu: View {
         #endif
     }
 
-    private var avatarFill: Color {
-        showsName ? .siloIconTile : .siloSurfaceVariant
-    }
-
     /// The active server's name, plus the username when the server has more
     /// than one saved account.
     private var serverLine: String? {
@@ -453,7 +468,7 @@ struct ProfileAvatarMenu: View {
             Label {
                 Text(.menuProfileMenuLabel)
             } icon: {
-                ToolbarProfileAvatarIcon(profile: profile, size: avatarSize, backgroundColor: avatarFill)
+                ToolbarProfileAvatarIcon(profile: profile, size: avatarSize, backgroundColor: .siloSurfaceVariant)
             }
         }
         .accessibilityValue(profileName)
@@ -515,7 +530,7 @@ struct ProfileAvatarMenu: View {
         VStack(alignment: .leading, spacing: 0) {
             switcherButton
             Divider().padding(.vertical, 4)
-            if requestsEnabled || showsWatchParty {
+            if showsFeatures {
                 featureActions
                 Divider().padding(.vertical, 4)
             }
@@ -531,7 +546,7 @@ struct ProfileAvatarMenu: View {
     var body: some View {
         let title = [profileName, serverLine].compactMap { $0 }.joined(separator: " · ")
         Menu {
-            if requestsEnabled || showsWatchParty {
+            if showsFeatures {
                 Section(title) { featureActions }
                 Section { accountActions }
             } else {
@@ -541,15 +556,12 @@ struct ProfileAvatarMenu: View {
         } label: {
             avatarLabel
         }
-        #if os(macOS)
         .menuStyle(.button)
         .buttonStyle(.plain)
-        #else
-        .menuStyle(.borderlessButton)
-        #endif
         .accessibilityLabel(.menuProfileMenuLabel)
     }
 
+    /// The avatar and name as a full-width row in the Mac sidebar.
     private var avatarLabel: some View {
         HStack(spacing: SiloTheme.smallPadding) {
             ProfileAvatarView(
@@ -557,19 +569,14 @@ struct ProfileAvatarMenu: View {
                 imageUrl: profile?.avatarImageUrl,
                 name: profile?.name ?? "",
                 size: avatarSize,
-                backgroundColor: avatarFill
+                backgroundColor: .siloIconTile
             )
-            .frame(
-                width: showsName ? nil : SiloTheme.topBarIconHitSize,
-                height: SiloTheme.topBarIconHitSize
-            )
-            if showsName {
-                Text(profile?.name ?? "")
-                    .font(.siloHeadline)
-                    .foregroundStyle(Color.siloOnSurface)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-            }
+            .frame(height: SiloTheme.topBarIconHitSize)
+            Text(profile?.name ?? "")
+                .font(.siloHeadline)
+                .foregroundStyle(Color.siloOnSurface)
+                .lineLimit(1)
+            Spacer(minLength: 0)
         }
         .contentShape(Rectangle())
     }

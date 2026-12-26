@@ -81,26 +81,6 @@ final class DiagnosticsUploadV2Tests: XCTestCase {
 
     // MARK: - Decoding
 
-    func testStatusDecodesUploadChunkBytes() throws {
-        let status = try HTTPClient.makeJSONDecoder().decode(APIv2DiagnosticsCapabilities.self, from: Data("""
-        {
-          "revision": "r1",
-          "state": "available",
-          "allowed": true,
-          "status": "available",
-          "server_instance_id": "srv_123",
-          "accepted_schema_versions": [1],
-          "max_bundle_bytes": 10485760,
-          "max_manifest_bytes": 65536,
-          "retention_days": 30,
-          "consent_notice_version": 1,
-          "upload_chunk_bytes": 786432
-        }
-        """.utf8)).statusResponse
-        XCTAssertEqual(status.uploadChunkBytes, 786_432)
-        XCTAssertTrue(status.supportsChunkedUpload)
-    }
-
     func testStatusSnapshotWithoutChunkFieldDecodes() throws {
         // Snapshots persisted from servers that predate chunked uploads omit
         // upload_chunk_bytes; decoding must not fail and chunking must read

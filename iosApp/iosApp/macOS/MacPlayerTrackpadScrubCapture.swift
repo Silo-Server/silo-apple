@@ -1,4 +1,3 @@
-#if os(macOS)
 import AppKit
 import SwiftUI
 
@@ -110,4 +109,3 @@ final class TrackpadScrubCaptureView: NSView {
         return ownsSwipe
     }
 }
-#endif

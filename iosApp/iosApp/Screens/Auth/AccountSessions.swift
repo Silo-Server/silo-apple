@@ -72,7 +72,9 @@ enum AccountSessions {
         // whose account was just signed out loads none until one is chosen.
         if await stores.tokenStore.refreshAccountIdentity()?.localAccountId != localAccountId,
            !stores.needsSignIn(localAccountId, onServer: serverId) {
-            try await select(account: localAccountId, onServer: serverId, using: stores)
+            try await LiveTVStore.retiringStream(of: stores.tokenStore) {
+                try await select(account: localAccountId, onServer: serverId, using: stores)
+            }
         }
         guard !stores.needsSignIn(localAccountId, onServer: serverId) else { throw AccountSwitchError.signInRequired }
     }

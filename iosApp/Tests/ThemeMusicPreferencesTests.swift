@@ -113,7 +113,7 @@ extension ThemeMusicPreferencesTests {
         await store.refresh()
         transport.holdNextPut = true
         store.setEnabled(true)
-        while transport.heldPut == nil { await Task.yield() }
+        guard await eventually({ transport.heldPut != nil }) else { return XCTFail("the write never started") }
 
         identity = Self.profileB
         transport.stored = [.uiThemeMusicEnabled: (true, "profile")]

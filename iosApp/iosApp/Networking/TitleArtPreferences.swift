@@ -119,10 +119,10 @@ final class TitleArtPreferences {
     /// without the key), and every surface shows logos as before.
     private(set) var setting: TitleArtSetting?
     private(set) var syncState: TitleArtSyncState = .checking
-    private(set) var errorMessage: String?
+    private(set) var errorMessage: LocalizedStringResource?
     /// Set when this refresh could not reach the server and the switches show
     /// the last saved answer instead.
-    private(set) var readErrorMessage: String?
+    private(set) var readErrorMessage: LocalizedStringResource?
 
     /// Whether title pages may show logo art right now. Display surfaces read
     /// only this.
@@ -442,7 +442,7 @@ final class TitleArtPreferences {
         await readEffectiveValueOrLockEditing(context: context, sequence: refreshSequence)
     }
 
-    private func reconcile(afterFailure message: String, queued: Int, context: OperationContext) async {
+    private func reconcile(afterFailure message: LocalizedStringResource, queued: Int, context: OperationContext) async {
         await refresh()
         // A change queued since the failure replaced it; its own outcome is
         // the one to show.
@@ -493,16 +493,16 @@ final class TitleArtPreferences {
         scope == .profile ? .profile : .profileDevice
     }
 
-    static let readFailureMessage = "Couldn't reach the server. Showing the last saved title art setting."
+    static var readFailureMessage: LocalizedStringResource { .settingsTitleArtReadFailed }
 
-    static func writeFailureMessage(for error: Error) -> String {
+    static func writeFailureMessage(for error: Error) -> LocalizedStringResource {
         switch SettingsAPIError.from(error) {
         case .transport:
-            return "Couldn't save the title art setting. Check the connection and try again."
+            return .settingsTitleArtSaveConnection
         case .serverUpgradeRequired, .unknownSetting, .scopeNotAllowed:
-            return "This server can't save the title art setting."
+            return .settingsTitleArtSaveUnsupported
         default:
-            return "The server didn't save the title art setting. Try again."
+            return .settingsTitleArtSaveRejected
         }
     }
 

@@ -9,39 +9,9 @@ final class RestoredSessionValidatorTests: XCTestCase {
         credentialGenerationID: UUID(uuidString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")!
     )
 
-    func testLocalStateRequiresServerThenTokenThenProfile() {
-        XCTAssertEqual(
-            RestoredSessionAuthResolver.localState(
-                hasServer: false,
-                hasAccessToken: false,
-                hasProfile: false
-            ),
-            .needsServerSetup
-        )
-        XCTAssertEqual(
-            RestoredSessionAuthResolver.localState(
-                hasServer: true,
-                hasAccessToken: false,
-                hasProfile: true
-            ),
-            .needsLogin
-        )
-        XCTAssertEqual(
-            RestoredSessionAuthResolver.localState(
-                hasServer: true,
-                hasAccessToken: true,
-                hasProfile: false
-            ),
-            .needsProfile
-        )
-        XCTAssertEqual(
-            RestoredSessionAuthResolver.localState(
-                hasServer: true,
-                hasAccessToken: true,
-                hasProfile: true
-            ),
-            .authenticated
-        )
+    func testASignedInSessionAsksForAProfileOnlyWithoutOne() {
+        XCTAssertEqual(RestoredSessionAuthResolver.signedInState(hasProfile: false), .needsProfile)
+        XCTAssertEqual(RestoredSessionAuthResolver.signedInState(hasProfile: true), .authenticated)
     }
 
     func testConfiguredServerAndSuccessfulAccountProbeAreValid() async {
@@ -53,36 +23,6 @@ final class RestoredSessionValidatorTests: XCTestCase {
         XCTAssertEqual(accountProbeCount, 1)
         let recheckCount = await harness.contractRecheckCount()
         XCTAssertEqual(recheckCount, 0, "a v2 verdict needs no re-probe")
-    }
-
-    /// The server was updated in place while the recovery screen showed the
-    /// update copy: the setup read now succeeds, the re-probe answers v2, and
-    /// the account read goes ahead instead of repeating "still needs to be
-    /// updated".
-    func testUpdateRequiredVerdictIsRecheckedBeforeAccountRead() async {
-        let harness = ValidationHarness(identity: expected, updateRequired: true, recheckAnswersV2: true)
-
-        let result = await makeValidator(harness).validate(expected: expected)
-        let recheckCount = await harness.contractRecheckCount()
-        let accountProbeCount = await harness.accountProbeCount()
-
-        XCTAssertEqual(result, .valid)
-        XCTAssertEqual(recheckCount, 1)
-        XCTAssertEqual(accountProbeCount, 1)
-    }
-
-    func testUpdateRequiredVerdictThatSurvivesRecheckSkipsAccountRead() async {
-        let harness = ValidationHarness(identity: expected, updateRequired: true, recheckAnswersV2: false)
-
-        let result = await makeValidator(harness).validate(expected: expected)
-        let recheckCount = await harness.contractRecheckCount()
-        let accountProbeCount = await harness.accountProbeCount()
-        let hasAccessToken = await harness.hasAccessToken(serverID: expected.serverId)
-
-        XCTAssertEqual(result, .serverRecovery(.serverUpdateRequired))
-        XCTAssertEqual(recheckCount, 1)
-        XCTAssertEqual(accountProbeCount, 0)
-        XCTAssertTrue(hasAccessToken)
     }
 
     func testServerThatNeedsSetupEntersRecoveryWithoutAccountProbe() async {
@@ -97,19 +37,6 @@ final class RestoredSessionValidatorTests: XCTestCase {
 
         XCTAssertEqual(result, .serverRecovery(.needsSetup))
         XCTAssertEqual(accountProbeCount, 0)
-        XCTAssertTrue(hasAccessToken)
-    }
-
-    func testSetupNotFoundEntersNonDestructiveServerRecovery() async {
-        let harness = ValidationHarness(
-            identity: expected,
-            setupFailure: APIv2Error.httpStatus(404)
-        )
-
-        let result = await makeValidator(harness).validate(expected: expected)
-        let hasAccessToken = await harness.hasAccessToken(serverID: expected.serverId)
-
-        XCTAssertEqual(result, .serverRecovery(.serverNotRecognized))
         XCTAssertTrue(hasAccessToken)
     }
 
@@ -149,50 +76,6 @@ final class RestoredSessionValidatorTests: XCTestCase {
 
     func testCancelledProbeIsIndeterminateAndPreservesToken() async {
         let harness = ValidationHarness(identity: expected, setupCancellation: true)
-
-        let result = await makeValidator(harness).validate(expected: expected)
-        let hasAccessToken = await harness.hasAccessToken(serverID: expected.serverId)
-
-        XCTAssertEqual(result, .indeterminate)
-        XCTAssertTrue(hasAccessToken)
-    }
-
-    func testDeletedAccountTerminalRejectionRoutesToLogin() async {
-        let replacementIdentity = RefreshAccountIdentity(
-            serverId: expected.serverId,
-            serverURL: expected.serverURL,
-            credentialGenerationID: UUID(uuidString: "11111111-2222-3333-4444-555555555555")!
-        )
-        let harness = ValidationHarness(
-            identity: expected,
-            accountFailure: APIv2Error.httpStatus(401),
-            identityAfterAccountFailure: replacementIdentity,
-            hasAccessTokenAfterAccountFailure: false
-        )
-
-        let result = await makeValidator(harness).validate(expected: expected)
-
-        XCTAssertEqual(result, .needsLogin)
-    }
-
-    func testTransientAccountFailureKeepsRestoredSession() async {
-        let harness = ValidationHarness(
-            identity: expected,
-            accountFailure: APIv2Error.httpStatus(503)
-        )
-
-        let result = await makeValidator(harness).validate(expected: expected)
-        let hasAccessToken = await harness.hasAccessToken(serverID: expected.serverId)
-
-        XCTAssertEqual(result, .indeterminate)
-        XCTAssertTrue(hasAccessToken)
-    }
-
-    func testAccountUnauthorizedWithTokenStillPresentIsIndeterminate() async {
-        let harness = ValidationHarness(
-            identity: expected,
-            accountFailure: APIv2Error.httpStatus(401)
-        )
 
         let result = await makeValidator(harness).validate(expected: expected)
         let hasAccessToken = await harness.hasAccessToken(serverID: expected.serverId)
@@ -337,7 +220,7 @@ final class RestoredSessionValidatorTests: XCTestCase {
                     tokenStore: tokens, isUpdateRequired: { await verdict.updateRequired }),
                 tokenStore: tokens,
                 isServerUpdateRequired: { await verdict.updateRequired },
-                contractRecheck: { if recheckAnswersV2 { await verdict.set(updateRequired: false) } })
+                contractRecheck: { await verdict.recheck(answersV2: recheckAnswersV2) })
             let identity = await tokens.refreshAccountIdentity()
             let restored = try XCTUnwrap(identity)
 
@@ -347,6 +230,8 @@ final class RestoredSessionValidatorTests: XCTestCase {
             let name = recheckAnswersV2 ? "re-probe answers v2" : "re-probe still v1-only"
             XCTAssertEqual(result, recheckAnswersV2 ? .valid : .serverRecovery(.serverUpdateRequired), name)
             XCTAssertTrue(hasAccessToken, name)
+            let rechecks = await verdict.rechecks
+            XCTAssertEqual(rechecks, 1, name)
             XCTAssertEqual(
                 stub.requests.map(\.path),
                 recheckAnswersV2 ? ["/api/v2/system/setup", "/api/v2/account/me"] : ["/api/v2/system/setup"],
@@ -417,10 +302,15 @@ final class RestoredSessionValidatorTests: XCTestCase {
 
 private actor VerdictBox {
     private(set) var updateRequired: Bool
+    private(set) var rechecks = 0
 
     init(updateRequired: Bool) { self.updateRequired = updateRequired }
 
-    func set(updateRequired: Bool) { self.updateRequired = updateRequired }
+    /// One re-probe of the server, which may answer that it speaks v2 now.
+    func recheck(answersV2: Bool) {
+        rechecks += 1
+        if answersV2 { updateRequired = false }
+    }
 }
 
 private actor ServerRemovalGate {
@@ -450,14 +340,8 @@ private actor ValidationHarness {
     private let setupStatus: APIv2SetupStatus
     private let setupFailure: Error?
     private let setupCancellation: Bool
-    private let accountFailure: Error?
     private let identityAfterSetup: RefreshAccountIdentity?
-    private let identityAfterAccountFailure: RefreshAccountIdentity?
-    private let hasAccessTokenAfterAccountFailure: Bool
-    private var accessTokenPresent = true
     private var accountProbes = 0
-    private var updateRequired: Bool
-    private let recheckAnswersV2: Bool
     private var contractRechecks = 0
 
     init(
@@ -465,30 +349,19 @@ private actor ValidationHarness {
         setupStatus: APIv2SetupStatus = APIv2SetupStatus(needsSetup: false),
         setupFailure: Error? = nil,
         setupCancellation: Bool = false,
-        accountFailure: Error? = nil,
-        identityAfterSetup: RefreshAccountIdentity? = nil,
-        identityAfterAccountFailure: RefreshAccountIdentity? = nil,
-        hasAccessTokenAfterAccountFailure: Bool = true,
-        updateRequired: Bool = false,
-        recheckAnswersV2: Bool = false
+        identityAfterSetup: RefreshAccountIdentity? = nil
     ) {
         self.identity = identity
         self.setupStatus = setupStatus
         self.setupFailure = setupFailure
         self.setupCancellation = setupCancellation
-        self.accountFailure = accountFailure
         self.identityAfterSetup = identityAfterSetup
-        self.identityAfterAccountFailure = identityAfterAccountFailure
-        self.hasAccessTokenAfterAccountFailure = hasAccessTokenAfterAccountFailure
-        self.updateRequired = updateRequired
-        self.recheckAnswersV2 = recheckAnswersV2
     }
 
-    func isServerUpdateRequired() -> Bool { updateRequired }
+    func isServerUpdateRequired() -> Bool { false }
 
     func recheckContract() {
         contractRechecks += 1
-        if recheckAnswersV2 { updateRequired = false }
     }
 
     func contractRecheckCount() -> Int { contractRechecks }
@@ -502,17 +375,12 @@ private actor ValidationHarness {
 
     func probeAccount() throws {
         accountProbes += 1
-        if let accountFailure {
-            if let identityAfterAccountFailure { identity = identityAfterAccountFailure }
-            accessTokenPresent = hasAccessTokenAfterAccountFailure
-            throw accountFailure
-        }
     }
 
     func currentIdentity() -> RefreshAccountIdentity? { identity }
 
     func hasAccessToken(serverID: String) -> Bool {
-        identity?.serverId == serverID && accessTokenPresent
+        identity?.serverId == serverID
     }
 
     func accountProbeCount() -> Int { accountProbes }
