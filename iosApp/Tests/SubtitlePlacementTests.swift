@@ -464,6 +464,100 @@ final class SubtitleMoveSessionTests: XCTestCase {
         XCTAssertTrue(harness.transport.writes().isEmpty, "a refused move is not sent again")
     }
 
+    /// Answers the next saves of the style in turn: true refuses one. Other
+    /// settings are always stored.
+    private func answerStyleSaves(refusing answers: [Bool], on harness: PlayerSettingsHarness) {
+        var answers = answers
+        harness.transport.refuseWrite = { write in
+            guard write.key == .playbackSubtitleAppearance, !answers.isEmpty else { return nil }
+            return answers.removeFirst() ? Self.refusal : nil
+        }
+    }
+
+    /// Sends everything and lets the refusals reach the settings.
+    private func settle(_ harness: PlayerSettingsHarness) async throws {
+        await harness.settings.flushPendingDeviceSettings()
+        try await Task.sleep(for: .milliseconds(100))
+    }
+
+    /// A move made while this device's first own style is still being sent.
+    /// Refused alone it goes back to that style; with it, to the profile's.
+    func testARefusedMoveGoesBackWhileTheDeviceStartsItsOwnStyle() async throws {
+        for answers in [[false, true], [true, true]] {
+            let harness = try await movableHarness()
+            answerStyleSaves(refusing: answers, on: harness)
+            await harness.transport.writeGate.block()
+            let turningOn = Task { await harness.settings.setUnifiedSubtitleDeviceOverrideEnabled(true) }
+            await harness.transport.writeGate.waitUntilEntered()
+            harness.settings.stageSubtitlePlacement(SubtitlePlacement(preset: .bottom, x: 0, y: 60))
+            await harness.transport.writeGate.release()
+            await turningOn.value
+            try await settle(harness)
+            XCTAssertEqual(harness.settings.subtitleAppearance.placement, .normal, "\(answers)")
+            XCTAssertEqual(harness.settings.subtitlePlacementFailures, 1, "\(answers)")
+        }
+    }
+
+    /// A move for the profile, then the switch to this device's own style
+    /// before the server answered. The profile's save goes out first.
+    func testEachScopeGoesBackByItselfWhenTheDeviceStartsItsOwnStyle() async throws {
+        let moved = SubtitlePlacement(preset: .bottom, x: 0, y: 60)
+        for (answers, expected, failures) in [
+            ([true, true], SubtitlePlacement.normal, 1),
+            ([false, true], moved, 0),
+            ([true, false], moved, 0),
+        ] {
+            let harness = try await movableHarness()
+            answerStyleSaves(refusing: answers, on: harness)
+            harness.settings.stageSubtitlePlacement(moved)
+            await harness.settings.setUnifiedSubtitleDeviceOverrideEnabled(true)
+            try await settle(harness)
+            XCTAssertEqual(harness.settings.subtitleAppearance.placement, expected, "\(answers)")
+            XCTAssertEqual(harness.settings.subtitlePlacementFailures, failures, "\(answers)")
+        }
+    }
+
+    /// This device's move is refused after the viewer went back to the
+    /// profile's style, which keeps its place and its own way back.
+    func testAMoveRefusedAfterTheDeviceStyleWasTurnedOffLeavesTheProfileAlone() async throws {
+        let harness = try await movableHarness()
+        await harness.settings.setUnifiedSubtitleDeviceOverrideEnabled(true)
+        try await settle(harness)
+        answerStyleSaves(refusing: [true, true], on: harness)
+        await harness.transport.writeGate.block()
+        harness.settings.stageSubtitlePlacement(SubtitlePlacement(preset: .bottom, x: 0, y: 60))
+        let sending = Task { await harness.settings.flushPendingDeviceSettings() }
+        await harness.transport.writeGate.waitUntilEntered()
+        let turningOff = Task { await harness.settings.setUnifiedSubtitleDeviceOverrideEnabled(false) }
+        for _ in 0..<100 where harness.settings.subtitleUsesDeviceOverride { await Task.yield() }
+        await harness.transport.writeGate.release()
+        await sending.value
+        await turningOff.value
+        try await settle(harness)
+        XCTAssertFalse(harness.settings.subtitleUsesDeviceOverride)
+        XCTAssertEqual(harness.settings.subtitleAppearance.placement, .normal)
+        XCTAssertEqual(harness.settings.subtitlePlacementFailures, 0)
+
+        harness.settings.stageSubtitlePlacement(SubtitlePlacement(preset: .bottom, x: 0, y: 80))
+        try await settle(harness)
+        XCTAssertEqual(harness.settings.subtitleAppearance.placement, .normal)
+        XCTAssertEqual(harness.settings.subtitlePlacementFailures, 1)
+    }
+
+    /// The style change is made before the settings heard of the refusal, so
+    /// it still carries the refused place. That place is never the way back.
+    func testAStyleChangeRightAfterARefusedMoveDoesNotKeepIt() async throws {
+        let harness = try await movableHarness()
+        answerStyleSaves(refusing: [true, true], on: harness)
+        harness.settings.stageSubtitlePlacement(SubtitlePlacement(preset: .bottom, x: 0, y: 60))
+        var restyled = harness.settings.subtitleAppearance
+        restyled.fontSize = .small
+        await harness.settings.flushPendingDeviceSettings()
+        harness.settings.stageSubtitleAppearance(restyled)
+        try await settle(harness)
+        XCTAssertEqual(harness.settings.subtitleAppearance.placement, .normal)
+    }
+
     func testAMoveIsStillSavedForTheProfileWhenTheDeviceStartsItsOwnStyle() async throws {
         let harness = try await movableHarness()
         harness.settings.stageSubtitlePlacement(SubtitlePlacement(preset: .bottom, x: 0, y: 60))

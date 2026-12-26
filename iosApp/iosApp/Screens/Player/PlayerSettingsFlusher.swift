@@ -352,6 +352,24 @@ struct PendingSettingWrite: Equatable, Codable {
     }
 }
 
+/// What the server is known to hold for one setting while changes to it are on
+/// their way, and which scopes refused their latest change.
+struct SettingBaseline {
+    private var confirmed: [PlayerSettingWriteScope: SettingJSONValue] = [:]
+    var refused: Set<PlayerSettingWriteScope> = []
+
+    /// The server holds `value` at `scope`, or nothing when nil.
+    mutating func confirm(_ value: SettingJSONValue?, at scope: PlayerSettingWriteScope) {
+        confirmed[scope] = value
+        refused.remove(scope)
+    }
+
+    /// What applies at `scope`. A device without its own value uses the profile's.
+    func value(at scope: PlayerSettingWriteScope) -> SettingJSONValue? {
+        confirmed[scope] ?? confirmed[.profile]
+    }
+}
+
 /// Where the queue lives while the process is not running.
 ///
 /// The debounce window is 750 ms of edits that exist only in memory, and the
@@ -583,10 +601,10 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
     )
 
     private let transport: PlayerSettingsTransport
-    /// The value each key last stored on the server, and keys refused since
-    /// ``takeRefusal(of:)`` last asked. Guarded by `lock`.
-    private var storedValues: ScopedValues = [:]
-    private var refusals: Set<SettingKey> = []
+    /// What to go back to when a change is refused, for the keys that asked
+    /// (see ``noteBaseline(of:profile:device:)``) and the active partition.
+    /// Guarded by `lock`.
+    private var baselines: [SettingKey: SettingBaseline] = [:]
 
     private let debounce: Duration
     private let retryPolicy: RetryPolicy
@@ -869,8 +887,7 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
         guard activeJournalScope != scopeIdentifier else { return }
         activeJournalScope = scopeIdentifier
         pending.removeAll()
-        storedValues.removeAll()
-        refusals.removeAll()
+        baselines.removeAll()
         debounceTask?.cancel()
         debounceTask = nil
         debounceGeneration &+= 1
@@ -929,18 +946,60 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
         lock.withLock { rejectionObserver = observer }
     }
 
-    /// Whether the server refused a change to `key` since this last asked.
-    func takeRefusal(of key: SettingKey) -> Bool {
-        lock.withLock { refusals.remove(key) != nil }
+    /// Remember what the server holds for `key`, before a change to it.
+    /// `device` is nil when this device has no value of its own. A scope with
+    /// a change on its way, or refused and not yet rolled back, keeps what it
+    /// had, since the caller's value for it is not confirmed.
+    func noteBaseline(of key: SettingKey, profile: SettingJSONValue, device: SettingJSONValue?) {
+        lock.withLock {
+            transitionScopeIfNeededLocked(to: journal?.scopeIdentifier)
+            // Without a baseline, a change on its way was made before this
+            // launch and hides what the server holds.
+            guard baselines[key] != nil || !unsettledLocked().contains(where: { $0.key == key }) else { return }
+            var baseline = baselines[key] ?? SettingBaseline()
+            for (scope, value) in [(PlayerSettingWriteScope.profile, Optional(profile)), (.profileDevice, device)]
+                where !owesLocked(key, at: scope) && !baseline.refused.contains(scope) {
+                baseline.confirm(value, at: scope)
+            }
+            baselines[key] = baseline
+        }
     }
 
-    /// The value for `key` the server took since ``forgetStoredValue(of:)``.
-    func storedValue(of key: SettingKey) -> (value: SettingJSONValue, scope: PlayerSettingWriteScope)? {
-        lock.withLock { storedValues[key] }
+    /// For each scope that refused its latest change to `key`, the value to go
+    /// back to. Each refusal is returned once. A scope with a newer change on
+    /// its way is left out until that one is settled.
+    func takeRollbacks(of key: SettingKey) -> [PlayerSettingWriteScope: SettingJSONValue] {
+        lock.withLock {
+            guard activeJournalScope == journal?.scopeIdentifier, var baseline = baselines[key] else { return [:] }
+            var rollbacks: [PlayerSettingWriteScope: SettingJSONValue] = [:]
+            for scope in baseline.refused where !owesLocked(key, at: scope) {
+                baseline.refused.remove(scope)
+                rollbacks[scope] = baseline.value(at: scope)
+            }
+            baselines[key] = baseline
+            return rollbacks
+        }
     }
 
-    func forgetStoredValue(of key: SettingKey) {
-        lock.withLock { _ = storedValues.removeValue(forKey: key) }
+    /// Whether a change to `key` at `scope` is still on its way. Caller must
+    /// hold `lock`.
+    private func owesLocked(_ key: SettingKey, at scope: PlayerSettingWriteScope) -> Bool {
+        unsettledLocked().contains { entry in
+            guard entry.key == key else { return false }
+            return entry.write.scope == scope
+                || (scope == .profile ? entry.write.owedProfileValue != nil : entry.write.clearsDeviceValue)
+        }
+    }
+
+    /// Record the server's answer to one request. It must run before the write
+    /// counts as settled, or a rollback could miss it.
+    private func recordAnswer(
+        _ key: SettingKey, of write: PendingSettingWrite, _ record: (inout SettingBaseline) -> Void
+    ) {
+        lock.withLock {
+            guard write.scopeIdentifier == activeJournalScope, baselines[key] != nil else { return }
+            record(&baselines[key]!)
+        }
     }
 
     typealias ScopedValues = [SettingKey: (value: SettingJSONValue, scope: PlayerSettingWriteScope)]
@@ -1392,13 +1451,6 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
                         }
                         failedInDrain.removeValue(forKey: key)
                         journal?.retire(key, matching: write)
-                        if write.scopeIdentifier == activeJournalScope {
-                            if case .rejected = outcome {
-                                refusals.insert(key)
-                            } else if let sent = snapshot[key], case .set(let value) = sent.operation {
-                                storedValues[key] = (value, sent.scope)
-                            }
-                        }
                     case .leftInOriginalJournal:
                         failedInDrain.removeValue(forKey: key)
                     case .retryWithBackoff:
@@ -1577,8 +1629,7 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
                 }
                 if let profileValue {
                     do {
-                        try await transport.putValue(key: key, scope: .profile, value: profileValue, profileId: write.profileId,
-                                                     scopeIdentifier: write.scopeIdentifier)
+                        try await put(key, owed, as: profileValue, at: .profile, for: write)
                     } catch let error as SettingsAPIError {
                         guard case .release = error.writeFailure else { throw error }
                         // Refused for the profile, and sending it again would
@@ -1620,13 +1671,7 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
                         clearsDeviceValue = false
                     }
                 }
-                try await transport.putValue(
-                    key: key,
-                    scope: scope,
-                    value: wireValue,
-                    profileId: write.profileId,
-                    scopeIdentifier: write.scopeIdentifier
-                )
+                try await put(key, value, as: wireValue, at: scope, for: write)
                 if scope == .profile {
                     // With a clear to follow, from here the clear is the only
                     // part owed.
@@ -1651,6 +1696,7 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
                     } catch SettingsAPIError.noValueAtScope {
                         // No device value, so the profile value already shows.
                     }
+                    recordAnswer(key, of: write) { $0.confirm(nil, at: .profileDevice) }
                 }
             case .delete:
                 if write.onlyWhereProfileScoped, let required = key.profileScopeRevision {
@@ -1675,6 +1721,7 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
                 }
                 try await transport.deleteValue(key: key, scope: write.scope, profileId: write.profileId,
                                                 scopeIdentifier: write.scopeIdentifier)
+                recordAnswer(key, of: write) { $0.confirm(nil, at: write.scope) }
             }
             return .settled
         } catch let error as SettingsAPIError {
@@ -1686,6 +1733,23 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
         } catch {
             log(key, "threw \(error)", kept: true)
             return .retryWithBackoff
+        }
+    }
+
+    /// Store `value`, sent as `wireValue`, and remember the answer.
+    private func put(
+        _ key: SettingKey, _ value: SettingJSONValue, as wireValue: SettingJSONValue,
+        at scope: PlayerSettingWriteScope, for write: PendingSettingWrite
+    ) async throws {
+        do {
+            try await transport.putValue(key: key, scope: scope, value: wireValue, profileId: write.profileId,
+                                         scopeIdentifier: write.scopeIdentifier)
+            recordAnswer(key, of: write) { $0.confirm(value, at: scope) }
+        } catch let error as SettingsAPIError {
+            if case .release = error.writeFailure {
+                recordAnswer(key, of: write) { $0.refused.insert(scope) }
+            }
+            throw error
         }
     }
 

@@ -777,11 +777,6 @@ final class PlayerSettings {
     /// refused them; the player says so for each.
     private(set) var subtitlePlacementFailures = 0
 
-    /// Where subtitles were before the moves not yet stored, and for whom.
-    @ObservationIgnored private var savedSubtitlePlacement: (
-        placement: SubtitlePlacement, scope: PlayerSettingWriteScope, scopeID: String?
-    )?
-
     /// Designated initializer, non-private so tests can build an instance with
     /// an isolated `UserDefaults` and a fake transport rather than reaching for
     /// the singleton (which would leak state between tests and hit the
@@ -1494,14 +1489,8 @@ final class PlayerSettings {
     /// unless this device keeps its own appearance (the device override is
     /// on), in which case only this device's value changes.
     func stageSubtitleAppearance(_ appearance: SubtitleAppearance) {
-        // Any edit sends the whole style, so a move can join one on its way.
-        let isFirstUnsaved = !flusher.unsettledKeys.contains(.subtitleAppearance)
-        let placement = subtitleAppearance.placement
+        noteSubtitleAppearanceBaseline()
         ensureUnifiedSubtitleDeviceOverrideIfPartiallyActive()
-        if isFirstUnsaved {
-            savedSubtitlePlacement = (placement, subtitleDisplayWriteScope, scopeIdentifier())
-            flusher.forgetStoredValue(of: .subtitleAppearance)
-        }
         let sanitized = appearance.sanitized()
         // A manual edit takes over from the system-matching source.
         subtitleMatchesSystemAppearance = false
@@ -1525,27 +1514,27 @@ final class PlayerSettings {
         stageSubtitleAppearance(next)
     }
 
-    /// Puts subtitles back where the server last stored them after it refused
-    /// a move. A newer move still on its way stands or falls by itself.
+    /// Every change to the appearance, the device switch included, starts here,
+    /// so that a refused move has a place to go back to.
+    private func noteSubtitleAppearanceBaseline() {
+        guard let profile = try? SettingJSONValue.encoding(inheritedSubtitleAppearance) else { return }
+        let device = subtitleUsesDeviceAppearanceOverride ? try? SettingJSONValue.encoding(deviceSubtitleAppearance) : nil
+        flusher.noteBaseline(of: .subtitleAppearance, profile: profile, device: device)
+    }
+
+    /// Puts subtitles back where the server last stored them, at each scope
+    /// that refused a move. A newer move on its way stands or falls by itself.
     @MainActor
     private func rollBackRefusedSubtitlePlacement() {
-        guard flusher.takeRefusal(of: .subtitleAppearance),
-              !flusher.unsettledKeys.contains(.subtitleAppearance),
-              let saved = savedSubtitlePlacement else { return }
-        savedSubtitlePlacement = nil
-        guard saved.scopeID == scopeIdentifier(), saved.scope == subtitleDisplayWriteScope else { return }
-        var placement = saved.placement
-        if let stored = flusher.storedValue(of: .subtitleAppearance), stored.scope == saved.scope,
-           let appearance = try? stored.value.decoded(as: SubtitleAppearance.self) {
-            placement = appearance.placement
+        let shown = subtitleAppearance.placement
+        for (scope, value) in flusher.takeRollbacks(of: .subtitleAppearance) {
+            guard let placement = try? value.decoded(as: SubtitleAppearance.self).placement else { continue }
+            switch scope {
+            case .profile: inheritedSubtitleAppearance.placement = placement
+            case .profileDevice: deviceSubtitleAppearance.placement = placement
+            }
         }
-        guard subtitleAppearance.placement != placement else { return }
-        if subtitleUsesDeviceAppearanceOverride {
-            deviceSubtitleAppearance.placement = placement
-        } else {
-            inheritedSubtitleAppearance.placement = placement
-        }
-        subtitlePlacementFailures += 1
+        if subtitleAppearance.placement != shown { subtitlePlacementFailures += 1 }
     }
 
     @MainActor
@@ -1601,6 +1590,8 @@ final class PlayerSettings {
     ///   and `player.subtitle_sync_ms`, then reconciles from the server.
     @MainActor
     func setUnifiedSubtitleDeviceOverrideEnabled(_ enabled: Bool) async {
+        rollBackRefusedSubtitlePlacement()
+        noteSubtitleAppearanceBaseline()
         if enabled {
             let currentAppearance = subtitleAppearance.sanitized()
             deviceSubtitleAppearance = currentAppearance

@@ -2543,6 +2543,8 @@ final class FakeSettingsTransport: PlayerSettingsTransport, @unchecked Sendable 
     /// Invoked as each write is attempted, before its outcome is decided —
     /// the seam a test uses to enqueue a newer value mid-drain.
     var onWrite: ((Write) -> Void)?
+    /// Decides the answer to each write, ahead of ``failNextWrites(_:with:)``.
+    var refuseWrite: ((Write) -> SettingsAPIError?)?
     /// Invoked as each delete is attempted, before its outcome is decided.
     var onDelete: ((Delete) -> Void)?
     let writeGate = SettingsWriteGate()
@@ -2667,6 +2669,7 @@ final class FakeSettingsTransport: PlayerSettingsTransport, @unchecked Sendable 
         )
         let error = lock.withLock { () -> SettingsAPIError? in
             recordedWrites.append(write)
+            if let refused = refuseWrite?(write) { return refused }
             guard writeFailures > 0 else { return nil }
             writeFailures -= 1
             return writeError
