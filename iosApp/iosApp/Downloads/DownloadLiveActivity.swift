@@ -203,7 +203,7 @@ final class DownloadLiveActivityController {
 
         let completedCount = sessionCompletedIds.count
         let totalCount = completedCount + activeRecords.count
-        let fractionSum = activeRecords.reduce(0.0) { $0 + $1.progressFraction }
+        let fractionSum = activeRecords.reduce(0.0) { $0 + DownloadManager.shared.progress(for: $1) }
         let fraction = totalCount > 0
             ? min(1, (Double(completedCount) + fractionSum) / Double(totalCount))
             : 0

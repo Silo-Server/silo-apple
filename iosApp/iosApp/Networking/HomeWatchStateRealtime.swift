@@ -19,7 +19,10 @@ enum HomeWatchStateRealtime {
             let profileID: String?
             let key: String?
             let scope: String?
-            enum CodingKeys: String, CodingKey { case profileID = "profile_id", key, scope }
+            let downloadID: String?
+            enum CodingKeys: String, CodingKey {
+                case profileID = "profile_id", key, scope, downloadID = "download_id"
+            }
         }
         let type: String
         let requiredAction: String?
@@ -37,6 +40,12 @@ enum HomeWatchStateRealtime {
         func isWatchStateChange(profileID: String) -> Bool {
             type == "event" && channel == "user_state" && event == "user_state.changed"
                 && data?.profileID == profileID
+        }
+
+        /// A download the server was preparing is ready or has failed. The
+        /// server sends it only to the download's own profile.
+        var isDownloadChange: Bool {
+            type == "event" && channel == "user_state" && event == "download" && data?.downloadID != nil
         }
 
         func setting(profileID: String) -> SettingKey? {
@@ -157,6 +166,10 @@ enum HomeWatchStateRealtime {
                 }
                 if frame.isWatchStateChange(profileID: profile) {
                     NotificationCenter.default.post(name: changed, object: nil)
+                } else if frame.isDownloadChange {
+                    #if !os(tvOS)
+                    DownloadManager.shared.preparationChanged()
+                    #endif
                 } else if let key = frame.setting(profileID: profile) {
                     configuration.invalidateSettings(keys: [key])
                 }

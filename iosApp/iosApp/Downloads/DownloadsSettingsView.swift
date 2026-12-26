@@ -73,6 +73,7 @@ struct DownloadsSettingsView: View {
         .settingsPage(title: .settingsCategoryDownloads)
         .onChange(of: settings.deviceStorageGB) { _, _ in manager.storageLimitChanged() }
         .task {
+            await manager.refreshSpace()
             await manager.refreshOtherDownloadStorage()
             // The quality picker is hidden when the cached capability only
             // offers one preset; re-fetch so permission changes show up here
@@ -237,8 +238,12 @@ struct DownloadsSettingsView: View {
 
     // MARK: - Storage
 
+    private var storageFooter: LocalizedStringResource {
+        manager.space.map { .downloadsDeviceStorageHelpReserve(DownloadFormatting.bytes($0.reserve)) } ?? .downloadsDeviceStorageHelp
+    }
+
     private var storageSection: some View {
-        TheatreGlassSection(title: .downloadsSettingsStorage, footer: .downloadsDeviceStorageHelp) {
+        TheatreGlassSection(title: .downloadsSettingsStorage, footer: storageFooter) {
             storageLimitRow
             TheatreGlassDivider()
 

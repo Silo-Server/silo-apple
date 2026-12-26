@@ -549,6 +549,11 @@ struct PhoneEpisodeCard: View {
             .buttonStyle(.plain)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(accessibilityDescription)
+            // An overlay, so the badge cannot stretch the thumbnail.
+            .overlay {
+                DownloadedBadgeOverlay(contentId: episode.contentId, padding: 8, clearsProgressBar: true)
+                    .allowsHitTesting(false)
+            }
 
             if let onPlay {
                 Button(action: onPlay) {

@@ -281,9 +281,13 @@ enum DownloadFilePaths {
             .appendingPathComponent(sanitize(downloadId), isDirectory: true)
     }
 
-    /// Total bytes used by all download assets in a scope.
+    /// Total bytes used by all download assets in a scope. The store that
+    /// lists them isn't one, so a scope without downloads uses nothing.
     static func bytesUsed(serverId: String, localAccountId: String, profileId: String) -> Int64 {
-        bytes(under: scopeDirectory(serverId: serverId, localAccountId: localAccountId, profileId: profileId))
+        let scope = scopeDirectory(serverId: serverId, localAccountId: localAccountId, profileId: profileId)
+        let store = scope.appendingPathComponent(storeFileName, isDirectory: false)
+        let storeSize = (try? store.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        return max(0, bytes(under: scope) - Int64(storeSize))
     }
 
     /// Total bytes of the regular files under a directory.
@@ -312,25 +316,6 @@ enum DownloadFilePaths {
         }
         return total
     }
-
-    #if !os(tvOS)
-    /// Capacity of the device volume, for the storage hero's "X of Y on this
-    /// iPhone" context. Fixed for the process, so it's read once. Zero when
-    /// unavailable.
-    static let totalCapacity: Int64 = {
-        let values = try? URL(fileURLWithPath: NSHomeDirectory())
-            .resourceValues(forKeys: [.volumeTotalCapacityKey])
-        return Int64(values?.volumeTotalCapacity ?? 0)
-    }()
-
-    /// Free space for new downloads. A volume query; keep it out of view
-    /// bodies. Zero when unavailable.
-    static func availableCapacity() -> Int64 {
-        let values = try? URL(fileURLWithPath: NSHomeDirectory())
-            .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-        return values?.volumeAvailableCapacityForImportantUsage ?? 0
-    }
-    #endif
 
     // MARK: - Helpers
 

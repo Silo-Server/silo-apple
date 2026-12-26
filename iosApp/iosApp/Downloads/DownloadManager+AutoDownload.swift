@@ -43,6 +43,7 @@ extension DownloadManager {
         switch wait(for: record) {
         case .storageLimit: return .storageLimit
         case .deviceStorageLimit: return .deviceStorageLimit
+        case .deviceFull: return .deviceFull
         case .wifi: return .waitingForWiFi
         case .connection: return .waitingForConnection
         case nil: break

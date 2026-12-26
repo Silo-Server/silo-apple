@@ -143,7 +143,7 @@ final class DownloadActions {
 
     var showsOptions = false
     /// Guard text for the pre-download confirmation; non-nil presents it.
-    var largeDownloadWarning: String?
+    var largeDownloadWarning: DownloadSizeEstimate.Warning?
     /// The file the large-download warning describes, so confirming it
     /// downloads that file even if the connection changed Auto's meanwhile.
     private(set) var warnedFileId: Int?
@@ -186,7 +186,7 @@ final class DownloadActions {
         let fileId = target.displayedVersionFileId
         let estimate = DownloadSizeEstimate.estimate(versions: target.versions, fileId: fileId)
             ?? DownloadSizeEstimate.estimate(fileSizes: target.versions.compactMap(\.fileSize))
-        if let warning = estimate?.warningMessage(availableBytes: DownloadFilePaths.availableCapacity()) {
+        if let warning = estimate?.warning(space: .current()) {
             warnedFileId = fileId
             largeDownloadWarning = warning
             return
@@ -389,7 +389,7 @@ private struct DownloadActionsHost: ViewModifier {
             // confirmation dialogs on one view compete for the same SwiftUI
             // presentation host and can consume the tap without showing either.
             .alert(
-                Text(.downloadsLargeTitle),
+                Text(actions.largeDownloadWarning?.hasRoom == false ? .downloadsFailureStorageFull : .downloadsLargeTitle),
                 isPresented: Binding(
                     get: { actions.largeDownloadWarning != nil },
                     set: { if !$0 { actions.largeDownloadWarning = nil } }
@@ -406,7 +406,7 @@ private struct DownloadActionsHost: ViewModifier {
                 Button(.commonCancel, role: .cancel) {}
             } message: {
                 if let warning = actions.largeDownloadWarning {
-                    Text(.downloadsLargeMessage(warning))
+                    warning.hasRoom ? Text(.downloadsLargeMessage(warning.text)) : Text(verbatim: warning.text)
                 } else {
                     Text(.downloadsLargeMessageDefault)
                 }
@@ -450,7 +450,7 @@ struct DownloadMenuItems: View {
             .disabled(true)
         } else if let record {
             switch record.localStatus {
-            case .downloading:
+            case .preparing, .queued, .fetchingAssets, .downloading:
                 Button { actions.pause(record) } label: {
                     Label(.downloadsActionPause, systemImage: "pause")
                 }
@@ -460,7 +460,7 @@ struct DownloadMenuItems: View {
                     Label(.downloadsActionResume, systemImage: "play")
                 }
                 cancelButton(record)
-            case .registering, .preparing, .queued, .fetchingAssets:
+            case .registering:
                 cancelButton(record)
             case .completed, .revoked:
                 Button(role: .destructive) { actions.delete(record) } label: {
@@ -517,7 +517,7 @@ struct DownloadActionButton: View {
     @ViewBuilder
     private func content(record: DownloadRecord?) -> some View {
         if actions.isRegistering(target), record == nil {
-            circleLabel(icon: "arrow.down.circle", record: record, active: true, showSpinner: true)
+            labeledGlyph(record: nil, active: true) { DownloadProgressRing(progress: 0, isPaused: false) }
                 .accessibilityLabel(Text(.downloadsActionRegistering))
                 .allowsHitTesting(false)
         } else if let record {
@@ -528,8 +528,8 @@ struct DownloadActionButton: View {
             }
             .accessibilityLabel(Text(accessibilityLabel(for: record.localStatus)))
             .accessibilityValue(
-                record.localStatus == .downloading || record.localStatus == .paused
-                    ? progressAccessibilityValue(record)
+                record.localStatus.isActive
+                    ? Text(.downloadsActionProgressValue(LocaleFormat.integer(Int(progress(of: record) * 100))))
                     : Text(verbatim: "")
             )
         } else {
@@ -551,12 +551,13 @@ struct DownloadActionButton: View {
     @ViewBuilder
     private func label(for record: DownloadRecord) -> some View {
         switch record.localStatus {
-        case .downloading:
-            progressLabel(record: record, paused: false)
-        case .paused:
-            progressLabel(record: record, paused: true)
-        case .registering, .preparing, .queued, .fetchingAssets:
-            circleLabel(icon: "arrow.down.circle", record: record, active: true, showSpinner: true)
+        case .registering, .preparing, .queued, .fetchingAssets, .downloading, .paused:
+            labeledGlyph(record: record, active: true) {
+                DownloadProgressRing(
+                    progress: progress(of: record), isPaused: record.localStatus == .paused,
+                    wait: DownloadManager.shared.wait(for: record)
+                )
+            }
         case .completed:
             circleLabel(icon: "checkmark.circle.fill", record: record, active: true, tint: .green)
         case .revoked:
@@ -620,12 +621,14 @@ struct DownloadActionButton: View {
     /// A static "Download" caption under a green tick would misreport the
     /// state, so the caption tracks the record like the glyph does.
     private func captionText(for record: DownloadRecord?) -> LocalizedStringResource {
-        if actions.isRegistering(target), record == nil { return .downloadsCaptionPreparing }
+        if actions.isRegistering(target), record == nil { return .downloadsNotificationStarting }
         switch record?.localStatus {
         case .none: return .audiobookDetailDownload
-        case .downloading: return .downloadsStatusDownloading
         case .paused: return .downloadsStatusPaused
-        case .registering, .preparing, .queued, .fetchingAssets: return .downloadsCaptionPreparing
+        case .registering, .preparing, .queued, .fetchingAssets, .downloading:
+            return DownloadProgressRing.caption(
+                record.map(progress(of:)) ?? 0, wait: record.flatMap { DownloadManager.shared.wait(for: $0) }
+            )
         case .completed, .revoked: return .audiobookDetailDownloaded
         case .failed: return .downloadsStatusFailed
         }
@@ -644,60 +647,18 @@ struct DownloadActionButton: View {
         icon: String,
         record: DownloadRecord?,
         active: Bool,
-        tint: Color = .white,
-        showSpinner: Bool = false
+        tint: Color = .white
     ) -> some View {
         labeledGlyph(record: record, active: active) {
-            if showSpinner {
-                ProgressView().controlSize(.small).tint(.white)
-            } else {
-                Image(systemName: icon)
-                    .font(.system(size: 19, weight: .regular))
-                    .foregroundColor(tint)
-                    .contentTransition(.symbolEffect(.replace.magic(fallback: .replace)))
-            }
+            Image(systemName: icon)
+                .font(.system(size: 19, weight: .regular))
+                .foregroundColor(tint)
+                .contentTransition(.symbolEffect(.replace.magic(fallback: .replace)))
         }
     }
 
-    private func progressLabel(record: DownloadRecord?, paused: Bool) -> some View {
-        let fraction = record?.progressFraction ?? 0
-        return labeledGlyph(record: record, active: true) {
-            ZStack {
-                Circle()
-                    .stroke(Color.white.opacity(0.22), lineWidth: 2)
-                Circle()
-                    .trim(from: 0, to: max(0.02, fraction))
-                    .stroke(
-                        Color.white.opacity(paused ? 0.55 : 1),
-                        style: StrokeStyle(lineWidth: 2, lineCap: .round)
-                    )
-                    .rotationEffect(.degrees(-90))
-                progressCenter(fraction: fraction, paused: paused)
-            }
-            .frame(width: 21, height: 21)
-        }
-    }
-
-    @ViewBuilder
-    private func progressCenter(fraction: Double, paused: Bool) -> some View {
-        if paused {
-            Image(systemName: "play.fill")
-                .font(.system(size: 8, weight: .bold))
-                .foregroundColor(.white)
-        } else {
-            Text(verbatim: LocaleFormat.integer(progressPercent(fraction)))
-                .font(.system(size: 8, weight: .bold, design: .rounded))
-                .monospacedDigit()
-                .foregroundColor(.white)
-        }
-    }
-
-    private func progressAccessibilityValue(_ record: DownloadRecord?) -> Text {
-        Text(.downloadsActionProgressValue(LocaleFormat.integer(progressPercent(record?.progressFraction ?? 0))))
-    }
-
-    private func progressPercent(_ fraction: Double) -> Int {
-        Int((min(max(fraction, 0), 1) * 100).rounded())
+    private func progress(of record: DownloadRecord) -> Double {
+        DownloadManager.shared.progress(for: record)
     }
 }
 #endif

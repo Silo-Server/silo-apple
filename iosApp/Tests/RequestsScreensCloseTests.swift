@@ -399,6 +399,10 @@ final class SessionConfigurationTests: XCTestCase {
         XCTAssertTrue(watch.isWatchStateChange(profileID: "a"))
         XCTAssertFalse(watch.isWatchStateChange(profileID: "b"))
         XCTAssertNil(watch.setting(profileID: "a"))
+        let download = try frame(#"{"type":"event","channel":"user_state","event":"download","data":{"download_id":"d1","status":"ready","media_item_id":"m1","format":"transcode"}}"#)
+        XCTAssertTrue(download.isDownloadChange)
+        XCTAssertFalse(download.isWatchStateChange(profileID: "a"))
+        XCTAssertFalse(watch.isDownloadChange)
     }
 
     func testChangesInvalidateDependentDataWithoutRestartingUnrelatedWork() {
