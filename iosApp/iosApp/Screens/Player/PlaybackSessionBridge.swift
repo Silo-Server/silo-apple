@@ -1109,6 +1109,8 @@ actor PlaybackSessionBridge {
         // `.fixed(.regular)` for a start that never takes the direct path: on
         // an Automatic device a Watch Party, or one for a receiver.
         mediaTransport: PlaybackTransportChoice = .advised,
+        // The media is for an AirPlay receiver, which fetches it itself.
+        forReceiver: Bool = false,
         remoteStart: SiloRemoteStart? = nil,
         // Called with the file this start asks for, before the request.
         onVersionSelected: (@MainActor (FileVersion) -> Void)? = nil
@@ -1262,6 +1264,7 @@ actor PlaybackSessionBridge {
             fixedSource: allowAlternateVersions == false || liveChannel != nil,
             liveChannel: liveChannel,
             mediaTransport: mediaTransport,
+            forReceiver: forReceiver,
             remoteStart: remoteStart
         )
     }
@@ -1433,6 +1436,7 @@ actor PlaybackSessionBridge {
         fixedSource: Bool = false,
         liveChannel: LiveChannelStart? = nil,
         mediaTransport: PlaybackTransportChoice = .advised,
+        forReceiver: Bool = false,
         remoteStart: SiloRemoteStart?
     ) async throws -> PreparedPlayback {
         let resolvedSubtitleCombinedIndex = subtitleCombinedIndex ?? subtitleTrackIndex.flatMap {
@@ -1459,6 +1463,7 @@ actor PlaybackSessionBridge {
                 fixedSource: fixedSource,
                 liveChannel: liveChannel,
                 mediaTransport: transport,
+                forReceiver: forReceiver,
                 remoteStart: remoteStart
             )
         }
@@ -1631,11 +1636,14 @@ actor PlaybackSessionBridge {
         fixedSource: Bool,
         liveChannel: LiveChannelStart? = nil,
         mediaTransport: PlaybackTransportChoice,
+        forReceiver: Bool,
         remoteStart: SiloRemoteStart?
     ) async throws -> StagedProtocolV3Start {
         // A single capability declaration covers every file the server may
         // pick, including a substitution during a later quality change.
-        let snapshot = ApplePlaybackV3Capabilities.snapshot(
+        let snapshot = forReceiver ? ApplePlaybackV3Capabilities.receiverSnapshot(
+            sourceIsHDR: selectedVersion.hdr == true, wantsSubtitles: (subtitleCombinedIndex ?? -1) >= 0
+        ) : ApplePlaybackV3Capabilities.snapshot(
             sourceVersions: allowAlternateVersions == false ? [selectedVersion] : watchDetail.versions
         )
         cmpLog("[CMP-OUTPUT] phase=start \(snapshot.outputDiagnosticsLogFields)")
@@ -1658,7 +1666,9 @@ actor PlaybackSessionBridge {
             let buffering = PlaybackV3BufferingQualityRequest(
                 baseFeatures: ApplePlaybackV3Capabilities.startFeatures(
                     authorizedMediaOrigins: capability.authorizedMediaOrigins,
-                    subtitleRenditionsAll: capability.subtitleRenditionsAll
+                    subtitleRenditionsAll: capability.subtitleRenditionsAll,
+                    forReceiver: forReceiver,
+                    receiverSubtitles: snapshot.carriesReceiverSubtitles
                 ),
                 serverAdvertisesFeature: capability.bufferingQuality,
                 mode: bufferingQualityMode,
@@ -1674,7 +1684,8 @@ actor PlaybackSessionBridge {
                 profileId: profileId,
                 playbackAttemptId: playbackAttemptId,
                 qualityPreference: Self.protocolV3QualityPreference(qualityPreference),
-                subtitleFidelityPreference: "preserve",
+                // A receiver draws WebVTT, which carries no ASS styling.
+                subtitleFidelityPreference: forReceiver ? "compatible" : "preserve",
                 // A channel's play keeps its progress on the client, so it
                 // writes no resume point and no history for the title.
                 progressPersistence: channel.progressPersistence,
@@ -1712,7 +1723,9 @@ actor PlaybackSessionBridge {
             // The transport is read outside the shield: a caller that walks
             // away ends the wait for it, and nothing has been sent yet.
             let outgoing = try await authority.prepareStart(request, transport: mediaTransport, probe: { serverId in
-                BandwidthProbeScheduler.shared.freshEstimateKbps(
+                // An AirPlay receiver fetches its own media over a different connection.
+                guard !forReceiver else { return nil }
+                return BandwidthProbeScheduler.shared.freshEstimateKbps(
                     forServer: serverId, overLocalRoute: allowsLocalRoute && LocalRoute.active?.serverID == serverId)
             })
             let started = try await allocateStart(outgoing, authority: authority, remote: remoteStart != nil)
@@ -1766,7 +1779,7 @@ actor PlaybackSessionBridge {
             }
             // Confirm the server honored authenticated media before handing
             // the plan and the account's bearer to the Direct client.
-            guard response.serverFeatures.contains(
+            guard forReceiver || response.serverFeatures.contains(
                 PlaybackProtocolV3.headerAuthenticatedMediaFeature
             ) else {
                 await retireAbandonedSession(
@@ -1904,7 +1917,9 @@ actor PlaybackSessionBridge {
             route: staged.route,
             directPlanNotRunnable: staged.directPlanNotRunnable,
             requestedTransport: staged.requestedTransport,
-            startEstimateKbps: staged.startEstimateKbps
+            startEstimateKbps: staged.startEstimateKbps,
+            isForReceiver: staged.snapshot.isForReceiver,
+            carriesReceiverSubtitles: staged.snapshot.carriesReceiverSubtitles
         )
         logger.info(
             "Protocol V3 plan selected id=\(staged.plan.planId, privacy: .public) delivery=\(staged.plan.delivery, privacy: .public)"
@@ -2231,7 +2246,9 @@ actor PlaybackSessionBridge {
             // token, so it repeats the attempt's captured state verbatim.
             baseFeatures: ApplePlaybackV3Capabilities.startFeatures(
                 authorizedMediaOrigins: active.negotiatedAuthorizedMediaOrigins,
-                subtitleRenditionsAll: active.negotiatedSubtitleRenditionsAll
+                subtitleRenditionsAll: active.negotiatedSubtitleRenditionsAll,
+                forReceiver: active.snapshot.isForReceiver,
+                receiverSubtitles: active.snapshot.carriesReceiverSubtitles
             ),
             serverAdvertisesFeature: active.serverFeatures.contains(PlaybackProtocolV3.bufferingQualityFeature),
             mode: bufferingQualityMode,
@@ -2328,7 +2345,7 @@ actor PlaybackSessionBridge {
                     retiring: (sessionId: nextSessionId, reason: "room_source_changed")
                 )
             }
-            guard response.serverFeatures.contains(
+            guard active.snapshot.isForReceiver || response.serverFeatures.contains(
                 PlaybackProtocolV3.headerAuthenticatedMediaFeature
             ) else {
                 throw await failReplan(
@@ -2469,7 +2486,9 @@ actor PlaybackSessionBridge {
                 plan: nextPlan,
                 route: active.route,
                 directPlanNotRunnable: directPlanNotRunnable,
-                requestedTransport: transport.mediaTransport
+                requestedTransport: transport.mediaTransport,
+                isForReceiver: active.snapshot.isForReceiver,
+                carriesReceiverSubtitles: active.snapshot.carriesReceiverSubtitles
             )
             return PreparedPlayback(
                 watchDetail: watchDetail,

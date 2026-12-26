@@ -695,6 +695,7 @@ struct PlayerView: View {
         guard ownsPlayer else { return }
         if let context = watchPartyContext {
             #if os(iOS)
+            AirPlayPlayback.shared.stop()
             orientationCoordinator.activatePlayer(owner: viewModel)
             viewModel.playerPresentationDidAppear()
             #endif
@@ -709,17 +710,19 @@ struct PlayerView: View {
             return
         }
         #if os(iOS)
-        // A Picture in Picture restore re-presents this cover for a session
-        // that is still playing. Adopt that view model instead of minting a
+        // A Picture in Picture restore, or the bar of a title on an AirPlay TV,
+        // re-presents this cover for a session that is still playing. Adopt that view model instead of minting a
         // new one, and skip the load — the session never stopped.
         if let restored = PlayerPresentationRestoration.consumeAdoption(matching: contentId) {
             viewModel = restored
+            AirPlayPlayback.shared.letGo(of: restored)
             orientationCoordinator.activatePlayer(owner: restored)
             restored.playerPresentationDidAppear()
             SiloRemoteDevices.shared.attach(restored, start: nil)
             bindPictureInPicture(to: restored)
             return
         }
+        AirPlayPlayback.shared.stop()
         #endif
         let activeViewModel: PlayerViewModel
         if viewModel.needsReplacementForPresentation {
@@ -793,6 +796,12 @@ struct PlayerView: View {
             showsPartyPanel = true
             return
         }
+        #if os(iOS)
+        if AirPlayPlayback.shared.keep(viewModel) {
+            closePresentation()
+            return
+        }
+        #endif
         if ownsPlayer { viewModel.cleanup() }
         closePresentation()
     }
@@ -1332,7 +1341,9 @@ private struct PlayerSubtitleLayer: View {
     }
 }
 
-private struct RemotePlayerObserver: ViewModifier {
+/// Tells the other devices what this player does. Whatever holds the player
+/// mounts it.
+struct RemotePlayerObserver: ViewModifier {
     let viewModel: PlayerViewModel
 
     func body(content: Content) -> some View {

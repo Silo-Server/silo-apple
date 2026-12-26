@@ -24,6 +24,11 @@ struct PreparedPlaybackV3: Equatable {
     var requestedTransport: PlaybackMediaTransport? = nil
     /// The estimate on the successful start attempt, for its plan summary.
     var startEstimateKbps: Int? = nil
+    /// An AirPlay receiver fetches the media from the server itself, on a URL
+    /// the server signed for this session.
+    var isForReceiver = false
+    /// That stream can carry subtitles; an HDR one cannot.
+    var carriesReceiverSubtitles = true
 }
 
 extension PreparedPlaybackV3 {

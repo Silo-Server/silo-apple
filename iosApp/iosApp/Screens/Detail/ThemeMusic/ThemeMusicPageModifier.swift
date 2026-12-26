@@ -32,6 +32,7 @@ private struct ThemeMusicPageModifier: ViewModifier {
         var otherMedia = router.presentedPlayer != nil || audiobook.isPlaying || audiobook.isLoading
         #if os(iOS)
         otherMedia = otherMedia || PictureInPictureCoordinator.shared.isEngaged || LiveTVStore.shared.stream.isPlaying
+            || AirPlayPlayback.shared.player != nil
         #endif
         return ThemeMusicPage(
             themes: themes,
