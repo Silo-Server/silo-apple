@@ -1,4 +1,7 @@
 import AetherEngine
+#if os(iOS)
+import AVFoundation
+#endif
 import Foundation
 import XCTest
 @testable import Silo
@@ -1957,6 +1960,16 @@ final class AetherPlaybackBoundaryTests: XCTestCase {
         XCTAssertFalse(prevents(.playing, .loopback, external: true),
                        "the picture is on the AirPlay receiver")
     }
+
+    #if os(iOS)
+    func testCabledVideoFollowsDisplayConnectionWithBluetoothAudio() {
+        XCTAssertFalse(AetherPlaybackController.hasCabledDisplay(screenCount: 1, audioPorts: [.HDMI]))
+        XCTAssertTrue(AetherPlaybackController.hasCabledDisplay(screenCount: 2, audioPorts: [.HDMI]))
+        XCTAssertTrue(AetherPlaybackController.hasCabledDisplay(screenCount: 2, audioPorts: [.bluetoothA2DP]))
+        XCTAssertFalse(AetherPlaybackController.hasCabledDisplay(screenCount: 1, audioPorts: [.bluetoothA2DP]))
+        XCTAssertFalse(AetherPlaybackController.hasCabledDisplay(screenCount: 2, audioPorts: [.airPlay]))
+    }
+    #endif
 
     func testReplacementExternalPlaybackPolicyOnlyWinsForReceiverSafeSuccessor() {
         XCTAssertTrue(AetherPlaybackController.externalPlaybackAllowed(
