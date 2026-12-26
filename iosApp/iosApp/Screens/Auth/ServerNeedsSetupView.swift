@@ -51,7 +51,7 @@ struct ServerNeedsSetupView: View {
             address: serverURL,
             showsInitial: false,
             badge: .init(text: AppLanguage.string(.notReadyBadge), systemImage: "clock", tone: .warning),
-            status: .init(text: AppLanguage.string(.setupNotReadyStatus), tone: .warning)
+            status: AppLanguage.string(.setupNotReadyStatus)
         )
         MarqueeHeadline(
             title: AppLanguage.string(.setupNotReadyTitle),

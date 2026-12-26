@@ -59,14 +59,12 @@ enum AgentSettings {
             do {
                 try await SiloAPI.shared.deleteValue(key: key, scope: scope, requestIdentity: owner)
                 await apply(key)
-                break
             } catch SettingsAPIError.scopeNotAllowed {
                 continue
-            } catch SettingsAPIError.noValueAtScope {
-                break
-            }
+            } catch SettingsAPIError.noValueAtScope {}
+            return json(try await effective(key, for: owner))
         }
-        return json(try await effective(key, for: owner))
+        throw AgentError("invalid_argument", "\(key.rawValue) cannot be reset at that scope.")
     }
 
     // MARK: Server settings
@@ -206,6 +204,12 @@ struct LocalSetting {
                 return true
             },
         ]
+        #if os(tvOS)
+        settings += [
+            toggle("device.channel_match_frame_rate", { player.channelMatchFrameRate }) { player.channelMatchFrameRate = $0 },
+            toggle("device.channel_match_dynamic_range", { player.channelMatchDynamicRange }) { player.channelMatchDynamicRange = $0 },
+        ]
+        #endif
         #if os(iOS)
         let downloads = DownloadSettings.shared
         settings += [

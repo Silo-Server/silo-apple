@@ -499,7 +499,6 @@ private class LibraryCollectionsViewModel {
     /// a single anonymous section synthesized from a flat response.
     var sections: [LibraryCollectionSection] = []
     var isLoading = false
-    var isRefreshing = false
     var error: ErrorState?
 
     var isEmpty: Bool { sections.allSatisfy { $0.collections.isEmpty } }
@@ -510,11 +509,7 @@ private class LibraryCollectionsViewModel {
            let cached: [LibraryCollectionSection] = ResponseCache.shared.get(key) {
             sections = cached
         }
-        if sections.isEmpty {
-            isLoading = true
-        } else {
-            isRefreshing = true
-        }
+        isLoading = sections.isEmpty
         error = nil
 
         do {
@@ -529,7 +524,6 @@ private class LibraryCollectionsViewModel {
         }
 
         isLoading = false
-        isRefreshing = false
     }
 }
 

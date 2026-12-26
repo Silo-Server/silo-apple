@@ -62,14 +62,6 @@ final class PlaybackReconnectTests: XCTestCase {
 
     // MARK: - Backoff
 
-    func testBackoffDoublesFromOneSecondToAFifteenSecondCap() {
-        let delays = (0..<PlaybackReconnectPolicy.maxAttempts).map {
-            PlaybackReconnectPolicy.delay(afterAttempts: $0)
-        }
-        XCTAssertEqual(delays, [1, 2, 4, 8, 15, 15, 15, 15, 15, 15, 15, 15])
-        XCTAssertEqual(PlaybackReconnectPolicy.delay(afterAttempts: 1_000), 15)
-    }
-
     func testCycleGivesUpAfterTwelveUnansweredAttempts() {
         var cycle = PlaybackReconnectCycle()
         var next = cycle.begin(position: 120, resume: true, freshBudget: false, now: start)

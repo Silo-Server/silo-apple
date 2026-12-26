@@ -3,9 +3,7 @@ import Network
 
 /// The pairing channel is the shared framed-JSON LAN transport specialized to
 /// `PairingMessage`. TLS provides opportunistic confidentiality only (the PSK
-/// is compiled into the app; see §6 of
-/// docs/superpowers/specs/2026-06-14-companion-pairing-design.md); integrity
-/// rests on the server-issued match code.
+/// is compiled into the app); integrity rests on the server-issued match code.
 typealias PairingSession = FramedJSONSession<PairingMessage>
 
 extension FramedJSONSession where Message == PairingMessage {

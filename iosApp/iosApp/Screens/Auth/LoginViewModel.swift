@@ -114,7 +114,6 @@ final class LoginViewModel {
     /// Authenticate with username or email and password. Returns whether the
     /// sign-in succeeded (and routed on).
     @discardableResult
-    @MainActor
     func login(router: AppRouter) async -> Bool {
         let identifier = username.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !identifier.isEmpty else {

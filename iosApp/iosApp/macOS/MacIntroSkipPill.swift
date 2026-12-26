@@ -1,4 +1,3 @@
-#if os(macOS)
 import SwiftUI
 
 /// The macOS intro-skip pill: "Skip Intro" for `ask`, and a small "Intro
@@ -66,4 +65,3 @@ struct MacPlayerPillButton: View {
         .shadow(color: .black.opacity(0.4), radius: 12, y: 4)
     }
 }
-#endif

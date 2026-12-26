@@ -83,6 +83,6 @@ struct OverlayColor: Hashable {
 
     /// Black or white, whichever reads better on this colour as a fill.
     var readableText: OverlayColor {
-        luminance > 0.4 ? .black : .white
+        contrast(with: .black) > contrast(with: .white) ? .black : .white
     }
 }

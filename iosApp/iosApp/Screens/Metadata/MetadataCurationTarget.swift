@@ -3,7 +3,7 @@ import Foundation
 
 /// Identifies a catalog item targeted by a metadata management flow (movie,
 /// series, season, or episode) and carries any already-loaded context.
-struct MetadataCurationTarget: Identifiable, Hashable, Sendable {
+struct MetadataCurationTarget: Hashable, Sendable {
     let contentId: String
     /// Canonical server media type: `"movie"`, `"series"`, `"season"`, `"episode"`, etc.
     let mediaType: String
@@ -19,8 +19,6 @@ struct MetadataCurationTarget: Identifiable, Hashable, Sendable {
     let logoUrl: String?
     let folderPaths: [String]
     let fileNames: [String]
-
-    var id: String { contentId }
 
     var displayTitle: String {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -147,7 +145,7 @@ struct MetadataCurationTarget: Identifiable, Hashable, Sendable {
         libraryId: Int?,
         posterUrl: String?
     ) -> MetadataCurationTarget? {
-        let resolvedType = normalizedType(mediaType ?? inferredType(from: contentId))
+        let resolvedType = normalizedType(mediaType ?? "")
         guard resolvedType == "movie" || resolvedType == "series" else { return nil }
         return MetadataCurationTarget(
             contentId: contentId,
@@ -173,14 +171,6 @@ struct MetadataCurationTarget: Identifiable, Hashable, Sendable {
         if SiloMediaType.isMovieLibrary(lower) { return "movie" }
         if SiloMediaType.isEpisode(lower) { return "episode" }
         return lower == "seasons" ? "season" : lower
-    }
-
-    private static func inferredType(from contentId: String) -> String {
-        if contentId.hasPrefix("movie:") { return "movie" }
-        if contentId.hasPrefix("series:") { return "series" }
-        if contentId.hasPrefix("season:") { return "season" }
-        if contentId.hasPrefix("episode:") { return "episode" }
-        return ""
     }
 }
 

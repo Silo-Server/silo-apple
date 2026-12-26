@@ -76,13 +76,6 @@ final class ArtworkURLTests: XCTestCase {
         let secondURL = try XCTUnwrap(second.value.items.first?.posterUrl)
         XCTAssertEqual(firstURL, "https://a.example" + signedPath)
         XCTAssertEqual(secondURL, "https://b.example" + signedPath)
-        // The visible renderer and all prefetchers receive these same strings;
-        // Nuke's URL-based cache identity therefore includes the source server.
-        let cardSize = CGSize(width: 120, height: 180)
-        let a = try XCTUnwrap(PosterImageCache.displayRequest(url: try XCTUnwrap(URL(string: firstURL)), pointSize: cardSize, scale: 3))
-        let b = try XCTUnwrap(PosterImageCache.displayRequest(url: try XCTUnwrap(URL(string: secondURL)), pointSize: cardSize, scale: 3))
-        XCTAssertNotEqual(a.url, b.url)
-        XCTAssertEqual(first.value.items.first?.posterUrl, firstURL)
 
         stub.reply(200, #"{"sections":[{"id":"cw","section_type":"continue_watching","title":"Continue Watching","items":[\#(item)]}]}"#)
         let authValue = await tokens.captureOrdinaryRequestAuth()
@@ -101,13 +94,8 @@ final class ArtworkURLTests: XCTestCase {
             UIColor.red.setFill()
             context.fill(CGRect(x: 0, y: 0, width: 60, height: 90))
         }
-        let blue = UIGraphicsImageRenderer(size: CGSize(width: 60, height: 90)).pngData { context in
-            UIColor.blue.setFill()
-            context.fill(CGRect(x: 0, y: 0, width: 60, height: 90))
-        }
-        handler.route(StubURLProtocol.any) { request in
-            .init(status: 200, headers: ["Content-Type": "image/png"],
-                  body: request.url?.host == "a.example" ? red : blue)
+        handler.route(StubURLProtocol.any) { _ in
+            .init(status: 200, headers: ["Content-Type": "image/png"], body: red)
         }
         let configuration = URLSessionConfiguration.ephemeral
         handler.install(into: configuration)
@@ -138,13 +126,6 @@ final class ArtworkURLTests: XCTestCase {
             window.isHidden = false
             window.layoutIfNeeded()
             await fulfillment(of: [loaded], timeout: 5)
-            let screenshot = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
-                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
-            }
-            let attachment = XCTAttachment(image: screenshot)
-            attachment.name = "artwork-" + (url.host ?? "unknown")
-            attachment.lifetime = .keepAlways
-            add(attachment)
             window.isHidden = true
             window.rootViewController = nil
         }

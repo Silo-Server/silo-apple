@@ -418,18 +418,13 @@ struct MarqueeServerCard: View {
         var tone: Tone = .neutral
     }
 
-    struct Status: Equatable {
-        enum Tone { case live, warning }
-        var text: String
-        var tone: Tone = .live
-    }
-
     let name: String
     let address: String
     var markURL: URL?
     var showsInitial: Bool = true
     var badge: Badge?
-    var status: Status?
+    /// A line under the card, beside a warning dot.
+    var status: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -455,9 +450,9 @@ struct MarqueeServerCard: View {
                 Divider().overlay(Color.white.opacity(0.08)).padding(.top, gap)
                 HStack(spacing: 8) {
                     Circle()
-                        .fill(status.tone == .live ? Color.siloStatusLive : Color.siloStatusWarning)
+                        .fill(Color.siloStatusWarning)
                         .frame(width: dot, height: dot)
-                    Text(status.text)
+                    Text(status)
                         .siloScaledFont(size: addressFont, relativeTo: .footnote)
                         .foregroundStyle(Color.siloOnSurface.opacity(0.4))
                 }
@@ -475,7 +470,7 @@ struct MarqueeServerCard: View {
                 .siloGlass(in: RoundedRectangle(cornerRadius: corner, style: .continuous))
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(name), \(address)\(badge.map { ", \($0.text)" } ?? "")\(status.map { ", \($0.text)" } ?? "")") // i18n-ignore: joins shown values with commas
+        .accessibilityLabel("\(name), \(address)\(badge.map { ", \($0.text)" } ?? "")\(status.map { ", \($0)" } ?? "")") // i18n-ignore: joins shown values with commas
     }
 
     #if os(tvOS)
@@ -500,15 +495,13 @@ struct MarqueeServerCard: View {
 struct MarqueeBadge: View {
     @Environment(\.locale) private var locale
     let text: String
-    var systemImage: String?
+    let systemImage: String
     var warning: Bool = false
 
     var body: some View {
         HStack(spacing: 5) {
-            if let systemImage {
-                Image(systemName: systemImage)
-                    .siloScaledFont(size: font - 1, weight: .bold, relativeTo: .caption2)
-            }
+            Image(systemName: systemImage)
+                .siloScaledFont(size: font - 1, weight: .bold, relativeTo: .caption2)
             Text(text.uppercased(with: locale))
         }
         .siloScaledFont(size: font, weight: .semibold, relativeTo: .caption2)
@@ -537,7 +530,6 @@ struct MarqueeBadge: View {
 struct MarqueeServerChipLabel: View {
     let name: String
     var markURL: URL?
-    var showsChevron: Bool = true
 
     var body: some View {
         HStack(spacing: 8) {
@@ -546,11 +538,9 @@ struct MarqueeServerChipLabel: View {
                 .siloScaledFont(size: font, weight: .semibold, relativeTo: .subheadline)
                 .foregroundStyle(Color.siloOnSurface)
                 .lineLimit(1)
-            if showsChevron {
-                Image(systemName: "chevron.down")
-                    .siloScaledFont(size: font - 3, weight: .semibold, relativeTo: .caption2)
-                    .foregroundStyle(Color.siloOnSurface.opacity(0.4))
-            }
+            Image(systemName: "chevron.down")
+                .siloScaledFont(size: font - 3, weight: .semibold, relativeTo: .caption2)
+                .foregroundStyle(Color.siloOnSurface.opacity(0.4))
         }
         .padding(.leading, 6)
         .padding(.trailing, 12)
@@ -610,21 +600,12 @@ struct MarqueeNetworkSignInLabel: View {
     let name: String
     var iconURL: URL?
 
-    init(title: String, via: String?, name: String, iconURL: URL?) {
-        self.title = title
-        self.via = via
-        self.name = name
-        self.iconURL = iconURL
-    }
-
     /// The label for a discovered network provider on the server at `serverURL`.
     init(provider: APIv2AuthProvider, serverURL: String) {
-        self.init(
-            title: NetworkSignIn.buttonTitle(for: provider),
-            via: NetworkSignIn.viaLine(for: provider),
-            name: SignInOptions.providerName(for: provider),
-            iconURL: SignInOptions.iconURL(for: provider, serverURL: serverURL)
-        )
+        title = NetworkSignIn.buttonTitle(for: provider)
+        via = NetworkSignIn.viaLine(for: provider)
+        name = SignInOptions.providerName(for: provider)
+        iconURL = SignInOptions.iconURL(for: provider, serverURL: serverURL)
     }
 
     var body: some View {

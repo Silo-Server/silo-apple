@@ -243,7 +243,7 @@ struct TVMediaCard: View {
     }
 
     private var accessibilityDescription: String {
-        if let boxSet { return boxSet.accessibilityLabel }
+        if let boxSet { return boxSet.accessibilityLabel(locale: locale) }
         var components = [title]
         if let secondLine {
             components.append(secondLine)

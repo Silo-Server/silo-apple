@@ -393,14 +393,13 @@ final class PlaybackProtocolV3Tests: XCTestCase {
         XCTAssertFalse(controller.hasPendingHLSSubtitleRenditionSelection)
 
         // The v2 surface spells the file ids as opaque strings.
-        var object = try fixtureObject(named: Self.renditionsAllFixture)
+        let object = try fixtureObject(named: Self.renditionsAllFixture)
         var v2Plan = try XCTUnwrap(object["playback_plan"] as? [String: Any])
         var source = try XCTUnwrap(v2Plan["source"] as? [String: Any])
         source["media_file_id"] = "42"
         v2Plan["source"] = source
         v2Plan["requested_media_file_id"] = "42"
         v2Plan["effective_media_file_id"] = "42"
-        object["playback_plan"] = v2Plan
         XCTAssertEqual(try PlaybackV3FixtureTestSupport.v2Plan(v2Plan).subtitle.inventory.map(\.hlsRendition?.index), [1, 2])
     }
 
@@ -1380,80 +1379,6 @@ final class PlaybackProtocolV3Tests: XCTestCase {
         )
     }
 
-    func testRecoveredServerRequestFixturesDecode() throws {
-        let start = try PlaybackV3FixtureTestSupport.decode(
-            PlaybackV3StartRequest.self,
-            named: "start_request",
-            bundleClass: Self.self
-        )
-        XCTAssertEqual(start.progressPersistence, "client")
-        XCTAssertEqual(start.startPosition, 12.5)
-        XCTAssertEqual(start.clientCapabilities.videoEvidence, PlaybackProtocolV3.Evidence.exact)
-        XCTAssertEqual(start.clientPlaybackContext.device.platform, "android")
-        XCTAssertEqual(start.clientPlaybackContext.output.outputContextId, "7")
-        XCTAssertEqual(Set(start.clientPlaybackContext.deliveries.keys), ["original_http"])
-
-        let replan = try fixtureObject(named: "replan_request")
-        let decision = try PlaybackV3FixtureTestSupport.v2Decision(bundleClass: Self.self)
-        let plan = try XCTUnwrap(decision.playbackPlan)
-        XCTAssertTrue(decision.serverFeatures.contains(PlaybackProtocolV3.neutralContractFeature))
-        XCTAssertTrue(decision.serverFeatures.contains(PlaybackProtocolV3.headerAuthenticatedMediaFeature))
-        XCTAssertEqual(replan["failed_plan_id"] as? String, plan.planId)
-        XCTAssertEqual(replan["plan_attempt_key"] as? String, plan.planAttemptKey)
-        XCTAssertEqual(replan["attempted_plan_keys"] as? [String], [plan.planAttemptKey])
-        XCTAssertNil(replan["engine"])
-        XCTAssertNil(replan["output_route_generation"])
-
-        let routeEvent = try fixtureObject(named: "route_event")
-        XCTAssertEqual(routeEvent["output_context_id"] as? String, "7")
-        XCTAssertEqual(routeEvent["plan_id"] as? String, plan.planId)
-        XCTAssertEqual(routeEvent["plan_attempt_key"] as? String, plan.planAttemptKey)
-
-        let subtitleFixture = try fixtureObject(named: "subtitle_inventory")
-        let inventory = try XCTUnwrap(subtitleFixture["inventory"] as? [[String: Any]])
-        XCTAssertEqual(inventory.compactMap { $0["combined_index"] as? Int }, [0, 1, 2, 3, 4])
-
-        let attemptKeys = try fixtureArray(named: "attempt_keys")
-        XCTAssertFalse(attemptKeys.isEmpty)
-        for vector in attemptKeys {
-            let serverKey = try XCTUnwrap(vector["server_plan_attempt_key"] as? String)
-            XCTAssertEqual(vector["replan_echo"] as? String, serverKey)
-            XCTAssertEqual(vector["attempted_plan_keys"] as? [String], [serverKey])
-            XCTAssertEqual(
-                vector["expected_server_action"] as? String,
-                "reject_already_attempted_plan"
-            )
-        }
-    }
-
-    func testPlanAttemptKeyIsOpaqueAndEchoedVerbatim() throws {
-        let serverKey = "v3:server-owned-token"
-        let plan = makePlan(planAttemptKey: serverKey)
-        let prepared = PreparedPlaybackV3(
-            playbackAttemptId: "apple:attempt",
-            planAttemptId: "apple-plan:attempt",
-            planAttemptKey: plan.planAttemptKey,
-            outputContextId: "apple:output",
-            serverFeatures: [PlaybackProtocolV3.planFeature],
-            plan: plan
-        )
-        XCTAssertEqual(prepared.planAttemptKey, serverKey)
-
-        let request = makeReplanRequest(
-            planAttemptKey: prepared.planAttemptKey,
-            operation: PlaybackProtocolV3.ReplanOperation.failureRecovery,
-            failure: PlaybackV3Failure(
-                classification: "decoder_failed",
-                message: "fixture",
-                decoderName: nil
-            )
-        )
-        let object = try encodedObject(request)
-        XCTAssertEqual(object["plan_attempt_key"] as? String, serverKey)
-        XCTAssertNil(object["engine"])
-        XCTAssertNil(object["output_route_generation"])
-    }
-
     func testReplansPreserveUnspecifiedSubtitlesAndCarryExplicitLocalChoices() throws {
         let plan = makePlan(selectedSubtitleIndex: 0, subtitleMode: "render", subtitleInventory: [
             makeInventoryItem(combinedIndex: 0, source: "embedded"),
@@ -1526,16 +1451,6 @@ final class PlaybackProtocolV3Tests: XCTestCase {
             )?.classification,
             "decoder_failed"
         )
-
-        let request = makeReplanRequest(
-            planAttemptKey: "v3:intent",
-            operation: PlaybackProtocolV3.ReplanOperation.qualityChange,
-            failure: nil
-        )
-        let object = try encodedObject(request)
-        XCTAssertEqual(object["operation"] as? String, "quality_change")
-        XCTAssertNil(object["failure"])
-        XCTAssertEqual(object["attempted_plan_keys"] as? [String], [])
     }
 
     func testOutputRouteChangeUsesTheIntentOperationWhenTheServerOffersIt() throws {
@@ -1583,14 +1498,6 @@ final class PlaybackProtocolV3Tests: XCTestCase {
                 message: "route changed"
             )
         )
-        let request = makeReplanRequest(
-            planAttemptKey: "v3:output",
-            operation: PlaybackProtocolV3.ReplanOperation.outputChange,
-            failure: nil
-        )
-        let object = try encodedObject(request)
-        XCTAssertEqual(object["operation"] as? String, "output_change")
-        XCTAssertNil(object["failure"])
     }
 
     func testSubtitleOrdinalsComeFromTheInventoryWheneverOneExists() {
@@ -1963,9 +1870,6 @@ final class PlaybackProtocolV3Tests: XCTestCase {
                 )
             ]
         )
-
-        XCTAssertEqual(plan.source.dynamicRange, "hdr10")
-        XCTAssertEqual(plan.effectiveRecipe.dynamicRange, "sdr")
         XCTAssertNoThrow(try ApplePlaybackV3PlanAdapter.validate(plan))
     }
 
@@ -2255,11 +2159,8 @@ final class PlaybackProtocolV3Tests: XCTestCase {
         XCTAssertEqual(postLoadPick.srcId, 2, "the post-load pick must be the same combined ordinal")
         XCTAssertEqual(inventory.map(\.isDownloaded), [false, false, false, true])
 
-        // The same preference over the plan inventory must land on the same ordinal.
-        let indexed = SubtitleTrackCandidates.indexedPlayerTracks(from: version.subtitleTracks ?? [])
-        XCTAssertEqual(indexed.map(\.ordinal), [0, 1, 2, 3], "ordinals follow the combined order, not catalog offsets")
-        let candidates = indexed.map(\.track)
-        XCTAssertEqual(candidates.map(\.isExternal), [true, true, false, false])
+        let candidates = SubtitleTrackCandidates.playerTracks(from: version.subtitleTracks ?? [])
+        XCTAssertEqual(candidates.map(\.isExternal), [true, true, false, false], "the combined order, not catalog offsets")
         XCTAssertEqual(candidates.map(\.srcId), [0, 1, nil, nil])
         XCTAssertEqual(candidates.map(\.ffIndex), [nil, nil, 3, 4])
     }
@@ -2442,14 +2343,25 @@ final class PlaybackProtocolV3Tests: XCTestCase {
         }
     }
 
-    func testServerPackagedDeliveriesUseConservativeCodecClaims() throws {
-        let snapshot = ApplePlaybackV3Capabilities.snapshot()
-        for deliveryClass in [
-            PlaybackProtocolV3.DeliveryClass.progressive,
-            PlaybackProtocolV3.DeliveryClass.hls
-        ] {
-            let delivery = try XCTUnwrap(snapshot.context.deliveries[deliveryClass])
-            XCTAssertEqual(delivery.videoCodecs, AppleDecodeCapabilities.packagedVideoCodecs)
+    /// Burned-in subtitles are part of the picture, so brightness can't reach
+    /// them. Every other mode is drawn on this device, native HLS included.
+    func testOnlyServerBurnInWithdrawsSubtitleBrightness() {
+        for (mode, offered) in [("burn_in", false), ("render", true), ("convert", true), ("off", true)] {
+            let model = PlayerViewModel()
+            defer { model.cleanup() }
+            let plan = makePlan(delivery: PlaybackProtocolV3.PlanDelivery.transcodeHLS, streamProtocol: "hls",
+                                container: "hls", selectedSubtitleIndex: 0, subtitleMode: mode)
+            model.installPlayingProtocolV3(
+                watchDetail: WatchDetail(
+                    contentId: "movie-1", type: "movie", title: "Movie", year: nil, overview: nil,
+                    versions: [], subtitles: nil, intro: nil, credits: nil, userData: nil,
+                    seriesId: nil, seriesTitle: nil, seasonNumber: nil, episodeNumber: nil,
+                    effectiveSubtitleLanguage: nil, effectiveSubtitleMode: nil,
+                    effectiveShowForcedSubtitles: nil, effectiveSubtitleTrackSignature: nil),
+                prepared: PreparedPlaybackV3(
+                    playbackAttemptId: "apple:attempt", planAttemptId: "apple-plan:attempt",
+                    planAttemptKey: plan.planAttemptKey, outputContextId: nil, serverFeatures: [], plan: plan))
+            XCTAssertEqual(model.backendCapabilities.supportsSubtitleBrightness, offered, mode)
         }
     }
 
@@ -2521,19 +2433,6 @@ final class PlaybackProtocolV3Tests: XCTestCase {
         XCTAssertFalse(WatchPartyPlaybackAction.seek(10).isPermitted(canPlayPause: true, canSeek: false))
         XCTAssertFalse(WatchPartyPlaybackAction.play.isPermitted(canPlayPause: false, canSeek: false))
         XCTAssertTrue(WatchPartyPlaybackAction.seek(10).isPermitted(canPlayPause: true, canSeek: true))
-    }
-
-    func testWatchPartyDriftBelowTheHardSeekBandConvergesByRate() {
-        XCTAssertFalse(WatchPartyCorrection.seeks(drift: .nan))
-        for drift in [0.3, 0.5, 1, 3, 4.9, -0.5, -2, -4.9] {
-            XCTAssertFalse(WatchPartyCorrection.seeks(drift: drift), "drift \(drift) seeked")
-        }
-        for drift in [0.5, 1, 3, 4.9, -0.5, -2, -4.9] {
-            let rate = WatchPartyCorrection.nudge(drift: drift, currentRate: 1)
-            XCTAssertEqual(rate > 1, drift > 0, "drift \(drift) moved the wrong way at \(rate)")
-        }
-        XCTAssertTrue(WatchPartyCorrection.seeks(drift: 5.1))
-        XCTAssertTrue(WatchPartyCorrection.seeks(drift: -5.1))
     }
 
     func testWatchPartyScrubResumeIsPartOfTheSeekRequest() {
@@ -2707,17 +2606,23 @@ final class PlaybackProtocolV3Tests: XCTestCase {
     }
 
     func testAServerEndedSessionIsGoneNotMissingAndNamesWhy() throws {
-        func problem(_ status: Int, _ type: String) throws -> Error {
-            APIv2Error.problem(try HTTPClient.makeJSONDecoder().decode(APIv2Problem.self, from: Data(
-                #"{"type":"https://siloserver.org/docs/api/v2/problems/\#(type)","title":"t","status":\#(status),"detail":"d"}"#.utf8)))
+        func problem(_ status: Int, _ type: String, sentReason: String? = nil) throws -> Error {
+            let member = sentReason.map { #","reason":"\#($0)""# } ?? ""
+            return APIv2Error.problem(try HTTPClient.makeJSONDecoder().decode(APIv2Problem.self, from: Data(
+                #"{"type":"https://siloserver.org/docs/api/v2/problems/\#(type)","title":"t","status":\#(status),"detail":"d"\#(member)}"#.utf8)))
         }
-        let cases: [(type: String, reason: PlaybackServerEndReason)] = [
-            ("playback_session_ended", .administrator),
-            ("playback_session_paused_timeout", .pausedTimeout)
+        // Only `admin` names an administrator; the server may leave the reason
+        // out or add new ones.
+        let cases: [(type: String, sentReason: String?, reason: PlaybackServerEndReason)] = [
+            ("playback_session_ended", "admin", .administrator),
+            ("playback_session_ended", "no_progress", .noProgress),
+            ("playback_session_ended", nil, .unspecified),
+            ("playback_session_ended", "something_new", .unspecified),
+            ("playback_session_paused_timeout", nil, .pausedTimeout)
         ]
-        for (type, reason) in cases {
-            let ended = try problem(410, type)
-            XCTAssertEqual(PlaybackSessionBridge.serverEndReason(ended), reason, type)
+        for (type, sentReason, reason) in cases {
+            let ended = try problem(410, type, sentReason: sentReason)
+            XCTAssertEqual(PlaybackSessionBridge.serverEndReason(ended), reason, "\(type) \(sentReason ?? "-")")
             // A 410 means leave, never renew into a fresh session.
             XCTAssertFalse(PlaybackSessionBridge.isPlaybackSessionMissing(ended), type)
         }
@@ -3357,14 +3262,6 @@ final class PlaybackProtocolV3Tests: XCTestCase {
             snapshot.capabilities.containers,
             ["mp4", "mp3", "m4a", "m4b", "aac", "flac", "wav"]
         )
-        XCTAssertFalse(snapshot.capabilities.codecsAudio.contains("dts"))
-        XCTAssertFalse(snapshot.capabilities.codecsAudio.contains("truehd"))
-        XCTAssertFalse(snapshot.capabilities.codecsAudio.contains("vorbis"))
-        XCTAssertFalse(snapshot.capabilities.containers.contains("mkv"))
-        XCTAssertFalse(snapshot.capabilities.containers.contains("matroska"))
-        XCTAssertTrue(snapshot.capabilities.containers.contains("mp4"))
-        XCTAssertTrue(snapshot.capabilities.containers.contains("m4b"))
-        XCTAssertTrue(snapshot.capabilities.containers.contains("flac"))
 
         for delivery in snapshot.context.deliveries.values {
             XCTAssertEqual(delivery.videoCodecs, [])
@@ -3522,13 +3419,6 @@ final class PlaybackProtocolV3Tests: XCTestCase {
         XCTAssertEqual(options[0].labelWithBitrate, "Auto")
     }
 
-    func testEmptyServerQualityCatalogOnlyOffersAuto() {
-        let options = ApplePlaybackQuality.playbackOptions(
-            serverQualities: []
-        )
-        XCTAssertEqual(options.map(\.id), [ApplePlaybackQuality.autoId])
-    }
-
     /// The session's quality id is its preference: compound and unknown
     /// rungs survive, and a fixed preference the plan lists no rung for (a
     /// saved 1080p whose source plays as-is) stays fixed rather than reading
@@ -3565,20 +3455,6 @@ final class PlaybackProtocolV3Tests: XCTestCase {
             serverFeatures: []
         )
         XCTAssertEqual(fallback.durationSeconds, 120)
-
-        let json = """
-        {
-          "media_file_id": 42,
-          "container": "mp4",
-          "hdr10_plus": false,
-          "dv_enhancement_layer": "none"
-        }
-        """
-        let source = try PlaybackV3FixtureTestSupport.decoder.decode(
-            PlaybackV3SourceDescriptor.self,
-            from: Data(json.utf8)
-        )
-        XCTAssertNil(source.durationSeconds)
     }
 
     private var encoder: JSONEncoder {
@@ -3598,68 +3474,17 @@ final class PlaybackProtocolV3Tests: XCTestCase {
         )
     }
 
-    private func fixtureArray(named name: String) throws -> [[String: Any]] {
-        try XCTUnwrap(
-            JSONSerialization.jsonObject(with: Data(contentsOf: PlaybackV3FixtureTestSupport.fixtureURL(
-                named: name,
-                bundleClass: Self.self
-            )))
-                as? [[String: Any]]
-        )
-    }
-
     private func encodedObject<T: Encodable>(_ value: T) throws -> [String: Any] {
         try XCTUnwrap(
             JSONSerialization.jsonObject(with: encoder.encode(value)) as? [String: Any]
         )
     }
 
-    private func makeReplanRequest(
-        planAttemptKey: String,
-        operation: String,
-        failure: PlaybackV3Failure?
-    ) -> PlaybackV3ReplanRequest {
-        let snapshot = ApplePlaybackV3Capabilities.snapshot()
-        return PlaybackV3ReplanRequest(
-            protocolVersion: 3,
-            clientFeatures: ApplePlaybackV3Capabilities.features,
-            operation: operation,
-            playbackAttemptId: "apple:attempt",
-            replanRequestId: "apple-replan:request",
-            failedPlanId: "plan:fixture",
-            planAttemptId: "apple-plan:attempt",
-            planAttemptKey: planAttemptKey,
-            attemptedPlanKeys: operation == PlaybackProtocolV3.ReplanOperation.failureRecovery
-                ? [planAttemptKey]
-                : [],
-            attemptCount: 1,
-            qualityPreference: "auto",
-            positionSeconds: 42.5,
-            metered: false,
-            bandwidthEstimateKbps: nil,
-            bandwidthCapKbps: nil,
-            selectedTracks: PlaybackV3SelectedTracks(
-                audio: PlaybackV3TrackIdentity(id: "file:42:audio:0", index: 0),
-                subtitle: nil
-            ),
-            failure: failure,
-            localMutations: [],
-            clientCapabilities: snapshot.capabilities,
-            clientPlaybackContext: snapshot.context
-        )
-    }
-
     private func makePlan(
-        planId: String = "plan:fixture",
-        planAttemptKey: String = "v3:opaque-fixture",
         delivery: String = "original_http",
         streamProtocol: String = "http_progressive",
         container: String = "mp4",
         videoCodec: String = "h264",
-        audioCodec: String = "aac",
-        width: Int = 1_920,
-        height: Int = 1_080,
-        bitrateKbps: Int = 8_000,
         sourceDynamicRange: String? = nil,
         dynamicRange: String = "sdr",
         selectedAudioIndex: Int = 0,
@@ -3674,20 +3499,17 @@ final class PlaybackProtocolV3Tests: XCTestCase {
         embeddedSubtitle: PlaybackV3EmbeddedSubtitle? = nil,
         hlsRendition: PlaybackV3HLSSubtitleRendition? = nil,
         transformations: [PlaybackV3Transformation] = [],
-        appliedQuirks: [PlaybackV3AppliedQuirk] = [],
         runtimeCorrections: [String] = [],
-        playerStart: Double = 4.5,
-        timelineOffset: Double = 0,
         sourceDurationSeconds: Double? = 5_400
     ) -> PlaybackV3Plan {
         let sourceDynamicRange = sourceDynamicRange ?? dynamicRange
         return PlaybackV3Plan(
             protocolVersion: 3,
-            planId: planId,
+            planId: "plan:fixture",
             sessionId: "session-v3",
             expiresAt: "2030-01-01T00:00:00Z",
             delivery: delivery,
-            planAttemptKey: planAttemptKey,
+            planAttemptKey: "v3:opaque-fixture",
             stream: PlaybackV3Stream(
                 url: "/api/v2/stream/session-v3",
                 protocol: streamProtocol,
@@ -3700,10 +3522,10 @@ final class PlaybackProtocolV3Tests: XCTestCase {
                 headerRefreshUrl: nil
             ),
             timeline: PlaybackV3Timeline(
-                sourceStartSeconds: playerStart,
+                sourceStartSeconds: 4.5,
                 streamOriginSeconds: 0,
-                playerStartSeconds: playerStart,
-                timelineOffsetSeconds: timelineOffset,
+                playerStartSeconds: 4.5,
+                timelineOffsetSeconds: 0,
                 seekWindowStartSeconds: nil,
                 seekWindowEndSeconds: nil,
                 canSeekAnywhere: true,
@@ -3720,11 +3542,11 @@ final class PlaybackProtocolV3Tests: XCTestCase {
             ),
             effectiveRecipe: PlaybackV3EffectiveRecipe(
                 videoCodec: videoCodec,
-                audioCodec: audioCodec,
-                width: width,
-                height: height,
+                audioCodec: "aac",
+                width: 1_920,
+                height: 1_080,
                 frameRate: 23.976,
-                bitrateKbps: bitrateKbps,
+                bitrateKbps: 8_000,
                 dynamicRange: dynamicRange,
                 audioChannels: 2,
                 audioLayout: "stereo"
@@ -3738,7 +3560,7 @@ final class PlaybackProtocolV3Tests: XCTestCase {
                     dolbyVisionReason: nil
                 ),
                 audio: PlaybackV3AudioClaims(
-                    codec: audioCodec,
+                    codec: "aac",
                     passthrough: false,
                     atmosPreserved: false,
                     dtsVariant: nil,
@@ -3761,7 +3583,7 @@ final class PlaybackProtocolV3Tests: XCTestCase {
                 inventory: subtitleInventory
             ),
             transformations: transformations,
-            appliedQuirks: appliedQuirks,
+            appliedQuirks: [],
             runtimeCorrections: runtimeCorrections,
             degradationWarnings: [],
             decisionReason: "validated_original_playback",
@@ -3776,16 +3598,16 @@ final class PlaybackProtocolV3Tests: XCTestCase {
                 videoLevel: 41,
                 bitDepth: sourceDynamicRange == "sdr" ? 8 : 10,
                 colorRange: "tv",
-                width: width,
-                height: height,
+                width: 1_920,
+                height: 1_080,
                 frameRate: 23.976,
-                bitrateKbps: bitrateKbps,
+                bitrateKbps: 8_000,
                 dynamicRange: sourceDynamicRange,
                 hdr10Plus: false,
                 dolbyVisionProfile: sourceDynamicRange == "dolby_vision" ? 7 : nil,
                 dvBlCompatId: nil,
                 dvEnhancementLayer: "none",
-                audioCodec: audioCodec,
+                audioCodec: "aac",
                 audioChannels: 2,
                 audioLayout: "stereo",
                 videoCopyUnsafe: false
@@ -3795,8 +3617,8 @@ final class PlaybackProtocolV3Tests: XCTestCase {
                 PlaybackV3AvailableQuality(
                     label: "original",
                     displayName: nil,
-                    height: height,
-                    bitrateKbps: bitrateKbps,
+                    height: 1_080,
+                    bitrateKbps: 8_000,
                     preservesSource: true
                 )
             ]

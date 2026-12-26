@@ -669,7 +669,7 @@ final class EpisodeGapsStore {
         }
         recordSubscription = RequestsEventBus.shared.recordChanges.sink { [weak self] change in
             guard let self, requestIdentity() == pageOwner,
-                  change.removed ? concernsRemoval(change.record) : concerns(change.record) else { return }
+                  change.removed ? isForTitle(change.record) : concerns(change.record) else { return }
             scheduleReload(after: change.removed ? .removal : .update)
         }
     }
@@ -1605,17 +1605,13 @@ final class EpisodeGapsStore {
 
     /// Whether a request update concerns this page's title, other than the
     /// echo of the request it sent itself.
-    func concerns(_ record: MediaRequest?) -> Bool {
+    func concerns(_ record: MediaRequest) -> Bool {
         isForTitle(record) && record != publishedRequest
     }
 
-    /// Whether a request removal concerns this page's title.
-    func concernsRemoval(_ record: MediaRequest?) -> Bool {
-        isForTitle(record)
-    }
-
-    private func isForTitle(_ record: MediaRequest?) -> Bool {
-        guard let record, let seriesTmdbId else { return false }
+    /// Whether a request, or its removal, concerns this page's title.
+    func isForTitle(_ record: MediaRequest) -> Bool {
+        guard let seriesTmdbId else { return false }
         return record.mediaType == .series && record.tmdbId == seriesTmdbId
     }
 

@@ -32,7 +32,6 @@ struct AccountRemovalConfirmationModifier: ViewModifier {
         content.tvFocusCover(isPresented: isActive && router.pendingRemoval != nil) {
             if let request = router.pendingRemoval {
                 TVSettingsConfirmationOverlay(
-                    // AppRouter writes this text in English for now.
                     title: .verbatim(request.title),
                     message: request.message.flatMap { $0.isEmpty ? nil : .verbatim($0) },
                     confirmTitle: .verbatim(request.confirmTitle),

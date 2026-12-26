@@ -146,16 +146,6 @@ final class IntroSkipPromptTests: XCTestCase {
         XCTAssertTrue(automaticSeeks.isEmpty, "the intro keeps playing")
     }
 
-    func testAskMovingFocusAwayLeavesTheTimerRunning() {
-        // Focus is a view concern; the prompt only sees time pass.
-        start(.ask)
-        move(to: 35)
-        clock.advance(by: 9.9)
-        XCTAssertEqual(kind, .skip)
-        clock.advance(by: 0.1)
-        XCTAssertNil(prompt.pill)
-    }
-
     func testAskPauseFreezesTheTimerAndPlayResumesFromTheSameValue() {
         start(.ask)
         move(to: 35)

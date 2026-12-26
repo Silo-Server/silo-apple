@@ -46,24 +46,20 @@ struct TVAppearanceSettingsPane: View {
                 customizableLibraries = response.libraries
             }
         }
-        .task {
-            async let preferencesRefresh: Void = preferences.refresh()
-            async let titleArtRefresh: Void = titleArt.refresh()
-            async let advisoryRefresh: Void = advisoryAgePreference.refresh()
-            async let themeMusicRefresh: Void = themeMusic.refresh()
-            async let spoilersRefresh: Void = spoilers.refresh()
-            _ = await (preferencesRefresh, titleArtRefresh, advisoryRefresh, themeMusicRefresh, spoilersRefresh)
-        }
+        .task { await refresh() }
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else { return }
-            Task {
-                async let preferencesRefresh: Void = preferences.refresh()
-                async let titleArtRefresh: Void = titleArt.refresh()
-                async let themeMusicRefresh: Void = themeMusic.refresh()
-                async let spoilersRefresh: Void = spoilers.refresh()
-                _ = await (preferencesRefresh, titleArtRefresh, themeMusicRefresh, spoilersRefresh)
-            }
+            Task { await refresh() }
         }
+    }
+
+    private func refresh() async {
+        async let preferencesRefresh: Void = preferences.refresh()
+        async let titleArtRefresh: Void = titleArt.refresh()
+        async let advisoryRefresh: Void = advisoryAgePreference.refresh()
+        async let themeMusicRefresh: Void = themeMusic.refresh()
+        async let spoilersRefresh: Void = spoilers.refresh()
+        _ = await (preferencesRefresh, titleArtRefresh, advisoryRefresh, themeMusicRefresh, spoilersRefresh)
     }
 
     // MARK: - Home
@@ -118,7 +114,7 @@ struct TVAppearanceSettingsPane: View {
 
         if preferences.hasHeldChanges {
             TVHeldSettingChangesRows(
-                retry: { preferences.retryHeldChanges() },
+                retry: { await preferences.retryHeldChanges() },
                 discard: { await preferences.discardHeldChanges() }
             )
         }
@@ -154,7 +150,7 @@ struct TVAppearanceSettingsPane: View {
             .disabled(!titleArt.allowsEditing)
 
             if let message = titleArt.errorMessage ?? titleArt.readErrorMessage {
-                TVSettingsWarningFooter(.verbatim(message))
+                TVSettingsWarningFooter(message)
             }
         }
 
@@ -172,7 +168,7 @@ struct TVAppearanceSettingsPane: View {
             .disabled(!themeMusic.allowsEditing)
 
             if let message = themeMusic.errorMessage {
-                TVSettingsWarningFooter(.verbatim(message))
+                TVSettingsWarningFooter(message)
             }
         }
 
@@ -189,7 +185,7 @@ struct TVAppearanceSettingsPane: View {
             .disabled(!advisoryAgePreference.canEdit)
 
             if let writeError = advisoryAgePreference.writeError {
-                TVSettingsWarningFooter(.verbatim(writeError))
+                TVSettingsWarningFooter(writeError)
             }
         }
 

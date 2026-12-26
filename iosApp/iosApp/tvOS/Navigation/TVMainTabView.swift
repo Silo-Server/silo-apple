@@ -70,38 +70,16 @@ private struct TVRootPage: View, Equatable {
     let content: TVRootPageContent
     /// The library a type tab is scoped to; nil for every other page.
     let activeLibrary: Library?
-    let selectedPill: Binding<TVLibraryPill>
-    /// `selectedPill`'s value when the shell built this page. Two bindings to
-    /// the same storage always read alike, so the comparison needs the value.
-    private let pill: TVLibraryPill
+    let selectedPill: TVLibraryPill
     let focusRequest: Int
     let detailReturnFocusRequest: Int
     let menuOwnsFocus: Bool
     let topMenuFocusRelay: TVTopMenuFocusRelay
 
-    init(
-        content: TVRootPageContent,
-        activeLibrary: Library?,
-        selectedPill: Binding<TVLibraryPill>,
-        focusRequest: Int,
-        detailReturnFocusRequest: Int,
-        menuOwnsFocus: Bool,
-        topMenuFocusRelay: TVTopMenuFocusRelay
-    ) {
-        self.content = content
-        self.activeLibrary = activeLibrary
-        self.selectedPill = selectedPill
-        pill = selectedPill.wrappedValue
-        self.focusRequest = focusRequest
-        self.detailReturnFocusRequest = detailReturnFocusRequest
-        self.menuOwnsFocus = menuOwnsFocus
-        self.topMenuFocusRelay = topMenuFocusRelay
-    }
-
     static func == (lhs: TVRootPage, rhs: TVRootPage) -> Bool {
         lhs.content == rhs.content
             && lhs.activeLibrary == rhs.activeLibrary
-            && lhs.pill == rhs.pill
+            && lhs.selectedPill == rhs.selectedPill
             && lhs.focusRequest == rhs.focusRequest
             && lhs.detailReturnFocusRequest == rhs.detailReturnFocusRequest
             && lhs.menuOwnsFocus == rhs.menuOwnsFocus
@@ -759,10 +737,10 @@ struct TVMainTabView: View {
     /// unchanged (`TVRootPage`).
     private func rootPage(_ content: TVRootPageContent) -> some View {
         var activeLibrary: Library?
-        var selectedPill = Binding.constant(TVLibraryPill.recommended)
+        var selectedPill = TVLibraryPill.recommended
         if case .root(.libraryType(let type)) = content {
             activeLibrary = self.activeLibrary(for: type)
-            selectedPill = pillSelection(for: type)
+            selectedPill = pillSelections[type] ?? .recommended
         }
         return TVRootPage(
             content: content,
@@ -997,7 +975,7 @@ struct TVMainTabView: View {
             showsRequests: RequestsFeatureStore.shared.showsEntry,
             showsWatchParty: WatchPartyEntry.showsMenuEntry,
             profileRow: profileMenuRow,
-            onSwitchProfile: { closePanel(then: switchProfile) },
+            onSwitchProfile: { closePanel(then: router.switchProfile) },
             onAddProfile: {
                 closePanel(then: {
                     isAddingProfileFromMenu = true
@@ -1414,13 +1392,6 @@ struct TVMainTabView: View {
         return TVLibraryScopeStore.shared.resolvedLibrary(for: type, in: available)
     }
 
-    private func pillSelection(for type: TVLibraryTabType) -> Binding<TVLibraryPill> {
-        Binding(
-            get: { pillSelections[type] ?? .recommended },
-            set: { pillSelections[type] = $0 }
-        )
-    }
-
     private var currentLibraryAuthority: MainTabLibraryAuthority? {
         MainTabLibraryAuthority(
             serverId: registry.activeServerId,
@@ -1684,8 +1655,8 @@ struct TVMainTabView: View {
     /// Video playback closes the way Menu closes it. A player started from a
     /// detail page is a route and leaves with the pop; one started from a
     /// card is a cover and is dismissed here. An audiobook stops, as Back
-    /// stops it. An open sign-out confirmation is cancelled; Search takes
-    /// focus instead of the profile button.
+    /// stops it. An open sign-out confirmation or Add Profile form is
+    /// cancelled; Search takes focus instead of the profile button.
     ///
     /// A Siri press on this TV's remote means someone here is taking over, so
     /// an idle phone remote-control session ends the way the standby screen's
@@ -1706,6 +1677,7 @@ struct TVMainTabView: View {
             Task { await audioStore.close() }
         }
         router.pendingRemoval = nil
+        router.cancelAddProfile()
         closePanelForContentHandoff()
         if !router.path.isEmpty {
             router.popToRoot()
@@ -1744,10 +1716,6 @@ struct TVMainTabView: View {
         DispatchQueue.main.async {
             contentFocusRequest += 1
         }
-    }
-
-    private func switchProfile() {
-        router.switchProfile()
     }
 
     /// Change Account from the profile menu, pushed like the menu's other
@@ -1807,28 +1775,8 @@ struct TVMainTabView: View {
                 resumePositionOverride: resumePosition,
                 prefersLastUsedVersion: prefersLastUsedVersion
             )
-        case .playerWithFile(let contentId, let fileId, let pinsVersion, let audioTrackIndex, let subtitleTrackIndex, let startFromBeginning, let resumePosition, let libraryId):
-            PlayerView(
-                contentId: contentId,
-                libraryId: libraryId,
-                preferredFileId: fileId,
-                pinsVersion: pinsVersion,
-                preferredAudioTrackIndex: audioTrackIndex,
-                preferredSubtitleTrackIndex: subtitleTrackIndex,
-                startFromBeginning: startFromBeginning,
-                resumePositionOverride: resumePosition
-            )
         case .liveTV, .liveChannel:
             // The guide is a root page and shows the player as its own cover.
-            EmptyView()
-        case .requestsHub:
-            // The profile menu shows Requests as a root page under the bar
-            // (`navigateFromBar`); nothing on tvOS pushes this route. A pushed
-            // copy would lay out its own insets as the root content does.
-            RequestsHubView()
-                .ignoresSafeArea(edges: [.top, .horizontal])
-        case .requestDiscoverRow:
-            // The tvOS hub has no See all link for Discover rows.
             EmptyView()
         case .search:
             SearchView(usesTVTopMenuInset: false, seededQuery: $siriSearchRequest)

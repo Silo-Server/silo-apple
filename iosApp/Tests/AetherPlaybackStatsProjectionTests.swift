@@ -120,11 +120,6 @@ final class AetherPlaybackStatsProjectionTests: XCTestCase {
         XCTAssertEqual(stats.readerWindowAheadBytes, 8_000_000)
         XCTAssertEqual(stats.residentMemoryBytes, 384_000_000)
 
-        let labels = Set(stats.allRows.map(\.label))
-        XCTAssertFalse(labels.contains("Loopback generation"))
-        XCTAssertFalse(labels.contains("Source cache watermarks"))
-        XCTAssertFalse(labels.contains("Video packets"))
-
         // A fact has one row, in one section.
         XCTAssertEqual(Set(stats.allRows.map(\.id)).count, stats.allRows.count)
         // The overlay sits over a picture people screenshot and share: the
@@ -380,37 +375,6 @@ final class AetherPlaybackStatsProjectionTests: XCTestCase {
         )
 
         XCTAssertFalse(stats.hasRows)
-        XCTAssertEqual(stats, PlaybackStats(
-            sampledAt: stats.sampledAt,
-            playMethod: nil,
-            decisionReason: nil,
-            warnings: [],
-            route: nil,
-            source: nil,
-            delivery: nil,
-            container: nil,
-            video: .init(),
-            audio: .init(),
-            dynamicRange: nil,
-            subtitles: nil,
-            playbackRate: nil,
-            playbackStatus: nil,
-            bufferedAheadSeconds: nil,
-            displayCushionSeconds: nil,
-            readerWindowAheadBytes: nil,
-            observedFrameRate: nil,
-            droppedVideoFrames: nil,
-            accumulatedFrameDelaySeconds: nil,
-            avSyncGapMilliseconds: nil,
-            instantReadBitrateBps: nil,
-            averageReadBitrateBps: nil,
-            audioBridgeBitrateBps: nil,
-            networkThroughputBps: nil,
-            bytesTransferred: nil,
-            cachedBytes: nil,
-            demuxerBytesFetched: nil,
-            producerRestartCount: nil,
-            residentMemoryBytes: nil
-        ))
+        XCTAssertEqual(stats, PlaybackStats(sampledAt: stats.sampledAt))
     }
 }

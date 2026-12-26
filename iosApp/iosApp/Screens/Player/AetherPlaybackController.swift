@@ -514,6 +514,9 @@ final class AetherPlaybackController {
         await AetherAudioSessionOwnership.stopMixing()
         guard epoch == activeLoadEpoch else { throw CancellationError() }
         #endif
+        #if os(tvOS)
+        if channelDisplay.controlsDisplay { options.displayCriteriaOwner = .host }
+        #endif
         do {
             try await engine.load(
                 url: spec.sourceURL,
@@ -734,6 +737,28 @@ final class AetherPlaybackController {
     }
 
     #if os(tvOS)
+    let channelDisplay = ChannelDisplay()
+
+    func configureChannelDisplay(
+        rate: Bool, range: Bool, plan: PlaybackV3Plan?, version: FileVersion, dolbyVision: DolbyVisionHandling
+    ) {
+        if !channelDisplay.controlsDisplay, !rate || !range {
+            returnPictureMode()
+        }
+        let expected = ExpectedVideoPresentation(version)
+        let profile = plan?.source.dolbyVisionProfile ?? expected?.dolbyVisionProfile
+        let format = ChannelDisplayMode.outputFormat(
+            plan?.effectiveRecipe.dynamicRange ?? plan?.source.dynamicRange,
+            baseOnly: dolbyVision.resolved(forDolbyVisionProfile: profile) == .baseLayerOnly,
+            compatibility: plan?.source.dvBlCompatId ?? expected?.dolbyVisionCompatibilityID, profile: profile
+        )
+        channelDisplay.configure(
+            rate: rate, range: range,
+            fps: plan?.effectiveRecipe.frameRate ?? plan?.source.frameRate ?? expected?.frameRate,
+            format: format
+        )
+    }
+
     /// Gives the TV its own picture mode back, before a load that asks for
     /// none. Only a stop does that. The shared audio session stays.
     func returnPictureMode() {
@@ -1252,6 +1277,9 @@ final class AetherPlaybackController {
     }
 
     func stop() {
+        #if os(tvOS)
+        channelDisplay.clear()
+        #endif
         invalidateActiveLoad()
         shouldPlayWhenReady = false
         // Leaving video is the app's last use of the shared `AVAudioSession` unless an

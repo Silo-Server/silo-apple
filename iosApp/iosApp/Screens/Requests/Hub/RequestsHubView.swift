@@ -45,19 +45,15 @@ struct RequestsAccessGate<Content: View>: View {
     }
 }
 
+#if !os(tvOS)
 struct RequestsHubView: View {
     var onBack: (() -> Void)? = nil
 
     var body: some View {
-        #if os(tvOS)
-        TVRequestsPage(mode: .hub)
-        #else
         RequestsAccessGate(onBack: onBack) { PhoneRequestsHubView() }
-        #endif
     }
 }
 
-#if !os(tvOS)
 private struct PhoneRequestsHubView: View {
     @Environment(\.locale) private var locale
     @State private var viewModel = RequestsHubViewModel()

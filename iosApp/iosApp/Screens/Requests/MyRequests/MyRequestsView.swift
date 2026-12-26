@@ -144,7 +144,6 @@ private struct PhoneMyRequestsView: View {
                         MyRequestRow(
                             record: record,
                             isBusy: viewModel.isBusy(record),
-                            isDimmed: viewModel.isBusy(record),
                             onOpen: { router.openRequestRecord(record) },
                             onOpenInLibrary: record.libraryContentId.map { id in
                                 { router.navigate(to: .itemDetail(contentId: id)) }
@@ -224,10 +223,9 @@ private struct PhoneMyRequestsView: View {
 /// a disclosure chevron.
 struct MyRequestRow: View {
     let record: MediaRequest
-    /// Takes no taps while another action is in flight.
+    /// Takes no taps and fades while another action, such as a cancel, is in
+    /// flight.
     var isBusy = false
-    /// Fades the row's content, e.g. while it's being cancelled.
-    var isDimmed = false
     let onOpen: () -> Void
     var onOpenInLibrary: (() -> Void)? = nil
 
@@ -265,7 +263,7 @@ struct MyRequestRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .opacity(isDimmed ? 0.45 : 1)
+            .opacity(isBusy ? 0.45 : 1)
 
             trailing(progress: progress)
         }
@@ -349,7 +347,7 @@ extension View {
 enum RequestRowCopy {
     /// "Movie · Requested Sep 24", or "Movie · Added Sep 13" once it landed.
     static func meta(_ record: MediaRequest, progress: RequestProgress) -> String {
-        let kind = record.mediaType.displayName
+        let kind = AppLanguage.string(record.mediaType.displayName)
         if progress.display == .inLibrary, let completed = record.completedAt {
             let added = AppLanguage.string(.requestsAddedOn(completed.formatted(.dateTime.month(.abbreviated).day().locale(AppLanguage.formattingLocale))))
             return "\(kind) · \(added)"

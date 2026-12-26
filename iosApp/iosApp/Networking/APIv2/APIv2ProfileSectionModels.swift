@@ -98,6 +98,13 @@ struct APIv2ProfileSectionSetting: Decodable, Hashable, Identifiable, Sendable {
         }
         return nil
     }
+
+    /// The collection a collection row lists, as a shuffle names it. The
+    /// server reads the personal collection first when a config has both.
+    var shuffleScope: ShuffleScopeRequest? {
+        if let userCollectionId { return ShuffleScopeRequest(kind: .userCollection, id: userCollectionId) }
+        return libraryCollectionId.map { ShuffleScopeRequest(kind: .libraryCollection, id: $0) }
+    }
 }
 
 /// `SectionOverride` as read, and `SectionOverrideWrite` as sent: one saved

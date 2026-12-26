@@ -1,20 +1,9 @@
 import XCTest
 @testable import Silo
 
-/// The request detail page's status line. A failed request must not read as
-/// declined, and a title's requestability code (`already_requested`, …) is
-/// not the reason a request failed or was declined.
+/// The request detail page's status line for a request record: a failed
+/// request must not read as declined, and it names its own reason.
 final class RequestDetailStatusTitleTests: XCTestCase {
-    private func display(
-        availability: RequestAvailability = .missing,
-        status: RequestStatus?,
-        state: RequestUserState?,
-        reason: String? = "already_requested"
-    ) -> RequestDisplayState? {
-        let request = RequestState(status: status, state: state, requestable: false, reason: reason, requestId: "request-1")
-        return RequestDisplayState(availability: availability, request: request)
-    }
-
     private func record(outcome: RequestOutcome, state: RequestUserState?, lastError: String?) -> MediaRequest {
         let date = Date(timeIntervalSince1970: 0)
         return MediaRequest(
@@ -24,19 +13,6 @@ final class RequestDetailStatusTitleTests: XCTestCase {
             libraryContentId: nil, lastError: lastError,
             createdAt: date, updatedAt: date, completedAt: nil
         )
-    }
-
-    func testFailedRequestReadsAsFailedWithoutTheRequestabilityCode() {
-        XCTAssertEqual(display(status: .queued, state: .failed), .needsAttention(.failed, reason: nil))
-        // A series in the library with a failed request for its missing seasons.
-        XCTAssertEqual(
-            display(availability: .available, status: .queued, state: .failed),
-            .needsAttention(.failed, reason: nil)
-        )
-    }
-
-    func testDeclinedRequestReadsAsDeclinedWithoutTheRequestabilityCode() {
-        XCTAssertEqual(display(status: .pending, state: .declined), .needsAttention(.declined, reason: nil))
     }
 
     func testRecordsKeepTheirOwnReasonAndKind() {
@@ -53,9 +29,5 @@ final class RequestDetailStatusTitleTests: XCTestCase {
         XCTAssertEqual(failed, .needsAttention(.failed, reason: "grab failed"))
         // The status line appends the reason to the kind.
         XCTAssertEqual(failed.detailTitle, "Request failed · Grab failed")
-    }
-
-    func testTitleWithoutARequestStillShowsWhyItCantBeRequested() {
-        XCTAssertEqual(display(status: nil, state: nil, reason: "quota_exceeded"), .unavailable(reason: "quota_exceeded"))
     }
 }

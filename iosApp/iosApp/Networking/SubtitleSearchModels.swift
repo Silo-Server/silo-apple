@@ -128,19 +128,15 @@ enum SubtitleDownloadOutcome: Equatable {
     /// The download may have been stored; no usable answer came back.
     case unconfirmed
 
-    static let genericFailure = "Couldn't add that subtitle. Try another result."
-    static let storedMessage =
-        "The subtitle was saved but couldn't be turned on now. It will be available the next time you play this video."
-    static let unconfirmedMessage =
-        "Silo couldn't confirm the download. If it was saved, it will be available the next time you play this video."
+    static var genericFailure: String { AppLanguage.string(.subtitleSearchDownloadFailed) }
 
     /// What the search menu shows; `nil` for `.added`, which closes it.
     var message: String? {
         switch self {
         case .added: return nil
-        case .stored: return Self.storedMessage
+        case .stored: return AppLanguage.string(.subtitleSearchStored)
         case .failed(let message): return message
-        case .unconfirmed: return Self.unconfirmedMessage
+        case .unconfirmed: return AppLanguage.string(.subtitleSearchUnconfirmed)
         }
     }
 

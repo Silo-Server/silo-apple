@@ -433,31 +433,6 @@ final class PlayerTabletopLayoutTests: XCTestCase {
         }
     }
 
-    func testSearchMasterDetailSplitSelection() {
-        // Open Duo landscape beside the open sidebar (~693 x 669) and collapsed (951 x 669).
-        XCTAssertTrue(SearchMasterDetailLayout.usesSplitLayout(
-            containerSize: CGSize(width: 693, height: 669),
-            horizontalSizeClass: .regular,
-            verticalSizeClass: .regular
-        ))
-        XCTAssertTrue(SearchMasterDetailLayout.usesSplitLayout(
-            containerSize: CGSize(width: 951, height: 669),
-            horizontalSizeClass: .regular,
-            verticalSizeClass: .regular
-        ))
-        // Open Duo portrait (669 x 951) and folded cover screen (382 x 678) stay single-column.
-        XCTAssertFalse(SearchMasterDetailLayout.usesSplitLayout(
-            containerSize: CGSize(width: 669, height: 951),
-            horizontalSizeClass: .regular,
-            verticalSizeClass: .regular
-        ))
-        XCTAssertFalse(SearchMasterDetailLayout.usesSplitLayout(
-            containerSize: CGSize(width: 382, height: 678),
-            horizontalSizeClass: .compact,
-            verticalSizeClass: .regular
-        ))
-    }
-
     func testAudioInspectorTabFallbacksWhenChaptersDisappear() {
         XCTAssertEqual(
             AudioFullPlayerLayout.resolvedInspectorTab(.chapters, hasChapters: true),

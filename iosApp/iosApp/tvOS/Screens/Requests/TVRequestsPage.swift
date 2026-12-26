@@ -123,7 +123,7 @@ struct TVRequestsPage: View {
                     if direction == .up { onTopMenuFocusRequest?() }
                 }
         } else {
-            EmptyStateView(icon: emptyIcon, title: emptyTitle, subtitle: emptySubtitle)
+            EmptyStateView(icon: "tray", title: emptyTitle, subtitle: emptySubtitle)
                 .tvPageFocusOwner(
                     focusRequest: focusRequest,
                     isTopMenuFocused: isTopMenuFocused,
@@ -139,8 +139,6 @@ struct TVRequestsPage: View {
         case .mine: mine.error
         }
     }
-
-    private var emptyIcon: String { "tray" }
 
     private var emptyTitle: String {
         switch mode {
@@ -219,7 +217,7 @@ struct TVRequestsPage: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .ignoresSafeArea(edges: .bottom)
 
-            TVSkylineMarquee(model: marquee, scale: .home)
+            TVSkylineMarquee(model: marquee)
                 .offset(y: SiloTheme.Skyline.landingContentVerticalOffset)
         }
         .onAppear {
@@ -452,7 +450,7 @@ struct TVRequestsPage: View {
     static func marqueeContent(_ item: TVRequestItem, row: TVRequestRow) -> TVMarqueeContent {
         var meta: [String] = []
         if let year = item.year, year > 0 { meta.append(LocaleFormat.integer(year)) }
-        meta.append(item.mediaType.displayName)
+        meta.append(AppLanguage.string(item.mediaType.displayName))
         let progress: RequestProgress?
         let statusText: String?
         var rating: DisplayRating?

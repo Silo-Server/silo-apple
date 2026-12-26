@@ -56,22 +56,16 @@ enum SiloTheme {
     // MARK: - Spacing
 
     #if os(tvOS)
-    /// Base spacing unit — scaled up for TV
     static let spacing: CGFloat = 24
-    /// Standard content padding
     static let padding: CGFloat = 48
-    /// Compact padding
     static let smallPadding: CGFloat = 16
     /// Large section spacing
     static let largePadding: CGFloat = 60
     /// Screen safe-area padding — tvOS always wants overscan
     static let safePadding: CGFloat = 80
     #else
-    /// Base spacing unit (12pt)
     static let spacing: CGFloat = 12
-    /// Standard content padding (16pt)
     static let padding: CGFloat = 16
-    /// Compact padding (8pt)
     static let smallPadding: CGFloat = 8
     /// Large section spacing (24pt)
     static let largePadding: CGFloat = 24
@@ -82,13 +76,10 @@ enum SiloTheme {
     // MARK: - Media Card Dimensions
 
     #if os(tvOS)
-    /// Poster card width in a media row
     static let posterCardWidth: CGFloat = 260
     /// Poster card height matching aspect ratio
     static let posterCardHeight: CGFloat = 390
-    /// Episode/thumbnail card width
     static let thumbnailCardWidth: CGFloat = 360
-    /// Episode/thumbnail card height
     static let thumbnailCardHeight: CGFloat = 200
     #elseif os(macOS)
     // Desktop cards sit between the phone and TV sizes: a phone-sized card
@@ -97,7 +88,6 @@ enum SiloTheme {
     static let posterCardWidth: CGFloat = 185
     static let posterCardHeight: CGFloat = 278
     static let thumbnailCardWidth: CGFloat = 340
-    static let thumbnailCardHeight: CGFloat = 191
     #else
     // A true 2:3 at Home's poster size, so rows, grids, and collections all
     // show the whole poster at one shape. Grids shrink cards to fit three
@@ -105,7 +95,6 @@ enum SiloTheme {
     static let posterCardWidth: CGFloat = 140
     static let posterCardHeight: CGFloat = 210
     static let thumbnailCardWidth: CGFloat = 256
-    static let thumbnailCardHeight: CGFloat = 144
     #endif
 
     // MARK: - Animation Durations
@@ -119,7 +108,6 @@ enum SiloTheme {
     /// Slow — image crossfades, content reveals (300ms)
     static let slowDuration: Double = 0.30
 
-    /// Standard spring animation
     static let springAnimation = Animation.spring(response: 0.35, dampingFraction: 0.85)
 
     #if os(tvOS)
@@ -132,7 +120,6 @@ enum SiloTheme {
         static let safeAreaX: CGFloat = 88
         /// Top bar offset from the screen's top edge — `safeArea.top`.
         static let barTopInset: CGFloat = 56
-        /// Top bar row height.
         static let barHeight: CGFloat = 64
         /// Gap between tab capsules in the bar's center cluster.
         static let tabSpacing: CGFloat = 8
@@ -216,31 +203,21 @@ enum SiloTheme {
         /// every library Recommended landing retain identical geometry.
         static let landingContentVerticalOffset: CGFloat = 56
 
-        /// Marquee block bottom inset — Home scale. On a 1080p tvOS canvas,
+        /// Marquee block bottom inset. On a 1080p tvOS canvas,
         /// this lands the marquee's bottom edge at the midpoint so the lower
         /// half can hold the focused row plus a peek of the next row.
         static let marqueeBottomInsetHome: CGFloat = 540
-        /// Marquee block bottom inset — library (compact) scale. Matched to
-        /// Home so the Skyline feed keeps a consistent 50/50 marquee-to-row
-        /// split across Home and library landings.
-        static let marqueeBottomInsetLibrary: CGFloat = 540
         /// Marquee content block width.
         static let marqueeContentWidth: CGFloat = 880
         static let marqueeTitleSizeHome: CGFloat = 84
-        static let marqueeTitleSizeLibrary: CGFloat = 66
         static let marqueeMetaSizeHome: CGFloat = 20
-        static let marqueeMetaSizeLibrary: CGFloat = 19
         static let marqueeSynopsisSize: CGFloat = 22
         /// Synopsis column cap (§4.1) — narrower than the content block.
         static let marqueeSynopsisMaxWidth: CGFloat = 780
-        /// Cached server logo art caps in the marquee title slot. With
-        /// the row stack owning the lower half of the screen, Home affords
-        /// the full §5.4 cap; the library scale stays tighter because the
-        /// pill row eats into its band. While a logo is shown the synopsis
-        /// drops a line, like a wrapped title.
+        /// Cached server logo art caps in the marquee title slot. While a
+        /// logo is shown the synopsis drops a line, like a wrapped title.
         static let marqueeLogoMaxWidth: CGFloat = 880
         static let marqueeLogoMaxHeightHome: CGFloat = 200
-        static let marqueeLogoMaxHeightLibrary: CGFloat = 150
         /// Codec/HDR badge chip label size (§4.1).
         static let marqueeBadgeSize: CGFloat = 15
         /// Focus must rest this long before the backdrop swaps and uncached

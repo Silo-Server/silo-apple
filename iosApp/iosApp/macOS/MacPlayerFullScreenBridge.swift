@@ -1,4 +1,3 @@
-#if os(macOS)
 import AppKit
 import SwiftUI
 
@@ -104,4 +103,3 @@ struct MacPlayerFullScreenBridge: NSViewRepresentable {
         }
     }
 }
-#endif
