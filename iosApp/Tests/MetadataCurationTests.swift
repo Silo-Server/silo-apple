@@ -86,6 +86,18 @@ final class MetadataCurationTests: XCTestCase {
         XCTAssertTrue(json.keys.contains("rating_tmdb"))
         XCTAssertTrue(json["rating_tmdb"] is NSNull)
         XCTAssertEqual(json["locked_fields"] as? [Int], [0, 6, 13])
+        XCTAssertNil(json["lock_fields"])
+
+        var locks = AdminItemMetadataPatch()
+        locks.lockFields = [14]
+        locks.unlockFields = [0]
+        XCTAssertFalse(locks.isEmpty)
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: JSONEncoder().encode(locks)) as? [String: [Int]],
+                       ["lock_fields": [14], "unlock_fields": [0]])
+        for (json, supported) in [(#"{"lock_changes":true}"#, true), ("{}", nil)] as [(String, Bool?)] {
+            let capabilities = try HTTPClient.makeJSONDecoder().decode(MetadataCatalogCapabilities.self, from: Data(json.utf8))
+            XCTAssertEqual(capabilities.lockChanges, supported)
+        }
 
         // Untouched fields must be absent so PATCH stays diff-only.
         XCTAssertFalse(json.keys.contains("overview"))
@@ -404,6 +416,8 @@ final class MetadataCurationTests: XCTestCase {
         XCTAssertNotNil(model.errorMessage)
         let locks = try XCTUnwrap(model.buildPatch().lockedFields)
         XCTAssertEqual(model.reconciledLocks(locks, latest: [15]), [0, 15])
+        XCTAssertEqual(model.lockChanges(locks).lock, [0])
+        XCTAssertEqual(model.lockChanges(locks).unlock, [])
         model.toggleLock(.name)
         XCTAssertEqual(model.reconciledLocks(try XCTUnwrap(model.buildPatch().lockedFields), latest: [0, 15]), [15])
     }
@@ -529,6 +543,9 @@ final class MetadataCurationTests: XCTestCase {
         // Another edit removed 92 and pinned the backdrop while this draft was open.
         XCTAssertEqual(model.reconciledLocks([92], latest: [14, 15]), [15])
         XCTAssertEqual(model.reconciledLocks([0, 14, 92], latest: [15, 99]), [0, 15, 99])
+        // A server that takes single changes gets only the ones this draft made.
+        XCTAssertEqual(model.lockChanges([92]).lock, [])
+        XCTAssertEqual(model.lockChanges([92]).unlock, [2, 6, 14])
         XCTAssertEqual(MetadataFieldLock.lock(forFieldKey: "title", mediaType: " TVSHOWS "), .name)
         XCTAssertEqual(MetadataFieldLock.supportedLocks(for: "episodes").last, .still)
     }

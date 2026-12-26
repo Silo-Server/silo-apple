@@ -413,7 +413,10 @@ struct PlayerNextUpScreen: View {
             // outer focus outline so the countdown never overlaps it.
             HStack(spacing: 56) {
                 if hasNextEpisode {
-                    Button(action: { viewModel.playNextEpisodeNow() }) {
+                    Button(action: {
+                        guard !viewModel.isStartingNextUp else { return }
+                        viewModel.playNextEpisodeNow()
+                    }) {
                         HStack(spacing: 18) {
                             Image(systemName: "play.fill")
                                 .font(.system(size: 32, weight: .bold))
@@ -425,7 +428,7 @@ struct PlayerNextUpScreen: View {
                         .frame(minWidth: 220)
                     }
                     .buttonStyle(TVPillButtonStyle(kind: .primary))
-                    .disabled(viewModel.isStartingNextUp)
+                    .disabledWhileBusy(viewModel.isStartingNextUp)
                     .focused($focusedTarget, equals: .playNow)
                     .prefersDefaultFocus(true, in: defaultFocusNamespace)
                 }
@@ -534,7 +537,10 @@ struct PlayerNextUpScreen: View {
     @ViewBuilder
     private func tvKeepWatchingButton(hasNextEpisode: Bool) -> some View {
         if viewModel.nextUpOffersKeepWatching {
-            Button(action: { viewModel.keepWatchingCurrentEpisode() }) {
+            Button(action: {
+                guard !viewModel.isStartingNextUp else { return }
+                viewModel.keepWatchingCurrentEpisode()
+            }) {
                 HStack(spacing: 16) {
                     Image(systemName: "rectangle.inset.filled")
                         .font(.system(size: 25, weight: .semibold))
@@ -546,7 +552,7 @@ struct PlayerNextUpScreen: View {
                 .frame(minWidth: 250)
             }
             .buttonStyle(TVPillButtonStyle(kind: .secondary))
-            .disabled(viewModel.isStartingNextUp)
+            .disabledWhileBusy(viewModel.isStartingNextUp)
             .focused($focusedTarget, equals: .keepWatching)
             .prefersDefaultFocus(!hasNextEpisode, in: defaultFocusNamespace)
         }
@@ -621,7 +627,7 @@ struct PlayerNextUpScreen: View {
             }
             .siloSecondaryButton()
             .frame(minHeight: 44)
-            .disabled(viewModel.isStartingNextUp)
+            .disabledWhileBusy(viewModel.isStartingNextUp)
         }
         Button(action: onClose) {
             Label(.upNextClose, systemImage: "xmark")

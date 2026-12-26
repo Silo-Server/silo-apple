@@ -43,8 +43,11 @@ enum SiloControlFeature {
     /// instead of waiting out a `pending` poll interval.
     static let handoffApproved = "handoff_approved"
 
-    static let receiverFeatures = [multiController, closeReason, resumeToken, replaceConfirmation, presence, handoffApproved]
-    static let phoneFeatures = [closeReason, resumeToken, replaceConfirmation, handoffApproved]
+    static let contextActions = "context_actions_v1"
+    static let commandReceipt = "command_receipt_v1"
+
+    static let receiverFeatures = [multiController, closeReason, resumeToken, replaceConfirmation, presence, handoffApproved, contextActions, commandReceipt]
+    static let phoneFeatures = [closeReason, resumeToken, replaceConfirmation, handoffApproved, contextActions, commandReceipt]
 }
 
 /// Why a peer closed the session. Sent only to peers that list
@@ -244,6 +247,18 @@ struct SiloControlOption: Codable, Equatable, Identifiable, Sendable {
     let detail: String?
 }
 
+struct SiloControlContextAction: Codable, Equatable, Identifiable, Sendable {
+    let id: String
+    let name: String
+    var remainingSeconds: Int?
+}
+
+struct SiloControlCommandReceipt: Codable, Equatable, Sendable {
+    let commandId: String
+    let accepted: Bool
+    var code: String?
+}
+
 struct SiloControlPlaybackState: Codable, Equatable, Sendable {
     let contentId: String?
     let sessionId: String?
@@ -275,6 +290,9 @@ struct SiloControlPlaybackState: Codable, Equatable, Sendable {
     var subtitlePosition: String? = nil
     var supportsSubtitleDelay: Bool? = nil
     var supportsSubtitlePosition: Bool? = nil
+    /// False while the title plays at one speed only, as a channel does.
+    /// Older peers ignore it.
+    var supportsPlaybackSpeed: Bool? = nil
     // `var` so the iOS remote can apply optimistic volume/mute updates between
     // TV state acknowledgements.
     var volume: Double
@@ -289,6 +307,12 @@ struct SiloControlPlaybackState: Codable, Equatable, Sendable {
     var posterUrl: String? = nil
     /// Synopsis of the playing title. Omitted when unknown.
     var overview: String? = nil
+    var contextActions: [SiloControlContextAction]? = nil
+    var revision: Int64? = nil
+
+    func allowsSpeedChanges(receiverSupportsSpeed: Bool) -> Bool {
+        receiverSupportsSpeed && contentId != nil && supportsPlaybackSpeed != false
+    }
 }
 
 /// Thrown by `SiloControlCommand.init(from:)` for a command name this build
@@ -316,6 +340,7 @@ struct SiloControlCommand: Codable, Equatable, Sendable {
         case setVolume = "set_volume"
         case setMuted = "set_muted"
         case playNext = "play_next"
+        case contextAction = "context_action"
     }
 
     let name: Name
@@ -326,6 +351,8 @@ struct SiloControlCommand: Codable, Equatable, Sendable {
     let value: String?
     let enabled: Bool?
     let milliseconds: Int?
+    var commandId: String?
+    var sessionId: String?
 
     init(
         name: Name,
@@ -350,7 +377,7 @@ struct SiloControlCommand: Codable, Equatable, Sendable {
     // Wire keys. `encode(to:)` stays synthesized; fileprivate so
     // `SiloControlMessage` can re-encode `.unsupportedControl`.
     fileprivate enum CodingKeys: String, CodingKey {
-        case name, seconds, trackId, speed, volume, value, enabled, milliseconds
+        case name, seconds, trackId, speed, volume, value, enabled, milliseconds, commandId, sessionId
     }
 
     /// Decodes `name` as a raw string rather than letting the `Name` enum
@@ -374,6 +401,8 @@ struct SiloControlCommand: Codable, Equatable, Sendable {
         self.value = try c.decodeIfPresent(String.self, forKey: .value)
         self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled)
         self.milliseconds = try c.decodeIfPresent(Int.self, forKey: .milliseconds)
+        self.commandId = try c.decodeIfPresent(String.self, forKey: .commandId)
+        self.sessionId = try c.decodeIfPresent(String.self, forKey: .sessionId)
     }
 
     static let play = SiloControlCommand(name: .play)
@@ -438,6 +467,7 @@ enum SiloControlMessage: Equatable, Sendable {
     case handoffApproved(SiloControlHandoffApproved)
     case launch(SiloControlLaunchRequest)
     case control(SiloControlCommand)
+    case commandReceipt(SiloControlCommandReceipt)
     /// A well-formed `control` frame naming a command this build doesn't
     /// implement — typically a v2 peer that predates the command's removal.
     /// Receivers ignore it; the connection survives.
@@ -465,7 +495,7 @@ private struct SiloControlClosePayload: Codable {
 extension SiloControlMessage: Codable {
     private enum CodingKeys: String, CodingKey {
         case type, v
-        case hello, launch, control, state, error, close, presence
+        case hello, launch, control, state, error, close, presence, commandReceipt
         case handoffOffer, handoffChallenge, handoffReady, handoffCancel, handoffApproved
     }
 
@@ -478,6 +508,7 @@ extension SiloControlMessage: Codable {
         case handoffApproved = "handoff_approved"
         case launch
         case control
+        case commandReceipt = "command_receipt"
         case state
         case error
         case presence
@@ -511,6 +542,9 @@ extension SiloControlMessage: Codable {
         case .launch(let launch):
             try c.encode(Kind.launch, forKey: .type)
             try c.encode(launch, forKey: .launch)
+        case .commandReceipt(let receipt):
+            try c.encode(Kind.commandReceipt, forKey: .type)
+            try c.encode(receipt, forKey: .commandReceipt)
         case .control(let control):
             try c.encode(Kind.control, forKey: .type)
             try c.encode(control, forKey: .control)
@@ -573,6 +607,8 @@ extension SiloControlMessage: Codable {
             self = .handoffApproved(try c.decode(SiloControlHandoffApproved.self, forKey: .handoffApproved))
         case .launch:
             self = .launch(try c.decode(SiloControlLaunchRequest.self, forKey: .launch))
+        case .commandReceipt:
+            self = .commandReceipt(try c.decode(SiloControlCommandReceipt.self, forKey: .commandReceipt))
         case .control:
             do {
                 self = .control(try c.decode(SiloControlCommand.self, forKey: .control))

@@ -9,6 +9,26 @@ import XCTest
 final class PlaybackReconnectTests: XCTestCase {
     private let start = Date(timeIntervalSince1970: 1_000_000)
 
+    #if os(tvOS)
+    func testSourceReconnectRequiresContinuousWaitingWithoutPlayheadProgress() {
+        let start = ContinuousClock.now
+        var timer = PlaybackSourceStallTimer()
+        func expired(_ seconds: Int, movedAt: Int, playing: Bool = true) -> Bool {
+            timer.expired(
+                waitingToPlay: playing,
+                lastMovement: start.advanced(by: .seconds(movedAt)),
+                now: start.advanced(by: .seconds(seconds))
+            )
+        }
+        XCTAssertFalse(expired(0, movedAt: 0))
+        XCTAssertFalse(expired(30, movedAt: 29))
+        XCTAssertFalse(expired(40, movedAt: 29, playing: false))
+        XCTAssertFalse(expired(90, movedAt: 29))
+        XCTAssertFalse(expired(104, movedAt: 29))
+        XCTAssertTrue(expired(105, movedAt: 29))
+    }
+    #endif
+
     // MARK: - Operation
 
     func testLostConnectionReplansWithTrackChangeNotFailureRecovery() {
@@ -169,6 +189,18 @@ final class PlaybackReconnectTests: XCTestCase {
         XCTAssertTrue(cycle.isHandingOff)
         cycle.updatePosition(400)
         XCTAssertEqual(cycle.finishHandoff(), 400)
+    }
+
+    func testTheLastPlayOrPauseDecidesWhetherTheNewTransportPlays() {
+        var cycle = PlaybackReconnectCycle()
+        _ = cycle.begin(position: 100, resume: true, freshBudget: false, now: start)
+        cycle.updateResume(false)
+        XCTAssertEqual(cycle.beginHandoff(requestedPosition: 100, now: start), false)
+        cycle.updateResume(true)
+        XCTAssertTrue(cycle.resume, "that transport still loads")
+        _ = cycle.finishHandoff()
+        cycle.updateResume(false)
+        XCTAssertTrue(cycle.resume, "the transport takes its own commands")
     }
 
     func testHandoffWithoutASeekNeedsNoSeek() {

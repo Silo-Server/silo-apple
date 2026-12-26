@@ -39,7 +39,7 @@ enum HomeWatchStateRealtime {
                 && data?.profileID == profileID
         }
 
-        func setting(profileID: String) -> SettingKey? {
+        func settingName(profileID: String) -> String? {
             guard type == "event", channel == "user_settings", event == "user_settings.changed",
                   let key = data?.key, let scope = data?.scope else { return nil }
             switch scope {
@@ -50,7 +50,7 @@ enum HomeWatchStateRealtime {
             default:
                 return nil
             }
-            return SettingKey(rawValue: key)
+            return key
         }
     }
 
@@ -157,8 +157,12 @@ enum HomeWatchStateRealtime {
                 }
                 if frame.isWatchStateChange(profileID: profile) {
                     NotificationCenter.default.post(name: changed, object: nil)
-                } else if let key = frame.setting(profileID: profile) {
-                    configuration.invalidateSettings(keys: [key])
+                } else if let name = frame.settingName(profileID: profile) {
+                    if name == NextUpRewatch.key {
+                        configuration.invalidateSettings(rewatch: true)
+                    } else if let key = SettingKey(rawValue: name) {
+                        configuration.invalidateSettings(keys: [key])
+                    }
                 }
             case .disconnected(let accessChanged):
                 reads[id] = nil

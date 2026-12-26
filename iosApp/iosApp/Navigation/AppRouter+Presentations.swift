@@ -110,6 +110,7 @@ extension AppRouter {
         /// attaching competing covers to the root and the sheet.
         var detailPresentationID: UUID? = nil
         var watchPartyContext: WatchPartyPlaybackContext? = nil
+        var remoteStart: SiloRemoteStart? = nil
         /// The shuffle this playback starts; its `current` is `contentId`.
         var shuffle: APIv2Shuffle? = nil
         /// Hints supplied by the originating screen (e.g. the detail page,

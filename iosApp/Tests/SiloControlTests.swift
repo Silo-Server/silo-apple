@@ -204,6 +204,35 @@ final class SiloControlTests: XCTestCase {
 }
 
 extension SiloControlTests {
+    @MainActor func testSeekAndPauseDoNotFollowTheNextTitleOrReload() {
+        let clock = RemotePlaybackClock()
+        let start = Date(timeIntervalSince1970: 1000)
+        clock.ingest(.fixture(currentTime: 15, duration: 1800, sessionId: "first"), asOf: start)
+        for (content, session) in [("next", "second"), ("next", "reload")] {
+            clock.setOptimisticTime(900, asOf: start)
+            clock.setOptimisticPlaying(false, asOf: start)
+            let received = start.addingTimeInterval(0.07)
+            clock.ingest(.fixture(currentTime: 1, duration: 1800, contentId: content, sessionId: session), asOf: received)
+            XCTAssertEqual(clock.displayTime(asOf: received), 1)
+            XCTAssertTrue(clock.isPlaying(asOf: received))
+        }
+    }
+
+    @MainActor func testRejectedPauseAndSeekRestoreTheTVClockAtItsPlaybackSpeed() {
+        let clock = RemotePlaybackClock()
+        let start = Date(timeIntervalSince1970: 1000)
+        clock.ingest(.fixture(currentTime: 10, playbackSpeed: 1.5), asOf: start)
+        clock.setOptimisticPlaying(false, asOf: start.addingTimeInterval(1))
+        let rejected = start.addingTimeInterval(3)
+        clock.reject(.pause, asOf: rejected)
+        XCTAssertEqual(clock.displayTime(asOf: rejected), 14.5)
+        clock.setOptimisticTime(70, asOf: rejected)
+        clock.ingest(.fixture(isPlaying: false, currentTime: 19), asOf: start.addingTimeInterval(4))
+        let later = start.addingTimeInterval(6)
+        clock.reject(.seek, asOf: later)
+        XCTAssertEqual(clock.displayTime(asOf: later), 19)
+    }
+
     @MainActor func testClockInterpolatesWhilePlaying() {
         let clock = RemotePlaybackClock()
         let t0 = Date(timeIntervalSince1970: 1000)
@@ -287,9 +316,9 @@ extension SiloControlTests {
 
 private extension SiloControlPlaybackState {
     static func fixture(isPlaying: Bool = true, currentTime: Double = 0, duration: Double = 100,
-                        playbackSpeed: Double = 1.0) -> SiloControlPlaybackState {
+                        playbackSpeed: Double = 1.0, contentId: String = "c", sessionId: String? = nil) -> SiloControlPlaybackState {
         SiloControlPlaybackState(
-            contentId: "c", sessionId: nil, title: "T", subtitle: nil,
+            contentId: contentId, sessionId: sessionId, title: "T", subtitle: nil,
             isPlaying: isPlaying, isLoading: false, isBuffering: false,
             currentTime: currentTime, duration: duration,
             audioTracks: [], subtitleTracks: [],
@@ -435,6 +464,34 @@ final class SiloControlPhoneMultiControllerTests: XCTestCase {
         }
     }
 
+    @MainActor func testEndedHandoffRejectsALateReadyWithoutWaitingForTimeout() async {
+        let handshake = SiloControlHandshake()
+        handshake.beginHandoff(requestId: "old")
+        handshake.endHandoff()
+        handshake.receive(.handoffReady(SiloControlHandoffReady(
+            requestId: "old", serverId: "s", profileId: "p", sessionExpiresAt: "later", reused: true
+        )))
+        do {
+            _ = try await handshake.ready(for: "old", within: .zero)
+            XCTFail("a stopped offer cannot become ready")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
+    }
+
+    @MainActor func testEmptyRefusalUsesLocalizedCancellation() async {
+        let handshake = SiloControlHandshake()
+        handshake.beginHandoff(requestId: "offer")
+        handshake.receive(.handoffCancel(.init(requestId: "offer", reason: "declined", message: "  ")))
+        do {
+            _ = try await handshake.firstReply(to: "offer", within: .zero)
+            XCTFail("expected a cancellation")
+        } catch {
+            XCTAssertEqual(error as? SiloControlHandoffError,
+                           .cancelled(AppLanguage.string(.castRemoteErrorSetupCancelled)))
+        }
+    }
+
     @MainActor func testOtherRefusalsStayPlainCancellations() async {
         let handshake = SiloControlHandshake()
         handshake.beginHandoff(requestId: "r1")
@@ -455,6 +512,75 @@ final class SiloControlPhoneMultiControllerTests: XCTestCase {
     )
 
     // MARK: - Pending launch transition reconciliation
+
+    func testSameTitleRestartCanCompleteOnNewSessionBeforeLoadingTick() {
+        var launch = SiloControlPendingLaunch(contentId: "c", isSwitching: true,
+                                              replacingContentId: "c", phase: .starting)
+        launch.replacingSessionId = "outgoing"
+        XCTAssertNotNil(SiloControlLaunchTransition.reconcile(launch, with: .fixture(sessionId: "outgoing")))
+        XCTAssertNil(SiloControlLaunchTransition.reconcile(launch, with: .fixture(sessionId: "replacement")))
+    }
+
+    func testLateReceiptsAndOldRevisionsCannotUndoNewerInput() throws {
+        var tracker = SiloControlCommandTracker()
+        var play = SiloControlCommand.play
+        var pause = SiloControlCommand.pause
+        tracker.tag(&play, session: "first")
+        tracker.tag(&pause, session: "first")
+        XCTAssertNil(tracker.take(try XCTUnwrap(play.commandId)))
+        XCTAssertEqual(tracker.take(try XCTUnwrap(pause.commandId))?.name, .pause)
+        XCTAssertNil(tracker.take(try XCTUnwrap(pause.commandId)))
+        XCTAssertTrue(tracker.accept(revision: 8))
+        XCTAssertFalse(tracker.accept(revision: 7))
+        tracker.resetPlayback()
+        XCTAssertFalse(tracker.accept(revision: 8))
+        XCTAssertTrue(tracker.accept(revision: 9))
+        XCTAssertTrue(tracker.accept(revision: nil))
+    }
+
+    func testContextReceiptsRemainIndependentWhileNextStarts() throws {
+        var tracker = SiloControlCommandTracker()
+        var skip = SiloControlCommand(name: .contextAction, value: "intro")
+        var keep = SiloControlCommand(name: .contextAction, value: "keep")
+        var next = SiloControlCommand.playNext
+        let offers = [SiloControlContextAction(id: "intro", name: "skip_intro"),
+                      SiloControlContextAction(id: "keep", name: "keep_watching")]
+        _ = tracker.reconcile(offers)
+        XCTAssertTrue(tracker.consume(action: "intro"))
+        tracker.tag(&skip, session: "s")
+        XCTAssertTrue(tracker.consume(action: "keep"))
+        tracker.tag(&keep, session: "s")
+        let launch = UUID()
+        tracker.tag(&next, session: "s", launchId: launch)
+        let rejected = try XCTUnwrap(tracker.take(try XCTUnwrap(skip.commandId), accepted: false))
+        XCTAssertNil(rejected.launchId)
+        XCTAssertEqual(tracker.availableActions, [offers[0]])
+        XCTAssertEqual(tracker.take(try XCTUnwrap(keep.commandId))?.name, .contextAction)
+        XCTAssertEqual(tracker.take(try XCTUnwrap(next.commandId))?.launchId, launch)
+    }
+
+    /// The remote draws a button for each, whatever a TV sends.
+    func testAStateWithAThousandActionsLeavesOneOfEachKnownAction() {
+        var tracker = SiloControlCommandTracker()
+        let real = [SiloControlContextAction(id: "next", name: "play_next", remainingSeconds: 9),
+                    SiloControlContextAction(id: "keep", name: "keep_watching")]
+        XCTAssertEqual(tracker.reconcile(real), real)
+        let known = ["skip_intro", "skip_recap", "skip_credits", "keep_watching", "play_next"]
+        let flood = (0..<1_000).map { SiloControlContextAction(id: String($0), name: (known + ["unknown"])[$0 % 6]) }
+        XCTAssertEqual(tracker.reconcile(flood)?.map(\.name), known)
+        let sameId = known.map { SiloControlContextAction(id: "same", name: $0) }
+        XCTAssertEqual(tracker.reconcile(sameId), [sameId[0]])
+    }
+
+    func testConsumedPillStaysHiddenThroughQueuedCountdownTicks() {
+        var tracker = SiloControlCommandTracker()
+        XCTAssertTrue(tracker.consume(action: "skip"))
+        XCTAssertFalse(tracker.consume(action: "skip"))
+        let tick = [SiloControlContextAction(id: "skip", name: "skip_intro", remainingSeconds: 3)]
+        XCTAssertEqual(tracker.reconcile(tick), [])
+        let next = [SiloControlContextAction(id: "next", name: "play_next")]
+        XCTAssertEqual(tracker.reconcile(next), next)
+    }
 
     func testLaunchTransitionHoldsBeforeStartingAndIgnoresOutgoingTitleFrames() {
         let stateA = SiloControlPlaybackState(
@@ -995,6 +1121,28 @@ final class SiloControlRokuTargetTests: XCTestCase {
         XCTAssertEqual(merged.last?.transport, .tls, "a device listed under both types keeps TLS")
     }
 
+    func testTheRemoteFollowsAMoveOnlyToTheOneTVThatCanBeItsDestination() {
+        func target(_ id: String, _ name: String = "Apple TV", playing: Bool = true,
+                    _ transport: SiloControlTransport = .tls) -> SiloControlTarget {
+            SiloControlTarget(id: id, name: name, endpoint: endpoint, serverId: "s", serverName: nil,
+                protocolVersion: 2, isPlaying: playing, transport: transport)
+        }
+        func moved(_ name: String = "Apple TV", platform: String = "tvos") -> SiloRemoteDevice {
+            SiloRemoteDevice(id: "opaque", name: name, platform: platform, sessionId: "new", contentId: "movie", fileId: "42",
+                             position: 0, paused: false, groupId: nil, leader: nil)
+        }
+        func match(_ device: SiloRemoteDevice, _ targets: SiloControlTarget...) -> String? {
+            SiloControlBrowser.match(device, in: targets, leaving: "source")?.id
+        }
+        // Three TVs share the name every Apple TV reports. Only one plays.
+        XCTAssertEqual(match(moved(), target("source"), target("b"), target("c", playing: false)), "b")
+        XCTAssertNil(match(moved(), target("source"), target("b"), target("c")), "either could be it")
+        XCTAssertNil(match(moved(), target("source"), target("c", playing: false)), "the destination is not listed yet")
+        XCTAssertNil(match(moved("Den"), target("b")))
+        XCTAssertNil(match(moved("Den", platform: "roku"), target("b", "Den")))
+        XCTAssertEqual(match(moved("Den", platform: "roku"), target("b", "Den"), target("r", "Den", .plain)), "r")
+    }
+
     func testReadsAPlainPairingLink() throws {
         let link = try XCTUnwrap(SiloControlPairingLink(url: URL(string:
             "silo://cast?v=2&host=192.168.1.20&port=52817&id=roku-1&name=Den%20Roku&server=c2VydmVy&security=plain&future=1")!))
@@ -1042,7 +1190,7 @@ final class SiloControlRokuTargetTests: XCTestCase {
           "audio_tracks": [{ "index": 1, "codec": "aac" }, { "index": 2, "codec": "ac3" }],
           "subtitle_tracks": [
             { "index": 3, "codec": "subrip", "language": "eng" },
-            { "codec": "srt", "language": "fra", "external": true, "external_path": "movie.fr.srt" },
+            { "index": 6, "codec": "srt", "language": "fra", "external": true, "external_path": "movie.fr.srt" },
             { "index": 5, "codec": "ass", "language": "spa" }
           ]
         }
@@ -1058,6 +1206,7 @@ final class SiloControlRokuTargetTests: XCTestCase {
         XCTAssertEqual(converted.resumePosition, 42)
         XCTAssertEqual(converted.pinsVersion, true)
         XCTAssertEqual(SiloControlRokuLaunch.playback(launch(subtitle: 3), version: version).subtitleTrackIndex, 1)
+        XCTAssertEqual(SiloControlRokuLaunch.playback(launch(subtitle: 6), version: version).subtitleTrackIndex, 0, "an external one")
         XCTAssertEqual(SiloControlRokuLaunch.playback(launch(subtitle: -1), version: version).subtitleTrackIndex, -1, "off")
         XCTAssertNil(SiloControlRokuLaunch.playback(launch(subtitle: nil), version: version).subtitleTrackIndex)
         XCTAssertNil(SiloControlRokuLaunch.playback(launch(subtitle: 9), version: version).subtitleTrackIndex,

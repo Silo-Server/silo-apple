@@ -403,6 +403,7 @@ struct PhonePlaybackSelectorRow: View {
             .menuStyle(.button)
             .buttonStyle(.plain)
             .accessibilityLabel(Text(kind.spokenLabel(value(for: kind))))
+            .accessibilityIdentifier("detail.\(kind.rawValue)")
             #else
             Button { activeSelector = kind } label: { content() }
                 .buttonStyle(.plain)

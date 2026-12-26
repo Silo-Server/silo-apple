@@ -2,6 +2,51 @@
 import SwiftUI
 import os
 
+/// A detail press opens the player immediately. Capture the picks at the
+/// press, then resolve the file and position from the player's own watch read.
+/// Each press is a distinct navigation, even when replaying the same title.
+struct TVDetailPlayback: Hashable {
+    private let id = UUID()
+    private let owner = TokenStore.shared.ownerSnapshot
+    let contentId: String
+    let libraryId: Int?
+    let source: ItemDetail?
+    let selection: DetailPlaybackSelection
+    let pinnedFileId: Int?
+    let startFromBeginning: Bool
+    let cached: LeafItemUserData?
+    let quality: String
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
+
+    var isCurrentOwner: Bool { owner == TokenStore.shared.ownerSnapshot }
+
+    /// The file this page would play, before fresh progress is in.
+    @MainActor
+    var expectedVersion: FileVersion? {
+        let start = start(using: .unavailable)
+        return source?.selectableVersions.first { $0.fileId == start.fileId }
+    }
+
+    @MainActor
+    func start(using state: DetailResumeState) -> DetailVersionSelection.PageStart {
+        let position = startFromBeginning ? nil : state.resumePosition(cached: cached)
+        // Quick Play can land before an episode's own versions have arrived.
+        guard let source, source.contentId == contentId else {
+            return .unresolved(resumePosition: position)
+        }
+        return selection.pageStart(
+            in: source,
+            pinnedFileId: pinnedFileId,
+            startFromBeginning: startFromBeginning,
+            resumePosition: position,
+            watchState: startFromBeginning ? cached : state.userData(cached: cached),
+            quality: quality
+        )
+    }
+}
+
 /// Cinematic item-detail screen for tvOS. Replaces the shared
 /// `MovieDetailContent` / `SeriesDetailContent` layouts on tvOS only; the
 /// iOS / iPadOS targets continue to use those views verbatim.
@@ -43,9 +88,6 @@ struct TVItemDetailView: View {
     @State private var isPageVisible = false
     /// Set when this page starts playback, so it only acts on its own return.
     @State private var awaitsPlaybackReturn = false
-    /// A Resume/Play press's in-flight watch-state read. A second press
-    /// replaces it; leaving the page cancels it.
-    @State private var resumeLookupTask: Task<Void, Never>?
     @State private var carouselLoadFailed = false
     @State private var carouselRetryGeneration = 0
     /// Whether remote YouTube trailers should be presented, probed once per
@@ -119,8 +161,6 @@ struct TVItemDetailView: View {
         }
         .onDisappear {
             isPageVisible = false
-            resumeLookupTask?.cancel()
-            resumeLookupTask = nil
             viewModel.cancelDetailLoading()
             Self.focusLogger.debug("itemDetail.disappear contentId=\(contentId, privacy: .public) pathDepth=\(router.path.count, privacy: .public)")
             viewModel.cancelDeferredEpisodePersonalListStateRefresh()
@@ -194,6 +234,10 @@ struct TVItemDetailView: View {
                 preserveSeasonSelection: viewModel.preserveUnavailableSeasonOnRefresh,
                 coalescesMetadataRequests: !targetChanged
             )
+            // A video this page plays comes from the server, so a direct
+            // path can be ready by the time Play is pressed. Audiobooks play
+            // on the regular path and wake nothing.
+            if viewModel.detail?.isAudiobook == false { DirectConnections.shared.noteDetailOpened() }
             seedSubtitleOverrideIfNeeded()
         }
         .onReceive(NotificationCenter.default.publisher(for: .seriesPlaybackDidReturn)) { _ in
@@ -352,28 +396,20 @@ struct TVItemDetailView: View {
                 },
                 onSelectLoadedSeason: { viewModel.selectLoadedSeason($0) },
                 onPlayEpisode: { id, fileId, startFromBeginning in
+                    TVFrameHitchMonitor.mark("play pressed")
                     let episode = viewModel.seriesEpisodeWindow.episodes.first(where: { $0.contentId == id })
-                    // Version and track picks are read at the press, not
-                    // after the watch-state read.
-                    let resolveStart = nextUpPlaybackStart(
+                    awaitsPlaybackReturn = true
+                    SeriesPlaybackReturnInbox.discardPending()
+                    router.navigate(to: .tvDetailPlayer(TVDetailPlayback(
+                        contentId: id,
+                        libraryId: libraryId,
+                        source: nextUpPlaybackDetail,
+                        selection: viewModel.nextUpSelection,
                         pinnedFileId: fileId,
-                        contentId: id,
-                        startFromBeginning: startFromBeginning
-                    )
-                    playWithFreshResumePosition(
-                        contentId: id,
                         startFromBeginning: startFromBeginning,
-                        cached: episode?.userData
-                    ) { resumePosition, watchState in
-                        awaitsPlaybackReturn = true
-                        SeriesPlaybackReturnInbox.discardPending()
-                        presentPlayer(
-                            contentId: id,
-                            start: resolveStart(resumePosition, watchState),
-                            pinsVersion: fileId != nil,
-                            startFromBeginning: startFromBeginning
-                        )
-                    }
+                        cached: episode?.userData,
+                        quality: detailQuality
+                    )))
                 },
                 onSetEpisodeWatched: { id, played in
                     await viewModel.setEpisodeWatched(contentId: id, played: played)
@@ -465,6 +501,7 @@ struct TVItemDetailView: View {
         } else {
             TVMovieDetailView(
                 detail: detail,
+                libraryId: libraryId,
                 isFavorite: viewModel.isFavorite,
                 inWatchlist: viewModel.inWatchlist,
                 isWatched: viewModel.isWatched,
@@ -478,22 +515,17 @@ struct TVItemDetailView: View {
                 trailerEntries: trailerEntries(for: detail),
                 onSelectTrailer: playTrailer,
                 onPlay: { startFromBeginning in
-                    // Version and track picks are read at the press, not
-                    // after the watch-state read.
-                    let resolveStart = playbackStart(for: detail, startFromBeginning: startFromBeginning)
-                    let pinsVersion = viewModel.selection.versionFileId != nil
-                    playWithFreshResumePosition(
+                    TVFrameHitchMonitor.mark("play pressed")
+                    router.navigate(to: .tvDetailPlayer(TVDetailPlayback(
                         contentId: contentId,
+                        libraryId: libraryId,
+                        source: detail,
+                        selection: viewModel.selection,
+                        pinnedFileId: viewModel.selection.versionFileId,
                         startFromBeginning: startFromBeginning,
-                        cached: detail.userData
-                    ) { resumePosition, watchState in
-                        presentPlayer(
-                            contentId: contentId,
-                            start: resolveStart(resumePosition, watchState),
-                            pinsVersion: pinsVersion,
-                            startFromBeginning: startFromBeginning
-                        )
-                    }
+                        cached: detail.userData,
+                        quality: detailQuality
+                    )))
                 },
                 onSelectVersion: { selectVersion($0, in: detail) },
                 onSelectEdition: { selectEdition($0, in: detail) },
@@ -553,66 +585,6 @@ struct TVItemDetailView: View {
         return { viewModel.translateDescriptions() }
     }
 
-    private func presentPlayer(
-        contentId: String,
-        start: DetailVersionSelection.PageStart,
-        pinsVersion: Bool,
-        startFromBeginning: Bool
-    ) {
-        if let fileId = start.fileId {
-            router.navigate(
-                to: .playerWithFile(
-                    contentId: contentId,
-                    fileId: fileId,
-                    pinsVersion: pinsVersion,
-                    audioTrackIndex: start.audioTrackIndex,
-                    subtitleTrackIndex: start.subtitleTrackIndex,
-                    startFromBeginning: startFromBeginning,
-                    resumePosition: start.resumePosition,
-                    libraryId: libraryId
-                )
-            )
-        } else {
-            router.navigate(
-                to: .player(
-                    contentId: contentId,
-                    startFromBeginning: startFromBeginning,
-                    resumePosition: start.resumePosition,
-                    libraryId: libraryId
-                )
-            )
-        }
-    }
-
-    /// The file and track picks Play sends (`DetailPlaybackSelection.pageStart`).
-    /// The page's picks are read now, at the press; the start resolves once
-    /// the watch state the resume position comes from is known.
-    private func playbackStart(
-        for detail: ItemDetail,
-        startFromBeginning: Bool
-    ) -> (_ resumePosition: Double?, _ watchState: LeafItemUserData?) -> DetailVersionSelection.PageStart {
-        pressStart(viewModel.selection, in: detail, pinnedFileId: nil, startFromBeginning: startFromBeginning)
-    }
-
-    private func pressStart(
-        _ selection: DetailPlaybackSelection,
-        in detail: ItemDetail,
-        pinnedFileId: Int?,
-        startFromBeginning: Bool
-    ) -> (_ resumePosition: Double?, _ watchState: LeafItemUserData?) -> DetailVersionSelection.PageStart {
-        let quality = detailQuality
-        return { resumePosition, watchState in
-            selection.pageStart(
-                in: detail,
-                pinnedFileId: pinnedFileId,
-                startFromBeginning: startFromBeginning,
-                resumePosition: resumePosition,
-                watchState: watchState,
-                quality: quality
-            )
-        }
-    }
-
     private func selectVersion(_ fileId: Int?, in detail: ItemDetail) {
         viewModel.selection.selectVersion(fileId, in: detail, quality: detailQuality)
     }
@@ -636,58 +608,6 @@ struct TVItemDetailView: View {
             return
         }
         viewModel.nextUpSelection.selectVersion(fileId, in: nextUpPlaybackDetail, quality: detailQuality)
-    }
-
-    /// Next-up analogue of `playbackStart(for:)`. When Series focus changes,
-    /// reject any file choice still belonging to the previous episode so an
-    /// immediate quick Play safely falls back to server/device defaults.
-    /// `pinnedFileId` is a version picked for this episode.
-    private func nextUpPlaybackStart(
-        pinnedFileId: Int?,
-        contentId: String,
-        startFromBeginning: Bool
-    ) -> (_ resumePosition: Double?, _ watchState: LeafItemUserData?) -> DetailVersionSelection.PageStart {
-        guard let nextUpPlaybackDetail, nextUpPlaybackDetail.contentId == contentId else {
-            return { resumePosition, _ in .unresolved(resumePosition: resumePosition) }
-        }
-        return pressStart(
-            viewModel.nextUpSelection,
-            in: nextUpPlaybackDetail,
-            pinnedFileId: pinnedFileId,
-            startFromBeginning: startFromBeginning
-        )
-    }
-
-    /// Starts playback from the server's current position. The page's
-    /// snapshot can be minutes old when another device kept playing, and an
-    /// explicit resume position overrides the one the player would read, so
-    /// a Resume/Play press re-reads the item's watch state first. The
-    /// snapshot (`cached`) is used only when the server is known unreachable,
-    /// errors, or takes longer than `DetailResumeState.defaultTimeout`.
-    /// Start Over skips the read. `play` also gets the watch state the
-    /// position came from, so the start file is resolved from it.
-    private func playWithFreshResumePosition(
-        contentId id: String,
-        startFromBeginning: Bool,
-        cached: LeafItemUserData?,
-        play: @escaping (_ resumePosition: Double?, _ watchState: LeafItemUserData?) -> Void
-    ) {
-        resumeLookupTask?.cancel()
-        resumeLookupTask = nil
-        guard !startFromBeginning else {
-            play(nil, cached)
-            return
-        }
-        resumeLookupTask = Task {
-            let state = await refreshedResumeState(contentId: id)
-            guard !Task.isCancelled, isPageVisible else { return }
-            resumeLookupTask = nil
-            play(state.resumePosition(cached: cached), state.userData(cached: cached))
-        }
-    }
-
-    private func refreshedResumeState(contentId id: String) async -> DetailResumeState {
-        await DetailResumeState.current(contentId: id, libraryId: libraryId)
     }
 
     private var detailQuality: String { PlayerSettings.shared.connectionPreferredQuality }

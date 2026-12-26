@@ -315,7 +315,8 @@ final class AccountSessionPersistenceTests: XCTestCase {
     @MainActor
     private func lifecycleHarness(
         purgeDiagnostics: @escaping @Sendable (String) async -> Bool = { _ in true },
-        unregisterPush: @escaping @Sendable (String) async -> Void = { _ in }
+        unregisterPush: @escaping @Sendable (String) async -> Void = { _ in },
+        restorePush: @escaping @Sendable (String) async -> Void = { _ in }
     ) async throws -> (
         store: TokenStore, keys: SharedKeychain, defaults: SharedDefaults,
         accounts: AccountStore, registry: ServerRegistry, auth: AuthService, http: HTTPClient, stub: APIv2TestStub
@@ -327,14 +328,15 @@ final class AccountSessionPersistenceTests: XCTestCase {
         stub.reply(204, "")
         let http = HTTPClient(session: stub.makeSession(), tokenStore: store)
         let registry = ServerRegistry(defaults: defaults, keychain: keys, accounts: accounts,
-            launchPreferences: preferences, tokenStore: store, httpClient: http, unregisterPush: unregisterPush)
+            launchPreferences: preferences, tokenStore: store, httpClient: http,
+            unregisterPush: unregisterPush, restorePush: restorePush)
         XCTAssertNotNil(registry.addOrUpdate(ServerEntry(id: "server", url: "https://session.example",
             fetchedName: "Test Server", lastUsedAt: Date())))
         let switched = await registry.switchTo(serverId: "server")
         XCTAssertTrue(switched)
         let auth = AuthService(serverRegistry: registry, launchPreferences: preferences,
             httpClient: http, tokenStore: store, defaults: defaults, accounts: accounts,
-            purgeDiagnostics: purgeDiagnostics, unregisterPush: unregisterPush)
+            purgeDiagnostics: purgeDiagnostics, unregisterPush: unregisterPush, restorePush: restorePush)
         try await store.installAccountSession(accessToken: "original", refreshToken: "refresh", accountID: "12")
         await store.setProfileId("profile")
         _ = await store.setProfileToken("proof")
@@ -417,6 +419,72 @@ final class AccountSessionPersistenceTests: XCTestCase {
         func record(_ call: String) { lock.withLock { recorded.append(call) } }
     }
 
+    #if DEBUG
+    @MainActor
+    func testRemovalRefusedAfterPushWaitStopsBeforeDirectTeardownAndTransition() async throws {
+        let pushes = PushCalls()
+        let h = try await lifecycleHarness(
+            unregisterPush: { pushes.record("off \($0)") }, restorePush: { pushes.record("on \($0)") })
+        defer { _ = try? h.accounts.removeServer("server") }
+        // The push callback makes the server ineligible. Check Direct
+        // separately, since a late refusal could still avoid the HTTP lease.
+        let acquired = await h.http.beginIdentityTransition()
+        let lease = try XCTUnwrap(acquired)
+        let refused = expectation(description: "Removal declined before taking the identity lease")
+        let removal = Task {
+            let removed = await DirectConnections.$signOutBeganForTesting.withValue({ serverID in
+                XCTFail("Refused removal began Direct teardown for \(serverID)")
+            }) {
+                await h.registry.remove(serverId: "server", onlyIf: { pushes.calls.isEmpty })
+            }
+            refused.fulfill()
+            return removed
+        }
+        await fulfillment(of: [refused], timeout: 2)
+        await h.http.endIdentityTransition(lease)
+        let removed = await removal.value
+        XCTAssertFalse(removed)
+        XCTAssertEqual(pushes.calls, ["off server", "on server"])
+        XCTAssertEqual(h.registry.activeServerId, "server")
+        let token = await h.store.getAccessToken()
+        XCTAssertEqual(token, "original")
+    }
+    #endif
+
+    @MainActor
+    func testSignOutRefusesSameAccountReplacementDuringPushWaitBeforeTransition() async throws {
+        let release = StubURLProtocol.Gate()
+        let pushes = PushCalls()
+        let h = try await lifecycleHarness(
+            unregisterPush: { _ in await release.wait() }, restorePush: { pushes.record($0) })
+        defer { _ = try? h.accounts.removeServer("server") }
+        let original = await h.store.refreshAccountIdentity()
+        let refused = expectation(description: "Stale sign-out declined before taking the identity lease")
+        let signOut = Task {
+            let result = await h.auth.signOutWithOutcome()
+            refused.fulfill()
+            return result
+        }
+        defer { signOut.cancel() }
+        await expectEventually("Sign-out is waiting for push retirement") { await release.waiterCount == 1 }
+        let replacement = try await h.auth.installSession(accessToken: "next", refreshToken: "new",
+            accountID: "12", expectedAccount: XCTUnwrap(original))
+        XCTAssertEqual(replacement.account.localAccountId, original?.localAccountId)
+        XCTAssertNotEqual(h.store.ownerSnapshot.credentialGenerationID, original?.credentialGenerationID)
+
+        let acquired = await h.http.beginIdentityTransition()
+        let lease = try XCTUnwrap(acquired)
+        await release.open()
+        await fulfillment(of: [refused], timeout: 2)
+        await h.http.endIdentityTransition(lease)
+        let result = await signOut.value
+        XCTAssertEqual(result, .refused)
+        XCTAssertEqual(pushes.calls, ["server"])
+        let token = await h.store.getAccessToken()
+        XCTAssertEqual(token, "next")
+        XCTAssertTrue(h.stub.requestedPaths.isEmpty)
+    }
+
     @MainActor
     func testSignOutReportsDiagnosticsFailureWithoutKeepingCredentials() async throws {
         let h = try await lifecycleHarness(purgeDiagnostics: { _ in false })
@@ -479,6 +547,166 @@ final class AccountSessionPersistenceTests: XCTestCase {
         XCTAssertEqual(access, "replacement")
         XCTAssertTrue(h.auth.isLoggedIn)
         XCTAssertEqual(h.stub.requestedPaths, ["/api/v2/auth/logout"])
+    }
+
+    #if os(iOS) || os(tvOS)
+    @MainActor
+    func testALiveChannelEndsAsTheLoginThatOpenedItAfterAServerSwitch() async throws {
+        let h = try await lifecycleHarness()
+        defer { _ = try? h.accounts.removeServer("other"); _ = try? h.accounts.removeServer("server") }
+        XCTAssertNotNil(h.registry.addOrUpdate(ServerEntry(id: "other", url: "https://other.example",
+                                                          fetchedName: "Other", lastUsedAt: Date())))
+        let capabilities = try APIv2FixtureTestSupport.mutatedBody(
+            named: "playback_capability_available", bundleClass: Self.self
+        ) {
+            $0["features"] = ($0["features"] as? [String] ?? []) + [PlaybackProtocolV3.headerAuthenticatedMediaFeature]
+        }
+        h.stub.reply(path: "/api/v2/playback/capabilities", 200, String(decoding: capabilities, as: UTF8.self))
+        h.stub.reply(path: "/api/v2/tv/channels/one/session", 200,
+                     #"{"id":"s","channel_id":"one","state":"starting","heartbeat_interval_seconds":15,"timeshift_window_seconds":0}"#)
+        // The other server is too old for any request of this app.
+        let service = try await LiveTVStreamService.connect(APIv2Client(
+            http: h.http, tokenStore: h.store, isUpdateRequired: { await h.store.getActiveServerId() == "other" }))
+        let session = try await service.start("one", nil, "attempt")
+
+        // The switch cuts the first short, and the second comes after it.
+        h.stub.hold(path: "/api/v2/tv/sessions/s")
+        defer { h.stub.release() }
+        let stop = Task { try await service.stop(session.id) }
+        await h.stub.waitUntilHeld()
+        let switched = await h.registry.switchTo(serverId: "other")
+        XCTAssertTrue(switched)
+        try await stop.value
+        try await service.stop("late")
+
+        let stops = h.stub.requests.filter { $0.method == "DELETE" }
+        XCTAssertEqual(stops.map(\.path), ["s", "s", "late"].map { "/api/v2/tv/sessions/" + $0 })
+        for request in stops {
+            XCTAssertEqual(request.url?.host, "session.example")
+            XCTAssertEqual(request.header("Authorization"), "Bearer original")
+            XCTAssertEqual(request.header("X-Profile-Id"), "profile")
+            XCTAssertEqual(request.header("X-Profile-Token"), "proof")
+        }
+    }
+    #endif
+
+    @MainActor
+    func testAPlaybackStopEndsAsTheLoginThatStartedItAfterAServerSwitch() async throws {
+        let h = try await lifecycleHarness()
+        defer { _ = try? h.accounts.removeServer("other"); _ = try? h.accounts.removeServer("server") }
+        XCTAssertNotNil(h.registry.addOrUpdate(ServerEntry(id: "other", url: "https://other.example",
+                                                          fetchedName: "Other", lastUsedAt: Date())))
+        // The other server is too old for any request of this app.
+        let api = APIv2Client(http: h.http, tokenStore: h.store,
+                              isUpdateRequired: { await h.store.getActiveServerId() == "other" })
+        let captured = await h.store.captureOrdinaryRequestAuth()
+        let authority = PlaybackV2SessionAuthority(owner: try XCTUnwrap(captured), installationID: "installation")
+        try await rotateAccessToken(to: "newest", in: h.store)
+        let sample = try PlaybackSequencedSample(sequence: 9, position: 61, isPaused: true)
+        let session = "22222222-2222-4222-8222-222222222222", late = "33333333-3333-4333-8333-333333333333"
+
+        // The switch cuts the first short, and the second comes after it.
+        h.stub.hold(path: "/api/v2/playback/\(session)")
+        defer { h.stub.release() }
+        let stop = Task { try await authority.stop(session, finalSample: sample, api: api) }
+        await h.stub.waitUntilHeld()
+        let switched = await h.registry.switchTo(serverId: "other")
+        XCTAssertTrue(switched)
+        _ = await stop.result
+        try? await authority.stop(late, finalSample: sample, api: api)
+
+        let stops = h.stub.requests.filter { $0.method == "DELETE" }
+        XCTAssertEqual(stops.map(\.path), [session, session, late].map { "/api/v2/playback/" + $0 })
+        var ids: [String?] = []
+        for request in stops {
+            XCTAssertEqual(request.url?.host, "session.example")
+            XCTAssertEqual(request.header("Authorization"), "Bearer newest")
+            XCTAssertEqual(request.header("X-Profile-Id"), "profile")
+            XCTAssertEqual(request.header("X-Profile-Token"), "proof")
+            XCTAssertEqual(request.header("Content-Type"), "application/json")
+            let body = try APIv2FixtureTestSupport.jsonObject(XCTUnwrap(request.body))
+            XCTAssertEqual(body["installation_id"] as? String, "installation")
+            XCTAssertEqual(body["position"] as? Double, 61)
+            ids.append(body["stop_id"] as? String)
+        }
+        XCTAssertEqual(ids.first, ids.dropFirst().first, "One stop, sent again")
+    }
+
+    private func rotateAccessToken(to token: String, in store: TokenStore) async throws {
+        let captured = await store.captureOrdinaryRequestAuth()
+        let auth = try XCTUnwrap(captured)
+        let rotated = await store.saveRefreshedTokens(token, "refresh-two", replacing: CapturedRefreshCredential(
+            account: auth.account, refreshToken: "refresh", owner: auth.credentialOwner
+        ))
+        XCTAssertTrue(rotated)
+    }
+
+    @MainActor
+    func testAStopThatStartsAfterASwitchCarriesTheTokenOfTheLastProgressAnswer() async throws {
+        let h = try await lifecycleHarness()
+        defer { _ = try? h.accounts.removeServer("other"); _ = try? h.accounts.removeServer("server") }
+        XCTAssertNotNil(h.registry.addOrUpdate(ServerEntry(id: "other", url: "https://other.example",
+                                                          fetchedName: "Other", lastUsedAt: Date())))
+        let api = APIv2Client(http: h.http, tokenStore: h.store, isUpdateRequired: { false })
+        let captured = await h.store.captureOrdinaryRequestAuth()
+        let authority = PlaybackV2SessionAuthority(owner: try XCTUnwrap(captured), installationID: "installation")
+        let session = "22222222-2222-4222-8222-222222222222"
+        // The player keeps the authority it started with, not a new one.
+        let kept = authority
+        try await rotateAccessToken(to: "newest", in: h.store)
+        h.stub.reply(path: "/api/v2/playback/\(session)/progress", 200, String(
+            decoding: try APIv2FixtureTestSupport.data(named: "playback_progress_applied", bundleClass: Self.self), as: UTF8.self))
+        try await authority.reportProgress(
+            PlaybackSequencedSample(sequence: 1, position: 60, isPaused: false), for: session, api: api)
+
+        let switched = await h.registry.switchTo(serverId: "other")
+        XCTAssertTrue(switched)
+        let last = try PlaybackSequencedSample(sequence: 2, position: 61, isPaused: true)
+        try await kept.stop(session, finalSample: last, api: api)
+
+        let stop = try XCTUnwrap(h.stub.requests.last)
+        XCTAssertEqual(stop.method, "DELETE")
+        XCTAssertEqual(stop.url?.host, "session.example")
+        XCTAssertEqual(stop.header("Authorization"), "Bearer newest")
+
+        // The caller learns that it was refused, and can log that.
+        h.stub.reply(401, #"{"detail":"newest"}"#)
+        do {
+            try await kept.stop(session, finalSample: last, api: api)
+            XCTFail("The refusal is reported")
+        } catch {
+            XCTAssertEqual(MediaLogRedactor.sanitize(error), "http_error(status: 401)")
+        }
+    }
+
+    @MainActor
+    func testAPlaybackStopIsAnsweredThoughItsCallerWasCancelled() async throws {
+        let h = try await lifecycleHarness()
+        defer { _ = try? h.accounts.removeServer("server") }
+        let api = APIv2Client(http: h.http, tokenStore: h.store, isUpdateRequired: { false })
+        let captured = await h.store.captureOrdinaryRequestAuth()
+        let authority = PlaybackV2SessionAuthority(owner: try XCTUnwrap(captured), installationID: "installation")
+        let session = "22222222-2222-4222-8222-222222222222", path = "/api/v2/playback/\(session)"
+        h.stub.reply(path: path, 200, #"{"outcome":"replayed","stop_id":"55555555-5555-4555-8555-555555555555"}"#)
+        // Back cancels the load while the session before it is being stopped.
+        h.stub.hold(path: path)
+        defer { h.stub.release() }
+        let load = Task { try await authority.stop(session, finalSample: nil, api: api) }
+        await h.stub.waitUntilHeld()
+        load.cancel()
+        try await Task.sleep(for: .milliseconds(100))
+        h.stub.release()
+
+        let answer = await load.result
+        XCTAssertNoThrow(try answer.get())
+        XCTAssertEqual(h.stub.requests.filter { $0.method == "DELETE" }.count, 1)
+        // One that starts after Back goes out as well.
+        let late = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await authority.stop(session, finalSample: nil, api: api)
+        }
+        let lateAnswer = await late.result
+        XCTAssertNoThrow(try lateAnswer.get())
     }
 
     @MainActor
@@ -754,6 +982,58 @@ final class AccountSessionPersistenceTests: XCTestCase {
         XCTAssertEqual(saved.accessToken, "next")
         let current = await h.store.signOutInactiveAccount(saved)
         XCTAssertTrue(current.durable)
+    }
+
+    /// The server already revoked the session, so the requests a sign-out
+    /// sends first are refused, and so is their refresh.
+    @MainActor
+    func testSignOutCompletesWhenTheServerRefusesTheLoginMeanwhile() async throws {
+        let client = LockedClient()
+        let h = try await lifecycleHarness(unregisterPush: { _ in
+            _ = try? await client.value?.requestData(method: "GET", path: "/api/v2/account/me")
+        })
+        client.value = h.http
+        defer { _ = try? h.accounts.removeServer("server") }
+        let original = try XCTUnwrap(h.accounts.accounts(onServer: "server").first)
+        let other = try h.accounts.saveSignIn(
+            serverId: "server", origin: "https://session.example", serverUserId: "34", username: "other",
+            accessToken: "other", refreshToken: "other-refresh", replacingOtherAccounts: false).account
+        h.stub.reply(401, "{}")
+
+        let result = await h.auth.signOut(expecting: original)
+
+        XCTAssertTrue(h.stub.requestedPaths.contains(HTTPClient.refreshPath))
+        XCTAssertEqual(result.outcome, .completed)
+        XCTAssertEqual(result.localAccountId, original.localAccountId)
+        XCTAssertEqual(try h.accounts.accounts(onServer: "server"), [other])
+        let access = await h.store.getAccessToken()
+        XCTAssertNil(access, "The other account isn't opened by itself")
+    }
+
+    /// The refusal can also land while the account's local data is deleted.
+    @MainActor
+    func testSignOutCompletesForALoginRefusedDuringLocalCleanup() async throws {
+        let h = try await lifecycleHarness()
+        defer { _ = try? h.accounts.removeServer("server") }
+        let original = try XCTUnwrap(h.accounts.accounts(onServer: "server").first)
+        h.stub.reply(401, "{}")
+        _ = try? await h.http.requestData(method: "GET", path: "/api/v2/account/me")
+        let loaded = await h.store.loadedAccountId(onServer: "server")
+        XCTAssertNil(loaded)
+
+        let result = await h.store.signOutInactiveAccount(original)
+
+        XCTAssertTrue(result.durable)
+        XCTAssertTrue(try h.accounts.accounts(onServer: "server").isEmpty)
+    }
+
+    private final class LockedClient: @unchecked Sendable {
+        private let lock = NSLock()
+        private var client: HTTPClient?
+        var value: HTTPClient? {
+            get { lock.withLock { client } }
+            set { lock.withLock { client = newValue } }
+        }
     }
 
     func testDelayedSignOutCannotRemoveANewerLoginToTheSameAccount() async throws {

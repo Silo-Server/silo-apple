@@ -14,6 +14,21 @@ enum MediaRowLayout {
     case square
 }
 
+/// Keep ownership in the feed, but read it only in the restoration
+/// observer and callbacks. Constructing a computed Binding reads its initial
+/// value while SwiftUI builds each row, so every Up/Down invalidates them all.
+struct TVRowRestoration {
+    @Observable final class Owner {
+        var sectionId: String?
+    }
+
+    let owner: Owner
+    let sectionId: String
+    var isOwner: Bool { owner.sectionId == sectionId }
+
+    func claim() { owner.sectionId = sectionId }
+}
+
 /// A horizontal scrolling row of media cards with a title header (optional
 /// icon) and safe-area leading padding.
 struct MediaRow: View {
@@ -104,10 +119,13 @@ struct MediaRow: View {
     /// mutations. The host keeps this true while this row owns focus (including
     /// its context-menu flow) and clears it when focus moves to chrome or a
     /// different row.
-    var focusRestorationOwner: Binding<Bool>? = nil
+    var focusRestorationOwner: TVRowRestoration? = nil
 
     @FocusState private var focusedItemId: String?
     #if os(tvOS)
+    @Environment(\.displayScale) private var displayScale
+    private let cardInputs = TVFocusInputs()
+
     /// Each focus token is applied once. Tracked so the claim works on a
     /// freshly-mounted row too (the Skyline section pager swaps the row's
     /// identity per page, so the kick has to land on `onAppear`, not only
@@ -149,15 +167,11 @@ struct MediaRow: View {
             onItemFocus?(item)
             warmCards(after: index)
         })
-        .onChange(of: items.map(\.contentId)) { oldIds, newIds in
-            restoreFocusAfterItemRemoval(from: oldIds, to: newIds)
-        }
         .onAppear { isOnScreen = true }
         .onDisappear { isOnScreen = false }
-        .onChange(of: focusRestorationOwner?.wrappedValue ?? false) { _, ownsRestoration in
-            guard !ownsRestoration else { return }
+        .modifier(TVRowRestorationObserver(row: focusRestorationOwner) {
             focusRestorationGeneration += 1
-        }
+        })
         #endif
     }
 
@@ -167,7 +181,7 @@ struct MediaRow: View {
               let targetItem = focusRequestItemId.flatMap({ requestedId in
                   items.first(where: { $0.contentId == requestedId })
               }) ?? items.first,
-              focusRestorationOwner?.wrappedValue != false else { return }
+              focusRestorationOwner?.isOwner != false else { return }
         lastAppliedFocusRequest = request
         focusRestorationGeneration += 1
         let generation = focusRestorationGeneration
@@ -208,26 +222,36 @@ struct MediaRow: View {
     /// A single write races two things that both win by coming later: the
     /// engine's remembered-focus repair after the top bar resigns, and the
     /// layout that mounts the requested card after scrolling. @FocusState
-    /// reflects actual focus, so a rejected write reads back as a different
-    /// value. Restoration ownership cancels retries when focus leaves the row.
+    /// reflects actual focus, so a write that hasn't landed reads back as a
+    /// different value. Restoration ownership cancels retries when focus leaves the row.
     private func claimRequestedItemFocus(
         _ targetItem: SectionItem,
         generation: Int,
         attempt: Int = 0
     ) {
         guard generation == focusRestorationGeneration,
-              focusRestorationOwner?.wrappedValue != false,
+              focusRestorationOwner?.isOwner != false,
               items.contains(where: { $0.contentId == targetItem.contentId }) else { return }
         focusedItemId = targetItem.contentId
         lastFocusedItemId = targetItem.contentId
         onItemFocus?(targetItem)
+        // While a card in another row holds focus, tvOS queues this write
+        // until focus next changes. Ask for that change now.
+        DispatchQueue.main.async {
+            if focusedItemId == nil { TVFocusSystemProbe.requestFocusUpdate() }
+        }
         // Allow a bounded window for lazy layout and the engine's entry repair.
-        guard attempt < 8 else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-            guard generation == focusRestorationGeneration,
-                  focusRestorationOwner?.wrappedValue != false,
-                  items.contains(where: { $0.contentId == targetItem.contentId }),
-                  focusedItemId != targetItem.contentId else { return }
+            guard focusedItemId != targetItem.contentId else { return }
+            guard attempt < 8, generation == focusRestorationGeneration,
+                  focusRestorationOwner?.isOwner != false,
+                  items.contains(where: { $0.contentId == targetItem.contentId }) else {
+                // Withdraw a claim that never landed. Left queued, it takes
+                // focus away from wherever the viewer goes next. A value here
+                // means they are on another card in this row: leave that alone.
+                if focusedItemId == nil { focusedItemId = nil }
+                return
+            }
             Self.focusLogger.debug("mediaRow.reclaimFocus attempt=\(attempt + 1, privacy: .public)")
             claimRequestedItemFocus(
                 targetItem,
@@ -237,13 +261,27 @@ struct MediaRow: View {
         }
     }
 
+    /// Continue Watching can reorder after the navigation pop has restored
+    /// focus. Reveal the same card at its new index without choosing another
+    /// focus target or scrolling a row the viewer has already left.
+    private func revealMovedCard(_ id: String, proxy: ScrollViewProxy) {
+        let generation = focusRestorationGeneration
+        DispatchQueue.main.async {
+            guard isOnScreen, focusRestorationOwner?.isOwner == true,
+                  generation == focusRestorationGeneration,
+                  lastFocusedItemId == id,
+                  focusedItemId == id || focusedItemId == nil else { return }
+            proxy.scrollTo(id)
+        }
+    }
+
     /// Context-menu mutations can remove the focused card from a
     /// membership-driven row (Continue Watching, Next Up, or a recommendation
     /// row after Not interested). Preserve its old
     /// position and claim the card that slid into that slot, falling back to
     /// the preceding card when the removed item was last.
     private func restoreFocusAfterItemRemoval(from oldIds: [String], to newIds: [String]) {
-        guard focusRestorationOwner?.wrappedValue == true,
+        guard focusRestorationOwner?.isOwner == true,
               let removedId = lastFocusedItemId,
               let removedIndex = oldIds.firstIndex(of: removedId),
               !newIds.contains(removedId),
@@ -292,7 +330,7 @@ struct MediaRow: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 0 ? 0 : 0.08)) {
             let movedByEngine = attempt < 2 && focusedItemId == engineFallbackId
             guard generation == focusRestorationGeneration,
-                  focusRestorationOwner?.wrappedValue == true,
+                  focusRestorationOwner?.isOwner == true,
                   focusedItemId == nil || focusedItemId == removedId || movedByEngine else { return }
 
             focusedItemId = replacementId
@@ -301,7 +339,7 @@ struct MediaRow: View {
             guard attempt < 8 else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
                 guard generation == focusRestorationGeneration,
-                      focusRestorationOwner?.wrappedValue == true,
+                      focusRestorationOwner?.isOwner == true,
                       focusedItemId != replacementId else { return }
                 Self.focusLogger.debug(
                     "mediaRow.reclaimReplacementFocus attempt=\(attempt + 1, privacy: .public)"
@@ -331,7 +369,7 @@ struct MediaRow: View {
         let remembered = lastFocusedItemId.flatMap { isFocusTarget($0) ? $0 : nil }
         guard request > 0,
               request != lastAppliedDetailReturnFocusRequest,
-              focusRestorationOwner?.wrappedValue == true,
+              focusRestorationOwner?.isOwner == true,
               let targetId = remembered ?? items.first?.contentId else { return }
 
         lastFocusedItemId = targetId
@@ -363,7 +401,7 @@ struct MediaRow: View {
         attempt: Int = 0
     ) {
         guard generation == focusRestorationGeneration,
-              focusRestorationOwner?.wrappedValue == true,
+              focusRestorationOwner?.isOwner == true,
               lastFocusedItemId == targetId,
               isFocusTarget(targetId) else { return }
 
@@ -379,7 +417,7 @@ struct MediaRow: View {
         guard attempt < 10 else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
             guard generation == focusRestorationGeneration,
-                  focusRestorationOwner?.wrappedValue == true,
+                  focusRestorationOwner?.isOwner == true,
                   lastFocusedItemId == targetId,
                   focusedItemId != targetId else { return }
             Self.focusLogger.debug(
@@ -452,8 +490,17 @@ struct MediaRow: View {
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(alignment: HorizontalMediaRailLayout.cardAlignment, spacing: cardSpacing) {
                 ForEach(items) { item in
+                    #if os(tvOS)
+                    TVFocusContent(
+                        inputs: cardInputs,
+                        context: locale,
+                        isFocused: focusedItemId == item.contentId
+                    ) {
+                        mediaCard(for: item)
+                    }
+                    .equatable()
+                    #else
                     mediaCard(for: item)
-                        #if !os(tvOS)
                         .onAppear {
                             if let index = items.firstIndex(where: { $0.id == item.id }) {
                                 warmCards(after: index)
@@ -466,11 +513,11 @@ struct MediaRow: View {
                         .onDisappear {
                             DetailPrewarmer.shared.withdraw(.rowCard(item, libraryId: browseLibraryId))
                         }
-                        #endif
+                    #endif
                 }
                 if let onExploreAll, !items.isEmpty {
                     SectionExploreAllCard(
-                        size: exploreAllCardSize,
+                        size: artworkSize,
                         rowTitle: title,
                         focusedItemId: rowFocusBinding,
                         action: onExploreAll
@@ -522,8 +569,18 @@ struct MediaRow: View {
         .onChange(of: detailReturnFocusRequest) { _, request in
             restoreFocusAfterDetailReturn(request, proxy: rowProxy)
         }
-        .onChange(of: focusedItemId) { _, focusedId in
-            guard scrollsToFirstItemWhenFocusLeaves, focusedId == nil else { return }
+        .onChange(of: items.map(\.contentId)) { oldIds, newIds in
+            if let id = lastFocusedItemId,
+               let before = oldIds.firstIndex(of: id),
+               let after = newIds.firstIndex(of: id), before != after {
+                revealMovedCard(id, proxy: rowProxy)
+            } else {
+                restoreFocusAfterItemRemoval(from: oldIds, to: newIds)
+            }
+        }
+        // Only the player's Next Up strip needs to observe focus loss.
+        .onChange(of: scrollsToFirstItemWhenFocusLeaves && focusedItemId != nil) { _, hasFocus in
+            guard !hasFocus else { return }
             scrollToFirstItemIfUnfocused(proxy: rowProxy)
         }
         #endif
@@ -535,6 +592,14 @@ struct MediaRow: View {
         ArtworkLookahead.warmCards(after: index, in: items) { item in
             Self.cardArtwork(for: item, layout: layout, cardWidth: cardWidth, thumbnailCardWidth: thumbnailCardWidth)
         }
+        #if os(tvOS)
+        // Saved playback details can change these cards' badges.
+        guard !showsSavedPlaybackMetadata else { return }
+        TVCardBadges.shared.prepare(
+            items.dropFirst(index + 1).prefix(ArtworkLookahead.cardsAhead),
+            layout: layout, size: artworkSize, scale: displayScale, locale: locale
+        )
+        #endif
     }
 
     /// The artwork a card in a row of `layout` draws, and its size.
@@ -544,16 +609,11 @@ struct MediaRow: View {
         cardWidth: CGFloat?,
         thumbnailCardWidth: CGFloat? = nil
     ) -> CardArtwork? {
-        switch layout {
-        case .poster, .square:
-            guard let url = item.posterUrl else { return nil }
-            return CardArtwork(
-                url: url,
-                pointSize: MediaCard.artworkSize(cardWidthOverride: cardWidth, aspect: layout == .square ? .square : .poster)
-            )
-        case .thumbnail:
-            return CardArtwork(url: EpisodeThumbCard.imageURL(for: item), pointSize: EpisodeThumbCard.artworkSize(baseWidth: thumbnailCardWidth))
-        }
+        guard let url = layout == .thumbnail ? EpisodeThumbCard.imageURL(for: item) : item.posterUrl else { return nil }
+        return CardArtwork(
+            url: url,
+            pointSize: artworkSize(layout: layout, cardWidth: cardWidth, thumbnailCardWidth: thumbnailCardWidth)
+        )
     }
 
     @ViewBuilder
@@ -607,7 +667,11 @@ struct MediaRow: View {
     }
 
     /// The artwork size of the row's cards.
-    private var exploreAllCardSize: CGSize {
+    private var artworkSize: CGSize {
+        Self.artworkSize(layout: layout, cardWidth: cardWidth, thumbnailCardWidth: thumbnailCardWidth)
+    }
+
+    static func artworkSize(layout: MediaRowLayout, cardWidth: CGFloat?, thumbnailCardWidth: CGFloat? = nil) -> CGSize {
         switch layout {
         case .poster: MediaCard.artworkSize(cardWidthOverride: cardWidth, aspect: .poster)
         case .square: MediaCard.artworkSize(cardWidthOverride: cardWidth, aspect: .square)
@@ -689,10 +753,10 @@ struct MediaRow: View {
     /// `restoreFocusAfterItemRemoval` increments the shared generation and
     /// takes over with the neighboring card at the same visual index.
     private func preserveFocusForContextMutation(on item: SectionItem) {
-        guard focusRestorationOwner?.wrappedValue == true
+        guard focusRestorationOwner?.isOwner == true
                 || lastFocusedItemId == item.contentId else { return }
 
-        focusRestorationOwner?.wrappedValue = true
+        focusRestorationOwner?.claim()
         lastFocusedItemId = item.contentId
         focusRestorationGeneration += 1
         let generation = focusRestorationGeneration
@@ -713,7 +777,7 @@ struct MediaRow: View {
 
             // The host may briefly see the top bar as focused while tvOS closes
             // the context menu. This explicit mutation still owns restoration.
-            focusRestorationOwner?.wrappedValue = true
+            focusRestorationOwner?.claim()
             focusedItemId = itemId
 
             guard attempt < 8 else { return }
@@ -794,8 +858,21 @@ struct MediaRow: View {
 }
 
 #if os(tvOS)
-/// Observe focus outside the row's body so moving between cards does not
-/// reconstruct the LazyHStack, artwork requests, and context-menu closures.
+/// Observe the shared restoration owner outside the strip, just as we do
+/// the focused card. Moving down one row otherwise redraws every live row.
+struct TVRowRestorationObserver: ViewModifier {
+    let row: TVRowRestoration?
+    let didLoseOwnership: () -> Void
+
+    func body(content: Content) -> some View {
+        content.onChange(of: row?.isOwner == true) { _, ownsFocus in
+            if !ownsFocus { didLoseOwnership() }
+        }
+    }
+}
+
+/// Reports the card that takes focus. The row's body still runs on every
+/// move; `TVFocusContent` keeps that from rebuilding its cards.
 struct TVRowFocusObserver: ViewModifier {
     let focusedItemId: FocusState<String?>.Binding
     let onItemFocus: (String) -> Void
@@ -807,27 +884,24 @@ struct TVRowFocusObserver: ViewModifier {
     }
 }
 
-/// Bridges the row's boundary up/down move commands to the host. Only
-/// attaches an `onMoveCommand` when at least one handler is supplied, so a
-/// row that should stay out of the focus path (e.g. a non-paged row)
-/// never intercepts the commands the focus engine needs for normal
-/// row-to-row movement.
+/// Bridges the row's boundary up/down move commands to the host. Without a
+/// handler there is no action, so a row that should stay out of the focus
+/// path (e.g. a non-paged row) never intercepts the commands the focus engine
+/// needs for normal row-to-row movement. A row can become the first or stop
+/// being it while it has focus, so neither may rebuild it.
 struct TVRowMoveHandler: ViewModifier {
     let onMoveUp: (() -> Void)?
     let onMoveDown: (() -> Void)?
 
-    @ViewBuilder
     func body(content: Content) -> some View {
-        if onMoveUp != nil || onMoveDown != nil {
-            content.onMoveCommand { direction in
-                switch direction {
-                case .up: onMoveUp?()
-                case .down: onMoveDown?()
-                default: break
-                }
-            }
-        } else {
-            content
+        content.onMoveCommand(perform: onMoveUp == nil && onMoveDown == nil ? nil : move)
+    }
+
+    private func move(_ direction: MoveCommandDirection) {
+        switch direction {
+        case .up: onMoveUp?()
+        case .down: onMoveDown?()
+        default: break
         }
     }
 }
@@ -837,19 +911,15 @@ extension View {
     /// row's first card. The `.userInitiated` priority is the bit that
     /// `prefersDefaultFocus(_:in:)` lacks — it makes default focus win
     /// over geometric proximity on d-pad entry. See docs/tvos-focus.md
-    /// (default focus with `.userInitiated`).
-    @ViewBuilder
+    /// (default focus with `.userInitiated`). No default while not `enabled`,
+    /// without rebuilding the row that has focus.
     func applyDefaultFirstItemFocus(
         enabled: Bool,
         binding: FocusState<String?>.Binding,
         firstItemId: String?,
         priority: DefaultFocusEvaluationPriority
     ) -> some View {
-        if enabled, let firstItemId {
-            self.defaultFocus(binding, firstItemId, priority: priority)
-        } else {
-            self
-        }
+        defaultFocus(binding, enabled ? firstItemId : nil, priority: priority)
     }
 }
 #endif

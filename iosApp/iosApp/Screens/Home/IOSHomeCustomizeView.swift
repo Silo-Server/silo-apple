@@ -614,8 +614,8 @@ struct IOSHomeOptionsSheet: View {
                             set: { preferences.setRewatchNextUp($0) }
                         )) {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(.settingsManifestUiNextUpRewatchLabel)
-                                Text(.settingsManifestUiNextUpRewatchDescription)
+                                Text(.NextUpRewatch.settingsManifestUiNextUpRewatchLabel)
+                                Text(.NextUpRewatch.settingsManifestUiNextUpRewatchDescription)
                                     .font(.caption)
                                     .foregroundStyle(Color.siloSecondaryText)
                             }

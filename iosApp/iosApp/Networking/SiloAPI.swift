@@ -10,6 +10,9 @@ actor SiloAPI {
 
     // The setting stores each have a different transport, but share this facade.
     var contractFlights: [SettingsContractRead] = []
+    // The capability digest includes the contract ETag, even when two
+    // builds report the same manifest revision. Never cache a failed read.
+    var rewatchSupport: (owner: HTTPRequestIdentity, digest: String, supported: Bool)?
 
     /// Non-private so playback can build media requests on the same transport.
     let http: HTTPClient
@@ -364,10 +367,12 @@ actor SiloAPI {
     /// `includeTechnical` the server skips the file-derived resolution /
     /// audio / subtitle facets. Facets follow the profile's library access,
     /// so the read is refused if the owner changed while it was in flight.
-    func catalogFilters(libraryId: Int?, includeTechnical: Bool = true) async throws -> APIv2CatalogFilters {
+    func catalogFilters(
+        libraryId: Int?, source: String? = nil, includeTechnical: Bool = true
+    ) async throws -> APIv2CatalogFilters {
         let auth = try await detailReadAuth()
         let filters = try await apiV2Client.catalogFilters(
-            libraryId: libraryId.map(String.init), includeTechnical: includeTechnical, auth: auth
+            libraryId: libraryId.map(String.init), source: source, includeTechnical: includeTechnical, auth: auth
         )
         try await requireCurrentOwner(auth)
         return filters
@@ -614,18 +619,18 @@ actor SiloAPI {
 
     // --- Personal data ---
 
-    /// The acting profile's whole favorites list, read page by page from
-    /// `/api/v2/favorites`. The screens filter it locally by media type.
-    func favorites() async throws -> CatalogResponse {
-        try await personalList(.favorites)
+    /// Whether the server lists Not interested titles. Throws on a server
+    /// that predates the feature, as on any failed read.
+    func offersNotInterested() async throws -> Bool {
+        let auth = try await detailReadAuth()
+        let offered = try await apiV2Client.offersNotInterested(auth: auth)
+        try await requireCurrentOwner(auth)
+        return offered
     }
 
-    /// The acting profile's whole watchlist from `/api/v2/watchlist`.
-    func watchlist() async throws -> CatalogResponse {
-        try await personalList(.watchlist)
-    }
-
-    private func personalList(_ kind: APIv2PersonalListKind) async throws -> CatalogResponse {
+    /// The acting profile's whole favorites, watchlist or Not interested
+    /// list, read page by page. The screens filter it locally by media type.
+    func personalList(_ kind: APIv2PersonalListKind) async throws -> CatalogResponse {
         let auth = try await detailReadAuth()
         let list = try await apiV2Client.personalListItems(
             kind: kind, artwork: await artworkQuery(.lists), auth: auth
@@ -662,16 +667,6 @@ actor SiloAPI {
         } catch let error as APIv2Error where error.indicatesMissingEndpoint {
             return nil
         }
-    }
-
-    /// Every display card in a personal collection, read as catalog pages.
-    func collectionItems(collectionId: String) async throws -> CatalogResponse {
-        let auth = try await detailReadAuth()
-        let cards = try await apiV2Client.personalCollectionCards(
-            id: collectionId, artwork: await artworkQuery(.cards), auth: auth
-        )
-        try await requireCurrentOwner(auth)
-        return cards
     }
 
     /// `non_retryable`: dispatched once. A lost answer may still have created

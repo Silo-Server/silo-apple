@@ -135,6 +135,14 @@ public enum SettingKey: String, CaseIterable, Sendable {
     case searchMediaScope = "search.media_scope"
     /// Match device caption settings
     case subtitleMatchesDevice = "subtitle.matches_device"
+    /// Last channel
+    case tvLastChannel = "tv.last_channel"
+    /// Live TV buffer
+    case tvLiveBufferSeconds = "tv.live_buffer_seconds"
+    /// Channel logos on screen
+    case tvOnScreenLogos = "tv.on_screen_logos"
+    /// TV time zone
+    case tvTimezone = "tv.timezone"
     /// App language
     case uiAppLanguage = "ui.app_language"
     /// Poster badges
@@ -169,8 +177,6 @@ public enum SettingKey: String, CaseIterable, Sendable {
     case uiNextUpMode = "ui.next_up_mode"
     /// Show new episodes first
     case uiNextUpNewReleasesFirst = "ui.next_up_new_releases_first"
-    /// Show rewatches in Next Up
-    case uiNextUpRewatch = "ui.next_up_rewatch"
     /// Remember library view
     case uiRememberLibraryPageState = "ui.remember_library_page_state"
     /// Pinned sidebar items
@@ -244,6 +250,10 @@ public extension SettingKey {
         .playerVideoSkipForwardSeconds,
         .requestsWatchlistAutoRequest,
         .searchMediaScope,
+        .tvLastChannel,
+        .tvLiveBufferSeconds,
+        .tvOnScreenLogos,
+        .tvTimezone,
         .uiAppLanguage,
         .uiCardOverlays,
         .uiCardOverlaysEnabled,
@@ -261,7 +271,6 @@ public extension SettingKey {
         .uiLibraryPageState,
         .uiNextUpMode,
         .uiNextUpNewReleasesFirst,
-        .uiNextUpRewatch,
         .uiRememberLibraryPageState,
         .uiSidebarPins,
         .uiTextScale,

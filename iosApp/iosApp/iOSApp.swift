@@ -110,7 +110,7 @@ struct SiloApp: App {
                     SiloDeepLinkCoordinator.shared.receive(url)
                 }
                 #if os(iOS)
-                .modifier(DuoTentOrientationModifier())
+                .unlocksLandscapeOnHingedPhone()
                 #endif
                 .modifier(AppLanguageEnvironment())
         }

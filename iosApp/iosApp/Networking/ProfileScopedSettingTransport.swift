@@ -34,11 +34,28 @@ protocol ScopedSettingTransport: SettingValueReader {
     ) async throws
 }
 
-final class SiloSettingTransport: ProfileScopedSettingTransport, ScopedSettingTransport {
+protocol HomePreferencesTransport: ProfileScopedSettingTransport {
+    func nextUpRewatch(
+        capabilities: APIv2SettingsContractCapabilities, identity: HTTPRequestIdentity
+    ) async throws -> Bool?
+    func setNextUpRewatch(_ enabled: Bool, identity: HTTPRequestIdentity) async throws
+}
+
+final class SiloSettingTransport: HomePreferencesTransport, ScopedSettingTransport {
     private let api: SiloAPI
 
     init(api: SiloAPI = .shared) {
         self.api = api
+    }
+
+    func nextUpRewatch(
+        capabilities: APIv2SettingsContractCapabilities, identity: HTTPRequestIdentity
+    ) async throws -> Bool? {
+        try await api.nextUpRewatch(capabilities: capabilities, identity: identity)
+    }
+
+    func setNextUpRewatch(_ enabled: Bool, identity: HTTPRequestIdentity) async throws {
+        try await api.apiV2Client.setNextUpRewatch(enabled, identity: identity)
     }
 
     func contractCapabilities(requestIdentity: HTTPRequestIdentity) async -> SettingsCapabilitiesResult {

@@ -90,6 +90,7 @@ struct PhonePrimaryPillButton: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("detail.play")
     }
 }
 

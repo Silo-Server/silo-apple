@@ -66,6 +66,16 @@ struct HUDSubtitlesPane: View {
             || showSubtitleSearchMenu
     }
 
+    private enum StyleDialog: Identifiable {
+        case appearance, brightness
+        var id: Self { self }
+    }
+
+    private var styleDialog: StyleDialog? {
+        if showAppearanceDialog { return .appearance }
+        return showBrightnessDialog ? .brightness : nil
+    }
+
     private var offersSecondary: Bool {
         guard let primary = viewModel.selectedSubtitleId else { return false }
         return viewModel.availableSecondarySubtitleTracks.contains { $0.trackId != primary }
@@ -82,39 +92,25 @@ struct HUDSubtitlesPane: View {
             optionRows
         }
         .defaultFocus($focusedOption, initialOption)
-        .disabled(hasPresentedOverlay)
         .modifier(HUDPaneEntry {
             if !hasPresentedOverlay { focusedOption = initialOption }
         })
-        .opacity(hasPresentedOverlay ? 0 : 1)
-        .overlay(alignment: .bottomTrailing) {
-            if let trackPicker {
-                HUDSubtitleTrackPicker(viewModel: viewModel, kind: trackPicker) {
-                    self.trackPicker = nil
-                    restoreFocus(trackPicker == .secondary ? .secondary : .primary)
-                }
-            } else if showAppearanceDialog {
-                TVSubtitleAppearanceDialog(
-                    viewModel: viewModel,
-                    onClose: closeAppearanceDialog
-                )
-                .fixedSize(horizontal: false, vertical: true)
-                .transition(.scale(scale: 0.96).combined(with: .opacity))
+        .hiddenBehindPlayerDialog(hasPresentedOverlay)
+        .playerDialogCover(item: trackPicker) { kind in
+            HUDSubtitleTrackPicker(viewModel: viewModel, kind: kind) { trackPicker = nil }
+        }
+        .playerDialogCover(item: styleDialog) { dialog in
+            switch dialog {
+            case .appearance:
+                TVSubtitleAppearanceDialog(viewModel: viewModel, onClose: { showAppearanceDialog = false })
+            case .brightness:
+                TVSubtitleBrightnessDialog(viewModel: viewModel, onClose: { showBrightnessDialog = false })
             }
-
-            if showBrightnessDialog {
-                TVSubtitleBrightnessDialog(
-                    viewModel: viewModel,
-                    onClose: closeBrightnessDialog
-                )
-                .fixedSize(horizontal: false, vertical: true)
-                .transition(.scale(scale: 0.96).combined(with: .opacity))
-            }
-
-            if let activePicker {
-                HUDPickerDialog(presentation: activePicker, onClose: closePicker, onCommit: viewModel.closeHUD)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+        }
+        .playerDialogCover(item: activePicker) { picker in
+            HUDPickerDialog(
+                presentation: picker, onClose: { activePicker = nil }, onCommit: viewModel.closeHUD
+            )
         }
         .animation(.easeOut(duration: SiloTheme.fastDuration), value: showAppearanceDialog)
         .animation(.easeOut(duration: SiloTheme.fastDuration), value: showBrightnessDialog)
@@ -148,12 +144,6 @@ struct HUDSubtitlesPane: View {
                 focusedOption = initialOption
             }
         }
-        .onChange(of: showSubtitleSearchMenu) { _, presented in
-            if !presented { restoreFocus(viewModel.subtitleSearchEnabled ? .search : initialOption) }
-        }
-        .onChange(of: showAITranslateMenu) { _, presented in
-            if !presented { restoreFocus(aiSubtitlesAvailable ? .translate : initialOption) }
-        }
     }
 
     private func restoreFocus(_ option: Option) {
@@ -184,22 +174,6 @@ struct HUDSubtitlesPane: View {
         let appearance = viewModel.settings.subtitleAppearance
         return [appearance.fontSize.label, appearance.backgroundStyle.label, appearance.position.label]
             .joined(separator: " · ")
-    }
-
-    private func closePicker() {
-        guard let field = activePicker?.returnField else { return }
-        activePicker = nil
-        restoreFocus(field)
-    }
-
-    private func closeAppearanceDialog() {
-        showAppearanceDialog = false
-        restoreFocus(.appearance)
-    }
-
-    private func closeBrightnessDialog() {
-        showBrightnessDialog = false
-        restoreFocus(.brightness)
     }
 
     private var brightnessSummary: String {
@@ -324,7 +298,7 @@ struct HUDSubtitlesPane: View {
                 }
                 if let note = timingNote(entry, canSync: timing.canSync) {
                     Text(note.text)
-                        .font(.system(size: 17))
+                        .font(.system(size: viewModel.isLiveChannelPlayback ? 19 : 17))
                         .foregroundStyle(note.color)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -341,9 +315,12 @@ struct HUDSubtitlesPane: View {
     private func timingNote(_ entry: SubtitleSyncModel.Entry, canSync: Bool) -> (text: String, color: Color)? {
         if let error = entry.error { return (error, Color.siloErrorInk) }
         if let result = entry.result {
+            if viewModel.isLiveChannelPlayback {
+                return (result.text, result.isWarning ? Color.siloWarning : .white.opacity(0.82))
+            }
             return (result.text, result.isWarning ? Color.siloWarning.opacity(0.9) : .white.opacity(0.55))
         }
-        if canSync, !entry.isInProgress { return (entry.actionNote, .white.opacity(0.45)) }
+        if canSync, !entry.isInProgress { return (entry.actionNote, .white.opacity(viewModel.isLiveChannelPlayback ? 0.78 : 0.45)) }
         return nil
     }
 
@@ -474,7 +451,10 @@ struct HUDSubtitlesPane: View {
 /// Only the track picker grows with the number of languages. Opening it
 /// resolves the current inventory again after downloads or track changes.
 struct HUDSubtitleTrackPicker: View {
-    enum Kind { case primary, secondary }
+    enum Kind: Identifiable {
+        case primary, secondary
+        var id: Self { self }
+    }
     private enum Choice: Hashable { case off, track(Int64) }
 
     let viewModel: PlayerViewModel

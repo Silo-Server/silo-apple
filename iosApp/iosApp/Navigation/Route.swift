@@ -21,6 +21,9 @@ enum Route: Hashable {
     /// A movie box set: one TMDB collection's movies in one library. On
     /// iPhone and iPad it opens in the same bottom card as a title.
     case boxSet(id: String, libraryId: Int)
+    #if os(tvOS)
+    indirect case tvDetailPlayer(TVDetailPlayback)
+    #endif
     /// `prefersLastUsedVersion` is the Continue Watching resume intent: pick
     /// the server's last-used file before the profile-wide quality
     /// preference. Audio and subtitle memory ride on the server's
@@ -53,6 +56,10 @@ enum Route: Hashable {
     case serverList
     /// Settings › Accounts: saved servers and their accounts (spec §4.5).
     case accounts
+    #if os(tvOS)
+    /// Settings › General › Not Interested.
+    case notInterested
+    #endif
     /// Change Account: every saved account, grouped by server (spec §4.1).
     case changeAccount
 
@@ -90,6 +97,17 @@ enum Route: Hashable {
 
     /// Every series this device auto-downloads, reached from the Downloads tab.
     case autoDownloads
+
+    /// The calendar, from the profile menu while the tab bar has no room for it.
+    case calendar
+
+    /// The Live TV guide: the profile's scheduled channels. Entry points only
+    /// render when `LiveTVFeatureStore.shared.isEnabled`.
+    case liveTV
+
+    /// A channel playing. The Mac pushes it; on iPhone, iPad and Apple TV
+    /// `LiveTVStreamPlayer` shows its own player.
+    case liveChannel(channelId: String)
 }
 
 /// The row behind a full section page, read from the catalog's `section`

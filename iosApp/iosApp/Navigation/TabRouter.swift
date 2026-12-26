@@ -15,6 +15,8 @@ enum AppTab: String, CaseIterable, Identifiable {
     case downloads = "Downloads"
     /// macOS sidebar row only, shown while the server has Requests enabled.
     case requests = "Requests"
+    /// Shown for a profile with access to the guide on this server.
+    case liveTV = "Live TV"
     case settings = "Settings"
     case switchProfile = "Profile"
     case switchServer = "Server"
@@ -32,6 +34,7 @@ enum AppTab: String, CaseIterable, Identifiable {
         case .calendar: return AppLanguage.string(.topBarCalendar)
         case .downloads: return AppLanguage.string(.tabDownloads)
         case .requests: return AppLanguage.string(.menuRequests)
+        case .liveTV: return AppLanguage.string(.tvTitle)
         case .settings: return AppLanguage.string(.menuSettings)
         // Apple TV-only shortcuts that never become a labelled destination.
         case .switchProfile, .switchServer: return rawValue
@@ -71,6 +74,7 @@ enum AppTab: String, CaseIterable, Identifiable {
         case .calendar: return "calendar"
         case .downloads: return "arrow.down.circle"
         case .requests: return "paperplane"
+        case .liveTV: return "tv"
         case .settings: return "gearshape"
         case .switchProfile: return "person.crop.circle"
         case .switchServer: return "server.rack"
@@ -87,6 +91,7 @@ enum AppTab: String, CaseIterable, Identifiable {
         case .calendar: return "calendar"
         case .downloads: return "arrow.down.circle.fill"
         case .requests: return "paperplane.fill"
+        case .liveTV: return "tv.fill"
         case .settings: return "gearshape.fill"
         case .switchProfile: return "person.crop.circle.fill"
         case .switchServer: return "server.rack"

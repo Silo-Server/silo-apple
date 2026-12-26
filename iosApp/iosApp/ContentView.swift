@@ -16,6 +16,7 @@ struct ContentView: View {
     }
     @State private var serverRegistry = ServerRegistry.shared
     @State private var configuration = SessionConfiguration.shared
+    @State private var recovery = RecoveryRefresh()
     #if os(iOS)
     /// The app's one audiobook player, shared with CarPlay.
     @State private var audioStore = AudioPlaybackStore.shared
@@ -140,6 +141,8 @@ struct ContentView: View {
         .modifier(AccountRemovalConfirmationModifier(router: router))
         .modifier(AddProfileFromMenuModifier(router: router))
         #if !os(tvOS)
+        .modifier(ProfileOpeningCoverModifier(router: router))
+        .modifier(ProfileSwitcherModifier(router: router))
         .alert(LegacyDownloadStorage.noticeMessage, isPresented: Binding(
             get: {
                 !isShowingStartupSplash && DownloadManager.shared.legacyDownloadsNoticePending
@@ -185,10 +188,21 @@ struct ContentView: View {
         #if os(iOS) || os(tvOS)
         .modifier(DiagnosticsPromptPresentationModifier(
             model: diagnosticsModel,
-            isEnabled: router.authState == .authenticated && !isShowingStartupSplash
+            isEnabled: router.authState == .authenticated && !isShowingStartupSplash && !skipsDiagnosticsPrompt
         ))
         #endif
     }
+
+    #if os(iOS) || os(tvOS)
+    /// A script that drives the app must not press the prompt's buttons.
+    private var skipsDiagnosticsPrompt: Bool {
+        #if DEBUG
+        AgentAutomation.skipsPrompts
+        #else
+        false
+        #endif
+    }
+    #endif
 
     private var appEventContent: some View {
         presentedContent
@@ -345,7 +359,7 @@ struct ContentView: View {
             .map { $0 ?? "-" }.joined(separator: "|")
     }
 
-    private struct ConfigurationKey: Equatable {
+    struct ConfigurationKey: Equatable {
         let signedIn: Bool
         let server: String?
         let profile: String?
@@ -359,8 +373,67 @@ struct ContentView: View {
                          generation: configuration.generation, switching: configuration.switchingAccounts)
     }
 
+    #if os(iOS) || os(tvOS)
+    struct RemoteActivity: Equatable {
+        let profile: ConfigurationKey
+        let enabled: Bool
+
+        init(profile: ConfigurationKey, phase: ScenePhase, isReturning: Bool, hasPlayer: Bool, showingSplash: Bool,
+             pictureInPicture: Bool) {
+            self.profile = profile
+            // Playback goes on under Control Center, a banner, the app switcher
+            // or a system dialog, which make the scene inactive. It is inactive
+            // on the way back from the background as well, but would decline an
+            // invitation that waits there.
+            var isOnScreen = phase == .active || phase == .inactive && !isReturning
+            #if os(tvOS)
+            // A TV is inactive under its screen saver too. Nobody should send a
+            // film there.
+            if phase == .inactive, !hasPlayer { isOnScreen = false }
+            #endif
+            // Keep the same polling task while AVKit takes over the playing session.
+            enabled = profile.signedIn && !profile.switching && !showingSplash && (isOnScreen || pictureInPicture)
+        }
+    }
+
+    private var remoteActivity: RemoteActivity {
+        #if os(iOS)
+        let engaged = pictureInPicture.isEngaged
+        #else
+        let engaged = false
+        #endif
+        return RemoteActivity(profile: configurationKey, phase: scenePhase, isReturning: isReturningFromBackground,
+                              hasPlayer: SiloRemoteDevices.shared.staysInactive(router),
+                              showingSplash: isShowingStartupSplash, pictureInPicture: engaged)
+    }
+
+    private var remoteEventContent: some View {
+        let devices = SiloRemoteDevices.shared
+        let activity = remoteActivity
+        return appEventContent
+            #if os(iOS)
+            .onChange(of: scenePhase, initial: true) { _, phase in
+                devices.sceneIsActive = phase == .active
+                if phase == .background { devices.enteredBackground() }
+            }
+            .onAppear { devices.control = siloControl }
+            #endif
+            .task(id: activity) {
+                guard activity.enabled, !Task.isCancelled else { return }
+                await devices.run(router: router, audio: audioStore) {
+                    #if os(iOS)
+                    siloControl.hideRemoteControl()
+                    #endif
+                }
+            }
+            .modifier(SiloRemoteOverlayModifier(devices: devices))
+    }
+    #else
+    private var remoteEventContent: some View { appEventContent }
+    #endif
+
     private var sessionTaskContent: some View {
-        appEventContent
+        remoteEventContent
         #if DEBUG
         .task {
             // Debug: auto-play from launch argument -debugPlay <contentId>
@@ -374,6 +447,13 @@ struct ContentView: View {
         .task {
             await maybeDebugAutoLogin()
         }
+        #if os(iOS) || os(tvOS)
+        .onAppear {
+            AgentAutomation.shared.start(.init(router: router, audio: audioStore, diagnostics: diagnosticsModel) {
+                isShowingStartupSplash
+            })
+        }
+        #endif
         #endif
         .task(id: router.authState) {
             if router.authState != .authenticated {
@@ -484,16 +564,15 @@ struct ContentView: View {
             await configuration.refresh(reason: "session_hydrate")
         }
         .onChange(of: ConnectionMonitor.shared.isServerReachable) { _, reachable in
-            guard isAuthenticatedAppVisible, scenePhase == .active,
-                  keepsProfileActiveInBackground || !launchPreferences.requiresSelectionAfterBackground() else { return }
+            guard isProfileInUse else { return }
             #if !os(tvOS)
             if !reachable { drainPendingDeepLinkIfReady() }
             #endif
-            guard reachable else { return }
-            Task { await configuration.refresh(reason: "reconnect", force: true) }
-            #if !os(tvOS)
-            Task { await DownloadManager.shared.ensureCapability(force: true) }
-            #endif
+            if reachable, recovery.serverIsBack(for: configuration.generation) { refreshAfterOutage() }
+        }
+        .onChange(of: recovery.due) {
+            let isWanted = isProfileInUse && ConnectionMonitor.shared.isServerReachable
+            if recovery.claim(for: configuration.generation, if: isWanted) { refreshAfterOutage() }
         }
         .task(id: serverRegistry.activeServerId) {
             // ServerRegistry publishes the destination ID while its identity
@@ -649,6 +728,19 @@ struct ContentView: View {
         router.authState == .authenticated && !isShowingStartupSplash
     }
 
+    /// Someone uses the open profile, and it need not be chosen again first.
+    private var isProfileInUse: Bool {
+        isAuthenticatedAppVisible && scenePhase == .active &&
+            (keepsProfileActiveInBackground || !launchPreferences.requiresSelectionAfterBackground())
+    }
+
+    private func refreshAfterOutage() {
+        Task { await configuration.refresh(reason: "reconnect", force: true) }
+        #if !os(tvOS)
+        Task { await DownloadManager.shared.ensureCapability(force: true) }
+        #endif
+    }
+
     /// Hands the signed-in session to the speed scheduler, and sends the plan
     /// summaries an earlier run kept for it.
     private func handOffSignedInSession() async {
@@ -685,14 +777,15 @@ struct ContentView: View {
         if let auth { await PlanSummaryJournal.shared.replay(as: auth) }
     }
 
-    /// Background audio, PiP, and an authenticated, non-expired CarPlay
+    /// Background audio, PiP, a playing channel, and an authenticated CarPlay
     /// session are still active use of the selected profile, so their running
-    /// time does not count toward a profile-selection timeout.
+    /// time does not count toward a profile-selection timeout. A channel or
+    /// CarPlay cannot bring back a time that has already run out.
     private var keepsProfileActiveInBackground: Bool {
         if audioStore.player.isPlaying { return true }
         #if os(iOS)
         if pictureInPicture.isEngaged { return true }
-        if SessionBootstrap.shared.isCarPlayAuthenticated,
+        if LiveTVStore.shared.stream.isPlaying || SessionBootstrap.shared.isCarPlayAuthenticated,
            !launchPreferences.requiresSelectionAfterBackground() {
             return true
         }
@@ -703,13 +796,7 @@ struct ContentView: View {
     private func markProfileAwayStartIfNeeded(at date: Date = .now) {
         guard router.authState == .authenticated,
               AuthService.shared.profileId != nil else { return }
-        if keepsProfileActiveInBackground {
-            if !launchPreferences.requiresSelectionAfterBackground(at: date) {
-                launchPreferences.clearBackgroundedAt()
-            }
-        } else {
-            launchPreferences.markBackgrounded(at: date)
-        }
+        launchPreferences.markBackgrounded(at: date, stillInUse: keepsProfileActiveInBackground)
     }
 
     /// macOS does not reliably publish a background scene phase before Cmd-Q.
@@ -721,11 +808,15 @@ struct ContentView: View {
         launchPreferences.markBackgrounded(at: date)
     }
 
-    /// If background playback starts, stop the away clock. If it later stops
+    /// If background playback starts, hold the away clock. If it later stops
     /// while Silo is still hidden, begin a fresh interval at that point.
     private func updateProfileAwayStartForBackgroundPlayback() {
         guard scenePhase == .background else { return }
-        markProfileAwayStartIfNeeded()
+        if keepsProfileActiveInBackground {
+            launchPreferences.holdAwayInterval()
+        } else {
+            markProfileAwayStartIfNeeded()
+        }
     }
 
     /// Turn an expired away interval into the same durable identity boundary
@@ -1211,7 +1302,11 @@ struct ContentView: View {
     /// A return to the foreground after a real background: the profile
     /// return policy, then the refreshes for what may have changed away.
     private func handleReturnFromBackgroundIfNeeded() {
-        guard isReturningFromBackground else { return }
+        // A push, a background refresh or CarPlay may have started Silo with
+        // nobody at the screen. This process then never saw anyone leave, but
+        // the interval away is still running.
+        let isStillAway = router.authState == .authenticated && launchPreferences.state.backgroundedAt != nil
+        guard isReturningFromBackground || isStillAway else { return }
         isReturningFromBackground = false
         #if os(iOS)
         let backgroundedAt = sceneBackgroundedAt
@@ -1404,21 +1499,7 @@ struct ContentView: View {
             return
         }
         do {
-            _ = try await AuthService.shared.checkServer(url: server)
-            try await AuthService.shared.login(username: username, password: password)
-            let profiles = try await StartupContentPrefetcher.fetchProfiles()
-            guard let profile = profiles.first(where: \.isPrimary)
-                ?? (profiles.count == 1 ? profiles.first : nil) else {
-                print("[DebugAutoLogin] no selectable profile")
-                return
-            }
-            try await AuthService.shared.selectProfile(
-                profileId: profile.id,
-                requiresPIN: profile.hasPin
-            )
-            StartupContentPrefetcher.prefetchAuthenticatedContent()
-            await PlayerSettings.shared.refreshFromServer()
-            router.resetToHome()
+            try await DebugSignIn.run(server: server, username: username, password: password, router: router)
             // A re-login while already authenticated flips no auth state, so
             // nothing else hands the new session over.
             await handOffSignedInSession()

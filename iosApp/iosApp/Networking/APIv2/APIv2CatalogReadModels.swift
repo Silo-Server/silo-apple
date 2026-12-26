@@ -500,6 +500,7 @@ enum APIv2CatalogRead {
         let frameRate: String?
         let hdr10Plus: Bool?
         let height: Int64?
+        let interlaced: Bool?
         let level: Int64?
         let profile: String?
         let title: String?

@@ -576,11 +576,11 @@ final class DetailDismissalNavigationTests: XCTestCase {
             state.toggleLock(at: orientation)
             XCTAssertTrue(state.isLocked)
             XCTAssertEqual(PlayerOrientationCoordinator.orientationMask(
-                isPlayerActive: state.isPlayerActive, lockedOrientation: state.lockedOrientation
+                isPlayerActive: state.isPlayerActive, lockedOrientation: state.lockedOrientation, browsingOrientations: .portrait
             ), orientation)
             XCTAssertEqual(PlayerOrientationCoordinator.geometryMask(
                 isPlayerActive: state.isPlayerActive, preferredOrientation: .allButUpsideDown,
-                lockedOrientation: state.lockedOrientation
+                lockedOrientation: state.lockedOrientation, browsingOrientations: .portrait
             ), orientation)
         }
     }
@@ -594,7 +594,7 @@ final class DetailDismissalNavigationTests: XCTestCase {
             XCTAssertTrue(state.isLocked)
             XCTAssertEqual(PlayerOrientationCoordinator.geometryMask(
                 isPlayerActive: state.isPlayerActive, preferredOrientation: target,
-                lockedOrientation: state.lockedOrientation
+                lockedOrientation: state.lockedOrientation, browsingOrientations: .portrait
             ), target)
         }
     }
@@ -606,7 +606,7 @@ final class DetailDismissalNavigationTests: XCTestCase {
         state.toggleLock(at: .landscapeRight)
         XCTAssertFalse(state.isLocked)
         XCTAssertEqual(PlayerOrientationCoordinator.orientationMask(
-            isPlayerActive: state.isPlayerActive, lockedOrientation: state.lockedOrientation
+            isPlayerActive: state.isPlayerActive, lockedOrientation: state.lockedOrientation, browsingOrientations: .portrait
         ), .allButUpsideDown)
         state.toggleLock(at: .landscapeLeft)
         state.deactivate()
@@ -645,7 +645,7 @@ final class DetailDismissalNavigationTests: XCTestCase {
             XCTAssertEqual(state.lockedOrientation, lock)
             state.setPlayerCovered(false)
             XCTAssertEqual(PlayerOrientationCoordinator.orientationMask(
-                isPlayerActive: state.isPlayerActive, lockedOrientation: state.lockedOrientation
+                isPlayerActive: state.isPlayerActive, lockedOrientation: state.lockedOrientation, browsingOrientations: .portrait
             ), lock ?? .allButUpsideDown)
         }
     }
@@ -664,8 +664,8 @@ final class DetailDismissalNavigationTests: XCTestCase {
     }
 
     func testBrowsingStaysPortraitOnPhoneAndRotatesOnPad() {
-        XCTAssertEqual(PlayerOrientationCoordinator.browsingOrientations(isPad: false), .portrait)
-        XCTAssertEqual(PlayerOrientationCoordinator.browsingOrientations(isPad: true), .allButUpsideDown)
+        XCTAssertEqual(PlayerOrientationCoordinator.browsingOrientations(isPad: false, hasHinge: false), .portrait)
+        XCTAssertEqual(PlayerOrientationCoordinator.browsingOrientations(isPad: true, hasHinge: false), .allButUpsideDown)
         XCTAssertEqual(PlayerOrientationCoordinator.geometryMask(
             isPlayerActive: false, preferredOrientation: .landscape, browsingOrientations: .allButUpsideDown
         ), .landscape)
@@ -693,9 +693,9 @@ final class DetailDismissalNavigationTests: XCTestCase {
     func testManualRotationRequestsDoNotLockSubsequentPhoneRotation() {
         for orientation in [PlayerScreenOrientation.portrait, .landscape] {
             XCTAssertEqual(PlayerOrientationCoordinator.geometryMask(
-                isPlayerActive: true, preferredOrientation: orientation.mask
+                isPlayerActive: true, preferredOrientation: orientation.mask, browsingOrientations: .portrait
             ), orientation.mask)
-            XCTAssertEqual(PlayerOrientationCoordinator.orientationMask(isPlayerActive: true), .allButUpsideDown)
+            XCTAssertEqual(PlayerOrientationCoordinator.orientationMask(isPlayerActive: true, browsingOrientations: .portrait), .allButUpsideDown)
         }
     }
 
@@ -708,7 +708,7 @@ final class DetailDismissalNavigationTests: XCTestCase {
     }
 
     func testVideoAllowsPortraitAndBothLandscapeDirections() {
-        let playback = PlayerOrientationCoordinator.orientationMask(isPlayerActive: true)
+        let playback = PlayerOrientationCoordinator.orientationMask(isPlayerActive: true, browsingOrientations: .portrait)
         XCTAssertTrue(playback.contains(.portrait))
         XCTAssertTrue(playback.contains(.landscapeLeft))
         XCTAssertTrue(playback.contains(.landscapeRight))

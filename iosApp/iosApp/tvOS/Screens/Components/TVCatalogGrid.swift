@@ -33,7 +33,6 @@ struct TVCatalogGrid: View {
     var focusRequest: Int = 0
     var onRowVisibilityChange: ((Range<Int>, Bool) -> Void)? = nil
     var onUserStateChanged: ((BrowseItem, MediaItemUserState) -> Void)? = nil
-    var onFirstRowMoveUp: (() -> Void)? = nil
 
     @Namespace private var gridFocusNamespace
     @FocusState private var focusedItemId: String?
@@ -42,6 +41,17 @@ struct TVCatalogGrid: View {
     @Environment(\.browseLibraryId) private var playbackLibraryId
     @Environment(\.allowsDirectPlayback) private var allowsDirectPlayback
     @Environment(AppRouter.self) private var router
+
+    private let cardInputs = TVFocusInputs()
+
+    /// Values `card(for:at:columnCount:)` reads that can change without a
+    /// new grid from the parent.
+    private struct CardContext: Equatable {
+        let columnCount: Int
+        let locale: Locale
+        let playbackLibraryId: Int?
+        let allowsDirectPlayback: Bool
+    }
 
     private let columnSpacing: CGFloat = 40
     private let rowSpacing: CGFloat = 60
@@ -67,7 +77,19 @@ struct TVCatalogGrid: View {
             rowSpacing: rowSpacing,
             onRowVisibilityChange: onRowVisibilityChange
         ) { index, item in
-            card(for: item, at: index, columnCount: count)
+            TVFocusContent(
+                inputs: cardInputs,
+                context: CardContext(
+                    columnCount: count,
+                    locale: locale,
+                    playbackLibraryId: playbackLibraryId,
+                    allowsDirectPlayback: allowsDirectPlayback
+                ),
+                isFocused: focusedItemId == item.contentId
+            ) {
+                card(for: item, at: index, columnCount: count)
+            }
+            .equatable()
         }
         .focusScope(gridFocusNamespace)
         .focusSection()
@@ -114,7 +136,6 @@ struct TVCatalogGrid: View {
             boxSet: boxSet,
             onUserStateChanged: onUserStateChanged.map { update in { update(item, $0) } }
         )
-        .modifier(TVCatalogFirstRowBoundary(onMoveUp: index < columnCount ? onFirstRowMoveUp : nil))
         .onAppear {
             // Eight rows of lead time still catch fast scrolls that skip cells.
             if hasMore, index >= items.count - 8 * columnCount { onNearEnd(index) }

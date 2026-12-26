@@ -238,11 +238,9 @@ final class CarPlayController: NSObject {
         shownState = .authenticated
         SessionBootstrap.shared.isCarPlayAuthenticated = true
         // Browsing authenticated CarPlay tabs is active use of the profile, so
-        // stop any non-expired away interval that started when the phone went
-        // to background (never clearing one that already expired).
-        if !ProfileLaunchPreferences.shared.requiresSelectionAfterBackground() {
-            ProfileLaunchPreferences.shared.clearBackgroundedAt()
-        }
+        // hold any non-expired away interval that started when the phone went
+        // to background.
+        ProfileLaunchPreferences.shared.holdAwayInterval()
         librariesLoaded = false
         downloadsOffset = 0
         CarPlayTemplates.showLoading(home.template)
@@ -758,9 +756,8 @@ final class CarPlayController: NSObject {
         // already expired.
         if snapshot.isPlaying,
            shownState == .authenticated,
-           AuthService.shared.profileId != nil,
-           !ProfileLaunchPreferences.shared.requiresSelectionAfterBackground() {
-            ProfileLaunchPreferences.shared.clearBackgroundedAt()
+           AuthService.shared.profileId != nil {
+            ProfileLaunchPreferences.shared.holdAwayInterval()
         }
     }
 
@@ -841,11 +838,7 @@ final class CarPlayController: NSObject {
     private func startAwayIntervalIfUnused() {
         guard AuthService.shared.profileId != nil,
               !player.isPlaying,
-              !ProfileLaunchPreferences.shared.requiresSelectionAfterBackground() else { return }
-        let phoneInUse = UIApplication.shared.connectedScenes.contains {
-            $0 is UIWindowScene && $0.activationState == .foregroundActive
-        }
-        guard !phoneInUse else { return }
+              !ProfileLaunchPreferences.isAppOnScreen else { return }
         ProfileLaunchPreferences.shared.markBackgrounded(at: .now)
     }
 }

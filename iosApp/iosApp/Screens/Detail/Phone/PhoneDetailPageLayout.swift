@@ -302,6 +302,16 @@ struct ActiveFoldDivision: Equatable {
         return max(0, (frame.maxX + Self.clearance - sidebarOuterMaxX).rounded(.up))
     }
 
+    /// The device stands like a laptop, wherever the crease crosses the view.
+    static func isTabletop(_ proxy: GeometryProxy) -> Bool {
+        #if canImport(SwiftUICore, _version: 8.0.85)
+        if #available(iOS 27.1, *) {
+            return proxy.reservedRegions(kind: .division).contains { $0.isActive && $0.frame.width > $0.frame.height }
+        }
+        #endif
+        return false
+    }
+
     static func from(_ proxy: GeometryProxy) -> ActiveFoldDivision? {
         #if canImport(SwiftUICore, _version: 8.0.85)
         if #available(iOS 27.1, *) {
@@ -324,6 +334,20 @@ struct ActiveFoldDivision: Equatable {
 struct PhoneDetailSplitChromeMetrics: Equatable {
     let isSplitSidebar: Bool
     let sidebarWidth: CGFloat
+
+    /// Counts the height under the bars, as the page's own layout does. This
+    /// choice shows or hides the navigation bar, so a height without it could
+    /// undo the choice each time, and the layout would never settle.
+    static func resolve(in proxy: GeometryProxy, verticalSizeClass: UserInterfaceSizeClass?) -> Self {
+        resolve(
+            pageSize: CGSize(
+                width: proxy.size.width,
+                height: proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
+            ),
+            verticalSizeClass: verticalSizeClass,
+            activeFold: ActiveFoldDivision.from(proxy)
+        )
+    }
 
     static func resolve(
         pageSize: CGSize,

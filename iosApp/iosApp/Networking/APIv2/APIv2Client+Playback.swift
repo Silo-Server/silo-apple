@@ -76,8 +76,7 @@ extension APIv2Client {
     func stopPlayback(sessionID: String, stopID: String, finalSample: PlaybackSequencedSample?,
                       installationID: String, auth: CapturedOrdinaryRequestAuth) async throws -> APIv2PlaybackMutation {
         let suffix = try Self.playbackSessionSuffix(sessionID)
-        let body = try Self.snakeCaseEncoder.encode(APIv2PlaybackStopBody(installationID: installationID, stopID: stopID,
-            finalSample: finalSample))
+        let body = try Self.playbackStopBody(stopID: stopID, finalSample: finalSample, installationID: installationID)
         let raw = try await playbackRequest(method: "DELETE", suffix: suffix, body: body, auth: auth)
         guard raw.statusCode == 200 else { throw PlaybackSequencedError.invalidResponse }
         let mutation = try HTTPClient.makeJSONDecoder().decode(APIv2PlaybackMutation.self, from: raw.data)
@@ -86,6 +85,21 @@ extension APIv2Client {
             throw PlaybackSequencedError.invalidResponse
         }
         return mutation
+    }
+
+    /// The same stop after another login or profile took over. It goes to the
+    /// session's own server as `auth`, once.
+    func finishPlayback(sessionID: String, stopID: String, finalSample: PlaybackSequencedSample?,
+                        installationID: String, auth: CapturedOrdinaryRequestAuth) async throws {
+        let path = try "/api/v2/playback" + Self.playbackSessionSuffix(sessionID)
+        let body = try Self.playbackStopBody(stopID: stopID, finalSample: finalSample, installationID: installationID)
+        try await http.finishOutgoing(method: "DELETE", path: path, body: body, auth: auth)
+    }
+
+    private static func playbackStopBody(stopID: String, finalSample: PlaybackSequencedSample?,
+                                         installationID: String) throws -> Data {
+        try snakeCaseEncoder.encode(APIv2PlaybackStopBody(installationID: installationID, stopID: stopID,
+            finalSample: finalSample))
     }
 
     /// `GET /api/v2/playback/connection`, answered with 200: this device's
@@ -148,6 +162,15 @@ extension APIv2Client {
     }
 
     private static func playbackDecision(_ raw: HTTPRawResponse) throws -> PlaybackV3DecisionResponse {
-        try HTTPClient.makeJSONDecoder().decode(APIv2PlaybackDecision.self, from: raw.data).legacy()
+        var decision = try HTTPClient.makeJSONDecoder().decode(APIv2PlaybackDecision.self, from: raw.data).legacy()
+        decision.rawPlaybackPlan = JSONMemberSlice.value(of: "playback_plan", inObject: raw.data)
+        return decision
+    }
+
+    /// A `playback_plan` in the player's shape, from its JSON alone: the plan
+    /// the Direct connections client returns for an opened plan, which is
+    /// the server's plan with its media URLs rewritten for the route.
+    static func playbackPlan(from json: Data) throws -> PlaybackV3Plan {
+        try HTTPClient.makeJSONDecoder().decode(APIv2PlaybackPlan.self, from: json).legacy()
     }
 }

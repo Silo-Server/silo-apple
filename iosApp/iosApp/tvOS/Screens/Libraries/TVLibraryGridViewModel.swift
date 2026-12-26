@@ -250,8 +250,7 @@ final class TVLibraryGridViewModel {
             last = max(last, range.upperBound)
             widestRow = max(widestRow, range.count)
         }
-        // Two rows either side of the visible band.
-        let nearbyCount = widestRow * 2
+        let nearbyCount = widestRow * ArtworkLookahead.rowsAhead
         prefetchPosters(in: (first - nearbyCount)..<(last + nearbyCount))
     }
 

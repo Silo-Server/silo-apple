@@ -72,14 +72,12 @@ private struct ControlRequestBox: Identifiable {
 enum DetailRemoteControlAction: Equatable {
     /// Cast the page's item to a TV.
     case playOnTV
-    /// Open the remote for the TV already playing.
-    case showRemote
-    /// Pick a TV to control.
+    /// Show what plays and the TVs to control.
     case pickTV
 
     /// An engaged TV already takes the page's Play button, which asks
     /// before replacing what the TV has on. Its Remote button therefore
-    /// opens the remote and never sends the page's item.
+    /// shows what plays and never sends the page's item.
     ///
     /// With no TV engaged, a fetched movie or episode leaf casts itself; its
     /// primary item maps to a single playback request. Series, season and
@@ -87,7 +85,7 @@ enum DetailRemoteControlAction: Equatable {
     /// files or tracks, so until the fetched detail replaces it the page
     /// acts as if it had none.
     static func forTap(detail: ItemDetail?, isProvisional: Bool, remotePlaybackEngaged: Bool) -> Self {
-        if remotePlaybackEngaged { return .showRemote }
+        if remotePlaybackEngaged { return .pickTV }
         if let detail, !isProvisional,
            !detail.isAudiobook, detail.type != "season", detail.type != "series" {
             return .playOnTV
@@ -145,9 +143,8 @@ struct PhoneDetailTopChrome: View {
     let onLeadingTap: () -> Void
     let trailingSystemName: String?
     let onTrailingTap: (() -> Void)?
-    /// Set while a TV is engaged: the trailing button turns into a solid
-    /// disc that opens this menu instead of running `onTrailingTap`.
-    var trailingEngagedMenu: SiloControlEngagedMenuItems? = nil
+    /// The trailing button is a solid disc while a TV is engaged.
+    var control: SiloControlClient? = nil
     /// Replaces the buttons' usual inset (18pt from the sides, 9pt from the
     /// top) with one distance from both, to sit them in a split page's sidebar.
     var cornerInset: CGFloat? = nil
@@ -246,6 +243,10 @@ struct PhoneDetailTopChrome: View {
                 }
             }
         }
+        // Span the page even when there is nothing to draw. Beside the status
+        // column the edge and title are hidden. An empty stack would not reach
+        // the column, so they would show again, and the layout never settles.
+        .frame(maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.width
         } action: { width in
@@ -319,31 +320,21 @@ struct PhoneDetailTopChrome: View {
 
     @ViewBuilder
     private var trailingButton: some View {
-        if let trailingSystemName, let trailingEngagedMenu {
-            Menu {
-                trailingEngagedMenu
-            } label: {
-                controlIcon(systemName: trailingSystemName, size: 16, isActive: true)
-            }
-            .menuStyle(.borderlessButton)
-            .siloControlEngagedAccessibility(trailingEngagedMenu.controller)
-        } else if let trailingSystemName, let onTrailingTap {
+        if let trailingSystemName, let control, let onTrailingTap {
             Button(action: onTrailingTap) {
-                controlIcon(systemName: trailingSystemName, size: 16)
+                controlIcon(systemName: trailingSystemName, size: 16, isActive: control.remotePlaybackEngaged)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(Text(.detailRemoteControl))
+            .siloControlAccessibility(control)
         }
     }
 
     #if os(iOS)
     @ViewBuilder
     private var statusColumnToolbarTrailingButton: some View {
-        if let trailingSystemName, trailingEngagedMenu != nil || onTrailingTap != nil {
+        if let trailingSystemName, let control, let onTrailingTap {
             DetailRemoteToolbarButton(control: DetailRemoteControl(
-                systemName: trailingSystemName,
-                engagedMenu: trailingEngagedMenu,
-                onTap: onTrailingTap ?? {}
+                systemName: trailingSystemName, controller: control, onTap: onTrailingTap
             ))
         }
     }
@@ -491,14 +482,13 @@ private func phoneDetailSmoothProgress(
     return progress * progress * (3 - (2 * progress))
 }
 
-/// The detail page's Remote control in a native toolbar: the glyph, the
-/// engaged TV's menu, or what a tap does with no TV engaged.
+/// The detail page's Remote control in a native toolbar.
 struct DetailRemoteControl {
     let systemName: String
-    let engagedMenu: SiloControlEngagedMenuItems?
+    let controller: SiloControlClient
     let onTap: () -> Void
 
-    var isEngaged: Bool { engagedMenu != nil }
+    @MainActor var isEngaged: Bool { controller.remotePlaybackEngaged }
 }
 
 extension EnvironmentValues {
@@ -507,24 +497,15 @@ extension EnvironmentValues {
     @Entry var detailDuoRemoteControl: DetailRemoteControl? = nil
 }
 
-/// Remote as a native toolbar item: the engaged TV's menu, else a button.
+/// Remote as a native toolbar item.
 struct DetailRemoteToolbarButton: View {
     let control: DetailRemoteControl
 
     var body: some View {
-        if let engagedMenu = control.engagedMenu {
-            Menu {
-                engagedMenu
-            } label: {
-                Label(.detailRemoteControl, systemImage: control.systemName)
-            }
-            .siloControlEngagedAccessibility(engagedMenu.controller)
-        } else {
-            Button(action: control.onTap) {
-                Label(.detailRemoteControl, systemImage: control.systemName)
-            }
-            .accessibilityLabel(Text(.detailRemoteControl))
+        Button(action: control.onTap) {
+            Label(.detailRemoteControl, systemImage: control.systemName)
         }
+        .siloControlAccessibility(control.controller)
     }
 }
 #endif
@@ -707,6 +688,7 @@ private struct ItemDetailPhoneContent: View {
     /// view, whichever is on top (`ItemDetailRemotePlaybackPresentation`).
     private var isShowingControl: Bool {
         controlRequestBox != nil || isShowingControlPicker || siloControl.isShowingRemoteControl
+            || SiloRemoteDevices.shared.showsPicker
     }
     #endif
     @Environment(AppRouter.self) private var router
@@ -831,6 +813,10 @@ private struct ItemDetailPhoneContent: View {
                 preserveSeasonSelection: viewModel.preserveUnavailableSeasonOnRefresh,
                 coalescesMetadataRequests: !targetChanged
             )
+            // A video this page plays comes from the server, so a direct
+            // path can be ready by the time Play is pressed. Audiobooks play
+            // on the regular path and wake nothing.
+            if viewModel.detail?.isAudiobook == false { DirectConnections.shared.noteDetailOpened() }
             reseedSubtitleOverride()
         }
         .onAppear {
@@ -946,11 +932,7 @@ private struct ItemDetailPhoneContent: View {
         .environment(\.detailIsPadVideo, isPadVideo)
         .environment(\.detailUsesDuoPortraitArtwork, usesDuoPortraitArtwork)
         .onGeometryChange(for: PhoneDetailSplitChromeMetrics.self) { proxy in
-            PhoneDetailSplitChromeMetrics.resolve(
-                pageSize: proxy.size,
-                verticalSizeClass: verticalSizeClass,
-                activeFold: ActiveFoldDivision.from(proxy)
-            )
+            PhoneDetailSplitChromeMetrics.resolve(in: proxy, verticalSizeClass: verticalSizeClass)
         } action: { metrics in
             splitSidebarWidth = metrics.isSplitSidebar ? metrics.sidebarWidth : nil
         }
@@ -986,6 +968,9 @@ private struct ItemDetailPhoneContent: View {
         .onChange(of: isShowingControl) { _, showing in
             router.itemDetailShowsControl = showing
         }
+        .onChange(of: SiloRemoteDevices.shared.showsPicker) { _, showing in
+            if !showing { Task { router.refitItemDetail() } }
+        }
         .onChange(of: seriesSelection) { _, selection in
             if let selection { onSeriesSelection?(selection) }
         }
@@ -1016,7 +1001,7 @@ private struct ItemDetailPhoneContent: View {
                 ? "appletvremote.gen4.fill"
                 : "appletvremote.gen4",
             onTrailingTap: handleRemoteControlTap,
-            trailingEngagedMenu: engagedRemoteMenu,
+            control: siloControl,
             cornerInset: usesSplitSidebar ? PhoneDetailHeroLayout.splitCloseButtonInset : nil,
             pairsTrailingInSplitSidebar: usesSplitSidebar,
             omitsTrailingToolbarItem: isDuoLandscapeCanvas,
@@ -1029,19 +1014,8 @@ private struct ItemDetailPhoneContent: View {
             systemName: siloControl.remotePlaybackEngaged
                 ? "appletvremote.gen4.fill"
                 : "appletvremote.gen4",
-            engagedMenu: engagedRemoteMenu,
-            onTap: handleRemoteControlTap
-        )
-    }
-
-    /// The Remote button's menu while a TV is engaged; nil otherwise, and
-    /// the button then casts the page's item or opens the TV picker.
-    private var engagedRemoteMenu: SiloControlEngagedMenuItems? {
-        guard siloControl.remotePlaybackEngaged else { return nil }
-        return SiloControlEngagedMenuItems(
             controller: siloControl,
-            onShowRemote: { siloControl.showRemoteControl() },
-            onChooseTarget: { isShowingControlPicker = true }
+            onTap: handleRemoteControlTap
         )
     }
 
@@ -1102,8 +1076,6 @@ private struct ItemDetailPhoneContent: View {
                     pinsVersion: selection.versionFileId != nil
                 ))
             }
-        case .showRemote:
-            siloControl.showRemoteControl()
         case .pickTV:
             isShowingControlPicker = true
         }

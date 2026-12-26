@@ -102,6 +102,16 @@ final class PhoneDetailCenteredColumnTests: XCTestCase {
         XCTAssertEqual(PhoneDetailHeroLayout.foldedDuoArtworkHeight(fullHeight: 250, style: .backdrop), 250)
     }
 
+    /// Tent Mode leaves 432pt above the home indicator; the title block and
+    /// Play need about 145pt under the artwork.
+    func testDuoCoverLandscapeKeepsPlayOnTheFirstScreen() {
+        let full = PhoneDetailHeroLayout.compactArtworkHeight(forWidth: 594)
+        let artwork = PhoneDetailHeroLayout.foldedDuoArtworkHeight(
+            fullHeight: full, style: .backdrop, verticalSizeClass: .compact
+        )
+        XCTAssertLessThanOrEqual(artwork + 145, 432)
+    }
+
     /// A book cover stands above its title; the shorter band would overlap them.
     func testFoldedDuoKeepsBookCoverArtworkFullHeight() {
         let full = PhoneDetailHeroLayout.compactArtworkHeight(forWidth: 466)

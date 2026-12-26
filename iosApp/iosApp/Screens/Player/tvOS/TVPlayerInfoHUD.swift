@@ -1,8 +1,9 @@
 #if os(tvOS)
 import SwiftUI
 
-enum TVPlaybackDetail: Hashable {
+enum TVPlaybackDetail: Hashable, Identifiable {
     case chapters, info
+    var id: Self { self }
 }
 
 enum TVPlayerMenu: Hashable {
@@ -66,16 +67,11 @@ struct TVPlayerInfoHUD: View {
         panel
             .focusSection()
             .onExitCommand {
-                if viewModel.tvPlaybackDetail != nil {
-                    viewModel.tvPlaybackDetail = nil
-                } else {
-                    viewModel.closeHUD()
-                }
+                viewModel.closeHUD()
             }
-            .disabled(subtitleMenuPresented)
-            .opacity(subtitleMenuPresented ? 0 : 1)
+            .hiddenBehindPlayerDialog(subtitleMenuPresented)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .overlay {
+            .tvFocusCover(isPresented: subtitleMenuPresented) {
                 if showAITranslateMenu {
                     SubtitleTranslateMenu(
                         viewModel: viewModel,
@@ -127,18 +123,19 @@ struct TVPlayerInfoHUD: View {
         case .playback:
             HUDVideoPane(viewModel: viewModel)
                 .playerMenuPosition()
-                .disabled(viewModel.tvPlaybackDetail != nil)
-                .opacity(viewModel.tvPlaybackDetail == nil ? 1 : 0)
-                .overlay {
-                    switch viewModel.tvPlaybackDetail {
-                    case .chapters:
-                        HUDChaptersPane(viewModel: viewModel, previews: viewModel.chapterPreviews)
-                            .playerMenuPosition()
-                    case .info:
-                        infoPanel
-                    case nil:
-                        EmptyView()
+                .hiddenBehindPlayerDialog(viewModel.tvPlaybackDetail != nil)
+                .tvFocusCover(item: viewModel.tvPlaybackDetail) { detail in
+                    Group {
+                        switch detail {
+                        case .chapters:
+                            HUDChaptersPane(viewModel: viewModel, previews: viewModel.chapterPreviews)
+                                .playerMenuPosition()
+                        case .info:
+                            infoPanel
+                        }
                     }
+                    .ignoresSafeArea()
+                    .onExitCommand { viewModel.tvPlaybackDetail = nil }
                 }
                 .onChange(of: viewModel.chapters.isEmpty) { _, empty in
                     if empty && viewModel.tvPlaybackDetail == .chapters {
@@ -149,11 +146,47 @@ struct TVPlayerInfoHUD: View {
     }
 }
 
-private extension View {
+extension View {
     func playerMenuPosition() -> some View {
         padding(.horizontal, TVPlayerControls.transportHorizontalInset)
             .padding(.bottom, 256)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+    }
+
+    /// Hides a player menu while a dialog opened from it is up. Never fully
+    /// clear: tvOS takes focus off a view that is, before the dialog is on
+    /// screen, and closing the dialog then lands on the menu's first row.
+    func hiddenBehindPlayerDialog(_ isHidden: Bool) -> some View {
+        opacity(isHidden ? 0.02 : 1)
+    }
+
+    /// A dialog opened from a player menu, in the place the menu holds.
+    func playerDialogCover<Item: Identifiable, Dialog: View>(
+        item: Item?,
+        @ViewBuilder content: @escaping (Item) -> Dialog
+    ) -> some View {
+        modifier(PlayerDialogCover(item: item, dialog: content))
+    }
+}
+
+/// The dialog can be wider than the menu under it, and preferences do not
+/// leave a cover, so the menu reports the dialog's width.
+private struct PlayerDialogCover<Item: Identifiable, Dialog: View>: ViewModifier {
+    let item: Item?
+    @ViewBuilder let dialog: (Item) -> Dialog
+
+    @State private var dialogWidth: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .background { Color.clear.preference(key: TVPlayerMenuWidth.self, value: item == nil ? 0 : dialogWidth) }
+            .tvFocusCover(item: item) { item in
+                dialog(item)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onPreferenceChange(TVPlayerMenuWidth.self) { dialogWidth = $0 }
+                    .playerMenuPosition()
+                    .ignoresSafeArea()
+            }
     }
 }
 #endif

@@ -76,6 +76,72 @@ final class ProfileMenuRowTests: XCTestCase {
         XCTAssertEqual(AddProfileRequest.start(profiles: [], openProfileID: "p-open"), .unavailable)
     }
 
+    /// Add in the switcher sits beside the profiles, so several are expected.
+    /// The form opens in place only while the primary profile is open; any
+    /// other profile goes through the picker, which asks for the primary's PIN.
+    func testSwitcherAddsInPlaceOnlyForTheOpenPrimaryProfile() {
+        let primary = UserProfile(id: "p-main", name: "Main", avatarEmoji: nil, hasPin: true, isChild: false, isPrimary: true)
+        let child = UserProfile(id: "p-child", name: "Child", avatarEmoji: nil, hasPin: false, isChild: true)
+        func start(_ open: String?) -> AddProfileRequest.Start {
+            AddProfileRequest.start(profiles: [child, primary], openProfileID: open, allowsSeveral: true)
+        }
+
+        XCTAssertEqual(start("p-main"), .form(primary: primary))
+        XCTAssertEqual(start("p-child"), .picker)
+        XCTAssertEqual(start(nil), .picker)
+    }
+
+    /// The switcher belongs to the open profile, and an error alert can't
+    /// present over it: a route change or an error closes it.
+    @MainActor
+    func testSwitcherClosesOnRouteChangeAndError() {
+        let router = AppRouter()
+        router.sessionOwner = { nil }
+        router.setAuthState(.authenticated, reason: "test")
+
+        router.isProfileSwitcherPresented = true
+        router.setAuthState(.authenticated, reason: "test")
+        XCTAssertFalse(router.isProfileSwitcherPresented)
+
+        router.isProfileSwitcherPresented = true
+        router.accountActionError = "failure"
+        XCTAssertFalse(router.isProfileSwitcherPresented)
+        XCTAssertEqual(router.accountActionError, "failure")
+    }
+
+    /// The cover hides one profile changing to another. It lifts when Home
+    /// has loaded or the limit passes, and any other screen removes it.
+    @MainActor
+    func testProfileCoverLiftsWhenHomeIsReadyOrAnotherScreenShows() async throws {
+        let router = AppRouter()
+        router.sessionOwner = { nil }
+        let kids = UserProfile(id: "kids", name: "Kids", avatarEmoji: nil, hasPin: false, isChild: true)
+        router.coverApp(opening: kids)
+        router.setAuthState(.authenticated, reason: "test")
+        let id = try XCTUnwrap(router.profileCover?.id)
+        router.coverApp(opening: kids)
+        XCTAssertEqual(router.profileCover?.id, id)
+
+        let (loaded, finish) = AsyncStream.makeStream(of: Void.self)
+        router.uncoverApp(after: Task { for await _ in loaded {} }, limit: .seconds(60))
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertNotNil(router.profileCover)
+        finish.finish()
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertNil(router.profileCover)
+
+        router.coverApp(opening: kids)
+        let stuck = Task { _ = try? await Task.sleep(for: .seconds(60)) }
+        defer { stuck.cancel() }
+        router.uncoverApp(after: stuck, limit: .milliseconds(20))
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertNil(router.profileCover)
+
+        router.coverApp(opening: kids)
+        router.setAuthState(.needsProfile, reason: "test")
+        XCTAssertNil(router.profileCover)
+    }
+
     /// The PIN prompt and the form belong to the profile that was open when
     /// Add Profile was chosen. A route change closes them, including Home
     /// committed again under another account or profile.
@@ -161,11 +227,13 @@ final class ProfileMenuRowTests: XCTestCase {
 
     /// After a create, the picker shows unless a fresh list positively shows
     /// that nothing was added.
-    func testPickerShowsAfterACreateUnlessAFreshListHoldsOneProfile() {
-        XCTAssertTrue(AddProfileRequest.showsPicker(afterCreateWith: 2))
-        XCTAssertTrue(AddProfileRequest.showsPicker(afterCreateWith: 5))
+    func testPickerShowsAfterACreateUnlessAFreshListHoldsTheSameProfiles() {
+        let before: Set = ["main", "child"]
+        XCTAssertTrue(AddProfileRequest.showsPicker(afterCreateWith: ["main", "child", "new"], previous: before))
+        // Another device removed one meanwhile: as many as before, but not the same.
+        XCTAssertTrue(AddProfileRequest.showsPicker(afterCreateWith: ["main", "new"], previous: before))
         // The list could not be read: the profile was, or may have been, created.
-        XCTAssertTrue(AddProfileRequest.showsPicker(afterCreateWith: nil))
-        XCTAssertFalse(AddProfileRequest.showsPicker(afterCreateWith: 1))
+        XCTAssertTrue(AddProfileRequest.showsPicker(afterCreateWith: nil, previous: before))
+        XCTAssertFalse(AddProfileRequest.showsPicker(afterCreateWith: before, previous: before))
     }
 }

@@ -50,7 +50,17 @@ extension APIv2Client {
         profileID: String,
         expectedIdentity: HTTPRequestIdentity? = nil
     ) async throws -> EffectiveSettingValuesResponse {
-        let query = keys.map { URLQueryItem(name: "keys", value: $0.rawValue) }
+        try await effectiveSettings(
+            names: keys.map(\.rawValue), libraryIds: libraryIds, seriesIds: seriesIds,
+            profileID: profileID, expectedIdentity: expectedIdentity
+        )
+    }
+
+    private func effectiveSettings(
+        names: [String], libraryIds: [Int], seriesIds: [String],
+        profileID: String, expectedIdentity: HTTPRequestIdentity?
+    ) async throws -> EffectiveSettingValuesResponse {
+        let query = names.map { URLQueryItem(name: "keys", value: $0) }
             + libraryIds.map { URLQueryItem(name: "library_ids", value: String($0)) }
             + seriesIds.map { URLQueryItem(name: "series_ids", value: $0) }
         let data = try await settingsRead(
@@ -84,16 +94,26 @@ extension APIv2Client {
         profileID: String,
         expectedIdentity: HTTPRequestIdentity? = nil
     ) async throws -> StoredSettingValue {
+        try await updateSettingValue(
+            name: key.rawValue, scope: scope, value: value,
+            profileID: profileID, expectedIdentity: expectedIdentity
+        )
+    }
+
+    private func updateSettingValue(
+        name: String, scope: SettingScopeIdentity, value: SettingJSONValue,
+        profileID: String, expectedIdentity: HTTPRequestIdentity?
+    ) async throws -> StoredSettingValue {
         let body = try SettingsWireCoding.makeEncoder().encode(SettingValueWriteRequest(value: value))
         let response = try await settingsWrite(
             "PUT",
-            path: try Self.settingValuePath(key),
+            path: try Self.settingValuePath(name),
             query: scope.queryItems,
             body: body,
             profileID: profileID,
             expectedIdentity: expectedIdentity
         )
-        return try Self.settingReceipt(response, key: key, scope: scope, profileID: profileID)
+        return try Self.settingReceipt(response, key: name, scope: scope, profileID: profileID)
     }
 
     /// `deleteSettingValue` (204). A 404 means nothing is stored at that scope,
@@ -109,7 +129,7 @@ extension APIv2Client {
         do {
             response = try await settingsWrite(
                 "DELETE",
-                path: try Self.settingValuePath(key),
+                path: try Self.settingValuePath(key.rawValue),
                 query: scope.queryItems,
                 body: nil,
                 profileID: profileID,
@@ -122,9 +142,9 @@ extension APIv2Client {
         guard response.statusCode == 204 else { throw APIv2Error.httpStatus(response.statusCode) }
     }
 
-    private static func settingValuePath(_ key: SettingKey) throws -> String {
-        guard let segment = CatalogPathSegment.encode(key.rawValue) else {
-            throw SettingsAPIError.unknownSetting(key: key.rawValue)
+    private static func settingValuePath(_ key: String) throws -> String {
+        guard let segment = CatalogPathSegment.encode(key) else {
+            throw SettingsAPIError.unknownSetting(key: key)
         }
         return "/api/v2/settings/values/\(segment)"
     }
@@ -134,7 +154,7 @@ extension APIv2Client {
     /// travel in the headers HTTPClient attaches for this device.
     private static func settingReceipt(
         _ response: HTTPRawResponse,
-        key: SettingKey,
+        key: String,
         scope: SettingScopeIdentity,
         profileID: String
     ) throws -> StoredSettingValue {
@@ -150,7 +170,7 @@ extension APIv2Client {
         case .profileSeries(let id): seriesID = id
         case .account, .profile, .profileClient, .profileDevice: break
         }
-        guard receipt.key == key.rawValue,
+        guard receipt.key == key,
               receipt.scope == scope.scope,
               receipt.revision > 0,
               receipt.profileId == (scope == .account ? nil : profileID),
@@ -161,5 +181,57 @@ extension APIv2Client {
             throw APIv2Error.unexpectedSettingReceipt
         }
         return receipt
+    }
+}
+
+// The companion server branch and the TV settings release both report 39.
+// Until a shared manifest ships, only the server's actual definition can
+// establish support. Keep the optional key out of generated batches.
+enum NextUpRewatch {
+    static let key = "ui.next_up_rewatch"
+
+    struct Contract: Decodable {
+        struct Definition: Decodable {
+            struct Schema: Decodable { let type: String? }
+            let key: String
+            // A scope can be a string or a {scope, introduced_in} object
+            // (e.g. player.subtitle_sync_ms in the TV contract).
+            let allowedScopes: [SettingJSONValue]?
+            let valueSchema: Schema?
+        }
+        let definitions: [Definition]
+
+        var supportsRewatch: Bool {
+            definitions.contains {
+                $0.key == NextUpRewatch.key && $0.valueSchema?.type == "boolean"
+                    && $0.allowedScopes?.contains(where: { scope in
+                        (scope.stringValue ?? scope.objectValue?["scope"]?.stringValue) == "profile"
+                    }) == true
+            }
+        }
+    }
+}
+
+extension APIv2Client {
+    func supportsNextUpRewatch(identity: HTTPRequestIdentity) async throws -> Bool {
+        let data = try await settingsRead("/api/v2/settings/contract", expectedIdentity: identity)
+        return try HTTPClient.makeJSONDecoder().decode(NextUpRewatch.Contract.self, from: data).supportsRewatch
+    }
+
+    func nextUpRewatch(identity: HTTPRequestIdentity) async throws -> Bool? {
+        let response = try await effectiveSettings(
+            names: [NextUpRewatch.key], libraryIds: [], seriesIds: [],
+            profileID: identity.profileId, expectedIdentity: identity
+        )
+        guard !response.predatesMinimumRevision else { return nil }
+        return response.settings.first { $0.key == NextUpRewatch.key }?.value.boolValue
+    }
+
+    func setNextUpRewatch(_ enabled: Bool, identity: HTTPRequestIdentity) async throws {
+        let receipt = try await updateSettingValue(
+            name: NextUpRewatch.key, scope: .profile, value: .bool(enabled),
+            profileID: identity.profileId, expectedIdentity: identity
+        )
+        guard receipt.value.boolValue == enabled else { throw APIv2Error.unexpectedSettingReceipt }
     }
 }

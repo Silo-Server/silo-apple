@@ -13,6 +13,7 @@ struct TVGeneralSettingsPane: View {
     let detailFocus: FocusState<TVSettingsDetailFocus?>.Binding
     let presentPicker: (TVSettingsPickerRequest) -> Void
     let changePairedProfile: () -> Void
+    let openNotInterested: () -> Void
     let onRequestDisableWatchParty: () -> Void
 
     @State private var appLanguage = AppLanguagePreferences.shared
@@ -44,6 +45,7 @@ struct TVGeneralSettingsPane: View {
             navPrefs.refresh()
             await appLanguage.refresh()
         }
+        .task { await viewModel.loadNotInterestedOffer() }
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else { return }
             Task { await appLanguage.refresh() }
@@ -63,8 +65,7 @@ struct TVGeneralSettingsPane: View {
             presentPicker(TVSettingsPickerRequest(
                 title: .settingsControlProfileSelection,
                 options: TVSettingsOptions.profileLaunch,
-                selection: $launchPreferences.behaviorID,
-                returnFocus: .generalProfileLaunch
+                selection: $launchPreferences.behaviorID
             ))
         }
         .focused(detailFocus, equals: .generalProfileLaunch)
@@ -105,12 +106,11 @@ struct TVGeneralSettingsPane: View {
                     selection: Binding(
                         get: { appLanguage.currentChoice?.tag ?? "" },
                         set: { id in Task { await appLanguage.select(id.isEmpty ? nil : id) } }
-                    ),
-                    returnFocus: .generalAppLanguage
+                    )
                 ))
             }
             .focused(detailFocus, equals: .generalAppLanguage)
-            .disabled(appLanguage.isBusy)
+            .disabledWhileBusy(appLanguage.isBusy)
 
             if let message = appLanguage.errorMessage {
                 TVSettingsWarningFooter(message)
@@ -132,8 +132,7 @@ struct TVGeneralSettingsPane: View {
                     selection: Binding(
                         get: { viewModel.prefs.preferredMetadataLanguage },
                         set: { value in Task { await viewModel.prefs.setPreferredMetadataLanguage(value) } }
-                    ),
-                    returnFocus: .generalMetadataLanguage
+                    )
                 ))
             }
             .focused(detailFocus, equals: .generalMetadataLanguage)
@@ -169,6 +168,11 @@ struct TVGeneralSettingsPane: View {
             }
         }
         .focused(detailFocus, equals: .generalWatchParty)
+
+        if viewModel.offersNotInterested {
+            TVSettingsPickerRow(title: .settingsNotInterestedTitle, action: openNotInterested)
+                .focused(detailFocus, equals: .generalNotInterested)
+        }
     }
 
     private var pairedProfileName: LocalizedStringResource {

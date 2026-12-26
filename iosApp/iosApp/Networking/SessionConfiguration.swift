@@ -55,6 +55,7 @@ final class SessionConfiguration {
     @ObservationIgnored private var needsAccessCheck = false
     @ObservationIgnored private var overrides: [String: SettingJSONValue]?
     @ObservationIgnored private var overrideRevision: UInt64 = 0
+    @ObservationIgnored private var pendingRewatch = false
     @ObservationIgnored private var rewatchEnabled: Bool?
     @ObservationIgnored private var rewatchRead: UInt64 = 0
     private(set) var playTargetRevision: UInt64 = 0
@@ -133,6 +134,7 @@ final class SessionConfiguration {
         flight = nil
         followUpReason = nil
         overrides = nil
+        pendingRewatch = false
         rewatchEnabled = nil
         overrideRevision &+= 1
         suspended = false
@@ -143,6 +145,7 @@ final class SessionConfiguration {
         #if !os(tvOS)
         DownloadManager.shared.resetCapabilitySession()
         #endif
+        DirectConnections.shared.accountChanged()
     }
 
     /// The remote playback receiver never reads the household's layout hints.
@@ -182,7 +185,7 @@ final class SessionConfiguration {
             return
         }
         if !force, let lastRefresh, ContinuousClock.now - lastRefresh < .seconds(30),
-           RequestsFeatureStore.shared.isResolved { return }
+           RequestsFeatureStore.shared.isResolved, LiveTVFeatureStore.shared.isResolved { return }
         let task = Task { @MainActor in
             var phase = reason
             repeat {
@@ -252,7 +255,10 @@ final class SessionConfiguration {
 
     /// Fence obsolete replies immediately. The short delay combines a series
     /// of writes from one editor without delaying the invalidation itself.
-    func invalidateSettings(keys: Set<SettingKey> = [], afterGap: Bool = false, accessChanged: Bool = false) {
+    func invalidateSettings(
+        keys: Set<SettingKey> = [], afterGap: Bool = false, accessChanged: Bool = false,
+        rewatch: Bool = false
+    ) {
         guard owner != nil else { return }
         pending.formUnion(keys)
         needsCatchup = needsCatchup || afterGap
@@ -261,7 +267,8 @@ final class SessionConfiguration {
         if changes.libraries { StartupContentPrefetcher.invalidateLibraries(keepSnapshot: afterGap) }
         if changes.profile || accessChanged { StartupContentPrefetcher.invalidateProfiles() }
         if changes.contains(.catalogMetadataLanguageOverrides) { overrideRevision &+= 1 }
-        if changes.contains(.uiNextUpRewatch) { rewatchRead &+= 1 }
+        pendingRewatch = pendingRewatch || rewatch
+        if rewatch || afterGap { rewatchRead &+= 1 }
         if changes.player { PlayerSettings.shared.invalidateRemoteSettings() }
         if changes.overlays { OverlayPrefsStore.shared.markStale() }
         if changes.contains(.uiTitleArt) { TitleArtPreferences.shared.invalidateRead() }
@@ -272,6 +279,7 @@ final class SessionConfiguration {
         if changes.contains(.uiCardPresentation) { UICustomizationPreferences.shared.invalidateRead() }
         if changes.contains(.catalogShowAdvisoryAge) { AdvisoryAgePreferenceStore.shared.invalidateRead() }
         if accessChanged {
+            LiveTVFeatureStore.shared.invalidateRead()
             RequestsFeatureStore.shared.requireFreshCheck()
             #if !os(tvOS)
             DownloadManager.shared.invalidateCapabilityRead()
@@ -286,19 +294,21 @@ final class SessionConfiguration {
             repeat {
                 do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
                 guard stamp == generation else { return }
-                let changes = Changes(keys: pending, all: needsCatchup)
+                let changes = Changes(keys: pending, all: needsCatchup, rewatch: pendingRewatch)
+                pendingRewatch = false
                 let check = needsAccessCheck
                 pending.removeAll()
                 needsCatchup = false
                 needsAccessCheck = false
                 await apply(changes, stamp: stamp, checkAccess: check)
-            } while stamp == generation && (!pending.isEmpty || needsCatchup || needsAccessCheck)
+            } while stamp == generation && (!pending.isEmpty || pendingRewatch || needsCatchup || needsAccessCheck)
         }
     }
 
     struct Changes {
         let keys: Set<SettingKey>
         let all: Bool
+        var rewatch = false
         func contains(_ key: SettingKey) -> Bool { all || keys.contains(key) }
         var libraries: Bool { contains(.uiDisabledLibraryIds) }
         var metadata: Bool { contains(.catalogMetadataLanguage) || contains(.catalogMetadataLanguageOverrides) }
@@ -335,8 +345,8 @@ final class SessionConfiguration {
                     await work()
                 }
             }
-            schedule(changes.contains(.uiNextUpRewatch)) {
-                await self.refreshRewatch(stamp: stamp, explicit: changes.keys.contains(.uiNextUpRewatch))
+            schedule(changes.all || changes.rewatch) {
+                await self.refreshRewatch(stamp: stamp, explicit: changes.rewatch)
             }
             schedule(changes.libraries) { _ = try? await StartupContentPrefetcher.fetchUserLibraries(reusingRecent: false) }
             schedule(changes.contains(.catalogMetadataLanguageOverrides)) {
@@ -360,6 +370,7 @@ final class SessionConfiguration {
             schedule(changes.contains(.uiAppLanguage)) { await AppLanguagePreferences.shared.refresh() }
             schedule(changes.contains(.uiCardPresentation)) { await UICustomizationPreferences.shared.refresh(force: true) }
             schedule(changes.contains(.catalogShowAdvisoryAge)) { await AdvisoryAgePreferenceStore.shared.refresh() }
+            schedule(checkAccess) { await LiveTVFeatureStore.shared.refresh() }
             schedule(checkAccess) {
                 async let requests: Void = RequestsFeatureStore.shared.ensureAccess(force: true)
                 async let shuffle: Void = ShuffleFeatureStore.shared.refresh()
@@ -371,6 +382,9 @@ final class SessionConfiguration {
             schedule(checkAccess) { await DownloadManager.shared.refreshCapability() }
             #endif
         }
+        // The server sends no event for one capability document; a change of
+        // the account's access is the one that can change this one.
+        if checkAccess { Task { await DirectConnections.shared.refresh(reason: "access_changed") } }
     }
 
     /// A rewatch edit affects series targets and Next Up, not every saved
@@ -397,15 +411,18 @@ final class SessionConfiguration {
         guard let owner, generation == stamp else { return }
         rewatchRead &+= 1
         let read = rewatchRead
-        let key = SettingKey.uiNextUpRewatch
-        if !explicit {
+        let fresh: Bool?
+        if explicit {
+            // The scoped event itself names the key.
+            fresh = try? await SiloAPI.shared.apiV2Client.nextUpRewatch(identity: owner)
+        } else {
             guard case .available(let capabilities) = await SiloAPI.shared.getContractCapabilities(requestIdentity: owner),
-                  capabilities.supports(key) else { return }
+                  read == rewatchRead, generation == stamp else { return }
+            fresh = try? await SiloAPI.shared.nextUpRewatch(capabilities: capabilities, identity: owner)
         }
-        let response = try? await SiloAPI.shared.getEffectiveValues(keys: [key], requestIdentity: owner)
         guard !Task.isCancelled, generation == stamp, read == rewatchRead,
               self.owner == owner, owner == HTTPRequestIdentity.activeProfile() else { return }
-        guard let fresh = response?.value(for: key)?.value.boolValue else {
+        guard let fresh else {
             if explicit { rewatchChanged(nil) }
             return
         }
@@ -480,6 +497,7 @@ final class SessionConfiguration {
         async let overlay: Void = hydrateOverlayPrefs(phase: overlayPhase)
         async let ai: Void = AICapabilities.shared.refresh()
         async let imageSize: Void = ImageSizeCapability.shared.refresh()
+        async let liveTV: Void = LiveTVFeatureStore.shared.refresh()
         async let requests: Void = RequestsFeatureStore.shared.ensureAccess(force: true)
         async let shuffle: Void = ShuffleFeatureStore.shared.refresh()
         async let ratingSources: Void = RatingSourcesStore.shared.refresh()
@@ -492,8 +510,12 @@ final class SessionConfiguration {
         async let spoilers: Void = EpisodeSpoilerPreferences.shared.refresh()
         async let themeMusic: Void = ThemeMusicPreferences.shared.refresh()
         async let appLanguage: Void = AppLanguagePreferences.shared.refresh()
-        _ = await (overlay, ai, imageSize, requests, shuffle, ratingSources, subtitles, sectionItemLimit, profile,
-                   customization, seek, titleArt, spoilers, themeMusic, appLanguage)
+        // The Direct connections capability is read at the moments the server
+        // contract names: after a profile is selected and on foregrounding.
+        // Nothing in this refresh waits on it.
+        Task { await DirectConnections.shared.refresh(reason: overlayPhase) }
+        _ = await (overlay, ai, imageSize, requests, liveTV, shuffle, ratingSources, subtitles, sectionItemLimit,
+                   profile, customization, seek, titleArt, spoilers, themeMusic, appLanguage)
         #if os(iOS)
         if !Task.isCancelled { await refreshMetadataAccess() }
         #endif

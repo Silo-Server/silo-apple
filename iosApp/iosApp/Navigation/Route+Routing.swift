@@ -23,6 +23,10 @@ extension Route {
             return "sectionCatalog"
         case .boxSet:
             return "boxSet"
+        #if os(tvOS)
+        case .tvDetailPlayer:
+            return "player"
+        #endif
         case .player:
             return "player"
         case .playerWithFile:
@@ -43,10 +47,20 @@ extension Route {
             return "serverList"
         case .accounts:
             return "accounts"
+        #if os(tvOS)
+        case .notInterested:
+            return "notInterested"
+        #endif
         case .changeAccount:
             return "changeAccount"
         case .watchParty:
             return "watchParty"
+        case .calendar:
+            return "calendar"
+        case .liveTV:
+            return "liveTV"
+        case .liveChannel:
+            return "liveChannel"
         case .requestsHub:
             return "requestsHub"
         case .requestDetail:

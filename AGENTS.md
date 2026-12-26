@@ -23,6 +23,9 @@ compilation only. Resolve routine build problems and ask before risking
 protected state or choosing an ambiguous target. Build and run focused
 XCTest checks for affected platforms.
 
+To reach a screen, play an exact file or track, or change a setting on a running
+Debug build, use [`scripts/silo-app`](docs/agent-automation.md) before taps.
+
 Read [tvOS focus](docs/tvos-focus.md) before editing tvOS navigation, menus,
 grids or custom controls. Use a stable native focus graph or a single
 composite owner. Avoid manual directional changes on top of row focus.

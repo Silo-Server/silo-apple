@@ -650,11 +650,12 @@ enum DetailPrewarmArtwork {
     }
 
     /// The backdrop's original bytes go to disk, which every size the page
-    /// draws (the hero, the blurred page fill, the tint sample) decodes from.
-    /// On an iPhone in portrait the hero and logo are also decoded into
-    /// memory at the size the compact hero draws them, about 9 MB for the
-    /// backdrop, so the hero paints full size on the first frame; on other
-    /// layouts the size is not known ahead, so only the bytes are fetched.
+    /// draws decodes from. On an iPhone in portrait the hero and logo are also
+    /// decoded into memory at the size the compact hero draws them, about 9 MB
+    /// for the backdrop, so the hero paints full size on the first frame, and
+    /// with it the blurred copy behind the page, which draws the same decode;
+    /// on other layouts the size is not known ahead, so only the bytes are
+    /// fetched.
     static func warm(_ detail: ItemDetail) async -> Result {
         var result = Result()
         let sizes = compactHeroSizes()

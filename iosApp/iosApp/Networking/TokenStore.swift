@@ -19,6 +19,12 @@ struct RefreshAccountIdentity: Hashable, Sendable {
         self.credentialGenerationID = credentialGenerationID
         self.localAccountId = localAccountId
     }
+
+    /// What this identity becomes once the server refuses its login: the
+    /// same credential epoch, naming no account.
+    var afterRefusedLogin: RefreshAccountIdentity {
+        RefreshAccountIdentity(serverId: serverId, serverURL: serverURL, credentialGenerationID: credentialGenerationID)
+    }
 }
 
 struct CapturedRefreshCredential: Equatable, Sendable {
@@ -853,6 +859,10 @@ actor TokenStore {
             // Account refresh must not re-mirror a stale profile credential
             // during an in-progress profile transition.
             mirrorActiveAccessValueForExtension()
+            // The gateway reads the current token when it handles this
+            // notification. Two rotations need not be delivered in order.
+            DirectConnections.accessTokenRefreshed(
+                registryServerID: serverId, localAccountID: rotated.localAccountId)
             return true
         }
     }
@@ -961,8 +971,7 @@ actor TokenStore {
         // the cleared state names no account; the epoch still names the
         // credentials the server refused.
         let expected = event.disposition == .persistentSessionCleared
-            ? RefreshAccountIdentity(serverId: event.account.serverId, serverURL: event.account.serverURL,
-                                     credentialGenerationID: event.account.credentialGenerationID)
+            ? event.account.afterRefusedLogin
             : event.account
         guard refreshAccountIdentity() == expected else { return false }
 
@@ -1498,8 +1507,20 @@ actor TokenStore {
     /// Check ownership in the same actor turn as removal. Even a second
     /// sign-in to the same account has a different credential generation.
     func signOutActiveAccount(ifCurrent expected: RefreshAccountIdentity?) -> AccountSignOutResult? {
-        guard temporaryScope == nil, refreshAccountIdentity() == expected else { return nil }
+        guard temporaryScope == nil, stillHolds(expected) else { return nil }
         return signOutActiveAccount()
+    }
+
+    /// Whether the login in `expected` is still this server's, including
+    /// after the server refused it: the account then stays selected, waiting
+    /// to sign in again. Any newer login has another credential generation.
+    func stillHolds(_ expected: RefreshAccountIdentity?) -> Bool {
+        let current = refreshAccountIdentity()
+        if current == expected { return true }
+        guard temporaryScope == nil, let expected, let localAccountId = expected.localAccountId,
+              current == expected.afterRefusedLogin,
+              let selected = try? accounts.activeAccount(onServer: expected.serverId) else { return false }
+        return selected.localAccountId == localAccountId && selected.needsSignIn
     }
 
     /// Signs out of the account requests on the active server use and

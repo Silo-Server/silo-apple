@@ -88,7 +88,6 @@ struct TVHomeCustomizeOverlay: View {
                 HStack {
                     Spacer()
                     TVActionPopoverMenu(
-                        title: row.displayTitle,
                         items: rowOptionsItems(for: row),
                         onSelect: { item in
                             handleRowOptionSelect(item, row: row)
@@ -112,7 +111,6 @@ struct TVHomeCustomizeOverlay: View {
                 HStack {
                     Spacer()
                     TVActionPopoverMenu(
-                        title: AppLanguage.string(.homeCustomizeOptionsTitle, locale: locale),
                         items: homeOptionsItems(),
                         onSelect: { item in
                             handleHomeOptionSelect(item)
@@ -876,7 +874,7 @@ struct TVHomeCustomizeOverlay: View {
             ))
             items.append(TVActionPopoverItem(
                 id: "rewatch-next-up",
-                title: AppLanguage.string(.settingsManifestUiNextUpRewatchLabel, locale: locale),
+                title: AppLanguage.string(.NextUpRewatch.settingsManifestUiNextUpRewatchLabel, locale: locale),
                 detail: AppLanguage.string(preferences.rewatchNextUp ? .settingsOn : .settingsOff, locale: locale),
                 systemImage: "repeat",
                 isSelected: preferences.rewatchNextUp,

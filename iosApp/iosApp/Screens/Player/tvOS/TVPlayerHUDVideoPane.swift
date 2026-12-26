@@ -4,12 +4,15 @@ import SwiftUI
 // MARK: - Video pane
 
 struct HUDVideoPane: View {
+    private static let statsWidth: CGFloat = 1040
+
     let viewModel: PlayerViewModel
 
     @Environment(\.locale) private var locale
 
     @State private var activePicker: HUDPickerPresentation<Field>?
     @State private var showStats = false
+    @State private var showingDevices = false
     @FocusState private var focusedField: Field?
 
     /// Restore the presenting row after a picker or Stats closes.
@@ -20,6 +23,7 @@ struct HUDVideoPane: View {
         case aspect
         case sleepTimer
         case stats
+        case devices
     }
 
     private var firstField: Field {
@@ -89,10 +93,16 @@ struct HUDVideoPane: View {
 
             HUDPaneColumn(.playerHudPlayback) {
                 VStack(spacing: 2) {
-                    // A Watch Party sets the speed and what plays next
-                    // for the room. The sleep timer stays: it is this
-                    // viewer's own, and at zero it leaves the party.
-                    if !viewModel.isWatchPartyPlayback {
+                    // The room or schedule controls speed and what plays next.
+                    // The sleep timer still belongs to this viewer.
+                    if !viewModel.isWatchPartyPlayback, !viewModel.isLiveChannelPlayback {
+                        if viewModel.remoteSessionReady,
+                           SiloRemoteDevices.shared.snapshot?.local?.sessionId == viewModel.currentRemoteSessionId {
+                            HUDSettingRow(label: .remoteDevicesTitle, value: "", systemImage: "tv.and.hifispeaker.fill") {
+                                showingDevices = true
+                            }
+                            .focused($focusedField, equals: .devices)
+                        }
                         HUDSettingRow(label: .playerSettingsSpeed, value: PlaybackSpeedOptions.label(viewModel.effectivePlaybackSpeed)) {
                             activePicker = HUDPickerPresentation(
                                 returnField: .speed,
@@ -141,39 +151,32 @@ struct HUDVideoPane: View {
         }
         .defaultFocus($focusedField, firstField)
         .modifier(HUDPaneEntry {
-            guard activePicker == nil, !showStats else { return }
+            guard activePicker == nil, !showStats, !showingDevices else { return }
             focusedField = firstField
         })
-        .onChange(of: viewModel.tvPlaybackDetail) { old, new in
-            guard let old, new == nil, viewModel.isHUDPresented else { return }
-            restoreFocus(old == .chapters && viewModel.chapters.isEmpty ? firstField : .detail(old))
+        .hiddenBehindPlayerDialog(activePicker != nil || showStats || showingDevices)
+        // Stats is wider than this menu, and its cover reports no width.
+        .background { Color.clear.preference(key: TVPlayerMenuWidth.self, value: showStats ? Self.statsWidth : 0) }
+        .tvFocusCover(isPresented: showStats) {
+            HUDStatsPane(stats: viewModel.playbackStats)
+                .padding(28)
+                .frame(width: Self.statsWidth)
+                .tvPlayerGlassPanel()
+                .onExitCommand { showStats = false }
+                .playerMenuPosition()
+                .ignoresSafeArea()
         }
-        .disabled(activePicker != nil || showStats)
-        .opacity(activePicker != nil || showStats ? 0 : 1)
-        .overlay(alignment: .bottomTrailing) {
-            if showStats {
-                HUDStatsPane(stats: viewModel.playbackStats)
-                    .padding(28)
-                    .frame(width: 1040)
-                    .tvPlayerGlassPanel()
-                    .onExitCommand {
-                        showStats = false
-                        restoreFocus(.stats)
-                    }
-            } else if let activePicker {
-                HUDPickerDialog(presentation: activePicker, onClose: closePicker) {
-                    // A refused switch leaves its error on the Quality row.
-                    // That error can outlive the picker that produced it.
-                    if activePicker.returnField == .quality, viewModel.qualitySwitchError != nil {
-                        closePicker()
-                    } else {
-                        viewModel.closeHUD()
-                    }
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                .onDisappear {
-                    // The picker covers the return row until its transition ends.
-                    if viewModel.isHUDPresented { restoreFocus(activePicker.returnField) }
+        .tvFocusCover(isPresented: showingDevices) {
+            SiloRemoteTVPicker(preferredSession: viewModel.currentRemoteSessionId) { showingDevices = false }
+        }
+        .playerDialogCover(item: activePicker) { picker in
+            HUDPickerDialog(presentation: picker, onClose: closePicker) {
+                // A refused switch leaves its error on the Quality row.
+                // That error can outlive the picker that produced it.
+                if picker.returnField == .quality, viewModel.qualitySwitchError != nil {
+                    closePicker()
+                } else {
+                    viewModel.closeHUD()
                 }
             }
         }
@@ -206,13 +209,6 @@ struct HUDVideoPane: View {
 
     private func closePicker() {
         activePicker = nil
-    }
-
-    private func restoreFocus(_ field: Field) {
-        DispatchQueue.main.async {
-            guard !showStats, activePicker == nil else { return }
-            focusedField = field == .quality && !viewModel.hasQualityChoice ? .aspect : field
-        }
     }
 
     private func speedID(_ value: Double) -> String {

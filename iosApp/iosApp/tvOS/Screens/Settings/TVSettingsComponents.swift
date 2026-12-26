@@ -369,10 +369,11 @@ struct TVSettingsCustomBadge: View {
 // MARK: - Pane rows
 
 /// Picker row: title, optional `Custom` badge, current value, chevron.
-/// Activating it presents the focus-isolated option sheet.
+/// Activating it presents the focus-isolated option sheet or opens a page.
 struct TVSettingsPickerRow: View {
     let title: LocalizedStringResource
-    let value: LocalizedStringResource
+    /// Nil for a row that only opens a page.
+    var value: LocalizedStringResource? = nil
     var isCustom: Bool = false
     let action: () -> Void
 
@@ -386,17 +387,20 @@ struct TVSettingsPickerRow: View {
                     TVSettingsCustomBadge()
                 }
                 Spacer(minLength: 16)
-                Text(value)
-                    .font(.system(size: 23))
-                    .opacity(0.68)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                if let value {
+                    Text(value)
+                        .font(.system(size: 23))
+                        .opacity(0.68)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
                 Image(systemName: "chevron.forward")
                     .font(.system(size: 17, weight: .semibold))
                     .opacity(0.5)
             }
         }
         .buttonStyle(TVSettingsPaneRowStyle())
+        .accessibilityIdentifier(title.key)
     }
 }
 
@@ -422,6 +426,7 @@ struct TVSettingsToggleRow: View {
             }
         }
         .buttonStyle(TVSettingsPaneRowStyle())
+        .accessibilityIdentifier(title.key)
         .accessibilityValue(Text(isOn ? LocalizedStringResource.settingsOn : .settingsOff))
         .accessibilityAddTraits(.isToggle)
     }
@@ -450,6 +455,7 @@ struct TVSettingsSegmentedCycleRow<ID: Hashable>: View {
             )
         }
         .buttonStyle(TVSettingsPaneRowStyle())
+        .accessibilityIdentifier(title.key)
         .accessibilityLabel(Text(title))
         .accessibilityValue(Text(selectedAccessibilityLabel))
     }
@@ -553,6 +559,7 @@ struct TVSettingsSwatchRow: View {
             )
         }
         .buttonStyle(TVSettingsPaneRowStyle())
+        .accessibilityIdentifier(title.key)
         .accessibilityValue(Text(verbatim: selectedColorLabel))
     }
 
@@ -624,6 +631,7 @@ struct TVSettingsMeterRow: View {
             TVSettingsMeterRowContent(title: title, value: value, range: range)
         }
         .buttonStyle(TVSettingsPaneRowStyle())
+        .accessibilityIdentifier(title.key)
         .accessibilityValue(Text(verbatim: LocaleFormat.percent(value)))
     }
 }
@@ -819,12 +827,14 @@ struct TVSettingsWarningFooter: View {
 
 // MARK: - Confirmation overlay
 
-/// Settings-styled destructive confirmation used instead of the native tvOS
-/// alert, whose app-wide tint can leave focused Cancel text without contrast.
+/// Settings-styled confirmation used instead of the native tvOS alert, whose
+/// app-wide tint can leave focused Cancel text without contrast.
 struct TVSettingsConfirmationOverlay: View {
     let title: LocalizedStringResource
     var message: LocalizedStringResource? = nil
+    var cancelTitle: LocalizedStringResource = .commonCancel
     let confirmTitle: LocalizedStringResource
+    var isDestructive = true
     var additionalDestructiveTitle: LocalizedStringResource? = nil
     let cancel: () -> Void
     let confirm: () -> Void
@@ -856,9 +866,11 @@ struct TVSettingsConfirmationOverlay: View {
 
                 HStack(spacing: 16) {
                     Button(action: cancel) {
-                        Text(.commonCancel)
+                        Text(cancelTitle)
                             .font(.system(size: 24, weight: .semibold))
                             .frame(maxWidth: .infinity, alignment: .center)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.72)
                     }
                     .buttonStyle(TVSettingsPaneRowStyle())
                     .frame(width: buttonWidth)
@@ -871,7 +883,7 @@ struct TVSettingsConfirmationOverlay: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.72)
                     }
-                    .buttonStyle(TVSettingsPaneRowStyle(isDestructive: true))
+                    .buttonStyle(TVSettingsPaneRowStyle(isDestructive: isDestructive))
                     .frame(width: buttonWidth)
                     .focused($focusedAction, equals: .confirm)
 
@@ -1268,6 +1280,7 @@ private struct TVSettingsPickerOptionRow: View {
         }
         .buttonStyle(TVSettingsPaneRowStyle(isSelected: isSelected))
         .focused($focusedOptionID, equals: option.id)
+        .accessibilityIdentifier("picker.\(option.id)")
         .accessibilityLabel(Text(option.label))
         .accessibilityHint(option.detail.map { Text($0) } ?? Text(verbatim: ""))
         .accessibilityValue(isSelected ? Text(.settingsMenuSelected) : Text(verbatim: ""))

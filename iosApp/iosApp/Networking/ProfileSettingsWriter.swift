@@ -253,24 +253,33 @@ final class ProfileSettingsWriter: Sendable {
         reportsUncertainRefusal: Bool = false,
         isLatest: @escaping @MainActor () -> Bool = { true }
     ) async throws {
+        try await writeWithRetry(
+            name: key.rawValue, reportsUncertainRefusal: reportsUncertainRefusal, isLatest: isLatest
+        ) {
+            try await transport.putValue(
+                key: key, value: value, profileId: profileId, requestIdentity: requestIdentity
+            )
+        }
+    }
+
+    func writeWithRetry(
+        name: String, reportsUncertainRefusal: Bool,
+        isLatest: @escaping @MainActor () -> Bool,
+        send: @Sendable () async throws -> Void
+    ) async throws {
         var failedAttempts = 0
         while true {
             let failure: SettingsAPIError
             do {
-                try await transport.putValue(
-                    key: key,
-                    value: value,
-                    profileId: profileId,
-                    requestIdentity: requestIdentity
-                )
+                try await send()
                 return
             } catch {
-                failure = SettingsAPIError.from(error, key: key.rawValue, scope: .profile)
+                failure = SettingsAPIError.from(error, key: name, scope: .profile)
             }
             guard failure.writeFailure == .retry else {
                 if failure.writeFailure == .release {
                     Self.logger.warning(
-                        "\(key.rawValue, privacy: .public): the server refused the profile write: \(String(describing: failure), privacy: .public)"
+                        "\(name, privacy: .public): the server refused the profile write: \(String(describing: failure), privacy: .public)"
                     )
                 }
                 if reportsUncertainRefusal, failedAttempts > 0, failure != .serverUpgradeRequired {
@@ -289,7 +298,7 @@ final class ProfileSettingsWriter: Sendable {
             failedAttempts += 1
             guard failedAttempts <= retryPolicy.maximumAutomaticRetries else {
                 Self.logger.warning(
-                    "\(key.rawValue, privacy: .public): held after \(failedAttempts) failed attempts: \(String(describing: failure), privacy: .public)"
+                    "\(name, privacy: .public): held after \(failedAttempts) failed attempts: \(String(describing: failure), privacy: .public)"
                 )
                 throw HeldChange(cause: failure)
             }

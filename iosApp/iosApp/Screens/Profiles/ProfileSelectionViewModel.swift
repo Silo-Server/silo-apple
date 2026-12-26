@@ -175,11 +175,13 @@ class ProfileSelectionViewModel {
     }
 
     private func select(_ profile: UserProfile, pin: String?, router: AppRouter) async throws {
+        let picker = router.profileFlowRevision
         guard await clearTemporaryManagementContextIfNeeded() else {
             throw ProfileManagementError.temporaryContextCleanupFailed
         }
         guard let current = profiles.first(where: { $0.id == profile.id }),
               current.hasPin == profile.hasPin else { throw ProfileTransitionError.identityChanged }
+        guard router.profileFlowRevision == picker else { return }
         try await auth.selectProfile(
             profileId: profile.id,
             pin: pin,
@@ -188,22 +190,43 @@ class ProfileSelectionViewModel {
         #if os(iOS)
         // Identity is committed at this point, so reveal Home immediately.
         // Optional settings and content warm-up must never hold the profile
-        // card on screen behind a slow server request.
-        router.resetToHome()
-        StartupContentPrefetcher.prefetchAuthenticatedContent()
+        // card on screen behind a slow server request: the cover waits for
+        // the first screen only briefly.
+        guard router.canOpenHome(fromPicker: picker) else { return }
+        let content = StartupContentPrefetcher.prefetchAuthenticatedContent()
         Task { await PlayerSettings.shared.refreshFromServer() }
+        await openHome(for: profile, picker: picker, content: content, router: router)
+        #elseif os(macOS)
+        let content = StartupContentPrefetcher.prefetchAuthenticatedContent()
+        await PlayerSettings.shared.refreshFromServer()
+        await openHome(for: profile, picker: picker, content: content, router: router)
         #else
         StartupContentPrefetcher.prefetchAuthenticatedContent()
         await PlayerSettings.shared.refreshFromServer()
-        #if os(tvOS)
+        guard router.canOpenHome(fromPicker: picker) else { return }
         if launchPreferences.isRememberOfferPending {
             rememberOffer = profile
             return
         }
-        #endif
         router.resetToHome()
         #endif
     }
+
+    #if !os(tvOS)
+    /// Home goes in under the cover, so it never shows half changed.
+    private func openHome(
+        for profile: UserProfile, picker: Int, content: Task<Void, Never>, router: AppRouter
+    ) async {
+        guard router.canOpenHome(fromPicker: picker) else { return }
+        if router.profileCover == nil {
+            router.coverApp(opening: profile)
+            try? await Task.sleep(for: .seconds(AppRouter.profileCoverFade))
+            guard router.canOpenHome(fromPicker: picker) else { return }
+        }
+        router.resetToHome()
+        router.uncoverApp(after: content)
+    }
+    #endif
 
     /// The picker itself has no active profile, but the server requires the
     /// primary household profile for profile management. Borrow it for

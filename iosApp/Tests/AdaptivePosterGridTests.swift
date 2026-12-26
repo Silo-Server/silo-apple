@@ -68,6 +68,16 @@ final class AdaptivePosterGridTests: XCTestCase {
         ))
     }
 
+    /// The iPhone Duo browses in landscape on its cover display (Tent Mode):
+    /// four posters fill the 562pt beside its status column.
+    func testDuoCoverLandscapeFitsFourPosters() throws {
+        let fit = try XCTUnwrap(AdaptiveColumns.widePhonePosterFit(
+            containerWidth: 562, posterSize: .standard, verticalSizeClass: .compact, hasHinge: true
+        ))
+        XCTAssertEqual(fit.columnCount, 4)
+        XCTAssertGreaterThanOrEqual(fit.cardWidth, AdaptiveColumns.duoCoverMinimumPosterWidth)
+    }
+
     /// The iPhone Duo's inner display is a phone idiom with an iPad-sized
     /// canvas. It fits bold ~150-160pt posters matching the horizontal rails:
     /// four columns in open portrait and five in open landscape.
