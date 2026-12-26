@@ -2111,6 +2111,7 @@ final class RequestsV2Tests: XCTestCase {
         XCTAssertEqual(stub.requests.map(\.method), ["GET"])
         await model.load()
         XCTAssertEqual(model.primaryAction, .status(.pending))
+        XCTAssertFalse(model.canCancel, "someone else's request offers no Cancel")
         XCTAssertNil(model.actionErrorMessage)
     }
 

@@ -114,6 +114,9 @@ final class CatalogPagingAPITests: XCTestCase {
         XCTAssertNil(bodies[0]["cursor"])
         XCTAssertEqual(bodies[1]["cursor"] as? String, "cursor-2")
         XCTAssertEqual((bodies[1]["groups"] as? [Any])?.count, 1, "later pages resend the first page's query")
+        for key in ["offset", "snapshot_at", "include_total"] {
+            XCTAssertNil(bodies[0][key], "\(key) is v1 paging")
+        }
     }
 
     private let changedSource = #"{"type":"https://siloserver.org/docs/api/v2/problems/invalid_cursor","title":"Invalid cursor","status":400,"detail":"The catalog source changed. Restart from the first page."}"#
