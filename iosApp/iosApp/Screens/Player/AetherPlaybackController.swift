@@ -646,6 +646,17 @@ final class AetherPlaybackController {
         engine.videoRoute == .none && !engine.isSessionReady
     }
 
+    /// A load was committed and its session has since been torn down: only a
+    /// reload brings the picture back.
+    var isTransportTornDown: Bool {
+        hasCommittedActiveLoad && sessionRequiresRestore
+    }
+
+    /// A committed load whose session can take a seek now.
+    var hasReadyTransport: Bool {
+        hasCommittedActiveLoad && !sessionRequiresRestore
+    }
+
     /// Records a Play for the replacement load a replan is about to start,
     /// without resuming the outgoing transport at its old position.
     func playWhenReplacementLoads() {
@@ -696,6 +707,15 @@ final class AetherPlaybackController {
         refreshExternalPlaybackState()
         publishSystemMediaChanged()
     }
+
+    #if os(tvOS)
+    /// Gives the TV its own picture mode back, before a load that asks for
+    /// none. Only a stop does that. The shared audio session stays.
+    func returnPictureMode() {
+        guard AetherDisplayContext.holdsPictureMode else { return }
+        engine.stop(resetDisplayCriteria: true, finalTeardown: false)
+    }
+    #endif
 
     var isPaused: Bool { engine.state != .playing }
 
