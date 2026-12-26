@@ -49,6 +49,7 @@ final class PersonDetailViewModel {
     var isRefreshingMetadata = false
     private var openedMissingTitles: PersonMissingTitlesModel?
     private var offersMissingTitles = false
+    private var missingTitlesCheck = 0
     private(set) var cardRequests = PersonTitleRequests()
 
     private static let metadataRefreshWindowSeconds: TimeInterval = 120
@@ -161,15 +162,21 @@ final class PersonDetailViewModel {
     /// Reads whether the server offers the list, when the page appears and
     /// when requests turn on or off for the viewer.
     func checkMissingTitles() async {
+        missingTitlesCheck &+= 1
+        let check = missingTitlesCheck
+        let owner = requests.generation
         await requests.ensureAccess()
+        guard check == missingTitlesCheck, owner == requests.generation else { return }
         guard requests.isEnabled else { return await withdrawMissingTitles() }
         // A failed check keeps what the page shows.
-        guard let offered = await api.offersPersonMissingTitles() else { return }
+        guard let offered = await api.offersPersonMissingTitles(),
+              check == missingTitlesCheck, owner == requests.generation, requests.isEnabled else { return }
         offersMissingTitles = offered
         if !offered { await withdrawMissingTitles() }
     }
 
     private func withdrawMissingTitles() async {
+        missingTitlesCheck &+= 1
         offersMissingTitles = false
         await closeMissingTitles()
     }

@@ -96,6 +96,18 @@ enum RequestStatusTint {
     case amber, sky, emerald, rose, neutral
 }
 
+extension MediaRequest {
+    /// Still blocks a new request even if the catalog no longer lists it.
+    var activeRecordState: RequestDisplayState? {
+        guard outcome == .active else { return nil }
+        let state = RequestDisplayState(record: self)
+        switch state {
+        case .pending, .onTheWay: return state
+        default: return nil
+        }
+    }
+}
+
 // MARK: - Derivation
 
 extension RequestDisplayState {

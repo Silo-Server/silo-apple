@@ -141,7 +141,7 @@ final class RequestDetailViewModel {
         // The title annotation drops a request whose download finished but
         // hasn't reached the library, and would offer a duplicate request;
         // the user's own record still knows it's on the way.
-        if let recordState = activeRecordState { return .status(recordState) }
+        if let recordState = record?.activeRecordState { return .status(recordState) }
         return needsOwnRecordRefresh ? .retry : .request
     }
 
@@ -162,7 +162,7 @@ final class RequestDetailViewModel {
     var progress: RequestProgress? {
         let own = currentOwnRecord
         if let own,
-           activeRecordState != nil || endedRequest?.id == own.id || detail?.request.requestId == own.id {
+           own.activeRecordState != nil || endedRequest?.id == own.id || detail?.request.requestId == own.id {
             return RequestProgress(record: own)
         }
         guard let detail,
@@ -192,15 +192,6 @@ final class RequestDetailViewModel {
         }
         if let current = detail.request.requestId, current != record.id { return nil }
         return record
-    }
-
-    private var activeRecordState: RequestDisplayState? {
-        guard let record, record.outcome == .active else { return nil }
-        let state = RequestDisplayState(record: record)
-        switch state {
-        case .pending, .onTheWay: return state
-        default: return nil
-        }
     }
 
     // MARK: Follow

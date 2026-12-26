@@ -68,6 +68,13 @@ final class RequestDetailCache {
         awaitingRefresh.contains(key) ? nil : ownRecords[key]
     }
 
+    /// Even while a title refresh hides Cancel, a known active request
+    /// still rules out creating another from a card.
+    func blockingOwnRecord(_ key: Key) -> MediaRequest? {
+        guard let record = ownRecords[key], record.activeRecordState != nil else { return nil }
+        return record
+    }
+
     /// A page to show before the detail read answers: the cached detail, or
     /// one built from what a card or record already carried.
     func firstFrameDetail(_ key: Key) -> RequestMediaDetail? {

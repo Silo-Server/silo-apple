@@ -30,6 +30,7 @@ final class PersonMissingTitlesModel {
     private let personId: String
     private let api: SiloAPI
     private var cursor: String?
+    private var checkedOwnRequests = false
     private var seen: Set<String> = []
     /// Requests heard of while a page is on its way: its answer may be older.
     private var heardWhileLoading: [MediaRequest] = []
@@ -62,11 +63,31 @@ final class PersonMissingTitlesModel {
                 let page = try await api.personMissingTitles(
                     personId: personId, mediaType: filter.requestMediaType, cursor: cursor, owner: owner
                 )
-                results += page.items.filter { seen.insert($0.id).inserted }
+                // The catalog omits completed downloads awaiting import.
+                // Check /mine once for the list, including later pages.
+                let cache = RequestDetailCache.shared
+                if !checkedOwnRequests, page.items.contains(where: \.request.requestable) {
+                    let mineStartedAt = ContinuousClock.now
+                    let mine = try? await api.myRequests()
+                    guard api.ownerSnapshot.matches(owner) else { throw HTTPError.requestIdentityChanged }
+                    if let mine {
+                        cache.storeOwnRecords(mine, startedAt: mineStartedAt)
+                        checkedOwnRequests = true
+                    }
+                }
+                var additions = page.items.filter { seen.insert($0.id).inserted }
+                for index in additions.indices where additions[index].request.requestable {
+                    if let record = cache.blockingOwnRecord(Self.key(additions[index])) {
+                        additions[index].request = RequestState(from: record)
+                    }
+                }
+                results += additions
                 heardWhileLoading.forEach { results.applyRequestUpdate($0) }
-                RequestsEventBus.shared.settleCreates(
-                    Set(page.items.filter(\.request.requestable).map(Self.key)), readStartedAt: startedAt
-                )
+                if checkedOwnRequests {
+                    RequestsEventBus.shared.settleCreates(
+                        Set(additions.filter(\.request.requestable).map(Self.key)), readStartedAt: startedAt
+                    )
+                }
                 moreFailed = false
                 hasMore = page.nextCursor != nil && page.nextCursor != cursor
                 cursor = page.nextCursor
@@ -76,6 +97,7 @@ final class PersonMissingTitlesModel {
             results = []
             seen = []
             cursor = nil
+            checkedOwnRequests = false
             isLoading = false
             await loadMore()
         } catch {
@@ -90,8 +112,11 @@ final class PersonMissingTitlesModel {
     }
 
     func offersRequest(_ title: RequestMediaResult) -> Bool {
-        title.request.requestable
-            && (requests.sending.contains(title.id) || !RequestsEventBus.shared.isCreateHeld(Self.key(title)))
+        let key = Self.key(title)
+        let cache = RequestDetailCache.shared
+        return title.request.requestable && checkedOwnRequests && !cache.needsOwnRecordRefresh(key)
+            && cache.blockingOwnRecord(key) == nil
+            && (requests.sending.contains(title.id) || !RequestsEventBus.shared.isCreateHeld(key))
     }
 
     private static func key(_ title: RequestMediaResult) -> RequestDetailCache.Key {
@@ -100,7 +125,9 @@ final class PersonMissingTitlesModel {
 
     /// One tap, no confirmation, as on the request page.
     func request(_ title: RequestMediaResult) async {
-        guard offersRequest(title), let owner, requests.sending.insert(title.id).inserted else { return }
+        // A menu can outlive the card state that opened it.
+        guard let title = results.first(where: { $0.id == title.id }),
+              offersRequest(title), let owner, requests.sending.insert(title.id).inserted else { return }
         defer { requests.sending.remove(title.id) }
         let bus = RequestsEventBus.shared
         let hold = bus.holdCreate(Self.key(title))

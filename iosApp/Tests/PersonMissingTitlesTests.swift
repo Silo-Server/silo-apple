@@ -7,9 +7,11 @@ final class PersonMissingTitlesTests: XCTestCase {
     private let stub = APIv2TestStub()
     private let listPath = "/api/v2/catalog/people/7/missing-titles"
     private let capabilityPath = "/api/v2/capabilities/person-missing-titles"
+    private let minePath = "/api/v2/requests/mine"
     private let createPath = "/api/v2/requests"
 
     private func api() async throws -> (SiloAPI, TokenStore) {
+        stub.reply(path: minePath, 200, #"{"items":[],"page":{"has_more":false}}"#)
         let name = "PersonMissingTitlesTests.\(UUID().uuidString)"
         let suite = try XCTUnwrap(UserDefaults(suiteName: name))
         addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
@@ -83,6 +85,53 @@ final class PersonMissingTitlesTests: XCTestCase {
     }
 
     private static let offered = #"{"state":"available","allowed":true}"#
+
+    func testLateCapabilityResponseCannotRestoreWithdrawnSwitch() async throws {
+        let page = person(try await api().0)
+        stub.reply(path: capabilityPath, 200, Self.offered)
+        await page.checkMissingTitles()
+        XCTAssertTrue(page.showsMissingTitlesSwitch)
+        stub.hold(path: capabilityPath)
+        let older = Task { await page.checkMissingTitles() }
+        await stub.waitUntilHeld()
+        stub.reply(path: capabilityPath, 200, #"{"state":"disabled","allowed":false}"#)
+        await page.checkMissingTitles()
+        XCTAssertFalse(page.showsMissingTitlesSwitch)
+        stub.release()
+        await older.value
+        XCTAssertFalse(page.showsMissingTitlesSwitch)
+    }
+
+    func testCompletedDownloadAwaitingImportBlocksCardRequestAcrossPages() async throws {
+        defer { RequestsEventBus.shared.reset() }
+        let list = list(.all, try await api().0)
+        stub.sequence(path: listPath, [Self.page([2], next: "a"), Self.page([1])])
+        let importing = #"{"id":"r1","provider":"tmdb","media_type":"movie","tmdb_id":1,"title":"Title 1","status":"completed","state":"processing","outcome":"active","is_anime":false,"targets":[],"created_at":"2026-01-02T03:04:05.000Z","updated_at":"2026-01-02T04:04:05.000Z"}"#
+        stub.reply(path: minePath, 200, #"{"items":[\#(importing)],"page":{"has_more":false}}"#)
+        await list.loadMore()
+        XCTAssertTrue(list.offersRequest(try XCTUnwrap(list.results.first)))
+        await list.loadMore()
+        let title = try XCTUnwrap(list.results.last)
+        XCTAssertEqual(title.tmdbId, 1)
+        XCTAssertEqual(title.request.state, .processing)
+        XCTAssertFalse(list.offersRequest(title))
+        await list.request(title)
+        XCTAssertEqual(stub.requestedPaths.filter { $0 == minePath }.count, 1)
+        XCTAssertFalse(stub.methods.contains("POST"))
+    }
+
+    func testFailedOwnRequestsReadLeavesCardsBrowsableWithoutSending() async throws {
+        defer { RequestsEventBus.shared.reset() }
+        let list = list(.all, try await api().0)
+        stub.reply(path: listPath, Self.page([1]))
+        stub.reply(path: minePath, .failure(URLError(.notConnectedToInternet)))
+        await list.loadMore()
+        let title = try XCTUnwrap(list.results.first)
+        XCTAssertFalse(list.offersRequest(title))
+        await list.request(title)
+        XCTAssertTrue(stub.requestedPaths.contains(minePath))
+        XCTAssertFalse(stub.methods.contains("POST"))
+    }
 
     /// Requests turned off while the list is open: no error, no switch, and
     /// no title left on screen.
@@ -160,7 +209,6 @@ final class PersonMissingTitlesTests: XCTestCase {
         stub.reply(path: listPath, Self.page([1]))
         await list.loadMore()
         XCTAssertTrue(list.offersRequest(list.results[0]))
-        stub.reply(path: "/api/v2/requests/mine", 200, #"{"items":[],"page":{"has_more":false}}"#)
         stub.reply(path: "/api/v2/requests/detail/movie/1", 200, #"{"media_type":"movie","tmdb_id":1,"title":"Title 1","genres":[],"production_companies":[],"networks":[],"cast":[],"creators":[],"recommendations":[],"availability":"missing","request":{"requestable":true}}"#)
         let page = RequestDetailViewModel(mediaType: .movie, tmdbId: 1, api: api, cache: RequestDetailCache())
         await page.load()
