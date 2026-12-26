@@ -15,6 +15,7 @@ import SwiftUI
 ///   `tvCatalogGridWidthFitting()` it also shows no more columns than fit.
 struct TVCatalogGrid: View {
     @Environment(\.locale) private var locale
+    @Environment(\.legibilityWeight) private var legibilityWeight
     @Environment(\.tvCatalogGridAvailableWidth) private var availableWidth
     let items: [BrowseItem]
     let isLoading: Bool
@@ -36,6 +37,7 @@ struct TVCatalogGrid: View {
 
     @Namespace private var gridFocusNamespace
     @FocusState private var focusedItemId: String?
+    @State private var cardStates = MediaCardStates()
     @State private var lastAppliedFocusRequest = 0
     @State private var uiCustomization = UICustomizationPreferences.shared
     @Environment(\.browseLibraryId) private var playbackLibraryId
@@ -44,13 +46,22 @@ struct TVCatalogGrid: View {
 
     private let cardInputs = TVFocusInputs()
 
-    /// Values `card(for:at:columnCount:)` reads that can change without a
+    /// Values `card(for:at:)` reads that can change without a
     /// new grid from the parent.
     private struct CardContext: Equatable {
         let columnCount: Int
         let locale: Locale
         let playbackLibraryId: Int?
         let allowsDirectPlayback: Bool
+    }
+
+    /// Everything the cards below the first row are drawn from.
+    private struct Content: Equatable {
+        let items: [BrowseItem]
+        let columnCount: Int
+        let size: CGSize
+        let aspect: MediaCardAspect?
+        let isBold: Bool
     }
 
     private let columnSpacing: CGFloat = 40
@@ -70,27 +81,55 @@ struct TVCatalogGrid: View {
 
     var body: some View {
         let count = resolvedColumnCount
-        TVCatalogGridRows(
-            items: items,
-            columnCount: count,
-            columnSpacing: columnSpacing,
-            rowSpacing: rowSpacing,
-            onRowVisibilityChange: onRowVisibilityChange
-        ) { index, item in
-            TVFocusContent(
-                inputs: cardInputs,
-                context: CardContext(
-                    columnCount: count,
-                    locale: locale,
-                    playbackLibraryId: playbackLibraryId,
-                    allowsDirectPlayback: allowsDirectPlayback
-                ),
-                isFocused: focusedItemId == item.contentId
-            ) {
-                card(for: item, at: index, columnCount: count)
+        // Focus comes into the grid through its first row, and the page goes
+        // back to its top there. That row is a SwiftUI one for it.
+        VStack(alignment: .leading, spacing: rowSpacing) {
+            TVCatalogGridRows(
+                items: Array(items.prefix(count)),
+                columnCount: count,
+                columnSpacing: columnSpacing,
+                rowSpacing: rowSpacing,
+                onRowVisibilityChange: onRowVisibilityChange
+            ) { index, item in
+                TVFocusContent(
+                    inputs: cardInputs,
+                    context: CardContext(
+                        columnCount: count,
+                        locale: locale,
+                        playbackLibraryId: playbackLibraryId,
+                        allowsDirectPlayback: allowsDirectPlayback
+                    ),
+                    isFocused: focusedItemId == item.contentId
+                ) {
+                    card(for: item, at: index)
+                }
+                .equatable()
             }
-            .equatable()
+            if items.count > count {
+                TVCardGrid(
+                    content: Content(
+                        items: items, columnCount: count, size: artworkSize(.poster),
+                        aspect: aspectOverride, isBold: legibilityWeight == .bold
+                    ),
+                    ids: { items[count...].map(\.contentId) },
+                    metrics: { metrics(columnCount: count) },
+                    card: { index, cell in
+                        let item = items[index + count]
+                        return TVCatalogGridCell(
+                            item: item, size: artworkSize(aspect(for: item)), state: cardStates.state(for: item), cell: cell
+                        )
+                    },
+                    actions: { actions(for: items[$0 + count]) },
+                    onShow: { noteShown($0 + count) },
+                    onRowVisibilityChange: onRowVisibilityChange.map { report in
+                        { report($0.lowerBound + count..<$0.upperBound + count, $1) }
+                    },
+                    columnAbove: focusedItemId.flatMap { id in items.prefix(count).firstIndex { $0.contentId == id } },
+                    focusAbove: { focusedItemId = items[$0].contentId }
+                )
+            }
         }
+        .updatesMediaCardStates(cardStates, for: items)
         .focusScope(gridFocusNamespace)
         .focusSection()
         .onAppear { applyFocusRequest(focusRequest) }
@@ -109,8 +148,8 @@ struct TVCatalogGrid: View {
         }
     }
 
-    private func card(for item: BrowseItem, at index: Int, columnCount: Int) -> some View {
-        let boxSet = item.isBoxSet ? item.boxSet : nil
+    private func card(for item: BrowseItem, at index: Int) -> some View {
+        let boxSet = item.shownBoxSet
         return TVMediaCard(
             title: EpisodeCardCaption.cardTitle(for: item),
             posterUrl: item.posterUrl ?? boxSet?.posterUrl ?? "",
@@ -118,16 +157,13 @@ struct TVCatalogGrid: View {
             episodeWatchState: item.isEpisodeItem ? EpisodeWatchState(browseItem: item) : nil,
             imageIsEpisodeStill: item.posterIsEpisodeStill,
             mediaType: boxSet == nil ? item.type : "movie",
-            year: item.year,
-            subtitle: boxSet?.cardCaption(locale: locale)
-                ?? EpisodeCardCaption.line(for: item, locale: locale)
-                ?? CardYears.caption(for: item, locale: locale),
+            subtitle: TVCatalogGridCell.secondLine(for: item, locale: locale),
             userState: boxSet == nil ? item.userState : nil,
             overlayData: boxSet == nil ? OverlayData.from(item) : nil,
             action: { open(item) },
             playAction: playAction(for: item),
             cardWidth: cardWidth,
-            aspect: aspectOverride ?? (item.isAudiobook ? .square : .poster),
+            aspect: aspect(for: item),
             prefersDefaultFocus: prefersDefaultFocusOnFirstItem && index == 0,
             defaultFocusNamespace: gridFocusNamespace,
             focusBinding: $focusedItemId,
@@ -136,10 +172,56 @@ struct TVCatalogGrid: View {
             boxSet: boxSet,
             onUserStateChanged: onUserStateChanged.map { update in { update(item, $0) } }
         )
-        .onAppear {
-            // Eight rows of lead time still catch fast scrolls that skip cells.
-            if hasMore, index >= items.count - 8 * columnCount { onNearEnd(index) }
-        }
+        .onAppear { noteShown(index) }
+    }
+
+    private func noteShown(_ index: Int) {
+        // Eight rows of lead time still catch fast scrolls that skip cells.
+        if hasMore, index >= items.count - 8 * resolvedColumnCount { onNearEnd(index) }
+    }
+
+    private func artworkSize(_ aspect: MediaCardAspect) -> CGSize {
+        TVMediaCard.artworkSize(cardWidth: cardWidth, aspect: aspect)
+    }
+
+    private func aspect(for item: BrowseItem) -> MediaCardAspect {
+        aspectOverride ?? (item.isAudiobook ? .square : .poster)
+    }
+
+    private func metrics(columnCount: Int) -> TVCardGridMetrics {
+        let items = items[columnCount...]
+        return TVCardGridMetrics(
+            columnCount: columnCount, columnSpacing: columnSpacing, rowSpacing: rowSpacing,
+            artwork: items.map { artworkSize(aspect(for: $0)) },
+            captions: items.map { TVCardCaptionHeight.height(hasSecondLine: TVCatalogGridCell.hasSecondLine($0)) }
+        )
+    }
+
+    private func actions(for item: BrowseItem) -> TVCardActions {
+        let state = cardStates.state(for: item).personal
+        let boxSet = item.shownBoxSet
+        let userState = boxSet == nil ? item.userState : nil
+        return TVCardActions(
+            select: { open(item) },
+            play: playAction(for: item),
+            menu: {
+                state.menuItems(
+                    contentId: item.contentId,
+                    userState: userState,
+                    mediaType: item.type,
+                    allowsWatched: aspect(for: item) != .square,
+                    onApplied: onUserStateChanged.map { update in { update(item, $0) } }
+                )?.actions(locale: locale) ?? []
+            },
+            accessibilityLabel: {
+                TVMediaCard.accessibilityLabel(
+                    title: EpisodeCardCaption.cardTitle(for: item),
+                    secondLine: TVCatalogGridCell.secondLine(for: item, locale: locale),
+                    isPlayed: state.isPlayed(userState), boxSet: boxSet, locale: locale
+                )
+            },
+            accessibilityIdentifier: "card.\(item.contentId)"
+        )
     }
 
     private func open(_ item: BrowseItem) {
@@ -167,6 +249,74 @@ struct TVCatalogGrid: View {
         guard let firstItemId = items.first?.contentId else { return }
         lastAppliedFocusRequest = request
         focusedItemId = firstItemId
+    }
+}
+
+private extension BrowseItem {
+    var shownBoxSet: CatalogBoxSet? { isBoxSet ? boxSet : nil }
+}
+
+/// A title in the grid.
+private struct TVCatalogGridCell: View {
+    let item: BrowseItem
+    let size: CGSize
+    let state: MediaCardState
+    let cell: TVCardCellState
+
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        let boxSet = item.shownBoxSet
+        let userState = boxSet == nil ? item.userState : nil
+        TVMediaCardFace(
+            title: EpisodeCardCaption.cardTitle(for: item),
+            posterUrl: item.posterUrl ?? boxSet?.posterUrl ?? "",
+            posterThumbhash: item.posterThumbhash ?? boxSet?.posterThumbhash,
+            episodeWatchState: item.isEpisodeItem ? EpisodeWatchState(browseItem: item) : nil,
+            imageIsEpisodeStill: item.posterIsEpisodeStill,
+            mediaType: boxSet == nil ? item.type : "movie",
+            secondLine: Self.secondLine(for: item, locale: locale),
+            overlayData: boxSet == nil ? OverlayData.from(item) : nil,
+            isPlayed: state.personal.isPlayed(userState),
+            episodesLeft: state.personal.episodesLeft(userState),
+            size: size,
+            boxSet: boxSet,
+            showsFocus: cell.isFocused || cell.isMenuOpen,
+            isPressed: cell.isPressed
+        )
+        .mediaActionFeedback(state.personal.feedback)
+        // A cell is used again for another title. Nothing of this one stays.
+        .id(item.contentId)
+    }
+
+    static func secondLine(for item: BrowseItem, locale: Locale) -> String? {
+        item.shownBoxSet?.cardCaption(locale: locale)
+            ?? EpisodeCardCaption.line(for: item, locale: locale)
+            ?? CardYears.caption(for: item, locale: locale)
+    }
+
+    /// Most titles have a year, which saves writing the line out.
+    static func hasSecondLine(_ item: BrowseItem) -> Bool {
+        item.year != nil || secondLine(for: item, locale: .current) != nil
+    }
+}
+
+/// How far a card's caption reaches below its artwork. The fonts don't scale on
+/// Apple TV and a line is as tall in every script, so one measurement will do.
+@MainActor
+private enum TVCardCaptionHeight {
+    private static var heights: [[Bool]: CGFloat] = [:]
+
+    static func height(hasSecondLine: Bool) -> CGFloat {
+        let key = [hasSecondLine, UIAccessibility.isBoldTextEnabled]
+        if let height = heights[key] { return height }
+        let sample = TVMediaCardFace(
+            title: "Ag", posterUrl: "", secondLine: hasSecondLine ? "2000" : nil, size: CGSize(width: 200, height: 0) // i18n-ignore: measures a card
+        )
+        let height = UIHostingController(rootView: sample.environmentObject(OverlayPrefsStore.shared))
+            .sizeThatFits(in: CGSize(width: 200, height: 1000)).height
+        heights[key] = height
+        return height
     }
 }
 

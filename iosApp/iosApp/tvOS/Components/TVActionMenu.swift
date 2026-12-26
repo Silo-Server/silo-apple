@@ -127,7 +127,7 @@ final class TVActionMenuPresenter: NSObject, UIGestureRecognizerDelegate {
         let recognizer = UILongPressGestureRecognizer(target: self, action: #selector(selectChanged))
         recognizer.allowedPressTypes = [NSNumber(value: UIPress.PressType.select.rawValue)]
         // Shorter than the menu's own hold, so it is always tracking by then.
-        recognizer.minimumPressDuration = TVCardMenuModifier.holdDuration / 2
+        recognizer.minimumPressDuration = TVCardMenu.holdDuration / 2
         recognizer.cancelsTouchesInView = false
         recognizer.delegate = self
         window.addGestureRecognizer(recognizer)
@@ -337,9 +337,41 @@ extension View {
     }
 }
 
-private struct TVCardMenuModifier: ViewModifier {
+/// The long-press menu of a card, whatever the card is made of.
+@MainActor
+enum TVCardMenu {
     static let holdDuration: TimeInterval = 0.5
 
+    /// Opens beside the focused card. False when a menu is already open.
+    static func present(
+        _ actions: [TVCardMenuAction],
+        id: UUID,
+        locale: Locale,
+        layoutDirection: LayoutDirection,
+        onFocusReturned: @escaping () -> Void
+    ) -> Bool {
+        TVActionMenuPresenter.shared.present(
+            id: id,
+            items: actions.enumerated().map { index, action in
+                TVActionPopoverItem(
+                    id: String(index),
+                    title: action.title,
+                    systemImage: action.systemImage,
+                    isSelected: action.isSelected,
+                    isDestructive: action.isDestructive
+                )
+            },
+            locale: locale,
+            layoutDirection: layoutDirection,
+            onSelect: { item in
+                if let index = Int(item.id) { actions[index].action() }
+            },
+            onFocusReturned: onFocusReturned
+        )
+    }
+}
+
+private struct TVCardMenuModifier: ViewModifier {
     let reportedIsOpen: Binding<Bool>?
     let actions: () -> [TVCardMenuAction]
 
@@ -354,7 +386,7 @@ private struct TVCardMenuModifier: ViewModifier {
             // High priority, so letting go of Select after a hold doesn't
             // also click the button. `onLongPressGesture` never fires on a
             // tvOS button.
-            .highPriorityGesture(LongPressGesture(minimumDuration: Self.holdDuration).onEnded { _ in open() })
+            .highPriorityGesture(LongPressGesture(minimumDuration: TVCardMenu.holdDuration).onEnded { _ in open() })
             .onAppear { TVActionMenuPresenter.shared.watchSelect() }
             .accessibilityAction(named: Text(.detailMoreOptions), open)
             .onDisappear {
@@ -373,23 +405,8 @@ private struct TVCardMenuModifier: ViewModifier {
         guard !actions.isEmpty else { return }
         let id = UUID()
         menuId = id
-        setOpen(TVActionMenuPresenter.shared.present(
-            id: id,
-            items: actions.enumerated().map { index, action in
-                TVActionPopoverItem(
-                    id: String(index),
-                    title: action.title,
-                    systemImage: action.systemImage,
-                    isSelected: action.isSelected,
-                    isDestructive: action.isDestructive
-                )
-            },
-            locale: locale,
-            layoutDirection: layoutDirection,
-            onSelect: { item in
-                if let index = Int(item.id) { actions[index].action() }
-            },
-            onFocusReturned: { setOpen(false) }
+        setOpen(TVCardMenu.present(
+            actions, id: id, locale: locale, layoutDirection: layoutDirection, onFocusReturned: { setOpen(false) }
         ))
     }
 }

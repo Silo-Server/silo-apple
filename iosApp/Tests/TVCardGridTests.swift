@@ -1,0 +1,220 @@
+#if os(tvOS)
+import SwiftUI
+import XCTest
+@testable import Silo
+
+@MainActor
+final class TVCardGridTests: XCTestCase {
+    private var window: UIWindow?
+
+    override func tearDown() async throws { window?.isHidden = true }
+
+    // MARK: Where cards stand
+
+    func testARowIsAsTallAsItsTallestCard() {
+        let poster = CGSize(width: 200, height: 300), cover = CGSize(width: 200, height: 200)
+        let metrics = TVCardGridMetrics(
+            columnCount: 2, columnSpacing: 40, rowSpacing: 60,
+            artwork: [cover, cover, cover, poster, poster], captions: [30, 60, 60, 30, 30]
+        )
+        XCTAssertEqual(metrics.rows, [0, 320, 710, 1100])
+        XCTAssertEqual(metrics.height, 1040, "nothing below the last row")
+        XCTAssertEqual(metrics.minimumWidth, 440)
+        // Columns share the width, and a card stands in the middle of its own.
+        XCTAssertEqual(metrics.frame(at: 3, width: 640), CGRect(x: 390, y: 320, width: 200, height: 300))
+    }
+
+    func testRowsOnScreen() {
+        let card = CGSize(width: 100, height: 90)
+        let metrics = TVCardGridMetrics(
+            columnCount: 3, columnSpacing: 0, rowSpacing: 10,
+            artwork: Array(repeating: card, count: 10), captions: Array(repeating: 0, count: 10)
+        )
+        XCTAssertEqual(metrics.rowCount, 4)
+        XCTAssertEqual(metrics.rows(from: -50, to: 20), 0..<1)
+        XCTAssertEqual(metrics.rows(from: 150, to: 250), 1..<3)
+        XCTAssertEqual(metrics.items(in: 2..<4), 6..<10, "the last row is short")
+        XCTAssertTrue(metrics.rows(from: 400, to: 900).isEmpty)
+        XCTAssertTrue(metrics.rows(from: -900, to: 0).isEmpty)
+    }
+
+    // MARK: Focus
+
+    @Observable final class Page {
+        var items: [BrowseItem] = []
+        var focusRequest = 0
+    }
+
+    private struct Library: View {
+        let page: Page
+        var body: some View {
+            ScrollView {
+                VStack {
+                    Button("Sort") {}
+                    TVCatalogGrid(
+                        items: page.items, isLoading: false, hasMore: false,
+                        onItemTap: { _ in }, onNearEnd: { _ in }, focusRequest: page.focusRequest
+                    )
+                    .padding(.horizontal, 80)
+                }
+            }
+        }
+    }
+
+    func testAClaimEntersAtTheFirstCardAndFocusStaysAsTitlesArrive() async throws {
+        let page = Page()
+        page.items = try titles(0..<100)
+        try show(Library(page: page))
+        try await wait("the page takes focus") { self.focusedItem != nil }
+
+        page.focusRequest = 1
+        try await wait("focus enters the grid") { self.focusedCard?.minX == 80 }
+
+        page.items = try titles(0..<200)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(focusedCard?.minX, 80)
+        XCTAssertLessThan(cells.count, 40, "only the rows near the screen are built")
+    }
+
+    func testAClaimWaitsForTheFirstTitle() async throws {
+        let page = Page()
+        page.focusRequest = 1
+        try show(Library(page: page))
+        try await wait("the page takes focus") { self.focusedItem != nil }
+        page.items = try titles(0..<10)
+        try await wait("focus enters the grid") { self.focusedCard?.minX == 80 }
+    }
+
+    /// The grid in a page of its own, without SwiftUI's focus around it.
+    private final class Host: UIViewController {
+        let grid = TVCardGridView()
+        var target: UIFocusEnvironment?
+        private var revision = 0
+        override var preferredFocusEnvironments: [UIFocusEnvironment] { [target ?? grid] }
+
+        override func viewDidLoad() {
+            let page = UIScrollView(frame: view.bounds)
+            view.addSubview(page)
+            page.addSubview(grid)
+        }
+
+        func show(_ ids: [String], columns: Int = 5, direction: LayoutDirection = .leftToRight) {
+            revision += 1
+            var environment = EnvironmentValues()
+            environment.layoutDirection = direction
+            let metrics = TVCardGridMetrics(
+                columnCount: columns, columnSpacing: 40, rowSpacing: 60,
+                artwork: ids.map { _ in CGSize(width: 200, height: 300) }, captions: ids.map { _ in 57 }
+            )
+            grid.frame = CGRect(x: 80, y: 100, width: 1760, height: metrics.height)
+            grid.update(
+                to: .init(ids: ids, metrics: metrics, revision: revision), environment: environment,
+                card: { _, _ in AnyView(Color.red) },
+                actions: { TVCardActions(select: {}, accessibilityLabel: { "" }, accessibilityIdentifier: "card.\(ids[$0])") },
+                onShow: { _ in }, onRowVisibilityChange: nil
+            )
+            grid.layoutIfNeeded()
+        }
+
+        func focus(_ cell: UICollectionViewCell?) {
+            target = cell
+            setNeedsFocusUpdate()
+            updateFocusIfNeeded()
+            target = nil
+        }
+    }
+
+    func testFocusStaysOnItsTitleAndMovesToTheNextWhenThatGoes() async throws {
+        let host = Host()
+        try show(host)
+        host.show((0..<40).map(String.init))
+        host.focus(cell("7"))
+        try await wait("focus is on the title") { self.focusedTitle == "card.7" }
+
+        host.show((0..<40).filter { $0 != 6 }.map(String.init))
+        try await wait("the title moved to the left") { self.cell("7").map { self.frame($0).minX } == self.cell("1").map { self.frame($0).minX } }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(focusedTitle, "card.7")
+
+        host.show((0..<40).filter { $0 != 6 && $0 != 7 }.map(String.init))
+        try await wait("the next title has its place") { self.focusedTitle == "card.8" }
+
+        // The last title goes, and then most of the list.
+        host.show((0..<9).map(String.init))
+        try await wait("focus stays on it") { self.focusedTitle == "card.8" }
+        host.show((0..<8).map(String.init))
+        try await wait("the last title is the nearest") { self.focusedTitle == "card.7" }
+        host.show(["0", "1", "2"])
+        try await wait("focus is still in the grid") { self.focusedTitle == "card.2" }
+    }
+
+    func testFocusStaysInTheGridWhenMostOfItGoes() async throws {
+        let host = Host()
+        try show(host)
+        for focused in ["6", "12", "17"] {
+            host.show((0..<40).map(String.init))
+            host.focus(cell(focused))
+            try await wait("focus is on the title") { self.focusedTitle == "card.\(focused)" }
+            host.show(["0", "1", "2"])
+            try await wait("focus is on one of the rest") { self.focusedTitle.map(["card.0", "card.1", "card.2"].contains) == true }
+        }
+    }
+
+    func testATitleCanBeListedTwice() throws {
+        let host = Host()
+        try show(host)
+        host.show(["a", "b", "a"])
+        XCTAssertEqual(cells.filter { $0.accessibilityIdentifier == "card.a" }.count, 2)
+    }
+
+    func testMirroredInRightToLeft() throws {
+        let host = Host()
+        try show(host)
+        host.show(["a", "b"], columns: 2)
+        XCTAssertLessThan(frame(try XCTUnwrap(cell("a"))).minX, frame(try XCTUnwrap(cell("b"))).minX)
+        host.show(["a", "b"], columns: 2, direction: .rightToLeft)
+        XCTAssertGreaterThan(frame(try XCTUnwrap(cell("a"))).minX, frame(try XCTUnwrap(cell("b"))).minX)
+    }
+
+    // MARK: Support
+
+    private var focusedItem: UIFocusItem? { window.flatMap { UIFocusSystem.focusSystem(for: $0)?.focusedItem } }
+    private var focusedCard: CGRect? {
+        guard let window, let item = focusedItem, item.frame.height > 200,
+              let container = item.parentFocusEnvironment?.focusItemContainer else { return nil }
+        return container.coordinateSpace.convert(item.frame, to: window)
+    }
+    private var cells: [UICollectionViewCell] {
+        func all(_ view: UIView) -> [UICollectionViewCell] { ((view as? UICollectionViewCell).map { [$0] } ?? []) + view.subviews.flatMap(all) }
+        return window.map(all) ?? []
+    }
+
+    private var focusedTitle: String? { (focusedItem as? UICollectionViewCell)?.accessibilityIdentifier }
+    private func cell(_ title: String) -> UICollectionViewCell? { cells.first { $0.accessibilityIdentifier == "card.\(title)" } }
+    private func frame(_ cell: UICollectionViewCell) -> CGRect { cell.convert(cell.bounds, to: nil) }
+    private func titles(_ range: Range<Int>) throws -> [BrowseItem] {
+        let decoder = HTTPClient.makeJSONDecoder()
+        return try range.map {
+            try decoder.decode(BrowseItem.self, from: Data(#"{"content_id":"\#($0)","type":"movie","title":"Title \#($0)","year":2024}"#.utf8))
+        }
+    }
+
+    private func show(_ view: some View) throws {
+        try show(UIHostingController(rootView: view.environment(AppRouter()).environmentObject(OverlayPrefsStore.shared)))
+    }
+
+    private func show(_ controller: UIViewController) throws {
+        let window = try makeTestWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = controller
+        window.windowLevel = .alert + 1
+        window.makeKeyAndVisible()
+        self.window = window
+    }
+
+    private func wait(_ what: String, line: UInt = #line, _ ready: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(6)
+        while !ready(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(ready(), what, line: line)
+    }
+}
+#endif

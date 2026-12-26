@@ -69,6 +69,9 @@ enum PosterImageCache {
         guard let pixelSize = decodePixelSize(forPointSize: pointSize, scale: scale) else { return nil }
         var request = ImageRequest(artwork: url, priority: priority)
         request.thumbnail = displayThumbnail(pixelSize)
+        #if os(tvOS)
+        if LargeDecodes.isLarge(pixelSize) { request.userInfo[.backdropPixelSize] = pixelSize }
+        #endif
         ArtworkVariants.shared.record(request.imageID, pixelSize: pixelSize)
         LargeDecodes.shared.record(request, pixelSize: pixelSize)
         return request
@@ -313,6 +316,12 @@ enum PosterImageCache {
             #endif
             config.imageCache = memoryCache
 
+            #if os(tvOS)
+            config.makeImageDecoder = {
+                BackdropDecoder(context: $0) ?? ImageDecoderRegistry.shared.decoder(for: $0)
+            }
+            #endif
+
             removeLegacyDataCache()
             if let dataCache = try? DataCache(name: "org.siloserver.silo.posters") {
                 dataCache.sizeLimit = 1_024 * 1024 * 1024
@@ -474,19 +483,13 @@ enum PosterImageCache {
         )
     }
 
-    /// Fetch and decode one hero backdrop and sample its tint, concurrently.
+    /// Fetch and decode one hero backdrop and sample its tint.
     /// Used by the marquee while a row-change scroll holds the visible swap:
     /// the user is waiting on exactly this image, so it runs at high priority
     /// and cancels with the caller's task.
     @MainActor
     static func warmHeroBackdrop(_ url: URL) async {
-        let request = heroBackdropRequest(for: url, priority: .high)
-        async let image: Void = {
-            guard let request else { return }
-            _ = try? await ImagePipeline.shared.image(for: request)
-        }()
-        async let tint: Void = { _ = await HeroBackdropPalette.tints(for: url) }()
-        _ = await (image, tint)
+        _ = await HeroBackdropPalette.tints(for: url, backdrop: heroBackdropRequest(for: url, priority: .high))
     }
     #endif
 }
@@ -510,10 +513,14 @@ final class LargeDecodes: Sendable {
         let pixelSize: CGSize
     }
 
+    static func isLarge(_ pixelSize: CGSize) -> Bool {
+        pixelSize.width * pixelSize.height >= minimumPixelArea
+    }
+
     private let entries = Mutex<[(key: Key, request: ImageRequest)]>([])
 
     func record(_ request: ImageRequest, pixelSize: CGSize) {
-        guard pixelSize.width * pixelSize.height >= Self.minimumPixelArea else { return }
+        guard Self.isLarge(pixelSize) else { return }
         let key = Key(imageID: request.imageID, pixelSize: pixelSize)
         entries.withLock { entries in
             // A view body asks again on every render; the newest needs no move.

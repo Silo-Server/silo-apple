@@ -64,25 +64,9 @@ struct TVMediaCard: View {
     @FocusState private var isFocused: Bool
     @State private var isMenuOpen = false
     @State private var personalState = MediaCardPersonalState()
-    @EnvironmentObject private var overlayStore: OverlayPrefsStore
-
-    private static let captionSpacing: CGFloat = 16
 
     /// Focus is in the card's long-press menu while that is open.
     private var showsFocus: Bool { isFocused || isMenuOpen }
-
-    private var resolvedCardWidth: CGFloat { artworkSize.width }
-    private var cardHeight: CGFloat { artworkSize.height }
-    private var artworkSize: CGSize { Self.artworkSize(cardWidth: cardWidth, aspect: aspect) }
-
-    /// How far the focused poster extends below its frame: half of what
-    /// either style's scale adds.
-    private var focusedPosterOverhang: CGFloat {
-        switch focusTreatment {
-        case .nativeCard: TVCardOutlineButtonStyle.focusedOverhang(forHeight: cardHeight)
-        case .ring: (TVCardFocusButtonStyle().scale - 1) / 2 * cardHeight
-        }
-    }
 
     /// The size a card of `cardWidth` draws its artwork at, at the current
     /// card-size setting.
@@ -92,58 +76,59 @@ struct TVMediaCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Self.captionSpacing) {
-            posterButton
-                .mediaCardMenu(isOpen: $isMenuOpen, locale: locale) {
-                    personalState.menuItems(
-                        contentId: contentId,
-                        userState: userState,
-                        mediaType: mediaType,
-                        allowsWatched: aspect != .square,
-                        onApplied: onUserStateChanged
-                    )
-                }
-                // Outside the button, which clips its label to the poster;
-                // scaled with the focus lift so they stay above the poster.
-                .background {
-                    if boxSet != nil {
-                        BoxSetCardSleeves(width: resolvedCardWidth)
-                            .frame(maxHeight: .infinity, alignment: .top)
-                            .scaleEffect(showsFocus ? 1 + 2 * focusedPosterOverhang / cardHeight : 1)
-                            .animation(.easeOut(duration: 0.2), value: showsFocus)
-                    }
-                }
-            caption.tvCardCaptionFocus(
-                isFocused: showsFocus,
-                posterOverhang: focusedPosterOverhang,
-                spacing: Self.captionSpacing
-            )
-        }
-        .frame(width: resolvedCardWidth)
+        face.card(poster: posterButton
+            .mediaCardMenu(isOpen: $isMenuOpen, locale: locale) {
+                personalState.menuItems(
+                    contentId: contentId,
+                    userState: userState,
+                    mediaType: mediaType,
+                    allowsWatched: aspect != .square,
+                    onApplied: onUserStateChanged
+                )
+            }
+        )
         .mediaActionFeedback(personalState.feedback)
         .onChange(of: userState) { _, _ in
             personalState.reset()
         }
     }
 
-    private var isPlayed: Bool { personalState.isPlayed(userState) }
-
-    private var hidesEpisodeStill: Bool {
-        guard var state = episodeWatchState else { return false }
-        state.played = isPlayed
-        return EpisodeSpoilerPreferences.shared.settings.hidesImage(for: state, isEpisodeStill: imageIsEpisodeStill)
+    private var face: TVMediaCardFace {
+        TVMediaCardFace(
+            title: title,
+            posterUrl: posterUrl,
+            posterThumbhash: posterThumbhash,
+            episodeWatchState: episodeWatchState,
+            imageIsEpisodeStill: imageIsEpisodeStill,
+            mediaType: mediaType,
+            secondLine: secondLine,
+            overlayData: overlayData,
+            isPlayed: isPlayed,
+            episodesLeft: personalState.episodesLeft(userState),
+            size: Self.artworkSize(cardWidth: cardWidth, aspect: aspect),
+            focusTreatment: focusTreatment,
+            boxSet: boxSet,
+            marksCurrentFilm: marksCurrentFilm,
+            showsFocus: showsFocus
+        )
     }
+
+    private var secondLine: String? {
+        subtitle ?? year.map { LocaleFormat.integer($0, locale: locale) }
+    }
+
+    private var isPlayed: Bool { personalState.isPlayed(userState) }
 
     @ViewBuilder
     private var posterButton: some View {
         switch focusTreatment {
         case .nativeCard:
-            wired(Button(action: action) { posterImage }.buttonStyle(TVCardOutlineButtonStyle()))
+            wired(Button(action: action) { TVMediaCardPoster(face: face) }.buttonStyle(TVCardOutlineButtonStyle()))
         case .ring:
             // The ring is the focus cue; the style suppresses the system halo.
             wired(
                 Button(action: action) {
-                    posterImage.tvFocusRing(
+                    TVMediaCardPoster(face: face).tvFocusRing(
                         isFocused: showsFocus,
                         cornerRadius: SiloTheme.cornerRadius
                     )
@@ -170,79 +155,17 @@ struct TVMediaCard: View {
             .accessibilityIdentifier((contentId ?? focusContentId).map { "card.\($0)" } ?? "card")
     }
 
-    // MARK: - Subviews
-
-    private var posterImage: some View {
-        ZStack(alignment: .topTrailing) {
-            AsyncImageView(
-                url: posterUrl,
-                thumbhash: posterThumbhash,
-                targetSize: CGSize(width: resolvedCardWidth, height: cardHeight),
-                contentMode: .fill,
-                placeholderStyle: .artwork,
-                placeholderSymbol: ArtworkPlaceholderSymbol.forMediaType(mediaType)
-            )
-            .episodeSpoilerBlur(hidesEpisodeStill)
-            .frame(width: resolvedCardWidth, height: cardHeight)
-            .clipShape(RoundedRectangle(cornerRadius: SiloTheme.cornerRadius))
-
-            CardOverlays(
-                data: overlayStore.enabled ? overlayData : nil,
-                played: isPlayed,
-                episodesLeft: personalState.episodesLeft(userState),
-                prefs: overlayStore.prefs,
-                images: overlayStore.images
-            )
-            .frame(width: resolvedCardWidth, height: cardHeight)
-            .clipShape(RoundedRectangle(cornerRadius: SiloTheme.cornerRadius))
-
-            if let boxSet {
-                ZStack(alignment: .bottom) {
-                    BoxSetCardBadges(boxSet: boxSet)
-                    if let progress = boxSet.watchedProgress {
-                        ProgressBar(value: progress, belowCornerLabel: true)
-                    }
-                }
-                .frame(width: resolvedCardWidth, height: cardHeight)
-                .clipShape(RoundedRectangle(cornerRadius: SiloTheme.cornerRadius))
-            }
-
-            if marksCurrentFilm {
-                BoxSetCurrentFilmMarker(showsOutline: !showsFocus)
-                    .frame(width: resolvedCardWidth, height: cardHeight)
-            }
-        }
-        .frame(width: resolvedCardWidth, height: cardHeight)
-    }
-
-    private var secondLine: String? {
-        subtitle ?? year.map { LocaleFormat.integer($0, locale: locale) }
-    }
-
-    private var caption: some View {
-        VStack(spacing: 4) {
-            Text(title)
-                .font(.siloPosterTitle)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .tvCardTitleFocus(isFocused: showsFocus)
-                .frame(width: resolvedCardWidth, alignment: .center)
-
-            if let secondLine {
-                Text(secondLine)
-                    .font(.siloPosterMetadata)
-                    .tvCardSubtitleFocus(isFocused: showsFocus)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(width: resolvedCardWidth, alignment: .center)
-                    .clipped()
-            }
-        }
-        .multilineTextAlignment(.center)
-        .frame(width: resolvedCardWidth, alignment: .center)
-    }
-
     private var accessibilityDescription: String {
+        Self.accessibilityLabel(
+            title: title, secondLine: secondLine, isPlayed: isPlayed, boxSet: boxSet,
+            marksCurrentFilm: marksCurrentFilm, locale: locale
+        )
+    }
+
+    static func accessibilityLabel(
+        title: String, secondLine: String?, isPlayed: Bool, boxSet: CatalogBoxSet?,
+        marksCurrentFilm: Bool = false, locale: Locale
+    ) -> String {
         if let boxSet { return boxSet.accessibilityLabel(locale: locale) }
         var components = [title]
         if let secondLine {
@@ -255,6 +178,147 @@ struct TVMediaCard: View {
             components.append(AppLanguage.string(.shellCardThisFilm))
         }
         return components.joined(separator: ", ")
+    }
+}
+
+/// What a `TVMediaCard` looks like, without what makes it a button. A
+/// `TVCardGrid` draws its cells with it.
+struct TVMediaCardFace: View {
+    let title: String
+    let posterUrl: String
+    var posterThumbhash: String? = nil
+    var episodeWatchState: EpisodeWatchState? = nil
+    var imageIsEpisodeStill: Bool? = nil
+    var mediaType: String? = nil
+    var secondLine: String? = nil
+    var overlayData: OverlayData? = nil
+    var isPlayed = false
+    var episodesLeft: Int? = nil
+    /// The artwork's size at the current card-size setting.
+    let size: CGSize
+    var focusTreatment: TVMediaCard.FocusTreatment = .nativeCard
+    var boxSet: CatalogBoxSet? = nil
+    var marksCurrentFilm = false
+    /// The card has focus, or its menu does.
+    var showsFocus = false
+    var isPressed = false
+
+    static let captionSpacing: CGFloat = 16
+
+    var body: some View {
+        card(poster: TVMediaCardPoster(face: self).modifier(TVCardOutlineModifier(isFocused: showsFocus, isPressed: isPressed)))
+    }
+
+    /// The caption and the sleeves around `poster`, a `TVMediaCardPoster` in
+    /// whatever takes focus.
+    func card(poster: some View) -> some View {
+        VStack(alignment: .leading, spacing: Self.captionSpacing) {
+            poster
+                // Outside the button, which clips its label to the poster;
+                // scaled with the focus lift so they stay above the poster.
+                .background {
+                    if boxSet != nil {
+                        BoxSetCardSleeves(width: size.width)
+                            .frame(maxHeight: .infinity, alignment: .top)
+                            .scaleEffect(showsFocus ? 1 + 2 * focusedPosterOverhang / size.height : 1)
+                            .animation(.easeOut(duration: 0.2), value: showsFocus)
+                    }
+                }
+            caption.tvCardCaptionFocus(
+                isFocused: showsFocus,
+                posterOverhang: focusedPosterOverhang,
+                spacing: Self.captionSpacing
+            )
+        }
+        .frame(width: size.width)
+    }
+
+    /// How far the focused poster extends below its frame: half of what
+    /// either style's scale adds.
+    private var focusedPosterOverhang: CGFloat {
+        switch focusTreatment {
+        case .nativeCard: TVCardOutlineButtonStyle.focusedOverhang(forHeight: size.height)
+        case .ring: (TVCardFocusButtonStyle().scale - 1) / 2 * size.height
+        }
+    }
+
+    private var caption: some View {
+        VStack(spacing: 4) {
+            Text(title)
+                .font(.siloPosterTitle)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .tvCardTitleFocus(isFocused: showsFocus)
+                .frame(width: size.width, alignment: .center)
+
+            if let secondLine {
+                Text(secondLine)
+                    .font(.siloPosterMetadata)
+                    .tvCardSubtitleFocus(isFocused: showsFocus)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(width: size.width, alignment: .center)
+                    .clipped()
+            }
+        }
+        .multilineTextAlignment(.center)
+        .frame(width: size.width, alignment: .center)
+    }
+}
+
+/// The artwork of a card with what is drawn on it.
+struct TVMediaCardPoster: View {
+    let face: TVMediaCardFace
+
+    @EnvironmentObject private var overlayStore: OverlayPrefsStore
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            AsyncImageView(
+                url: face.posterUrl,
+                thumbhash: face.posterThumbhash,
+                targetSize: face.size,
+                contentMode: .fill,
+                placeholderStyle: .artwork,
+                placeholderSymbol: ArtworkPlaceholderSymbol.forMediaType(face.mediaType)
+            )
+            .episodeSpoilerBlur(hidesEpisodeStill)
+            .frame(width: face.size.width, height: face.size.height)
+            .clipShape(RoundedRectangle(cornerRadius: SiloTheme.cornerRadius))
+
+            CardOverlays(
+                data: overlayStore.enabled ? face.overlayData : nil,
+                played: face.isPlayed,
+                episodesLeft: face.episodesLeft,
+                prefs: overlayStore.prefs,
+                images: overlayStore.images
+            )
+            .frame(width: face.size.width, height: face.size.height)
+            .clipShape(RoundedRectangle(cornerRadius: SiloTheme.cornerRadius))
+
+            if let boxSet = face.boxSet {
+                ZStack(alignment: .bottom) {
+                    BoxSetCardBadges(boxSet: boxSet)
+                    if let progress = boxSet.watchedProgress {
+                        ProgressBar(value: progress, belowCornerLabel: true)
+                    }
+                }
+                .frame(width: face.size.width, height: face.size.height)
+                .clipShape(RoundedRectangle(cornerRadius: SiloTheme.cornerRadius))
+            }
+
+            if face.marksCurrentFilm {
+                BoxSetCurrentFilmMarker(showsOutline: !face.showsFocus)
+                    .frame(width: face.size.width, height: face.size.height)
+            }
+        }
+        .frame(width: face.size.width, height: face.size.height)
+    }
+
+    private var hidesEpisodeStill: Bool {
+        guard var state = face.episodeWatchState else { return false }
+        state.played = face.isPlayed
+        return EpisodeSpoilerPreferences.shared.settings.hidesImage(for: state, isEpisodeStill: face.imageIsEpisodeStill)
     }
 }
 #endif

@@ -71,8 +71,9 @@ private struct TVDetailPageBackground: View {
 
             if let cached = HeroBackdropPalette.cachedTints(for: url) {
                 sampledTints = cached
+                return
             }
-            if let tints = await HeroBackdropPalette.tints(for: url),
+            if let tints = await HeroBackdropPalette.tints(for: url, backdrop: PosterImageCache.heroBackdropRequest(for: url)),
                !Task.isCancelled {
                 sampledTints = tints
             }
