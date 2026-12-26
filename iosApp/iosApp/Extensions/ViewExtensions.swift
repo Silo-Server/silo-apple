@@ -234,12 +234,12 @@ extension View {
         onResume: @escaping () -> Void,
         onRestart: @escaping () -> Void
     ) -> some View {
-        alert("Continue Watching?", isPresented: isPresented) {
-            Button("Resume", action: onResume)
-            Button("Play from Beginning", action: onRestart)
-            Button("Cancel", role: .cancel) {}
+        alert(Text(.detailResumeDialogTitle), isPresented: isPresented) {
+            Button(.detailResume, action: onResume)
+            Button(.detailResumeDialogPlayFromBeginning, action: onRestart)
+            Button(.commonCancel, role: .cancel) {}
         } message: {
-            Text("You stopped at \(timestamp).")
+            Text(.detailResumeDialogStoppedAt(timestamp))
         }
     }
 }

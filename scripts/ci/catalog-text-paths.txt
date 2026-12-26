@@ -7,17 +7,25 @@ iosApp/iosApp/Components/BoxSetCardBadges.swift  mappings
 iosApp/iosApp/Components/CardYears.swift  mappings
 iosApp/iosApp/Components/EpisodeCardCaption.swift  mappings
 iosApp/iosApp/Components/EpisodeThumbCard.swift  mappings
+iosApp/iosApp/Components/MediaActionFeedback.swift  mappings
 iosApp/iosApp/Components/MediaCard.swift  mappings
+iosApp/iosApp/Components/MediaStateMenuItems.swift  mappings
+iosApp/iosApp/Components/PercentField.swift  mappings
+iosApp/iosApp/Components/PersonalStateSync.swift  mappings
 iosApp/iosApp/Components/PosterSkeletons.swift  mappings
 iosApp/iosApp/Components/SectionExploreAllCard.swift  mappings
+iosApp/iosApp/Components/ServerUnreachablePill.swift  mappings
 iosApp/iosApp/ContentView.swift
 iosApp/iosApp/Control
 iosApp/iosApp/DesignSystem
 iosApp/iosApp/Downloads
+iosApp/iosApp/Extensions/ViewExtensions.swift  mappings
 iosApp/iosApp/iOS
 iosApp/iosApp/LiveTV
 iosApp/iosApp/macOS/MacAppCommands.swift
+iosApp/iosApp/macOS/MacFeaturedHero.swift  mappings
 iosApp/iosApp/macOS/OnboardingTourMacLayout.swift  mappings
+iosApp/iosApp/macOS/PlayerView.swift  mappings
 # Navigation/UICustomizationPreferences.swift still returns English status messages (follow-up).
 iosApp/iosApp/Navigation/AppNavPreferences.swift
 iosApp/iosApp/Navigation/AppRouter+Accounts.swift
@@ -29,6 +37,12 @@ iosApp/iosApp/Navigation/SeriesDetailContext.swift
 iosApp/iosApp/Navigation/SiloDeepLinkCoordinator.swift
 iosApp/iosApp/Navigation/StatusColumnBar.swift
 iosApp/iosApp/Navigation/TabRouter.swift
+iosApp/iosApp/Networking/AdvisoryAgePreferenceStore.swift  mappings
+iosApp/iosApp/Networking/RequestsModels.swift  mappings
+iosApp/iosApp/Networking/ServerIdentity.swift  mappings
+iosApp/iosApp/Networking/SubtitleSearchModels.swift  mappings
+iosApp/iosApp/Networking/ThemeMusicPreferences.swift  mappings
+iosApp/iosApp/Networking/TitleArtPreferences.swift  mappings
 iosApp/iosApp/Notifications
 iosApp/iosApp/Overlays
 iosApp/iosApp/Pairing

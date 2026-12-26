@@ -347,7 +347,7 @@ extension View {
 enum RequestRowCopy {
     /// "Movie · Requested Sep 24", or "Movie · Added Sep 13" once it landed.
     static func meta(_ record: MediaRequest, progress: RequestProgress) -> String {
-        let kind = record.mediaType.displayName
+        let kind = AppLanguage.string(record.mediaType.displayName)
         if progress.display == .inLibrary, let completed = record.completedAt {
             let added = AppLanguage.string(.requestsAddedOn(completed.formatted(.dateTime.month(.abbreviated).day().locale(AppLanguage.formattingLocale))))
             return "\(kind) · \(added)"

@@ -52,7 +52,7 @@ struct TVPlaybackSettingsPane: View {
 
         TVSettingsPickerRow(
             title: .settingsControlResolution,
-            value: .verbatim(viewModel.qualityResolutionLabel),
+            value: viewModel.qualityResolutionLabel,
             isCustom: !viewModel.usesProfileSetting(.resolution)
         ) { showPicker(.resolution) }
         .focused(detailFocus, equals: .top)

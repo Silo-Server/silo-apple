@@ -46,7 +46,7 @@ struct PercentField: View {
                     if focused {
                         ToolbarItemGroup(placement: .keyboard) {
                             Spacer()
-                            Button("Done") {
+                            Button(.commonDone) {
                                 commit()
                                 focused = false
                             }
@@ -72,7 +72,7 @@ struct PercentField: View {
         .onDisappear { commit() }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(accessibilityLabelText)
-        .accessibilityValue("\(value) percent")
+        .accessibilityValue(Text(.playerSubtitleSyncPercentSpoken(LocaleFormat.integer(value))))
     }
 
     private func commit() {

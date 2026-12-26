@@ -281,7 +281,7 @@ final class CarPlayNowPlaying: NSObject {
             case .failed, .held:
                 guard self.observation != nil,
                       Self.matchesActiveProfile(targetIdentity) else { return }
-                let message = PersonalStateNotice(outcome)?.title
+                let message = PersonalStateNotice(outcome).map { AppLanguage.string($0.title) }
                     ?? AppLanguage.string(.settingsProfilePrefsUnreachable)
                 CarPlayTemplates.showAlert(message, on: self.interfaceController)
             case .skipped:

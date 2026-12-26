@@ -137,7 +137,7 @@ final class PersonalStateSyncTests: XCTestCase {
         let refusedApp = await set(.favorite, api: api, tokens: tokens, holds: holds)
         XCTAssertEqual(refusedApp, .failed(.app))
         let appNotice = try XCTUnwrap(PersonalStateNotice(refusedApp))
-        XCTAssertEqual(appNotice.message, UpdateRequirement.appMessage)
+        XCTAssertEqual(AppLanguage.string(appNotice.message), UpdateRequirement.appMessage)
         let captured = await tokens.captureOrdinaryRequestAuth()
         XCTAssertNil(holds.change(for: .favorite, contentId: "movie:one", owner: try XCTUnwrap(captured)),
                      "an update answer is definite, not held")
@@ -147,7 +147,7 @@ final class PersonalStateSyncTests: XCTestCase {
         let refusedServer = await set(.watched, api: legacyAPI, tokens: legacyTokens, holds: holds)
         XCTAssertEqual(refusedServer, .failed(.server))
         XCTAssertEqual(stub.requests.count, requestsBefore, "a v1-only server is refused before dispatch")
-        XCTAssertEqual(PersonalStateNotice(refusedServer)?.message, UpdateRequirement.serverMessage)
+        XCTAssertEqual(PersonalStateNotice(refusedServer).map { AppLanguage.string($0.message) }, UpdateRequirement.serverMessage)
 
         stub.reply(410, UpdateRequirementTests.sessionEndedProblem)
         let otherGone = await set(.watchlist, api: api, tokens: tokens, holds: holds)

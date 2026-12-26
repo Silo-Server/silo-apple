@@ -580,7 +580,7 @@ struct PhoneEpisodeCard: View {
                 isWatched: episode.userData?.played == true,
                 isFavorite: isFavorite,
                 inWatchlist: inWatchlist,
-                watchedSubject: "Episode", // i18n-ignore: fragment for MediaStateMenuItems (shared component, not in this group)
+                namesEpisode: true,
                 isUpdating: isUpdatingWatched || actionFeedback.isUpdating,
                 onToggleWatched: onSetWatched.map { update in
                     { update(episode, !(episode.userData?.played ?? false)) }

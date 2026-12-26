@@ -163,7 +163,7 @@ struct CatalogGridCard: View {
                 posterUrl: item.posterUrl ?? boxSet.posterUrl ?? "",
                 thumbhash: item.posterThumbhash ?? boxSet.posterThumbhash,
                 mediaType: "movie",
-                subtitle: boxSet.cardCaption,
+                subtitle: boxSet.cardCaption(locale: locale),
                 progress: boxSet.watchedProgress,
                 action: {
                     if let route = Route.boxSet(boxSet) { router.navigate(to: route) }

@@ -222,9 +222,17 @@ struct APIv2PlaybackCapabilities: Decodable {
     /// How long a speed reading stays current.
     let bandwidthProbeMaxAgeSeconds: Int?
 
-    static let notConfigured = PlaybackV3TerminalFailure(reason: "playback_not_configured",
-        message: "API v2 playback is not configured on this server. Ask the server administrator to finish playback setup.",
-        retryable: false)
+    static var notConfigured: PlaybackV3TerminalFailure {
+        appFailure(reason: "playback_not_configured", .errorsApplePlaybackNotConfigured)
+    }
+
+    /// A refusal this app words itself: English for the server and the logs,
+    /// the app's language on screen.
+    private static func appFailure(reason: String, _ text: LocalizedStringResource) -> PlaybackV3TerminalFailure {
+        PlaybackV3TerminalFailure(reason: reason,
+            message: AppLanguage.inEnglish { AppLanguage.string(text) }, retryable: false,
+            displayMessage: AppLanguage.string(text))
+    }
 
     /// The installation id every mutation must echo, once the server offers
     /// the whole contract this client plays through: protocol 3, the neutral
@@ -234,11 +242,10 @@ struct APIv2PlaybackCapabilities: Decodable {
         if state == "unsupported" {
             throw PlaybackV3TerminalFailure(reason: "playback_unsupported",
                 message: "This server does not support API v2 playback. Update the server to start watching.",
-                retryable: false)
+                retryable: false, displayMessage: UpdateRequirement.serverMessage)
         }
         guard state == "available", allowed else {
-            throw PlaybackV3TerminalFailure(reason: "playback_unavailable",
-                message: "Playback is not available for this profile.", retryable: false)
+            throw Self.appFailure(reason: "playback_unavailable", .errorsApplePlaybackNotAvailableForProfile)
         }
         let required = [PlaybackProtocolV3.planFeature, PlaybackProtocolV3.neutralContractFeature,
                         PlaybackProtocolV3.headerAuthenticatedMediaFeature, PlaybackSequencedContract.feature]

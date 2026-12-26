@@ -143,7 +143,7 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         XCTAssertEqual(SiloQualityPresets.all.count, expected.count)
         for (actual, want) in zip(SiloQualityPresets.all, expected) {
             XCTAssertEqual(actual.id, want.id)
-            XCTAssertEqual(actual.label, want.label, "\(want.id) label")
+            XCTAssertEqual(AppLanguage.string(actual.label), want.label, "\(want.id) label")
             XCTAssertEqual(actual.resolution, want.resolution, "\(want.id) resolution")
             XCTAssertEqual(actual.bitrateKbps, want.bitrate, "\(want.id) bitrate")
         }
@@ -164,13 +164,13 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
     /// user their cap is 6 Mbps when it is 8.
     func testAPairNoPresetCoversHasNoPresetAndDescribesItself() {
         XCTAssertNil(SiloQualityPresets.preset(resolution: "1080p", bitrateKbps: 8_000))
-        XCTAssertEqual(SiloQualityPresets.describe(resolution: "1080p", bitrateKbps: 8_000), "1080p at 8 Mbps")
-        XCTAssertEqual(SiloQualityPresets.describe(resolution: "720p", bitrateKbps: 1_800), "720p at 1.8 Mbps")
+        XCTAssertEqual(AppLanguage.string(SiloQualityPresets.describe(resolution: "1080p", bitrateKbps: 8_000)), "1080p at 8 Mbps")
+        XCTAssertEqual(AppLanguage.string(SiloQualityPresets.describe(resolution: "720p", bitrateKbps: 1_800)), "720p at 1.8 Mbps")
         // A covered pair answers with the preset's own label.
-        XCTAssertEqual(SiloQualityPresets.describe(resolution: "720p", bitrateKbps: 4_000), "720p High")
-        XCTAssertEqual(SiloQualityPresets.describe(resolution: "auto", bitrateKbps: 10_000), "Auto, up to 10 Mbps")
-        XCTAssertEqual(SiloQualityPresets.describe(resolution: "auto", bitrateKbps: nil), "Auto, no limit")
-        XCTAssertEqual(SiloQualityPresets.describe(resolution: "2160p", bitrateKbps: nil), "4K")
+        XCTAssertEqual(AppLanguage.string(SiloQualityPresets.describe(resolution: "720p", bitrateKbps: 4_000)), "720p High")
+        XCTAssertEqual(AppLanguage.string(SiloQualityPresets.describe(resolution: "auto", bitrateKbps: 10_000)), "Auto, up to 10 Mbps")
+        XCTAssertEqual(AppLanguage.string(SiloQualityPresets.describe(resolution: "auto", bitrateKbps: nil)), "Auto, no limit")
+        XCTAssertEqual(AppLanguage.string(SiloQualityPresets.describe(resolution: "2160p", bitrateKbps: nil)), "4K")
     }
 
     /// Legacy compound spellings reduce to the contract's enum. The bitrate
@@ -289,7 +289,7 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         // No preset covers it, so the UI describes the pair rather than
         // showing a preset the user never chose.
         XCTAssertNil(harness.settings.currentQualityPreset)
-        XCTAssertEqual(harness.settings.preferredQualityLabel, "1080p at 8 Mbps")
+        XCTAssertEqual(AppLanguage.string(harness.settings.preferredQualityLabel), "1080p at 8 Mbps")
     }
 
     /// The server spells uncapped as JSON null; the client must read that as
@@ -338,7 +338,7 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
 
             XCTAssertEqual(harness.settings.preferredQualityResolution, "auto")
             XCTAssertEqual(harness.settings.preferredQuality, ApplePlaybackQuality.autoId)
-            XCTAssertEqual(harness.settings.preferredQualityLabel, label)
+            XCTAssertEqual(AppLanguage.string(harness.settings.preferredQualityLabel), label)
             XCTAssertEqual(harness.settings.currentQualityPreset?.id, bitrate == nil ? "auto" : nil)
         }
         XCTAssertNil(SiloQualityPresets.preset(id: "original"))
@@ -414,14 +414,14 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         harness.transport.effective = Self.qualityRows(resolution: "2160p", bitrateKbps: 3_000)
         await harness.settings.refreshFromServer()
 
-        XCTAssertEqual(SiloQualityPresets.resolutionLabel(harness.settings.preferredQualityResolution), "4K")
+        XCTAssertEqual(AppLanguage.string(SiloQualityPresets.resolutionLabel(harness.settings.preferredQualityResolution)), "4K")
         XCTAssertEqual(AppLanguage.string(SiloQualityPresets.bitrateLabel(harness.settings.maxBitrateKbps)), "3 Mbps")
         let choices = SiloQualityPresets.bitrateChoices(including: harness.settings.maxBitrateKbps)
         XCTAssertEqual(
             choices,
             [200_000, 100_000, 60_000, 40_000, 20_000, 15_000, 10_000, 6_000, 4_000, 3_000, 2_000, 1_500]
         )
-        XCTAssertEqual(harness.settings.preferredQualityLabel, "4K at 3 Mbps")
+        XCTAssertEqual(AppLanguage.string(harness.settings.preferredQualityLabel), "4K at 3 Mbps")
 
         // A cap a choice already covers is not listed twice.
         XCTAssertEqual(SiloQualityPresets.bitrateChoices(including: 6_000), SiloQualityPresets.bitrateChoicesKbps)
