@@ -97,6 +97,10 @@ final class AetherAudioPlaybackController {
             if epoch == activeLoadEpoch { activeLoadEpoch = nil }
             throw error
         }
+        #if os(iOS)
+        await AetherAudioSessionOwnership.stopMixing()
+        guard epoch == activeLoadEpoch else { throw CancellationError() }
+        #endif
         do {
             try await engine.load(
                 url: url,

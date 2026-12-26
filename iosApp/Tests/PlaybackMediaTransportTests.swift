@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import XCTest
 @testable import Silo
@@ -669,6 +670,24 @@ final class PlaybackMediaTransportTests: XCTestCase {
             model.retry()
             XCTAssertTrue(model.viewerChoices.nextUpAutoplayCancelled)
         }
+    }
+
+    /// iOS keeps what mixes with other apps off the lock screen, and the
+    /// AirPlay list leaves the session mixing.
+    @MainActor
+    func testATitleStartedAfterTheAirPlayListDoesNotMix() async throws {
+        let session = AVAudioSession.sharedInstance()
+        let route = AirPlayRoute(current: { nil })
+        await route.listOpened()
+        try XCTSkipUnless(session.categoryOptions.contains(.mixWithOthers), "another engine holds the session")
+
+        let controller = try AetherPlaybackController()
+        defer { controller.stop() }
+        let epoch = controller.beginLoad(try AetherLoadSpec(
+            offlineURL: URL(fileURLWithPath: "/tmp/none.mkv"), startPosition: 0, audioOnly: false))
+        try? await controller.finishLoad(epoch)
+        XCTAssertEqual(session.category, .playback)
+        XCTAssertFalse(session.categoryOptions.contains(.mixWithOthers))
     }
 
     /// Looking at the system's list with a TV already on starts nothing.
