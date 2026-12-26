@@ -306,9 +306,8 @@ final class TVLiveTVGridController: UIViewController, UICollectionViewDelegate {
                       as: target)
         case .block(let id):
             guard let (row, block) = block(id) else { return }
-            let summary = block.shortProgramCount == 0 ? block.program?.mediaItemId.flatMap { grid.guide.summaries[$0] } : nil
             cell.show(.program(TVLiveTVProgramFace(
-                block: block, channel: row.channel, isNow: grid.onNow[row.id] == id, summary: summary,
+                block: block, channel: row.channel, isNow: grid.onNow[row.id] == id,
                 format: grid.format, place: cell.place
             )), as: target)
             placeLabel(of: cell)
@@ -825,9 +824,6 @@ private struct TVLiveTVChannelFace: View, Equatable {
 }
 
 private struct TVLiveTVProgramFace: View, Equatable {
-    /// A cell at least this wide carries its program's picture.
-    private static let thumbnailCellWidth: CGFloat = 380
-
     let block: LiveTVGuideBlock
     let channel: LiveTVChannel
     let isNow: Bool
@@ -837,7 +833,7 @@ private struct TVLiveTVProgramFace: View, Equatable {
     private var isFocused = false
 
     init(
-        block: LiveTVGuideBlock, channel: LiveTVChannel, isNow: Bool, summary: LiveTVProgramSummary?,
+        block: LiveTVGuideBlock, channel: LiveTVChannel, isNow: Bool,
         format: LiveTVFormat, place: TVLiveTVLabelPlace
     ) {
         self.block = block
@@ -849,8 +845,7 @@ private struct TVLiveTVProgramFace: View, Equatable {
             title: block.gridTitle(locale: format.locale)
                 ?? AppLanguage.string(.tvGuideNothingScheduled, locale: format.locale),
             line: block.shortProgramCount == 0 ? block.program.flatMap(format.episodeLine) : nil,
-            mark: block.detailProgram?.mark(onNow: isNow), isUnlisted: block.isUnlisted,
-            pictureURL: summary?.backdropUrl?.liveTVNonblank, thumbhash: summary?.backdropThumbhash
+            mark: block.detailProgram?.mark(onNow: isNow), isUnlisted: block.isUnlisted
         )
     }
 
@@ -880,7 +875,7 @@ private struct TVLiveTVProgramFace: View, Equatable {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(fill)
             if available >= 110 {
-                label.showing(picture: available >= Self.thumbnailCellWidth)
+                label
                     .equatable()
                     .padding(.horizontal, Self.inset)
                     .padding(.leading, place.hasRoom ? 0 : hidden)
@@ -898,15 +893,13 @@ private struct TVLiveTVProgramFace: View, Equatable {
     }
 }
 
-/// A program's words and picture. The edge of the grid moves it in its cell,
-/// which is no reason to write it again.
+/// A program's words. The edge of the grid moves them in their cell, which is
+/// no reason to write them again.
 private struct TVLiveTVProgramLabel: View, Equatable {
     let title: String
     let line: String?
     let mark: LiveTVMark?
     let isUnlisted: Bool
-    var pictureURL: String?
-    let thumbhash: String?
     var isFocused = false
 
     /// Never less than what it takes: a few points more do no harm.
@@ -914,38 +907,23 @@ private struct TVLiveTVProgramLabel: View, Equatable {
         func width(of text: String, _ font: UIFont) -> CGFloat { (text as NSString).size(withAttributes: [.font: font]).width }
         var title = width(of: title, .systemFont(ofSize: 26, weight: .semibold))
         if let mark { title += 32 + width(of: AppLanguage.string(mark.name).uppercased(), .systemFont(ofSize: 18, weight: .heavy)) }
-        let words = max(title, line.map { width(of: $0, .systemFont(ofSize: 23)) } ?? 0)
-        return (words + (pictureURL == nil ? 0 : 128 + 14)).rounded(.up) + 4
-    }
-
-    func showing(picture: Bool) -> Self {
-        guard !picture else { return self }
-        var label = self
-        label.pictureURL = nil
-        return label
+        return max(title, line.map { width(of: $0, .systemFont(ofSize: 23)) } ?? 0).rounded(.up) + 4
     }
 
     var body: some View {
-        HStack(spacing: 14) {
-            if let pictureURL {
-                LiveTVProgramArtwork(url: pictureURL, thumbhash: thumbhash, targetWidth: 128)
-                    .frame(width: 128, height: 72)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: title)
-                    .font(.system(size: 26, weight: .semibold))
-                    .marked(mark, orElse: .nowhere)
-                    .minimumScaleFactor(0.85)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-                    .layoutPriority(1)
-                if let line {
-                    Text(verbatim: line)
-                        .font(.system(size: 23))
-                        .opacity(0.75)
-                        .lineLimit(1)
-                }
+        VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: title)
+                .font(.system(size: 26, weight: .semibold))
+                .marked(mark, orElse: .nowhere)
+                .minimumScaleFactor(0.85)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+                .layoutPriority(1)
+            if let line {
+                Text(verbatim: line)
+                    .font(.system(size: 23))
+                    .opacity(0.75)
+                    .lineLimit(1)
             }
         }
         .foregroundStyle(isFocused ? Color.black : Color.white.opacity(isUnlisted ? 0.6 : 1))

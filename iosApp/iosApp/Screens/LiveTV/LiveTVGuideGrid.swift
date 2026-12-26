@@ -28,8 +28,6 @@ struct LiveTVGridMetrics: Equatable {
         return larger
     }
 
-    /// A cell at least this wide carries its program's picture.
-    static let thumbnailCellWidth: CGFloat = 190
     /// The channel's tile in the pinned column.
     var tileSize: CGFloat { channelColumnWidth >= 160 ? 38 : 30 }
 
@@ -160,7 +158,7 @@ struct LiveTVGuideGrid: View {
                                 row: row, guideStart: guide.start, metrics: metrics, rowHeight: rowHeight,
                                 contentWidth: contentWidth, rowInset: rowInset, format: format, scroll: scroll,
                                 onNowId: onNow[row.id], highlighted: gridFocused ? highlighted : nil,
-                                selected: selected, summaries: guide.summaries, onDetails: onDetails,
+                                selected: selected, onDetails: onDetails,
                                 onSelect: { block in
                                     highlighted = block.id
                                     onSelect(block)
@@ -480,7 +478,6 @@ private struct LiveTVGridRow: View {
     let onNowId: String?
     let highlighted: String?
     let selected: String?
-    let summaries: [String: LiveTVProgramSummary]
     let onDetails: ((LiveTVChannel, LiveTVGuideBlock) -> Void)?
     let onSelect: (LiveTVGuideBlock) -> Void
     let onWatch: (LiveTVChannel) -> Void
@@ -518,7 +515,6 @@ private struct LiveTVGridRow: View {
             LiveTVGridCellLabel(
                 block: block, format: format, scroll: scroll, start: start, totalWidth: width,
                 isNow: isNow, isHighlighted: highlighted == block.id, isSelected: selected == block.id,
-                summary: block.shortProgramCount == 0 ? block.program?.mediaItemId.flatMap { summaries[$0] } : nil,
                 accent: row.channel.isLive ? row.channel.liveTint : row.channel.accentColor
             )
             .frame(width: max(0, width - 2), height: rowHeight - 6, alignment: .leading)
@@ -633,7 +629,6 @@ private struct LiveTVGridCellLabel: View {
     let isNow: Bool
     let isHighlighted: Bool
     let isSelected: Bool
-    let summary: LiveTVProgramSummary?
     /// The channel's color, for the edge of what is on now.
     let accent: Color
 
@@ -656,44 +651,29 @@ private struct LiveTVGridCellLabel: View {
                 let narrow = width < (typeSize.isAccessibilitySize ? 180 : 124)
                 let range = block.shownRange
                 let clockChanges = format.zone.secondsFromGMT(for: range.start) != format.zone.secondsFromGMT(for: range.end)
-                HStack(spacing: 8) {
-                    if !clockChanges, typeSize < .xxLarge, width >= LiveTVGridMetrics.thumbnailCellWidth,
-                       let url = summary?.backdropUrl?.liveTVNonblank ?? block.detailProgram?.imageUrl?.liveTVNonblank {
-                        GeometryReader { geo in
-                            LiveTVProgramArtwork(
-                                url: url, thumbhash: summary?.backdropThumbhash, targetWidth: geo.size.height * 16 / 9
-                            )
-                            .frame(width: geo.size.height * 16 / 9, height: geo.size.height)
-                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        }
-                        .aspectRatio(16.0 / 9.0, contentMode: .fit)
-                        .padding(.vertical, 5)
-                        .accessibilityHidden(true)
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(verbatim: title)
-                            .font((narrow ? Font.caption : .subheadline).weight(.semibold))
-                            .marked(block.detailProgram?.mark(onNow: isNow), orElse: .nowhere)
-                            .foregroundStyle(block.isUnlisted ? Color.siloSecondaryText : .siloOnSurface)
-                            .multilineTextAlignment(.leading)
-                            .lineLimit(typeSize.isAccessibilitySize && narrow ? 3 : 2)
-                            .minimumScaleFactor(0.8)
-                            .layoutPriority(1)
-                        if block.isUnlisted {
-                            EmptyView()
-                        } else if !clockChanges, !narrow, block.shortProgramCount == 0, let program = block.program, let line = format.episodeLine(program) {
-                            Text(verbatim: line)
-                                .font(.caption)
-                                .foregroundStyle(Color.siloSecondaryText)
-                                .lineLimit(1)
-                        } else if !narrow {
-                            Text(verbatim: format.timeRange(range.start, range.end))
-                                .font(.caption)
-                                .foregroundStyle(Color.siloSecondaryText)
-                                .lineLimit(typeSize.isAccessibilitySize || clockChanges ? 2 : 1)
-                                .monospacedDigit()
-                                .minimumScaleFactor(0.82)
-                        }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: title)
+                        .font((narrow ? Font.caption : .subheadline).weight(.semibold))
+                        .marked(block.detailProgram?.mark(onNow: isNow), orElse: .nowhere)
+                        .foregroundStyle(block.isUnlisted ? Color.siloSecondaryText : .siloOnSurface)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(typeSize.isAccessibilitySize && narrow ? 3 : 2)
+                        .minimumScaleFactor(0.8)
+                        .layoutPriority(1)
+                    if block.isUnlisted {
+                        EmptyView()
+                    } else if !clockChanges, !narrow, block.shortProgramCount == 0, let program = block.program, let line = format.episodeLine(program) {
+                        Text(verbatim: line)
+                            .font(.caption)
+                            .foregroundStyle(Color.siloSecondaryText)
+                            .lineLimit(1)
+                    } else if !narrow {
+                        Text(verbatim: format.timeRange(range.start, range.end))
+                            .font(.caption)
+                            .foregroundStyle(Color.siloSecondaryText)
+                            .lineLimit(typeSize.isAccessibilitySize || clockChanges ? 2 : 1)
+                            .monospacedDigit()
+                            .minimumScaleFactor(0.82)
                     }
                 }
                 .padding(.horizontal, 8)
