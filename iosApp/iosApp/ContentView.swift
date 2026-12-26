@@ -47,7 +47,7 @@ struct ContentView: View {
     @State private var pendingDeepLink: URL?
     #if !os(tvOS)
     @State private var pendingIssueOwner: HTTPRequestIdentity?
-    private var pendingIssueRevision: UInt64? {
+    private var pendingIssueRevision: UInt? {
         guard let pendingIssueOwner, configuration.owner == pendingIssueOwner else { return nil }
         return deepLinkRevision
     }
