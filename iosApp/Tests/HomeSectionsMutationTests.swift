@@ -606,6 +606,10 @@ final class HomeSectionsMutationTests: XCTestCase {
         XCTAssertEqual(model.sections.first?.items.map(\.contentId), ["sibling"])
         let cached: SectionsResponse? = ResponseCache.shared.get(CacheKey.homeSections)
         XCTAssertEqual(cached?.sections.first?.items.map(\.contentId), ["sibling"])
+
+        let cleared = await model.setWatched(card, played: false)
+        XCTAssertTrue(cleared)
+        XCTAssertEqual(marked, ["recording", "book"], "the card is finished when any edition is")
     }
 
     @MainActor

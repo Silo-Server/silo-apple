@@ -202,7 +202,7 @@ class HomeViewModel {
     /// reconciles replacement Next Up episodes and watched state elsewhere.
     @discardableResult
     func setWatched(_ item: SectionItem, played: Bool) async -> Bool {
-        guard let finishedId = item.identity.finishedId,
+        guard let finishedId = item.identity.finishedId, let target = item.identity.finishedTarget(played),
               pendingWatchedUpdates.insert(finishedId).inserted else {
             return false
         }
@@ -211,7 +211,7 @@ class HomeViewModel {
         actionError = nil
 
         do {
-            try await updateWatchedState(finishedId, played)
+            try await updateWatchedState(target.contentId, played)
 
             // Never join or apply a Home request that began before this
             // mutation. It can carry the old Next Up membership.

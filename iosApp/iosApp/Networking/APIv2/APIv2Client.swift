@@ -691,8 +691,11 @@ struct APIv2Client: Sendable {
 
     /// Membership and watched-state mutations dispatch once, are never
     /// replayed after a refresh, and apply only under the captured owner.
-    func setWatchedState(id: String, included: Bool, auth: CapturedOrdinaryRequestAuth) async throws {
-        try await setMembership(method: included ? "POST" : "DELETE", collection: "watched", id: id, auth: auth)
+    /// For `bookLibraryId` see `FinishedTarget`.
+    func setWatchedState(id: String, included: Bool, bookLibraryId: Int? = nil,
+                         auth: CapturedOrdinaryRequestAuth) async throws {
+        try await setMembership(method: included ? "POST" : "DELETE", collection: "watched", id: id,
+                                query: bookLibraryId.map { ["library_id": String($0)] } ?? [:], auth: auth)
     }
 
     func setFavoriteMembership(id: String, included: Bool, auth: CapturedOrdinaryRequestAuth) async throws {
@@ -709,14 +712,14 @@ struct APIv2Client: Sendable {
         try await setMembership(method: included ? "PUT" : "DELETE", collection: "not-interested", id: id, auth: auth)
     }
 
-    private func setMembership(method: String, collection: String, id: String,
+    private func setMembership(method: String, collection: String, id: String, query: [String: String] = [:],
                                auth: CapturedOrdinaryRequestAuth) async throws {
         try await gate()
         let identity = try await checkedProfileIdentity(auth)
         let raw = try await tokenStore.withOwnerFence(auth) {
             try await mapErrors {
                 try await http.requestData(method: method, path: "/api/v2/\(collection)/\(try catalogPathSegment(id))",
-                    requestIdentity: identity, expectedAccount: auth.account, expectedAuth: auth)
+                    query: query, requestIdentity: identity, expectedAccount: auth.account, expectedAuth: auth)
             }
         }
         try Task.checkCancellation()

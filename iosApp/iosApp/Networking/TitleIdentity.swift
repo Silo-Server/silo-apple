@@ -35,12 +35,24 @@ struct TitleIdentity: Hashable {
     /// Favorites, watchlist, rating, Not Interested and collections.
     var personalId: String { workId ?? contentId }
 
-    /// A book ID can mark an ebook or clear every edition. Only offer
-    /// Finished when the card identifies the recording the app would play.
+    /// What a card's Finished stands for: on a book the recording the app
+    /// would play. Nil without one, and the card then offers no Finished.
     var finishedId: String? {
         guard SiloMediaType.isBook(type) else { return contentId }
         guard case .audiobook(let editionId) = playback else { return nil }
         return editionId
+    }
+
+    /// What a card in `libraryId` names when it is marked finished or not.
+    ///
+    /// A book is marked by its recording, because the server would choose the
+    /// edition its Play button opens, which can be an ebook. Its card shows
+    /// Finished when any edition is, so taking that away names the book and
+    /// clears them all.
+    func finishedTarget(_ finished: Bool, in libraryId: Int? = nil) -> FinishedTarget? {
+        guard let finishedId else { return nil }
+        guard !finished, SiloMediaType.isBook(type) else { return FinishedTarget(contentId: finishedId) }
+        return FinishedTarget(contentId: contentId, bookLibraryId: libraryId)
     }
 
     /// Also invalidate the book page when a recording changes.
@@ -69,6 +81,14 @@ struct TitleIdentity: Hashable {
         if SiloMediaType.isBook(type) { return book?.formats.contains(.audiobook) ?? true }
         return !SiloMediaType.isEbook(type)
     }
+}
+
+/// The item a Finished mark goes to.
+struct FinishedTarget: Hashable {
+    let contentId: String
+    /// The library a book's card is in. Only with a book's own ID: a server
+    /// without books refuses the parameter.
+    var bookLibraryId: Int? = nil
 }
 
 /// What Play does on a title, with the ID the player takes.
