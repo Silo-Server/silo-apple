@@ -140,6 +140,24 @@ extension APIv2Client {
         let body = try encoder.encode(APIv2DownloadStatusBody(event: event))
         let response = try await downloadRegistryRequest(method: "PATCH", path: "/api/v2/downloads/\(segment)",
             body: body, auth: auth)
+        return try Self.downloadEntry(id, in: response)
+    }
+
+    // MARK: prepareDownloadAgain (natural_idempotent)
+
+    /// Asks for an entry's prepared file again after the server cleaned it
+    /// up. The entry returns to `preparing`; one whose file is still there
+    /// comes back unchanged, and one that can't be served answers 409.
+    func prepareDownloadAgain(id: String, auth: CapturedOrdinaryRequestAuth) async throws -> APIv2DownloadEntry {
+        guard let segment = CatalogPathSegment.encode(id), !id.isEmpty else {
+            throw DownloadRegistryError.invalidRequest
+        }
+        let response = try await downloadRegistryRequest(method: "POST", path: "/api/v2/downloads/\(segment)/prepare",
+            auth: auth)
+        return try Self.downloadEntry(id, in: response)
+    }
+
+    private static func downloadEntry(_ id: String, in response: HTTPRawResponse) throws -> APIv2DownloadEntry {
         guard response.statusCode == 200 else { throw APIv2Error.httpStatus(response.statusCode) }
         guard let entry = try? HTTPClient.makeJSONDecoder().decode(APIv2DownloadEntry.self, from: response.data),
               entry.id == id, entry.isUsable else {
@@ -274,6 +292,10 @@ extension APIv2Client {
     static func downloadRegistryFailure(_ error: Error) -> DownloadRegistryFailure {
         switch error {
         case APIv2Error.serverUpdateRequired:
+            return .notApplied
+        // The stored PIN proof is stale: refused before any write, and taken
+        // once the viewer enters the PIN.
+        case APIv2Error.problem(let problem) where problem.identifier == HTTPClient.profileVerificationRequiredProblem:
             return .notApplied
         case APIv2Error.problem(let problem):
             return downloadRegistryFailure(status: problem.status)
