@@ -571,30 +571,31 @@ final class TVContinueWatchingPlaybackMetadataStore {
     /// a codec it fits, or stand in for a missing one.
     private static func audioLabel(_ track: AudioTrack?, codec: String?) -> String? {
         if audioFormat(in: track?.profile) == atmosLabel { return atmosLabel }
-        let label = DetailPlaybackFormatting.normalizedAudioCodec(codec)
+        let label = audioFormat(in: codec)
         let titled = audioFormat(in: track?.title) ?? audioFormat(in: track?.embeddedTitle)
         switch label {
         case nil:
-            return titled
+            return titled ?? DetailPlaybackFormatting.normalizedAudioCodec(codec)
         case "EAC3", "TrueHD":
             return titled == atmosLabel ? atmosLabel : label
         case "DTS":
-            return [audioFormat(in: codec), titled].contains(dtsHDLabel) ? dtsHDLabel : label
+            return titled == dtsHDLabel ? dtsHDLabel : label
         default:
             return label
         }
     }
 
-    /// The first format of the server's order that `text` names.
+    /// Match the server's normalizeAudioCandidates order for both codecs and titles.
+    private static let audioFormats = [
+        ("atmos", atmosLabel), ("truehd", "TrueHD"),
+        ("dts-hd", dtsHDLabel), ("dts:x", dtsHDLabel), ("dtsx", dtsHDLabel), ("dts", "DTS"),
+        ("eac3", "EAC3"), ("e-ac-3", "EAC3"), ("dd+", "EAC3"), ("ac3", "AC3"), ("ac-3", "AC3"),
+        ("aac", "AAC"), ("flac", "FLAC"),
+    ]
+
     private static func audioFormat(in text: String?) -> String? {
         guard let text = text?.lowercased() else { return nil }
-        let formats = [
-            ("atmos", atmosLabel), ("truehd", "TrueHD"),
-            ("dts-hd", dtsHDLabel), ("dts:x", dtsHDLabel), ("dtsx", dtsHDLabel), ("dts", "DTS"),
-            ("eac3", "EAC3"), ("e-ac-3", "EAC3"), ("dd+", "EAC3"), ("ac3", "AC3"), ("ac-3", "AC3"),
-            ("aac", "AAC"), ("flac", "FLAC"),
-        ]
-        return formats.first { text.contains($0.0) }?.1
+        return audioFormats.first { text.contains($0.0) }?.1
     }
 
     private static func compactAudioLayout(_ track: AudioTrack?) -> String? {
