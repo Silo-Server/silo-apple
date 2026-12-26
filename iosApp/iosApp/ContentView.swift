@@ -91,8 +91,11 @@ struct ContentView: View {
         // flow; the flow's root is rebuilt for the account that opens
         // (`profileFlowRoot`) rather than the whole stack mid-switch.
         if router.authState == .needsProfile { return "profileSelection" }
-        if router.isReceivingCompanionSetup { return router.companionRoot }
-        return serverRegistry.activeServerId
+        let serverId = router.isReceivingCompanionSetup ? router.companionRoot : serverRegistry.activeServerId
+        // Home is still there while it fades out into the profile flow. With
+        // the same identity, a profile opened before the fade ends would get
+        // it back, the last profile's rows included.
+        return serverId.map { "\($0)#\(router.profileFlowRevision)" }
     }
 
     private var presentedContent: some View {
@@ -285,9 +288,7 @@ struct ContentView: View {
             audioStore.dismissFullPlayer()
             Task { await audioStore.player.close() }
             // The picker stays up even with one profile left. Opening that
-            // profile at once would move the person to it unasked, and
-            // returns to Home fast enough that the previous profile's
-            // screens are kept.
+            // profile at once would move the person to it unasked.
             router.pickerRequestedByPerson = true
             router.showProfileSelection()
         }
