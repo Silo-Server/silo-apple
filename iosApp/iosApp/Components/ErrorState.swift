@@ -10,6 +10,16 @@ struct ErrorState: Equatable {
     /// Set when the failure is a version mismatch between this app and the
     /// server; `message` then carries the matching update copy.
     let updateRequirement: UpdateRequirement?
+    /// The request got no answer at all.
+    private let isConnectionFailure: Bool
+
+    /// The connection or the server was in trouble, so the same request can
+    /// succeed once the server is back. `isTransient` is also true for errors
+    /// that an outage does not explain: a rate limit, or an answer the app
+    /// could not read.
+    var endsWithOutage: Bool {
+        isTransient && statusCode != 429 && (statusCode != nil || isConnectionFailure)
+    }
 
     /// A 401: the refresh flow has given up and the user must re-authenticate.
     /// A 403 is a permission or policy denial, not session expiry; see
@@ -37,9 +47,11 @@ struct ErrorState: Equatable {
         self.statusCode = statusCode
         self.message = message
         self.updateRequirement = updateRequirement
+        self.isConnectionFailure = false
     }
 
     init(_ error: Error) {
+        if case HTTPError.network = error { isConnectionFailure = true } else { isConnectionFailure = false }
         if let requirement = UpdateRequirement(error) {
             self.statusCode = (error as? HTTPError)?.statusCode ?? Self.statusCode(v2: error)
             self.message = requirement.message

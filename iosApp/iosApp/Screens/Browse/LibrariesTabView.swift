@@ -512,6 +512,7 @@ struct LibrariesTabView: View {
                         .environment(\.libraryPageReloadRequest, tab == .library ? browseReloadRequests : nil)
                         .environment(\.libraryPageRefreshCount, $countRefreshes)
                         .environment(\.libraryPageFilteredCount, filteredCountBinding(for: tab, library: activeLibrary))
+                        .environment(\.isPageShown, isSelected)
                         .opacity(isSelected ? 1 : 0)
                         .allowsHitTesting(isSelected)
                         .accessibilityHidden(!isSelected)

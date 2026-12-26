@@ -509,7 +509,7 @@ struct SavedListView: View {
                 if !isFavorites, let error = tvModel.error {
                     // A focus section, so Down from the left-aligned pills
                     // reaches the centered button.
-                    ErrorView(state: error, onRetry: retryMatches)
+                    ErrorView(state: error, onRetry: retryMatches, onRetryInPlace: { Task { await tvModel.loadMatches() } })
                         .focusSection()
                 } else if let visibleItems, visibleItems.isEmpty {
                     if isFavorites {

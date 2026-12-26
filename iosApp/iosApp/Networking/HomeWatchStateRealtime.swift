@@ -7,10 +7,37 @@ enum HomeWatchStateRealtime {
     private nonisolated static let wireProtocol = "silo.events.v2"
     private static let changed = Notification.Name("silo.watchStateInvalidated")
 
-    static func observe(onChange: () -> Void) async {
-        for await _ in NotificationCenter.default.notifications(named: changed) {
+    /// The foreground session owns this state. A recovery during negotiation
+    /// belongs to the next subscription, even if a connection attempt fails.
+    @MainActor
+    private final class Connection {
+        var recoveryID: Int?
+        var wait: Task<Void, Never>?
+
+        func waitToConnect(seconds: Int) async -> Bool {
+            let pause = Task { _ = try? await Task.sleep(for: .seconds(seconds)) }
+            wait = pause
+            await withTaskCancellationHandler { await pause.value } onCancel: { pause.cancel() }
+            if wait == pause { wait = nil }
+            return pause.isCancelled
+        }
+    }
+
+    private static weak var connecting: Connection?
+
+    static func serverIsBack(recoveryID: Int) {
+        connecting?.recoveryID = recoveryID
+        connecting?.wait?.cancel()
+        // A server may answer HTTP but never accept the socket. Send the
+        // refresh now and tag a later subscription with the same recovery.
+        NotificationCenter.default.post(name: changed, object: recoveryID)
+    }
+
+    /// A nil ID is an independent watch-state change or subscription.
+    static func observe(onChange: (Int?) -> Void) async {
+        for await notification in NotificationCenter.default.notifications(named: changed) {
             guard !Task.isCancelled else { break }
-            onChange()
+            onChange(notification.object as? Int)
         }
     }
 
@@ -71,6 +98,8 @@ enum HomeWatchStateRealtime {
     /// Track both generations during the short overlap. A retiring socket's
     /// close callback must never reconnect or invalidate its successor.
     static func run(configuration: SessionConfiguration, generation: UInt64) async {
+        let connection = Connection()
+        connecting = connection
         let tokens = TokenStore.shared
         guard await HTTPClient.shared.waitForRequestDispatchOpen(),
               let owner = await tokens.captureOrdinaryRequestAuth(),
@@ -81,25 +110,27 @@ enum HomeWatchStateRealtime {
         let api = SiloAPI.shared.apiV2Client
         var channels = ["user_state"]
         var negotiationFailures = 0
+        var gap = false
         while !Task.isCancelled {
             do {
                 let capability: Capability = try await tokens.withOwnerFence(owner) {
                     try await api.requestGet("/api/v2/events/capabilities")
                 }
-                guard capability.state == "available", capability.allowed != false else { return }
-                channels = ["user_state", "user_settings"].filter(capability.channels.contains)
+                let isOffered = capability.state == "available" && capability.allowed != false
+                channels = isOffered ? ["user_state", "user_settings"].filter(capability.channels.contains) : []
                 channels = Array(channels.prefix(max(0, capability.maxRequestedChannels)))
                 break
             } catch let error as APIv2Error where error.indicatesMissingEndpoint {
                 break
             } catch {
                 guard tokens.ownerSnapshot.matches(owner), generation == configuration.generation else { return }
-                let delay = 1 << min(negotiationFailures, 5)
-                negotiationFailures += 1
-                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                gap = true
+                let wasCutShort = await connection.waitToConnect(seconds: 1 << min(negotiationFailures, 5))
+                negotiationFailures = wasCutShort ? 0 : negotiationFailures + 1
             }
         }
-        guard !channels.isEmpty, !Task.isCancelled, generation == configuration.generation else { return }
+        guard !Task.isCancelled, generation == configuration.generation else { return }
+        guard !channels.isEmpty else { return }
         let options = URLSessionConfiguration.ephemeral
         options.httpCookieStorage = nil
         options.httpShouldSetCookies = false
@@ -109,7 +140,6 @@ enum HomeWatchStateRealtime {
         var reads = [UUID: Task<Void, Never>]()
         var current: (id: UUID, channels: Set<String>)?
         var recent = [String]()
-        var gap = negotiationFailures > 0
         var failures = 0
         var lastAccessChange: ContinuousClock.Instant?
         defer {
@@ -120,7 +150,9 @@ enum HomeWatchStateRealtime {
         func connect(delay: Int = 0) {
             let id = UUID()
             reads[id] = Task {
-                if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+                // A request sent as the server comes back can still be lost. The
+                // next one must not wait as long as the outage had made it.
+                if delay > 0, await connection.waitToConnect(seconds: delay) { failures = 0 }
                 guard !Task.isCancelled else { return }
                 await readSocket(session: session, owner: owner, profile: profile, channels: channels) {
                     output.yield((id, $0))
@@ -138,8 +170,10 @@ enum HomeWatchStateRealtime {
                     if !old.channels.isSubset(of: subscribed) { gap = true }
                     reads.removeValue(forKey: old.id)?.cancel()
                 } else if subscribed.contains("user_state") {
-                    NotificationCenter.default.post(name: changed, object: nil)
+                    NotificationCenter.default.post(name: changed, object: connection.recoveryID)
                 }
+                connection.recoveryID = nil
+                if connecting === connection { connecting = nil }
                 failures = 0
                 current = (id, subscribed)
                 if gap { configuration.invalidateSettings(afterGap: true) }
@@ -168,6 +202,7 @@ enum HomeWatchStateRealtime {
                     // Edits can land before the next subscription.
                     gap = true
                 }
+                if current == nil { connecting = connection }
                 if accessChanged {
                     for read in reads.values { read.cancel() }
                     reads.removeAll()
