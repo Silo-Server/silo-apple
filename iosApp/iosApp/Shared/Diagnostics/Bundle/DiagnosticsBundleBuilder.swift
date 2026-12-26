@@ -273,11 +273,15 @@ struct DiagnosticsBundleBuilder {
                 var safeAttributes = line.attrs?.filter { key, value in
                     registered[key]?.accepts(value) == true
                 }
-                if line.cat == .network,
-                   case .string(let path) = safeAttributes?["path"] {
-                    safeAttributes?["path"] = .string(DiagnosticsPathTemplate.template(path))
-                }
+                let capturedPath = safeAttributes?["path"]
                 safeAttributes = safeAttributes?.mapValues(sanitizeHostedJSONValue)
+                // After the general pass, which hides every path. A route is
+                // made only of the app's own words, so it needs no other check.
+                if line.cat == .network, case .string(let path) = capturedPath {
+                    safeAttributes?["path"] = .string(
+                        DiagnosticsPathTemplate.hostedRoute(path) ?? "[redacted_path]"
+                    )
+                }
                 let sanitized = DiagnosticsLogLine(
                     ts: line.ts,
                     run: line.run,

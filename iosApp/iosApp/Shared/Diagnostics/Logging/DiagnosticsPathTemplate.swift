@@ -59,6 +59,80 @@ enum DiagnosticsPathTemplate {
             || opaqueSegmentRegex.firstMatch(in: value, range: range) != nil
     }
 
+    // MARK: - Hosted route
+
+    /// The route in a captured `network.path`, for a hosted report: `{id}` in
+    /// every place that isn't fixed text of a route the app requests. Nil when
+    /// the value isn't an API path, such as a file path or a URL.
+    ///
+    /// Matched against whole routes, because neither the shape of a segment
+    /// nor the word in it can tell a route from a title or a username.
+    static func hostedRoute(_ path: String) -> String? {
+        guard path.hasPrefix("/"), !path.contains("?"), !path.contains("#") else { return nil }
+        let segments = path.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
+        guard let api = segments.lastIndex(of: "api") else { return nil }
+        let request = Array(segments[(api + 1)...])
+        guard request.first == "v1" || request.first == "v2" else { return nil }
+        let matches = (hostedRoutes[request.count] ?? []).filter { route in
+            zip(route, request).allSatisfy { $0 == $1 || $0 == placeholder }
+        }
+        func fixedCount(_ route: [Substring]) -> Int { zip(route, request).count { $0 == $1 && $0 != placeholder } }
+        let route = matches.max { fixedCount($0) < fixedCount($1) }
+        let kept = request.enumerated().map { index, segment in
+            index == 0 || route?[index] == segment ? String(segment) : placeholder
+        }
+        // Before the API root is the address of the owner's reverse proxy.
+        return "/" + (segments[..<api].map { _ in placeholder } + ["api"] + kept).joined(separator: "/")
+    }
+
+    /// Every route the app requests, by length, from the API version on. The
+    /// emission rules hide some fixed text too, such as `profile-avatars`.
+    private static let hostedRoutes: [Int: [[Substring]]] = {
+        let mutations = APIv2MutationCatalog.operations.map { String($0.template.dropFirst("/api/".count)) }
+        let others = otherRoutes.split(whereSeparator: \.isWhitespace).map { "v2/\($0)" }
+        let routes: [[Substring]] = (mutations + others + ["v1/health"]).map { route in
+            route.split(separator: "/").map {
+                $0.hasPrefix("{") || isEmissionPrivateSegment(String($0)) ? placeholder[...] : $0
+            }
+        }
+        return Dictionary(grouping: routes, by: \.count)
+    }()
+
+    /// The routes that aren't in `APIv2MutationCatalog`. A new one left out
+    /// only reads as `{id}` in a hosted report.
+    private static let otherRoutes = """
+        account/identities account/identities/link-complete account/identities/link-credentials
+        account/identities/link-network account/identities/link-ticket account/me account/password
+        account/password/capability admin/catalog/capabilities admin/items/{id}/files
+        admin/items/{id}/images admin/items/{id}/match/hints admin/items/{id}/metadata-translation/jobs
+        admin/jobs/{id} auth/device auth/device/approve auth/device/cancel auth/device/capability
+        auth/device/poll auth/device/start auth/external-sign-in/capabilities auth/login
+        auth/network/{id}/sign-in auth/oauth/capabilities auth/oauth/complete auth/oauth/{id}/native/start
+        auth/providers auth/refresh auth/sessions auth/signup calendar capabilities/direct-connections
+        capabilities/downloads capabilities/metadata-ai capabilities/not-interested
+        capabilities/password-reset capabilities/ratings capabilities/title-allowances
+        capabilities/unavailable-episodes catalog catalog/box-sets catalog/box-sets/{id} catalog/filters
+        catalog/items/{id} catalog/items/{id}/box-set catalog/items/{id}/collections
+        catalog/items/{id}/request-state catalog/items/{id}/unavailable-episodes catalog/letters
+        catalog/people catalog/people/{id} catalog/search/capabilities catalog/series/{id}/seasons
+        catalog/series/{id}/seasons/{id}/episodes catalog/themes/capabilities collections/capabilities
+        collections/{id}/items/{id} devices/push/apple/capabilities devices/push/apple/retire
+        diagnostics/capabilities downloads/{id}/file downloads/{id}/manifest events/capabilities events/ws
+        events/ws-ticket favorites home/capabilities home/layout home/sections home/sections/{id}/items
+        images/capabilities library/{id}/collections library/{id}/sections notifications/sync
+        onboarding/flow onboarding/state password-resets playback/connection
+        playback/sessions/control/capabilities playback/sessions/{id}/control/ws profile/sections
+        profile/sections/settings profiles/avatar-catalog profiles/{id}/avatar progress
+        recommendations/discover recommendations/similar/{id} requests/detail/{id}/{id} requests/discover
+        requests/discover/rows/{id} requests/mine requests/search requests/status sections/recipes
+        settings/contract/capabilities settings/overlay-config settings/values/effective
+        shuffles/capabilities subtitles/ai/jobs/{id} subtitles/ai/quota subtitles/ai/status
+        subtitles/providers/status subtitles/stored/{id}/metadata subtitles/sync/status subtitles/{id}
+        subtitles/{id}/sync system/connections system/identity system/info system/setup theme/branding
+        user/libraries watch-together/capabilities watch-together/rooms/{id}/picker
+        watch-together/rooms/{id}/ws watch/{id} watch/{id}/trickplay watchlist
+        """
+
     // MARK: - Emission rules
 
     /// Emission-time entry point: the templated path of `url`, with any query

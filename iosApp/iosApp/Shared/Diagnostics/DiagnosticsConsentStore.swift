@@ -272,8 +272,6 @@ final class DiagnosticsConsentStore {
         ).mode != .never
     }
 
-    #if DEBUG
-    /// Test hook; the app removes by server with `remove(serverInstanceID:)`.
     func remove(binding: DiagnosticsBinding) {
         lock.lock()
         defer {
@@ -289,7 +287,6 @@ final class DiagnosticsConsentStore {
         history.removeValue(forKey: binding.storageKey)
         saveSentHistory(history)
     }
-    #endif
 
     func remove(serverInstanceID: String) {
         lock.lock()

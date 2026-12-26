@@ -19,7 +19,9 @@ final class AuthService: @unchecked Sendable {
     private let httpClient: HTTPClient
     private let tokenStore: TokenStore
     private let accounts: AccountStore
-    private let purgeDiagnostics: @Sendable (String) async -> Bool
+    /// Erases the diagnostics of one server user, or the whole server's
+    /// without one.
+    private let purgeDiagnostics: @Sendable (_ serverID: String, _ serverUserID: String?) async -> Bool
     /// Turns the signed-out account's push registration off
     /// (`ApplePushRegistrationCoordinator.unregister(signingOutActiveAccount:)`).
     private let unregisterPush: @Sendable (String) async -> Void
@@ -67,9 +69,13 @@ final class AuthService: @unchecked Sendable {
         tokenStore: TokenStore = .shared,
         defaults: SharedDefaults = .shared,
         accounts: AccountStore = .shared,
-        purgeDiagnostics: @escaping @Sendable (String) async -> Bool = { serverID in
+        purgeDiagnostics: @escaping @Sendable (_ serverID: String, _ serverUserID: String?) async -> Bool = { serverID, serverUserID in
             #if os(iOS) || os(tvOS)
-            return DiagnosticsCoordinator.shared.purgeDiagnosticsForServerRegistryID(serverID)
+            guard let serverUserID else {
+                return await DiagnosticsCoordinator.shared.purgeDiagnosticsForServerRegistryID(serverID)
+            }
+            return await DiagnosticsCoordinator.shared.purgeDiagnostics(
+                ofAccountUser: serverUserID, onServer: serverID, wasInUse: true)
             #else
             return true
             #endif
@@ -1147,8 +1153,23 @@ final class AuthService: @unchecked Sendable {
             if let localAccountID = signedOut.localAccountId {
                 launchPreferences.clearRememberedProfile(forAccount: localAccountID)
             }
-            if let serverID {
-                diagnosticsRemoved = await purgeDiagnostics(serverID)
+            if let serverID, signedOut.serverId == serverID {
+                if let userID = signedOut.serverUserId {
+                    diagnosticsRemoved = await purgeDiagnostics(serverID, userID)
+                }
+                // A missing record still has an owner. Only a readable index
+                // after removal proves there are no other accounts to protect.
+                if signedOut.durable, signedOut.localAccountId != nil,
+                   let index = try? accounts.loadIndex(),
+                   !index.entries.contains(where: { $0.serverId == serverID }) {
+                    let serverCleared = await purgeDiagnostics(serverID, nil)
+                    diagnosticsRemoved = diagnosticsRemoved && serverCleared
+                } else if signedOut.serverUserId == nil {
+                    #if os(iOS) || os(tvOS)
+                    await DiagnosticsCoordinator.shared.purgeSessionDiagnostics()
+                    diagnosticsRemoved = signedOut.localAccountId == nil
+                    #endif
+                }
             }
             await clearAllCaches()
             await httpClient.endIdentityTransition(lease)

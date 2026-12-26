@@ -142,6 +142,9 @@ enum AccountSessions {
             await ApplePushRegistrationCoordinator.shared.unregister(serverID: serverId, signingOutActiveAccount: true)
         }
         #endif
+        // The selected account when its login expired: none is loaded then.
+        let requestAccount = await tokenStore.requestAccountId(onServer: serverId)
+        let wasInUse = ServerRegistry.shared.activeServerId == serverId && requestAccount == localAccountId
         let result = await tokenStore.signOutInactiveAccount(account)
         guard result.durable else {
             #if os(iOS)
@@ -152,6 +155,13 @@ enum AccountSessions {
         removed = true
         ProfileLaunchPreferences.shared.clearRememberedProfile(forAccount: localAccountId)
         revoke(account)
+        #if os(iOS) || os(tvOS)
+        if let userID = account.serverUserId {
+            guard await DiagnosticsCoordinator.shared.purgeDiagnostics(
+                ofAccountUser: userID, onServer: serverId, wasInUse: wasInUse
+            ) else { return .diagnosticsCleanupFailed }
+        }
+        #endif
         return .completed
     }
 

@@ -61,7 +61,7 @@ final class ExpiredAccountSwitchTests: XCTestCase {
 
         let auth = AuthService(
             serverRegistry: registry, launchPreferences: preferences, httpClient: http, tokenStore: tokens,
-            defaults: defaults, accounts: accounts, purgeDiagnostics: { _ in true },
+            defaults: defaults, accounts: accounts, purgeDiagnostics: { _, _ in true },
             unregisterPush: { _ in }, restorePush: { _ in }
         )
         let stores = AccountSessions.Stores(
