@@ -56,6 +56,30 @@ final class AetherSubtitleOverlayFillLayoutTests: XCTestCase {
         XCTAssertGreaterThan(two.text.height, one.text.height * 1.8, "the second cue adds a line above the first")
     }
 
+    /// The second language would land on a line its author placed, which
+    /// nothing moves out of the way.
+    func testASecondLanguageStaysAtItsUsualPlaceBesideAnAuthoredLine() async throws {
+        var moved = SubtitleAppearance.default
+        moved.placement.setHeight(100)
+        let drawn = try await drawnSubtitle(
+            "AUTHORED", cueSettings: "line:50%", secondary: "SECOND", appearance: moved,
+            surface: CGSize(width: 600, height: 337), gravity: .resizeAspect
+        )
+        XCTAssertGreaterThan(drawn.text.minY, 100, "nothing is drawn at the top, where the viewer put other text")
+    }
+
+    /// Two places for the text at once would say nothing about either.
+    func testNoSampleShowsWhileAnAuthoredLineIsOnScreen() async throws {
+        var low = SubtitleAppearance.default
+        low.placement.setHeight(0)
+        let drawn = try await drawnSubtitle(
+            "AUTHORED", cueSettings: "line:10%", appearance: low, isMoving: true,
+            surface: CGSize(width: 600, height: 337), gravity: .resizeAspect
+        )
+        // The outline crosses a column twice, two points thick; letters fill more.
+        XCTAssertLessThanOrEqual(drawn.lowerHalfColumn, 8)
+    }
+
     private func assertFillKeepsTheLineAboveTheBottom(live: Bool) async throws {
         let surface = CGSize(width: 600, height: 200)
         let drawn = try await drawnSubtitle("SUBTITLE LINE", live: live, surface: surface, gravity: .resizeAspectFill)
@@ -73,9 +97,13 @@ final class AetherSubtitleOverlayFillLayoutTests: XCTestCase {
     private func drawnSubtitle(
         _ lines: String...,
         live: Bool = false,
+        cueSettings: String = "",
+        secondary: String? = nil,
+        appearance: SubtitleAppearance = .default,
+        isMoving: Bool = false,
         surface: CGSize,
         gravity: AVLayerVideoGravity
-    ) async throws -> (pictureSize: CGSize, text: CGRect) {
+    ) async throws -> (pictureSize: CGSize, text: CGRect, lowerHalfColumn: Int) {
         let controller = try AetherPlaybackController()
         defer { controller.stop() }
         let engine = controller.engine
@@ -83,7 +111,9 @@ final class AetherSubtitleOverlayFillLayoutTests: XCTestCase {
 
         let window = try makeTestWindow(frame: CGRect(origin: .zero, size: surface))
         window.rootViewController = UIHostingController(
-            rootView: SurfaceWithSubtitles(controller: controller, liveCues: liveCues).ignoresSafeArea()
+            rootView: SurfaceWithSubtitles(
+                controller: controller, liveCues: liveCues, appearance: appearance, isMoving: isMoving
+            ).ignoresSafeArea()
         )
         window.isHidden = false
         defer { window.isHidden = true; window.rootViewController = nil }
@@ -102,13 +132,14 @@ final class AetherSubtitleOverlayFillLayoutTests: XCTestCase {
 
         // The cue arrives after the picture's size is known, so the overlay
         // lays it out with that size in hand.
-        let sidecar = FileManager.default.temporaryDirectory.appendingPathComponent("fill-\(UUID().uuidString).srt")
+        let sidecar = FileManager.default.temporaryDirectory.appendingPathComponent("fill-\(UUID().uuidString).vtt")
         defer { try? FileManager.default.removeItem(at: sidecar) }
         if live {
             liveCues.cues = lines.map { LiveSubtitleCue(text: $0, startMs: 0, endMs: 10_000) }
         } else {
-            let srt = lines.enumerated().map { "\($0.offset + 1)\n00:00:00,000 --> 00:00:10,000\n\($0.element)\n\n" }.joined()
-            try srt.write(to: sidecar, atomically: true, encoding: .utf8)
+            liveCues.secondary = secondary.map { [LiveSubtitleCue(text: $0, startMs: 0, endMs: 10_000)] } ?? []
+            let vtt = "WEBVTT\n\n" + lines.map { "00:00:00.000 --> 00:00:10.000 \(cueSettings)\n\($0)\n\n" }.joined()
+            try vtt.write(to: sidecar, atomically: true, encoding: .utf8)
             let appID = SubtitleTrackIdSpace.makeSidecarTrackId(urlIndex: 3)
             controller.addExternalSubtitleTrack(ExternalSubtitleTrack(url: sidecar), appTrackID: appID)
             controller.selectSubtitleTrack(id: appID)
@@ -125,12 +156,13 @@ final class AetherSubtitleOverlayFillLayoutTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(50))
             text = lightPixelBounds(in: window)
         }
-        return (pictureSize, try XCTUnwrap(text, "the subtitle is drawn on screen"))
+        return (pictureSize, try XCTUnwrap(text?.bounds, "the subtitle is drawn on screen"), text?.lowerHalfColumn ?? 0)
     }
 
     /// The smallest rectangle around the window's near-white pixels, in
-    /// points, or nil when it has none.
-    private func lightPixelBounds(in window: UIWindow) -> CGRect? {
+    /// points, and the most of them in one column of the lower half, or nil
+    /// when it has none.
+    private func lightPixelBounds(in window: UIWindow) -> (bounds: CGRect, lowerHalfColumn: Int)? {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         let image = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
@@ -146,16 +178,20 @@ final class AetherSubtitleOverlayFillLayoutTests: XCTestCase {
             context?.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
         }
         var minX = width, maxX = -1, minY = height, maxY = -1
+        var columns = [Int](repeating: 0, count: width)
         for y in 0..<height {
             for x in 0..<width {
                 let index = (y * width + x) * 4
                 guard pixels[index] > 200, pixels[index + 1] > 200, pixels[index + 2] > 200 else { continue }
                 minX = min(minX, x); maxX = max(maxX, x)
                 minY = min(minY, y); maxY = max(maxY, y)
+                if y > height / 2 { columns[x] += 1 }
             }
         }
         guard maxX >= 0 else { return nil }
-        return CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
+        // Not the outline's own sides, which are as tall as the text.
+        return (CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1),
+                columns[(width / 2 - 40)...(width / 2 + 40)].max() ?? 0)
     }
 }
 
@@ -164,12 +200,16 @@ final class AetherSubtitleOverlayFillLayoutTests: XCTestCase {
 @Observable
 private final class LiveCues {
     var cues: [LiveSubtitleCue] = []
+    var secondary: [LiveSubtitleCue] = []
 }
 
 /// The player's surface under its subtitle overlay.
 private struct SurfaceWithSubtitles: View {
     let controller: AetherPlaybackController
     let liveCues: LiveCues
+    var appearance = SubtitleAppearance.default
+    var isMoving = false
+    @State private var measurement = SubtitleStackMeasurement()
 
     var body: some View {
         ZStack {
@@ -184,9 +224,11 @@ private struct SurfaceWithSubtitles: View {
                 primaryUsesMovieTimeline: true,
                 secondaryUsesMovieTimeline: true,
                 livePrimaryCues: liveCues.cues,
-                liveSecondaryCues: [],
-                appearance: .default,
-                subtitleSyncMs: 0
+                liveSecondaryCues: liveCues.secondary,
+                appearance: appearance,
+                subtitleSyncMs: 0,
+                isMoving: isMoving,
+                measurement: isMoving ? measurement : nil
             )
         }
     }

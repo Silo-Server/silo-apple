@@ -453,6 +453,29 @@ final class SubtitleMoveSessionTests: XCTestCase {
         }
     }
 
+    /// A second language keeps clear of a main track that cannot move, so
+    /// there is nothing to move.
+    func testATrackWithItsOwnPlacesCannotBeMovedEvenWithASecondLanguage() async throws {
+        let harness = try await movableHarness()
+        let player = PlayerViewModel(settings: harness.settings)
+        defer { player.cleanup() }
+        for (codec, expected) in [
+            ("subrip", SubtitleMoveAvailability.available), ("mov_text", .available), ("eia_608", .available),
+            ("dvb_teletext", .fixedTrack), ("hdmv_pgs_subtitle", .fixedTrack),
+        ] {
+            player.subtitleTracks = [PlayerTrack(
+                trackId: 7, kind: .sub, title: nil, lang: "en", codec: codec, audioChannelCount: nil, bitrate: nil,
+                isDefault: false, isForced: false, isHearingImpaired: false, isExternal: false, isSelected: true,
+                ffIndex: 7, srcId: nil
+            )]
+            player.selectedSubtitleId = 7
+            player.selectedSecondarySubtitleId = nil
+            XCTAssertEqual(player.subtitleMoveAvailability, expected, codec)
+            player.selectedSecondarySubtitleId = 8
+            XCTAssertEqual(player.subtitleMoveAvailability, expected, codec)
+        }
+    }
+
     func testARefusalSparesANewerMove() async throws {
         let harness = try await movableHarness()
         let newer = SubtitlePlacement(preset: .top, x: 0, y: 90)

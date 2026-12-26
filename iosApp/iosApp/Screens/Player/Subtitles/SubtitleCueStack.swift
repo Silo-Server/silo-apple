@@ -29,6 +29,12 @@ final class SubtitleCueStack {
         cue.placement == nil && !caption(cue).isEmpty
     }
 
+    /// Whether `cue` is drawn where its author or format puts it.
+    static func isPlaced(_ cue: SubtitleCue) -> Bool {
+        if case .image = cue.body { return true }
+        return cue.placement != nil
+    }
+
     /// `cues`, all of which ``stacks(_:)``, one per caption text, bottom first.
     func bottomUp(_ cues: [SubtitleCue]) -> [SubtitleCue] {
         var seen = Set<String>()

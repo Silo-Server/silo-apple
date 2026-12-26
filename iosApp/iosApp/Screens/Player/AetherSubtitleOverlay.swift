@@ -31,6 +31,9 @@ struct AetherSubtitleOverlay: View {
     /// Learns where the text is, or where a line would be when nothing is
     /// showing.
     var measurement: SubtitleStackMeasurement?
+    /// Whether every primary cue has a place of its own. The secondary then
+    /// stays where it does not cover them.
+    var primaryIsFixed = false
 
     @Environment(\.subtitleSafeInsets) private var safeInsets
     @Environment(\.layoutDirection) private var layoutDirection
@@ -82,7 +85,6 @@ struct AetherSubtitleOverlay: View {
                 ? max(0, bottomObstruction - (geometry.size.height - textRect.maxY)) + 8
                 : 0
             let placement = appearance.placement
-            let drawsStack = measurement != nil || placement.y != nil || placement.shift != 0
             let primaryCues = assSubtitles.handlesCurrentTrack ? []
                 : activeCues(primaryCursor, of: primary, usesMovieTimeline: primaryUsesMovieTimeline)
             let secondaryCues = activeCues(secondaryCursor, of: secondary, usesMovieTimeline: secondaryUsesMovieTimeline)
@@ -94,6 +96,10 @@ struct AetherSubtitleOverlay: View {
                                            style: style, videoRect: textRect)
             let livePrimary = activeLiveCues(livePrimaryCursor, in: livePrimaryCues)
             let liveSecondary = activeLiveCues(liveSecondaryCursor, in: liveSecondaryCues)
+            let primaryIsPlaced = primaryIsFixed
+                || primaryBlock == nil && livePrimary.isEmpty && primaryCues.contains(where: SubtitleCueStack.isPlaced)
+            let drawsStack = !primaryIsPlaced
+                && (measurement != nil || placement.y != nil || placement.shift != 0)
             ZStack {
                 if assSubtitles.handlesCurrentTrack {
                     ASSSubtitleLayer(
@@ -116,9 +122,14 @@ struct AetherSubtitleOverlay: View {
                                 + livePrimary.map { styledPlainText($0.text, style: style, videoRect: textRect) },
                             secondary: [secondaryBlock].compactMap(\.self)
                                 + liveSecondary.map { styledPlainText($0.text, style: style, videoRect: textRect) },
-                            placement: placement, style: style, textRect: textRect, surface: geometry.size
+                            placement: placement, style: style, textRect: textRect, surface: geometry.size,
+                            showsSample: isMoving && !secondaryCues.contains(where: SubtitleCueStack.isPlaced)
                         )
                     } else {
+                        if measurement != nil {
+                            movedStack(primary: [], secondary: [], placement: placement, style: style,
+                                       textRect: textRect, surface: geometry.size, showsSample: false)
+                        }
                         liveCueLayer(livePrimary, style: style, videoRect: textRect, secondary: false,
                                      bottomClearance: clearance)
                         liveCueLayer(liveSecondary, style: style, videoRect: textRect, secondary: true,
@@ -209,7 +220,8 @@ struct AetherSubtitleOverlay: View {
         placement: SubtitlePlacement,
         style: AetherSubtitleRenderStyle,
         textRect: CGRect,
-        surface: CGSize
+        surface: CGSize,
+        showsSample: Bool
     ) -> some View {
         let pane = CGRect(
             x: safeInsets.leading, y: safeInsets.top,
@@ -236,7 +248,7 @@ struct AetherSubtitleOverlay: View {
             ForEach(Array(primary.enumerated()), id: \.offset) { _, text in
                 decoratedText(text, style: style, videoRect: textRect)
                     .environment(\.layoutDirection, layoutDirection)
-                    .opacity(usesSample && !isMoving ? 0 : 1)
+                    .opacity(usesSample && !showsSample ? 0 : 1)
                     .layoutValue(key: SubtitleStackLayout.RoleKey.self, value: .primary)
             }
             if isMoving {

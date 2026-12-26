@@ -6507,24 +6507,25 @@ class PlayerViewModel {
         return appearance
     }
 
-    /// Whether what is on screen now can be moved. Subtitles drawn by
-    /// AVPlayer, burned into the picture, or authored with their own layout
-    /// keep their place, unless a second track shows as plain text.
+    /// Whether the main subtitles are drawn by AVPlayer, burned into the
+    /// picture, or authored with their own layout. They keep their place, and
+    /// a second track keeps its own beside them, where it does not cover them.
+    var subtitleTrackIsFixed: Bool {
+        activePreparedProtocolV3?.plan.subtitle.mode == PlaybackProtocolV3.SubtitleMode.burnIn
+            || SubtitleCodecClassifier.placesItsOwnCues(subtitleTracks.first { $0.trackId == selectedSubtitleId }?.codec)
+            || assSubtitles.handlesCurrentTrack
+            || !backendCapabilities.supportsSubtitleStyling
+    }
+
+    /// Whether what is on screen now can be moved.
     var subtitleMoveAvailability: SubtitleMoveAvailability {
-        guard settings.offersSubtitlePosition, let selected = selectedSubtitleId else { return .hidden }
+        guard settings.offersSubtitlePosition, selectedSubtitleId != nil else { return .hidden }
         if isPictureElsewhere { return .fixedOutput }
         #if os(iOS)
         if PictureInPictureCoordinator.shared.isEngaged { return .fixedOutput }
         #endif
         if settings.subtitleMatchesSystemAppearance { return .followsDevice }
-        if isLiveChannelPlayback { return .fixedTrack }
-        if selectedSecondarySubtitleId != nil { return .available }
-        let isBurnedIn = activePreparedProtocolV3?.plan.subtitle.mode == PlaybackProtocolV3.SubtitleMode.burnIn
-        let isBitmap = subtitleTracks.first { $0.trackId == selected }
-            .map { SubtitleCodecClassifier.isBitmap($0.codec) } == true
-        let isFixed = isBurnedIn || isBitmap || assSubtitles.handlesCurrentTrack
-            || !backendCapabilities.supportsSubtitleStyling
-        return isFixed ? .fixedTrack : .available
+        return isLiveChannelPlayback || subtitleTrackIsFixed ? .fixedTrack : .available
     }
 
     /// False once something takes the picture the subtitles are moved on.

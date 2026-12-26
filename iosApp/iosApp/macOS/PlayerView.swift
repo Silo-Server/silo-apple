@@ -608,7 +608,8 @@ private struct MacSubtitleLayer: View {
             brightnessPercent: viewModel.activeSubtitleBrightness,
             bottomObstruction: bottomObstruction,
             isMoving: viewModel.subtitleMove != nil,
-            measurement: viewModel.subtitleMove?.measurement ?? viewModel.subtitlePanelMeasurement
+            measurement: viewModel.subtitleMove?.measurement ?? viewModel.subtitlePanelMeasurement,
+            primaryIsFixed: viewModel.subtitleTrackIsFixed
         )
     }
 }

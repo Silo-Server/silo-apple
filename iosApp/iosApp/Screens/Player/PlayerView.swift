@@ -1340,7 +1340,8 @@ private struct PlayerSubtitleLayer: View {
             bottomObstruction: channelSubtitleClearance,
             trailingObstruction: channelSubtitleTrailingClearance,
             isMoving: viewModel.subtitleMove != nil,
-            measurement: viewModel.subtitleMove?.measurement ?? viewModel.subtitlePanelMeasurement
+            measurement: viewModel.subtitleMove?.measurement ?? viewModel.subtitlePanelMeasurement,
+            primaryIsFixed: viewModel.subtitleTrackIsFixed
         )
     }
 }

@@ -22,6 +22,12 @@ enum SubtitleCodecClassifier {
             || codec.contains("vobsub")
     }
 
+    /// Whether every cue of the track brings its own place: a picture, or
+    /// teletext, which stays on the row of its page.
+    static func placesItsOwnCues(_ codec: String?) -> Bool {
+        isBitmap(codec) || codec?.lowercased().contains("teletext") == true
+    }
+
     /// The codec to publish for a host-registered sidecar. AetherEngine names
     /// an external track from its format hint and reports "subrip" for any
     /// hint it does not know, including `sup`; the declared format is the
