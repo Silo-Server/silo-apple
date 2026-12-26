@@ -7835,6 +7835,11 @@ class PlayerViewModel {
                     position: self.currentTime,
                     isPaused: true
                 )
+                // A switch during the stop must not report this failure
+                // against the replacement program or schedule its retry.
+                guard !Task.isCancelled, !self.isDisposed,
+                      currentFreshLoadGeneration == self.freshLoadGeneration,
+                      currentStreamLoadGeneration == self.streamLoadGeneration else { return }
                 Self.logger.error(
                     "Load failed: \(MediaLogRedactor.sanitize(error), privacy: .public)"
                 )

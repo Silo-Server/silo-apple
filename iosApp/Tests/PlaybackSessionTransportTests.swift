@@ -786,6 +786,20 @@ final class PlaybackSessionTransportTests: XCTestCase {
         }
         _ = await cancelled.result
         await h.stub.waitUntilHeld()
+
+        // Passing through a channel can cancel its wait, but must not
+        // cancel the DELETE or let the following channel start early.
+        let waiting = expectation(description: "another channel started waiting for the stop")
+        let finished = expectation(description: "superseded wait ended before the stop replied")
+        let passing = Task {
+            waiting.fulfill()
+            await bridge.stopSession(position: 0, isPaused: true)
+            finished.fulfill()
+        }
+        await fulfillment(of: [waiting], timeout: 1)
+        passing.cancel()
+        await fulfillment(of: [finished], timeout: 1)
+
         let next = Task {
             await bridge.stopSession(position: 0, isPaused: true)
             return try await bridge.allocateStart(request, authority: owner, remote: false, api: h.api)

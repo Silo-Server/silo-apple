@@ -702,7 +702,7 @@ actor PlaybackSessionBridge {
         guard let allocated else { return nil }
         // Cancellation can also land after the POST, during route opening
         // or while the player is rolling back an uncommitted plan.
-        let earlier = channelRelease
+        let earlier = channelCleanup
         let retirement = Task {
             await earlier?.value
             guard Self.shouldRetireStaleSession(
@@ -712,7 +712,7 @@ actor PlaybackSessionBridge {
             ) else { return }
             await retireAbandonedSession(allocated, reason: reason, authority: authority, api: api)
         }
-        if earlier != nil { channelRelease = retirement }
+        if earlier != nil { channelCleanup = retirement }
         return retirement
     }
 
@@ -769,7 +769,18 @@ actor PlaybackSessionBridge {
 
     // A cancelled channel POST can still hold the account's only stream.
     // Track cleanup on this player's bridge, leaving other players independent.
-    private var channelRelease: Task<Void, Never>?
+    private var channelCleanup: Task<Void, Never>?
+
+    /// Cancelling a waiter must leave cleanup running for the next tune.
+    /// A failed stop still leaves admission to the server.
+    private func waitForChannelCleanup() async throws {
+        try Task.checkCancellation()
+        guard let channelCleanup else { return }
+        try await PlaybackCancellationShield {
+            await channelCleanup.value
+        } reclaim: { _ in }.value()
+        try Task.checkCancellation()
+    }
 
     /// Sends a prepared start (``PlaybackV2SessionAuthority/prepareStart(_:transport:advice:)``)
     /// shielded from cancellation, and retires what it allocated if the caller
@@ -792,7 +803,7 @@ actor PlaybackSessionBridge {
             guard let orphaned = Self.allocatedSessionId(in: abandoned.decision) else { return }
             await retireAbandonedSession(orphaned, reason: "cancelled_start", authority: authority, api: api)
         }
-        if request.origin == "tv" { channelRelease = shield.completion }
+        if request.origin == "tv" { channelCleanup = shield.completion }
         return try await shield.value()
     }
 
@@ -1457,8 +1468,7 @@ actor PlaybackSessionBridge {
         if liveChannel != nil {
             // A slot boundary may replace a start without an explicit stop.
             // Wait before computing the new live position.
-            await channelRelease?.value
-            try Task.checkCancellation()
+            try await waitForChannelCleanup()
         }
         let resolvedSubtitleCombinedIndex = subtitleCombinedIndex ?? subtitleTrackIndex.flatMap {
             ApplePlaybackV3PlanAdapter.serverCombinedSubtitleIndex(
@@ -2879,7 +2889,7 @@ actor PlaybackSessionBridge {
     func stopSession(position: Double, isPaused: Bool) async {
         guard let sid = sessionId else {
             // A channel change can arrive before the POST has returned an ID.
-            await channelRelease?.value
+            try? await waitForChannelCleanup()
             return
         }
         let stoppingProtocolV3 = activeProtocolV3
