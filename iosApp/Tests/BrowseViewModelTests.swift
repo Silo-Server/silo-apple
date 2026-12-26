@@ -197,7 +197,7 @@ final class BrowseViewModelTests: XCTestCase {
         // The page below Y is loading when a jump to M overtakes it and fails.
         parking = true
         let loadMore = Task { await viewModel.loadItems() }
-        while parked == nil { await Task.yield() }
+        guard await eventually({ parked != nil }) else { return XCTFail("the next page was never read") }
         XCTAssertTrue(viewModel.isLoading)
         parking = false
         failing = true

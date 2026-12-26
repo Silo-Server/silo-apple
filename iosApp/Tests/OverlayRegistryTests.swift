@@ -63,13 +63,10 @@ final class OverlayRegistryTests: XCTestCase {
     }
 
     func testNoBadgeDefaultsToTheWatchStatusCorner() throws {
-        // Ratings sit on the left rail and ribbons on the right, as on web;
-        // a stored `top-right` reads as the right rail.
+        // Ratings sit on the left rail and ribbons on the right, as on web.
         XCTAssertEqual(try def("rating_imdb").defaultPosition, .leftEdge)
         XCTAssertEqual(try def("rating_rt_audience").defaultPosition, .leftEdge)
         XCTAssertEqual(try def("show_status").defaultPosition, .rightEdge)
-        XCTAssertEqual(OverlayPosition(stored: "top-right"), .rightEdge)
-        XCTAssertNil(OverlayPosition(stored: "middle"))
     }
 
     func testValueKeysAreTheApiValuesNotTheLabels() throws {

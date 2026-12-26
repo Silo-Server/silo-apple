@@ -83,7 +83,7 @@ final class ServerSetupRoutingTests: XCTestCase {
         )
         viewModel.host = "https://silo.example.com"
         let connecting = Task { await viewModel.connect(router: AppRouter()) }
-        while !viewModel.isLoading { await Task.yield() }
+        guard await eventually({ viewModel.isLoading }) else { return XCTFail("the connection attempt never started") }
 
         viewModel.host = "https://other.example.com"
         viewModel.selectedScheme = .http

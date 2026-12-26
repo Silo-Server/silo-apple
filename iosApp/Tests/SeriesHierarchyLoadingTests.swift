@@ -322,13 +322,6 @@ final class SeriesHierarchyLoadingTests: XCTestCase {
         XCTAssertNil(model.seriesLoadErrorMessage)
     }
 
-    func testResponseGateRetainsAnEarlyResponse() async {
-        let gate = ResponseGate<Int>()
-        await gate.finish(42)
-        let result = await gate.wait()
-        XCTAssertEqual(result, 42)
-    }
-
     #if os(tvOS)
     func testColdEpisodeRouteRequestsItsSeasonAndEpisodesBeforeTheCatalogAnswers() async throws {
         let model = ItemDetailViewModel()

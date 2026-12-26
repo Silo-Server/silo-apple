@@ -2,19 +2,6 @@ import XCTest
 @testable import Silo
 
 final class SeriesSeasonScrollTests: XCTestCase {
-    func testForwardAndBackwardTripsAreMonotonicAndFinishAtTheirDestination() {
-        for (start, target): (CGFloat, CGFloat) in [(0, 8000), (8000, 0)] {
-            let motion = SeriesSeasonScroll(startOffset: start, targetOffset: target, startedAt: 10)
-            let samples = (0...60).map { motion.offset(at: 10 + Double($0) / 60) }
-            for (previous, next) in zip(samples, samples.dropFirst()) {
-                XCTAssertGreaterThanOrEqual((next - previous) * (target - start), 0)
-            }
-            XCTAssertEqual(samples.first, start)
-            XCTAssertEqual(samples.last, target)
-            XCTAssertTrue(motion.isComplete(at: 11))
-        }
-    }
-
     func testPrependingOrEvictingASeasonPreservesVisibleMotionAndCompletionTime() {
         let original = SeriesSeasonScroll(startOffset: 12000, targetOffset: 18000, startedAt: 10)
         for shift: CGFloat in [-8000, 8000] {
@@ -76,6 +63,7 @@ final class SeriesSeasonScrollTests: XCTestCase {
                     XCTAssertGreaterThanOrEqual(next, min(start, target))
                     XCTAssertLessThanOrEqual(next, max(start, target))
                 }
+                XCTAssertEqual(samples.first, start)
                 XCTAssertEqual(samples.last, target)
             }
         }

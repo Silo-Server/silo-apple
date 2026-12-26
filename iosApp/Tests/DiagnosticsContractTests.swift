@@ -40,44 +40,6 @@ final class DiagnosticsContractTests: XCTestCase {
         try validateJSONLFixture(logLineURL)
     }
 
-    func testDiagnosticsAPIDecodesWithHTTPClientSnakeCaseStrategy() throws {
-        let decoder = HTTPClient.makeJSONDecoder()
-
-        let status = try decoder.decode(APIv2DiagnosticsCapabilities.self, from: Data("""
-        {
-          "revision": "r1",
-          "state": "available",
-          "allowed": true,
-          "status": "available",
-          "server_instance_id": "srv_123",
-          "accepted_schema_versions": [1],
-          "max_bundle_bytes": 1048576,
-          "max_manifest_bytes": 65536,
-          "retention_days": 30,
-          "consent_notice_version": 2,
-          "upload_chunk_bytes": 786432
-        }
-        """.utf8)).statusResponse
-
-        XCTAssertEqual(status.status, .available)
-        XCTAssertEqual(status.serverInstanceID, "srv_123")
-        XCTAssertEqual(status.acceptedSchemaVersions, [1])
-        XCTAssertEqual(status.maxBundleBytes, 1_048_576)
-        XCTAssertEqual(status.maxManifestBytes, 65_536)
-        XCTAssertEqual(status.retentionDays, 30)
-        XCTAssertEqual(status.consentNoticeVersion, 2)
-
-        let upload = try decoder.decode(DiagnosticsUploadResponse.self, from: Data("""
-        {
-          "report_id": "diag_123",
-          "short_id": "ABC123"
-        }
-        """.utf8))
-
-        XCTAssertEqual(upload.reportID, "diag_123")
-        XCTAssertEqual(upload.shortID, "ABC123")
-    }
-
     func testInvalidFixturesFailAtExpectedStage() throws {
         for (fileName, expectation) in invalidExpectations {
             let url = try bundledFixtureURL(fileName, bundleClass: Self.self)

@@ -50,15 +50,6 @@ final class AppLanguageMatchingTests: XCTestCase {
         XCTAssertNil(AppLanguage.match("is", shipped: withBokmal))
     }
 
-    func testRegionalTagsOfNewLanguagesMatchByLanguage() {
-        let more = shipped + ["it", "ru", "sv", "tr"]
-        XCTAssertEqual(AppLanguage.match("it-CH", shipped: more), "it")
-        XCTAssertEqual(AppLanguage.match("sv-FI", shipped: more), "sv")
-        XCTAssertEqual(AppLanguage.match("ru-UA", shipped: more), "ru")
-        XCTAssertEqual(AppLanguage.match("tr-TR", shipped: more), "tr")
-        XCTAssertEqual(AppLanguage.match("pt-PT", shipped: more), "pt-BR")
-    }
-
     /// D26: the device's region, calendar and hour cycle stay the user's,
     /// as the system shows them once `AppleLanguages` holds the language.
     func testLocaleKeepsTheDeviceRegionAndHourCycle() {

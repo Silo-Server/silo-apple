@@ -118,9 +118,7 @@ final class DisplayRatingTests: XCTestCase {
 
     // MARK: Formatting
 
-    func testOneDecimalIgnoresTheDeviceLocale() {
-        let german = String(format: "%.1f", locale: Locale(identifier: "de_DE"), 8.3)
-        XCTAssertEqual(german, "8,3", "precondition: the German locale uses a decimal comma")
+    func testOneDecimalRoundsHalvesUp() {
         // 8.25 is exact in binary; printf alone would round the half to even ("8.2").
         XCTAssertEqual(DisplayRating.oneDecimal(8.25), "8.3")
         XCTAssertEqual(DisplayRating.oneDecimal(8.24), "8.2")

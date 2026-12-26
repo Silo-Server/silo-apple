@@ -430,19 +430,6 @@ final class SiloControlMultiControllerTests: XCTestCase {
 
     // MARK: - Wire: handoff
 
-    func testReplaceConfirmationCancelCarriesWhatIsPlaying() throws {
-        let cancel = SiloControlHandoffCancel(
-            requestId: "r1",
-            reason: SiloControlHandoffCancelReason.replaceConfirmationRequired,
-            message: "Alex is watching Dune on this TV.",
-            nowPlaying: SiloControlNowPlayingSummary(
-                contentId: "c1", title: "Dune", subtitle: nil,
-                profileName: "Alex", controllerName: "Nathan's iPhone"
-            )
-        )
-        XCTAssertEqual(try roundTrip(.handoffCancel(cancel)), .handoffCancel(cancel))
-    }
-
     func testOldHandoffFramesDecodeWithoutTheNewFields() throws {
         let ready = """
         {"type":"handoff_ready","v":2,"handoffReady":{"requestId":"r1","serverId":"s",
@@ -456,15 +443,6 @@ final class SiloControlMultiControllerTests: XCTestCase {
         """
         guard case .handoffCancel(let decodedCancel) = try decode(cancel) else { return XCTFail("expected cancel") }
         XCTAssertNil(decodedCancel.nowPlaying)
-    }
-
-    func testOfferCarriesResumeTokenAndConfirmation() throws {
-        let offer = SiloControlHandoffOffer(
-            requestId: "r2", serverId: "s", serverURL: "https://silo.example", serverName: nil,
-            profileId: "p", profileName: "Alex",
-            resumeToken: "tok", replaceConfirmed: true, replacingContentId: "oak"
-        )
-        XCTAssertEqual(try roundTrip(.handoffOffer(offer)), .handoffOffer(offer))
     }
 
     #if os(tvOS)

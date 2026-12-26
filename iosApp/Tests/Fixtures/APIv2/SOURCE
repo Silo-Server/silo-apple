@@ -26,12 +26,11 @@ are read with git show from server main at
 silo-server#1344), after the commit above. The next run of the script
 vendors every file from one commit and drops this note.
 
-Vendored from the server, 69 files: the SELECTED bodies in the script,
+Vendored from the server, 67 files: the SELECTED bodies in the script,
 index.json filtered to those entries, and fixtures.schema.json.
   fixtures.schema.json
   index.json
   authentication_required.json
-  cancel_device_login_not_found.json
   cancel_device_login_ok.json
   complete_account_identity_link_invalid_grant.json
   complete_oauth_login_invalid_grant.json
@@ -70,7 +69,6 @@ index.json filtered to those entries, and fixtures.schema.json.
   playback_capability_available.json
   playback_capability_unconfigured.json
   playback_installation_changed.json
-  playback_invalid_protocol.json
   playback_progress_applied.json
   playback_progress_stale.json
   playback_start_opaque_ids.json

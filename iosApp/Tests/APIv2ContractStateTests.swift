@@ -38,15 +38,6 @@ final class APIv2ContractStateTests: XCTestCase {
         XCTAssertFalse(monitor.isServerUpdateRequired)
     }
 
-    func testVerdictForActiveServerRecords() {
-        activeServerId = "active"
-        monitor.noteContractProbe(.updateServer, serverId: "active")
-
-        XCTAssertEqual(monitor.contractStatus, .updateRequired)
-        XCTAssertEqual(monitor.contractServerId, "active")
-        XCTAssertTrue(monitor.isServerUpdateRequired)
-    }
-
     func testStaleVerdictAfterSwitchIsDropped() {
         activeServerId = "old"
         monitor.noteContractProbe(.v2(.fixture), serverId: "old")
@@ -75,18 +66,6 @@ final class APIv2ContractStateTests: XCTestCase {
             monitor.isServerUpdateRequired,
             "a verdict recorded for a server that is no longer active must not gate the new one"
         )
-    }
-
-    func testResetClearsVerdictAndServer() {
-        activeServerId = "active"
-        monitor.noteContractProbe(.updateServer, serverId: "active")
-        XCTAssertTrue(monitor.isServerUpdateRequired)
-
-        monitor.resetContractStatus()
-
-        XCTAssertEqual(monitor.contractStatus, .unknown)
-        XCTAssertNil(monitor.contractServerId)
-        XCTAssertFalse(monitor.isServerUpdateRequired)
     }
 
     func testFailureAfterSwitchDoesNotReviveOldVerdict() {

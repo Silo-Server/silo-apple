@@ -6,34 +6,6 @@ final class TitleArtWritePlanTests: XCTestCase {
     private let perDevice = TitleArtSetting(showTitleArt: true, appliesToAllDevices: false)
     private let allDevices = TitleArtSetting(showTitleArt: false, appliesToAllDevices: true)
 
-    func testMainSwitchWritesThisDeviceWhileNotApplyingToAllDevices() {
-        XCTAssertEqual(
-            TitleArtWritePlan.steps(from: perDevice, showTitleArt: false),
-            [.put(scope: .profileDevice, value: false)]
-        )
-    }
-
-    func testMainSwitchWritesTheProfileWhileApplyingToAllDevices() {
-        XCTAssertEqual(
-            TitleArtWritePlan.steps(from: allDevices, showTitleArt: true),
-            [.put(scope: .profile, value: true)]
-        )
-    }
-
-    func testTurningApplyToAllDevicesOnWritesTheCurrentValueAtProfile() {
-        XCTAssertEqual(
-            TitleArtWritePlan.steps(from: perDevice, appliesToAllDevices: true),
-            [.put(scope: .profile, value: true)]
-        )
-    }
-
-    func testTurningApplyToAllDevicesOffPinsThisDeviceBeforeClearingTheProfile() {
-        XCTAssertEqual(
-            TitleArtWritePlan.steps(from: allDevices, appliesToAllDevices: false),
-            [.put(scope: .profileDevice, value: false), .clear(scope: .profile)]
-        )
-    }
-
     func testAnUnchangedApplyToAllDevicesChoiceWritesNothing() {
         XCTAssertEqual(TitleArtWritePlan.steps(from: perDevice, appliesToAllDevices: false), [])
         XCTAssertEqual(TitleArtWritePlan.steps(from: allDevices, appliesToAllDevices: true), [])
@@ -150,30 +122,36 @@ final class TitleArtPreferencesTests: XCTestCase {
     }
 
     func testTheMainSwitchWritesTheProfileWhileApplyingToAllDevices() async {
-        transport.effective = (true, "profile")
-        let store = makeStore()
-        await store.refresh()
-        XCTAssertTrue(store.appliesToAllDevices)
+        for showTitleArt in [false, true] {
+            transport = FakeTitleArtTransport()
+            transport.effective = (!showTitleArt, "profile")
+            let store = makeStore()
+            await store.refresh()
+            XCTAssertTrue(store.appliesToAllDevices)
 
-        store.setShowTitleArt(false)
-        await store.waitForPendingWrites()
+            store.setShowTitleArt(showTitleArt)
+            await store.waitForPendingWrites()
 
-        XCTAssertEqual(transport.calls, [.put(.profile, false)])
-        XCTAssertFalse(store.showsTitleArt)
-        XCTAssertTrue(store.appliesToAllDevices)
+            XCTAssertEqual(transport.calls, [.put(.profile, showTitleArt)])
+            XCTAssertEqual(store.showsTitleArt, showTitleArt)
+            XCTAssertTrue(store.appliesToAllDevices)
+        }
     }
 
     func testTurningApplyToAllDevicesOnWritesTheCurrentValueAtProfile() async {
-        transport.effective = (false, "profile_device")
-        let store = makeStore()
-        await store.refresh()
+        for showTitleArt in [false, true] {
+            transport = FakeTitleArtTransport()
+            transport.effective = (showTitleArt, "profile_device")
+            let store = makeStore()
+            await store.refresh()
 
-        store.setAppliesToAllDevices(true)
-        await store.waitForPendingWrites()
+            store.setAppliesToAllDevices(true)
+            await store.waitForPendingWrites()
 
-        XCTAssertEqual(transport.calls, [.put(.profile, false)])
-        XCTAssertTrue(store.appliesToAllDevices)
-        XCTAssertFalse(store.showsTitleArt)
+            XCTAssertEqual(transport.calls, [.put(.profile, showTitleArt)])
+            XCTAssertTrue(store.appliesToAllDevices)
+            XCTAssertEqual(store.showsTitleArt, showTitleArt)
+        }
     }
 
     func testTurningApplyToAllDevicesOffPinsThisDeviceThenClearsTheProfile() async {
@@ -533,7 +511,7 @@ final class TitleArtPreferencesTests: XCTestCase {
         let store = makeStore()
         await store.refresh()
         store.setAppliesToAllDevices(false)
-        while !gate.hasWaiter { await Task.yield() }
+        guard await eventually({ gate.hasWaiter }) else { return XCTFail("the device write never started") }
 
         transport.capabilities = .available(titleArtCapabilities(revision: 15))
         await store.refresh()
@@ -554,7 +532,7 @@ final class TitleArtPreferencesTests: XCTestCase {
         let store = makeStore()
         await store.refresh()
         store.setAppliesToAllDevices(false)
-        while !gate.hasWaiter { await Task.yield() }
+        guard await eventually({ gate.hasWaiter }) else { return XCTFail("the device write never started") }
 
         transport.capabilities = .available(titleArtCapabilities(revision: 15))
         await store.refresh()

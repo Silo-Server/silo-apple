@@ -414,12 +414,10 @@ final class CarPlayLibraryModelTests: XCTestCase {
     private func sectionItem(
         _ id: String,
         type: String = "audiobook",
-        listenedAt: String? = nil,
         position: Double? = nil,
         duration: Double? = nil
     ) throws -> SectionItem {
         var fields = #""content_id":"\#(id)","type":"\#(type)","title":"Title \#(id)""#
-        if let listenedAt { fields += #","progress_updated_at":"\#(listenedAt)""# }
         if let position { fields += #","position_seconds":\#(position)"# }
         if let duration { fields += #","duration_seconds":\#(duration)"# }
         return try HTTPClient.makeJSONDecoder().decode(SectionItem.self, from: Data("{\(fields)}".utf8))

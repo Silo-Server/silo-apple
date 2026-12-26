@@ -100,48 +100,6 @@ final class PlayerSurfaceLayoutTests: XCTestCase {
         return model
     }
 
-    func testMobileActionsStayBelowThePreviewAndFitBothOrientations() async throws {
-        let model = try nextUpFixture()
-        defer { model.cleanup() }
-        for size in [CGSize(width: 568, height: 320), CGSize(width: 844, height: 390),
-                     CGSize(width: 390, height: 844), CGSize(width: 1024, height: 768)] {
-            let frames = MobileFrames()
-            let layout = PlayerNextUpMobileLayout {
-                Color.black.aspectRatio(16 / 9, contentMode: .fit)
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("mobile-layout")) } action: { frames.preview = $0 }
-            } panel: { compact in
-                // Measure the real production metadata/buttons.
-                PlayerNextUpScreen(viewModel: model, onClose: {}).mobileNextUpPanel(compact: compact)
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("mobile-layout")) } action: { frames.panel = $0 }
-            }
-            let viewport = layout
-                .frame(width: size.width, height: size.height - PlayerNextUpScreen.topClearance)
-                .padding(.top, PlayerNextUpScreen.topClearance)
-            let window = makeWindow(viewport
-                .coordinateSpace(name: "mobile-layout").ignoresSafeArea())
-            defer { window.isHidden = true; window.rootViewController = nil }
-            try await settle(window)
-            print("Mobile layout \(size): preview=\(frames.preview), actions=\(frames.panel)")
-            // Render the requested viewport, not the host simulator's fixed
-            // window size (which would crop portrait/iPad proof images).
-            let renderer = ImageRenderer(content: viewport
-                .coordinateSpace(name: "mobile-layout").ignoresSafeArea())
-            let snapshot = try XCTUnwrap(renderer.uiImage)
-            let attachment = XCTAttachment(image: snapshot)
-            attachment.name = "Next Up controls \(Int(size.width))x\(Int(size.height))"
-            attachment.lifetime = .keepAlways
-            add(attachment)
-            XCTAssertGreaterThan(frames.panel.height, 0)
-            XCTAssertGreaterThanOrEqual(frames.panel.minY, PlayerNextUpScreen.topClearance)
-            XCTAssertLessThanOrEqual(frames.panel.maxY, size.height)
-            XCTAssertLessThanOrEqual(frames.panel.maxX, size.width)
-            XCTAssertGreaterThan(frames.panel.minY, frames.preview.maxY)
-            XCTAssertGreaterThan(frames.preview.height, 30)
-            XCTAssertLessThanOrEqual(frames.preview.width, 300)
-            XCTAssertEqual(frames.preview.midX, frames.panel.midX, accuracy: 1)
-        }
-    }
-
     func testFullNextUpScreenFitsArtworkAndPopulatedOnDeckDataThroughRepeatedRotation() async throws {
         let model = try nextUpFixture()
         // A non-nil still exercises the complete background-artwork branch.
@@ -181,6 +139,8 @@ final class PlayerSurfaceLayoutTests: XCTestCase {
                      CGSize(width: 844, height: 390), CGSize(width: 1024, height: 768)] {
             state.viewport = size
             try await settle(window)
+            XCTAssertEqual(frames.viewport.size, size, "the frames below are this viewport's")
+            XCTAssertLessThanOrEqual(frames.preview.width, 300)
             XCTAssertGreaterThan(frames.preview.height, 30)
             XCTAssertGreaterThan(frames.panel.height, 0)
             XCTAssertGreaterThan(frames.panel.minY, frames.preview.maxY)
@@ -291,9 +251,6 @@ final class PlayerSurfaceLayoutTests: XCTestCase {
     }
 
     func testMobilePlayButtonIsLargeAndCentredOnThePlayer() async throws {
-        XCTAssertNotNil(UIImage(systemName: "rectangle.landscape.rotate"))
-        XCTAssertNotNil(UIImage(systemName: "lock.rotation"))
-        XCTAssertNotNil(UIImage(systemName: "lock.rotation.open"))
         for viewport in Self.mobileControlViewports {
             let model = PlayerViewModel()
             defer { model.cleanup() }
@@ -413,7 +370,6 @@ final class PlayerSurfaceLayoutTests: XCTestCase {
             XCTAssertTrue(surfaces(in: window).first === original)
             XCTAssertGreaterThan(original.bounds.width, 240)
         }
-        print("Preview lifecycle: 40 transitions, 1 Aether view, 0 replacements")
     }
 
     func testFitUsesTheFullWidthWithTheDuoStatusColumnOnEitherSide() async throws {
@@ -612,6 +568,5 @@ final class PlayerSurfaceLayoutTests: XCTestCase {
         XCTAssertFalse(player.currentItem === item)
         XCTAssertEqual(itemChanges, 1)
         XCTAssertEqual(nilItems, 0)
-        print("Synthetic next episode: 1 item swap, 0 nil items, same view/player/layer, successor first frame ready")
     }
 }

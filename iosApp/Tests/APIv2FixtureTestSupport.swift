@@ -7,21 +7,14 @@ import XCTest
 enum APIv2FixtureTestSupport {
     struct IndexEntry: Decodable {
         struct Request: Decodable {
-            let method: String
             let path: String
-            let headers: [String: String]?
             let body: String?
         }
 
         let name: String
         let operationId: String?
-        let scenario: String
         let request: Request
         let expectedStatus: Int
-        let responseHeaders: [String: String]
-        let responseMediaType: String
-        let schema: String
-        let bodyFile: String
     }
 
     private struct Index: Decodable {

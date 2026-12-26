@@ -1,10 +1,7 @@
 import Foundation
+import Network
 import XCTest
 @testable import Silo
-
-#if canImport(Network)
-import Network
-#endif
 
 /// TV sign-in pieces that are pure rules: how codes read, what the TV's
 /// status line says, which saved server a link or a signed-out TV means,
