@@ -293,15 +293,37 @@ struct SubtitleSettingsView: View {
                     )
                 }
 
-                TheatreGlassDivider()
+                if viewModel.offersSubtitlePosition {
+                    let placement = viewModel.subtitleAppearance.placement
+                    TheatreGlassDivider()
 
-                TheatreGlassSegmentedRow(
-                    title: .settingsSubtitlesPosition,
-                    options: SubtitlePositionPreset.allCases.map {
-                        TheatreGlassSegmentedOption(id: $0, label: $0.labelResource)
-                    },
-                    selection: appearanceBinding(\.position)
-                )
+                    TheatreGlassStepperRow(
+                        title: .playerSubtitlesMoveHeight,
+                        value: placement.height,
+                        range: SubtitlePlacement.yRange,
+                        display: { LocaleFormat.integer($0) }
+                    ) { height in
+                        viewModel.updateSubtitlePlacement { $0.setHeight(height) }
+                    }
+
+                    TheatreGlassDivider()
+
+                    TheatreGlassStepperRow(
+                        title: .playerSubtitlesMoveHorizontal,
+                        value: placement.shift,
+                        range: SubtitlePlacement.xRange,
+                        display: SubtitlePlacement.shiftLabel
+                    ) { shift in
+                        viewModel.updateSubtitlePlacement { $0.setShift(shift) }
+                    }
+
+                    TheatreGlassDivider()
+
+                    TheatreGlassActionRow(title: .playerSubtitlesMoveReset) {
+                        viewModel.updateSubtitlePlacement { $0 = .normal }
+                    }
+                    .disabled(!placement.isMoved)
+                }
             }
         }
     }

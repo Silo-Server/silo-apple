@@ -224,19 +224,57 @@ struct TVSubtitleSettingsPane: View {
                 .focused(detailFocus, equals: .subtitleOutlineColor)
             }
 
-            TVSettingsSegmentedCycleRow(
-                title: .settingsSubtitlesPosition,
-                options: SubtitlePositionPreset.allCases.map {
-                    TVSegmentedOption(id: $0, label: $0.labelResource)
-                },
-                selection: viewModel.subtitleAppearance.position
-            ) { position in
-                var next = viewModel.subtitleAppearance
-                next.position = position
-                Task { await viewModel.setSubtitleAppearance(next) }
-            }
-            .focused(detailFocus, equals: .subtitlePosition)
+            if viewModel.offersSubtitlePosition { positionRows }
         }
+    }
+
+    /// Coarse steps, as for brightness; the player moves text one step at a
+    /// time. A value set there stays in the list.
+    @ViewBuilder
+    private var positionRows: some View {
+        let placement = viewModel.subtitleAppearance.placement
+        pickerRow(
+            .playerSubtitlesMoveHeight,
+            focus: .subtitleHeight,
+            selection: placementBinding(value: placement.height) { $0.setHeight($1) }
+        ) {
+            TVSettingsOptions.steps(SubtitlePlacement.yRange, by: 5, including: placement.height) {
+                LocaleFormat.integer($0)
+            }
+        }
+
+        pickerRow(
+            .playerSubtitlesMoveHorizontal,
+            focus: .subtitleShift,
+            selection: placementBinding(value: placement.shift) { $0.setShift($1) }
+        ) {
+            TVSettingsOptions.steps(SubtitlePlacement.xRange, by: 2, including: placement.shift,
+                                    label: SubtitlePlacement.shiftLabel)
+        }
+
+        Button {
+            viewModel.updateSubtitlePlacement { $0 = .normal }
+        } label: {
+            HStack(spacing: 16) {
+                Text(.playerSubtitlesMoveReset)
+                    .font(.system(size: 25, weight: .medium))
+                Spacer(minLength: 0)
+            }
+        }
+        .buttonStyle(TVSettingsPaneRowStyle())
+        .focused(detailFocus, equals: .subtitleResetPosition)
+    }
+
+    private func placementBinding(
+        value: Int, set: @escaping (inout SubtitlePlacement, Int) -> Void
+    ) -> Binding<String> {
+        Binding(
+            get: { String(value) },
+            set: { raw in
+                guard let value = Int(raw) else { return }
+                viewModel.updateSubtitlePlacement { set(&$0, value) }
+            }
+        )
     }
 
     // MARK: - Brightness (rev 32+)

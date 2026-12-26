@@ -1817,11 +1817,12 @@ final class AetherPlaybackController {
             preservedPolicyIsReceiverSafe: preservedReplacementPolicyIsReceiverSafe
         )
         let supported = player != nil && (allowed || routeIsActive)
+        let routeChanged = isExternalPlaybackActive != routeIsActive
         isExternalPlaybackActive = routeIsActive
         #if os(macOS)
         refreshDisplaySleepPrevention()
         #endif
-        guard supported != lastExternalPlaybackSupport else { return }
+        guard supported != lastExternalPlaybackSupport || routeChanged else { return }
         lastExternalPlaybackSupport = supported
         onControllerEvent?(.externalPlaybackChanged(supported: supported))
     }

@@ -417,7 +417,7 @@ final class SettingsConformanceTests: XCTestCase {
 
     /// Object members added after their key are gated by a hand-kept revision
     /// too. The manifest records that revision only in the definition's notes
-    /// ("Revision N adds the optional <member> property"), so the sentence is
+    /// ("Revision N adds the optional <member> …"), so the sentence is
     /// what ties the gate to the contract.
     func testRevisionGatedMembersMatchTheVendoredManifest() throws {
         let definitions = try rawDefinitions()
@@ -429,9 +429,16 @@ final class SettingsConformanceTests: XCTestCase {
             let defaults = try XCTUnwrap(definition["default_value"] as? [String: Any], key.rawValue)
             let notes = try XCTUnwrap(definition["notes"] as? String, key.rawValue)
             for (member, revision) in key.revisionGatedMembers {
-                XCTAssertNotNil(defaults[member], "\(key.rawValue) default_value has no \(member)")
+                // Without a height the preset decides, so the contract has no default for it.
+                if member == "positionY" {
+                    XCTAssertNil(defaults[member])
+                } else {
+                    XCTAssertNotNil(defaults[member], "\(key.rawValue) default_value has no \(member)")
+                }
+                let sentence = notes.components(separatedBy: ". ")
+                    .first { $0.hasPrefix("Revision \(revision) adds the optional") }
                 XCTAssertTrue(
-                    notes.contains("Revision \(revision) adds the optional \(member) property"),
+                    sentence?.contains(member) == true,
                     "\(key.rawValue) notes do not say revision \(revision) added \(member)"
                 )
                 XCTAssertGreaterThan(revision, key.introducedIn, "\(key.rawValue).\(member)")

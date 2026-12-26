@@ -42,6 +42,9 @@ struct PlayerSettingsSheet: View {
     /// Explicit dismissal when embedded in a trailing inspector drawer, where
     /// `@Environment(\.dismiss)` would dismiss the parent player instead.
     var onDismiss: (() -> Void)? = nil
+    /// Closes this sheet and starts moving subtitles on the picture. Nil hides
+    /// the row, where the player cannot show that mode.
+    var onMoveSubtitles: (() -> Void)?
     #if os(iOS)
     var onRotate: (() -> Void)?
     /// Nil hides the row: the live player has no touch lock.
@@ -185,9 +188,11 @@ struct PlayerSettingsSheet: View {
     private var subtitlesSection: some View {
         let showsBrightness = viewModel.backendCapabilities.supportsSubtitleBrightness
             && viewModel.settings.offersSubtitleBrightness
+        let showsPosition = onMoveSubtitles != nil && viewModel.subtitleMoveAvailability != .hidden
         if viewModel.backendCapabilities.supportsSubtitleStyling
             || showsBrightness
-            || viewModel.backendCapabilities.supportsSubtitleDelay {
+            || viewModel.backendCapabilities.supportsSubtitleDelay
+            || showsPosition {
             Section {
                 if viewModel.backendCapabilities.supportsSubtitleStyling {
                     NavigationLink {
@@ -225,9 +230,30 @@ struct PlayerSettingsSheet: View {
                         display: { formatMs($0) }
                     )
                 }
+
+                if showsPosition { positionRows }
             } header: {
                 Text(.playerTracksSubtitles)
             }
+        }
+    }
+
+    @ViewBuilder
+    private var positionRows: some View {
+        let availability = viewModel.subtitleMoveAvailability
+        let placement = viewModel.settings.subtitleAppearance.placement
+        Button { onMoveSubtitles?() } label: {
+            LabeledContent {
+                Text(availability.reason ?? placement.label)
+            } label: {
+                Text(.playerSubtitlesMoveRow)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(availability != .available)
+        if availability == .available, placement.isMoved {
+            Button(.playerSubtitlesMoveReset) { viewModel.setSubtitlePlacement(.normal) }
         }
     }
 
@@ -241,7 +267,7 @@ struct PlayerSettingsSheet: View {
         return "\(rangeLabel) · \(percent)"
     }
 
-    /// "Large · Box · Bottom"-style value label for the Appearance row.
+    /// "Large · Box · Height 20"-style value label for the Appearance row.
     private var appearanceSummary: String {
         if viewModel.settings.subtitleMatchesSystemAppearance {
             return AppLanguage.string(.playerSubtitlesUsingDevice, locale: locale)
@@ -250,7 +276,7 @@ struct PlayerSettingsSheet: View {
         return [
             appearance.fontSize.label,
             appearance.styleDescription,
-            appearance.position.label,
+            AppLanguage.string(appearance.placement.label, locale: locale),
         ].joined(separator: " · ")
     }
 
@@ -368,18 +394,30 @@ struct PlayerSettingsSheet: View {
             }
             .disabled(matchesSystem)
 
-            Section {
-                Picker(selection: appearanceEnumBinding(\.position, SubtitlePositionPreset.self)) {
-                    ForEach(SubtitlePositionPreset.allCases) { option in
-                        Text(option.label).tag(option.rawValue)
-                    }
-                } label: {
+            if viewModel.settings.offersSubtitlePosition {
+                Section {
+                    let placement = viewModel.settings.subtitleAppearance.placement
+                    RangeSpinner(
+                        title: .playerSubtitlesMoveHeight,
+                        value: placementBinding(get: \.height) { $0.setHeight($1) },
+                        range: SubtitlePlacement.yRange,
+                        step: 1,
+                        display: { LocaleFormat.integer($0) }
+                    )
+                    RangeSpinner(
+                        title: .playerSubtitlesMoveHorizontal,
+                        value: placementBinding(get: \.shift) { $0.setShift($1) },
+                        range: SubtitlePlacement.xRange,
+                        step: 1,
+                        display: { SubtitlePlacement.shiftLabel($0) }
+                    )
+                    Button(.playerSubtitlesMoveReset) { viewModel.setSubtitlePlacement(.normal) }
+                        .disabled(!placement.isMoved)
+                } header: {
                     Text(.playerSubtitlesStylePosition)
                 }
-            } header: {
-                Text(.playerSubtitlesStyleLayoutSection)
+                .disabled(matchesSystem)
             }
-            .disabled(matchesSystem)
         }
         .navigationTitle(Text(.playerSubtitlesAppearanceTitle))
         .siloNavigationTitleDisplayMode(.inline)
@@ -678,6 +716,20 @@ struct PlayerSettingsSheet: View {
                         next.backgroundOpacity = SubtitleAppearance.default.backgroundOpacity
                     }
                 }
+            }
+        )
+    }
+
+    private func placementBinding(
+        get: @escaping (SubtitlePlacement) -> Int,
+        set: @escaping (inout SubtitlePlacement, Int) -> Void
+    ) -> Binding<Int> {
+        Binding(
+            get: { get(viewModel.settings.subtitleAppearance.placement) },
+            set: { value in
+                var next = viewModel.settings.subtitleAppearance.placement
+                set(&next, value)
+                viewModel.setSubtitlePlacement(next)
             }
         )
     }

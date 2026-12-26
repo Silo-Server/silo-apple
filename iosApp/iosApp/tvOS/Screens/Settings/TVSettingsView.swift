@@ -694,7 +694,7 @@ struct TVSettingsView: View {
             return AppLanguage.string(.settingsSubtitlesFollowsSystemAppearanceAppleTv, locale: locale)
         case .subtitleFontSize, .subtitleFontFamily, .subtitleFontColor, .subtitleTextOpacity,
              .subtitleBackgroundStyle, .subtitleBackgroundOpacity, .subtitleBackgroundColor,
-             .subtitleTextOutline, .subtitleOutlineColor, .subtitlePosition:
+             .subtitleTextOutline, .subtitleOutlineColor, .subtitleHeight, .subtitleShift, .subtitleResetPosition:
             return AppLanguage.string(.settingsSubtitlesAuthoredStyle, locale: locale)
         case .subtitleBrightnessSdr, .subtitleBrightnessHdr, .subtitleBrightnessDolbyVision:
             return AppLanguage.string(.settingsSubtitlesBrightnessFooter, locale: locale)
@@ -778,7 +778,9 @@ enum TVSettingsDetailFocus: Hashable {
     case subtitleBackgroundColor
     case subtitleTextOutline
     case subtitleOutlineColor
-    case subtitlePosition
+    case subtitleHeight
+    case subtitleShift
+    case subtitleResetPosition
     case subtitleBrightnessSdr
     case subtitleBrightnessHdr
     case subtitleBrightnessDolbyVision

@@ -549,6 +549,33 @@ struct TheatreGlassSwatchRow: View {
 
 // MARK: - Unified Percentage Stepper (replaces PercentField, lossless for off-list values)
 
+/// A row that changes a number one step at a time.
+struct TheatreGlassStepperRow: View {
+    let title: LocalizedStringResource
+    let value: Int
+    let range: ClosedRange<Int>
+    let display: (Int) -> String
+    let onChange: (Int) -> Void
+
+    var body: some View {
+        Stepper(value: Binding(get: { value }, set: onChange), in: range) {
+            HStack(spacing: 12) {
+                Text(title)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(Color.siloSettingsTextPrimary)
+                Spacer(minLength: 8)
+                Text(verbatim: display(value))
+                    .font(.callout.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.siloSettingsTextSecondary)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .frame(minHeight: 52)
+    }
+}
+
 /// Stepped percentage control for Text opacity, Background opacity, and
 /// SDR/HDR/Dolby Vision brightness. Displays any off-list stored integer
 /// verbatim without snapping on render (`gpt-17`), and lets the viewer step

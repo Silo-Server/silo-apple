@@ -1,0 +1,207 @@
+import SwiftUI
+
+/// Shown over the bare picture while the viewer moves the subtitles. It takes
+/// every drag, tap, key and remote press, so none reaches playback.
+struct SubtitleMoveOverlay: View {
+    let viewModel: PlayerViewModel
+    let session: SubtitleMoveSession
+    /// Set when the controls have their own area below the picture, as on a
+    /// half-folded phone: the bar goes there and never covers text.
+    var barStaysBelow = false
+
+    @GestureState private var isDragging = false
+    #if os(tvOS)
+    @FocusState private var hasFocus: Bool
+    #endif
+
+    var body: some View {
+        ZStack {
+            #if os(tvOS)
+            SubtitleMoveKeyView(
+                label: AppLanguage.string(.playerSubtitlesMoveTitle),
+                value: AppLanguage.string(session.placement.label),
+                onMove: session.move,
+                onReset: session.reset,
+                onDone: { viewModel.endMovingSubtitles() }
+            )
+            .focused($hasFocus)
+            .ignoresSafeArea()
+            .onAppear { hasFocus = true }
+            #else
+            dragSurface
+            keys
+            #endif
+            SubtitleMoveBar(session: session, onDone: { viewModel.endMovingSubtitles() })
+                .padding(Self.barPadding)
+                .frame(maxWidth: .infinity, maxHeight: .infinity,
+                       alignment: barStaysBelow || session.placement.isHigh ? .bottom : .top)
+        }
+        #if !os(tvOS)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape) { viewModel.endMovingSubtitles() }
+        #endif
+    }
+
+    #if os(tvOS)
+    private static let barPadding: CGFloat = 0
+    #else
+    private static let barPadding: CGFloat = 16
+
+    private var dragSurface: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .ignoresSafeArea()
+            .onTapGesture {}
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 2)
+                    .updating($isDragging) { _, dragging, _ in dragging = true }
+                    .onChanged { session.drag(by: $0.translation) }
+            )
+            // Also runs when the system cancels the drag.
+            .onChange(of: isDragging) { _, dragging in
+                if !dragging { session.endDrag() }
+            }
+            .environment(\.layoutDirection, .leftToRight)
+            .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private var keys: some View {
+        #if os(macOS)
+        MacSubtitleMoveKeyMonitor(onMove: session.move) { viewModel.endMovingSubtitles() }
+            .frame(width: 0, height: 0)
+        #else
+        SubtitleMoveKeyView(onMove: session.move) { viewModel.endMovingSubtitles() }
+            .frame(width: 1, height: 1)
+            .accessibilityHidden(true)
+        #endif
+    }
+    #endif
+}
+
+/// Ends the move when something else takes the picture, and says when a move
+/// could not be saved. On the player itself, which outlives the overlay.
+struct SubtitleMoveSupervision: ViewModifier {
+    let viewModel: PlayerViewModel
+    /// Something the player shows in place of the picture's controls.
+    let isInterrupted: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: viewModel.subtitleMove != nil && (isInterrupted || !viewModel.canKeepMovingSubtitles)) { _, ends in
+                if ends { viewModel.endMovingSubtitles(returnsToMenu: false) }
+            }
+            .onChange(of: viewModel.settings.subtitlePlacementFailures) { _, _ in
+                viewModel.showSubtitlePlacementFailure()
+            }
+    }
+}
+
+/// The arrows, the current place, Reset and Done. A television only names the
+/// remote's buttons.
+private struct SubtitleMoveBar: View {
+    let session: SubtitleMoveSession
+    let onDone: () -> Void
+
+    var body: some View {
+        #if os(tvOS)
+        VStack(spacing: 6) {
+            Text(session.placement.label)
+                .font(.system(size: 28, weight: .semibold))
+                .monospacedDigit()
+            Text(.playerSubtitlesMoveTvHint)
+                .font(.system(size: 22, weight: .medium))
+                .foregroundStyle(.white.opacity(0.7))
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 34)
+        .padding(.vertical, 18)
+        .tvPlayerGlassPanel(isDialog: false)
+        .accessibilityHidden(true)
+        #else
+        VStack(spacing: 6) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    arrows
+                    value
+                    actions
+                }
+                VStack(spacing: 4) {
+                    HStack(spacing: 8) {
+                        arrows
+                        value
+                    }
+                    actions
+                }
+                VStack(spacing: 4) {
+                    arrows
+                    value
+                    actions
+                }
+            }
+            Text(.playerSubtitlesMoveHint)
+                .font(.footnote)
+                .foregroundStyle(.white.opacity(0.7))
+                .multilineTextAlignment(.center)
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .siloPlayerGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), tint: .black.opacity(0.38))
+        #endif
+    }
+
+    #if !os(tvOS)
+    private var value: some View {
+        Text(session.placement.label)
+            .font(.callout.weight(.semibold))
+            .monospacedDigit()
+            .lineLimit(1)
+            .padding(.horizontal, 4)
+    }
+
+    private var actions: some View {
+        HStack(spacing: 8) {
+            Button(.playerSubtitlesMoveReset) { session.reset() }
+                .disabled(!session.placement.isMoved)
+                .frame(minHeight: 44)
+            Button(.commonDone, action: onDone)
+                .fontWeight(.semibold)
+                .frame(minHeight: 44)
+        }
+        .buttonStyle(.bordered)
+        .tint(.white)
+        .fixedSize()
+    }
+
+    /// The directions are those of the picture, in every language.
+    private var arrows: some View {
+        HStack(spacing: 4) {
+            arrow(.left, "arrow.left", .playerSubtitlesMoveLeft)
+            arrow(.down, "arrow.down", .playerSubtitlesMoveDown)
+            arrow(.up, "arrow.up", .playerSubtitlesMoveUp)
+            arrow(.right, "arrow.right", .playerSubtitlesMoveRight)
+        }
+        .environment(\.layoutDirection, .leftToRight)
+    }
+
+    private func arrow(
+        _ direction: SubtitleMoveSession.Direction, _ symbol: String, _ label: LocalizedStringResource
+    ) -> some View {
+        Button { session.move(direction) } label: {
+            Image(systemName: symbol)
+                .font(.body.weight(.semibold))
+                .frame(width: 44, height: 44)
+                .background(.white.opacity(0.12), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .buttonRepeatBehavior(.enabled)
+        .disabled(!session.canMove(direction))
+        .opacity(session.canMove(direction) ? 1 : 0.35)
+        .accessibilityLabel(Text(label))
+        .accessibilityValue(Text(session.placement.label))
+    }
+    #endif
+}

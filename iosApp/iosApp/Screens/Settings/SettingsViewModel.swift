@@ -310,6 +310,16 @@ final class SettingsViewModel {
         PlayerSettings.shared.effectiveSubtitleBrightness(for: range)
     }
 
+    /// True only once the server is known to store a free position.
+    var offersSubtitlePosition: Bool { PlayerSettings.shared.offersSubtitlePosition }
+
+    @MainActor
+    func updateSubtitlePlacement(_ mutate: (inout SubtitlePlacement) -> Void) {
+        var next = subtitleAppearance.placement
+        mutate(&next)
+        PlayerSettings.shared.stageSubtitlePlacement(next)
+    }
+
     /// False only when the server is known to predate manifest revision 32.
     var offersSubtitleBrightness: Bool {
         PlayerSettings.shared.offersSubtitleBrightness

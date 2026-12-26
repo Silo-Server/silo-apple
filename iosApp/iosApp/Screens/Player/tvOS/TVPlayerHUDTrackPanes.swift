@@ -59,6 +59,8 @@ struct HUDSubtitlesPane: View {
         case save
         case appearance
         case brightness
+        case position
+        case resetPosition
     }
 
     private var hasPresentedOverlay: Bool {
@@ -82,6 +84,7 @@ struct HUDSubtitlesPane: View {
     }
 
     private var initialOption: Option {
+        if viewModel.focusesSubtitlePositionRow, viewModel.subtitleMoveAvailability == .available { return .position }
         if !viewModel.subtitleTracks.isEmpty { return .primary }
         return aiSubtitlesAvailable ? .translate : .search
     }
@@ -94,7 +97,13 @@ struct HUDSubtitlesPane: View {
         .defaultFocus($focusedOption, initialOption)
         .modifier(HUDPaneEntry {
             if !hasPresentedOverlay { focusedOption = initialOption }
+            viewModel.focusesSubtitlePositionRow = false
         })
+        // The track or the screen changed and the rows cannot take focus now.
+        .onChange(of: viewModel.subtitleMoveAvailability) { _, availability in
+            guard availability != .available, focusedOption == .position || focusedOption == .resetPosition else { return }
+            focusedOption = initialOption
+        }
         .hiddenBehindPlayerDialog(hasPresentedOverlay)
         .playerDialogCover(item: trackPicker) { kind in
             HUDSubtitleTrackPicker(viewModel: viewModel, kind: kind) { trackPicker = nil }
@@ -172,7 +181,8 @@ struct HUDSubtitlesPane: View {
             return AppLanguage.string(.playerSubtitlesUsingDevice, locale: locale)
         }
         let appearance = viewModel.settings.subtitleAppearance
-        return [appearance.fontSize.label, appearance.backgroundStyle.label, appearance.position.label]
+        return [appearance.fontSize.label, appearance.backgroundStyle.label,
+                AppLanguage.string(appearance.placement.label, locale: locale)]
             .joined(separator: " · ")
     }
 
@@ -339,7 +349,8 @@ struct HUDSubtitlesPane: View {
                 }
             }
         }
-        if viewModel.backendCapabilities.supportsSubtitleStyling || showsSubtitleBrightness {
+        if viewModel.backendCapabilities.supportsSubtitleStyling || showsSubtitleBrightness
+            || viewModel.subtitleMoveAvailability != .hidden {
             HUDPaneColumn(.playerHudStyle) {
                 VStack(spacing: 2) { styleRows }
             }
@@ -400,11 +411,48 @@ struct HUDSubtitlesPane: View {
         }
     }
 
-    /// The appearance dialog holds every style setting, size and position
+    /// Moving happens on the picture, so Position closes this menu; it opens
+    /// again on the same row. Reset stays while the text is in its normal
+    /// place, so using it never takes focus away.
+    @ViewBuilder
+    private var positionRows: some View {
+        let availability = viewModel.subtitleMoveAvailability
+        if availability != .hidden {
+            HUDSettingRow(
+                label: .playerSubtitlesMoveRow,
+                value: "",
+                detail: AppLanguage.string(
+                    availability.reason ?? viewModel.settings.subtitleAppearance.placement.label, locale: locale
+                ),
+                systemImage: "arrow.up.and.down.and.arrow.left.and.right"
+            ) {
+                viewModel.beginMovingSubtitles()
+            }
+            .focused($focusedOption, equals: .position)
+            .id(Option.position)
+            .disabled(availability != .available)
+            .opacity(availability == .available ? 1 : 0.5)
+        }
+        if availability == .available {
+            HUDSettingRow(
+                label: .playerSubtitlesMoveReset,
+                value: "",
+                systemImage: "arrow.counterclockwise",
+                showsChevron: false
+            ) {
+                viewModel.setSubtitlePlacement(.normal)
+            }
+            .focused($focusedOption, equals: .resetPosition)
+            .id(Option.resetPosition)
+        }
+    }
+
+    /// The appearance dialog holds every style setting, size
     /// included; its row names the current style. The switch under it says
     /// whether that style is this Apple TV's own.
     @ViewBuilder
     private var styleRows: some View {
+        positionRows
         if viewModel.backendCapabilities.supportsSubtitleStyling {
             // The summary goes under the label: three settings do not fit the
             // trailing value slot.

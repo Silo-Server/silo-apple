@@ -189,6 +189,12 @@ struct PlayerView: View {
                 } else {
                     if showsChannelCard {
                         channelCard
+                    } else if let move = viewModel.subtitleMove, !viewModel.showNextUpScreen {
+                        #if os(iOS)
+                        SubtitleMoveOverlay(viewModel: viewModel, session: move, barStaysBelow: tabletopLayout != nil)
+                        #else
+                        SubtitleMoveOverlay(viewModel: viewModel, session: move)
+                        #endif
                     } else if !viewModel.showNextUpScreen {
 
                         #if os(tvOS)
@@ -446,6 +452,9 @@ struct PlayerView: View {
             .opacity(showsChannelList ? 0 : 1)
             #endif
         }
+        .modifier(SubtitleMoveSupervision(
+            viewModel: viewModel, isInterrupted: partyCountdown != nil || showsChannelCard
+        ))
         .playerLoadingSpinnerVisibility(isActive: isLoadingSpinnerActive, isVisible: $showsLoadingSpinner)
         #if os(iOS)
         .onPreferenceChange(MobileSpinnerPlacement.self) { spinnerPlacement = $0 }
@@ -475,14 +484,14 @@ struct PlayerView: View {
                 .accessibilityHidden(true)
                 .disabled(
                     viewModel.isStartingPlayback || viewModel.error != nil || viewModel.showNextUpScreen
-                        || showsPartyPanel || !viewModel.canRequestPlayPause
+                        || showsPartyPanel || !viewModel.canRequestPlayPause || viewModel.subtitleMove != nil
                 )
         }
         .gesture(
             PlayerTrackpadScrubRecognizer(
                 viewModel: viewModel,
                 isEnabled: !viewModel.isStartingPlayback && viewModel.error == nil
-                    && !viewModel.showNextUpScreen && !viewModel.touchesLocked
+                    && !viewModel.showNextUpScreen && !viewModel.touchesLocked && viewModel.subtitleMove == nil
             )
         )
         #endif
@@ -505,7 +514,9 @@ struct PlayerView: View {
         // `onExitCommand` handles the common case where focus is inside
         // it; this fallback keeps the user from getting stuck.
         .onExitCommand {
-            if showsChannelList {
+            if viewModel.subtitleMove != nil {
+                viewModel.endMovingSubtitles()
+            } else if showsChannelList {
                 showsChannelList = false
             } else if let countdown = partyCountdown, WatchPartySession.shared.room?.selfCanManageRoom == true,
                WatchPartySession.shared.room?.upNext != nil {
@@ -1323,11 +1334,12 @@ private struct PlayerSubtitleLayer: View {
             liveSecondaryCues: viewModel.selectedSecondarySubtitleId.map(SubtitleTrackIdSpace.isAILive) == true
                 ? viewModel.liveSecondarySubtitleCues
                 : [],
-            appearance: viewModel.settings.effectiveSubtitleAppearance,
+            appearance: viewModel.drawnSubtitleAppearance,
             subtitleSyncMs: viewModel.settings.subtitleSyncMs,
             brightnessPercent: viewModel.activeSubtitleBrightness,
             bottomObstruction: channelSubtitleClearance,
-            trailingObstruction: channelSubtitleTrailingClearance
+            trailingObstruction: channelSubtitleTrailingClearance,
+            moving: viewModel.subtitleMove
         )
     }
 }

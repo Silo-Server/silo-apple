@@ -123,6 +123,7 @@ private struct MacPlayerScreen: View {
     @State private var showsLoadingSpinner = false
     /// The window is in, or entering, full screen.
     @State private var isFullScreen = false
+    @State private var titleBarHeight: CGFloat = 0
     /// The pointer is over the player.
     @State private var isPointerOver = false
     /// Last pointer position on screen. Hiding the title bar shifts the
@@ -267,7 +268,11 @@ private struct MacPlayerScreen: View {
                     }
                 }
 
-                MacPlayerKeyMonitor(isEnabled: openPanel == nil && !isTrackingMenu && !showsParty && !showsChannelList, controlHasFocus: hudHasFocus == true) { command in
+                if let move = viewModel.subtitleMove {
+                    SubtitleMoveOverlay(viewModel: viewModel, session: move)
+                }
+
+                MacPlayerKeyMonitor(isEnabled: viewModel.subtitleMove == nil && openPanel == nil && !isTrackingMenu && !showsParty && !showsChannelList, controlHasFocus: hudHasFocus == true) { command in
                     handleCommand(command)
                 }
                 .frame(width: 0, height: 0)
@@ -278,9 +283,15 @@ private struct MacPlayerScreen: View {
             MacPlayerTrackpadScrubCapture(
                 viewModel: viewModel,
                 isEnabled: viewModel.error == nil && !viewModel.isStartingPlayback && openPanel == nil && !isTrackingMenu && !showsChannelList
+                    && viewModel.subtitleMove == nil
             )
             .ignoresSafeArea()
         }
+        .modifier(SubtitleMoveSupervision(
+            viewModel: viewModel,
+            isInterrupted: showsChannelList || showsParty
+                || (request?.watchPartyContext != nil && WatchPartySession.shared.countdown != nil)
+        ))
         .playerLoadingSpinnerVisibility(isActive: viewModel.isWaitingToPlay, isVisible: $showsLoadingSpinner)
         // Every mouse move brings the controls up; `onHover` only reports
         // the pointer entering the window.
@@ -407,7 +418,7 @@ private struct MacPlayerScreen: View {
     /// The controls come in at the first frame; a later stall leaves them as
     /// they are.
     private var shouldShowControls: Bool {
-        guard !showsChannelList, !viewModel.isStartingPlayback else { return false }
+        guard !showsChannelList, !viewModel.isStartingPlayback, viewModel.subtitleMove == nil else { return false }
         return viewModel.showControls || !viewModel.offersPause || openPanel != nil || isTrackingMenu
     }
 
@@ -416,11 +427,20 @@ private struct MacPlayerScreen: View {
             AetherPlayerSurface(engine: viewModel.aetherEngine)
             // Subtitles rise above the control bar while it shows.
             MacSubtitleLayer(viewModel: viewModel, bottomObstruction: shouldShowControls ? controlBarHeight : 0)
+                .environment(\.subtitleSafeInsets, EdgeInsets(top: isFullScreen ? 0 : titleBarHeight, leading: 0, bottom: 0, trailing: 0))
         }
         // Keep the leading inset: ignoring it centred the picture on the
         // whole window, so part of it sat behind the sidebar and the
         // letterboxing landed on one side only.
         .ignoresSafeArea(edges: .vertical)
+        .background {
+            // The bar hides with the controls. Text keeps clear of it either
+            // way, so it does not move when they come and go.
+            GeometryReader { Color.clear.preference(key: MacTitleBarHeightKey.self, value: $0.safeAreaInsets.top) }
+        }
+        .onPreferenceChange(MacTitleBarHeightKey.self) { height in
+            if !isFullScreen { titleBarHeight = max(titleBarHeight, height) }
+        }
     }
 
     private func closePlayer() {
@@ -560,6 +580,11 @@ private struct MacPlayerScreen: View {
 
 /// Subtitles read `currentTime`, so they live in their own view: playback
 /// ticks then re-render only this layer, not the whole player.
+private struct MacTitleBarHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
 private struct MacSubtitleLayer: View {
     let viewModel: PlayerViewModel
     let bottomObstruction: CGFloat
@@ -578,10 +603,11 @@ private struct MacSubtitleLayer: View {
             liveSecondaryCues: viewModel.selectedSecondarySubtitleId.map(SubtitleTrackIdSpace.isAILive) == true
                 ? viewModel.liveSecondarySubtitleCues
                 : [],
-            appearance: viewModel.settings.effectiveSubtitleAppearance,
+            appearance: viewModel.drawnSubtitleAppearance,
             subtitleSyncMs: viewModel.settings.subtitleSyncMs,
             brightnessPercent: viewModel.activeSubtitleBrightness,
-            bottomObstruction: bottomObstruction
+            bottomObstruction: bottomObstruction,
+            moving: viewModel.subtitleMove
         )
     }
 }

@@ -854,6 +854,13 @@ class PlayerViewModel {
         showControls
     }
     #endif
+    /// Set while the viewer moves the subtitles on the picture. The controls
+    /// stay down and the player's own gestures and keys are off meanwhile.
+    private(set) var subtitleMove: SubtitleMoveSession?
+    #if os(tvOS)
+    /// The Subtitles menu opens on its Position row once.
+    var focusesSubtitlePositionRow = false
+    #endif
     var activeNotice: PlayerNotice?
     /// False when the failure behind `error` is a `PlaybackV3TerminalFailure`
     /// marked not retryable (the server's terminal outcome for an empty or
@@ -1383,6 +1390,8 @@ class PlayerViewModel {
     /// Header-authenticated remote HLS remains false because the receiver
     /// cannot reproduce the sender's AVURLAsset request headers.
     private(set) var supportsExternalPlayback = false
+    /// Whether the picture is on an AirPlay receiver.
+    private(set) var isPictureElsewhere = false
     #if os(iOS)
     private var isPlayerPresentationVisible = false
     /// AVKit's restore completion handler, held while the re-presented cover
@@ -2806,6 +2815,7 @@ class PlayerViewModel {
             refreshPlaybackStats(force: true)
         case .externalPlaybackChanged(let supported):
             supportsExternalPlayback = supported
+            isPictureElsewhere = aetherPlaybackController.isExternalPlaybackActive
             refreshPlaybackStats(force: true)
         }
     }
@@ -6473,14 +6483,86 @@ class PlayerViewModel {
         Task { await setSubtitleAppearance(next) }
     }
 
+    /// A preset from a remote control. It replaces any place the viewer chose,
+    /// as it did before subtitles could be moved.
     func setSubtitlePosition(_ position: SubtitlePositionPreset) {
-        var next = settings.subtitleAppearance
-        guard next.position != position else { return }
-        next.position = position
-        settings.stageSubtitleAppearance(next)
-        Task { [settings] in
-            await settings.flushPendingDeviceSettings()
+        setSubtitlePlacement(SubtitlePlacement(preset: position, x: nil, y: nil))
+    }
+
+    /// Saves shortly after the last of a run of changes; see
+    /// ``PlayerSettings/stageSubtitlePlacement(_:)``.
+    func setSubtitlePlacement(_ placement: SubtitlePlacement) {
+        settings.stageSubtitlePlacement(placement)
+    }
+
+    /// The style subtitles are drawn with. Live captions only follow the preset.
+    var drawnSubtitleAppearance: SubtitleAppearance {
+        var appearance = settings.effectiveSubtitleAppearance
+        if isLiveChannelPlayback {
+            appearance.positionX = nil
+            appearance.positionY = nil
         }
+        return appearance
+    }
+
+    /// Whether what is on screen now can be moved. Subtitles drawn by
+    /// AVPlayer, burned into the picture, or authored with their own layout
+    /// keep their place, unless a second track shows as plain text.
+    var subtitleMoveAvailability: SubtitleMoveAvailability {
+        guard settings.offersSubtitlePosition, let selected = selectedSubtitleId else { return .hidden }
+        if isPictureElsewhere { return .fixedOutput }
+        #if os(iOS)
+        if PictureInPictureCoordinator.shared.isEngaged { return .fixedOutput }
+        #endif
+        if settings.subtitleMatchesSystemAppearance { return .followsDevice }
+        if isLiveChannelPlayback { return .fixedTrack }
+        if selectedSecondarySubtitleId != nil { return .available }
+        let isBurnedIn = activePreparedProtocolV3?.plan.subtitle.mode == PlaybackProtocolV3.SubtitleMode.burnIn
+        let isBitmap = subtitleTracks.first { $0.trackId == selected }
+            .map { SubtitleCodecClassifier.isBitmap($0.codec) } == true
+        let isFixed = isBurnedIn || isBitmap || assSubtitles.handlesCurrentTrack
+            || !backendCapabilities.supportsSubtitleStyling
+        return isFixed ? .fixedTrack : .available
+    }
+
+    /// False once something takes the picture the subtitles are moved on.
+    var canKeepMovingSubtitles: Bool {
+        subtitleMoveAvailability == .available && error == nil && !isStartingPlayback && !showNextUpScreen
+    }
+
+    func beginMovingSubtitles() {
+        guard subtitleMove == nil, canKeepMovingSubtitles else { return }
+        #if os(tvOS)
+        // `closeHUD()` would bring the controls back.
+        isHUDPresented = false
+        tvPlaybackDetail = nil
+        #endif
+        subtitleMove = SubtitleMoveSession(settings: settings)
+        dismissControls()
+    }
+
+    /// Leaves the mode and saves at once. `returnsToMenu` puts focus back on
+    /// the row that opened it.
+    func endMovingSubtitles(returnsToMenu: Bool = true) {
+        guard subtitleMove != nil else { return }
+        subtitleMove = nil
+        Task { [settings] in await settings.flushPendingDeviceSettings() }
+        guard returnsToMenu else { return }
+        #if os(tvOS)
+        focusesSubtitlePositionRow = true
+        openHUD(.subtitles)
+        #else
+        revealControls()
+        #endif
+    }
+
+    /// Tells the viewer that a move was undone because it could not be saved.
+    func showSubtitlePlacementFailure() {
+        showNotice(
+            title: AppLanguage.string(.playerSubtitlesMoveTitle),
+            message: AppLanguage.string(.playerSubtitlesMoveSaveFailed),
+            tone: .warning, duration: 6
+        )
     }
 
     func setSubtitleDeviceOverrideEnabled(_ enabled: Bool) async {
@@ -11353,6 +11435,7 @@ class PlayerViewModel {
         SiloRemoteDevices.shared.detach(self)
         #endif
         guard !isDisposed else { return }
+        endMovingSubtitles(returnsToMenu: false)
         let partyAdapter = watchPartyAdapter
         watchPartyAdapter = nil
         partyAdapter?.playerDidExit()
@@ -13299,6 +13382,8 @@ class PlayerViewModel {
     @ObservationIgnored var keepsControlsPinned = false
 
     private func scheduleHideControls() {
+        // Nothing covers the picture while subtitles are moved on it.
+        guard subtitleMove == nil else { return }
         // The HUD (or a pinned posture/sheet) keeps its host visible.
         // Actions taken while pinned — track selection, play/pause, scrubbing —
         // funnel through here and must not re-arm the auto-hide out from

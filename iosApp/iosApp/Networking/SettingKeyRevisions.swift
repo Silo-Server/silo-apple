@@ -110,6 +110,10 @@ extension SettingKey {
     /// `playback.subtitle_appearance`'s object schema.
     static let subtitleTextOpacityRevision = 14
 
+    /// The manifest revision that added `positionX` and `positionY` to
+    /// `playback.subtitle_appearance`'s object schema.
+    static let subtitlePositionRevision = 40
+
     /// The manifest revision that let `player.subtitle_sync_ms` be stored at
     /// `profile` scope. Older servers only accept `profile_device` for it.
     static let subtitleSyncProfileScopeRevision = 19
@@ -173,7 +177,11 @@ extension SettingKey {
     var revisionGatedMembers: [String: Int] {
         switch self {
         case .playbackSubtitleAppearance:
-            return ["textOpacity": Self.subtitleTextOpacityRevision]
+            return [
+                "textOpacity": Self.subtitleTextOpacityRevision,
+                "positionX": Self.subtitlePositionRevision,
+                "positionY": Self.subtitlePositionRevision,
+            ]
         default:
             return [:]
         }

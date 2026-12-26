@@ -29,8 +29,8 @@ final class LiveChannelSeekTests: XCTestCase {
     }
 
     /// A player in channel mode, `behind` seconds behind the channel.
-    private func channelPlayer(behind: Double = 300) throws -> PlayerViewModel {
-        let player = PlayerViewModel()
+    private func channelPlayer(behind: Double = 300, settings: PlayerSettings = .shared) throws -> PlayerViewModel {
+        let player = PlayerViewModel(settings: settings)
         let stub = LiveTVTuneStub([{ nil }])
         session = LiveChannelSession(
             channelId: "ch",
@@ -54,6 +54,16 @@ final class LiveChannelSeekTests: XCTestCase {
     private func assertAtLivePoint(_ value: Double, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertGreaterThanOrEqual(value, live, file: file, line: line)
         XCTAssertLessThan(value, live + 5, "past the point the channel has reached", file: file, line: line)
+    }
+
+    /// Live captions only follow the preset, whatever place films use.
+    func testLiveCaptionsIgnoreTheViewersPlace() throws {
+        let harness = try PlayerSettingsHarness()
+        var appearance = SubtitleAppearance.default
+        appearance.placement = SubtitlePlacement(preset: .lowerThird, x: 5, y: 60)
+        harness.settings.stageSubtitleAppearance(appearance)
+        let drawn = try channelPlayer(settings: harness.settings).drawnSubtitleAppearance
+        XCTAssertEqual(drawn.placement, SubtitlePlacement(preset: .lowerThird, x: nil, y: nil))
     }
 
     // MARK: The limit

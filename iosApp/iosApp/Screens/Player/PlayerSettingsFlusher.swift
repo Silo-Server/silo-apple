@@ -583,6 +583,11 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
     )
 
     private let transport: PlayerSettingsTransport
+    /// The value each key last stored on the server, and keys refused since
+    /// ``takeRefusal(of:)`` last asked. Guarded by `lock`.
+    private var storedValues: ScopedValues = [:]
+    private var refusals: Set<SettingKey> = []
+
     private let debounce: Duration
     private let retryPolicy: RetryPolicy
     private let journal: PlayerSettingsWriteJournal?
@@ -864,6 +869,8 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
         guard activeJournalScope != scopeIdentifier else { return }
         activeJournalScope = scopeIdentifier
         pending.removeAll()
+        storedValues.removeAll()
+        refusals.removeAll()
         debounceTask?.cancel()
         debounceTask = nil
         debounceGeneration &+= 1
@@ -920,6 +927,20 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
     /// particular thread. The change has already been dropped.
     func observeRejections(_ observer: @escaping @Sendable (SettingKey) -> Void) {
         lock.withLock { rejectionObserver = observer }
+    }
+
+    /// Whether the server refused a change to `key` since this last asked.
+    func takeRefusal(of key: SettingKey) -> Bool {
+        lock.withLock { refusals.remove(key) != nil }
+    }
+
+    /// The value for `key` the server took since ``forgetStoredValue(of:)``.
+    func storedValue(of key: SettingKey) -> (value: SettingJSONValue, scope: PlayerSettingWriteScope)? {
+        lock.withLock { storedValues[key] }
+    }
+
+    func forgetStoredValue(of key: SettingKey) {
+        lock.withLock { _ = storedValues.removeValue(forKey: key) }
     }
 
     typealias ScopedValues = [SettingKey: (value: SettingJSONValue, scope: PlayerSettingWriteScope)]
@@ -1371,6 +1392,13 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
                         }
                         failedInDrain.removeValue(forKey: key)
                         journal?.retire(key, matching: write)
+                        if write.scopeIdentifier == activeJournalScope {
+                            if case .rejected = outcome {
+                                refusals.insert(key)
+                            } else if let sent = snapshot[key], case .set(let value) = sent.operation {
+                                storedValues[key] = (value, sent.scope)
+                            }
+                        }
                     case .leftInOriginalJournal:
                         failedInDrain.removeValue(forKey: key)
                     case .retryWithBackoff:

@@ -773,6 +773,17 @@ final class PlayerSettings {
     /// The change was dropped; the settings screen says so once.
     private(set) var rejectedDeviceSettingChange = false
 
+    /// Counts moves of the subtitles that were undone because the server
+    /// refused them; the player says so for each.
+    private(set) var subtitlePlacementFailures = 0
+
+    static let subtitlePlacementSaveDelay: Duration = .milliseconds(400)
+    @ObservationIgnored private var subtitlePlacementSave: Task<Void, Never>?
+    /// Where subtitles were before the moves not yet stored, and for whom.
+    @ObservationIgnored private var savedSubtitlePlacement: (
+        placement: SubtitlePlacement, scope: PlayerSettingWriteScope, scopeID: String?
+    )?
+
     /// Designated initializer, non-private so tests can build an instance with
     /// an isolated `UserDefaults` and a fake transport rather than reaching for
     /// the singleton (which would leak state between tests and hit the
@@ -795,8 +806,11 @@ final class PlayerSettings {
         flusher.observeHeldKeys { [weak self] keys in
             Task { @MainActor in self?.heldDeviceSettingKeys = keys }
         }
-        flusher.observeRejections { [weak self] _ in
-            Task { @MainActor in self?.rejectedDeviceSettingChange = true }
+        flusher.observeRejections { [weak self] key in
+            Task { @MainActor in
+                self?.rejectedDeviceSettingChange = true
+                if key == .subtitleAppearance { self?.rollBackRefusedSubtitlePlacement() }
+            }
         }
 
         NotificationCenter.default.addObserver(
@@ -872,6 +886,13 @@ final class PlayerSettings {
     var offersSubtitleTextOpacity: Bool {
         guard let knownManifestRevision else { return true }
         return knownManifestRevision >= SettingKey.subtitleTextOpacityRevision
+    }
+
+    /// Whether subtitles can be moved. Only once the server is known to store
+    /// a position: an older one would lose it on the next refresh.
+    var offersSubtitlePosition: Bool {
+        guard let knownManifestRevision else { return false }
+        return knownManifestRevision >= SettingKey.subtitlePositionRevision
     }
 
     /// Whether Show Next Up offers Off: once the server is known to store
@@ -1479,6 +1500,52 @@ final class PlayerSettings {
             inheritedSubtitleAppearance = sanitized
         }
         enqueueSubtitleAppearance(sanitized, scope: subtitleDisplayWriteScope)
+    }
+
+    /// Moves subtitles and saves the last of a run of moves once it pauses.
+    /// Leaving the control that moves them should flush at once.
+    @MainActor
+    func stageSubtitlePlacement(_ placement: SubtitlePlacement) {
+        // A refusal not yet handled belongs to the move before this one.
+        rollBackRefusedSubtitlePlacement()
+        var next = subtitleAppearance
+        guard next.placement != placement else { return }
+        if !flusher.unsettledKeys.contains(.subtitleAppearance) {
+            savedSubtitlePlacement = (next.placement, subtitleDisplayWriteScope, scopeIdentifier())
+            flusher.forgetStoredValue(of: .subtitleAppearance)
+        }
+        next.placement = placement
+        stageSubtitleAppearance(next)
+        subtitlePlacementSave?.cancel()
+        subtitlePlacementSave = Task { [weak self] in
+            try? await Task.sleep(for: Self.subtitlePlacementSaveDelay)
+            guard !Task.isCancelled else { return }
+            // Its own task, so a newer move cannot cancel a request under way.
+            Task { await self?.flushPendingDeviceSettings() }
+        }
+    }
+
+    /// Puts subtitles back where the server last stored them after it refused
+    /// a move. A newer move still on its way stands or falls by itself.
+    @MainActor
+    private func rollBackRefusedSubtitlePlacement() {
+        guard flusher.takeRefusal(of: .subtitleAppearance),
+              !flusher.unsettledKeys.contains(.subtitleAppearance),
+              let saved = savedSubtitlePlacement else { return }
+        savedSubtitlePlacement = nil
+        guard saved.scopeID == scopeIdentifier(), saved.scope == subtitleDisplayWriteScope else { return }
+        var placement = saved.placement
+        if let stored = flusher.storedValue(of: .subtitleAppearance), stored.scope == saved.scope,
+           let appearance = try? stored.value.decoded(as: SubtitleAppearance.self) {
+            placement = appearance.placement
+        }
+        guard subtitleAppearance.placement != placement else { return }
+        if subtitleUsesDeviceAppearanceOverride {
+            deviceSubtitleAppearance.placement = placement
+        } else {
+            inheritedSubtitleAppearance.placement = placement
+        }
+        subtitlePlacementFailures += 1
     }
 
     @MainActor

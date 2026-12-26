@@ -48,6 +48,8 @@ struct PlayerSurfaceLayout<Surface: View, Content: View>: View {
                         // One structural identity in both modes. Only geometry changes;
                         // expansion must not load, seek, bind a second host, or resume.
                         surface()
+                            .environment(\.subtitleSafeInsets,
+                                         isPreview ? EdgeInsets() : Self.coveredInsets(of: frame, in: proxy.size, insets: insets))
                             .frame(width: frame.width, height: frame.height)
                             .clipShape(RoundedRectangle(cornerRadius: isPreview ? 8 : 0))
                             .overlay {
@@ -70,6 +72,16 @@ struct PlayerSurfaceLayout<Surface: View, Content: View>: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(isPreview)
             }
+    }
+
+    /// How far each safe-area inset reaches into `frame`. The sides match, so
+    /// centred text stays centred on the picture.
+    static func coveredInsets(of frame: CGRect, in size: CGSize, insets: EdgeInsets) -> EdgeInsets {
+        let side = max(0, max(insets.leading, insets.trailing) - min(frame.minX, size.width - frame.maxX))
+        return EdgeInsets(
+            top: max(0, insets.top - frame.minY), leading: side,
+            bottom: max(0, insets.bottom - (size.height - frame.maxY)), trailing: side
+        )
     }
 
     /// The whole screen, or everything above the fold in the iPhone Duo's

@@ -41,16 +41,35 @@ struct SubtitleAppearancePreview: View {
                 Color.clear
             }
 
-            sampleText
-                .subtitleBrightnessDimming(brightnessPercent)
-                .padding(.vertical, appearance.position == .lowerThird ? height * 0.22 : 12)
-                .padding(.horizontal, 16)
+            if appearance.placement.y != nil || appearance.placement.shift != 0 {
+                movedSample
+            } else {
+                sampleText
+                    .subtitleBrightnessDimming(brightnessPercent)
+                    .padding(.vertical, appearance.position == .lowerThird ? height * 0.22 : 12)
+                    .padding(.horizontal, 16)
+            }
         }
         .frame(height: height)
         .clipped()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(.playerSubtitlesPreviewLabel))
         .accessibilityValue(Text(Self.sampleLine))
+    }
+
+    /// The player's own geometry, scaled to the preview.
+    private var movedSample: some View {
+        GeometryReader { geometry in
+            let bounds = CGRect(origin: .zero, size: geometry.size)
+            SubtitleStackLayout(
+                pane: SubtitlePane(rect: bounds.insetBy(dx: 0, dy: 8)),
+                textRect: bounds,
+                placement: appearance.placement
+            ) {
+                sampleText.subtitleBrightnessDimming(brightnessPercent)
+            }
+        }
+        .environment(\.layoutDirection, .leftToRight)
     }
 
     private var alignment: Alignment {
