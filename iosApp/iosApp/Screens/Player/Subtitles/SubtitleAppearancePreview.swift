@@ -22,7 +22,8 @@ struct SubtitleAppearancePreview: View {
 
     #if os(tvOS)
     static let defaultHeight: CGFloat = 150
-    private static let fontScale: CGFloat = 0.5
+    // Small enough that the sample has room to move sideways on one line.
+    private static let fontScale: CGFloat = 0.45
     #elseif os(macOS)
     static let defaultHeight: CGFloat = 130
     private static let fontScale: CGFloat = 0.6
