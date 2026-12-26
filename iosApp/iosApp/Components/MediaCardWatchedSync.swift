@@ -7,12 +7,14 @@ import Foundation
 enum MediaCardWatchedSync {
     /// Dispatches once through `PersonalStateSync` under the owner current at
     /// the tap. Caches are invalidated only for an applied change.
-    static func setWatched(contentId: String, played: Bool, seriesId: String? = nil) async -> PersonalStateOutcome {
+    static func setWatched(_ target: FinishedTarget, played: Bool, seriesId: String? = nil) async -> PersonalStateOutcome {
         let outcome = await PersonalStateSync.outcome {
-            try await PersonalStateSync.set(.watched, contentId: contentId, to: played)
+            try await PersonalStateSync.set(
+                .watched, contentId: target.contentId, to: played, bookLibraryId: target.bookLibraryId
+            )
         }
         if outcome == .applied {
-            PersonalStateSync.invalidateItemState(contentId: contentId, seriesId: seriesId)
+            PersonalStateSync.invalidateItemState(contentId: target.contentId, seriesId: seriesId)
         }
         return outcome
     }

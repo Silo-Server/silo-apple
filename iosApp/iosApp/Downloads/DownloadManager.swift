@@ -501,6 +501,14 @@ final class DownloadManager {
         return fileRecord(forContentId: contentId)
     }
 
+    /// What a Play link to `contentId` can play from this device: the
+    /// download under that ID or, for a book, its newest playable one.
+    func record(forPlayLink contentId: String) -> DownloadRecord? {
+        if let record = record(forContentId: contentId) { return record }
+        guard isLoaded(AccountScope.current) else { return nil }
+        return records.first { $0.bookId == contentId && $0.isPlayableOffline }
+    }
+
     /// Unchecked lookup in the currently loaded `file`, for internal callers
     /// that already hold a verified `ScopeOwner` or just wrote to `file`.
     private func fileRecord(forContentId contentId: String) -> DownloadRecord? {
@@ -1504,10 +1512,12 @@ final class DownloadManager {
     /// book on a device, so a book split into several files can't be saved
     /// whole and the detail page doesn't offer it. Audio files are always
     /// served as they are: the quality presets are video bitrate classes.
-    /// `author` is the row's subtitle; `resumePosition` and `bookDuration`
-    /// are the server's, seeding the offline resume point.
+    /// `bookId` is the book that `contentId` is an edition of. `author` is
+    /// the row's subtitle; `resumePosition` and `bookDuration` are the
+    /// server's, seeding the offline resume point.
     func downloadAudiobook(
         contentId: String,
+        bookId: String?,
         fileId: Int,
         displayTitle: String?,
         author: String?,
@@ -1527,14 +1537,17 @@ final class DownloadManager {
         )
         guard let capturedScope, loadedScope == capturedScope else { return }
         seedLocalProgress(mediaItemId: contentId, position: resumePosition, duration: bookDuration)
+        guard var record = fileRecord(forContentId: contentId) else { return }
+        record.bookId = bookId
         // A create that ended in a conflict or without an answer adopts the
         // registry's row, which knows nothing of the book; label it here so
         // it lists and plays as one before its manifest arrives.
-        guard var record = fileRecord(forContentId: contentId), record.type == nil else { return }
-        record.type = "audiobook"
-        record.title = record.title ?? displayTitle
-        record.subtitle = record.subtitle ?? author
-        record.posterThumbhash = record.posterThumbhash ?? posterThumbhash
+        if record.type == nil {
+            record.type = "audiobook"
+            record.title = record.title ?? displayTitle
+            record.subtitle = record.subtitle ?? author
+            record.posterThumbhash = record.posterThumbhash ?? posterThumbhash
+        }
         file.records[record.id] = record
         persist()
     }
@@ -2221,7 +2234,7 @@ final class DownloadManager {
         // A book in a series carries a series id too, but only episodes
         // group under a series. The manifest decides, since it names the
         // type before the record has one.
-        if !SiloMediaType.isAudiobook(manifest.type) {
+        if !SiloMediaType.isBookOrAudiobook(manifest.type) {
             record.seriesPosterThumbhash = record.seriesPosterThumbhash ?? manifest.seriesPosterThumbhash
             if let seriesId = manifest.seriesId { record.seriesId = seriesId }
             record.seriesTitle = record.seriesTitle ?? manifest.seriesTitle
@@ -2250,7 +2263,7 @@ final class DownloadManager {
         record.targetBitrateKbps = manifest.targetBitrateKbps
         record.revision = manifest.revision ?? record.revision
         record.container = manifest.container
-        if !SiloMediaType.isAudiobook(manifest.type) {
+        if !SiloMediaType.isBookOrAudiobook(manifest.type) {
             record.seriesPosterThumbhash = manifest.seriesPosterThumbhash ?? record.seriesPosterThumbhash
         }
         record.stableIdentity = manifest.stableIdentity

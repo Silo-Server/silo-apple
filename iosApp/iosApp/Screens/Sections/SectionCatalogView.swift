@@ -101,8 +101,7 @@ struct SectionCatalogView: View {
                     },
                     onLoadMore: {
                         Task { await load(reset: false) }
-                    },
-                    placeholderAspect: target.cardAspect
+                    }
                 )
                 #endif
             }

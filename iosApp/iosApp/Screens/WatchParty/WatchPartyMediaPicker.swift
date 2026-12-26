@@ -877,9 +877,11 @@ private struct WatchPartySearchPage: View {
                                    subtitle: AppLanguage.string(.searchInitialBody))
                         .padding(.top, 80)
                 } else {
-                    Text(.requestsSearchResultCount(count: viewModel.total, LocaleFormat.integer(viewModel.total)))
-                        .font(.siloCaption)
-                        .foregroundColor(.siloSecondaryText)
+                    if let total = viewModel.total {
+                        Text(.requestsSearchResultCount(count: total, LocaleFormat.integer(total)))
+                            .font(.siloCaption)
+                            .foregroundColor(.siloSecondaryText)
+                    }
                     TVCatalogGrid(
                         items: viewModel.results,
                         isLoading: viewModel.isSearching,

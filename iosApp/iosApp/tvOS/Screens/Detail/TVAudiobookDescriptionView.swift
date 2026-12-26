@@ -49,7 +49,8 @@ struct TVAudiobookDescriptionView: View {
                 targetSize: CGSize(width: 340, height: 340),
                 contentMode: .fill,
                 placeholderStyle: .artwork,
-                placeholderSymbol: ArtworkPlaceholderSymbol.audiobook
+                placeholderSymbol: ArtworkPlaceholderSymbol.audiobook,
+                showsWholeCover: true
             )
             .frame(width: 340, height: 340)
             .clipShape(RoundedRectangle(cornerRadius: SiloTheme.cornerRadius, style: .continuous))

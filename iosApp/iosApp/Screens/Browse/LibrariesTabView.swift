@@ -96,18 +96,18 @@ func storedLibrarySelectionId(
 }
 
 /// A mixed library shows the Movies/Series selector's choice.
-func mixedLibraryVideoScope(libraryType: String, selection: LibraryVideoScope) -> LibraryVideoScope? {
+func mixedLibraryVideoScope(libraryType: String, selection: LibraryMediaScope) -> LibraryMediaScope? {
     SiloMediaType.isMixedLibrary(libraryType) ? selection : nil
 }
 
 #if !os(tvOS)
 struct LibraryVideoScopePicker: View {
-    @Binding var selection: LibraryVideoScope
+    @Binding var selection: LibraryMediaScope
 
     var body: some View {
         Picker(selection: $selection) {
-            Text(.filtersValueMovie).tag(LibraryVideoScope.movie)
-            Text(.filtersValueSeries).tag(LibraryVideoScope.series)
+            Text(.filtersValueMovie).tag(LibraryMediaScope.movie)
+            Text(.filtersValueSeries).tag(LibraryMediaScope.series)
         } label: {
             Text(.libraryMediaTypePicker)
         }
@@ -123,7 +123,7 @@ struct LibraryVideoScopePicker: View {
 struct LibrariesTabPresentationState: Equatable {
     let libraryId: Int
     let tab: LibraryPageTab
-    let videoScope: LibraryVideoScope
+    let videoScope: LibraryMediaScope
 }
 
 /// Root of the Libraries tab.
@@ -138,7 +138,7 @@ struct LibrariesTabView: View {
     @State private var libraries: [Library] = []
     @State private var selectedLibraryId: Int?
     @State private var selectedTab: LibraryPageTab = .recommended
-    @State private var selectedVideoScope: LibraryVideoScope = .movie
+    @State private var selectedVideoScope: LibraryMediaScope = .movie
     @State private var isLoading = true
     @State private var error: ErrorState?
     @State private var navPrefs = AppNavPreferences.shared
@@ -324,12 +324,15 @@ struct LibrariesTabView: View {
             LibraryRecommendedView(
                 libraryId: activeLibrary.id,
                 mediaScope: videoScope(for: activeLibrary),
-                cardAspect: activeLibrary.isAudiobookLibrary ? .square : .poster
+                collectionScope: .ofCollections(in: activeLibrary, view: videoScope(for: activeLibrary))
             )
         case .library:
             BrowseView(libraryId: activeLibrary.id, libraryType: activeLibrary.type, mediaScope: videoScope(for: activeLibrary))
         case .collections:
-            LibraryCollectionsView(libraryId: activeLibrary.id, mediaScope: videoScope(for: activeLibrary))
+            LibraryCollectionsView(
+                libraryId: activeLibrary.id,
+                mediaScope: .ofCollections(in: activeLibrary, view: videoScope(for: activeLibrary))
+            )
         }
     }
 
@@ -510,7 +513,7 @@ struct LibrariesTabView: View {
         if let count {
             return libraryCountLabel(count, library: library, scope: videoScope(for: library))
         }
-        if library.isAudiobookLibrary { return .libraryKindAudiobooks }
+        if library.isAudiobookLibrary { return .settingsManifestSearchMediaScopeOptionBook }
         if library.isMixedLibrary { return .libraryKindMixed }
         if library.isSeriesLibrary { return .libraryKindSeries }
         if library.isMovieLibrary { return .libraryKindMovies }
@@ -582,9 +585,11 @@ struct LibrariesTabView: View {
     /// Kept only for the server, profile and scope it was asked for: a
     /// switch while the request is out drops it.
     private func loadLibraryCount(_ library: Library, key: String, authority: MainTabLibraryAuthority?) async {
-        var query = CatalogQueryBuilder.libraryProbe(libraryId: library.id)
+        var query = CatalogQueryBuilder.libraryProbe(
+            libraryId: library.id, mediaType: .from(libraryType: library.type)
+        )
         query.skipTotal = false
-        query.type = videoScope(for: library)?.rawValue
+        if let scope = videoScope(for: library) { query.type = scope.rawValue }
         guard let owner = await TokenStore.shared.captureOrdinaryRequestAuth(),
               let page = try? await SiloAPI.shared.catalogPage(query),
               !Task.isCancelled,
@@ -602,7 +607,7 @@ struct LibrariesTabView: View {
     }
     #endif
 
-    private func videoScope(for library: Library) -> LibraryVideoScope? {
+    private func videoScope(for library: Library) -> LibraryMediaScope? {
         mixedLibraryVideoScope(libraryType: library.type, selection: selectedVideoScope)
     }
 
@@ -733,7 +738,7 @@ private struct LibrarySelectorButton: View {
 
     // `library.type` is the server's library kind (data).
     private var typeLabel: LocalizedStringResource {
-        if library.isAudiobookLibrary { return .libraryKindAudiobooks }
+        if library.isAudiobookLibrary { return .settingsManifestSearchMediaScopeOptionBook }
         if library.isMixedLibrary { return .libraryKindMixed }
         if library.isSeriesLibrary { return .libraryKindSeries }
         if library.isMovieLibrary { return .libraryKindMovies }

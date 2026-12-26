@@ -114,7 +114,7 @@ enum TVLibraryTabType: String, CaseIterable, Hashable {
         case .movies: return LibraryIcon.movies
         case .series: return LibraryIcon.series
         case .music: return LibraryIcon.music
-        case .audiobooks: return LibraryIcon.audiobooks
+        case .audiobooks: return LibraryIcon.books
         }
     }
 

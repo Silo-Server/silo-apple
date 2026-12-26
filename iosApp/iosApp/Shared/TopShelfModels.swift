@@ -69,6 +69,30 @@ struct TopShelfItem: Decodable {
     @ArtworkURL var seriesPosterUrl: String?
     let posterIsEpisodeStill: Bool?
     let userState: TopShelfUserState?
+    let book: Book?
+
+    /// A book's card names the formats of its editions.
+    struct Book: Decodable {
+        let formats: [String]?
+    }
+
+    /// Apple TV plays audiobooks and reads no ebooks, so neither Continue
+    /// Reading nor a book that is only an ebook has a place on the shelf.
+    /// Matches `TitleIdentity.isOpenable`, which the extension does not
+    /// compile.
+    var isOpenable: Bool {
+        switch type.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "ebook", "ebooks": false
+        case "book": book?.formats?.contains("audiobook") ?? true
+        default: true
+        }
+    }
+
+    /// Matches `SiloMediaType.isAudiobook` and `.isBook`.
+    var isBook: Bool {
+        ["audiobook", "audiobooks", "book", "books"]
+            .contains(type.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+    }
 
     /// The tile's last-resort artwork: the item's own poster, usually an
     /// episode's still. An untouched episode shows none when the profile

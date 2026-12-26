@@ -4,8 +4,9 @@ import Foundation
 /// strings and decisions the shared detail hero needs. Kept separate from the
 /// view so the rules can be unit tested on every platform.
 struct BookDetailPresentation {
-    /// Width ÷ height of a book's cover art.
-    static let coverAspectRatio: CGFloat = 1
+    /// Width ÷ height of the cover's slot, upright as on every card. An
+    /// audiobook's own cover is square and is shown whole inside it.
+    static let coverAspectRatio: CGFloat = 2.0 / 3.0
 
     let detail: ItemDetail
     /// The live "Finished" state from the detail view model. It wins over the
@@ -24,12 +25,13 @@ struct BookDetailPresentation {
     /// can include alternate editions and narrations.
     var seriesLine: String? {
         let volume = AudiobookDetailFormatting.volume(in: detail.title)
-        let currentIndex = detail.audiobook?.series?.entries
-            .first(where: { $0.contentId == detail.contentId })?
+        let series = detail.audiobook?.series
+        let currentIndex = series?.index ?? series?.entries
+            .first(where: { $0.contentId == detail.contentId || $0.contentId == detail.workId })?
             .seriesIndex
         return AudiobookDetailFormatting.seriesLine(
-            name: detail.audiobook?.series?.name,
-            index: currentIndex ?? volume.index,
+            name: series?.name,
+            index: currentIndex ?? volume.index.map(Double.init),
             total: volume.total
         )
     }
@@ -144,14 +146,16 @@ struct BookDetailPresentation {
     }
 
     /// Finished was switched on from this page and the payload hasn't caught
-    /// up. That choice beats the saved position. A book the server already
-    /// marks played keeps its position, so a re-listen can still resume.
-    private var wasJustMarkedFinished: Bool {
+    /// up. That choice beats the saved position, so playing starts over. In
+    /// every other case the player reads the place itself: finishing a book
+    /// clears its place, so one that is there belongs to a re-listen, which
+    /// this page may not know of yet.
+    var startsOver: Bool {
         isMarkedFinished && detail.userData?.played != true
     }
 
     var primaryAction: PrimaryAction {
-        if wasJustMarkedFinished { return .playAgain }
+        if startsOver { return .playAgain }
         if let resumePosition { return .resume(at: resumePosition) }
         if isFinished { return .playAgain }
         return .play

@@ -529,7 +529,7 @@ private class LibraryCollectionsViewModel {
 
 struct LibraryCollectionsView: View {
     let libraryId: Int
-    var mediaScope: LibraryVideoScope? = nil
+    var mediaScope: LibraryMediaScope? = nil
 
     @Environment(\.libraryPageRefreshCount) private var pageRefreshCount
     @State private var viewModel = LibraryCollectionsViewModel()
@@ -676,7 +676,7 @@ struct LibraryCollectionCard: View {
 
     /// The poster's size at `width`, as the card draws and decodes it.
     static func artworkSize(width: CGFloat) -> CGSize {
-        MediaCardAspect.poster.artworkSize(width: width)
+        PosterShape.size(width: width)
     }
 
     var body: some View {
@@ -768,7 +768,7 @@ struct LibraryCollectionDetailView: View {
     let collectionId: String
     let title: String?
     let kind: LibraryCollectionKind?
-    var mediaScope: LibraryVideoScope? = nil
+    var mediaScope: LibraryMediaScope? = nil
 
     @State private var viewModel = LibraryCollectionDetailViewModel()
     @State private var shuffleLauncher = ShuffleLauncher()
@@ -778,6 +778,8 @@ struct LibraryCollectionDetailView: View {
     private var shuffleKind: ShuffleScopeKind {
         (kind ?? .regular).shuffleScopeKind
     }
+
+    private var cardLibraryId: Int? { mediaScope?.cardLibraryId(libraryId) }
 
     /// A shuffle scope has no media type, so a Movies or Series view of a
     /// mixed library's collection would shuffle titles of both types.
@@ -804,8 +806,8 @@ struct LibraryCollectionDetailView: View {
         .siloPageBackground()
         // Collection items can live in other libraries, and a library-scoped
         // item read 404s for those. Keep cards and play actions unscoped, like
-        // the web client.
-        .environment(\.browseLibraryId, nil)
+        // the web client, except where the list itself is one library's.
+        .environment(\.browseLibraryId, cardLibraryId)
         .navigationTitle(title.map { Text($0) } ?? Text(.collectionsCollection))
         .siloNavigationTitleDisplayMode(.large)
         .task(id: "\(libraryId)-\(collectionId)-\(mediaScope?.rawValue ?? "all")-\(kind?.rawValue ?? "regular")") {
@@ -856,7 +858,7 @@ struct LibraryCollectionDetailView: View {
                     isLoading: viewModel.isLoading,
                     hasMore: viewModel.hasMore,
                     onItemTap: { item in
-                        router.navigate(to: .itemDetail(browseItem: item))
+                        router.navigate(to: .itemDetail(browseItem: item, libraryId: cardLibraryId))
                     },
                     onNearEnd: { _ in Task { await loadMoreIfNeeded() } }
                 )
@@ -867,7 +869,7 @@ struct LibraryCollectionDetailView: View {
                     hasMore: viewModel.hasMore,
                     forcesThreeColumnsOnPhone: true,
                     onItemTap: { item in
-                        router.navigate(to: .itemDetail(browseItem: item))
+                        router.navigate(to: .itemDetail(browseItem: item, libraryId: cardLibraryId))
                     },
                     onLoadMore: {
                         Task { await loadMoreIfNeeded() }

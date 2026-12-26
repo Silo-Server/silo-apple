@@ -31,4 +31,20 @@ final class DownloadRecordScopeRegressionTests: DownloadScopeTestCase {
             XCTAssertNil(DownloadManager.shared.record(forContentId: contentId))
         }
     }
+
+    /// A Play link can name a book, while its download is one edition. With
+    /// the server away the link plays that edition.
+    func testAPlayLinkToABookFindsItsDownloadOffline() async throws {
+        try await withLoadedScope(contentId: contentId, bookId: "book-1", includePlaybackData: false) { serverId, _ in
+            for link in ["book-1", contentId] {
+                let download = DownloadManager.shared.record(forPlayLink: link)
+                XCTAssertEqual(PlayLinkTarget(detail: .failure(URLError(.notConnectedToInternet)), download: download),
+                               .audiobook(editionId: contentId))
+            }
+            XCTAssertNil(DownloadManager.shared.record(forPlayLink: "another-book"))
+
+            try setSelection(serverId: serverId, localAccountId: accountB, profileId: profileOne)
+            XCTAssertNil(DownloadManager.shared.record(forPlayLink: "book-1"), "another account's download")
+        }
+    }
 }

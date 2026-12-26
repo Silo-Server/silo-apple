@@ -94,8 +94,6 @@ final class CatalogQueryBuilderTests: XCTestCase {
 
     func testTypeParamGatedByIncludeType() throws {
         XCTAssertEqual(try build(.none, mediaType: .series, includeType: true)["type"], "series")
-        XCTAssertNil(try build(.none, mediaType: .audiobook, includeType: true)["type"],
-                     "audiobook scope omits type even when requested")
         XCTAssertNil(try build(.none, mediaType: .series, includeType: false)["type"])
     }
 

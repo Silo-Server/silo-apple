@@ -10,6 +10,8 @@ extension AppRouter {
         var contentId: String
         let libraryId: Int?
         var resumeContext: SeriesDetailContext?
+        /// The audiobook a book's page opens on.
+        var editionId: String?
         /// The card artwork this detail grows out of and shrinks back into
         /// (see `detailZoomSource`). Nil zooms from the centre of the screen.
         var zoomSourceID: UUID?
@@ -42,11 +44,13 @@ extension AppRouter {
             contentId: String,
             libraryId: Int? = nil,
             resumeContext: SeriesDetailContext? = nil,
+            editionId: String? = nil,
             zoomSourceID: UUID? = nil
         ) {
             self.contentId = contentId
             self.libraryId = libraryId
             self.resumeContext = resumeContext
+            self.editionId = editionId
             self.zoomSourceID = zoomSourceID
             self.request = nil
             self.section = nil

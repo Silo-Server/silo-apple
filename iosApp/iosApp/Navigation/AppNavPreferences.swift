@@ -1,5 +1,8 @@
 import Foundation
 import Observation
+#if os(tvOS)
+import TVServices
+#endif
 
 /// Local, per-profile navigation/content preferences.
 ///
@@ -32,6 +35,10 @@ final class AppNavPreferences {
         showAudiobooks = value
         guard let key = storageKey() else { return }
         defaults.set(value, forKey: key)
+        #if os(tvOS)
+        // Continue Listening comes and goes with it on the Top Shelf too.
+        TVTopShelfContentProvider.topShelfContentDidChange()
+        #endif
     }
 
     /// Re-read the active profile's stored value. Call once the profile is
@@ -43,31 +50,13 @@ final class AppNavPreferences {
     // MARK: - Storage
 
     private static func readShowAudiobooks(from defaults: SharedDefaults, key: String?) -> Bool {
-        guard let key else { return defaultShowAudiobooks }
-        guard defaults.containsObject(forKey: key) else {
-            return defaultShowAudiobooks
-        }
+        guard let key, defaults.containsObject(forKey: key) else { return ShowAudiobooksSetting.isOnByDefault }
         return defaults.bool(forKey: key)
     }
 
     /// `<prefix>.v2.<server>.<account>.<profile>`, after the legacy owner
     /// takes over the choice saved before accounts. Nil without a profile.
     private static func showAudiobooksKey() -> String? {
-        AccountScope.current?.adoptedKey(storagePrefix, defaults: .shared)
-    }
-
-    /// Contract default for `nav.show_audiobooks` (manifest revision 37):
-    /// audiobooks appear in navigation whenever the server has audiobook
-    /// libraries. A stored per-profile choice still wins.
-    private static let defaultShowAudiobooks = true
-
-    static var storagePrefix: String {
-        #if os(tvOS)
-        "skyline.nav.showAudiobooks"
-        #elseif os(iOS)
-        "ios.nav.showAudiobooks"
-        #else
-        "mac.nav.showAudiobooks"
-        #endif
+        AccountScope.current?.adoptedKey(ShowAudiobooksSetting.prefix, defaults: .shared)
     }
 }

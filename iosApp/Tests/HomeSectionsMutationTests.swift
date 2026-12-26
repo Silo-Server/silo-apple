@@ -583,6 +583,36 @@ final class HomeSectionsMutationTests: XCTestCase {
     }
 
     @MainActor
+    func testFinishingABookCardRemovesOnlyItsRecordingFromContinueListening() async throws {
+        var recording = try makeItem(contentId: "recording", type: "audiobook")
+        var sibling = try makeItem(contentId: "sibling", type: "audiobook")
+        recording.workId = "book"
+        sibling.workId = "book"
+        let card = try HTTPClient.makeJSONDecoder().decode(SectionItem.self, from: Data(#"""
+        {"content_id":"book","type":"book","title":"Book","play_content_id":"ebook",
+         "book":{"formats":["audiobook","ebook"],"format":"ebook","audiobook":{"content_id":"recording"}}}
+        """#.utf8))
+        let row = makeSection(id: "continue", type: "continue_watching", totalCount: 2, items: [recording, sibling])
+        ResponseCache.shared.set(SectionsResponse(sections: [row]), for: CacheKey.homeSections)
+        defer { ResponseCache.shared.remove(CacheKey.homeSections) }
+        var marked: [String] = []
+        let model = HomeViewModel(
+            setWatched: { id, _ in marked.append(id) },
+            fetchHomeSections: { throw TestError.failed }
+        )
+        let succeeded = await model.setWatched(card, played: true)
+        XCTAssertTrue(succeeded)
+        XCTAssertEqual(marked, ["recording"])
+        XCTAssertEqual(model.sections.first?.items.map(\.contentId), ["sibling"])
+        let cached: SectionsResponse? = ResponseCache.shared.get(CacheKey.homeSections)
+        XCTAssertEqual(cached?.sections.first?.items.map(\.contentId), ["sibling"])
+
+        let cleared = await model.setWatched(card, played: false)
+        XCTAssertTrue(cleared)
+        XCTAssertEqual(marked, ["recording", "book"], "the card is finished when any edition is")
+    }
+
+    @MainActor
     func testFailedWatchedUpdatePreservesStateAndSurfacesError() async throws {
         let target = try makeItem(contentId: "target")
         let sections = [
@@ -784,14 +814,16 @@ final class HomeSectionsMutationTests: XCTestCase {
 
         await model.loadSections()
         let error = try XCTUnwrap(model.error)
-        XCTAssertEqual(HomePresentation(model, hasTVRows: true), .feed(catalogError: error))
+        XCTAssertEqual(HomePresentation(model, sections: model.sections, hasTVRows: true), .feed(catalogError: error))
         // A refusal or profile change can withdraw the TV rows before Retry.
-        XCTAssertEqual(HomePresentation(model, hasTVRows: false), .failure(error))
+        XCTAssertEqual(HomePresentation(model, sections: model.sections, hasTVRows: false), .failure(error))
 
         await model.loadSections()
         XCTAssertEqual(model.sections.map(\.id), ["movies"])
-        XCTAssertEqual(HomePresentation(model, hasTVRows: true), .feed(catalogError: nil))
-        XCTAssertEqual(HomePresentation(model, hasTVRows: false), .feed(catalogError: nil))
+        XCTAssertEqual(HomePresentation(model, sections: model.sections, hasTVRows: true), .feed(catalogError: nil))
+        XCTAssertEqual(HomePresentation(model, sections: model.sections, hasTVRows: false), .feed(catalogError: nil))
+        // Show Audiobooks is off and Continue Listening was the only row.
+        XCTAssertEqual(HomePresentation(model, sections: [], hasTVRows: false), .empty)
         XCTAssertEqual(attempts, 2)
     }
 

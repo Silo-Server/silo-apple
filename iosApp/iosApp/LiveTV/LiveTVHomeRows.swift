@@ -42,6 +42,18 @@ struct LiveTVHomeRail: Identifiable, Equatable {
 
     var id: String { "tv-home/\(row.id)" }
 
+    /// The row's place on a Home that leaves out some of its `sections` itself.
+    /// A row after one of those stands after the nearest shown section before
+    /// it, where the server puts a row after a section the profile hid.
+    func placed(in sections: [ResolvedSection], shown: [ResolvedSection]) -> Self {
+        let shown = Set(shown.map(\.id))
+        guard let after = row.after, !shown.contains(after),
+              let anchor = sections.firstIndex(where: { $0.id == after }) else { return self }
+        var rail = self
+        rail.row.after = sections[..<anchor].last { shown.contains($0.id) }?.id
+        return rail
+    }
+
     func title(locale: Locale) -> String {
         guard row.title.isEmpty else { return row.title }
         return AppLanguage.string(destination.favoritesOnly ? .tvGuideFavorites : .tvViewOnNow, locale: locale)

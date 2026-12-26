@@ -24,9 +24,6 @@ struct CatalogGrid: View {
     var tracksScrollPosition = false
     /// Told how many columns the grid lays out.
     var onColumnCount: (Int) -> Void = { _ in }
-    /// The shape of the first-load placeholders: square where the titles
-    /// will be audiobooks.
-    var placeholderAspect: MediaCardAspect = .poster
     @State private var uiCustomization = UICustomizationPreferences.shared
     @State private var gridWidth: CGFloat = 0
     @State private var cardStates = MediaCardStates()
@@ -63,7 +60,7 @@ struct CatalogGrid: View {
             if items.isEmpty && isLoading {
                 // First page still loading: the grid's own shape, unfilled.
                 ForEach(0..<(laidOutColumns * 4), id: \.self) { _ in
-                    PosterSkeletonCard(aspect: placeholderAspect)
+                    PosterSkeletonCard()
                 }
             }
             ForEach(IndexedItems(items: items)) { entry in
@@ -141,7 +138,6 @@ struct CatalogGridCard: View {
     let widthOverride: CGFloat?
     let onItemTap: (BrowseItem) -> Void
     var onUserStateChanged: ((MediaItemUserState) -> Void)? = nil
-    var aspectOverride: MediaCardAspect? = nil
     /// Set by a lazy list, which drops the cards far off screen.
     var states: MediaCardStates? = nil
     @Environment(\.locale) private var locale
@@ -168,7 +164,6 @@ struct CatalogGridCard: View {
                 action: {
                     if let route = Route.boxSet(boxSet) { router.navigate(to: route) }
                 },
-                aspect: .poster,
                 cardWidthOverride: widthOverride,
                 boxSet: boxSet
             )
@@ -182,6 +177,7 @@ struct CatalogGridCard: View {
                 mediaType: item.type,
                 year: item.year,
                 subtitle: EpisodeCardCaption.line(for: item, locale: locale)
+                    ?? BookCardCaption.line(for: item, locale: locale)
                     ?? CardYears.caption(for: item, locale: locale),
                 userState: item.userState,
                 overlayData: OverlayData.from(item),
@@ -190,7 +186,6 @@ struct CatalogGridCard: View {
                 seriesContext: SeriesDetailContext(item: SectionItem(browseItem: item)),
                 collectionTargetTitle: item.isEpisodeItem ? item.seriesTitle : item.title,
                 detailSeedSource: .browse(item),
-                aspect: aspectOverride ?? (item.isAudiobook ? .square : .poster),
                 cardWidthOverride: widthOverride,
                 episodeAccessibilityLabel: EpisodeCardCaption.accessibilityLabel(for: item, locale: locale),
                 onUserStateChanged: onUserStateChanged,

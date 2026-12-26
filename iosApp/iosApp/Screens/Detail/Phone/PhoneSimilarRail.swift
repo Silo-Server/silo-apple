@@ -91,12 +91,9 @@ struct PhoneSimilarRail: View {
 
 /// Titled horizontal rail of poster cards, shared by the detail pages'
 /// "More Like This" rail and the book rails (series, more by author).
-/// `aspectRatio` is width ÷ height: 2:3 video posters by default, square
-/// for audiobook covers.
 struct PhonePosterRail: View {
     let title: String
     let items: [SimilarPosterItem]
-    var aspectRatio: CGFloat = SiloTheme.posterCardWidth / SiloTheme.posterCardHeight
     var placeholderSymbol: String = ArtworkPlaceholderSymbol.fallback
     let onSelect: (String) -> Void
 
@@ -107,7 +104,6 @@ struct PhonePosterRail: View {
                     .padding(.horizontal, SiloTheme.safePadding)
                 PhonePosterRailCards(
                     items: items,
-                    aspectRatio: aspectRatio,
                     placeholderSymbol: placeholderSymbol,
                     onSelect: onSelect
                 )
@@ -119,7 +115,6 @@ struct PhonePosterRail: View {
 /// The untitled card strip inside `PhonePosterRail`.
 struct PhonePosterRailCards: View {
     let items: [SimilarPosterItem]
-    var aspectRatio: CGFloat = SiloTheme.posterCardWidth / SiloTheme.posterCardHeight
     var placeholderSymbol: String = ArtworkPlaceholderSymbol.fallback
     let onSelect: (String) -> Void
 
@@ -133,7 +128,6 @@ struct PhonePosterRailCards: View {
                     } label: {
                         PhonePosterCard(
                             item: item,
-                            aspectRatio: aspectRatio,
                             placeholderSymbol: item.placeholderSymbol ?? placeholderSymbol
                         )
                     }
@@ -156,7 +150,6 @@ struct PhonePosterRailCards: View {
 
 private struct PhonePosterCard: View {
     let item: SimilarPosterItem
-    let aspectRatio: CGFloat
     let placeholderSymbol: String
     private var uiCustomization: UICustomizationPreferences { .shared }
     @Environment(\.locale) private var locale
@@ -165,7 +158,7 @@ private struct PhonePosterCard: View {
         SiloTheme.posterCardWidth * uiCustomization.cardPresentation.posterSize.scale
     }
     private var cardHeight: CGFloat {
-        cardWidth / aspectRatio
+        PosterShape.size(width: cardWidth).height
     }
 
     var body: some View {
@@ -193,7 +186,8 @@ private struct PhonePosterCard: View {
             targetSize: CGSize(width: cardWidth, height: cardHeight),
             contentMode: .fill,
             placeholderStyle: .artwork,
-            placeholderSymbol: placeholderSymbol
+            placeholderSymbol: placeholderSymbol,
+            showsWholeCover: item.card?.isBookOrAudiobook == true
         )
             .frame(width: cardWidth, height: cardHeight)
             .clipped()

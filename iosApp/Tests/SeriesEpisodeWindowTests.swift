@@ -139,7 +139,7 @@ final class SeriesEpisodeWindowTests: XCTestCase {
             #"{"contentId":"episode-38-1","type":"episode","title":"Episode","seriesId":"series","seriesTitle":"Series","seasonNumber":38,"episodeNumber":1}"#.utf8
         ))
         let route = Route.itemDetail(destinationContentId: "series", sectionItem: item)
-        guard case .itemDetail(let id, _, _, let context) = route else {
+        guard case .itemDetail(let id, _, _, let context, _) = route else {
             return XCTFail("Expected item detail")
         }
         XCTAssertEqual(id, "series")
@@ -152,7 +152,7 @@ final class SeriesEpisodeWindowTests: XCTestCase {
         let item = try JSONDecoder().decode(SectionItem.self, from: Data(
             #"{"contentId":"episode","type":"episode","title":"Episode","seriesId":"series","seasonNumber":4,"episodeNumber":1}"#.utf8
         ))
-        guard case .itemDetail(let id, _, _, let context) = Route.itemDetail(
+        guard case .itemDetail(let id, _, _, let context, _) = Route.itemDetail(
             destinationContentId: "other", sectionItem: item
         ) else { return XCTFail("Expected item detail") }
         XCTAssertEqual(id, "other")

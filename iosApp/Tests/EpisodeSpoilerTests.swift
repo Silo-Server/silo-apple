@@ -89,7 +89,7 @@ final class EpisodeSpoilerSettingsTests: XCTestCase {
         let all = EpisodeSpoilerSettings(hidesImages: true, hidesOverviews: true)
         for type in ["episode", " Episode ", "episodes", " Episodes "] {
             let item = try episodeItem(type: type)
-            XCTAssertTrue(SiloMediaType.isSupportedSectionItem(type))
+            XCTAssertTrue(item.isSupportedInSections)
             XCTAssertTrue(all.hidesImage(for: item), type)
             XCTAssertTrue(all.hidesOverview(for: item), type)
         }
@@ -531,6 +531,15 @@ final class TopShelfSpoilerTests: XCTestCase {
         XCTAssertEqual(untouched.fallbackPosterUrl(hidingEpisodeStills: false), "https://example.invalid/still.jpg")
         XCTAssertEqual(started.fallbackPosterUrl(hidingEpisodeStills: true), "https://example.invalid/still2.jpg")
         XCTAssertEqual(movie.fallbackPosterUrl(hidingEpisodeStills: true), "https://example.invalid/poster.jpg")
+    }
+
+    /// Continue Reading is a continue row too; Apple TV can't open its books.
+    func testTheShelfLeavesOutEbooks() throws {
+        XCTAssertFalse(try item(#"{"content_id":"e","type":"ebook","title":"E"}"#).isOpenable)
+        XCTAssertFalse(try item(#"{"content_id":"b","type":"book","title":"B","book":{"formats":["ebook"]}}"#).isOpenable)
+        XCTAssertTrue(try item(#"{"content_id":"b","type":"book","title":"B","book":{"formats":["audiobook","ebook"]}}"#).isOpenable)
+        XCTAssertTrue(try item(#"{"content_id":"a","type":"audiobook","title":"A"}"#).isOpenable)
+        XCTAssertTrue(try item(#"{"content_id":"m","type":"movie","title":"M"}"#).isOpenable)
     }
 
     func testCardShowPosterPrefersSeasonThenSeries() throws {

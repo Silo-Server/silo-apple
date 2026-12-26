@@ -60,6 +60,9 @@ struct TVItemDetailView: View {
     let seed: TVItemDetailRouteSeed?
     let navigationContext: SeriesDetailContext?
     let onResolveSeries: ((SeriesDetailContext) -> Void)?
+    /// The audiobook a book's page opens on.
+    let editionId: String?
+    let onResolveBook: ((BookDetailContext) -> Void)?
 
     @State private var viewModel: ItemDetailViewModel
     /// Season and episode routes resolve to their series, so this is the
@@ -107,12 +110,15 @@ struct TVItemDetailView: View {
         category: "TVFocus"
     )
 
-    init(contentId: String, libraryId: Int? = nil, seed: TVItemDetailRouteSeed? = nil, navigationContext: SeriesDetailContext? = nil, onResolveSeries: ((SeriesDetailContext) -> Void)? = nil) {
+    init(contentId: String, libraryId: Int? = nil, seed: TVItemDetailRouteSeed? = nil, navigationContext: SeriesDetailContext? = nil, onResolveSeries: ((SeriesDetailContext) -> Void)? = nil,
+         editionId: String? = nil, onResolveBook: ((BookDetailContext) -> Void)? = nil) {
         self.contentId = contentId
         self.libraryId = libraryId
         self.seed = seed
         self.navigationContext = navigationContext
         self.onResolveSeries = onResolveSeries
+        self.editionId = editionId
+        self.onResolveBook = onResolveBook
         // Resolve the cached view model eagerly so the first `body`
         // evaluation can render cached content without a blank frame.
         _viewModel = State(initialValue: ItemDetailCache.shared.viewModel(for: contentId, libraryId: libraryId))
@@ -206,6 +212,7 @@ struct TVItemDetailView: View {
                 // last-played cut again.
                 viewModel.selection.editionId = nil
                 viewModel.nextUpSelection.editionId = nil
+                viewModel.selectedEditionId = editionId
             }
             if let seasonNumber = entryContext?.seasonNumber {
                 viewModel.prepareInitialSeriesSeason(
@@ -223,7 +230,7 @@ struct TVItemDetailView: View {
             // A video this page plays comes from the server, so a direct
             // path can be ready by the time Play is pressed. Audiobooks play
             // on the regular path and wake nothing.
-            if viewModel.detail?.isAudiobook == false { DirectConnections.shared.noteDetailOpened() }
+            if viewModel.detail?.isBookPage == false { DirectConnections.shared.noteDetailOpened() }
             seedSubtitleOverrideIfNeeded()
         }
         .onReceive(NotificationCenter.default.publisher(for: .seriesPlaybackDidReturn)) { _ in
@@ -236,7 +243,7 @@ struct TVItemDetailView: View {
             // Leaving the audiobook player stops the book. Its last position
             // is saved after this page is back on screen, so reload it then,
             // without joining a read that started before the save.
-            guard hasStartedDetailLoad, viewModel.detail?.isAudiobook == true else { return }
+            guard hasStartedDetailLoad, viewModel.detail?.isBookPage == true else { return }
             Task { await viewModel.loadDetail(contentId: contentId, coalescesMetadataRequests: false) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .collectionItemsDidChange)) { _ in
@@ -303,20 +310,51 @@ struct TVItemDetailView: View {
         }
     }
 
+    /// A book's page draws one of its audiobooks: what plays and is marked
+    /// finished is that edition, while the favorite belongs to the book. An
+    /// audiobook that is in no book yet draws itself.
+    @ViewBuilder
+    private func bookContent(for detail: ItemDetail) -> some View {
+        if let context = BookDetailContext(detail: detail), let onResolveBook {
+            TVItemDetailLoadingView(seed: seed)
+                .task(id: context) { onResolveBook(context) }
+        } else if let edition = viewModel.shownEdition, let page = detail.audiobookPage(of: edition) {
+            let isFinished = viewModel.isFinished(edition)
+            let editions = viewModel.editionPicker(shown: edition) { viewModel.selectedEditionId = $0 }
+            audiobookContent(page, editions: editions, isFinished: isFinished) {
+                Task { await viewModel.setEditionFinished(!isFinished, editionId: edition.contentId) }
+            }
+        } else if detail.isAudiobook {
+            audiobookContent(detail, isFinished: viewModel.isWatched) {
+                Task { await viewModel.toggleWatched() }
+            }
+        } else {
+            BookWithoutAudiobookView(title: detail.title)
+        }
+    }
+
+    private func audiobookContent(
+        _ page: ItemDetail, editions: BookEditionPicker? = nil, isFinished: Bool,
+        onToggleFinished: @escaping () -> Void
+    ) -> some View {
+        TVAudiobookDetailView(
+            detail: page,
+            editions: editions,
+            libraryId: libraryId,
+            isFavorite: viewModel.isFavorite,
+            isFinished: isFinished,
+            onToggleFavorite: { Task { await viewModel.toggleFavorite() } },
+            onToggleFinished: onToggleFinished,
+            onNavigateToItem: { id in
+                router.navigate(to: .itemDetail(contentId: id))
+            }
+        )
+    }
+
     @ViewBuilder
     private func content(for detail: ItemDetail) -> some View {
-        if detail.isAudiobook {
-            TVAudiobookDetailView(
-                detail: detail,
-                libraryId: libraryId,
-                isFavorite: viewModel.isFavorite,
-                isFinished: viewModel.isWatched,
-                onToggleFavorite: { Task { await viewModel.toggleFavorite() } },
-                onToggleFinished: { Task { await viewModel.toggleWatched() } },
-                onNavigateToItem: { id in
-                    router.navigate(to: .itemDetail(contentId: id))
-                }
-            )
+        if detail.isBookPage {
+            bookContent(for: detail)
         } else if detail.type == "season" || detail.type == "episode" {
             SeriesDetailResolutionView(detail: detail, onResolve: onResolveSeries) {
                 Task { await viewModel.loadDetail(contentId: contentId) }

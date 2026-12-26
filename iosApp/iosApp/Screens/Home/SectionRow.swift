@@ -6,6 +6,19 @@ extension ResolvedSection {
         return type == "continue_watching" || type == "in_progress"
     }
 
+    var holdsOnlyBooks: Bool {
+        !items.isEmpty && items.allSatisfy(\.isBookOrAudiobook)
+    }
+
+    /// The row without books in progress, for a profile that turned Show
+    /// Audiobooks off. Continue Listening is a continue row of books alone;
+    /// it goes entirely.
+    func hidingContinueListening() -> ResolvedSection? {
+        guard isContinueWatchingSection, items.contains(where: \.isBookOrAudiobook) else { return self }
+        let kept = items.filter { !$0.isBookOrAudiobook }
+        return kept.isEmpty ? nil : replacingItems(kept)
+    }
+
     /// The dedicated Next Up row. Matched exactly: `next_in_series` (books)
     /// also contains "next" and must stay a poster row.
     var isNextUpSection: Bool {
@@ -66,7 +79,7 @@ struct SectionRow: View {
     /// tvOS-only: a row of collections reports the card that took focus,
     /// as `onItemFocus` does for a row of titles.
     var onCollectionFocus: ((SectionCollectionCard) -> Void)? = nil
-    /// Optional poster/square card width forwarded to `MediaRow` —
+    /// Optional poster card width forwarded to `MediaRow` —
     /// Skyline's dense landing rows (§5.6) pass a compact width.
     var cardWidth: CGFloat? = nil
     /// Optional tvOS card-strip padding override. Skyline uses this to keep
@@ -77,9 +90,10 @@ struct SectionRow: View {
     /// Reports watched changes for rows without an owning model's handler.
     @State private var watchedFeedback = MediaActionFeedback()
 
+    @Environment(\.browseLibraryId) private var browseLibraryId
     #if os(tvOS)
-    @Environment(\.browseLibraryId) private var playbackLibraryId
     @Environment(AppRouter.self) private var router
+    @Environment(AudioPlaybackStore.self) private var audioStore
     #endif
     /// The app language, so a switch re-renders the title.
     @Environment(\.locale) private var locale
@@ -111,14 +125,11 @@ struct SectionRow: View {
         #endif
     }
 
-    /// The card shape a section's row uses. Audiobook covers are square, so
-    /// rows made entirely of audiobooks (Continue Listening, audiobook
-    /// library rails) use 1:1 tiles instead of stretching the cover into a
-    /// 2:3 poster.
+    /// The card shape a section's row uses. Books have no stills, so a row
+    /// made entirely of them (Continue Listening) shows upright covers on
+    /// every platform.
     static func layout(for section: ResolvedSection) -> MediaRowLayout {
-        if isEpisodeRow(section) { return .thumbnail }
-        if !section.items.isEmpty, section.items.allSatisfy(\.isAudiobook) { return .square }
-        return .poster
+        isEpisodeRow(section) && !section.holdsOnlyBooks ? .thumbnail : .poster
     }
 
     /// Library and recommendation rows draw their episode stills (Next Up)
@@ -228,14 +239,19 @@ struct SectionRow: View {
 
     private func playItem(_ item: SectionItem) {
         #if os(tvOS)
-        router.presentPlayer(
-            contentId: item.contentId,
-            libraryId: playbackLibraryId,
-            resumePosition: item.positionSeconds,
-            prefersLastUsedVersion: isContinueWatching,
-            posterURL: item.posterUrl,
-            backdropURL: item.backdropUrl
-        )
+        audioStore.play(
+            item.identity, named: item.title, posterUrl: item.posterUrl, libraryId: browseLibraryId,
+            openPage: { selectItem(item.contentId) }
+        ) {
+            router.presentPlayer(
+                contentId: item.contentId,
+                libraryId: browseLibraryId,
+                resumePosition: item.positionSeconds,
+                prefersLastUsedVersion: isContinueWatching,
+                posterURL: item.posterUrl,
+                backdropURL: item.backdropUrl
+            )
+        }
         #endif
     }
 
@@ -260,8 +276,9 @@ struct SectionRow: View {
             return await onSetWatched(item, played)
         }
 
+        guard let target = item.identity.finishedTarget(played, in: browseLibraryId) else { return false }
         let outcome = await MediaCardWatchedSync.setWatched(
-            contentId: item.contentId, played: played, seriesId: item.seriesId
+            target, played: played, seriesId: item.identity.finishedBookId ?? item.seriesId
         )
         // The card confirms an applied change itself; reporting it here too
         // would play the success haptic twice.

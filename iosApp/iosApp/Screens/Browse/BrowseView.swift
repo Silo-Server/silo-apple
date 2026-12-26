@@ -5,7 +5,7 @@ import SwiftUI
 struct BrowseView: View {
     let libraryId: Int?
     var libraryType: String? = nil
-    var mediaScope: LibraryVideoScope? = nil
+    var mediaScope: LibraryMediaScope? = nil
 
     @State private var viewModel = BrowseViewModel()
     @State private var showFilters = false
@@ -153,7 +153,7 @@ struct BrowseView: View {
     private var emptyLibraryIcon: String {
         switch viewModel.mediaType {
         case .series: return "tv"
-        case .audiobook: return "book.closed"
+        case .audiobook: return LibraryIcon.books
         case .movie, .mixed: return "film"
         }
     }
@@ -168,7 +168,6 @@ struct BrowseView: View {
             hasMore: viewModel.hasMore,
             listIdentity: viewModel.listIdentity,
             forcesThreeColumnsOnPhone: libraryId != nil,
-            usesSquareArtwork: viewModel.items.first?.isAudiobook ?? (viewModel.mediaType == .audiobook),
             trailingPadding: gridTrailingPadding,
             commands: gridCommands,
             header: { AnyView(gridHeader) },
@@ -225,8 +224,7 @@ struct BrowseView: View {
                         Task { await viewModel.loadEarlier(columns: columns) }
                     },
                     tracksScrollPosition: letterJump.isEngaged,
-                    onColumnCount: { [letterJump] in letterJump.columnCount = $0 },
-                    placeholderAspect: viewModel.mediaType == .audiobook ? .square : .poster
+                    onColumnCount: { [letterJump] in letterJump.columnCount = $0 }
                 )
                 .padding(.leading, SiloTheme.padding)
                 .padding(.trailing, gridTrailingPadding)
@@ -475,7 +473,7 @@ final class JumpedLetter {
 private struct BrowseConfigurationID: Hashable {
     let libraryId: Int?
     let libraryType: String?
-    let mediaScope: LibraryVideoScope?
+    let mediaScope: LibraryMediaScope?
 }
 
 enum LibraryPageTab: String, CaseIterable, Identifiable {
@@ -546,7 +544,7 @@ private class LibraryRecommendedViewModel {
     private var identity: String?
     private var generation = 0
 
-    func loadSections(libraryId: Int, mediaScope: LibraryVideoScope?) async {
+    func loadSections(libraryId: Int, mediaScope: LibraryMediaScope?) async {
         generation += 1
         let run = generation
         let key = CacheKey.librarySections(libraryId) + (mediaScope.map { ".type-\($0.rawValue)" } ?? "")
@@ -624,10 +622,9 @@ private class LibraryRecommendedViewModel {
 
 struct LibraryRecommendedView: View {
     let libraryId: Int
-    var mediaScope: LibraryVideoScope? = nil
-    /// The shape of the library's row cards, for the first-load skeleton:
-    /// square in an audiobook library.
-    var cardAspect: MediaCardAspect = .poster
+    var mediaScope: LibraryMediaScope? = nil
+    /// For the collections its rows open.
+    var collectionScope: LibraryMediaScope? = nil
 
     @State private var viewModel = LibraryRecommendedViewModel()
     #if !os(tvOS)
@@ -660,7 +657,7 @@ struct LibraryRecommendedView: View {
                 } else if let error = viewModel.error {
                     ErrorView(state: error, onRetry: { Task { await viewModel.loadSections(libraryId: libraryId, mediaScope: mediaScope) } })
                 } else if viewModel.isLoading {
-                    PosterRowsSkeleton(aspect: cardAspect)
+                    PosterRowsSkeleton()
                         #if os(iOS)
                         .padding(.top, SiloTheme.smallPadding)
                         #else
@@ -684,7 +681,7 @@ struct LibraryRecommendedView: View {
                 } else if let error = viewModel.error {
                     ErrorView(state: error, onRetry: { Task { await viewModel.loadSections(libraryId: libraryId, mediaScope: mediaScope) } })
                 } else if viewModel.isLoading {
-                    PosterRowsSkeleton(aspect: cardAspect)
+                    PosterRowsSkeleton()
                         .padding(.top, SiloTheme.padding)
                 } else if viewModel.scopeIncomplete {
                     scopeNotice
@@ -772,7 +769,7 @@ struct LibraryRecommendedView: View {
         .reportsPageChromeScroll()
         .scrollsToTopOnLibraryDockRequest()
         .environment(\.browseLibraryId, libraryId)
-        .environment(\.browseMediaScope, mediaScope)
+        .environment(\.browseMediaScope, collectionScope)
     }
 
     #if !os(tvOS)

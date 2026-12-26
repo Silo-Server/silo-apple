@@ -212,6 +212,11 @@ final class BrowseViewModelTests: XCTestCase {
     }
 
     func testFiltersReportHowManyTitlesTheyLeave() async throws {
+        // Ebooks in another library don't make this one's count uncertain.
+        ResponseCache.shared.set(LibrariesResponse(libraries: [
+            Library(id: 812, name: "Movies", type: "movies", sortOrder: nil),
+            Library(id: 813, name: "Books", type: "books", sortOrder: nil, bookFormats: [.audiobook, .ebook]),
+        ]), for: CacheKey.userLibraries)
         let stub = APIv2TestStub()
         let api = try await stubbedAPI(stub)
         stub.sequence([

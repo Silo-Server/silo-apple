@@ -22,7 +22,7 @@ final class SectionCatalogShuffleTests: XCTestCase {
     }
 
     private func target(_ id: String, type: String = "collection", scope: SectionCatalogTarget.Scope = .home,
-                        mediaScope: LibraryVideoScope? = nil) -> SectionCatalogTarget {
+                        mediaScope: LibraryMediaScope? = nil) -> SectionCatalogTarget {
         SectionCatalogTarget(
             ResolvedSection(id: id, sectionType: type, title: id, featured: nil, itemLimit: nil,
                             totalCount: nil, isCustom: nil, customized: nil, items: []),

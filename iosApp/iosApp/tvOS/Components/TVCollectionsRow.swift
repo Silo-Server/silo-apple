@@ -41,7 +41,7 @@ struct TVCollectionsRow: View {
     /// A card can still be on screen when the library scope changes.
     private struct CardDestination: Equatable {
         let router: ObjectIdentifier
-        let scope: LibraryVideoScope?
+        let scope: LibraryMediaScope?
     }
 
     /// The focused card's `rowKey`.
@@ -148,7 +148,7 @@ struct TVCollectionsRow: View {
     /// The poster a card draws, at the size it draws it.
     static func cardArtwork(for card: SectionCollectionCard, cardWidth: CGFloat?) -> CardArtwork? {
         guard let url = card.posterUrl else { return nil }
-        return CardArtwork(url: url, pointSize: MediaCard.artworkSize(cardWidthOverride: cardWidth, aspect: .poster))
+        return CardArtwork(url: url, pointSize: MediaCard.artworkSize(cardWidthOverride: cardWidth))
     }
 
     private func warmCards(after index: Int) {

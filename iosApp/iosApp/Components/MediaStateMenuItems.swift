@@ -10,6 +10,8 @@ struct MediaStateMenuItems: View {
     /// Names the episode in the watched action, where the menu sits on an
     /// episode of the page's series.
     var namesEpisode = false
+    /// A book is finished, not watched.
+    var isBook = false
     var isUpdating = false
     var onToggleWatched: (() -> Void)? = nil
     var onToggleFavorite: (() -> Void)? = nil
@@ -23,7 +25,11 @@ struct MediaStateMenuItems: View {
         Group {
             if let onToggleWatched {
                 Button(action: onToggleWatched) {
-                    Label(watchedTitle, systemImage: isWatched ? "circle" : "checkmark.circle")
+                    if isBook {
+                        Label(finishedTitle, systemImage: isWatched ? "circle" : "checkmark.circle")
+                    } else {
+                        Label(watchedTitle, systemImage: isWatched ? "circle" : "checkmark.circle")
+                    }
                 }
             }
             if let onToggleFavorite {
@@ -63,7 +69,7 @@ struct MediaStateMenuItems: View {
             action.map { TVCardMenuAction(title: AppLanguage.string(title, locale: locale), systemImage: image, action: $0) }
         }
         return [
-            row(isWatched ? .detailMoreMarkUnwatched : .detailMoreMarkWatched,
+            row(isBook ? finishedTitle : isWatched ? .detailMoreMarkUnwatched : .detailMoreMarkWatched,
                 isWatched ? "circle" : "checkmark.circle", onToggleWatched),
             row(isFavorite ? .detailMoreRemoveFavorite : .detailMoreAddFavorite,
                 isFavorite ? "heart.slash" : "heart", onToggleFavorite),
@@ -74,6 +80,10 @@ struct MediaStateMenuItems: View {
         ].compactMap { $0 }
     }
     #endif
+
+    private var finishedTitle: LocalizedStringResource {
+        isWatched ? .detailAudiobookMarkNotFinished : .detailAudiobookMarkFinished
+    }
 
     private var watchedTitle: LocalizedStringResource {
         if namesEpisode {
@@ -86,44 +96,53 @@ struct MediaStateMenuItems: View {
 extension MediaCardPersonalState {
     /// Menus share the same optimistic state and mutations. A host may offer
     /// its own watched action even when no catalog state is available.
+    ///
+    /// `title` is the card's identity: a book keeps its favorite, watchlist
+    /// and collections, while Finished goes by `TitleIdentity.finishedTarget`.
+    /// `libraryId` is the library the card is in.
     func menuItems(
-        contentId: String?,
+        title: TitleIdentity?,
+        libraryId: Int? = nil,
         userState: MediaItemUserState?,
-        mediaType: String?,
-        allowsWatched: Bool,
+        offersNotInterested: Bool = true,
         seriesId: String? = nil,
         onSetWatched: ((Bool) async -> Bool)? = nil,
         onAddToCollection: (() -> Void)? = nil,
         onApplied: ((MediaItemUserState) -> Void)? = nil
     ) -> MediaStateMenuItems? {
-        let catalogId = userState == nil ? nil : contentId
-        guard catalogId != nil || onSetWatched != nil else { return nil }
+        let catalogTitle = userState == nil ? nil : title
+        guard catalogTitle != nil || onSetWatched != nil else { return nil }
 
         var menu = MediaStateMenuItems(
             isWatched: isPlayed(userState),
             isFavorite: isFavorite(userState),
             inWatchlist: inWatchlist(userState),
             isNotInterested: isNotInterested(userState),
+            isBook: title.map { SiloMediaType.isBookOrAudiobook($0.type) } ?? false,
             isUpdating: feedback.isUpdating,
             onAddToCollection: onAddToCollection
         )
-        if let onSetWatched {
+        if let onSetWatched, title == nil || title?.finishedId != nil {
             menu.onToggleWatched = {
                 self.toggleWatched(from: userState, via: .host(onSetWatched), onApplied: onApplied)
             }
-        } else if let catalogId, allowsWatched {
+        } else if let catalogTitle, catalogTitle.finishedId != nil {
             menu.onToggleWatched = {
-                self.toggleWatched(from: userState, via: .catalog(contentId: catalogId, seriesId: seriesId), onApplied: onApplied)
+                self.toggleWatched(
+                    from: userState,
+                    via: .catalog(catalogTitle, libraryId: libraryId, seriesId: catalogTitle.finishedBookId ?? seriesId),
+                    onApplied: onApplied
+                )
             }
         }
-        if let catalogId {
+        if let catalogId = catalogTitle?.personalId {
             menu.onToggleFavorite = {
                 self.toggleFavorite(contentId: catalogId, from: userState, onApplied: onApplied)
             }
             menu.onToggleWatchlist = {
                 self.toggleWatchlist(contentId: catalogId, from: userState, onApplied: onApplied)
             }
-            if Self.offersNotInterested(type: mediaType, userState) {
+            if offersNotInterested, Self.offersNotInterested(type: title?.type, userState) {
                 menu.onToggleNotInterested = {
                     self.toggleNotInterested(contentId: catalogId, from: userState, onApplied: onApplied)
                 }

@@ -19,8 +19,9 @@ struct RouteDestinationView<HostDestination: View>: View {
 
     var body: some View {
         switch route {
-        case .itemDetail(let contentId, let tvSeed, let libraryId, let context):
-            ItemDetailView(contentId: contentId, libraryId: libraryId, tvSeed: tvSeed, resumeContext: context)
+        case .itemDetail(let contentId, let tvSeed, let libraryId, let context, let editionId):
+            ItemDetailView(contentId: contentId, libraryId: libraryId, tvSeed: tvSeed, resumeContext: context,
+                           editionId: editionId)
         case .personDetail(let personId):
             PersonDetailView(personId: personId)
         case .sectionCatalog(let target):

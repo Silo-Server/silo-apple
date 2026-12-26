@@ -36,7 +36,10 @@ struct AudioPlaybackChapter: Identifiable, Hashable {
 /// standard per-file playback API: the ordered file list stitched into one
 /// timeline, merged chapters, and the book-level resume point.
 struct AudiobookPlaybackContext {
+    /// The audiobook that plays, and that its position is saved for.
     let contentId: String
+    /// Its book; nil for one in no book, and for a download opened offline.
+    let workId: String?
     let title: String
     let subtitle: String?
     let posterUrl: String?
@@ -78,6 +81,7 @@ struct AudiobookPlaybackContext {
         let total = detail.audiobook?.totalDurationSeconds.map(Double.init) ?? offset
 
         contentId = detail.contentId
+        workId = detail.workId
         wasPlayed = detail.userData?.played == true
         // Same cleaned title as the detail page, so the player, mini player,
         // and lock screen don't repeat the series prefix and "(N of M)".
@@ -114,6 +118,7 @@ struct AudiobookPlaybackContext {
         guard duration > 0 else { return nil }
 
         contentId = record.contentId
+        workId = nil
         wasPlayed = false
         title = record.title ?? manifest.title
         subtitle = record.subtitle?.nonEmpty
@@ -181,6 +186,16 @@ struct AudiobookPlaybackContext {
 
 private extension String {
     var nonEmpty: String? { isEmpty ? nil : self }
+}
+
+/// A place the player saved for an audiobook.
+struct AudiobookPlace: Equatable {
+    let contentId: String
+    let position: Double
+    let duration: Double
+    /// Orders it against reads of the book's page, also when the device's
+    /// clock is set meanwhile.
+    let savedAt: ContinuousClock.Instant
 }
 
 /// A streamed book has no download queue. Keep a Direct interruption in

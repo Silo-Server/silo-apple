@@ -15,6 +15,8 @@ enum APIv2CatalogRead {
         let audiobook: AudiobookDetailExtension?
         let backdropThumbhash: String?
         @ArtworkURL var backdropUrl: String?
+        /// The editions, people and rows of a book.
+        let book: BookDetail?
         let cast: [CastCredit]
         let contentId: String
         let contentRating: String?
@@ -48,6 +50,7 @@ enum APIv2CatalogRead {
         let overlaySummary: CatalogItemOverlay?
         let overview: String?
         let pendingTranslationLanguage: String?
+        let playContentId: String?
         let playbackVariants: [PlaybackVariant]?
         let posterThumbhash: String?
         @ArtworkURL var posterUrl: String?
@@ -91,6 +94,10 @@ enum APIv2CatalogRead {
         let userState: CatalogItemUserState?
         let versions: [FileVersion]
         let videos: [ItemVideoInfo]?
+        /// The book that an audiobook or ebook is an edition of; see
+        /// `TitleIdentity.bookId(workId:workTitle:)`.
+        let workId: String?
+        let workTitle: String?
         let year: Int64?
     }
 
@@ -171,18 +178,10 @@ enum APIv2CatalogRead {
     struct AudiobookDetailExtension: Decodable {
         let authors: [AudiobookPerson]
         let narrators: [AudiobookPerson]
-        let otherNarrations: [AudiobookNarration]
         let publisher: String?
         let related: AudiobookRelatedContent
         let series: AudiobookSeriesGroup?
         let totalDurationSeconds: Int64
-    }
-
-    struct AudiobookNarration: Decodable {
-        let contentId: String
-        let narrators: [String]
-        let title: String
-        let year: Int64?
     }
 
     struct AudiobookPerson: Decodable {
@@ -199,8 +198,11 @@ enum APIv2CatalogRead {
 
     struct AudiobookRelatedItem: Decodable {
         let contentId: String
+        let durationSeconds: Double?
         @ArtworkURL var posterUrl: String?
-        let seriesIndex: Int64?
+        let posterThumbhash: String?
+        /// Can lie between two books, such as 2.5.
+        let seriesIndex: Double?
         let title: String
         let year: Int64?
     }
@@ -550,6 +552,8 @@ struct APIv2UserLibrary: Decodable {
     let type: String
     let sortOrder: Int
     @ArtworkURL var posterUrl: String?
+    /// `audiobook`, `ebook` or both, on a books library only.
+    let bookFormats: [String]?
 }
 
 /// Complete Discover rows use the same flat catalog-card fields as section shelves.

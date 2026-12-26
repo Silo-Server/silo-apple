@@ -621,6 +621,9 @@ struct DownloadRecord: Codable, Identifiable, Hashable, Sendable {
     var subtitle: String?
     var type: String?                    // "movie" | "episode" | "series" | "audiobook"
     var seriesId: String?
+    /// The book an audiobook is an edition of, so a link to the book finds
+    /// it. Absent on downloads from before it was kept.
+    var bookId: String? = nil
     /// Cached parent-series title for episode downloads (from the manifest),
     /// so the grouped Downloads UI can label a series card offline.
     var seriesTitle: String? = nil
@@ -669,7 +672,7 @@ struct DownloadRecord: Codable, Identifiable, Hashable, Sendable {
 
     /// An audiobook download: played in the audio player and listed apart
     /// from movies and series.
-    var isAudiobook: Bool { type.map(SiloMediaType.isAudiobook) ?? false }
+    var isAudiobook: Bool { type.map(SiloMediaType.isBookOrAudiobook) ?? false }
 
     /// Completed or revoked: the media occupies storage and stays playable.
     var isOnDevice: Bool { localStatus == .completed || localStatus == .revoked }

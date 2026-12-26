@@ -284,7 +284,7 @@ struct TVSkylineSectionFeed: View {
                 restorationOwner.sectionId = section.id
                 previewFocusedCollection(card, in: section)
             },
-            cardWidth: SiloTheme.Skyline.denseCardWidth(for: SectionRow.layout(for: section)),
+            cardWidth: SiloTheme.Skyline.densePosterCardWidth,
             cardVerticalPadding: SiloTheme.Skyline.rowBandCardVerticalPadding,
             focusRestorationOwner: TVRowRestoration(owner: restorationOwner, sectionId: section.id)
         )
@@ -314,18 +314,18 @@ struct TVSkylineSectionFeed: View {
             return MediaRow.cardArtwork(
                 for: item,
                 layout: layout,
-                cardWidth: SiloTheme.Skyline.denseCardWidth(for: layout)
+                cardWidth: SiloTheme.Skyline.densePosterCardWidth
             )
         }
         let collections = ArtworkLookahead.warmRows(next, items: \.collections) { _, card in
-            TVCollectionsRow.cardArtwork(for: card, cardWidth: SiloTheme.Skyline.denseCardWidth(for: .poster))
+            TVCollectionsRow.cardArtwork(for: card, cardWidth: SiloTheme.Skyline.densePosterCardWidth)
         }
         for section in next {
             let layout = SectionRow.layout(for: section)
             TVCardBadges.shared.prepare(
                 section.items.prefix(ArtworkLookahead.cardsAhead),
                 layout: layout,
-                size: MediaRow.artworkSize(layout: layout, cardWidth: SiloTheme.Skyline.denseCardWidth(for: layout)),
+                size: MediaRow.artworkSize(layout: layout, cardWidth: SiloTheme.Skyline.densePosterCardWidth),
                 scale: displayScale,
                 locale: locale
             )
@@ -449,7 +449,7 @@ struct TVSkylineSectionFeed: View {
             runtimeMetaIndex: meta.count, runtimeText: nil, synopsis: card.overview,
             backdropUrl: card.backdropUrl, backdropThumbhash: card.backdropThumbhash,
             fallbackArtworkUrl: card.posterUrl, fallbackArtworkThumbhash: card.posterThumbhash,
-            fallbackArtworkAspect: .poster, baseOverlayData: nil, contentRatingBadge: card.rating,
+            fallbackArtworkIsCover: true, baseOverlayData: nil, contentRatingBadge: card.rating,
             progressUpdatedAt: nil, prefersLastUsedPlaybackMetadata: false,
             isEpisode: false, protectsEpisodeImages: false, seriesContextId: nil,
             seriesContextSeasonNumber: nil
@@ -503,7 +503,7 @@ struct TVSkylineSectionFeed: View {
             backdropThumbhash: card.backdropThumbhash,
             fallbackArtworkUrl: card.posterUrl,
             fallbackArtworkThumbhash: card.posterThumbhash,
-            fallbackArtworkAspect: .poster,
+            fallbackArtworkIsCover: true,
             baseOverlayData: nil,
             contentRatingBadge: nil,
             progressUpdatedAt: nil,
@@ -701,7 +701,7 @@ struct TVSkylineBackdrop: View {
             tints: model.tints,
             artworkURL: model.backdropURL,
             artworkThumbhash: model.backdropThumbhash,
-            artworkCoverAspect: model.backdropCoverAspect,
+            artworkIsCover: model.backdropIsCover,
             isVisible: model.backdropURL != nil,
             crossfadeDuration: SiloTheme.Skyline.marqueeCrossfadeDuration,
             washCrossfadeDuration: SiloTheme.Skyline.marqueeWashCrossfadeDuration

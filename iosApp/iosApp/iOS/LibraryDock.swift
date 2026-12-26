@@ -62,15 +62,12 @@ struct LibraryDockLibraryMenu: View {
 private enum LibraryDockLibraryGroup: CaseIterable, Hashable {
     case watch
     case listen
-    case read
 
     /// Libraries of a kind the app does not know yet fall under Watch, so a
     /// library is never dropped from the menu.
     init(library: Library) {
         if library.isAudiobookLibrary || library.isMusicLibrary {
             self = .listen
-        } else if library.isBookLibrary {
-            self = .read
         } else {
             self = .watch
         }
@@ -80,11 +77,10 @@ private enum LibraryDockLibraryGroup: CaseIterable, Hashable {
         switch self {
         case .watch: return .librarySwitcherWatch
         case .listen: return .librarySwitcherListen
-        case .read: return .librarySwitcherRead
         }
     }
 
-    /// Groups in Watch, Listen, Read order, skipping empty ones. Libraries
+    /// Groups in Watch, Listen order, skipping empty ones. Libraries
     /// keep the tab's order inside each group.
     static func grouped(_ libraries: [Library]) -> [(group: LibraryDockLibraryGroup, libraries: [Library])] {
         let grouped = Dictionary(grouping: libraries, by: LibraryDockLibraryGroup.init(library:))
@@ -97,13 +93,13 @@ private enum LibraryDockLibraryGroup: CaseIterable, Hashable {
 
 /// "142 movies" / "18 shows" / "12 books", matching the library's kind or
 /// mixed-library scope, and falling back to "142 titles" for other kinds.
-func libraryCountLabel(_ count: Int, library: Library, scope: LibraryVideoScope?) -> LocalizedStringResource {
+func libraryCountLabel(_ count: Int, library: Library, scope: LibraryMediaScope?) -> LocalizedStringResource {
     let text = LocaleFormat.groupedCount(count)
     if library.isAudiobookLibrary { return .libraryCollectionCardBooks(count: count, text) }
     switch scope {
     case .movie: return .libraryCollectionCardMovies(count: count, text)
     case .series: return .libraryCollectionCardShows(count: count, text)
-    case nil: break
+    case .audiobook, nil: break
     }
     if library.isSeriesLibrary { return .libraryCollectionCardShows(count: count, text) }
     if library.isMovieLibrary && !library.isMixedLibrary { return .libraryCollectionCardMovies(count: count, text) }

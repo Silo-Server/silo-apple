@@ -1,14 +1,14 @@
 import XCTest
 @testable import Silo
 
-final class LibraryVideoScopeTests: XCTestCase {
+final class LibraryMediaScopeTests: XCTestCase {
     func testRestartThenFailureDoesNotRestoreOldTitlesOrProgress() async throws {
         let removed = try item("removed", "series")
         let previous = try item("retained", "episode", progress: 10)
         let current = try item("retained", "episode", progress: 90)
         let film = try item("film", "movie")
         var cursors: [Int?] = []
-        let result = try await LibraryVideoScope.series.refill(row(items: [removed, previous, film], total: 10)) { (cursor: Int?) in
+        let result = try await LibraryMediaScope.series.refill(row(items: [removed, previous, film], total: 10)) { (cursor: Int?) in
             cursors.append(cursor)
             switch cursor {
             case nil: return LibraryScopedPage(items: [removed], next: 1)
@@ -27,7 +27,7 @@ final class LibraryVideoScopeTests: XCTestCase {
         let show = try item("show", "series")
         let rows = [row(items: [film, show], total: 3, id: "failed"),
                     row(items: [film], total: 2, id: "healthy")]
-        let results = try await LibraryVideoScope.series.refillSections(rows) { (row: ResolvedSection, _: Int?) -> LibraryScopedPage<Int> in
+        let results = try await LibraryMediaScope.series.refillSections(rows) { (row: ResolvedSection, _: Int?) -> LibraryScopedPage<Int> in
             if row.id == "failed" { throw URLError(.timedOut) }
             return LibraryScopedPage(items: [show], next: nil)
         }
@@ -40,7 +40,7 @@ final class LibraryVideoScopeTests: XCTestCase {
         let film = try item("film", "movie")
         for ownerError in [HTTPError.requestIdentityChanged, HTTPError.authorityChanged] {
             do {
-                _ = try await LibraryVideoScope.series.refill(row(items: [film], total: 2)) { (_: Int?) -> LibraryScopedPage<Int> in
+                _ = try await LibraryMediaScope.series.refill(row(items: [film], total: 2)) { (_: Int?) -> LibraryScopedPage<Int> in
                     throw ownerError
                 }
                 XCTFail("Owner changes must abort the read")
@@ -53,7 +53,7 @@ final class LibraryVideoScopeTests: XCTestCase {
     func testCancelledShelfDoesNotBecomePartialSuccess() async throws {
         let film = try item("film", "movie")
         do {
-            _ = try await LibraryVideoScope.series.refill(row(items: [film], total: 2)) { (_: Int?) -> LibraryScopedPage<Int> in
+            _ = try await LibraryMediaScope.series.refill(row(items: [film], total: 2)) { (_: Int?) -> LibraryScopedPage<Int> in
                 throw CancellationError()
             }
             XCTFail("Cancellation must propagate")
@@ -74,7 +74,7 @@ final class LibraryVideoScopeTests: XCTestCase {
                             customized: false, items: [film])
         }
         let task = Task {
-            try await LibraryVideoScope.series.refillSections(rows) { row, cursor in
+            try await LibraryMediaScope.series.refillSections(rows) { row, cursor in
                 await probe.page(row.id, cursor: cursor)
             }
         }
@@ -144,7 +144,7 @@ final class LibraryVideoScopeTests: XCTestCase {
         let show = try item("show", "series")
         let original = row(items: [film], total: 2, limit: 1)
         var cursors: [Int?] = []
-        let result = try await LibraryVideoScope.series.refill(original) { (cursor: Int?) in
+        let result = try await LibraryMediaScope.series.refill(original) { (cursor: Int?) in
             cursors.append(cursor)
             return cursor == nil ? LibraryScopedPage(items: [film], next: 1)
                 : LibraryScopedPage(items: [show], next: nil)
@@ -164,7 +164,7 @@ final class LibraryVideoScopeTests: XCTestCase {
         let pagedEpisode = try item("episode", "episode")
         let olderShow = try item("older", "series")
         var cursors: [Int?] = []
-        let result = try await LibraryVideoScope.series.refill(row(items: [film, episode], total: 2)) { (cursor: Int?) in
+        let result = try await LibraryMediaScope.series.refill(row(items: [film, episode], total: 2)) { (cursor: Int?) in
             cursors.append(cursor)
             return LibraryScopedPage(items: [film, pagedEpisode, olderShow], next: nil)
         }
@@ -176,7 +176,7 @@ final class LibraryVideoScopeTests: XCTestCase {
 
     func testFullScopedInlineSliceIsNotFetchedAgain() async throws {
         let shows = try (0..<2).map { try item("show\($0)", "series") }
-        let result = try await LibraryVideoScope.series.refill(row(items: shows, total: 50, limit: 2)) { (_: Int?) -> LibraryScopedPage<Int> in
+        let result = try await LibraryMediaScope.series.refill(row(items: shows, total: 50, limit: 2)) { (_: Int?) -> LibraryScopedPage<Int> in
             XCTFail("A scoped slice that already fills the shelf needs no refill")
             return LibraryScopedPage(items: [], next: nil)
         }
@@ -196,7 +196,7 @@ final class LibraryVideoScopeTests: XCTestCase {
             let original = ResolvedSection(id: "random", sectionType: "random", title: "Random", featured: false,
                                            itemLimit: 20, totalCount: total, isCustom: isCustom,
                                            customized: customized, items: [film, show])
-            let result = try await LibraryVideoScope.series.refill(original) { (_: Int?) -> LibraryScopedPage<Int> in
+            let result = try await LibraryMediaScope.series.refill(original) { (_: Int?) -> LibraryScopedPage<Int> in
                 XCTFail("A profile-customized row must not be refilled from the admin definition")
                 return LibraryScopedPage(items: [], next: nil)
             }
@@ -212,7 +212,7 @@ final class LibraryVideoScopeTests: XCTestCase {
         let original = ResolvedSection(id: "random", sectionType: "random", title: "Random", featured: false,
                                        itemLimit: 20, totalCount: 20, isCustom: false,
                                        customized: true, items: movies)
-        let result = try await LibraryVideoScope.series.refill(original) { (_: Int?) -> LibraryScopedPage<Int> in
+        let result = try await LibraryMediaScope.series.refill(original) { (_: Int?) -> LibraryScopedPage<Int> in
             XCTFail("A profile-customized row must not be refilled from the admin definition")
             return LibraryScopedPage(items: [], next: nil)
         }
@@ -224,7 +224,7 @@ final class LibraryVideoScopeTests: XCTestCase {
         let film = try item("film", "movie")
         let show = try item("show", "series")
         var cursors: [Int?] = []
-        let result = try await LibraryVideoScope.series.refill(row(items: [film], total: 1)) { (cursor: Int?) in
+        let result = try await LibraryMediaScope.series.refill(row(items: [film], total: 1)) { (cursor: Int?) in
             cursors.append(cursor)
             switch cursor {
             case nil: return LibraryScopedPage(items: [], next: 1)
@@ -239,7 +239,7 @@ final class LibraryVideoScopeTests: XCTestCase {
     func testBoundedRefillDoesNotClaimAnEmptyLibraryWhenMatchingItemsMayBeLater() async throws {
         let film = try item("film", "movie")
         var reads = 0
-        let result = try await LibraryVideoScope.series.refill(row(items: [film], total: 10_000)) { (cursor: Int?) in
+        let result = try await LibraryMediaScope.series.refill(row(items: [film], total: 10_000)) { (cursor: Int?) in
             reads += 1
             return LibraryScopedPage(items: [film], next: reads)
         }
@@ -254,23 +254,23 @@ final class LibraryVideoScopeTests: XCTestCase {
         let movie = try item("m1", type)
         let section = row(items: [movie, try item("unrelated", "unknown")], total: 2)
 
-        XCTAssertTrue(LibraryVideoScope.movie.contains(type))
+        XCTAssertTrue(LibraryMediaScope.movie.contains(type))
         XCTAssertEqual(LibrariesResponse(libraries: [library]).libraries.map(\.id), [8])
         XCTAssertEqual(SectionsResponse(sections: [section]).sections.first?.items.map(\.id), ["m1"])
         XCTAssertTrue(PersonalMediaSection.movies.includes(type: type))
-        XCTAssertTrue(SiloMediaType.isDirectlyPlayable(type))
+        XCTAssertEqual(movie.identity.playback, .video(contentId: "m1"))
     }
 
     func testScopesAcceptEverySiloMediaTypeSpelling() {
         for type in ["movie", "Movies", "film"] {
-            XCTAssertTrue(LibraryVideoScope.movie.contains(type), type)
-            XCTAssertFalse(LibraryVideoScope.series.contains(type), type)
+            XCTAssertTrue(LibraryMediaScope.movie.contains(type), type)
+            XCTAssertFalse(LibraryMediaScope.series.contains(type), type)
         }
         for type in ["series", "show", "shows", "tv", "tvshows", "episode", " Episodes "] {
-            XCTAssertTrue(LibraryVideoScope.series.contains(type), type)
-            XCTAssertFalse(LibraryVideoScope.movie.contains(type), type)
+            XCTAssertTrue(LibraryMediaScope.series.contains(type), type)
+            XCTAssertFalse(LibraryMediaScope.movie.contains(type), type)
         }
-        XCTAssertFalse(LibraryVideoScope.series.contains("audiobook"))
+        XCTAssertFalse(LibraryMediaScope.series.contains("audiobook"))
     }
 
     #if os(tvOS)

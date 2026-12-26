@@ -255,7 +255,51 @@ actor SiloAPI {
             query: query, operation: query.preferredOperation, auth: auth
         ))
         try await requireCurrentOwner(auth)
+        do {
+            return try await leavingOutBooks(page, query: query)
+        } catch where APIv2Error.isCatalogRestart(error) {
+            guard let continuation = page.continuation else { throw error }
+            return try await restartedCatalogPage(continuation)
+        }
+    }
+
+    /// The page with what the list has left out so far. The apps leave out
+    /// books that are only ebooks, so a page can hold a few titles or none. A
+    /// grid asks for the next page when one of its last cards appears, so too
+    /// few new ones would end the list; this reads on until there are enough
+    /// for that, or the list ends. The client refuses a cursor the list
+    /// already used, so a list that goes in circles ends with an error.
+    private func leavingOutBooks(
+        _ first: CatalogListPage, query: APIv2CatalogQuery, alreadyLeftOut: Bool = false
+    ) async throws -> CatalogListPage {
+        var page = first
+        let leftOutHere = first.response.leavesOutBooks
+        // A probe asks for fewer titles than a grid needs.
+        let enough = min(catalogGridLoadMoreLead, query.limit)
+        while leftOutHere, page.response.items.count < enough, query.seek == nil, let next = page.continuation {
+            let shown = page.response.items
+            page = CatalogListPage(try await apiV2Client.nextCatalogPage(next), startsOver: first.startsOver)
+            try await requireCurrentOwner(next.auth)
+            page.response.prepend(shown)
+        }
+        if alreadyLeftOut || leftOutHere {
+            // A page that has some has already dropped its total, or has
+            // the whole list and counted it.
+            if !page.response.leavesOutBooks { page.response.leaveOutBooks() }
+            page.continuation?.leavesOutBooks = true
+        } else if page.continuation != nil, query.mixesTypes, await mayHoldEbooks(query) {
+            // A later page can still have some.
+            page.response.dropTotal()
+        }
         return page
+    }
+
+    /// Also when the libraries are not known yet.
+    private func mayHoldEbooks(_ query: APIv2CatalogQuery) async -> Bool {
+        await MainActor.run {
+            let known: LibrariesResponse? = ResponseCache.shared.get(CacheKey.userLibraries)
+            return known?.mayHoldEbooks(inLibrary: query.libraryId) ?? true
+        }
     }
 
     /// The page after `continuation`, read for the owner and query of the
@@ -264,16 +308,23 @@ actor SiloAPI {
     /// reads a fresh first page for the same owner and query instead, marked
     /// `startsOver`, so the caller never resends a dead cursor.
     func nextCatalogPage(_ continuation: APIv2CatalogContinuation) async throws -> CatalogListPage {
-        let page: CatalogListPage
         do {
-            page = CatalogListPage(try await apiV2Client.nextCatalogPage(continuation))
+            let page = CatalogListPage(try await apiV2Client.nextCatalogPage(continuation))
+            try await requireCurrentOwner(continuation.auth)
+            return try await leavingOutBooks(page, query: continuation.query, alreadyLeftOut: continuation.leavesOutBooks)
         } catch where APIv2Error.isCatalogRestart(error) {
-            page = CatalogListPage(try await apiV2Client.catalogPage(
-                query: continuation.query, operation: continuation.operation, auth: continuation.auth
-            ), startsOver: true)
+            return try await restartedCatalogPage(continuation)
         }
+    }
+
+    /// A single restart covers the whole read, including pages skipped for
+    /// ebooks. Discard partial results and let a second rejection propagate.
+    private func restartedCatalogPage(_ continuation: APIv2CatalogContinuation) async throws -> CatalogListPage {
+        let page = CatalogListPage(try await apiV2Client.catalogPage(
+            query: continuation.query, operation: continuation.operation, auth: continuation.auth
+        ), startsOver: true)
         try await requireCurrentOwner(continuation.auth)
-        return page
+        return try await leavingOutBooks(page, query: continuation.query)
     }
 
     /// The letter index of the title-ordered list `query` pages, or nil from

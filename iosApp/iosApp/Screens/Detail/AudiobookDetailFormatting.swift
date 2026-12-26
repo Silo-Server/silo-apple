@@ -45,15 +45,28 @@ enum AudiobookDetailFormatting {
     }
 
     /// "The Stormlight Archive · Book 5 of 5" / "… · Book 5" / "…".
-    static func seriesLine(name: String?, index: Int?, total: Int?) -> String? {
+    static func seriesLine(name: String?, index: Double?, total: Int?) -> String? {
         guard let name = name?.trimmingCharacters(in: .whitespaces), !name.isEmpty else {
             return nil
         }
-        guard let index, index > 0 else { return name }
+        guard let position = index, position > 0 else { return name }
+        // A novella between two books is number 2.5.
+        guard let index = Int(exactly: position) else {
+            return "\(AppLanguage.isolated(name)) · \(bookNumber(position))"
+        }
         if let total, total >= index, total > 1 {
             return AppLanguage.string(.detailAudiobookSeriesLineOf(name, index, total))
         }
         return AppLanguage.string(.detailAudiobookSeriesLine(name, index))
+    }
+
+    /// "Book 3", or "2.5" for a place between two books: the text takes
+    /// whole numbers.
+    static func bookNumber(_ index: Double, locale: Locale = AppLanguage.formattingLocale) -> String {
+        guard let number = Int(exactly: index) else {
+            return LocaleFormat.decimal(index, fractionDigits: 1, locale: locale)
+        }
+        return AppLanguage.string(.detailAudiobookBookNumber(number), locale: locale)
     }
 
     /// Summarises a credit list: keeps the first `visible` names and rolls
@@ -149,7 +162,7 @@ enum AudiobookDetailFormatting {
 func audiobookRelatedItemAccessibilityLabel(_ item: AudiobookRelatedItem) -> String {
     var components = [item.title]
     if let seriesIndex = item.seriesIndex {
-        components.append(AppLanguage.string(.detailAudiobookBookNumber(seriesIndex)))
+        components.append(AudiobookDetailFormatting.bookNumber(seriesIndex))
     }
     if let year = item.year {
         components.append(LocaleFormat.integer(year))

@@ -74,7 +74,7 @@ final class TVLibraryGridViewModel {
     // MARK: - Private state
 
     private let libraryId: Int
-    private let mediaScope: LibraryVideoScope?
+    private let mediaScope: LibraryMediaScope?
     /// Media family — picks the sort/facet vocabulary in the panels.
     let mediaType: BrowseMediaType
     /// Whether to send the `type` media-scope param (video libraries only;
@@ -98,7 +98,7 @@ final class TVLibraryGridViewModel {
     init(
         libraryId: Int,
         libraryType: String,
-        mediaScope: LibraryVideoScope? = nil,
+        mediaScope: LibraryMediaScope? = nil,
         initialFilter: CatalogFilterState = .none,
         api: SiloAPI = .shared
     ) {
@@ -126,7 +126,7 @@ final class TVLibraryGridViewModel {
 
     /// The filter a grid opened without a deep-linked filter starts with.
     /// A mixed library's Movies and Series views keep separate filters.
-    static func savedFilter(libraryId: Int, mediaScope: LibraryVideoScope? = nil) -> CatalogFilterState {
+    static func savedFilter(libraryId: Int, mediaScope: LibraryMediaScope? = nil) -> CatalogFilterState {
         BrowsePrefsStore.shared.savedState(libraryId: libraryId, mediaScope: mediaScope?.rawValue) ?? .none
     }
 
@@ -263,8 +263,7 @@ final class TVLibraryGridViewModel {
         var fresh: [CardArtwork] = []
         for item in items[safe: range].prefix(48) {
             guard let url = item.posterUrl, !url.isEmpty, desiredByURL[url] == nil else { continue }
-            let aspect: MediaCardAspect = item.isAudiobook ? .square : .poster
-            let size = TVMediaCard.artworkSize(cardWidth: SiloTheme.posterCardWidth, aspect: aspect)
+            let size = TVMediaCard.artworkSize(cardWidth: SiloTheme.posterCardWidth)
             let artwork = CardArtwork(url: url, pointSize: size)
             desiredByURL[url] = artwork
             if prefetchedPosters[url]?.pointSize != size { fresh.append(artwork) }
@@ -379,7 +378,7 @@ final class TVLibraryGridViewModel {
                 // no load is running.
                 if page.response.items.isEmpty {
                     let reason = await BrowseEmptyReason.classify(
-                        filter: filter, libraryId: libraryId, mediaScope: mediaScope, api: api
+                        filter: filter, libraryId: libraryId, mediaType: mediaType, mediaScope: mediaScope, api: api
                     )
                     guard myGeneration == generation else { return }
                     emptyReason = reason

@@ -23,8 +23,8 @@ final class ArtworkLookaheadTests: XCTestCase {
 
         XCTAssertEqual(SectionRow.layout(for: section("next_up", [movie])), .thumbnail)
         XCTAssertEqual(SectionRow.layout(for: section("continue_watching", [episode])), .thumbnail)
-        XCTAssertEqual(SectionRow.layout(for: section("trending", [audiobook])), .square)
-        XCTAssertEqual(SectionRow.layout(for: section("trending", [audiobook, movie])), .poster)
+        // Books have a cover and no still, so Continue Listening shows posters.
+        XCTAssertEqual(SectionRow.layout(for: section("continue_watching", [audiobook])), .poster)
         // The shared Recently Added row mixes movies with TV arrivals. One new
         // episode must not turn every movie in it into a still.
         XCTAssertEqual(SectionRow.layout(for: section("recently_added", [movie, episode, series])), .poster)
@@ -43,8 +43,8 @@ final class ArtworkLookaheadTests: XCTestCase {
     }
 
     #if !os(tvOS)
-    func testOnlyResumeRowsShowProgressOnMoviePostersAndSquareCovers() throws {
-        for (type, layout) in [("movie", MediaRowLayout.poster), ("audiobook", .square)] {
+    func testOnlyResumeRowsShowProgressOnPosters() throws {
+        for type in ["movie", "audiobook"] {
             let item = try JSONDecoder().decode(SectionItem.self, from: Data(
                 #"{"contentId":"id","type":"\#(type)","title":"Title","positionSeconds":15,"durationSeconds":60}"#.utf8
             ))
@@ -53,7 +53,7 @@ final class ArtworkLookaheadTests: XCTestCase {
                 let row = MediaRow(title: kind, items: shelf.items, onItemTap: { _ in },
                                    layout: SectionRow.layout(for: shelf), isContinueWatching: shelf.isContinueWatchingSection)
                 let expected: Double? = kind == "trending" ? nil : 0.25
-                XCTAssertEqual(row.layout, layout)
+                XCTAssertEqual(row.layout, .poster)
                 XCTAssertEqual(row.posterProgress(for: item), expected)
                 XCTAssertEqual(HomeFeed.isResume(shelf) ? HomeFeedMeta.progress(for: item) : nil, expected)
             }
@@ -67,7 +67,7 @@ final class ArtworkLookaheadTests: XCTestCase {
         let items = try (0..<(ArtworkLookahead.cardsAhead + 4)).map { try item("look-\($0)") }
         let cardWidth: CGFloat = 176
         let drawn = try XCTUnwrap(PosterImageCache.decodePixelSize(
-            forPointSize: MediaCard.artworkSize(cardWidthOverride: cardWidth, aspect: .poster),
+            forPointSize: MediaCard.artworkSize(cardWidthOverride: cardWidth),
             scale: PosterImageCache.displayScale
         ))
 

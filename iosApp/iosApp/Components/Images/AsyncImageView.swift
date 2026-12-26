@@ -43,6 +43,10 @@ struct AsyncImageView: View {
     /// a card's decode stretched to about three times its size looks
     /// pixelated, where the ThumbHash is a smooth blur.
     var showsSmallerDecodeWhileLoading = true
+    /// Shows artwork of another shape than its slot whole, over a dim blur
+    /// of itself, instead of cropping it. For book covers: an audiobook's is
+    /// square, and cropping one to a poster cuts its title off.
+    var showsWholeCover = false
 
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -134,7 +138,10 @@ struct AsyncImageView: View {
         retryIsPending: Bool,
         frame: CGSize?
     ) -> some View {
-        if let image = state.image {
+        if showsWholeCover, let loaded = state.imageContainer?.image {
+            artworkImage(loaded, frame: frame)
+                .transition(.opacity)
+        } else if let image = state.image {
             image
                 .resizable()
                 .aspectRatio(contentMode: contentMode)
@@ -250,13 +257,21 @@ struct AsyncImageView: View {
         return ResolvedArtwork(request: request)
     }
 
+    @ViewBuilder
     private func artworkImage(_ image: PlatformImage, frame: CGSize?) -> some View {
-        Image(platformImage: image)
-            .resizable()
-            .aspectRatio(contentMode: contentMode)
-            .framed(frame, alignment: contentAlignment)
-            .clipped()
-            .onAppear(perform: onImageLoaded)
+        if showsWholeCover, let slot = frame ?? targetSize, WholeCoverFit.isMisfit(image.size, in: slot) {
+            WholeCover(image: image, thumbhash: thumbhash)
+                .framed(frame)
+                .clipped()
+                .onAppear(perform: onImageLoaded)
+        } else {
+            Image(platformImage: image)
+                .resizable()
+                .aspectRatio(contentMode: contentMode)
+                .framed(frame, alignment: contentAlignment)
+                .clipped()
+                .onAppear(perform: onImageLoaded)
+        }
     }
 
     private func placeholder(frame: CGSize?) -> some View {
@@ -295,6 +310,53 @@ struct AsyncImageView: View {
     }
 }
 
+/// When a cover is shown whole rather than cropped. The same limit as the
+/// web's `BookCoverImage`, so a cover a little off 2:3 still fills its card.
+enum WholeCoverFit {
+    private static let maximumStretch: CGFloat = 1.25
+
+    static func isMisfit(_ image: CGSize, in slot: CGSize) -> Bool {
+        guard image.width > 0, image.height > 0, slot.width > 0, slot.height > 0 else { return false }
+        let stretch = (image.width / image.height) / (slot.width / slot.height)
+        return stretch > maximumStretch || stretch < 1 / maximumStretch
+    }
+}
+
+/// A cover inside a slot of another shape. Its ThumbHash, already a blur of
+/// the same picture, fills the rest, so a grid of covers runs no blur filter.
+private struct WholeCover: View {
+    let image: PlatformImage
+    let thumbhash: String?
+
+    var body: some View {
+        Image(platformImage: image)
+            .resizable()
+            .aspectRatio(contentMode: .fit)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Behind the cover, not beside it in a stack: a backdrop that
+            // fills the slot is wider than it, and a stack would lay the
+            // cover out at that width.
+            .background {
+                backdrop.overlay(Color.black.opacity(0.45))
+            }
+    }
+
+    @ViewBuilder
+    private var backdrop: some View {
+        if ThumbHashImageCache.shared.image(for: thumbhash) != nil {
+            ThumbhashImage(thumbhash: thumbhash)
+        } else {
+            Color.clear.overlay {
+                Image(platformImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .blur(radius: 16, opaque: true)
+            }
+            .clipped()
+        }
+    }
+}
+
 private extension View {
     /// An exact frame when the container was measured, else fill the frame
     /// the caller set.
@@ -326,7 +388,7 @@ enum ArtworkPlaceholderSymbol {
 
     static func forMediaType(_ type: String?) -> String {
         guard let type else { return fallback }
-        if SiloMediaType.isAudiobook(type) { return audiobook }
+        if SiloMediaType.isBookOrAudiobook(type) { return audiobook }
         if SiloMediaType.isSeries(type) || SiloMediaType.isEpisode(type) { return television }
         switch type.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
         // "season_premiere" is a calendar event type.
