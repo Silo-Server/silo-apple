@@ -153,6 +153,23 @@ extension SiloAPI {
         }
     }
 
+    func nextUpRewatch(
+        capabilities: APIv2SettingsContractCapabilities,
+        identity: HTTPRequestIdentity
+    ) async throws -> Bool? {
+        guard capabilities.isAvailable, capabilities.supportsBatchedEffective,
+              capabilities.manifestRevision >= 39 else { return nil }
+        let supported: Bool
+        if let cached = rewatchSupport, cached.owner == identity, cached.digest == capabilities.revision {
+            supported = cached.supported
+        } else {
+            supported = try await apiV2Client.supportsNextUpRewatch(identity: identity)
+            rewatchSupport = (identity, capabilities.revision, supported)
+        }
+        guard supported, !Task.isCancelled else { return nil }
+        return try await apiV2Client.nextUpRewatch(identity: identity)
+    }
+
     // MARK: Write
 
     /// Write one typed value at one scope and return the stored row.

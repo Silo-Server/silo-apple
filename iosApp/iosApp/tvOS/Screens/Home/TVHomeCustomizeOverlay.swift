@@ -885,6 +885,14 @@ struct TVHomeCustomizeOverlay: View {
                 isEnabled: preferences.canEdit(.uiNextUpNewReleasesFirst)
             ))
             items.append(TVActionPopoverItem(
+                id: "rewatch-next-up",
+                title: AppLanguage.string(.NextUpRewatch.settingsManifestUiNextUpRewatchLabel, locale: locale),
+                detail: AppLanguage.string(preferences.rewatchNextUp ? .settingsOn : .settingsOff, locale: locale),
+                systemImage: "repeat",
+                isSelected: preferences.rewatchNextUp,
+                isEnabled: preferences.canEdit(.uiNextUpRewatch)
+            ))
+            items.append(TVActionPopoverItem(
                 id: "hide-watched",
                 title: AppLanguage.string(.homeCustomizeHideWatchedItems, locale: locale),
                 detail: AppLanguage.string(preferences.hideWatchedItems ? .settingsOn : .settingsOff, locale: locale),
@@ -923,6 +931,8 @@ struct TVHomeCustomizeOverlay: View {
             closeHomeOptions()
         } else if item.id == "new-releases-first" {
             preferences.setNewReleasesFirst(!preferences.newReleasesFirst)
+        } else if item.id == "rewatch-next-up" {
+            preferences.setRewatchNextUp(!preferences.rewatchNextUp)
         } else if item.id == "hide-watched" {
             preferences.setHideWatchedItems(!preferences.hideWatchedItems)
         } else if item.id == "confirm-reset" {

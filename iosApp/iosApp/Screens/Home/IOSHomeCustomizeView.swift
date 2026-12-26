@@ -86,9 +86,15 @@ struct IOSHomeCustomizeView: View {
             IOSHomeOptionsSheet(editor: editor, preferences: preferences)
                 #if os(iOS)
                 .statusColumnSheetWidth()
-                #endif
-                .presentationDetents([.medium, .large])
+                // Home has four display controls above Reset. Library pages
+                // only need the smaller sheet for Reset.
+                .presentationDetents(editor.scope == .home ? [.height(560), .large] : [.medium, .large])
                 .presentationDragIndicator(.visible)
+                #elseif os(macOS)
+                // A List has no intrinsic height. Without a minimum, the sheet
+                // sizes itself to just the navigation title and Done button.
+                .frame(minWidth: 560, minHeight: editor.scope == .home ? 360 : 240)
+                #endif
         }
     }
 
@@ -600,7 +606,22 @@ struct IOSHomeOptionsSheet: View {
                                     .foregroundStyle(Color.siloSecondaryText)
                             }
                         }
+                        .tint(.siloSwitchOn)
                         .disabled(isFinishingDone || !preferences.canEdit(.uiNextUpNewReleasesFirst))
+
+                        Toggle(isOn: Binding(
+                            get: { preferences.rewatchNextUp },
+                            set: { preferences.setRewatchNextUp($0) }
+                        )) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(.NextUpRewatch.settingsManifestUiNextUpRewatchLabel)
+                                Text(.NextUpRewatch.settingsManifestUiNextUpRewatchDescription)
+                                    .font(.caption)
+                                    .foregroundStyle(Color.siloSecondaryText)
+                            }
+                        }
+                        .tint(.siloSwitchOn)
+                        .disabled(isFinishingDone || !preferences.canEdit(.uiNextUpRewatch))
 
                         Toggle(isOn: Binding(
                             get: { preferences.hideWatchedItems },
@@ -613,6 +634,7 @@ struct IOSHomeOptionsSheet: View {
                                     .foregroundStyle(Color.siloSecondaryText)
                             }
                         }
+                        .tint(.siloSwitchOn)
                         .disabled(isFinishingDone || !preferences.canEdit(.homeHideWatchedItems))
                     } header: {
                         Text(.homeCustomizeSectionDisplay)

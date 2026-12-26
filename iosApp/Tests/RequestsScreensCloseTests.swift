@@ -388,17 +388,20 @@ final class SessionConfigurationTests: XCTestCase {
             try JSONDecoder().decode(HomeWatchStateRealtime.Frame.self, from: Data(payload.utf8))
         }
         let admin = try frame(#"{"type":"event","channel":"user_settings","event":"user_settings.changed","data":{"scope":"default","key":"ui.title_art"}}"#)
-        XCTAssertEqual(admin.setting(profileID: "a"), .uiTitleArt)
+        XCTAssertEqual(admin.settingName(profileID: "a"), SettingKey.uiTitleArt.rawValue)
         XCTAssertFalse(admin.isWatchStateChange(profileID: "a"))
         let edit = try frame(#"{"type":"event","channel":"user_settings","event":"user_settings.changed","data":{"scope":"profile","profile_id":"a","key":"ui.disabled_library_ids"}}"#)
-        XCTAssertNil(edit.setting(profileID: "b"))
-        XCTAssertEqual(edit.setting(profileID: "a"), .uiDisabledLibraryIds)
+        XCTAssertNil(edit.settingName(profileID: "b"))
+        XCTAssertEqual(edit.settingName(profileID: "a"), SettingKey.uiDisabledLibraryIds.rawValue)
+        let rewatch = try frame(#"{"type":"event","channel":"user_settings","event":"user_settings.changed","data":{"scope":"profile","profile_id":"a","key":"ui.next_up_rewatch"}}"#)
+        XCTAssertEqual(rewatch.settingName(profileID: "a"), NextUpRewatch.key)
+        XCTAssertNil(rewatch.settingName(profileID: "b"))
         let wrong = try frame(#"{"type":"event","channel":"user_settings","event":"user_settings.changed","data":{"scope":"profile","key":"ui.title_art"}}"#)
-        XCTAssertNil(wrong.setting(profileID: "a"))
+        XCTAssertNil(wrong.settingName(profileID: "a"))
         let watch = try frame(#"{"type":"event","channel":"user_state","event":"user_state.changed","data":{"profile_id":"a"}}"#)
         XCTAssertTrue(watch.isWatchStateChange(profileID: "a"))
         XCTAssertFalse(watch.isWatchStateChange(profileID: "b"))
-        XCTAssertNil(watch.setting(profileID: "a"))
+        XCTAssertNil(watch.settingName(profileID: "a"))
     }
 
     func testChangesInvalidateDependentDataWithoutRestartingUnrelatedWork() {

@@ -132,6 +132,132 @@ final class SeriesEpisodeWindowTests: XCTestCase {
         XCTAssertEqual([watched].preferredResumeEpisode()?.contentId, "s1e1")
     }
 
+    func testResumeEpisodeHonorsPlayContentIdForCompletedSeriesRewatchAndFallsBack() throws {
+        let e1 = try episode(1, 1, userData: #"{"played":true}"#)
+        let e2 = try episode(1, 2, userData: #"{"played":true}"#)
+        let e3 = try episode(1, 3, userData: #"{"played":true}"#)
+        let allWatched = [e1, e2, e3]
+
+        // Rewatch active: server points Play at S01E02 even though all episodes are watched.
+        XCTAssertEqual(allWatched.preferredResumeEpisode(preferring: "s1e2")?.contentId, "s1e2")
+        // Rewatch off / older server: nil falls back to S01E01.
+        XCTAssertEqual(allWatched.preferredResumeEpisode(preferring: nil)?.contentId, "s1e1")
+        // Play target outside the loaded season falls back to seasonPlayContentId or S01E01.
+        XCTAssertEqual(
+            allWatched.preferredResumeEpisode(preferring: "s2e1", seasonPlayContentId: "s1e3")?.contentId,
+            "s1e3"
+        )
+        XCTAssertEqual(allWatched.preferredResumeEpisode(preferring: "s2e1")?.contentId, "s1e1")
+    }
+
+    @MainActor
+    func testPreferredInitialSeasonHonorsServerPlaySeasonNumberAndPlayContentId() throws {
+        let s1 = try season(1, userData: #"{"played":true,"watchedCount":3,"unplayedCount":0}"#)
+        let s2 = try season(2, userData: #"{"played":true,"watchedCount":3,"unplayedCount":0}"#, playContentId: "s2e2")
+        let seasons = [s1, s2]
+
+        let model = ItemDetailViewModel()
+        model.detail = try seriesDetail(playContentId: "s2e2", playSeasonNumber: 2)
+        XCTAssertEqual(model.preferredInitialSeason(seasons: seasons)?.seasonNumber, 2)
+
+        // Explicit entry context still overrides playSeasonNumber.
+        model.initialResumeSeasonNumber = 1
+        XCTAssertEqual(model.preferredInitialSeason(seasons: seasons)?.seasonNumber, 1)
+
+        // Without playSeasonNumber, matching season.playContentId selects Season 2.
+        model.initialResumeSeasonNumber = nil
+        model.detail = try seriesDetail(playContentId: "s2e2", playSeasonNumber: nil)
+        XCTAssertEqual(model.preferredInitialSeason(seasons: seasons)?.seasonNumber, 2)
+
+        // Out-of-range playSeasonNumber falls back to normal preferredResumeSeason (Season 1).
+        model.detail = try seriesDetail(playContentId: "missing", playSeasonNumber: 99)
+        XCTAssertEqual(model.preferredInitialSeason(seasons: seasons)?.seasonNumber, 1)
+    }
+
+    @MainActor
+    func testOnlyRewatchChangeReconsidersAnAutomaticSeason() async throws {
+        SessionConfiguration.shared.rewatchChanged(false)
+        let model = ItemDetailViewModel()
+        model.detail = try seriesDetail(playContentId: "s1e1", playSeasonNumber: 1)
+        let cache = ResponseCache.shared
+        cache.clearMemory(withPrefix: "item:")
+        XCTAssertFalse(model.needsPlayTargetRefresh)
+        let key = CacheKey.itemSeasons("series-1", libraryId: 7)
+        cache.set("old", for: key)
+        let token = cache.writeToken
+        let writeStarted = model.playTargetRevision
+        SessionConfiguration.shared.rewatchChanged(true)
+        cache.set("stale", for: key, fetchedAt: token)
+        XCTAssertNil(cache.get(key) as String?)
+        XCTAssertTrue(model.needsPlayTargetRefresh)
+        let revision = model.playTargetRevision
+        SessionConfiguration.shared.rewatchChanged(true, since: writeStarted)
+        XCTAssertEqual(model.playTargetRevision, revision)
+        XCTAssertTrue(model.shouldReconsiderSeason(targetChanged: true, hasExplicitSelection: false))
+        XCTAssertFalse(model.shouldReconsiderSeason(targetChanged: true, hasExplicitSelection: true))
+        await model.selectSeason(try season(2))
+        XCTAssertFalse(model.shouldReconsiderSeason(targetChanged: true, hasExplicitSelection: false))
+    }
+
+    @MainActor
+    func testWarmSeriesLoadKeepsRequestedSeasonAfterConsumingEntryIntent() async throws {
+        let detail = try seriesDetail(playContentId: "s1e1", playSeasonNumber: 1)
+        let hierarchy = try SeasonsResponse(seasons: [season(1), season(2)])
+        let requested = try episode(2, 1)
+        let model = ItemDetailViewModel()
+        model.detail = detail
+        model.initialResumeSeasonNumber = 2
+        defer { ResponseCache.shared.removeItemMetadata(contentId: detail.contentId) }
+
+        await model.loadDetail(
+            contentId: detail.contentId,
+            fetchDetail: { _ in detail },
+            fetchSeasons: { _ in hierarchy },
+            fetchEpisodes: { _, number in
+                XCTAssertEqual(number, 2)
+                return EpisodesResponse(episodes: number == 2 ? [requested] : [])
+            }
+        )
+
+        XCTAssertNil(model.initialResumeSeasonNumber)
+        XCTAssertEqual(model.openingSeasonNumber, 2)
+        XCTAssertEqual(model.selectedSeason?.seasonNumber, 2)
+        XCTAssertEqual(model.episodes.first?.contentId, requested.contentId)
+    }
+
+    func testCatalogItemDetailDecodesPlayContentIdAndPlaySeasonNumber() throws {
+        let json = """
+        {
+          "content_id": "series-1",
+          "type": "series",
+          "status": "ready",
+          "title": "Format Lab Series",
+          "play_content_id": "ep-s01e02",
+          "play_season_number": 1,
+          "cast": [],
+          "crew": [],
+          "genres": [],
+          "subtitles": [],
+          "versions": []
+        }
+        """
+        let wire = try HTTPClient.makeJSONDecoder().decode(
+            APIv2CatalogRead.CatalogItemDetail.self,
+            from: Data(json.utf8)
+        )
+        let detail = try ItemDetail(catalog: wire)
+        XCTAssertEqual(detail.playContentId, "ep-s01e02")
+        XCTAssertEqual(detail.playSeasonNumber, 1)
+
+        let watchWire = try HTTPClient.makeJSONDecoder().decode(APIv2CatalogRead.WatchDetail.self, from: Data(
+            #"{"content_id":"series-1","type":"series","title":"Format Lab Series","versions":[],"subtitles":[]}"#.utf8
+        ))
+        let watch = try WatchDetail(v2: watchWire)
+        let enriched = detail.applyingPlaybackMetadata(watch)
+        XCTAssertEqual(enriched.playContentId, "ep-s01e02")
+        XCTAssertEqual(enriched.playSeasonNumber, 1)
+    }
+
     func testParentSeriesRouteRetainsExactEpisodeAcrossCopies() throws {
         let item = try JSONDecoder().decode(SectionItem.self, from: Data(
             #"{"contentId":"episode-38-1","type":"episode","title":"Episode","seriesId":"series","seriesTitle":"Series","seasonNumber":38,"episodeNumber":1}"#.utf8
@@ -160,9 +286,38 @@ final class SeriesEpisodeWindowTests: XCTestCase {
     }
 
     private func season(_ number: Int) throws -> Season {
-        try JSONDecoder().decode(Season.self, from: Data(
-            "{\"contentId\":\"season-\(number)\",\"seasonNumber\":\(number)}".utf8
+        try season(number, userData: nil, playContentId: nil)
+    }
+
+    private func season(_ number: Int, userData: String?, playContentId: String? = nil) throws -> Season {
+        let userDataField = userData.map { ",\"userData\":\($0)" } ?? ""
+        let playField = playContentId.map { ",\"playContentId\":\"\($0)\"" } ?? ""
+        return try JSONDecoder().decode(Season.self, from: Data(
+            "{\"contentId\":\"season-\(number)\",\"seasonNumber\":\(number)\(userDataField)\(playField)}".utf8
         ))
+    }
+
+    private func seriesDetail(playContentId: String?, playSeasonNumber: Int?) throws -> ItemDetail {
+        let playIdField = playContentId.map { ",\"play_content_id\":\"\($0)\"" } ?? ""
+        let playSeasonField = playSeasonNumber.map { ",\"play_season_number\":\($0)" } ?? ""
+        let json = """
+        {
+          "content_id": "series-1",
+          "type": "series",
+          "status": "ready",
+          "title": "Format Lab Series"\(playIdField)\(playSeasonField),
+          "cast": [],
+          "crew": [],
+          "genres": [],
+          "subtitles": [],
+          "versions": []
+        }
+        """
+        let wire = try HTTPClient.makeJSONDecoder().decode(
+            APIv2CatalogRead.CatalogItemDetail.self,
+            from: Data(json.utf8)
+        )
+        return try ItemDetail(catalog: wire)
     }
 
     private func episode(_ season: Int, _ number: Int, userData: String? = nil) throws -> EpisodeListItem {

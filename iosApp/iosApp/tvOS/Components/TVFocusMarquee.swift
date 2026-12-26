@@ -457,6 +457,7 @@ final class TVContinueWatchingPlaybackMetadataStore {
         }
 
         requestedRevisionByCacheKey[key] = revision
+        let token = ResponseCache.shared.writeToken
         guard let detail = try? await MetadataRequestPool.shared.itemDetail(
             contentId: contentId,
             libraryId: libraryId,
@@ -467,7 +468,7 @@ final class TVContinueWatchingPlaybackMetadataStore {
             freshnessDiscriminator: "continue-watching:\(revision)"
         ), requestedRevisionByCacheKey[key] == revision else { return nil }
 
-        ResponseCache.shared.set(detail, for: key)
+        ResponseCache.shared.set(detail, for: key, fetchedAt: token)
         commit(
             detail: detail,
             cacheKey: key,
@@ -1107,6 +1108,7 @@ final class TVFocusMarqueeModel {
             // structure concurrently instead of starting it after navigation.
             // Continue Watching episodes warm the same parent context.
             async let seriesContextWarmup: Void = Self.warmSeriesContext(for: candidate, libraryId: libraryId)
+            let token = ResponseCache.shared.writeToken
             let fetchedDetail: ItemDetail?
             if candidate.prefersLastUsedPlaybackMetadata {
                 fetchedDetail = await TVContinueWatchingPlaybackMetadataStore.shared.load(
@@ -1128,7 +1130,7 @@ final class TVFocusMarqueeModel {
                 // detail route needs. Keep the complete payload—not only the
                 // tiny marquee projection—so pressing Select after resting on
                 // a card opens the approved detail layout immediately.
-                ResponseCache.shared.set(detail, for: cacheKey)
+                ResponseCache.shared.set(detail, for: cacheKey, fetchedAt: token)
                 let enrichment = TVMarqueeEnrichment(detail: detail)
                 self.enrichmentCache[cacheKey] = enrichment
                 if self.content?.contentId == contentId {
@@ -1174,11 +1176,12 @@ final class TVFocusMarqueeModel {
         libraryId: Int?
     ) async {
         let cached: ItemDetail? = ResponseCache.shared.get(CacheKey.itemDetail(seriesId, libraryId: libraryId))
+        let token = ResponseCache.shared.writeToken
         guard itemContentId != seriesId,
               cached == nil,
               let detail = try? await MetadataRequestPool.shared.itemDetail(contentId: seriesId, libraryId: libraryId),
               !Task.isCancelled else { return }
-        ResponseCache.shared.set(detail, for: CacheKey.itemDetail(seriesId, libraryId: libraryId))
+        ResponseCache.shared.set(detail, for: CacheKey.itemDetail(seriesId, libraryId: libraryId), fetchedAt: token)
     }
 
     private static func warmSeriesHierarchy(
@@ -1186,6 +1189,7 @@ final class TVFocusMarqueeModel {
         seasonNumber: Int?,
         libraryId: Int?
     ) async {
+        let token = ResponseCache.shared.writeToken
         let seasonsResponse: SeasonsResponse
         if let cached: SeasonsResponse = ResponseCache.shared.get(
             CacheKey.itemSeasons(seriesId, libraryId: libraryId)
@@ -1197,15 +1201,20 @@ final class TVFocusMarqueeModel {
                 seriesId: seriesId, libraryId: libraryId, posters: true
             ),
                   !Task.isCancelled else { return }
-            ResponseCache.shared.set(fetched, for: CacheKey.itemSeasons(seriesId, libraryId: libraryId))
+            ResponseCache.shared.set(fetched, for: CacheKey.itemSeasons(seriesId, libraryId: libraryId), fetchedAt: token)
             seasonsResponse = fetched
         }
 
         let seasons = seasonsResponse.seasons.sortedForDisplay()
-        let targetSeason = seasonNumber.flatMap { number in
-            seasons.first(where: { $0.seasonNumber == number })
-        } ?? seasons.preferredResumeSeason()
-        guard let targetSeason else { return }
+        let key = CacheKey.itemDetail(seriesId, libraryId: libraryId)
+        var detail: ItemDetail? = ResponseCache.shared.get(key)
+        // Seasons can arrive before the card or parent detail. Join that
+        // request instead of warming the fallback page for a completed show.
+        if seasonNumber == nil, detail == nil {
+            detail = try? await MetadataRequestPool.shared.itemDetail(contentId: seriesId, libraryId: libraryId)
+        }
+        guard !Task.isCancelled, !ResponseCache.shared.wasInvalidated(key, after: token),
+              let targetSeason = seasons.initialSeason(requested: seasonNumber, detail: detail) else { return }
 
         let episodesKey = CacheKey.itemEpisodes(
             seriesId: seriesId,
@@ -1221,7 +1230,7 @@ final class TVFocusMarqueeModel {
             seasonNumber: targetSeason.seasonNumber,
             libraryId: libraryId
         ), !Task.isCancelled else { return }
-        ResponseCache.shared.set(fetched, for: episodesKey)
+        ResponseCache.shared.set(fetched, for: episodesKey, fetchedAt: token)
     }
 
     private func sampleTintIfNeeded(for urlString: String?) {

@@ -106,7 +106,7 @@ class ItemDetailViewModel {
     ) async {
         guard let seriesId = seriesContentId else { return }
         if seasonsLoadState == .failed || selectedSeason == nil {
-            let hadSelection = selectedSeason != nil
+            let hadSelection = selectedSeason != nil && !retryAutomaticSeason
             let selectionGeneration = episodeLoadGeneration
             await loadSeasons(
                 seriesId: seriesId,
@@ -219,6 +219,35 @@ class ItemDetailViewModel {
     /// Bumped by explicit season choices, not by automatic refreshes. A
     /// playback return that finishes loading after one leaves it alone.
     @ObservationIgnored private var seasonChoiceGeneration = 0
+
+    /// The page already has a per-content SwiftUI identity. Only a change
+    /// to the profile's series targets should restart its detail load.
+    @ObservationIgnored private var lastPlayTargetRevision = SessionConfiguration.shared.playTargetRevision
+
+    var playTargetRevision: UInt64 {
+        if let detail, detail.type != "series" { return lastPlayTargetRevision }
+        return SessionConfiguration.shared.playTargetRevision
+    }
+
+    var needsPlayTargetRefresh: Bool { lastPlayTargetRevision != playTargetRevision }
+
+    var preserveUnavailableSeasonOnRefresh: Bool {
+        needsPlayTargetRefresh && EpisodeGapRules.selectsUnavailableSeason(library: seasons, selected: selectedSeason)
+    }
+
+    @ObservationIgnored private var watchedTargetGeneration = 0
+    @ObservationIgnored private var retryAutomaticSeason = false
+
+    /// Choosing an episode on the already visible page is also an explicit
+    /// choice of season, even when it does not start an episode fetch.
+    func noteEpisodeSelection() {
+        seasonChoiceGeneration += 1
+        retryAutomaticSeason = false
+    }
+
+    func shouldReconsiderSeason(targetChanged: Bool, hasExplicitSelection: Bool) -> Bool {
+        targetChanged && !hasExplicitSelection && seasonChoiceGeneration == 0 && initialResumeSeasonNumber == nil
+    }
 
     /// Bumped by every writer of `detail` + `CacheKey.itemDetail`, so a load
     /// that started earlier but finishes later cannot publish over a newer
@@ -348,6 +377,12 @@ class ItemDetailViewModel {
         // first-ever visit) leaves the corresponding fields nil and the
         // view falls back to its skeleton.
         hydrateFromCache(contentId: contentId)
+        // A successful hierarchy read consumes the one-shot entry season. Remember
+        // it before starting the read so a later catalog reply cannot undo it.
+        let mayCorrectSeason = !preserveSeasonSelection && initialResumeSeasonNumber == nil
+        let startingChoice = seasonChoiceGeneration
+        let targetRevision = playTargetRevision
+        let watchedRevision = watchedTargetGeneration
 
         // Claimed before the fetch, so "newer" means "started later" — a
         // trailer-found adopt that begins while this request is in flight
@@ -426,6 +461,7 @@ class ItemDetailViewModel {
                 item,
                 contentId: contentId,
                 generation: generation,
+                watchedRevision: watchedRevision,
                 coalescesMetadataRequest: coalescesMetadataRequests
             )
 
@@ -447,12 +483,13 @@ class ItemDetailViewModel {
             refreshBoxSet(for: enriched)
             refreshItemCollections(for: enriched)
 
+            let startedEarly = earlySeriesDetail != nil
             if seededAsSeries || resumeSeason != nil, enriched.type != "series" {
                 // The card said series and the server says otherwise. Drop
                 // what the seed started; the structure loads left unawaited
                 // here are cancelled when this scope ends.
                 resetSeriesState()
-            } else if earlySeriesDetail != nil {
+            } else if startedEarly {
                 await earlySeriesStructure
             } else if resumeSeason != nil {
                 let didLoadResumeStructure = await resumeStructure
@@ -483,6 +520,26 @@ class ItemDetailViewModel {
                     fetchSeasons: fetchSeasons,
                     fetchEpisodes: fetchEpisodes
                 )
+            }
+
+            // A warm hierarchy can finish before the catalog tells us which season
+            // to play. A user choice during either request always takes priority.
+            guard !Task.isCancelled, generation == detailGeneration else { return }
+            if startedEarly, mayCorrectSeason, startingChoice == seasonChoiceGeneration,
+               watchedRevision == watchedTargetGeneration, enriched.type == "series",
+               seasonsLoadState == .loaded,
+               let desired = preferredInitialSeason(seasons: seasons),
+               desired.seasonNumber != selectedSeason?.seasonNumber {
+                openingSeasonNumber = desired.seasonNumber
+                await selectSeason(
+                    desired, forceRefresh: true,
+                    coalescesMetadataRequest: coalescesMetadataRequests,
+                    fetchEpisodes: fetchEpisodes
+                )
+            }
+            // A cancelled refresh still owes the next appearance a new target.
+            if !Task.isCancelled, generation == detailGeneration, seasonsLoadState != .failed {
+                lastPlayTargetRevision = targetRevision
             }
         } catch let err {
             guard !Task.isCancelled, loadGeneration == detailLoadGeneration else { return }
@@ -592,12 +649,20 @@ class ItemDetailViewModel {
     /// Returns `nil` — publishing nothing — when a newer write claimed the
     /// slot before this catalog payload arrived.
     private func adoptDetail(
-        _ item: ItemDetail,
+        _ fetched: ItemDetail,
         contentId: String,
         generation: Int,
+        watchedRevision: Int,
         coalescesMetadataRequest: Bool = true
     ) async -> ItemDetail? {
         guard !Task.isCancelled, generation == detailGeneration else { return nil }
+        // A watched edit can land during a page read or a trailer poll.
+        // Keep the new metadata without restoring the retired play target.
+        var item = fetched
+        if watchedRevision != watchedTargetGeneration, item.type == "series" {
+            item.playContentId = nil
+            item.playSeasonNumber = nil
+        }
 
         #if os(tvOS)
         // Non-blocking: the movie cast portraits join the already-installed
@@ -606,7 +671,7 @@ class ItemDetailViewModel {
         PosterImageCache.prefetchVisibleMovieCast(for: item)
         #endif
 
-        let item = carryingPageRating(item)
+        item = carryingPageRating(item)
         let initial: ItemDetail
         if item.supportsPlaybackMetadata,
            let cachedWatchDetail: WatchDetail = ResponseCache.shared.get(
@@ -729,13 +794,15 @@ class ItemDetailViewModel {
         item: ItemDetail,
         contentId: String,
         preserveSeasonSelection: Bool,
-        watchedGeneration: Int
+        watchedGeneration: Int,
+        watchedRevision: Int
     ) async {
         let generation = beginDetailWrite()
         guard let enriched = await adoptDetail(
             item,
             contentId: contentId,
-            generation: generation
+            generation: generation,
+            watchedRevision: watchedRevision
         ) else { return }
         if userStateMutationGeneration == watchedGeneration {
             isWatched = enriched.userData?.played ?? false
@@ -927,6 +994,7 @@ class ItemDetailViewModel {
         // Captured once per run: a resumed poll reuses this closure, and the
         // payload it finds may have been read before a later watched change.
         let watchedGeneration = userStateMutationGeneration
+        let watchedRevision = watchedTargetGeneration
         trailerFetch.start(
             baseline: detail,
             remoteVideosDisplayable: remoteVideosDisplayable
@@ -952,7 +1020,8 @@ class ItemDetailViewModel {
                 item: found,
                 contentId: contentId,
                 preserveSeasonSelection: true,
-                watchedGeneration: watchedGeneration
+                watchedGeneration: watchedGeneration,
+                watchedRevision: watchedRevision
             )
         }
     }
@@ -1079,6 +1148,7 @@ class ItemDetailViewModel {
         seasonsLoadGeneration += 1
         let generation = seasonsLoadGeneration
         let previousLoadState = seasonsLoadState
+        let startingChoice = seasonChoiceGeneration
         seasonsLoadState = .loading
         if autoSelectInitial { episodesLoadFailed = false }
         let selectionGeneration = episodeLoadGeneration
@@ -1141,7 +1211,9 @@ class ItemDetailViewModel {
                 isLoadingEpisodes = false
                 episodesLoadFailed = false
             }
+            retryAutomaticSeason = false
             if autoSelectInitial, selectionGeneration == episodeLoadGeneration,
+               startingChoice == seasonChoiceGeneration,
                let target = preferredInitialSeason(seasons: seasons) {
                 openingSeasonNumber = target.seasonNumber
                 #if !os(tvOS)
@@ -1173,6 +1245,7 @@ class ItemDetailViewModel {
             }
         } catch {
             guard !Task.isCancelled, generation == seasonsLoadGeneration else { return }
+            retryAutomaticSeason = autoSelectInitial && startingChoice == seasonChoiceGeneration
             seasonsLoadState = .failed
         }
     }
@@ -1274,16 +1347,8 @@ class ItemDetailViewModel {
     }
     #endif
 
-    /// Season to auto-land on: the requested resume season, then one with an
-    /// episode in progress, then the first partially watched season, then the
-    /// first unplayed numbered season (Specials only once every numbered
-    /// season is played), then the first season.
     func preferredInitialSeason(seasons: [Season]) -> Season? {
-        if let initialResumeSeasonNumber,
-           let requested = seasons.first(where: { $0.seasonNumber == initialResumeSeasonNumber }) {
-            return requested
-        }
-        return seasons.preferredResumeSeason()
+        seasons.initialSeason(requested: initialResumeSeasonNumber, detail: detail)
     }
 
     func selectSeason(
@@ -1298,6 +1363,7 @@ class ItemDetailViewModel {
         if !forceRefresh {
             initialResumeSeasonNumber = nil
             seasonChoiceGeneration += 1
+            retryAutomaticSeason = false
         }
         if EpisodeGapRules.selectsUnavailableSeason(library: seasons, selected: season) {
             showUnavailableSeason(season)
@@ -1486,6 +1552,7 @@ class ItemDetailViewModel {
               let page = episodesBySeason[seasonNumber] else { return }
         episodeLoadGeneration += 1
         seasonChoiceGeneration += 1
+        retryAutomaticSeason = false
         cancelDeferredEpisodePersonalListStateRefresh()
         selectedSeason = season
         episodes = page
@@ -1970,7 +2037,7 @@ class ItemDetailViewModel {
             isWatched = played
         }
         invalidateRelatedCaches(contentId: contentId, seriesId: seriesId)
-        if let seriesId, let affectedSeasonNumber {
+        if let seriesId {
             await refreshWatchedSeason(
                 seriesId: seriesId,
                 seasonNumber: affectedSeasonNumber
@@ -1984,8 +2051,8 @@ class ItemDetailViewModel {
     /// prefetch, the tvOS rail's neighbour load) fetches the new state, then
     /// refresh the selected season like a season change.
     private func refreshWatchedSeries(seriesId: String) async {
-        guard seriesContentId == seriesId, !Task.isCancelled,
-              let selectedNumber = selectedSeason?.seasonNumber else { return }
+        guard seriesContentId == seriesId, !Task.isCancelled else { return }
+        let selectedNumber = selectedSeason?.seasonNumber
         invalidateEpisodePages(seriesId: seriesId, keeping: selectedNumber)
         await refreshWatchedSeason(seriesId: seriesId, seasonNumber: selectedNumber)
     }
@@ -2032,11 +2099,23 @@ class ItemDetailViewModel {
     }
     #endif
 
-    private func refreshWatchedSeason(seriesId: String, seasonNumber: Int) async {
+    private func refreshWatchedSeason(seriesId: String, seasonNumber: Int?) async {
         guard seriesContentId == seriesId, !Task.isCancelled else { return }
         #if !os(tvOS)
         stopEpisodePagePrefetch()
         #endif
+        // This write changes the server's Play choice. The fresh season list
+        // supplies the replacement target for the season being browsed.
+        watchedTargetGeneration += 1
+        detail?.playContentId = nil
+        detail?.playSeasonNumber = nil
+        // A failed reread must not restore the old target from the picker.
+        for index in seasons.indices where seasons[index].playContentId != nil {
+            seasons[index].playContentId = nil
+        }
+        selectedSeason?.playContentId = nil
+        guard let seasonNumber else { return }
+
         // A cached offscreen page must not resurrect its old checkmarks when
         // the user returns. The visible page remains painted until refreshed.
         if selectedSeason?.seasonNumber == seasonNumber {
@@ -2298,7 +2377,9 @@ extension ItemDetail {
             extras: extras,
             machineTranslatedFields: machineTranslatedFields,
             themes: themes,
-            userRating: userRating
+            userRating: userRating,
+            playContentId: playContentId,
+            playSeasonNumber: playSeasonNumber
         )
     }
 }

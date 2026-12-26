@@ -10,6 +10,9 @@ actor SiloAPI {
 
     // The setting stores each have a different transport, but share this facade.
     var contractFlights: [SettingsContractRead] = []
+    // The capability digest includes the contract ETag, even when two
+    // builds report the same manifest revision. Never cache a failed read.
+    var rewatchSupport: (owner: HTTPRequestIdentity, digest: String, supported: Bool)?
 
     /// Non-private so playback can build media requests on the same transport.
     let http: HTTPClient

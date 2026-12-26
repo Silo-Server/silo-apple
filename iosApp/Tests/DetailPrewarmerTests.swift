@@ -453,6 +453,18 @@ final class DetailPrewarmerTests: XCTestCase {
         XCTAssertEqual(model.episodes.map(\.contentId), ["page-series-s2e1"])
     }
 
+    func testPrewarmAndPageAgreeOnServerPlaySeasonWithoutResumeContext() async throws {
+        let prewarmer = makePrewarmer(playSeasonNumber: 2)
+        let series = target("rewatch-series")
+        offer(series, to: prewarmer)
+        try await waitUntil { prewarmer.trackedTargets.contains(series) }
+
+        let model = ItemDetailViewModel()
+        model.hydrateFromCache(contentId: series.contentId)
+        XCTAssertEqual(model.selectedSeason?.seasonNumber, 2)
+        XCTAssertEqual(model.episodes.first?.contentId, "rewatch-series-s2e1")
+    }
+
     func testAMovieOpenedAfterAPrewarmHasItsWatchDetail() async throws {
         let prewarmer = makePrewarmer()
         let movie = target("page-movie")
@@ -476,7 +488,8 @@ final class DetailPrewarmerTests: XCTestCase {
     // MARK: - Fixtures
 
     private func makePrewarmer(
-        limits: DetailPrewarmer.Limits = .init(settle: .milliseconds(20))
+        limits: DetailPrewarmer.Limits = .init(settle: .milliseconds(20)),
+        playSeasonNumber: Int? = nil
     ) -> DetailPrewarmer {
         let calls = calls
         let gates = gates
@@ -486,9 +499,10 @@ final class DetailPrewarmerTests: XCTestCase {
                 await calls.detail(id)
                 await gates.wait(id)
                 if id.contains("fail") { throw URLError(.timedOut) }
-                return id.contains("series")
-                    ? try PrewarmFixtures.series(id)
-                    : try PrewarmFixtures.movie(id)
+                guard id.contains("series") else { return try PrewarmFixtures.movie(id) }
+                var detail = try PrewarmFixtures.series(id)
+                detail.playSeasonNumber = playSeasonNumber
+                return detail
             },
             fetchSeasons: { _, _ in try PrewarmFixtures.seasons([1, 2]) },
             fetchEpisodes: { id, season, _ in

@@ -1,4 +1,6 @@
 import Foundation
+import Observation
+import os
 import XCTest
 @testable import Silo
 
@@ -1635,10 +1637,195 @@ final class ProfileHomeLayoutTests: XCTestCase {
         XCTAssertNil(model.errorMessage)
         XCTAssertTrue(stub.requests.filter { $0.method == "PUT" }.isEmpty)
     }
+
+    private static let homeValues = """
+    {"revision":39,"items":[
+        {"key":"ui.next_up_mode","value":"separate","source":"profile"},
+        {"key":"ui.next_up_new_releases_first","value":true,"source":"profile"},
+        {"key":"home.hide_watched_items","value":true,"source":"profile"}
+    ]}
+    """
+    private static let rewatchContract = """
+    {"revision":39,"definitions":[
+        {"key":"player.subtitle_sync_ms","allowed_scopes":[{"scope":"profile","introduced_in":19},"profile_device"]},
+        {"key":"ui.next_up_rewatch","allowed_scopes":["profile"],"value_schema":{"type":"boolean"}}
+    ]}
+    """
+
+    @MainActor
+    private func makeRewatchModel(
+        manifest: String, revision: Int = 39
+    ) async throws -> (APIv2TestStub, HomePreferencesModel) {
+        let (stub, api, profile) = try await makeLayoutAPI(
+            serverId: "rewatch", serverURL: "https://rewatch.example", profileId: "p1"
+        )
+        let identity = HTTPRequestIdentity(
+            serverId: profile.serverId, serverURL: profile.serverURL,
+            profileId: profile.profileId, clientFamily: AppleDeviceIdentity.current.clientFamily
+        )
+        stub.reply(path: "/api/v2/settings/contract/capabilities", 200, """
+        {"revision":"digest","state":"available","allowed":true,"manifest_revision":\(revision),
+         "client_families":["tv","mobile"],"supports_batched_effective":true}
+        """)
+        stub.reply(path: "/api/v2/settings/contract", 200, manifest)
+        stub.reply(path: "/api/v2/settings/values/effective", 200, Self.homeValues)
+        let model = HomePreferencesModel(
+            transport: SiloSettingTransport(api: api),
+            writer: ProfileSettingsWriter(transport: SiloProfileSettingsTransport(api: api), sleep: { _ in }),
+            requestIdentity: { identity }
+        )
+        return (stub, model)
+    }
+
+    @MainActor
+    func testTVContractKeepsAllThreeHomePreferencesWithoutRequestingRewatch() async throws {
+        let manifest = try String(contentsOf: bundledFixtureURL("manifest.json", bundleClass: Self.self), encoding: .utf8)
+        let (stub, model) = try await makeRewatchModel(manifest: manifest)
+        stub.hold(path: "/api/v2/settings/contract")
+        let loading = Task { await model.load() }
+        await stub.waitUntilHeld()
+        XCTAssertTrue(model.canEdit(.homeHideWatchedItems))
+        XCTAssertFalse(model.canEdit(.uiNextUpRewatch))
+        stub.release()
+        await loading.value
+        XCTAssertEqual(SettingKey.tvLiveBufferSeconds.introducedIn, 39)
+        XCTAssertTrue(model.canEdit(.uiNextUpMode))
+        XCTAssertTrue(model.canEdit(.uiNextUpNewReleasesFirst))
+        XCTAssertTrue(model.canEdit(.homeHideWatchedItems))
+        XCTAssertEqual(model.nextUpMode, .separate)
+        XCTAssertTrue(model.newReleasesFirst)
+        XCTAssertTrue(model.hideWatchedItems)
+        XCTAssertFalse(model.canEdit(.uiNextUpRewatch))
+        XCTAssertNil(model.errorMessage)
+        let reads = stub.requests.filter { $0.path == "/api/v2/settings/values/effective" }
+        XCTAssertEqual(reads.count, 1)
+        XCTAssertEqual(Set(reads.flatMap { $0.queryItems.compactMap(\.value) }),
+                       ["ui.next_up_mode", "ui.next_up_new_releases_first", "home.hide_watched_items"])
+        model.setRewatchNextUp(true)
+        stub.reply(path: "/api/v2/settings/values/home.hide_watched_items", 200,
+                   #"{"key":"home.hide_watched_items","scope":"profile","profile_id":"p1","revision":1,"value":false}"#)
+        model.setHideWatchedItems(false)
+        let settled = await model.waitForPendingWrites()
+        XCTAssertTrue(settled)
+        XCTAssertEqual(stub.requests.filter { $0.method == "PUT" }.map(\.path),
+                       ["/api/v2/settings/values/home.hide_watched_items"])
+    }
+
+    @MainActor
+    func testChangedCapabilityDigestRechecksTheSameRevisionAndAcceptsFalse() async throws {
+        let (stub, model) = try await makeRewatchModel(manifest: #"{"revision":39,"definitions":[]}"#)
+        await model.load()
+        XCTAssertFalse(model.canEdit(.uiNextUpRewatch))
+
+        stub.reply(path: "/api/v2/settings/contract/capabilities", 200, """
+        {"revision":"new-digest","state":"available","allowed":true,"manifest_revision":39,
+         "client_families":["tv","mobile"],"supports_batched_effective":true}
+        """)
+        stub.reply(path: "/api/v2/settings/contract", 200, Self.rewatchContract)
+        stub.sequence(path: "/api/v2/settings/values/effective", [
+            .json(200, Self.homeValues),
+            .json(200, #"{"revision":39,"items":[{"key":"ui.next_up_rewatch","value":false,"source":"default"}]}"#)
+        ])
+        await model.load()
+        XCTAssertTrue(model.canEdit(.uiNextUpRewatch))
+        XCTAssertFalse(model.rewatchNextUp)
+        XCTAssertEqual(stub.requests.filter { $0.path == "/api/v2/settings/contract" }.count, 2)
+    }
+
+    @MainActor
+    func testRejectedMissingOrMistypedOptionalValueDoesNotDisableHome() async throws {
+        let (stub, model) = try await makeRewatchModel(manifest: Self.rewatchContract)
+        let failures: [APIv2TestStub.Reply] = [
+            .json(422, #"{"type":"validation_failed","status":422,"title":"Problem","detail":"unknown","errors":[{"location":"query.keys","code":"invalid","detail":"unknown"}]}"#),
+            .json(200, #"{"revision":39,"items":[]}"#),
+            .json(200, #"{"revision":39,"items":[{"key":"ui.next_up_rewatch","source":"profile","value":"true"}]}"#),
+            .failure(URLError(.notConnectedToInternet)),
+        ]
+        for failure in failures {
+            stub.sequence(path: "/api/v2/settings/values/effective", [.json(200, Self.homeValues), failure])
+            await model.load()
+            XCTAssertTrue(model.canEdit(.uiNextUpMode))
+            XCTAssertTrue(model.canEdit(.uiNextUpNewReleasesFirst))
+            XCTAssertTrue(model.canEdit(.homeHideWatchedItems))
+            XCTAssertFalse(model.canEdit(.uiNextUpRewatch))
+            XCTAssertNil(model.errorMessage)
+        }
+        XCTAssertEqual(stub.requests.filter { $0.path == "/api/v2/settings/contract" }.count, 1)
+        XCTAssertEqual(stub.requests.filter { $0.queryItems == [URLQueryItem(name: "keys", value: NextUpRewatch.key)] }.count, failures.count)
+    }
+
+    @MainActor
+    func testHomePreferencesRewatchNextUpLoadToggleRollbackAndCacheInvalidation() async throws {
+        let (stub, model) = try await makeRewatchModel(manifest: Self.rewatchContract)
+        stub.sequence(path: "/api/v2/settings/values/effective", [
+            .json(200, Self.homeValues),
+            .json(200, #"{"revision":39,"items":[{"key":"ui.next_up_rewatch","value":true,"source":"default"}]}"#)
+        ])
+        stub.sequence(path: "/api/v2/settings/values/ui.next_up_rewatch", [
+            .json(200, #"{"key":"ui.next_up_rewatch","scope":"profile","profile_id":"p1","revision":1,"value":false}"#),
+            .json(422, #"{"type":"validation_failed","status":422,"title":"Problem","detail":"refused","errors":[{"location":"query.scope","code":"invalid","detail":"refused"}]}"#)
+        ])
+
+        let observedCanEditChange = OSAllocatedUnfairLock(initialState: false)
+        let initialCanEdit = withObservationTracking {
+            model.canEdit(.uiNextUpRewatch)
+        } onChange: {
+            observedCanEditChange.withLock { $0 = true }
+        }
+        XCTAssertFalse(initialCanEdit)
+
+        await model.load()
+        XCTAssertTrue(observedCanEditChange.withLock { $0 })
+        XCTAssertTrue(model.isAuthorized)
+        XCTAssertTrue(model.canEdit(.uiNextUpRewatch))
+        XCTAssertTrue(model.rewatchNextUp)
+
+        // Seed a cached series detail so toggling ui.next_up_rewatch must invalidate it.
+        let seriesKey = CacheKey.itemDetail("series-format-lab")
+        ResponseCache.shared.set("stale-detail", for: seriesKey)
+        defer { ResponseCache.shared.remove(seriesKey) }
+
+        model.setRewatchNextUp(false)
+        XCTAssertFalse(model.rewatchNextUp)
+        let firstSettled = await model.waitForPendingWrites()
+        XCTAssertTrue(firstSettled)
+        XCTAssertFalse(model.rewatchNextUp)
+        let put = try XCTUnwrap(stub.requests.last)
+        XCTAssertEqual(put.method, "PUT")
+        XCTAssertEqual(put.path, "/api/v2/settings/values/ui.next_up_rewatch")
+        XCTAssertEqual(put.query, ["scope": "profile"])
+        XCTAssertEqual(put.header("X-Profile-Id"), "p1")
+        XCTAssertEqual(String(decoding: try XCTUnwrap(put.body), as: UTF8.self), #"{"value":false}"#)
+        XCTAssertNil(ResponseCache.shared.get(seriesKey) as String?)
+
+        // A server refusal rolls back to the confirmed value (false) and surfaces the error.
+        model.setRewatchNextUp(true)
+        XCTAssertTrue(model.rewatchNextUp)
+        let secondSettled = await model.waitForPendingWrites()
+        XCTAssertFalse(secondSettled)
+        XCTAssertFalse(model.rewatchNextUp)
+        XCTAssertNotNil(model.errorMessage)
+    }
+
+    @MainActor
+    func testHomePreferencesRewatchNextUpGatedOnOlderServerRevision() async throws {
+        let (stub, model) = try await makeRewatchModel(manifest: Self.rewatchContract, revision: 38)
+        await model.load()
+        XCTAssertTrue(model.isAuthorized)
+        XCTAssertTrue(model.canEdit(.uiNextUpNewReleasesFirst))
+        XCTAssertFalse(model.canEdit(.uiNextUpRewatch))
+        XCTAssertFalse(model.rewatchNextUp)
+
+        model.setRewatchNextUp(true)
+        let settled = await model.waitForPendingWrites()
+        XCTAssertTrue(settled)
+        XCTAssertFalse(model.rewatchNextUp)
+        XCTAssertFalse(stub.requests.contains { $0.method == "PUT" || $0.path == "/api/v2/settings/contract" })
+    }
 }
 
 @MainActor
-private final class FakeHomePreferencesTransport: ProfileScopedSettingTransport, @unchecked Sendable {
+private final class FakeHomePreferencesTransport: HomePreferencesTransport, @unchecked Sendable {
     var capabilities: SettingsCapabilitiesResult = .available(FakeHomePreferencesTransport.makeCapabilities())
     var hideWatchedItems = false
     private(set) var effectiveValuesReadCount = 0
@@ -1682,6 +1869,14 @@ private final class FakeHomePreferencesTransport: ProfileScopedSettingTransport,
         }
         let data = try JSONSerialization.data(withJSONObject: ["items": rows, "revision": 1])
         return try SettingsWireCoding.makeDecoder().decode(EffectiveSettingValuesResponse.self, from: data)
+    }
+
+    nonisolated func nextUpRewatch(
+        capabilities: APIv2SettingsContractCapabilities, identity: HTTPRequestIdentity
+    ) async throws -> Bool? { nil }
+
+    nonisolated func setNextUpRewatch(_ enabled: Bool, identity: HTTPRequestIdentity) async throws {
+        XCTFail("Unexpected rewatch write")
     }
 
     nonisolated func putProfileValue(

@@ -578,7 +578,10 @@ private struct ItemDetailPhoneContent: View {
         guard viewModel.detail?.type == "series" else { return false }
         let episodes = viewModel.episodes
         let episode = episodeContentId.flatMap { episodes.row(for: $0) }
-            ?? episodes.preferredResumeEpisode()
+            ?? episodes.preferredResumeEpisode(
+                preferring: viewModel.detail?.playContentId,
+                seasonPlayContentId: viewModel.selectedSeason?.playContentId
+            )
         guard let episode else { return false }
         let cached: WatchDetail? = ResponseCache.shared.get(
             CacheKey.itemWatchDetail(episode.contentId, libraryId: libraryId)
@@ -756,7 +759,8 @@ private struct ItemDetailPhoneContent: View {
         #if !os(tvOS)
         .task(id: contentId) { await DownloadManager.shared.ensureCapability() }
         #endif
-        .task(id: contentId) {
+        .task(id: viewModel.playTargetRevision) {
+            let targetChanged = viewModel.needsPlayTargetRefresh
             // Returning from the player restarts this task. Keep the episode
             // and season the page was showing instead of the entry context.
             let isReturning = hasStartedDetailLoad
@@ -796,13 +800,19 @@ private struct ItemDetailPhoneContent: View {
                     playerCleanupGeneration = nil
                 }
             }
-            if isReturning {
-                // Read after the wait, so a Series return that arrived during
-                // it keeps the season it chose.
+            if isReturning && !viewModel.shouldReconsiderSeason(
+                targetChanged: targetChanged,
+                hasExplicitSelection: resumeContext?.seasonNumber != nil || selectedSeriesEpisodeId != nil
+            ) {
+                // Keep the season chosen by a playback return during the wait.
                 viewModel.initialResumeSeasonNumber = viewModel.reloadSeasonNumber
                     ?? viewModel.initialResumeSeasonNumber
             }
-            await viewModel.loadDetail(contentId: contentId)
+            await viewModel.loadDetail(
+                contentId: contentId,
+                preserveSeasonSelection: viewModel.preserveUnavailableSeasonOnRefresh,
+                coalescesMetadataRequests: !targetChanged
+            )
             // A video this page plays comes from the server, so a direct
             // path can be ready by the time Play is pressed. Audiobooks play
             // on the regular path and wake nothing.
@@ -1171,6 +1181,7 @@ private struct ItemDetailPhoneContent: View {
                     // the time it reports a centered card. Publishing this
                     // without a second animation prevents the whole vertical
                     // detail stack from participating in the selection change.
+                    viewModel.noteEpisodeSelection()
                     selectedSeriesEpisodeId = id
                 },
                 onSelectNextUpVersion: { selectNextUpVersion($0) },
@@ -1510,7 +1521,10 @@ private struct ItemDetailPhoneContent: View {
 
     private func nextUpEpisode(for detail: ItemDetail) -> EpisodeListItem? {
         guard detail.type == "series" else { return nil }
-        return viewModel.episodes.preferredResumeEpisode()
+        return viewModel.episodes.preferredResumeEpisode(
+            preferring: detail.playContentId,
+            seasonPlayContentId: viewModel.selectedSeason?.playContentId
+        )
     }
 
     private func takePlaybackReturn() -> SeriesPlaybackReturn? {

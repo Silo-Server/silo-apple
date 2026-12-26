@@ -1421,7 +1421,8 @@ final class HomeSectionsEditorModel {
 // MARK: - Home Preferences Model
 
 /// Reads and updates the profile's Home display preferences:
-/// `ui.next_up_mode`, `ui.next_up_new_releases_first`, and `home.hide_watched_items`.
+/// `ui.next_up_mode`, `ui.next_up_new_releases_first`, `ui.next_up_rewatch`,
+/// and `home.hide_watched_items`.
 @Observable
 @MainActor
 final class HomePreferencesModel {
@@ -1454,8 +1455,25 @@ final class HomePreferencesModel {
         }
     }
 
+    enum PreferenceKey: Hashable, Sendable {
+        case standard(SettingKey)
+        case uiNextUpRewatch
+
+        static let uiNextUpMode = Self.standard(.uiNextUpMode)
+        static let uiNextUpNewReleasesFirst = Self.standard(.uiNextUpNewReleasesFirst)
+        static let homeHideWatchedItems = Self.standard(.homeHideWatchedItems)
+
+        var rawValue: String {
+            switch self {
+            case .standard(let key): key.rawValue
+            case .uiNextUpRewatch: NextUpRewatch.key
+            }
+        }
+    }
+
     var nextUpMode: NextUpMode = .combined
     var newReleasesFirst = false
+    var rewatchNextUp = false
     var hideWatchedItems = false
     private(set) var isLoading = false
     private(set) var isSaving = false
@@ -1468,7 +1486,7 @@ final class HomePreferencesModel {
     /// read succeeded for the current server and profile.
     private struct KeyScope: Hashable {
         let identity: HTTPRequestIdentity
-        let key: SettingKey
+        let key: PreferenceKey
 
         func hash(into hasher: inout Hasher) {
             hasher.combine(identity.serverId)
@@ -1481,7 +1499,7 @@ final class HomePreferencesModel {
     }
 
     private(set) var isAuthorized = false
-    private(set) var supportedKeys = Set<SettingKey>()
+    private(set) var supportedKeys = Set<PreferenceKey>()
     private var reconcilingKeys = Set<KeyScope>()
 
     private struct DeferredWrite {
@@ -1489,13 +1507,14 @@ final class HomePreferencesModel {
         let value: SettingJSONValue
     }
 
-    @ObservationIgnored private let transport: ProfileScopedSettingTransport
+    @ObservationIgnored private let transport: HomePreferencesTransport
     @ObservationIgnored private let writer: ProfileSettingsWriter
     @ObservationIgnored private let requestIdentity: @MainActor () -> HTTPRequestIdentity?
-    @ObservationIgnored private var loadedIdentity: HTTPRequestIdentity?
+    private var loadedIdentity: HTTPRequestIdentity?
     @ObservationIgnored private var loadSequence = 0
     @ObservationIgnored private var confirmedNextUpMode: NextUpMode = .combined
     @ObservationIgnored private var confirmedNewReleasesFirst = false
+    @ObservationIgnored private var confirmedRewatchNextUp = false
     @ObservationIgnored private var confirmedHideWatchedItems = false
     @ObservationIgnored private var keyGeneration: [KeyScope: Int] = [:]
     @ObservationIgnored private var pendingWrites: [KeyScope: Int] = [:]
@@ -1509,14 +1528,15 @@ final class HomePreferencesModel {
     @ObservationIgnored private var writeFailureCount = 0
     @ObservationIgnored private var acknowledgedFailureCount = 0
 
-    private static let preferenceKeys: [SettingKey] = [
+    private static let preferenceKeys: [PreferenceKey] = [
         .uiNextUpMode,
         .uiNextUpNewReleasesFirst,
+        .uiNextUpRewatch,
         .homeHideWatchedItems,
     ]
 
     init(
-        transport: ProfileScopedSettingTransport = SiloSettingTransport(),
+        transport: HomePreferencesTransport = SiloSettingTransport(),
         writer: ProfileSettingsWriter = ProfileSettingsWriter(),
         requestIdentity: @escaping @MainActor () -> HTTPRequestIdentity? = HTTPRequestIdentity.activeProfile
     ) {
@@ -1530,14 +1550,14 @@ final class HomePreferencesModel {
         return reconcilingKeys.contains { $0.identity == identity }
     }
 
-    func canEdit(_ key: SettingKey) -> Bool {
+    func canEdit(_ key: PreferenceKey) -> Bool {
         guard let identity = loadedIdentity, identity == requestIdentity() else { return false }
         return isAuthorized
             && supportedKeys.contains(key)
             && !reconcilingKeys.contains(KeyScope(identity: identity, key: key))
     }
 
-    private func isAuthorizedForWrite(_ key: SettingKey, identity: HTTPRequestIdentity) -> Bool {
+    private func isAuthorizedForWrite(_ key: PreferenceKey, identity: HTTPRequestIdentity) -> Bool {
         isAuthorized
             && supportedKeys.contains(key)
             && loadedIdentity == identity
@@ -1592,10 +1612,10 @@ final class HomePreferencesModel {
         // Discard all unavailable keys while surfacing only the first failed
         // write. Preserve an earlier error when this is a recovery read.
         func discardUnavailableWrites(
-            keeping supported: Set<SettingKey> = [],
-            failure: (SettingKey) -> SettingsAPIError
+            keeping supported: Set<PreferenceKey> = [],
+            failure: (PreferenceKey) -> SettingsAPIError
         ) {
-            var firstDropped: SettingKey?
+            var firstDropped: PreferenceKey?
             for key in Self.preferenceKeys where !supported.contains(key) {
                 let scope = KeyScope(identity: identity, key: key)
                 if deferredWrites.removeValue(forKey: scope) != nil, firstDropped == nil {
@@ -1636,7 +1656,10 @@ final class HomePreferencesModel {
             return
         }
 
-        let keysSupportedByContract = Set(Self.preferenceKeys.filter { capabilities.supports($0) })
+        let keysSupportedByContract = Self.preferenceKeys.compactMap { key -> SettingKey? in
+            guard case .standard(let standard) = key, capabilities.supports(standard) else { return nil }
+            return standard
+        }
         guard !keysSupportedByContract.isEmpty else {
             isAuthorized = false
             supportedKeys = []
@@ -1647,16 +1670,17 @@ final class HomePreferencesModel {
 
         do {
             let response = try await transport.effectiveValues(
-                keys: Array(keysSupportedByContract),
+                keys: keysSupportedByContract,
                 requestIdentity: identity
             )
             guard !Task.isCancelled, loadSequence == sequence, requestIdentity() == identity else { return }
             let byKey = response.byKey
-            var resolvedKeys = Set<SettingKey>()
-            var deferredToDispatch: [(SettingKey, DeferredWrite)] = []
+            var resolvedKeys = Set<PreferenceKey>()
+            var deferredToDispatch: [(PreferenceKey, DeferredWrite)] = []
             var reconciledConfirmedValueChanged = false
+            var reconciledRewatchChanged = false
 
-            func isUntouched(_ key: SettingKey) -> Bool {
+            func isUntouched(_ key: PreferenceKey) -> Bool {
                 let scope = KeyScope(identity: identity, key: key)
                 return keyGeneration[scope, default: 0] == capturedGenerations[key, default: 0]
                     && settledWrites[scope, default: 0] == capturedSettled[key, default: 0]
@@ -1724,12 +1748,50 @@ final class HomePreferencesModel {
                 }
             }
 
+            // On first load the standard controls can be used while the
+            // optional contract is still in flight. Keep recovery atomic so
+            // a cancelled lookup cannot lose a deferred edit.
+            if loadedIdentity == nil, deferredToDispatch.isEmpty, !reconciledConfirmedValueChanged {
+                loadedIdentity = identity
+                supportedKeys = resolvedKeys
+                isAuthorized = !resolvedKeys.isEmpty
+            }
+            // A missing definition, stale capabilities, or a failed optional
+            // read must never reject the ordinary Home preferences.
+            let rewatch = try? await transport.nextUpRewatch(capabilities: capabilities, identity: identity)
+            guard !Task.isCancelled, loadSequence == sequence, requestIdentity() == identity else { return }
+            if let serverVal = rewatch {
+                resolvedKeys.insert(.uiNextUpRewatch)
+                if isUntouched(.uiNextUpRewatch) {
+                    let scope = KeyScope(identity: identity, key: .uiNextUpRewatch)
+                    if (reconcilingKeys.contains(scope) || uncertainConfirmedKeys.contains(scope))
+                        && confirmedRewatchNextUp != serverVal {
+                        reconciledConfirmedValueChanged = true
+                        reconciledRewatchChanged = true
+                    }
+                    confirmedRewatchNextUp = serverVal
+                    uncertainConfirmedKeys.remove(scope)
+                    reconcilingKeys.remove(scope)
+                    if let deferred = deferredWrites.removeValue(forKey: scope),
+                       deferred.generation == keyGeneration[scope] {
+                        deferredToDispatch.append((.uiNextUpRewatch, deferred))
+                    } else {
+                        rewatchNextUp = serverVal
+                    }
+                }
+            } else if isUntouched(.uiNextUpRewatch) {
+                rewatchNextUp = false
+                confirmedRewatchNextUp = false
+            }
+
             discardUnavailableWrites(keeping: resolvedKeys) { .unknownSetting(key: $0.rawValue) }
 
             loadedIdentity = identity
             supportedKeys = resolvedKeys
             isAuthorized = !resolvedKeys.isEmpty
-            if reconciledConfirmedValueChanged {
+            if reconciledRewatchChanged {
+                SessionConfiguration.shared.rewatchChanged(confirmedRewatchNextUp)
+            } else if reconciledConfirmedValueChanged {
                 HomeSectionsEditorModel.refreshScope(.home)
             }
             let hadNewerWriteFailure = writeFailureCount != startWriteFailureCount
@@ -1774,7 +1836,7 @@ final class HomePreferencesModel {
         }
     }
 
-    private func applyOptimistic(_ value: SettingJSONValue, for key: SettingKey) {
+    private func applyOptimistic(_ value: SettingJSONValue, for key: PreferenceKey) {
         switch key {
         case .uiNextUpMode:
             if let mode = value.stringValue.flatMap(NextUpMode.init(rawValue:)) {
@@ -1783,6 +1845,10 @@ final class HomePreferencesModel {
         case .uiNextUpNewReleasesFirst:
             if let enabled = value.boolValue {
                 newReleasesFirst = enabled
+            }
+        case .uiNextUpRewatch:
+            if let enabled = value.boolValue {
+                rewatchNextUp = enabled
             }
         case .homeHideWatchedItems:
             if let enabled = value.boolValue {
@@ -1793,7 +1859,7 @@ final class HomePreferencesModel {
         }
     }
 
-    private func confirm(_ value: SettingJSONValue, for key: SettingKey) {
+    private func confirm(_ value: SettingJSONValue, for key: PreferenceKey) {
         switch key {
         case .uiNextUpMode:
             if let mode = value.stringValue.flatMap(NextUpMode.init(rawValue:)) {
@@ -1802,6 +1868,10 @@ final class HomePreferencesModel {
         case .uiNextUpNewReleasesFirst:
             if let enabled = value.boolValue {
                 confirmedNewReleasesFirst = enabled
+            }
+        case .uiNextUpRewatch:
+            if let enabled = value.boolValue {
+                confirmedRewatchNextUp = enabled
             }
         case .homeHideWatchedItems:
             if let enabled = value.boolValue {
@@ -1812,12 +1882,14 @@ final class HomePreferencesModel {
         }
     }
 
-    private func revertToConfirmed(for key: SettingKey) {
+    private func revertToConfirmed(for key: PreferenceKey) {
         switch key {
         case .uiNextUpMode:
             nextUpMode = confirmedNextUpMode
         case .uiNextUpNewReleasesFirst:
             newReleasesFirst = confirmedNewReleasesFirst
+        case .uiNextUpRewatch:
+            rewatchNextUp = confirmedRewatchNextUp
         case .homeHideWatchedItems:
             hideWatchedItems = confirmedHideWatchedItems
         default:
@@ -1840,6 +1912,16 @@ final class HomePreferencesModel {
         newReleasesFirst = enabled
         enqueueWrite(
             key: .uiNextUpNewReleasesFirst,
+            value: .bool(enabled),
+            identity: identity
+        )
+    }
+
+    func setRewatchNextUp(_ enabled: Bool) {
+        guard canEdit(.uiNextUpRewatch), enabled != rewatchNextUp, let identity = loadedIdentity else { return }
+        rewatchNextUp = enabled
+        enqueueWrite(
+            key: .uiNextUpRewatch,
             value: .bool(enabled),
             identity: identity
         )
@@ -1907,7 +1989,7 @@ final class HomePreferencesModel {
     }
 
     private func enqueueWrite(
-        key: SettingKey,
+        key: PreferenceKey,
         value: SettingJSONValue,
         identity: HTTPRequestIdentity
     ) {
@@ -1968,19 +2050,31 @@ final class HomePreferencesModel {
                 self.isSaving = self.activeWriteCount > 0
             }
             do {
-                try await self.writer.write(
-                    key,
-                    value: value,
-                    profileId: identity.profileId,
-                    requestIdentity: identity,
-                    reportsUncertainRefusal: true,
-                    isLatest: { [weak self] in
-                        self?.keyGeneration[scope] == generation
-                            && self?.isAuthorizedForWrite(key, identity: identity) == true
+                let targetRevision = SessionConfiguration.shared.playTargetRevision
+                let isLatest: @MainActor () -> Bool = { [weak self] in
+                    self?.keyGeneration[scope] == generation
+                        && self?.isAuthorizedForWrite(key, identity: identity) == true
+                }
+                switch key {
+                case .standard(let standard):
+                    try await self.writer.write(
+                        standard, value: value, profileId: identity.profileId, requestIdentity: identity,
+                        reportsUncertainRefusal: true, isLatest: isLatest
+                    )
+                case .uiNextUpRewatch:
+                    guard let enabled = value.boolValue else { throw SettingsAPIError.unknownSetting(key: key.rawValue) }
+                    try await self.writer.writeWithRetry(
+                        name: key.rawValue, reportsUncertainRefusal: true, isLatest: isLatest
+                    ) { [transport = self.transport] in
+                        try await transport.setNextUpRewatch(enabled, identity: identity)
                     }
-                )
+                }
                 if self.requestIdentity() == identity {
-                    HomeSectionsEditorModel.refreshScope(.home)
+                    if key == .uiNextUpRewatch {
+                        SessionConfiguration.shared.rewatchChanged(value.boolValue, since: targetRevision)
+                    } else {
+                        HomeSectionsEditorModel.refreshScope(.home)
+                    }
                 }
                 guard self.isAuthorizedForWrite(key, identity: identity) else {
                     self.reconcilingKeys.insert(scope)

@@ -1,0 +1,486 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsManifest.ui.next_up_rewatch.description" : {
+      "comment" : "Help text under the ui.next_up_rewatch setting. From the server's settings manifest.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يواصل التقدّم في الحلقات ضمن «متابعة المشاهدة» و«الحلقات التالية» عندما تعيد مشاهدة مسلسل أكملته."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Епизодите в „Продължете да гледате“ и „Следващи епизоди“ продължават да напредват, когато гледате отново завършен сериал."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Segueix avançant els episodis a Continua veient i a Propers episodis quan tornes a veure una sèrie que ja has acabat."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Při opakovaném sledování dokončeného seriálu dál posouvat díly v řádcích Pokračovat ve sledování a Další díly."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bliv ved med at rykke frem til næste afsnit i Fortsæt med at se og Næste afsnit, når du ser en færdigset serie igen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Folgen in Weiterschauen und Nächste Folgen weiter fortsetzen, wenn du eine abgeschlossene Serie erneut ansiehst."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Συνέχιση της προόδου των επεισοδίων στις γραμμές «Συνέχεια παρακολούθησης» και «Επόμενα επεισόδια» όταν βλέπετε ξανά μια σειρά που έχετε ολοκληρώσει."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep advancing episodes in Continue Watching and Next Up when you rewatch a completed show."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sigue avanzando los episodios en Seguir viendo y Próximos cuando vuelvas a ver una serie que ya terminaste."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ridades „Jätka vaatamist“ ja „Järgmised osad“ liigutakse osadega edasi ka siis, kui vaatate lõpetatud sarja uuesti."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jaksot etenevät edelleen riveillä Jatka katsomista ja Seuraavat jaksot, kun katsot loppuun katsotun sarjan uudelleen."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continuer à faire avancer les épisodes dans Reprendre la lecture et Prochains épisodes lorsque vous revoyez une série terminée."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "המשך ההתקדמות בפרקים בשורות ”המשך צפייה” ו”הפרקים הבאים” בצפייה חוזרת בסדרה שהושלמה."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "पूरी देखी जा चुकी सीरीज़ को दोबारा देखते समय “देखना जारी रखें” और “अगले एपिसोड” में एपिसोड आगे बढ़ाते रहें।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nastavlja napredovanje epizoda u retcima Nastavi gledati i Sljedeće epizode kada ponovno gledate završenu seriju."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Egy befejezett sorozat újranézésekor az epizódok továbbra is továbblépnek a Megtekintés folytatása és a Következő epizódok sorban."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Episode di Lanjutkan menonton dan Episode berikutnya tetap bergeser maju saat Anda menonton ulang serial yang sudah selesai."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continua a far avanzare gli episodi in Continua a guardare e Prossimi episodi quando riguardi una serie già completata."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "視聴済みのシリーズを再視聴するときも、「視聴を続ける」と「次のエピソード」でエピソードを順に進めます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다 본 시리즈를 다시 볼 때도 이어서 보기와 다음 에피소드에서 에피소드가 계속 다음으로 넘어가요."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eilutėse „Tęsti žiūrėjimą“ ir „Kiti epizodai“ toliau pereiti prie kitų epizodų, kai iš naujo žiūrite baigtą serialą."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turpināt virzīt epizodes rindās „Turpināt skatīties” un „Nākamās epizodes”, kad atkārtoti skatāties pabeigtu seriālu."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terus memajukan episod dalam Teruskan menonton dan Episod seterusnya apabila anda menonton semula siri yang sudah habis ditonton."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fortsett å gå videre til neste episode i Fortsett å se og Neste episoder når du ser en fullført serie på nytt."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Laat afleveringen doorschuiven in Verder kijken en Volgende afleveringen als je een uitgekeken serie opnieuw bekijkt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nadal przesuwaj odcinki w rzędach Kontynuuj oglądanie i Następne odcinki, gdy ponownie oglądasz obejrzany już serial."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continua avançando os episódios em Continuar assistindo e Próximos episódios quando você reassiste a uma série concluída."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continuar a avançar os episódios em Continuar a ver e Próximos episódios quando volta a ver uma série concluída."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Episoadele avansează în continuare în Continuați vizionarea și Episoade următoare când revizionați un serial vizionat integral."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Продолжать показывать следующие серии в рядах «Продолжить просмотр» и «Следующие серии», когда вы заново смотрите уже просмотренный сериал."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pri opakovanom sledovaní dokončeného seriálu sa epizódy v radoch Pokračovať v sledovaní a Ďalšie epizódy budú naďalej posúvať."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ko znova gledate dokončano serijo, naj se epizode v vrsticah Nadaljuj z ogledom in Naslednje epizode še naprej pomikajo naprej."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fortsätt visa nästa avsnitt i Fortsätt titta och Nästa avsnitt när du ser om en serie som du har sett klart."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เลื่อนไปยังตอนต่อไปในดูต่อและตอนถัดไปต่อเมื่อคุณดูซีรีส์ที่ดูจบแล้วซ้ำ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tamamlanmış bir diziyi tekrar izlediğinizde “İzlemeye devam et” ve “Sıradaki bölümler” satırlarında bölümler ilerlemeye devam eder."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Просувати епізоди далі в рядах «Продовжити перегляд» і «Наступні епізоди», коли ви повторно переглядаєте вже завершений серіал."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tiếp tục chuyển sang tập kế tiếp trong Tiếp tục xem và Tập tiếp theo khi bạn xem lại một phim bộ đã xem xong."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重看已看完的剧集时，继续在继续观看和接下来中推进到后续单集。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重看已看完的影集時，「繼續觀看」和「接下來」仍會持續推進到下一集。"
+          }
+        }
+      }
+    },
+    "settingsManifest.ui.next_up_rewatch.label" : {
+      "comment" : "Label of the ui.next_up_rewatch setting in settings screens. From the server's settings manifest.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عرض إعادة المشاهدة في «الحلقات التالية»"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Повторно гледане в „Следващи епизоди“"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sèries que tornes a veure a Propers episodis"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zobrazit opakované sledování v řádku Další díly"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vis gensyn i Næste afsnit"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erneutes Ansehen in Nächste Folgen anzeigen"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Εμφάνιση επαναληπτικών προβολών στα Επόμενα επεισόδια"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show rewatches in Next Up"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar series que vuelves a ver en Próximos"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Näita kordusvaatamisi reas „Järgmised osad“"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uudelleenkatselut Seuraavat jaksot -rivillä"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afficher les revisionnages dans Prochains épisodes"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "הצגת צפיות חוזרות ב”הפרקים הבאים”"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "अगले एपिसोड में दोबारा देखी जा रही सीरीज़ दिखाएँ"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prikaži ponovna gledanja u retku Sljedeće epizode"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Újranézések megjelenítése a Következő epizódok sorban"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tontonan ulang di Episode berikutnya"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra le nuove visioni in Prossimi episodi"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "次のエピソードに再視聴を表示"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다음 에피소드에 다시 보기 표시"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rodyti pakartotinį žiūrėjimą eilutėje „Kiti epizodai“"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rādīt atkārtotas skatīšanās sadaļā „Nākamās epizodes”"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tunjukkan tontonan semula dalam Episod seterusnya"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vis gjennomsyn på nytt i Neste episoder"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Herbekeken series tonen in Volgende afleveringen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokazuj powtórki w rzędzie Następne odcinki"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar séries reassistidas em Próximos episódios"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar revisualizações em Próximos episódios"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afișarea revizionărilor în Episoade următoare"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показывать повторные просмотры в ряду «Следующие серии»"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zobraziť opakované sledovanie v rade Ďalšie epizódy"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prikaži ponovne oglede v vrstici Naslednje epizode"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Visa omtittningar i Nästa avsnitt"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แสดงการดูซ้ำในตอนถัดไป"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tekrar izlemeleri “Sıradaki bölümler” satırında göster"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показувати повторні перегляди в ряду «Наступні епізоди»"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiển thị lượt xem lại trong Tập tiếp theo"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在接下来中显示重看内容"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在「接下來」中顯示重看的影集"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

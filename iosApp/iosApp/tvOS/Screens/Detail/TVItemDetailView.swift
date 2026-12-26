@@ -188,7 +188,8 @@ struct TVItemDetailView: View {
                 TVTrailerReturnStore.shared.clear()
             }
         }
-        .task(id: contentId) {
+        .task(id: viewModel.playTargetRevision) {
+            let targetChanged = viewModel.needsPlayTargetRefresh
             // Returning from the player restarts this task. Keep the episode
             // the page was showing instead of falling back to a stale guess.
             let isReturning = hasStartedDetailLoad
@@ -196,9 +197,13 @@ struct TVItemDetailView: View {
                 && navigationContext?.seriesContentId == contentId
                 ? navigationContext : nil
             didClearSubtitleOverride = false
-            didClearNextUpSubtitleOverride = false
-            nextUpPlaybackDetail = nil
-            nextUpCatalogDetail = nil
+            // A preference refresh can resolve to the very same episode.
+            // Its playback task only restarts when the episode ID changes.
+            if !targetChanged {
+                didClearNextUpSubtitleOverride = false
+                nextUpPlaybackDetail = nil
+                nextUpCatalogDetail = nil
+            }
             if !isReturning {
                 activeSeriesEpisodeContentId = entryContext?.episodeContentId
                 // An edition is picked per visit. The cached model keeps it
@@ -215,11 +220,20 @@ struct TVItemDetailView: View {
                 if isReturning, let playback = takePlaybackReturn() {
                     await applySeriesPlaybackReturn(playback)
                 }
-                viewModel.initialResumeSeasonNumber = viewModel.reloadSeasonNumber
-                    ?? viewModel.initialResumeSeasonNumber
+                if isReturning && !viewModel.shouldReconsiderSeason(
+                    targetChanged: targetChanged,
+                    hasExplicitSelection: navigationContext?.seasonNumber != nil || activeSeriesEpisodeContentId != nil
+                ) {
+                    viewModel.initialResumeSeasonNumber = viewModel.reloadSeasonNumber
+                        ?? viewModel.initialResumeSeasonNumber
+                }
             }
             hasStartedDetailLoad = true
-            await viewModel.loadDetail(contentId: contentId)
+            await viewModel.loadDetail(
+                contentId: contentId,
+                preserveSeasonSelection: viewModel.preserveUnavailableSeasonOnRefresh,
+                coalescesMetadataRequests: !targetChanged
+            )
             // A video this page plays comes from the server, so a direct
             // path can be ready by the time Play is pressed. Audiobooks play
             // on the regular path and wake nothing.
@@ -364,13 +378,18 @@ struct TVItemDetailView: View {
                           viewModel.selectedSeason?.id == season.id,
                           let first = viewModel.episodes.first,
                           first.seasonNumber == season.seasonNumber else { return nil }
-                    return first.contentId
+                    // Selecting a season activates a card. Use its server target
+                    // before pinning the first episode as the old-server fallback.
+                    let target = viewModel.detail?.playContentId.flatMap { viewModel.episodes.row(for: $0) }
+                        ?? viewModel.selectedSeason?.playContentId.flatMap { viewModel.episodes.row(for: $0) }
+                    return (target ?? first).contentId
                 },
                 onSetSeasonWatched: { season, played in
                     await viewModel.setSeasonWatched(season, played: played)
                 },
                 onActivateEpisode: { id in
                     if let id {
+                        viewModel.noteEpisodeSelection()
                         viewModel.activateLoadedSeriesEpisode(id)
                     }
                     activeSeriesEpisodeContentId = id
@@ -652,7 +671,10 @@ struct TVItemDetailView: View {
            let active = viewModel.seriesEpisodeWindow.episodes.row(for: activeSeriesEpisodeContentId) {
             return active
         }
-        return viewModel.episodes.preferredResumeEpisode()
+        return viewModel.episodes.preferredResumeEpisode(
+            preferring: detail.playContentId,
+            seasonPlayContentId: viewModel.selectedSeason?.playContentId
+        )
     }
 
     private func seriesNextUpEpisodeContentId(for detail: ItemDetail) -> String? {

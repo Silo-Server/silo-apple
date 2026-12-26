@@ -785,15 +785,19 @@ struct SeriesDetailContent<BelowOverview: View>: View {
         episodeGaps.filelessGapRead(library: seasons, selected: selectedSeason)
     }
 
-    /// Next-up episode for the series Play button: prefer one in
-    /// progress, then the first unwatched in the selected season,
-    /// then fall back to the first episode we have.
+    /// Next-up episode for the series Play button: explicit card selection,
+    /// else the server-chosen `playContentId` (or selected season's
+    /// `playContentId`), else one in progress, then the first unwatched in
+    /// the selected season, then the first episode we have.
     private var nextUpEpisode: EpisodeListItem? {
         if let selectedEpisodeContentId,
            let selected = episodes.row(for: selectedEpisodeContentId) {
             return selected
         }
-        return episodes.preferredResumeEpisode()
+        return episodes.preferredResumeEpisode(
+            preferring: detail.playContentId,
+            seasonPlayContentId: selectedSeason?.playContentId
+        )
     }
 
     /// "Resume S2·E5" when the tap offers to resume, else "Play S2·E5". The
