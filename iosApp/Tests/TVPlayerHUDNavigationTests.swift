@@ -131,6 +131,7 @@ final class TVPlayerHUDNavigationTests: XCTestCase {
                 bufferingPillFocus: $bufferingAction,
                 showsCornerCapsule: false,
                 onTimelineScrubbingChange: { _ in },
+                onBack: {},
                 onDismiss: {}
             )
         }
