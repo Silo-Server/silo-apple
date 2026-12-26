@@ -100,7 +100,7 @@ struct TVSeriesDetailView: View {
     var isNotInterested: Bool? = nil
     var onToggleNotInterested: (() -> Void)? = nil
     let onPersonTap: (String) -> Void
-    let onNavigateToItem: (String) -> Void
+    let onNavigateToItem: (SimilarPosterItem) -> Void
     /// On-view translation status of the series overview, drawn inside the
     /// synopsis while the show overview is on screen.
     var synopsisStatus: DescriptionTranslationStatus? = nil
@@ -460,7 +460,8 @@ struct TVSeriesDetailView: View {
                 guard let episode = playbackEpisode else { return }
                 onPlayEpisode(episode.contentId, selectedFileId(for: episode), false)
             },
-            onStartOver: heroGap == nil && playbackEpisode?.userData?.isInProgress == true
+            // Beside a Play that already starts at 0 it would do the same.
+            onStartOver: heroGap == nil && playbackEpisode.map(resumes) == true
                 ? {
                     userNavigated = true
                     guard let episode = playbackEpisode else { return }

@@ -22,6 +22,7 @@ enum APIv2CatalogRead {
         let credits: Marker?
         let crew: [CrewCredit]
         let effectiveShowForcedSubtitles: Bool?
+        let effectiveSubtitleLanguage: String?
         let effectiveSubtitleMode: String?
         let effectiveSubtitleTrackSignature: WatchSubtitleSignature?
         let effectiveVersionHdr: Bool?
@@ -164,6 +165,7 @@ enum APIv2CatalogRead {
         let embeddedTitle: String?
         let language: String?
         let layout: String?
+        let profile: String?
         let sampleRate: Int64?
         let title: String?
     }

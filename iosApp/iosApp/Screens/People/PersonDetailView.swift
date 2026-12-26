@@ -689,7 +689,8 @@ private struct PersonPortrait: View {
                     url: photoUrl,
                     thumbhash: person.photoThumbhash,
                     targetSize: CGSize(width: width, height: height),
-                    contentMode: .fill
+                    contentMode: .fill,
+                    placeholderSymbol: ArtworkPlaceholderSymbol.person
                 )
             } else {
                 Text(person.initials)

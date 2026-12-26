@@ -119,9 +119,12 @@ class ItemDetailViewModel {
             guard hadSelection, !Task.isCancelled, seasonsLoadState == .loaded,
                   selectionGeneration == episodeLoadGeneration else { return }
         }
-        if episodesLoadFailed,
-           let target = seasons.first(where: { $0.seasonNumber == failedEpisodeSeasonNumber })
-                    ?? selectedSeason {
+        // The seasons can also have failed before the selected page was read.
+        let lacksPage = selectedSeason.map { currentEpisodePage($0.seasonNumber) == nil } ?? false
+        // An earlier failure's number outlives its flag.
+        let failedSeason = episodesLoadFailed
+            ? seasons.first { $0.seasonNumber == failedEpisodeSeasonNumber } : nil
+        if episodesLoadFailed || lacksPage, let target = failedSeason ?? selectedSeason {
             await selectSeason(target, forceRefresh: true, fetchEpisodes: fetchEpisodes)
         }
     }
@@ -182,6 +185,51 @@ class ItemDetailViewModel {
             #endif
         }
     }
+    /// Counts the watched changes that outdated season pages, so the Apple TV
+    /// rail reloads its neighbours and a read can tell which it came after.
+    private(set) var episodePagesRevision = 0
+    /// Apple TV seasons whose page a watched change outdated, with that
+    /// change's revision. The rail shows several pages side by side, so each
+    /// stays until its new one arrives; whatever loads it next reads it again.
+    @ObservationIgnored private var outdatedEpisodePages: [Int: Int] = [:]
+
+    /// The season's page in memory, unless it needs another read.
+    func currentEpisodePage(_ seasonNumber: Int) -> [EpisodeListItem]? {
+        outdatedEpisodePages[seasonNumber] == nil ? episodesBySeason[seasonNumber] : nil
+    }
+
+    /// Keeps the answer to a read that began at `revision`. One from before
+    /// the season's watched change can only fill an empty row until it is
+    /// read again.
+    func storeEpisodePage(_ response: EpisodesResponse, seriesId: String, seasonNumber: Int, readAt revision: Int) {
+        let page = response.sortedEpisodes
+        if let change = outdatedEpisodePages[seasonNumber], revision < change {
+            if episodesBySeason[seasonNumber] == nil { episodesBySeason[seasonNumber] = page }
+            return
+        }
+        outdatedEpisodePages[seasonNumber] = nil
+        if episodesBySeason[seasonNumber] != page { episodesBySeason[seasonNumber] = page }
+        ResponseCache.shared.set(
+            response,
+            for: CacheKey.itemEpisodes(seriesId: seriesId, seasonNumber: seasonNumber, libraryId: libraryId)
+        )
+    }
+
+    /// Reads the season just selected again when its page is outdated. The
+    /// read runs on its own: focusing a card cancels the chip tap that
+    /// selected the season. Any newer selection or load takes its place.
+    private func refreshOutdatedPage(
+        seasonNumber: Int,
+        fetchEpisodes: (@Sendable (String, Int) async throws -> EpisodesResponse)? = nil
+    ) {
+        guard outdatedEpisodePages[seasonNumber] != nil, let seriesId = seriesContentId else { return }
+        let generation = episodeLoadGeneration
+        Task {
+            guard generation == episodeLoadGeneration else { return }
+            await loadEpisodes(seriesId: seriesId, seasonNumber: seasonNumber, fetchEpisodes: fetchEpisodes)
+        }
+    }
+
     var episodeFavoriteStates: [String: Bool] = [:]
     var episodeWatchlistStates: [String: Bool] = [:]
     var isLoadingEpisodes = false
@@ -271,6 +319,7 @@ class ItemDetailViewModel {
     /// Bumped by every watched change to this page's item, so an older
     /// toggle's response cannot reassert or roll back over a newer one.
     private var watchedToggleGeneration = 0
+    private var watchedToggleInFlight: String?
     /// Owner captured when the detail load began. Membership reads and
     /// favorite/watchlist/watched writes from this page run under it, so a
     /// tap after a profile or server switch is refused instead of landing on
@@ -433,7 +482,15 @@ class ItemDetailViewModel {
             // watched state or the season/episode structure from this older
             // copy would undo parts of it (and re-run the season auto-select
             // under the user).
-            guard let enriched else { return }
+            guard let enriched else {
+                // Its seasons are still wanted when a translated description,
+                // rather than a newer load, took its place. Returning would
+                // cancel them.
+                if earlySeriesDetail != nil, loadGeneration == detailLoadGeneration {
+                    await earlySeriesStructure
+                }
+                return
+            }
 
             // A Watched tap or rating change made while this request was in
             // flight wins.
@@ -504,6 +561,7 @@ class ItemDetailViewModel {
         openingSeasonNumber = nil
         episodes = []
         episodesBySeason = [:]
+        outdatedEpisodePages = [:]
         loadedSeasonNumber = nil
         seasonsLoadState = .idle
         episodesLoadFailed = false
@@ -578,11 +636,14 @@ class ItemDetailViewModel {
     /// Publish a payload the caller re-fetched itself, taking the generation
     /// with it so an in-flight load can't land its older copy afterwards.
     /// Used by the description translator, which polls the catalog directly
-    /// and (deliberately) skips playback enrichment.
+    /// and (deliberately) skips playback enrichment. The page keeps its
+    /// subtitle preview, and a `/watch` read already under way goes on to
+    /// deliver a missing one.
     func publishRefetchedDetail(_ item: ItemDetail, contentId: String) {
-        _ = beginDetailWrite()
-        detail = item
-        ResponseCache.shared.set(item, for: CacheKey.itemDetail(contentId, libraryId: libraryId))
+        detailGeneration += 1
+        let published = item.keepingSubtitlePreview(of: detail)
+        detail = published
+        ResponseCache.shared.set(published, for: CacheKey.itemDetail(contentId, libraryId: libraryId))
     }
 
     /// Publish and cache the catalog payload immediately, then fill in
@@ -611,7 +672,7 @@ class ItemDetailViewModel {
         if item.supportsPlaybackMetadata,
            let cachedWatchDetail: WatchDetail = ResponseCache.shared.get(
                CacheKey.itemWatchDetail(contentId, libraryId: libraryId)
-           ) {
+           ), cachedWatchDetail.knowsTracks(of: item) {
             initial = item.applyingPlaybackMetadata(cachedWatchDetail)
         } else {
             initial = item
@@ -627,15 +688,27 @@ class ItemDetailViewModel {
 
         guard item.supportsPlaybackMetadata else { return initial }
 
+        // A newer load cancels this; see `beginDetailWrite`.
         playbackEnrichmentTask = Task { [weak self] in
             guard let self,
                   let fetched = await self.enrichPlaybackMetadata(
                       for: item,
                       contentId: contentId,
+                      generation: generation,
                       coalescesMetadataRequest: coalescesMetadataRequest
                   ),
-                  !Task.isCancelled,
-                  generation == self.detailGeneration else { return }
+                  !Task.isCancelled else { return }
+            guard generation == self.detailGeneration else {
+                // A translated description replaced the payload this answer
+                // belongs to. It only settles the subtitle preview, also of
+                // the cached detail if no change dropped that.
+                let shown = self.detail?.keepingSubtitlePreview(of: fetched)
+                self.detail = shown
+                ResponseCache.shared.update(
+                    CacheKey.itemDetail(contentId, libraryId: self.libraryId), as: ItemDetail.self
+                ) { $0.hasWatchDetailSubtitlePolicy = shown?.hasWatchDetailSubtitlePolicy }
+                return
+            }
             // The rating may have changed while `/watch` was in flight.
             let enriched = self.carryingPageRating(fetched)
 
@@ -843,6 +916,7 @@ class ItemDetailViewModel {
     private func enrichPlaybackMetadata(
         for item: ItemDetail,
         contentId: String,
+        generation: Int,
         coalescesMetadataRequest: Bool
     ) async -> ItemDetail? {
         do {
@@ -852,7 +926,11 @@ class ItemDetailViewModel {
             } else {
                 watchDetail = try await SiloAPI.shared.watchDetail(contentId: contentId, libraryId: libraryId)
             }
-            ResponseCache.shared.set(watchDetail, for: CacheKey.itemWatchDetail(contentId, libraryId: libraryId))
+            // Read before a translated description arrived, it may be out of
+            // date by the next visit.
+            if generation == detailGeneration {
+                ResponseCache.shared.set(watchDetail, for: CacheKey.itemWatchDetail(contentId, libraryId: libraryId))
+            }
             return item.applyingPlaybackMetadata(watchDetail)
         } catch {
             return nil
@@ -986,6 +1064,7 @@ class ItemDetailViewModel {
     ) async -> Bool {
         guard let seasonNumber, !Task.isCancelled else { return false }
         let translationPublications = translatedEpisodePublications[seasonNumber, default: 0]
+        let revision = episodePagesRevision
         seriesContentId = contentId
         seasonsLoadGeneration += 1
         let hierarchyGeneration = seasonsLoadGeneration
@@ -1052,13 +1131,8 @@ class ItemDetailViewModel {
               hierarchyGeneration == seasonsLoadGeneration,
               selectionGeneration == episodeLoadGeneration else { return false }
         if let response, translatedEpisodePublications[seasonNumber, default: 0] == translationPublications {
-            ResponseCache.shared.set(response, for: CacheKey.itemEpisodes(
-                seriesId: contentId, seasonNumber: seasonNumber,
-                libraryId: libraryId
-            ))
-            let sorted = response.sortedEpisodes
-            if episodesBySeason[seasonNumber] != sorted { episodesBySeason[seasonNumber] = sorted }
-            if episodes != sorted { episodes = sorted }
+            storeEpisodePage(response, seriesId: contentId, seasonNumber: seasonNumber, readAt: revision)
+            if let page = episodesBySeason[seasonNumber], episodes != page { episodes = page }
             loadedSeasonNumber = seasonNumber
         }
         episodesLoadFailed = response == nil
@@ -1319,6 +1393,7 @@ class ItemDetailViewModel {
             loadedSeasonNumber = season.seasonNumber
             isLoadingEpisodes = false
             episodesLoadFailed = false
+            refreshOutdatedPage(seasonNumber: season.seasonNumber, fetchEpisodes: fetchEpisodes)
             return
         }
 
@@ -1395,7 +1470,8 @@ class ItemDetailViewModel {
     ) async -> Bool {
         guard let seriesId = seriesContentId else { return false }
         let choiceGeneration = seasonChoiceGeneration
-        if episodesBySeason[season.seasonNumber] == nil {
+        if currentEpisodePage(season.seasonNumber) == nil {
+            let revision = episodePagesRevision
             let response: EpisodesResponse
             do {
                 if let fetchEpisodes {
@@ -1409,12 +1485,8 @@ class ItemDetailViewModel {
                 return false
             }
             guard !Task.isCancelled, seriesContentId == seriesId else { return false }
-            ResponseCache.shared.set(
-                response,
-                for: CacheKey.itemEpisodes(seriesId: seriesId, seasonNumber: season.seasonNumber, libraryId: libraryId)
-            )
-            if episodesBySeason[season.seasonNumber] == nil {
-                episodesBySeason[season.seasonNumber] = response.sortedEpisodes
+            if currentEpisodePage(season.seasonNumber) == nil {
+                storeEpisodePage(response, seriesId: seriesId, seasonNumber: season.seasonNumber, readAt: revision)
             }
             // The user chose a season while this page loaded; keep their choice.
             guard choiceGeneration == seasonChoiceGeneration else { return false }
@@ -1460,10 +1532,6 @@ class ItemDetailViewModel {
         episodes: [], previousSeason: nil, nextSeason: nil
     )
 
-    /// Bumped when watched changes drop neighbouring pages, so the Series rail
-    /// reloads them.
-    private(set) var episodePagesRevision = 0
-
     private func updateSeriesEpisodeWindow() {
         seriesEpisodeWindow = SeriesEpisodeWindow.snapshot(
             seasons: seasons, selected: selectedSeason?.seasonNumber, pages: episodesBySeason
@@ -1493,6 +1561,7 @@ class ItemDetailViewModel {
         isLoadingEpisodes = false
         episodesLoadFailed = false
         failedEpisodeSeasonNumber = nil
+        refreshOutdatedPage(seasonNumber: seasonNumber)
     }
     #endif
 
@@ -1511,6 +1580,7 @@ class ItemDetailViewModel {
         episodeLoadGeneration += 1
         let generation = episodeLoadGeneration
         let translationPublications = translatedEpisodePublications[seasonNumber, default: 0]
+        let revision = episodePagesRevision
         episodesLoadFailed = false
         failedEpisodeSeasonNumber = nil
         defer {
@@ -1559,13 +1629,11 @@ class ItemDetailViewModel {
             guard !Task.isCancelled, generation == episodeLoadGeneration else { return }
             // A translated read of this page published meanwhile is newer.
             let isSuperseded = translatedEpisodePublications[seasonNumber, default: 0] != translationPublications
-            let sorted = response.sortedEpisodes
             if !isSuperseded {
-                ResponseCache.shared.set(response, for: key)
-                episodesBySeason[seasonNumber] = sorted
+                storeEpisodePage(response, seriesId: seriesId, seasonNumber: seasonNumber, readAt: revision)
             }
             if selectedSeason == nil || selectedSeason?.seasonNumber == seasonNumber {
-                if !isSuperseded { episodes = sorted }
+                if !isSuperseded, let page = episodesBySeason[seasonNumber] { episodes = page }
                 loadedSeasonNumber = seasonNumber
                 isLoadingEpisodes = false
             }
@@ -1898,7 +1966,10 @@ class ItemDetailViewModel {
     func toggleWatched(
         send: ((_ contentId: String, _ watched: Bool) async -> PersonalStateOutcome)? = nil
     ) async {
-        guard let contentId = detail?.contentId else { return }
+        // A second tap before the first is answered can't be sent, and would
+        // keep a refused first one from being undone.
+        guard let contentId = detail?.contentId, contentId != watchedToggleInFlight else { return }
+        watchedToggleInFlight = contentId
         userStateMutationGeneration += 1
         watchedToggleGeneration += 1
         let toggleGeneration = watchedToggleGeneration
@@ -1910,19 +1981,13 @@ class ItemDetailViewModel {
         } else {
             outcome = await dispatchPersonalState(.watched, contentId: contentId, to: requested)
         }
+        if watchedToggleInFlight == contentId { watchedToggleInFlight = nil }
         if outcome == .applied {
             if detail?.contentId == contentId, toggleGeneration == watchedToggleGeneration {
                 userStateMutationGeneration += 1
                 isWatched = requested
             }
             let isSeries = detail?.type == "series" && detail?.contentId == contentId
-            #if os(tvOS)
-            if isSeries {
-                // The stale-detail reload below must keep the season on screen,
-                // not re-pick the first unwatched one.
-                initialResumeSeasonNumber = reloadSeasonNumber ?? initialResumeSeasonNumber
-            }
-            #endif
             invalidateRelatedCaches(contentId: contentId)
             if isSeries {
                 await refreshWatchedSeries(seriesId: contentId)
@@ -1979,10 +2044,10 @@ class ItemDetailViewModel {
         return .applied
     }
 
-    /// A series change reaches every season. Drop the other seasons' pages and
-    /// cached reads so whichever loads them next (a chip tap, the iOS page
-    /// prefetch, the tvOS rail's neighbour load) fetches the new state, then
-    /// refresh the selected season like a season change.
+    /// A series change reaches every season. Outdate the other seasons' pages
+    /// and drop their cached reads so whichever loads them next (a chip tap,
+    /// the iOS page prefetch, the tvOS rail's neighbour load) fetches the new
+    /// state, then refresh the selected season like a season change.
     private func refreshWatchedSeries(seriesId: String) async {
         guard seriesContentId == seriesId, !Task.isCancelled,
               let selectedNumber = selectedSeason?.seasonNumber else { return }
@@ -1990,7 +2055,7 @@ class ItemDetailViewModel {
         await refreshWatchedSeason(seriesId: seriesId, seasonNumber: selectedNumber)
     }
 
-    private func invalidateEpisodePages(seriesId: String, keeping selectedNumber: Int?) {
+    func invalidateEpisodePages(seriesId: String, keeping selectedNumber: Int?) {
         #if !os(tvOS)
         // A page read before the write must not land after this refresh.
         stopEpisodePagePrefetch()
@@ -2000,12 +2065,22 @@ class ItemDetailViewModel {
                 seriesId: seriesId, seasonNumber: season.seasonNumber, libraryId: libraryId
             ))
         }
-        episodesBySeason = episodesBySeason.filter { $0.key == selectedNumber }
         #if os(tvOS)
-        // Restarts the rail's neighbour load, cancelling any read begun before the write.
-        episodePagesRevision &+= 1
+        // The rail shows these pages side by side. Without one, its cards
+        // vanish or move under the focused card.
+        outdateEpisodePages(seasons.map(\.seasonNumber))
+        #else
+        episodesBySeason = episodesBySeason.filter { $0.key == selectedNumber }
         #endif
     }
+
+    #if os(tvOS)
+    private func outdateEpisodePages(_ seasonNumbers: [Int]) {
+        // Restarts the rail's neighbour load, cancelling any read begun before the write.
+        episodePagesRevision &+= 1
+        for number in seasonNumbers { outdatedEpisodePages[number] = episodePagesRevision }
+    }
+    #endif
 
     #if os(iOS)
     func reloadAfterCuration(
@@ -2042,7 +2117,11 @@ class ItemDetailViewModel {
         if selectedSeason?.seasonNumber == seasonNumber {
             episodeLoadGeneration += 1
         }
+        #if os(tvOS)
+        outdateEpisodePages([seasonNumber])
+        #else
         episodesBySeason[seasonNumber] = nil
+        #endif
         await loadSeasons(
             seriesId: seriesId,
             autoSelectInitial: false,
@@ -2061,12 +2140,10 @@ class ItemDetailViewModel {
         // A season that left the library in this refresh has none to read.
         if selectedSeason?.seasonNumber == seasonNumber,
            !EpisodeGapRules.selectsUnavailableSeason(library: seasons, selected: selectedSeason) {
-            await loadEpisodes(
-                seriesId: seriesId,
-                seasonNumber: seasonNumber,
-                refreshFavoriteStates: false,
-                coalescesMetadataRequest: false
-            )
+            // The watched change dropped this page's cache entry, and the
+            // request pool keeps reads from before that apart. The Apple TV
+            // rail can share this read when focus crosses into another season.
+            await loadEpisodes(seriesId: seriesId, seasonNumber: seasonNumber, refreshFavoriteStates: false)
         }
     }
 
@@ -2076,7 +2153,7 @@ class ItemDetailViewModel {
     /// Taken before the description translator re-reads a season page, so
     /// ``publishTranslatedEpisodes(_:seriesId:seasonNumber:readGeneration:)``
     /// can tell whether a newer load started while the read was in flight.
-    var episodeReadGeneration: Int { episodeLoadGeneration }
+    var episodeReadGeneration: Int { episodeLoadGeneration &+ episodePagesRevision }
 
     /// Publish a season page the description translator re-read, without the
     /// loading or error states a visible refresh shows. Returns false, and
@@ -2090,16 +2167,11 @@ class ItemDetailViewModel {
         seasonNumber: Int,
         readGeneration: Int
     ) -> Bool {
-        guard seriesContentId == seriesId, episodeLoadGeneration == readGeneration else { return false }
+        guard seriesContentId == seriesId, episodeReadGeneration == readGeneration else { return false }
         translatedEpisodePublications[seasonNumber, default: 0] += 1
-        ResponseCache.shared.set(
-            response,
-            for: CacheKey.itemEpisodes(seriesId: seriesId, seasonNumber: seasonNumber, libraryId: libraryId)
-        )
-        let sorted = response.sortedEpisodes
-        episodesBySeason[seasonNumber] = sorted
+        storeEpisodePage(response, seriesId: seriesId, seasonNumber: seasonNumber, readAt: episodePagesRevision)
         guard selectedSeason?.seasonNumber == seasonNumber else { return true }
-        episodes = sorted
+        episodes = response.sortedEpisodes
         loadedSeasonNumber = seasonNumber
         isLoadingEpisodes = false
         episodesLoadFailed = false
@@ -2195,6 +2267,20 @@ private extension EpisodesResponse {
     }
 }
 
+private extension WatchDetail {
+    /// Whether this cached answer has every file the newer `item` lists, with
+    /// the same tracks. One from before a file or track was added would hide
+    /// it.
+    func knowsTracks(of item: ItemDetail) -> Bool {
+        (item.versions ?? []).allSatisfy { version in
+            versions.contains {
+                $0.fileId == version.fileId && $0.audioTracks == version.audioTracks
+                    && $0.subtitleTracks == version.subtitleTracks
+            }
+        }
+    }
+}
+
 extension ItemDetail {
     /// Whether `/watch` adds versions and tracks to this item's page. Series,
     /// seasons and episodes carry theirs on the episode rows instead.
@@ -2213,6 +2299,25 @@ extension ItemDetail {
         let listed = Set(versions.map(\.fileId))
         let scoped = watchVersions.filter { listed.contains($0.fileId) }
         return scoped.isEmpty ? versions : scoped
+    }
+
+    /// This catalog payload, marked as knowing which subtitle Auto plays only
+    /// if `/watch` settled that for `other` and everything it depends on is the
+    /// same: the subtitle settings and each file's audio language.
+    func keepingSubtitlePreview(of other: ItemDetail?) -> ItemDetail {
+        var item = self
+        item.hasWatchDetailSubtitlePolicy = false
+        guard let other, other.hasWatchDetailSubtitlePolicy == true,
+              effectiveSubtitleLanguage == other.effectiveSubtitleLanguage,
+              effectiveSubtitleMode == other.effectiveSubtitleMode,
+              effectiveShowForcedSubtitles == other.effectiveShowForcedSubtitles,
+              effectiveSubtitleTrackSignature == other.effectiveSubtitleTrackSignature,
+              (versions ?? []).allSatisfy({ version in
+                  guard let known = other.versions?.first(where: { $0.fileId == version.fileId }) else { return true }
+                  return known.effectiveAudioLanguage == version.effectiveAudioLanguage
+              }) else { return item }
+        item.hasWatchDetailSubtitlePolicy = true
+        return item
     }
 
     /// This catalog payload with the playback-only fields of `watchDetail`

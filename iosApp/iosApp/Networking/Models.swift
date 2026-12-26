@@ -827,12 +827,12 @@ struct ItemDetail: Codable {
     let subtitles: [SubtitleInfoBasic]?
     let intro: TimeRange?
     let credits: TimeRange?
-    /// Server-resolved subtitle policy, folded in from the watch detail
-    /// during playback enrichment (absent on the raw catalog payload).
+    /// Server-resolved subtitle policy, on the catalog payload and folded in
+    /// from the watch detail during playback enrichment.
     /// The signature is only present when an explicit per-series /
     /// per-movie subtitle override is stored, so it doubles as the
-    /// "user picked a track" marker for selector seeding. The language comes
-    /// only from the watch detail, which also sets the flag.
+    /// "user picked a track" marker for selector seeding. Only the watch
+    /// detail sets the flag.
     var effectiveSubtitleLanguage: String? = nil
     /// Optional so payloads cached or written without it still decode.
     var hasWatchDetailSubtitlePolicy: Bool? = nil
@@ -1404,11 +1404,14 @@ struct AudioTrack: Codable, Identifiable, Hashable {
     let embeddedTitle: String?
     /// Server field is the reserved word `default`.
     let isDefault: Bool?
+    /// The codec profile as probed, such as "Dolby TrueHD + Dolby Atmos".
+    var profile: String? = nil
     var id: Int { index ?? 0 }
 
     enum CodingKeys: String, CodingKey {
         case index
         case codec
+        case profile
         case channels
         case channelLayout = "layout"
         case bitrate

@@ -1213,9 +1213,9 @@ final class AppRouter {
     /// many recommendations someone follows, two Backs leave the chain: one
     /// to the title it started from, one to wherever that title was opened.
     /// Picking the starting title again goes back to it instead of opening
-    /// a second copy.
-    func openRelatedTitle(contentId: String) {
-        let route = Route.itemDetail(contentId: contentId)
+    /// a second copy. `card` seeds the Apple TV page's first frame.
+    func openRelatedTitle(contentId: String, card: BrowseItem? = nil) {
+        let route = card.map { Route.itemDetail(browseItem: $0) } ?? .itemDetail(contentId: contentId)
         #if os(iOS)
         guard presentedItemDetail != nil else {
             presentItemDetail(contentId: contentId)

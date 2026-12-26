@@ -133,6 +133,7 @@ struct TVCatalogGrid: View {
             focusBinding: $focusedItemId,
             focusContentId: item.contentId,
             contentId: boxSet == nil ? item.contentId : nil,
+            seriesId: item.isEpisodeItem ? item.seriesId : nil,
             boxSet: boxSet,
             onUserStateChanged: onUserStateChanged.map { update in { update(item, $0) } }
         )

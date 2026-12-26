@@ -70,8 +70,18 @@ final class ItemDetailCache {
     /// progress, etc.). "Invalidate" = trigger a fresh fetch if the
     /// entry is still resident — the cached data keeps painting so the
     /// user never sees a spinner.
-    func markStaleFamily(contentId: String) {
+    ///
+    /// `cardWatchedSeriesId` names the series when a card changed the watched
+    /// state of it or one of its episodes. Every season its page holds may
+    /// then be out of date, as after a change made on the page itself.
+    func markStaleFamily(contentId: String, cardWatchedSeriesId: String? = nil) {
         var targets: Set<String> = [contentId]
+        if let seriesId = cardWatchedSeriesId {
+            targets.insert(seriesId)
+            for (key, vm) in entries where key.contentId == seriesId {
+                vm.invalidateEpisodePages(seriesId: seriesId, keeping: nil)
+            }
+        }
         for (key, vm) in entries where key.contentId == contentId {
             guard let detail = vm.detail, let seriesId = detail.seriesId else { continue }
             targets.insert(seriesId)
@@ -107,14 +117,7 @@ final class ItemDetailCache {
         let residentTargets = order.reversed().filter { targets.contains($0.contentId) }
         for key in residentTargets {
             guard let viewModel = entries[key] else { continue }
-            // Refresh the season the page shows rather than re-running the
-            // initial pick, which could move it to an earlier season.
-            viewModel.initialResumeSeasonNumber = viewModel.reloadSeasonNumber
-                ?? viewModel.initialResumeSeasonNumber
-            await viewModel.loadDetail(
-                contentId: key.contentId,
-                coalescesMetadataRequests: false
-            )
+            await reload(viewModel, contentId: key.contentId)
         }
         return Set(residentTargets.map(\.contentId))
     }
@@ -131,11 +134,16 @@ final class ItemDetailCache {
 
     private func refresh(_ contentId: String) {
         for (key, vm) in entries where key.contentId == contentId {
-            // A mutation refresh must not join a read dispatched before the write.
-            Task {
-                await vm.loadDetail(contentId: key.contentId, coalescesMetadataRequests: false)
-            }
+            Task { await reload(vm, contentId: key.contentId) }
         }
+    }
+
+    /// A refresh after a write must not join a read dispatched before it. It
+    /// keeps the season the page shows rather than re-running the initial
+    /// pick, which could move the page to an earlier season.
+    private func reload(_ vm: ItemDetailViewModel, contentId: String) async {
+        vm.initialResumeSeasonNumber = vm.reloadSeasonNumber ?? vm.initialResumeSeasonNumber
+        await vm.loadDetail(contentId: contentId, coalescesMetadataRequests: false)
     }
 
     private func touch(_ key: Key) {

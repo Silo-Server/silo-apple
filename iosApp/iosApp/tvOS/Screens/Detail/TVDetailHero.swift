@@ -761,7 +761,7 @@ private struct TVHeroEyebrow: View {
 /// Fixed-width readout matching the Android TV detail branch. Labels stay in
 /// place and unresolved values render quiet skeletons while the newly focused
 /// episode's playback detail arrives.
-private struct TVPlaybackSelectionSummaryView: View {
+struct TVPlaybackSelectionSummaryView: View {
     let summary: TVPlaybackSelectionSummary
 
     @Environment(\.locale) private var locale

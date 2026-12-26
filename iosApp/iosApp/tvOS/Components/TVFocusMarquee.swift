@@ -507,18 +507,15 @@ final class TVContinueWatchingPlaybackMetadataStore {
         }
 
         let audioTrack = selectedAudioTrack(in: version)
-        let audioCodec = DetailPlaybackFormatting.normalizedAudioCodec(
-            audioTrack?.codec ?? version.codecAudio
-        )
+        let audioCodec = audioLabel(audioTrack, codec: audioTrack?.codec)
+            ?? audioLabel(nil, codec: version.codecAudio)
         let audioLayout = compactAudioLayout(audioTrack)
-        let isAtmos = audioTrack?.channelLayout?
-            .localizedCaseInsensitiveContains("atmos") == true
         let hdr = dynamicRangeLabel(version)
 
         var overlayData = baseOverlayData
         overlayData.resolution = version.resolution
         overlayData.hdr = hdr
-        overlayData.audio = isAtmos ? "Atmos" : (audioCodec ?? audioLayout)  // i18n-ignore: overlay data in the server's audio format
+        overlayData.audio = audioCodec ?? audioLayout
         overlayData.audioChannels = audioLayout
         overlayData.videoCodec = DetailPlaybackFormatting.normalizedVideoCodec(version.codecVideo)
         overlayData.container = version.container
@@ -532,8 +529,8 @@ final class TVContinueWatchingPlaybackMetadataStore {
         if let hdr {
             badges.append(hdr.localizedCaseInsensitiveContains("dv") ? "DOLBY VISION" : hdr.uppercased())  // i18n-ignore: technical badge token
         }
-        if isAtmos {
-            badges.append("ATMOS")  // i18n-ignore: technical badge token
+        if audioCodec == atmosLabel {
+            badges.append(atmosLabel.uppercased())
         } else {
             let audioBadge = [audioCodec, audioLayout]
                 .compactMap { $0 }
@@ -565,12 +562,47 @@ final class TVContinueWatchingPlaybackMetadataStore {
         return tracks.first(where: { $0.isDefault == true }) ?? tracks.first
     }
 
+    private static let atmosLabel = "Atmos"  // i18n-ignore: overlay data in the server's audio format
+
+    private static let dtsHDLabel = "DTS-HD"  // i18n-ignore: overlay data in the server's audio format
+
+    /// The track's label by the rules of the server's card summary: an Atmos
+    /// profile decides, then the first title that names any format may refine
+    /// a codec it fits, or stand in for a missing one.
+    private static func audioLabel(_ track: AudioTrack?, codec: String?) -> String? {
+        if audioFormat(in: track?.profile) == atmosLabel { return atmosLabel }
+        let label = audioFormat(in: codec)
+        let titled = audioFormat(in: track?.title) ?? audioFormat(in: track?.embeddedTitle)
+        switch label {
+        case nil:
+            return titled ?? DetailPlaybackFormatting.normalizedAudioCodec(codec)
+        case "EAC3", "TrueHD":
+            return titled == atmosLabel ? atmosLabel : label
+        case "DTS":
+            return titled == dtsHDLabel ? dtsHDLabel : label
+        default:
+            return label
+        }
+    }
+
+    /// Match the server's normalizeAudioCandidates order for both codecs and titles.
+    private static let audioFormats = [
+        ("atmos", atmosLabel), ("truehd", "TrueHD"),
+        ("dts-hd", dtsHDLabel), ("dts:x", dtsHDLabel), ("dtsx", dtsHDLabel), ("dts", "DTS"),
+        ("eac3", "EAC3"), ("e-ac-3", "EAC3"), ("dd+", "EAC3"), ("ac3", "AC3"), ("ac-3", "AC3"),
+        ("aac", "AAC"), ("flac", "FLAC"),
+    ]
+
+    private static func audioFormat(in text: String?) -> String? {
+        guard let text = text?.lowercased() else { return nil }
+        return audioFormats.first { text.contains($0.0) }?.1
+    }
+
     private static func compactAudioLayout(_ track: AudioTrack?) -> String? {
         guard let track else { return nil }
         if let layout = track.channelLayout?.trimmingCharacters(in: .whitespacesAndNewlines),
            !layout.isEmpty {
             let lowered = layout.lowercased()
-            if lowered.contains("atmos") { return "Atmos" }  // i18n-ignore: overlay data in the server's audio format
             if lowered.contains("7.1") { return "7.1" }
             if lowered.contains("5.1") { return "5.1" }
             if lowered.contains("stereo") || lowered == "2.0" { return "Stereo" }  // i18n-ignore: overlay data in the server's audio format
@@ -586,20 +618,28 @@ final class TVContinueWatchingPlaybackMetadataStore {
         }
     }
 
+    /// The server's card label for the file's range: "DV HDR10", "HDR10+",
+    /// "HLG", or "HDR" when it says no more than that.
     private static func dynamicRangeLabel(_ version: FileVersion) -> String? {
         let tracks = version.videoTracks ?? []
-        if tracks.contains(where: {
-            !($0.dolbyVision?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-        }) {
-            return "DV"  // i18n-ignore: technical token
+        let hasDolbyVision = tracks.contains {
+            TrackLabels.nonEmpty($0.dolbyVision) != nil || $0.videoRangeType?.lowercased().hasPrefix("dovi") == true
         }
-        guard version.hdr == true else { return nil }
-        if let range = tracks.compactMap(\.videoRange).first(where: {
-            !$0.isEmpty && $0.caseInsensitiveCompare("sdr") != .orderedSame
-        }) {
-            return range
-        }
-        return "HDR"  // i18n-ignore: technical token
+        let range = tracks.lazy.compactMap { track -> String? in
+            let rangeClass = track.videoRangeType?.lowercased() ?? ""
+            if track.hdr10Plus == true || rangeClass.hasSuffix("hdr10plus") { return "HDR10+" }  // i18n-ignore: technical token
+            if rangeClass.hasSuffix("hdr10") { return "HDR10" }  // i18n-ignore: technical token
+            if rangeClass.hasSuffix("hlg") { return "HLG" }  // i18n-ignore: technical token
+            // A class of only "DOVI" or "DOVIWithEL" leaves the base layer's
+            // range to its transfer function.
+            let transfer = track.colorTransfer?.lowercased() ?? ""
+            if transfer.contains("smpte2084") { return "HDR10" }  // i18n-ignore: technical token
+            if transfer.contains("arib-std-b67") { return "HLG" }  // i18n-ignore: technical token
+            return nil
+        }.first
+        let tokens = [hasDolbyVision ? "DV" : nil, range].compactMap { $0 }  // i18n-ignore: technical token
+        if !tokens.isEmpty { return tokens.joined(separator: " ") }
+        return version.hdr == true ? "HDR" : nil  // i18n-ignore: technical token
     }
 }
 

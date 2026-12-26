@@ -57,8 +57,8 @@ struct TVAudiobookChaptersView: View {
         let isFinished = model.isFinished
         let currentIndex = model.currentChapterIndex
         return chapters.enumerated().map { index, chapter in
-            let duration = AudiobookProgress.chapterDuration(
-                chapters: chapters, at: index, totalDuration: totalDuration
+            let duration = AudioPlaybackTimeline.chapterDuration(
+                at: index, in: chapters, totalDuration: totalDuration
             )
             let isCurrent = currentIndex == index
             return Row(
@@ -69,9 +69,9 @@ struct TVAudiobookChaptersView: View {
                 startSeconds: chapter.startSeconds,
                 isCurrent: isCurrent,
                 isDone: isFinished
-                    || AudiobookProgress.isChapterFinished(
-                        chapters: chapters, at: index,
-                        position: position, totalDuration: totalDuration
+                    || AudioPlaybackTimeline.isChapterCompleted(
+                        at: index, currentChapterIndex: currentIndex, globalTime: position,
+                        in: chapters, totalDuration: totalDuration
                     ),
                 // Fraction listened within the current chapter.
                 progress: isCurrent && duration > 0

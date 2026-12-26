@@ -13,10 +13,12 @@ struct PhoneTrailersRail: View {
     let entries: [TrailerRailEntry]
     let onSelect: (TrailerRailEntry) -> Void
 
-    /// Matched to `PhoneEpisodeRail` so the two landscape rails that can
-    /// share an episode page line up card-for-card.
-    private let cardWidth: CGFloat = 240
-    private let thumbnailHeight: CGFloat = 135   // 16:9 of 240
+    @State private var uiCustomization = UICustomizationPreferences.shared
+
+    /// Matched to `PhoneEpisodeRail`, Poster Size included, so the two
+    /// landscape rails that can share an episode page line up card-for-card.
+    private var cardWidth: CGFloat { 240 * uiCustomization.cardPresentation.posterSize.scale }
+    private var thumbnailHeight: CGFloat { cardWidth * 9 / 16 }
     private let cardSpacing: CGFloat = 14
     private let thumbnailCornerRadius: CGFloat = 8
 
@@ -142,7 +144,7 @@ private struct PhoneTrailerCard: View {
                             .lineLimit(1)
                     }
                 }
-                // The card keeps the episode rail's fixed width, so past AX3 a
+                // The card doesn't widen with the text, so past AX3 a
                 // single word such as "FEATURETTE" would no longer fit a line.
                 .dynamicTypeSize(...DynamicTypeSize.accessibility3)
             }
@@ -173,7 +175,8 @@ private struct PhoneTrailerCard: View {
                 url: thumbnailURL,
                 thumbhash: entry.thumbhash,
                 targetSize: CGSize(width: cardWidth, height: thumbnailHeight),
-                contentMode: .fill
+                contentMode: .fill,
+                placeholderSymbol: nil
             )
             .frame(width: cardWidth, height: thumbnailHeight)
             .clipped()

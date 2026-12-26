@@ -91,8 +91,10 @@ struct TVAudiobookViewModel {
 
     var isFinished: Bool { book.isFinished }
 
+    /// The chapter the player would show here. A book still before its first
+    /// chapter's start opens on that chapter.
     var currentChapterIndex: Int? {
-        AudiobookProgress.currentChapterIndex(chapters: chapters, position: position)
+        AudioPlaybackTimeline.chapterIndex(at: position, in: chapters) ?? (chapters.isEmpty ? nil : 0)
     }
 
     var percentComplete: Int { Int(fraction * 100 + 0.5) }
