@@ -126,7 +126,7 @@ struct SubtitleStackLayout: Layout {
     private func presetTop(stackHeight: CGFloat) -> CGFloat {
         let inset = textRect.height * Self.inset(placement.preset)
         let top = placement.preset == .top ? textRect.minY + inset : textRect.maxY - inset - stackHeight
-        return max(pane.rect.minY, top)
+        return max(pane.rect.minY, min(top, pane.rect.maxY - stackHeight))
     }
 
     private static func inset(_ preset: SubtitlePositionPreset) -> CGFloat {
