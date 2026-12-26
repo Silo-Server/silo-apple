@@ -136,6 +136,7 @@ final class SessionConfiguration {
         owner = nil
         layout = Layout()
         RequestsFeatureStore.shared.suspend()
+        IssueStore.shared.reset()
         #if !os(tvOS)
         DownloadManager.shared.resetCapabilitySession()
         #endif
@@ -179,7 +180,10 @@ final class SessionConfiguration {
             return
         }
         if !force, let lastRefresh, ContinuousClock.now - lastRefresh < .seconds(30),
-           RequestsFeatureStore.shared.isResolved, LiveTVFeatureStore.shared.isResolved { return }
+           RequestsFeatureStore.shared.isResolved, LiveTVFeatureStore.shared.isResolved {
+            await IssueStore.shared.refreshIfUnresolved()
+            return
+        }
         let task = Task { @MainActor in
             var phase = reason
             repeat {
@@ -226,6 +230,7 @@ final class SessionConfiguration {
                 if owner != nil {
                     suspended = true
                     RequestsFeatureStore.shared.requireFreshCheck()
+                    IssueStore.shared.requireFreshCheck()
                     StartupContentPrefetcher.invalidateLibraries(keepSnapshot: true)
                     StartupContentPrefetcher.invalidateProfiles()
                     OverlayPrefsStore.shared.markStale()
@@ -268,6 +273,7 @@ final class SessionConfiguration {
         if changes.contains(.uiCardPresentation) { UICustomizationPreferences.shared.invalidateRead() }
         if changes.contains(.catalogShowAdvisoryAge) { AdvisoryAgePreferenceStore.shared.invalidateRead() }
         if accessChanged {
+            IssueStore.shared.requireFreshCheck()
             LiveTVFeatureStore.shared.invalidateRead()
             RequestsFeatureStore.shared.requireFreshCheck()
             #if !os(tvOS)
@@ -356,11 +362,12 @@ final class SessionConfiguration {
             schedule(changes.contains(.catalogShowAdvisoryAge)) { await AdvisoryAgePreferenceStore.shared.refresh() }
             schedule(checkAccess) { await LiveTVFeatureStore.shared.refresh() }
             schedule(checkAccess) {
+                async let issues = IssueStore.shared.refresh()
                 async let requests: Void = RequestsFeatureStore.shared.ensureAccess(force: true)
                 async let shuffle: Void = ShuffleFeatureStore.shared.refresh()
                 async let ai: Void = AICapabilities.shared.refresh()
                 async let subtitles: Void = SubtitleProvidersStore.shared.refresh()
-                _ = await (requests, shuffle, ai, subtitles)
+                _ = await (requests, issues, shuffle, ai, subtitles)
             }
             #if !os(tvOS)
             schedule(checkAccess) { await DownloadManager.shared.refreshCapability() }
@@ -432,6 +439,7 @@ final class SessionConfiguration {
     private func refreshStores(overlayPhase: String) async {
         async let overlay: Void = hydrateOverlayPrefs(phase: overlayPhase)
         async let ai: Void = AICapabilities.shared.refresh()
+        async let issues = IssueStore.shared.refresh()
         async let imageSize: Void = ImageSizeCapability.shared.refresh()
         async let liveTV: Void = LiveTVFeatureStore.shared.refresh()
         async let requests: Void = RequestsFeatureStore.shared.ensureAccess(force: true)
@@ -450,7 +458,7 @@ final class SessionConfiguration {
         // contract names: after a profile is selected and on foregrounding.
         // Nothing in this refresh waits on it.
         Task { await DirectConnections.shared.refresh(reason: overlayPhase) }
-        _ = await (overlay, ai, imageSize, requests, liveTV, shuffle, ratingSources, subtitles, sectionItemLimit,
+        _ = await (overlay, ai, imageSize, requests, issues, liveTV, shuffle, ratingSources, subtitles, sectionItemLimit,
                    profile, customization, seek, titleArt, spoilers, themeMusic, appLanguage)
         #if os(iOS)
         if !Task.isCancelled { await refreshMetadataAccess() }

@@ -409,6 +409,7 @@ targets:
       - path: Tests
         includes:
           - "WatchParty*Tests.swift"
+          - "MediaIssueTests.swift"
           - "LiveTVTestSupport.swift"
           - "LiveTVOnNowTests.swift"
           # The Silo Direct bundle's key store needs a signed, provisioned

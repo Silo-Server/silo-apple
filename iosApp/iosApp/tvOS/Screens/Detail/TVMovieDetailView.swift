@@ -65,6 +65,10 @@ struct TVMovieDetailView: View {
     @ObservedObject private var profilePrefsStore = ProfilePrefsStore.shared
     @Environment(\.locale) private var locale
 
+    private var issueSubjects: [IssueSubject] {
+        IssueSubject.movie(detail, selected: selectedVersionFileId)
+    }
+
     var body: some View {
         TVDetailPageSurface(backdropURL: detail.backdropUrl) {
             ScrollView(.vertical, showsIndicators: false) {
@@ -220,7 +224,7 @@ struct TVMovieDetailView: View {
                     focus: focus
                 )
             },
-            moreMenu: { moreMenu }
+            moreMenu: moreMenu
         )
     }
 
@@ -244,7 +248,7 @@ struct TVMovieDetailView: View {
     @Environment(AppRouter.self) private var partyRouter
     @Environment(\.browseLibraryId) private var partyLibraryId
 
-    private var moreMenu: some View {
+    private func moreMenu(_ issueDraft: Binding<IssueDraft?>) -> some View {
         TVCircleMenuButton(
             title: AppLanguage.string(.detailMore, locale: locale),
             accessibilityLabel: AppLanguage.string(.detailMoreOptions, locale: locale),
@@ -298,12 +302,17 @@ struct TVMovieDetailView: View {
                         startsSection: !startedUtilitySection
                     ))
                 }
+                if let report = IssueSubject.menuItem(issueSubjects, locale: locale) { items.append(report) }
                 return items
             },
             onOpen: {
                 collectionsModel = TVAddToCollectionMenu.open(collectionsModel, contentId: detail.contentId)
             },
             onSelect: { item in
+                if let draft = IssueDraft.selected(item, from: issueSubjects) {
+                    issueDraft.wrappedValue = draft
+                    return
+                }
                 if TVAddToCollectionMenu.handle(item, model: collectionsModel) { return }
                 switch MoreAction(rawValue: item.id) {
                 case .watchParty:

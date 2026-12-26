@@ -57,7 +57,18 @@ struct APIv2MutationOperation: Sendable, Equatable {
 /// sent once. Keep entries in step with the contract's `x-silo-retry-safety`
 /// annotations; nothing checks them automatically.
 enum APIv2MutationCatalog {
-    static let operations: [APIv2MutationOperation] = replayAllowed + nonRetryable + clientSingleDispatch
+    static let operations: [APIv2MutationOperation] = replayAllowed + nonRetryable + clientSingleDispatch + issueActions
+
+    #if os(tvOS)
+    private static let issueActions: [APIv2MutationOperation] = []
+    #else
+    private static let issueActions: [APIv2MutationOperation] = [
+        .init("POST", "/api/v2/issues/{id}/comments", .nonRetryable),
+        .init("POST", "/api/v2/issues/{id}/resolve", .naturalIdempotent),
+        .init("POST", "/api/v2/issues/{id}/reopen", .naturalIdempotent),
+        .init("DELETE", "/api/v2/issues/{id}", .naturalIdempotent),
+    ]
+    #endif
 
     /// The catalog entry for a concrete request, or nil. Any query string is
     /// ignored. When several templates match, the one with the most literal
@@ -148,6 +159,7 @@ enum APIv2MutationCatalog {
         .init("POST", "/api/v2/watch-together/rooms/{room_id}/member-state", .naturalIdempotent),
         .init("POST", "/api/v2/watch-together/rooms/{room_id}/ws-ticket", .naturalIdempotent),
         .init("POST", "/api/v2/watch-together/rooms/{room_id}/source-fallback", .naturalIdempotent),
+        .init("POST", "/api/v2/issues", .uniqueConstraint),
         // Media requests: following a title is keyed by the title, so a
         // repeat leaves the same state.
         .init("PUT", "/api/v2/requests/follows/{media_type}/{tmdb_id}", .naturalIdempotent),

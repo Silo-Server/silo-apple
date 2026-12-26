@@ -70,6 +70,9 @@ enum Route: Hashable {
     /// points (profile menu / tvOS profile dropdown) only render when
     /// `RequestsFeatureStore.shared.showsEntry`.
     case requestsHub
+    #if !os(tvOS)
+    case issues(String?)
+    #endif
 
     /// TMDB title detail with the single server-state-computed request
     /// action. Titles already in the library route to `.itemDetail` instead.

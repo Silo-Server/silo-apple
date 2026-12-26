@@ -8826,6 +8826,62 @@ class PlayerViewModel {
         )
     }
 
+    /// The committed source, never the requested file or a pending next episode.
+    private var issuePlayback: (detail: WatchDetail, plan: PlaybackV3Plan, id: String)? {
+        guard !isDisposed, !isStartingPlayback, !isReconnecting, !hasReachedEndOfFile,
+              offlinePlaybackContext == nil, let detail = currentWatchDetail,
+              detail.contentId == lastLoadRequest?.contentId, ["movie", "episode"].contains(detail.type),
+              let plan = activePreparedProtocolV3?.plan, let session = activePlaybackSessionId,
+              let spec = aetherPlaybackController.activeSpec, spec.sessionID == session,
+              currentSelectedVersion?.fileId == plan.effectiveMediaFileId else { return nil }
+        return (detail, plan, session)
+    }
+
+    var canReportPlayback: Bool { issuePlayback != nil }
+
+    /// Freeze before the first suspension. An authority from a replaced
+    /// plan, a borrowed session or a different profile cannot open the form.
+    func playbackIssue() -> IssueSubject? {
+        guard let (detail, plan, id) = issuePlayback,
+              let kind = IssueSubmission.Target.Kind(rawValue: detail.type),
+              let context = IssueSubject.Playback(sessionId: id, fileId: plan.effectiveMediaFileId,
+                                                  seconds: progressReportPosition, subtitleDelayMs: settings.subtitleSyncMs,
+                                                  droppedFrames: playbackStats.droppedVideoFrames, decoder: playbackStats.video.decoder)
+        else { return nil }
+        return IssueSubject(target: .init(kind: kind, contentId: detail.contentId),
+                            title: title.isEmpty ? detail.title : title, playback: context)
+    }
+
+    func ownsIssue(_ subject: IssueSubject, session: IssueSession) async -> Bool {
+        // A subtitle replan can keep Aether's original transport while the
+        // bridge commits a new plan. Match the plan at the bridge.
+        guard let (detail, plan, id) = issuePlayback, let snapshot = subject.playback,
+              detail.contentId == subject.target.contentId, id == snapshot.sessionId,
+              String(plan.effectiveMediaFileId) == snapshot.fileId,
+              await sessionBridge.committedProtocolV3Session(planId: plan.planId, sessionId: id) != nil,
+              let authority = await sessionBridge.committedProtocolV3Authority(sessionId: id),
+              authority.owner.sameCredentialIdentity(as: session.auth), session.ready,
+              issuePlayback?.plan.planId == plan.planId, activePlaybackSessionId == id else { return false }
+        return !Task.isCancelled
+    }
+
+    func pauseForIssue(session: IssueSession) -> (() -> Void)? {
+        guard !isWatchPartyPlayback, isPlaying, viewerWantsToPlay, let (_, _, id) = issuePlayback else { return nil }
+        togglePlayPause()
+        let stamp = viewerTransportCommandCount
+        return { [weak self] in
+            guard let self, session.active, issuePlayback?.id == id else { return }
+            resumeAfterIssuePause(ifUnchangedSince: stamp)
+        }
+    }
+
+    func resumeAfterIssuePause(ifUnchangedSince stamp: UInt64) {
+        guard !isWatchPartyPlayback, viewerTransportCommandCount == stamp,
+              !isPlaying, !aetherPlaybackController.shouldPlayWhenReady,
+              !aetherPlaybackController.isAudioSessionInterrupted else { return }
+        togglePlayPause()
+    }
+
     private var playingForToggle: Bool {
         // A replan can leave the outgoing engine paused under a recorded
         // Play. Toggle the intent that the replacement will pick up.
@@ -11696,7 +11752,8 @@ class PlayerViewModel {
 
     private func setPlayingFromSession(_ plays: Bool) {
         if plays, joinLiveChannelAfterPause() { return }
-        holdLiveChannel(!plays)
+        // Even a repeated Pause overrides an issue sheet's pending resume.
+        noteViewerTransportCommand(play: plays)
         if plays {
             aetherPlaybackController.play()
         } else {
@@ -11704,7 +11761,7 @@ class PlayerViewModel {
         }
     }
 
-    private func handleRealtimeCommand(_ command: PlaybackRealtimeCommandEnvelope) async throws {
+    func handleRealtimeCommand(_ command: PlaybackRealtimeCommandEnvelope) async throws {
         if isWatchPartyPlayback {
             switch command.name {
             case .pause:
@@ -11827,7 +11884,7 @@ class PlayerViewModel {
                 duration: 10
             )
         case .stop, .terminate:
-            aetherPlaybackController.pause()
+            setPlayingFromSession(false)
             if isAdminIssued(command) {
                 let isTerminate = command.name == .terminate
                 showNotice(

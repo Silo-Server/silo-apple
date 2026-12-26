@@ -1505,12 +1505,13 @@ struct APIv2Client: Sendable {
     func sendProfileRequest(
         _ method: String, path: String, query: [String: String] = [:],
         body: Data? = nil, headers: [String: String] = [:],
-        identity: HTTPRequestIdentity, auth: CapturedOrdinaryRequestAuth
+        identity: HTTPRequestIdentity, auth: CapturedOrdinaryRequestAuth, acceptedStatuses: Set<Int> = []
     ) async throws -> HTTPRawResponse {
         let raw = try await tokenStore.withOwnerFence(auth) {
             try await mapErrors {
                 try await http.requestData(method: method, path: path, query: query, body: body, headers: headers,
-                    requestIdentity: identity, expectedAccount: auth.account, expectedAuth: auth)
+                    requestIdentity: identity, acceptedStatuses: acceptedStatuses,
+                    expectedAccount: auth.account, expectedAuth: auth)
             }
         }
         try Task.checkCancellation()

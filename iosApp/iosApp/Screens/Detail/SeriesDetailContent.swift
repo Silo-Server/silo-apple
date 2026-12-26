@@ -141,6 +141,15 @@ struct SeriesDetailContent<BelowOverview: View>: View {
     /// Upcoming and missing episodes for the seasons visited.
     @State private var episodeGaps = EpisodeGapsStore()
 
+    @State private var issueDraft: IssueDraft?
+
+    private var issueSubjects: [IssueSubject] {
+        IssueSubject.series(detail, season: selectsUnavailableSeason ? nil : selectedSeason,
+                            episode: selectsUnavailableSeason ? nil : nextUpEpisode,
+                            files: matchingNextUpWatchDetail?.versions ?? [], variants: matchingNextUpWatchDetail?.playbackVariants,
+                            selected: matchingNextUpWatchDetail == nil ? nil : selectedNextUpFileId, locale: locale)
+    }
+
     var body: some View {
         ScrollViewReader { page in
             PhoneDetailPage(
@@ -173,6 +182,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
             }
         }
         #endif
+        .issueForm($issueDraft)
         .sheet(isPresented: $isShowingSeriesDownload, onDismiss: {
             #if os(iOS)
             if hasDeferredRefitForDownloadSheet {
@@ -589,6 +599,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
     /// Menu contents for the action row's named "More" entry.
     @ViewBuilder
     private var overflowMenuItems: some View {
+        IssueMenu(subjects: issueSubjects, draft: $issueDraft)
         if canShuffleSeries {
             Button {
                 shuffleLauncher.start(ShuffleScopeRequest(kind: .series, id: detail.seriesId ?? detail.contentId), router: router)

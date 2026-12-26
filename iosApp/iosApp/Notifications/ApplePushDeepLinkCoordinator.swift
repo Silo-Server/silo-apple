@@ -112,6 +112,11 @@ enum ApplePushDeepLinkCoordinator {
         let components = path?
             .split(separator: "/", omittingEmptySubsequences: true)
             .map(String.init) ?? []
+        if components.first == "issues" {
+            guard let path = parsedURL?.path(percentEncoded: false), path.hasPrefix("/issues"),
+                  let route = IssueLink(path: String(path.dropFirst("/issues".count))) else { return nil }
+            return route.url
+        }
         guard components.count >= 2 else { return nil }
 
         // The route is forwarded as-is: ContentView.handleDeepLink owns

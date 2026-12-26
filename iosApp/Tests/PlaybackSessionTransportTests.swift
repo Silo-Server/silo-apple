@@ -1483,6 +1483,19 @@ final class PlaybackSessionTransportTests: XCTestCase {
         XCTAssertTrue(model.playsWhenLoaded(model.reconnectCycle.resume))
     }
 
+    @MainActor func testRealtimePlayPauseWhilePlayingRecordsAPause() async throws {
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        try await loadPicture(in: model)
+        let stamp = model.viewerTransportCommandCount
+        let body = #"{"type":"command","command_id":"c","session_id":"s","name":"play_pause","issued_by":{"kind":"admin"}}"#
+        let command = try JSONDecoder().decode(PlaybackRealtimeCommandEnvelope.self, from: Data(body.utf8))
+        try await model.handleRealtimeCommand(command)
+        XCTAssertFalse(model.aetherPlaybackController.shouldPlayWhenReady)
+        XCTAssertFalse(model.playIntent(since: stamp, fallback: true))
+        XCTAssertEqual(model.viewerTransportCommandCount, stamp + 1)
+    }
+
     /// The timeline compares the count to see whether anyone pressed something.
     @MainActor func testGettingInStepIsNoCommand() async throws {
         let h = try await makeHarness(), model = PlayerViewModel()

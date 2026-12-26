@@ -164,6 +164,13 @@ struct TVSeriesDetailView: View {
     /// The first supporting section, which the page centers.
     private let supportingAnchorId = "series-supporting"
 
+    private var issueSubjects: [IssueSubject] {
+        IssueSubject.series(detail, season: selectsUnavailableSeason ? nil : selectedSeason,
+                            episode: selectsUnavailableSeason ? nil : menuEpisode,
+                            files: matchingPlaybackDetail?.versions ?? [], variants: matchingPlaybackDetail?.playbackVariants,
+                            selected: matchingPlaybackDetail == nil ? nil : selectedNextUpFileId, locale: locale)
+    }
+
     var body: some View {
         TVDetailPageSurface(backdropURL: detail.backdropUrl) {
             ScrollView(.vertical, showsIndicators: false) {
@@ -527,7 +534,7 @@ struct TVSeriesDetailView: View {
                     isDisabled: heroGap != nil
                 )
             },
-            moreMenu: { moreMenu }
+            moreMenu: moreMenu
         )
     }
 
@@ -1252,7 +1259,7 @@ struct TVSeriesDetailView: View {
     @Environment(AppRouter.self) private var partyRouter
     @Environment(\.browseLibraryId) private var partyLibraryId
 
-    private var moreMenu: some View {
+    private func moreMenu(_ issueDraft: Binding<IssueDraft?>) -> some View {
         TVCircleMenuButton(
             title: AppLanguage.string(.detailMore, locale: locale),
             accessibilityLabel: AppLanguage.string(.detailMoreOptions, locale: locale),
@@ -1373,12 +1380,17 @@ struct TVSeriesDetailView: View {
                         systemImage: isNotInterested ? "hand.thumbsup" : "hand.thumbsdown"
                     ))
                 }
+                if let report = IssueSubject.menuItem(issueSubjects, locale: locale) { items.append(report) }
                 return items
             },
             onOpen: {
                 collectionsModel = TVAddToCollectionMenu.open(collectionsModel, contentId: detail.seriesId ?? detail.contentId)
             },
             onSelect: { item in
+                if let draft = IssueDraft.selected(item, from: issueSubjects) {
+                    issueDraft.wrappedValue = draft
+                    return
+                }
                 if TVAddToCollectionMenu.handle(item, model: collectionsModel) { return }
                 switch MoreAction(rawValue: item.id) {
                 case .episodeWatched:

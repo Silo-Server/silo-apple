@@ -47,6 +47,10 @@ struct RouteDestinationView<HostDestination: View>: View {
             CollectionsView()
         case .requestDetail(let mediaType, let tmdbId):
             RequestDetailView(mediaType: mediaType, tmdbId: tmdbId)
+        #if !os(tvOS)
+        case .issues(let id):
+            IssueDestination(id: id)
+        #endif
         case .myRequests:
             MyRequestsView()
         case .settings:
