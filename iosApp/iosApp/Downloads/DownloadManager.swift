@@ -542,7 +542,7 @@ final class DownloadManager {
 
     /// A series' downloads on their way, for its title page.
     func downloadUnit(forSeriesId seriesId: String) -> DownloadUnit? {
-        DownloadUnit.units(from: records(forSeriesId: seriesId)) { progress(for: $0) }.first
+        DownloadUnit.seriesProgress(id: seriesId, records: records(forSeriesId: seriesId)) { progress(for: $0) }
     }
 
     func records(forSeriesId seriesId: String) -> [DownloadRecord] {
@@ -1729,7 +1729,7 @@ final class DownloadManager {
             guard isCurrent(owner) else { throw DownloadError.scopeChangedDuringRegistration }
             applyCreatedEntries(page.items, displayTitle: nil, displaySubtitle: nil, type: nil,
                 seriesId: seriesId, posterThumbhash: nil,
-                series: SeriesPage(title: title, posterThumbhash: posterThumbhash, seasonNumber: seasonNumber,
+                series: SeriesPage(batchId: page.batchId, title: title, posterThumbhash: posterThumbhash, seasonNumber: seasonNumber,
                                    firstPosition: registered))
             pagesStored += 1
             registered += page.items.count
@@ -1755,6 +1755,7 @@ final class DownloadManager {
 
     /// What is known about every episode of a created series page.
     private struct SeriesPage {
+        let batchId: String?
         let title: String?
         let posterThumbhash: String?
         let seasonNumber: Int?
@@ -1788,6 +1789,7 @@ final class DownloadManager {
             $0.value.localStatus != .failed || created.contains($0.key) || !items.contains($0.value.leafMediaItemId)
         }
         for (index, entry) in entries.enumerated() {
+            let previous = records[entry.id]
             upsertRow(
                 entry,
                 into: &records,
@@ -1799,11 +1801,18 @@ final class DownloadManager {
                 seriesId: seriesId,
                 posterThumbhash: entries.count == 1 ? posterThumbhash : nil
             )
-            if let series, var record = records[entry.id] {
-                record.batchPosition = series.firstPosition + index
-                record.seriesTitle = record.seriesTitle ?? series.title
-                record.seriesPosterThumbhash = record.seriesPosterThumbhash ?? series.posterThumbhash
-                record.requestSeasonNumber = record.requestSeasonNumber ?? series.seasonNumber
+            if var record = records[entry.id] {
+                // Only the page is required to echo the batch. A reused
+                // active or saved entry still belongs to its first request.
+                if previous == nil || previous?.localStatus == .failed || previous?.revision != entry.revision {
+                    record.batchId = series?.batchId ?? entry.batchId
+                    record.batchPosition = series.map { $0.firstPosition + index }
+                }
+                if let series {
+                    record.seriesTitle = record.seriesTitle ?? series.title
+                    record.seriesPosterThumbhash = record.seriesPosterThumbhash ?? series.posterThumbhash
+                    record.requestSeasonNumber = record.requestSeasonNumber ?? series.seasonNumber
+                }
                 records[entry.id] = record
             }
         }
@@ -2639,6 +2648,7 @@ final class DownloadManager {
                     record.lastError = "http_\(statusCode)"
                     file.records[recordId] = record
                     persist()
+                    notifyTerminalFailure(record)
                     processQueue()
                 }
                 return false
@@ -2855,16 +2865,22 @@ final class DownloadManager {
     /// A season sends one notification when its last episode has finished or
     /// failed, instead of one for each. False for a download asked for alone.
     private func notifiesAsBatch(_ record: DownloadRecord) -> Bool {
-        guard let batchId = record.batchId else { return false }
-        let batch = file.records.values.filter { $0.batchId == batchId }
+        let id = DownloadUnit.unitId(for: record)
+        guard case .batch = id else { return false }
+        let batch = file.records.values.filter { DownloadUnit.unitId(for: $0) == id }
         guard batch.count > 1 else { return false }
         if !batch.contains(where: \.localStatus.isActive) {
-            DownloadNotifier.batchEnded(
-                id: batchId, title: DownloadNotifier.seriesName(for: record),
-                ready: batch.count(where: \.isOnDevice), failed: batch.count { $0.localStatus == .failed }
-            )
+            notifyBatchEnded(DownloadUnit(id: id, members: batch, progress: DownloadProgress.fraction))
         }
         return true
+    }
+
+    private func notifyBatchEnded(_ batch: DownloadUnit) {
+        guard case let .batch(series, request) = batch.id else { return }
+        DownloadNotifier.batchEnded(
+            id: "\(series)-\(request)", title: DownloadNotifier.seriesName(for: batch.lead),
+            ready: batch.readyCount, failed: batch.failed.count
+        )
     }
     #endif
 
@@ -3095,6 +3111,7 @@ final class DownloadManager {
             record.taskIdentifier = nil
             file.records[record.id] = record
             persist()
+            notifyTerminalFailure(record)
             processQueue()
             return
         }
@@ -3461,7 +3478,8 @@ final class DownloadManager {
 
         // One write for the whole pass: every write to `file` rebuilds indexes
         // and the Live Activity, which is costly per record in a large store.
-        var records = file.records
+        let previousRecords = file.records
+        var records = previousRecords
         let revokedRecordIds = removeRecords(revokedIds.sorted(), from: &records)
         for (id, original) in records {
             if let row = byId[id] {
@@ -3521,6 +3539,11 @@ final class DownloadManager {
             file.legacyRowsPending = nil
         }
         persist()
+        #if os(iOS)
+        for batch in DownloadUnit.failedBatches(before: previousRecords, after: file.records) {
+            notifyBatchEnded(batch)
+        }
+        #endif
         // Every revoked id, not only those that still had a record: a pass
         // interrupted after persisting the removal left its folder behind.
         for id in revokedIds {
@@ -3669,8 +3692,9 @@ final class DownloadManager {
     private func fetchEarlyArtwork(_ manifests: [String: OfflineManifest], owner: ScopeOwner) async {
         let waiting = manifests.keys.compactMap { file.records[$0] }
             .filter { $0.localStatus == .preparing }.sorted(by: Self.queuesBefore)
-        var covered = Set(file.records.values.filter { tilePosterImageURL(for: $0) != nil }.map(DownloadUnit.unitId))
-        for record in waiting where covered.insert(DownloadUnit.unitId(for: record)).inserted {
+        func artworkKey(_ record: DownloadRecord) -> String { DownloadUnit.seriesId(for: record) ?? record.id }
+        var covered = Set(file.records.values.filter { tilePosterImageURL(for: $0) != nil }.map(artworkKey))
+        for record in waiting where covered.insert(artworkKey(record)).inserted {
             guard let manifest = manifests[record.id], isCurrent(owner), !restartOwners.fetchesAssets(record.id) else { continue }
             let assets = restartOwners.claimAssets(record.id)
             await fetchArtwork(manifest, recordId: record.id, owner: owner, assets: assets)

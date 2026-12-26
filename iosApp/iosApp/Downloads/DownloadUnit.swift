@@ -36,8 +36,13 @@ enum DownloadProgress {
 /// What the person asked for, as one item of the Downloading section: a
 /// movie, a book, an episode, or every episode of a series on its way.
 struct DownloadUnit: Identifiable, Equatable, Sendable {
-    /// The series id, or the record id of a download outside a series.
-    let id: String
+    enum ID: Hashable, Sendable {
+        case single(String)
+        case batch(series: String, request: String)
+        case series(String)
+    }
+
+    let id: ID
     /// Every member in queue order. Episodes that finished stay in until the
     /// whole request has, so "3 of 10" keeps its 10.
     let records: [DownloadRecord]
@@ -45,14 +50,16 @@ struct DownloadUnit: Identifiable, Equatable, Sendable {
     /// converted, so weighing by bytes would make the bar jump.
     let fraction: Double
 
-    init(id: String, members: [DownloadRecord], progress: (DownloadRecord) -> Double) {
+    init(id: ID, members: [DownloadRecord], progress: (DownloadRecord) -> Double) {
         self.id = id
         records = members.sorted(by: DownloadManager.queuesBefore)
         fraction = members.reduce(0) { $0 + progress($1) } / Double(max(1, members.count))
     }
 
     var lead: DownloadRecord { records[0] }
-    var isSeries: Bool { lead.type != "movie" && !lead.isAudiobook && DownloadManager.seriesKey(for: lead) != nil }
+    var seriesId: String? { Self.seriesId(for: lead) }
+    var isSeries: Bool { seriesId != nil }
+    var cancellableIds: [String] { (active + failed).map(\.id) }
     var isGroup: Bool { records.count > 1 }
 
     var active: [DownloadRecord] { records.filter(\.localStatus.isActive) }
@@ -83,28 +90,50 @@ struct DownloadUnit: Identifiable, Equatable, Sendable {
     static func units(
         from records: some Sequence<DownloadRecord>, progress: (DownloadRecord) -> Double
     ) -> [DownloadUnit] {
-        var open: [String: [DownloadRecord]] = [:]
-        var finished: [String: [DownloadRecord]] = [:]
-        for record in records {
-            let id = unitId(for: record)
-            if record.localStatus.isActive || record.localStatus == .failed {
-                open[id, default: []].append(record)
-            } else if record.batchId != nil {
-                finished[id, default: []].append(record)
+        Dictionary(grouping: records, by: unitId).compactMap { id, members in
+            guard members.contains(where: { $0.localStatus.isActive || $0.localStatus == .failed }) else {
+                return nil
             }
-        }
-        return open.map { id, members in
-            // Only what finished as part of the same request: episodes saved
-            // last week are not progress on this one.
-            let batches = Set(members.compactMap(\.batchId))
-            let done = (finished[id] ?? []).filter { $0.batchId.map(batches.contains) == true }
-            return DownloadUnit(id: id, members: members + done, progress: progress)
+            return DownloadUnit(id: id, members: members, progress: progress)
         }
         .sorted { DownloadManager.queuesBefore($0.lead, $1.lead) }
     }
 
-    /// The unit a record belongs to: its series, or itself.
-    static func unitId(for record: DownloadRecord) -> String {
-        record.isAudiobook ? record.id : DownloadManager.seriesKey(for: record) ?? record.id
+    /// The title button follows all open requests, including the finished
+    /// episodes of those requests, but not a season saved earlier.
+    static func seriesProgress(
+        id: String, records: [DownloadRecord], progress: (DownloadRecord) -> Double
+    ) -> DownloadUnit? {
+        let members = units(from: records, progress: progress).flatMap(\.records)
+        guard !members.isEmpty else { return nil }
+        return DownloadUnit(id: .series(id), members: members, progress: progress)
+    }
+
+    static func seriesId(for record: DownloadRecord) -> String? {
+        guard record.type != "movie", !record.isAudiobook else { return nil }
+        return DownloadManager.seriesKey(for: record)
+    }
+
+    static func unitId(for record: DownloadRecord) -> ID {
+        guard let series = seriesId(for: record), let batch = record.batchId, !batch.isEmpty else {
+            return .single(record.id)
+        }
+        return .batch(series: series, request: batch)
+    }
+
+    /// Only a new preparation failure can end a batch during a list read.
+    /// A repeated read, a removal or a revocation must stay silent.
+    static func failedBatches(
+        before: [String: DownloadRecord], after: [String: DownloadRecord]
+    ) -> [DownloadUnit] {
+        let changed = Set(after.values.compactMap { record -> ID? in
+            guard record.localStatus == .failed, record.lastError == "server_failed",
+                  before[record.id]?.localStatus.isActive == true else { return nil }
+            return unitId(for: record)
+        })
+        guard !changed.isEmpty else { return [] }
+        return units(from: after.values.filter { changed.contains(unitId(for: $0)) },
+                     progress: DownloadProgress.fraction)
+            .filter { $0.isGroup && $0.active.isEmpty }
     }
 }

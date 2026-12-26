@@ -166,7 +166,7 @@ struct DownloadUnitCard: View {
             Button(role: .destructive) {
                 // An episode that finished while this was open stays.
                 let open = manager.downloadUnits.first { $0.id == unit.id }
-                manager.deleteDownloads(ids: ((open?.active ?? []) + (open?.failed ?? [])).map(\.id))
+                manager.deleteDownloads(ids: open?.cancellableIds ?? [])
             } label: {
                 Text(unit.readyCount > 0 ? .downloadsUnitStopRemaining : .audiobookDetailCancelDownload)
             }
@@ -229,7 +229,8 @@ struct DownloadUnitCard: View {
 
     /// Any saved poster of the title: its episodes share the series'.
     private var posterURL: URL? {
-        (unit.records + manager.records(forSeriesId: unit.id)).lazy
+        let siblings = unit.seriesId.map { manager.records(forSeriesId: $0) } ?? []
+        return (unit.records + siblings).lazy
             .compactMap { manager.tilePosterImageURL(for: $0) }.first
     }
 
@@ -404,8 +405,8 @@ struct DownloadUnitCard: View {
     // MARK: - Text
 
     private var title: String {
-        guard unit.isSeries else { return unit.lead.displayTitle(locale: locale) }
-        return unit.lead.seriesTitle ?? manager.subscription(forSeriesId: unit.id)?.seriesTitle
+        guard let seriesId = unit.seriesId else { return unit.lead.displayTitle(locale: locale) }
+        return unit.lead.seriesTitle ?? manager.subscription(forSeriesId: seriesId)?.seriesTitle
             ?? AppLanguage.string(.downloadsEntrySeriesFallback, locale: locale)
     }
 
