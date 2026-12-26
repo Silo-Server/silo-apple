@@ -89,7 +89,7 @@ final class AetherPlaybackController {
         /// Aether changed the player/session/route that owns system media.
         case systemMediaChanged
         /// Truthful external-video capability and active-route state.
-        case externalPlaybackChanged(supported: Bool)
+        case externalPlaybackChanged
     }
 
     enum SeekResult: Equatable {
@@ -377,8 +377,13 @@ final class AetherPlaybackController {
     /// this controller outlives the edit. Audiobooks deliberately never route
     /// through here: their engine keeps Aether's default and always plays on
     /// in the background.
+    ///
+    /// A receiver's stream goes on whatever the choice, and paused too:
+    /// letting go of it here takes it off the TV.
     private func applyBackgroundPlaybackPreference() {
-        engine.backgroundPlaybackEnabled = PlayerSettings.shared.backgroundPlaybackEnabled
+        let isForReceiver = activeSpec?.isForReceiver == true
+        engine.backgroundPlaybackEnabled = isForReceiver || PlayerSettings.shared.backgroundPlaybackEnabled
+        engine.retainsVideoPipelineWhenBackgrounded = isForReceiver
     }
 
     /// Establishes load identity synchronously, before `AetherEngine.load` can
@@ -388,19 +393,26 @@ final class AetherPlaybackController {
         _ spec: AetherLoadSpec,
         shouldPlayWhenReady: Bool = true
     ) -> LoadEpoch {
+        // One stream after another on the same AirPlay receiver, as for other
+        // audio. Taking the receiver's permission away between them, or going
+        // on without a pause, leaves AVPlayer waiting for an item for good
+        // while the receiver plays on.
+        if activeSpec?.isForReceiver == true, spec.isForReceiver {
+            prepareForReplacement()
+        }
         generation &+= 1
         transportIntentGeneration &+= 1
         transportRestoreTask?.cancel()
         transportRestoreTask = nil
         self.shouldPlayWhenReady = shouldPlayWhenReady
         let epoch = LoadEpoch(rawValue: generation)
-        applyBackgroundPlaybackPreference()
         activeLoadEpoch = epoch
         unlandedSeekID = nil
         itemClock = AetherItemClock()
         preparedStop = nil
         hasCommittedActiveLoad = false
         activeSpec = spec
+        applyBackgroundPlaybackPreference()
         appliedRequestHeaders = spec.options.httpHeaders
         assSubtitles.beginLoad(timelineOffset: spec.timeline.timelineOffsetSeconds)
         configureExternalPlaybackPolicy()
@@ -718,6 +730,10 @@ final class AetherPlaybackController {
     #endif
 
     var isPaused: Bool { engine.state != .playing }
+
+    /// Another screen shows the video: an AirPlay receiver or a cabled
+    /// display. False for an AirPlay speaker, which takes only the sound.
+    var isOnExternalScreen: Bool { engine.currentAVPlayer?.isExternalPlaybackActive == true }
 
     #if os(iOS) || os(tvOS)
     /// Aether's player-scoped native-video session. It appears only after a
@@ -1581,16 +1597,31 @@ final class AetherPlaybackController {
             .store(in: &subscriptions)
         #endif
 
+        #if os(iOS)
+        // A display can come and go while the sound stays where it is.
+        NotificationCenter.default.publisher(for: UIScreen.didConnectNotification)
+            .merge(with: NotificationCenter.default.publisher(for: UIScreen.didDisconnectNotification))
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.externalPlaybackPolicyGuard.apply()
+                self?.refreshExternalPlaybackState()
+            }
+            .store(in: &subscriptions)
+        #endif
+
         #if os(iOS) || os(tvOS)
         NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
             .sink { [weak self] notification in
-                self?.refreshExternalPlaybackState()
+                // It does not arrive on the main thread.
+                Task { @MainActor in
+                    self?.externalPlaybackPolicyGuard.apply()
+                    self?.refreshExternalPlaybackState()
+                }
                 let reason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
                 let previous = notification.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription
                 let gone = previous?.outputs.map(\.portType)
                 guard reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue,
                       gone.map(AetherSyncOutput.pauses(withoutPorts:)) ?? true else { return }
-                // It does not arrive on the main thread.
                 Task { @MainActor in
                     self?.isOutputGone = true
                     self?.onSoundLost?(true)
@@ -1761,20 +1792,43 @@ final class AetherPlaybackController {
         )
     }
 
-    /// A loopback route is receiver-reachable through Aether's AirPlay host
-    /// rewrite. A remote-HLS bypass is receiver-fetchable only without custom
-    /// request headers; AVURLAsset headers stay on the sending device and are
-    /// not credentials an AirPlay receiver can reproduce.
+    #if os(iOS)
+    /// A display on a cable. Its sound may go elsewhere, such as to Bluetooth
+    /// headphones, so the audio route alone does not tell. Screen mirroring
+    /// over AirPlay also connects a screen, and takes the sound with it.
+    nonisolated static func hasCabledDisplay(screenCount: Int, audioPorts: [AVAudioSession.Port]) -> Bool {
+        screenCount > 1 && !audioPorts.contains(.airPlay)
+    }
+    #endif
+
+    /// An AirPlay receiver only ever gets media it fetches from the server
+    /// itself: server HLS on a signed URL, without request headers, which
+    /// stay on the sending device. Aether's own loopback stream may still go
+    /// to a display on a cable, which this device feeds.
     private var externalPlaybackIsReceiverFetchable: Bool {
         guard permitsExternalPlayback, !holdsGatewayPlan, hasCommittedActiveLoad, activeSpec != nil else { return false }
         switch engine.videoRoute {
         case .loopback:
-            return true
+            return loopbackMayLeaveThisDevice
         case .remoteBypass:
             return activeSpec?.options.httpHeaders.isEmpty == true
         case .none, .software, .audio:
             return false
         }
+    }
+
+    /// Aether's own stream, which this device serves, goes to no receiver.
+    private var loopbackMayLeaveThisDevice: Bool {
+        #if os(iOS)
+        Self.hasCabledDisplay(
+            screenCount: UIScreen.screens.count,
+            audioPorts: AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType)
+        )
+        #elseif os(macOS)
+        false
+        #else
+        true
+        #endif
     }
 
     /// The outgoing player policy can survive only when the successor can use
@@ -1783,8 +1837,10 @@ final class AetherPlaybackController {
     /// `beginLoad` installs the successor spec, before Aether swaps the item on
     /// its retained AVPlayer.
     private var preservedReplacementPolicyIsReceiverSafe: Bool {
-        guard activeSpec?.options.nativeRemoteHLS == true else { return true }
-        return activeSpec?.options.httpHeaders.isEmpty == true
+        // Between two loads the outgoing item is still the one attached.
+        guard let activeSpec else { return true }
+        guard activeSpec.options.nativeRemoteHLS else { return loopbackMayLeaveThisDevice }
+        return activeSpec.options.httpHeaders.isEmpty
     }
 
     nonisolated static func externalPlaybackAllowed(
@@ -1823,7 +1879,7 @@ final class AetherPlaybackController {
         #endif
         guard supported != lastExternalPlaybackSupport else { return }
         lastExternalPlaybackSupport = supported
-        onControllerEvent?(.externalPlaybackChanged(supported: supported))
+        onControllerEvent?(.externalPlaybackChanged)
     }
 
     private func publishSystemMediaChanged() {

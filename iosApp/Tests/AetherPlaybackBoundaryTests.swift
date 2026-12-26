@@ -1,4 +1,7 @@
 import AetherEngine
+#if os(iOS)
+import AVFoundation
+#endif
 import Foundation
 import XCTest
 @testable import Silo
@@ -1847,6 +1850,65 @@ final class AetherPlaybackBoundaryTests: XCTestCase {
         }
     }
 
+    /// Other audio on an AirPlay receiver is another stream on the same
+    /// player. AVPlayer reports the second one playing only if AirPlay stays
+    /// allowed between them and playback is started anew.
+    func testAReceiverKeepsItsPermissionFromOneStreamToTheNext() async throws {
+        let fixture = try PlaybackV3FixtureTestSupport.v2DecisionObject(bundleClass: Self.self)
+        var object = try XCTUnwrap(fixture["playback_plan"] as? [String: Any])
+        object["delivery"] = PlaybackProtocolV3.PlanDelivery.transcodeHLS
+        var stream = try XCTUnwrap(object["stream"] as? [String: Any])
+        stream["protocol"] = "hls"
+        stream["container"] = "mpegts"
+        stream["mime_type"] = "application/vnd.apple.mpegurl"
+        stream["headers"] = [String: String]()
+        object["stream"] = stream
+        let plan = try PlaybackV3FixtureTestSupport.v2Plan(object)
+        for forReceiver in [true, false] {
+            func spec(_ name: String) throws -> AetherLoadSpec {
+                try AetherLoadSpec(
+                    validating: plan, sessionID: "session", matchContentEnabled: false,
+                    sourceURLOverride: URL(string: "http://127.0.0.1:9/\(name).m3u8")!,
+                    panelIsInHDRMode: false, isForReceiver: forReceiver
+                )
+            }
+            let controller = try AetherPlaybackController()
+            defer { controller.stop() }
+            try await controller.finishLoad(controller.beginLoad(try spec("first")))
+            let player = try XCTUnwrap(controller.engine.currentAVPlayer)
+            XCTAssertTrue(player.allowsExternalPlayback)
+            player.rate = 1
+
+            let outgoing = player.currentItem
+            let next = controller.beginLoad(try spec("second"))
+            XCTAssertEqual(player.allowsExternalPlayback, forReceiver)
+            XCTAssertTrue(controller.shouldPlayWhenReady)
+            guard forReceiver else { continue }
+            XCTAssertEqual(player.rate, 0)
+            XCTAssertTrue(player.currentItem === outgoing, "the TV keeps its picture until the next stream is there")
+            try await controller.finishLoad(next)
+            XCTAssertTrue(controller.engine.currentAVPlayer === player)
+            XCTAssertFalse(player.currentItem === outgoing)
+            XCTAssertTrue(player.allowsExternalPlayback)
+
+            // Locking the phone must not take the title off the TV, playing
+            // or paused, whatever the device's own setting.
+            XCTAssertTrue(controller.engine.backgroundPlaybackEnabled)
+            XCTAssertTrue(controller.engine.retainsVideoPipelineWhenBackgrounded)
+
+            // What comes next is played here. AirPlay must be off before the
+            // engine serves a byte of it.
+            controller.prepareForReplacement()
+            XCTAssertTrue(player.allowsExternalPlayback)
+            _ = controller.beginLoad(try AetherLoadSpec(
+                offlineURL: URL(fileURLWithPath: "/tmp/movie.mkv"), startPosition: 0, audioOnly: false))
+            #if os(iOS)
+            XCTAssertFalse(player.allowsExternalPlayback, "this device never serves a receiver")
+            #endif
+            XCTAssertFalse(controller.engine.retainsVideoPipelineWhenBackgrounded)
+        }
+    }
+
     private func assertServerHLSOverlayLoadsKeepSubtitleIdentity(party: Bool, selectedSource: String) async throws {
         let fixture = try sidecarInventoryPlan(
             mode: "render", selectedTrackId: "file:42:subtitle:2", includeArtifact: true
@@ -1957,6 +2019,16 @@ final class AetherPlaybackBoundaryTests: XCTestCase {
         XCTAssertFalse(prevents(.playing, .loopback, external: true),
                        "the picture is on the AirPlay receiver")
     }
+
+    #if os(iOS)
+    func testCabledVideoFollowsDisplayConnectionWithBluetoothAudio() {
+        XCTAssertFalse(AetherPlaybackController.hasCabledDisplay(screenCount: 1, audioPorts: [.HDMI]))
+        XCTAssertTrue(AetherPlaybackController.hasCabledDisplay(screenCount: 2, audioPorts: [.HDMI]))
+        XCTAssertTrue(AetherPlaybackController.hasCabledDisplay(screenCount: 2, audioPorts: [.bluetoothA2DP]))
+        XCTAssertFalse(AetherPlaybackController.hasCabledDisplay(screenCount: 1, audioPorts: [.bluetoothA2DP]))
+        XCTAssertFalse(AetherPlaybackController.hasCabledDisplay(screenCount: 2, audioPorts: [.airPlay]))
+    }
+    #endif
 
     func testReplacementExternalPlaybackPolicyOnlyWinsForReceiverSafeSuccessor() {
         XCTAssertTrue(AetherPlaybackController.externalPlaybackAllowed(
