@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import XCTest
 @testable import Silo
@@ -660,6 +661,82 @@ final class PlaybackMediaTransportTests: XCTestCase {
             model.retry()
             XCTAssertTrue(model.viewerChoices.nextUpAutoplayCancelled)
         }
+    }
+
+    /// iOS keeps what mixes with other apps off the lock screen, and the
+    /// remotes leave the session mixing.
+    @MainActor
+    func testATitleStartedAfterARemoteDoesNotMix() async throws {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playback, mode: .moviePlayback, options: .mixWithOthers)
+
+        let controller = try AetherPlaybackController()
+        defer { controller.stop() }
+        let epoch = controller.beginLoad(try AetherLoadSpec(
+            offlineURL: URL(fileURLWithPath: "/tmp/none.mkv"), startPosition: 0, audioOnly: false))
+        try? await controller.finishLoad(epoch)
+        XCTAssertEqual(session.category, .playback)
+        XCTAssertFalse(session.categoryOptions.contains(.mixWithOthers))
+    }
+
+    /// A seek that needs a new stream brings that one's timeline first. The
+    /// outgoing stream's last tick, placed on it, showed a time far off.
+    @MainActor
+    func testTheOutgoingStreamsLastTickIsNotPlacedOnTheNextOne() async throws {
+        let video = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "authored", withExtension: "mkv"))
+        let controller = try AetherPlaybackController()
+        defer { controller.stop() }
+        var ticks: [Double] = []
+        controller.onEvent = { if case .playerTime(let time) = $0.event { ticks.append(time) } }
+
+        let epoch = controller.beginLoad(
+            try AetherLoadSpec(offlineURL: video, startPosition: 0, audioOnly: false), shouldPlayWhenReady: false)
+        controller.clockTicked(48)
+        XCTAssertEqual(ticks, [])
+        try await controller.finishLoad(epoch)
+        ticks = []
+        controller.clockTicked(0.5)
+        XCTAssertEqual(ticks, [0.5])
+    }
+
+    /// With no other app playing, a device is chosen as one for films.
+    @MainActor
+    func testTheAirPlayListIsForFilmsWithNoOtherAppPlaying() async throws {
+        let session = AVAudioSession.sharedInstance()
+        try XCTSkipIf(session.isOtherAudioPlaying)
+        let claim = AetherAudioSessionOwnership.Claim(isHoldingAudio: { false })
+        try XCTSkipUnless(
+            AetherAudioSessionOwnership.canReleaseSharedSession(excluding: claim), "another engine holds the session")
+        try session.setCategory(.playback, mode: .default, options: .mixWithOthers)
+        await AirPlayRoute(current: { nil }).listOpened()
+        XCTAssertEqual(session.mode, .moviePlayback)
+        XCTAssertFalse(session.categoryOptions.contains(.mixWithOthers))
+        XCTAssertEqual(session.routeSharingPolicy, .longFormVideo)
+    }
+
+    /// Looking at the system's list with a TV already on starts nothing.
+    @MainActor
+    func testOnlyAnotherAirPlayDeviceCountsAsChosen() async {
+        func device(_ id: String, name: String = "TV") -> AirPlayRoute.Device { .init(id: id, name: name) }
+        func chooses(from before: AirPlayRoute.Device?, to after: AirPlayRoute.Device?) async -> Bool {
+            var now = before
+            let route = AirPlayRoute(current: { now })
+            await route.listOpened()
+            now = after
+            return await route.listClosed()
+        }
+        let fromHere = await chooses(from: nil, to: device("a"))
+        XCTAssertTrue(fromHere)
+        let another = await chooses(from: device("a"), to: device("b"))
+        XCTAssertTrue(another)
+        let same = await chooses(from: device("a"), to: device("a"))
+        XCTAssertFalse(same)
+        let renamed = await chooses(from: device("a"), to: device("a", name: "Den"))
+        XCTAssertFalse(renamed)
+        let back = await chooses(from: device("a"), to: nil)
+        XCTAssertFalse(back)
+        let none = await chooses(from: nil, to: nil)
+        XCTAssertFalse(none)
     }
 
     /// A player that closes while an AirPlay TV shows its title leaves the
