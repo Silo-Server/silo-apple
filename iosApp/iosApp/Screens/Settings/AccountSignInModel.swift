@@ -42,9 +42,14 @@ final class AccountSignInModel {
     /// Whether the server serves the account's identities at all.
     private(set) var isSupported = false
     private(set) var isLoading = false
+    /// False until a read ends with an answer, and again after a disconnect.
     private(set) var hasLoaded = false
+    /// Counts reads; only the newest one publishes, so an older or cancelled
+    /// one can't bring back what a later read or a change replaced.
+    @ObservationIgnored private var reads = 0
     /// The identity or provider an action is running for.
     private(set) var busyID: String?
+    private(set) var showsRetry = false
     var errorMessage: String?
     var resultMessage: LocalizedStringResource?
 
@@ -64,50 +69,84 @@ final class AccountSignInModel {
 
     /// Whether Settings shows the Sign-in entry: the server serves identities
     /// and has a provider this app can connect, or the account already has an
-    /// identity.
-    var showsEntry: Bool { isSupported && (!connectable.isEmpty || !identities.isEmpty) }
+    /// identity. It stays until the read after a disconnect ends, and while a
+    /// failed load leaves that open, so the page can say so.
+    var showsEntry: Bool {
+        showsRetry || (isSupported && (!connectable.isEmpty || !identities.isEmpty || errorMessage != nil || !hasLoaded))
+    }
 
     var isBusy: Bool { busyID != nil }
 
     /// Loads the providers and the account's identities. A server without
     /// external sign-in leaves the page unsupported rather than failing.
+    /// When what it serves or the identities can't be read, the page keeps the
+    /// identities it showed, says so, and offers nothing to connect: a
+    /// provider may be connected already, or its row out of date.
     func load() async {
-        guard !isLoading else { return }
+        // A result belongs to the change just made, not to a later visit.
+        resultMessage = nil
+        await read()
+    }
+
+    private func read() async {
+        reads += 1
+        let number = reads
         isLoading = true
-        defer { isLoading = false; hasLoaded = true }
-        guard let account = await tokenStore.refreshAccountIdentity() else {
-            isSupported = false
+        defer { if number == reads { isLoading = false; if !Task.isCancelled { hasLoaded = true } } }
+        let current = await tokenStore.refreshAccountIdentity()
+        guard number == reads, !Task.isCancelled else { return }
+        guard let account = current else {
+            clearPage()
             return
         }
         // The account's own server, so providers and identities never come
-        // from two different servers.
+        // from two different servers. A 404 means the document isn't served.
         let url = account.serverURL
-        async let providersRead = try? api.authProviders(serverURL: url)
-        async let oauthRead = try? api.oauthCapabilities(serverURL: url)
-        async let capabilitiesRead = try? api.externalSignInCapabilities(expectedAccount: account)
-        let (providers, oauth, capabilities) = await (providersRead, oauthRead, capabilitiesRead)
-        guard let capabilities, capabilities.supportsIdentities else {
-            isSupported = false
-            identities = []
-            canUnlink = nil
-            connectable = []
-            networkLinkKeepsPassword = false
-            return
+        let api = self.api
+        async let providersRead = APIv2Client.discoveryRead { try await api.authProviders(serverURL: url) }
+        async let oauthRead = APIv2Client.discoveryRead { try await api.oauthCapabilities(serverURL: url) }
+        async let capabilitiesRead = APIv2Client.discoveryRead {
+            try await api.externalSignInCapabilities(expectedAccount: account)
         }
+        let (providers, oauth, capabilities) = await (providersRead, oauthRead, capabilitiesRead)
+        guard number == reads, !Task.isCancelled else { return }
         do {
+            guard let capabilities = try capabilities.get(), capabilities.supportsIdentities else {
+                clearPage()
+                return
+            }
             let page = try await api.accountIdentities(expectedAccount: account)
+            guard number == reads, !Task.isCancelled else { return }
             identities = page.items
             canUnlink = page.canUnlink
+            // A failed public discovery read does not invalidate the
+            // account's own answer about its linked identities.
+            connectable = try Self.connectable(providers: providers.get()?.items ?? [], oauth: oauth.get(),
+                credentialsLinking: capabilities.supportsCredentialsLinking,
+                networkLinking: capabilities.supportsNetworkSignIn, linked: identities)
+            networkLinkKeepsPassword = capabilities.keepsPasswordOnNetworkLink
             errorMessage = nil
+            showsRetry = false
+            isSupported = true
         } catch {
+            guard number == reads, !Task.isCancelled else { return }
+            if case .success(let document) = capabilities {
+                isSupported = document?.supportsIdentities == true
+            }
             errorMessage = Self.message(for: error, action: .load)
+            connectable = []
+            showsRetry = true
         }
-        connectable = Self.connectable(providers: providers?.items ?? [], oauth: oauth,
-            credentialsLinking: capabilities.supportsCredentialsLinking,
-            networkLinking: capabilities.supportsNetworkSignIn, linked: identities)
-        networkLinkKeepsPassword = capabilities.keepsPasswordOnNetworkLink
-        // Last, so the entry never shows before the state it leads to.
-        isSupported = true
+    }
+
+    private func clearPage() {
+        isSupported = false
+        identities = []
+        canUnlink = nil
+        connectable = []
+        networkLinkKeepsPassword = false
+        errorMessage = nil
+        showsRetry = false
     }
 
     /// The external providers the account has no identity at, with how each
@@ -173,6 +212,7 @@ final class AccountSignInModel {
     func connect(_ provider: APIv2AuthProvider, password: String,
                  directory: DirectoryCredentials? = nil) async -> Bool {
         guard !isBusy else { return false }
+        showsRetry = false
         guard !password.isEmpty else {
             errorMessage = AppLanguage.string(.settingsSignInEnterSiloPassword)
             return false
@@ -197,7 +237,7 @@ final class AccountSignInModel {
                 try await link(provider, password)
             }
             resultMessage = .settingsSignInConnectedTo(SignInOptions.providerName(for: provider))
-            await load()
+            await read()
             return true
         } catch ExternalSignInError.canceled {
             return false
@@ -240,6 +280,7 @@ final class AccountSignInModel {
     func disconnect(_ identity: APIv2AccountIdentity) async -> Bool {
         guard !isBusy, let account = await tokenStore.refreshAccountIdentity() else { return false }
         busyID = identity.id
+        showsRetry = false
         errorMessage = nil
         resultMessage = nil
         defer { busyID = nil }
@@ -248,7 +289,12 @@ final class AccountSignInModel {
             resultMessage = identity.providerName.isEmpty
                 ? .settingsSignInDisconnectedFromUnnamed
                 : .settingsSignInDisconnectedFrom(identity.providerName)
-            await load()
+            // Gone, whatever the read below can tell. What is left to connect
+            // is known once the newest read ends.
+            identities.removeAll { $0.id == identity.id }
+            canUnlink = nil
+            hasLoaded = false
+            await read()
             return true
         } catch {
             errorMessage = Self.message(for: error, action: .disconnect)

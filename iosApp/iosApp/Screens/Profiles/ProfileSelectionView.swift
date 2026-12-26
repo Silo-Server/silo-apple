@@ -93,7 +93,9 @@ struct ProfileSelectionView: View {
         .task {
             MarqueeScene.shared.showActiveServer()
             MarqueeScene.shared.focus = .profiles
-            requestedByPerson = router.pickerRequestedByPerson
+            // This runs again when Change Account closes over the picker; what
+            // the person asked for the first time still stands.
+            if router.pickerRequestedByPerson { requestedByPerson = true }
             router.pickerRequestedByPerson = false
             let picker = router.profileFlowRevision
             let start = router.takePickerStart()

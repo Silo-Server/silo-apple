@@ -572,8 +572,10 @@ final class CompanionPairingCoordinator {
             try await api.approve(serverURL: server.url, bearer: token, userCode: pendingUserCode ?? "")
         } catch {
             // The approval is never re-sent, even when its answer was lost.
-            disarmWatchdog()
+            // Once the TV reported this target, the running watchdog is the
+            // next one's.
             guard !concluded, queue.first == target else { return }
+            disarmWatchdog()
             guard Self.isDefiniteRefusal(error) else {
                 // The server may have approved it after all, and the TV's
                 // late result could then be credited to the next target

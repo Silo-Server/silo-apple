@@ -48,8 +48,15 @@ struct AccountSignInView: View {
                     Label(message, systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(Color.red)
                         .accessibilityIdentifier("accountSignIn.error")
+                    if model.showsRetry {
+                        Button(.commonRetry) { Task { await model.load() } }
+                            .disabled(model.isLoading || model.isBusy)
+                            .accessibilityIdentifier("accountSignIn.retry")
+                    }
                 }
-            } else if let message = model.resultMessage {
+            }
+
+            if let message = model.resultMessage {
                 Section {
                     Label(message, systemImage: "checkmark.circle.fill")
                         .foregroundStyle(Color.siloOnSurface)

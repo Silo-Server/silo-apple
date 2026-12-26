@@ -59,7 +59,9 @@ struct ServerBranding: Equatable, Codable {
     }
 
     static func hostLabel(_ serverURL: String) -> String {
-        guard let url = URL(string: serverURL), let host = url.host else { return serverURL }
+        guard let url = URL(string: serverURL), var host = url.host else { return serverURL }
+        // `URL.host` drops an IPv6 literal's brackets; with a port it needs them.
+        if host.contains(":") { host = "[\(host)]" }
         if let port = url.port { return "\(host):\(port)" }
         return host
     }
