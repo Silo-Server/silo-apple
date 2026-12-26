@@ -161,6 +161,8 @@ struct RequestMediaResult: Codable, Identifiable, Hashable {
     let libraryContentId: String?
     /// Mutable so a follow toggle can patch the viewer's state in place.
     var request: RequestState
+    /// In a person's titles: their characters and crew jobs on this one.
+    var roles: [String]? = nil
 
     var id: String { "\(mediaType.rawValue):\(tmdbId)" }
 }
@@ -207,6 +209,26 @@ struct RequestDiscoverLayout {
     let sections: [RequestDiscoverySection]
     /// Empty from a server without layouts.
     let rowOrder: [RequestDiscoverRowRef]
+}
+
+// MARK: - A person's titles outside the library
+
+/// `GET /api/v2/capabilities/person-missing-titles`.
+struct PersonMissingTitlesCapability: Decodable {
+    let state: String
+    /// Like `RequestsFeatureStatus`, a response without it fails closed.
+    let allowed: Bool?
+
+    var isAvailable: Bool { state == "available" && allowed == true }
+}
+
+/// One page of `GET /api/v2/catalog/people/{id}/missing-titles`. It can be
+/// short, or even empty, while `page.has_more` is true.
+struct PersonMissingTitles: Decodable {
+    let items: [RequestMediaResult]
+    let page: APIv2Page
+
+    var nextCursor: String? { page.hasMore ? page.nextCursor : nil }
 }
 
 // MARK: - Detail
@@ -323,6 +345,21 @@ extension CreateRequestInput {
             overview: detail.overview,
             posterPath: detail.posterPath,
             backdropPath: detail.backdropPath
+        )
+    }
+
+    /// A request sent from a result's card. The server looks up the other IDs.
+    init(result: RequestMediaResult) {
+        self.init(
+            mediaType: result.mediaType,
+            tmdbId: result.tmdbId,
+            tvdbId: nil,
+            imdbId: nil,
+            title: result.title,
+            year: result.year,
+            overview: result.overview,
+            posterPath: result.posterPath,
+            backdropPath: result.backdropPath
         )
     }
 }

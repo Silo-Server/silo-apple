@@ -80,6 +80,24 @@ extension SiloAPI {
         }
     }
 
+    /// Whether a person's page may list titles the library doesn't have. An
+    /// older server has no such list. Nil when the check itself failed.
+    func offersPersonMissingTitles() async -> Bool? {
+        do {
+            return try await apiV2Client.personMissingTitlesCapability().isAvailable
+        } catch {
+            return EpisodeGapsService.isNotOffered(error) ? false : nil
+        }
+    }
+
+    func personMissingTitles(
+        personId: String, mediaType: RequestMediaType, cursor: String?, owner: CapturedOrdinaryRequestAuth
+    ) async throws -> PersonMissingTitles {
+        try await reprobingWhenRequestsAreOff {
+            try await apiV2Client.personMissingTitles(personId: personId, mediaType: mediaType, cursor: cursor, owner: owner)
+        }
+    }
+
     /// A requests call refused because the capability is off or the account
     /// is blocked means the cached flag may be stale: re-probe so entry
     /// points hide and an open Requests screen closes (see

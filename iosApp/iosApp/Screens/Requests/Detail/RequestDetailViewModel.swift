@@ -131,7 +131,8 @@ final class RequestDetailViewModel {
         if !needsTitleRefresh, let contentId = state?.libraryItemToOpen(contentId: detail.libraryContentId) {
             return .openInLibrary(contentId: contentId)
         }
-        if isSubmitting { return .submitting }
+        let key = RequestDetailCache.Key(mediaType: mediaType, tmdbId: tmdbId)
+        if isSubmitting || RequestsEventBus.shared.isCreateInFlight(key) { return .submitting }
         if isSubmissionUnconfirmed { return .status(.unavailable(reason: RequestErrorCopy.unconfirmedToken)) }
         if needsTitleRefresh && !canFollow { return .retry }
         // A pending title alone cannot tell us which request we may cancel.
@@ -140,7 +141,7 @@ final class RequestDetailViewModel {
         // The title annotation drops a request whose download finished but
         // hasn't reached the library, and would offer a duplicate request;
         // the user's own record still knows it's on the way.
-        if let recordState = activeRecordState { return .status(recordState) }
+        if let recordState = record?.activeRecordState { return .status(recordState) }
         return needsOwnRecordRefresh ? .retry : .request
     }
 
@@ -161,7 +162,7 @@ final class RequestDetailViewModel {
     var progress: RequestProgress? {
         let own = currentOwnRecord
         if let own,
-           activeRecordState != nil || endedRequest?.id == own.id || detail?.request.requestId == own.id {
+           own.activeRecordState != nil || endedRequest?.id == own.id || detail?.request.requestId == own.id {
             return RequestProgress(record: own)
         }
         guard let detail,
@@ -191,15 +192,6 @@ final class RequestDetailViewModel {
         }
         if let current = detail.request.requestId, current != record.id { return nil }
         return record
-    }
-
-    private var activeRecordState: RequestDisplayState? {
-        guard let record, record.outcome == .active else { return nil }
-        let state = RequestDisplayState(record: record)
-        switch state {
-        case .pending, .onTheWay: return state
-        default: return nil
-        }
     }
 
     // MARK: Follow
@@ -503,8 +495,10 @@ final class RequestDetailViewModel {
         isSubmitting = true
         followErrorIntent = nil
         mutationError = nil
+        let hold = RequestsEventBus.shared.holdCreate(.init(mediaType: mediaType, tmdbId: tmdbId))
         do {
             let record = try await api.createRequest(CreateRequestInput(detail: detail))
+            RequestsEventBus.shared.releaseCreate(hold)
             RequestsEventBus.shared.publish(record)
             submittedCount += 1
             // Re-fetch so `request` reflects authoritative server state
@@ -513,6 +507,7 @@ final class RequestDetailViewModel {
         } catch where RequestMutationFailure.isUncertain(error) {
             // Never resend: hold the CTA and let a fresh read show whether
             // the server created the request.
+            RequestsEventBus.shared.createWentUnanswered(hold)
             isSubmissionUnconfirmed = true
             isSubmitting = false
             // A read under a replaced owner says nothing about this create.
@@ -523,6 +518,7 @@ final class RequestDetailViewModel {
                 mutationError = RequestErrorCopy.unconfirmedSubmitMessage
             }
         } catch {
+            RequestsEventBus.shared.releaseCreate(hold)
             mutationError = RequestErrorCopy.message(for: error)
         }
         isSubmitting = false
@@ -535,6 +531,9 @@ final class RequestDetailViewModel {
               record.mediaType == detail.mediaType,
               record.tmdbId == detail.tmdbId,
               !isSubmitting else { return }
+        // A new request shows at once: Request must not come back while the
+        // page reads the title again.
+        if record.outcome == .active { self.record = record }
         reloadTask?.cancel()
         reloadTask = Task { await load() }
     }

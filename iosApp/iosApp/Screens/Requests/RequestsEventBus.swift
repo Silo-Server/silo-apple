@@ -37,6 +37,45 @@ final class RequestsEventBus {
     /// `lastUpdate`: the record no longer exists, so lists drop it.
     private(set) var lastRemoval: MediaRequest?
 
+    /// A create that is on its way, or whose answer got lost. A card with its
+    /// own Request must not offer the title: a second create could act twice.
+    private struct CreateHold {
+        let key: RequestDetailCache.Key
+        var unansweredSince: ContinuousClock.Instant?
+    }
+
+    /// One per create, so overlapping creates for a title can't release each
+    /// other's.
+    private var createHolds: [UUID: CreateHold] = [:]
+
+    func isCreateHeld(_ key: RequestDetailCache.Key) -> Bool {
+        createHolds.values.contains { $0.key == key }
+    }
+
+    /// The title's page waits for a request sent from a card.
+    func isCreateInFlight(_ key: RequestDetailCache.Key) -> Bool {
+        createHolds.values.contains { $0.key == key && $0.unansweredSince == nil }
+    }
+
+    func holdCreate(_ key: RequestDetailCache.Key) -> UUID {
+        let id = UUID()
+        createHolds[id] = CreateHold(key: key)
+        return id
+    }
+
+    func releaseCreate(_ id: UUID) { createHolds[id] = nil }
+
+    /// The hold stays until a read that started later says the title can be
+    /// requested. One that says it can't leaves older cards held.
+    func createWentUnanswered(_ id: UUID) { createHolds[id]?.unansweredSince = .now }
+
+    func settleCreates(_ requestable: Set<RequestDetailCache.Key>, readStartedAt: ContinuousClock.Instant) {
+        createHolds = createHolds.filter { _, hold in
+            guard requestable.contains(hold.key), let since = hold.unansweredSince else { return true }
+            return readStartedAt < since
+        }
+    }
+
     func publish(_ request: MediaRequest) {
         RequestDetailCache.shared.storeOwnRecord(request)
         lastUpdate = request
@@ -96,6 +135,7 @@ final class RequestsEventBus {
         lastUpdate = nil
         lastTitleState = nil
         lastRemoval = nil
+        createHolds = [:]
         RequestDetailCache.shared.clear()
     }
 }
