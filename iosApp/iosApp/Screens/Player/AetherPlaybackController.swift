@@ -388,6 +388,13 @@ final class AetherPlaybackController {
         _ spec: AetherLoadSpec,
         shouldPlayWhenReady: Bool = true
     ) -> LoadEpoch {
+        // One stream after another on the same AirPlay receiver, as for other
+        // audio. Taking the receiver's permission away between them, or going
+        // on without a pause, leaves AVPlayer waiting for an item for good
+        // while the receiver plays on.
+        if hasCommittedActiveLoad, activeSpec?.isForReceiver == true, spec.isForReceiver {
+            prepareForReplacement()
+        }
         generation &+= 1
         transportIntentGeneration &+= 1
         transportRestoreTask?.cancel()
@@ -489,9 +496,6 @@ final class AetherPlaybackController {
             && (requiresExplicitTransportResume || spec.declaresEmbeddedTrackExtract)
         var options = spec.options
         if usesSubtitleOverlay { options.externalSubtitles = [] }
-        // An AirPlay receiver left without an item between two streams, as on
-        // an audio or quality change, can stay on its spinner.
-        if options.nativeRemoteHLS, isOnExternalScreen { engine.prepareForItemReplacement() }
         do {
             try await engine.load(
                 url: spec.sourceURL,
