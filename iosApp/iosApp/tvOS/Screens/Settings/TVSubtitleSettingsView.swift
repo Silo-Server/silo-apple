@@ -238,6 +238,7 @@ struct TVSubtitleSettingsPane: View {
         pickerRow(
             .playerSubtitlesMoveHeight,
             focus: .subtitleHeight,
+            value: LocaleFormat.integer(height),
             selection: placementBinding(value: height) { $0.setHeight($1) }
         ) {
             TVSettingsOptions.steps(SubtitlePlacement.yRange) { LocaleFormat.integer($0) }
@@ -246,6 +247,7 @@ struct TVSubtitleSettingsPane: View {
         pickerRow(
             .playerSubtitlesMoveHorizontal,
             focus: .subtitleShift,
+            value: SubtitlePlacement.shiftLabel(placement.shift),
             selection: placementBinding(value: placement.shift) { $0.setShift($1) }
         ) {
             TVSettingsOptions.steps(SubtitlePlacement.xRange, label: SubtitlePlacement.shiftLabel)
@@ -348,15 +350,17 @@ struct TVSubtitleSettingsPane: View {
         ]
     }
 
+    /// Pass `value` where building a long list only for its label is a waste.
     private func pickerRow(
         _ title: LocalizedStringResource,
         focus: TVSettingsDetailFocus,
+        value: String? = nil,
         selection: Binding<String>,
         options: @escaping () -> [TVSettingsOption]
     ) -> some View {
         TVSettingsPickerRow(
             title: title,
-            value: TVSettingsOptions.label(for: selection.wrappedValue, in: options())
+            value: value.map { .verbatim($0) } ?? TVSettingsOptions.label(for: selection.wrappedValue, in: options())
         ) {
             presentPicker(TVSettingsPickerRequest(
                 title: title,
