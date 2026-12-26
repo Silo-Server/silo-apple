@@ -53,6 +53,30 @@ struct PlayerView: View {
     }
 }
 
+/// The player showing a TV channel: one scheduled program after another,
+/// with the channel's own controls.
+struct LiveChannelPlayerView: View {
+    let channelID: String
+
+    @State private var viewModel: PlayerViewModel?
+
+    var body: some View {
+        if let viewModel {
+            // A view model that was cleaned up cannot play again. When this
+            // view comes back with one, the screen is rebuilt on a new one.
+            MacPlayerScreen(
+                request: nil, channelID: channelID, viewModel: viewModel,
+                onNeedsNewViewModel: { self.viewModel = PlayerViewModel() }
+            )
+            .id(ObjectIdentifier(viewModel))
+        } else {
+            Color.black
+                .ignoresSafeArea()
+                .onAppear { viewModel = PlayerViewModel() }
+        }
+    }
+}
+
 private struct MacPlayerRequest {
     let contentId: String
     let preferredFileId: Int?
@@ -75,10 +99,17 @@ private struct MacPlayerRequest {
 }
 
 private struct MacPlayerScreen: View {
-    let request: MacPlayerRequest
+    /// The library title to play; nil when the player shows a channel.
+    let request: MacPlayerRequest?
+    var channelID: String? = nil
     let viewModel: PlayerViewModel
+    /// Asks the owner for a new view model in place of a disposed one.
+    var onNeedsNewViewModel: (() -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
+    /// Keeps the player on its channel while it shows one.
+    @State private var channelSession: LiveChannelSession?
+    @State private var showsChannelList = false
     /// A HUD control has keyboard focus (keyboard navigation).
     @FocusedValue(\.macPlayerHUDHasFocus) private var hudHasFocus
     /// The control-bar popover that is open, if any.
@@ -107,10 +138,27 @@ private struct MacPlayerScreen: View {
 
             if let error = viewModel.error {
                 errorView(error)
-                if request.watchPartyContext != nil {
+                if request?.watchPartyContext != nil {
                     Button(.watchPartyTitle) { showsParty = true }
                         .padding(28).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                 }
+            } else if let channelSession, channelSession.phase != .playing {
+                // The channel has no picture: its card takes the window, with
+                // the channel controls.
+                LiveChannelCard(
+                    session: channelSession,
+                    onGuide: {
+                        LiveTVStore.shared.requestFullGuide(channelID: channelSession.channelId)
+                        dismiss()
+                    },
+                    onChannels: { showsChannelList = true }
+                )
+                // The card has only native controls. Let Full Keyboard Access
+                // deliver Space and Return to its focused button.
+                MacPlayerKeyMonitor(isEnabled: !showsChannelList, controlHasFocus: true) { command in
+                    handleCommand(command)
+                }
+                .frame(width: 0, height: 0)
             } else {
                 playerSurface
 
@@ -132,7 +180,9 @@ private struct MacPlayerScreen: View {
                         isFullScreen: isFullScreen,
                         openPanel: $openPanel,
                         onToggleFullScreen: toggleFullScreen,
-                        onHeightChange: { controlBarHeight = $0 }
+                        onHeightChange: { controlBarHeight = $0 },
+                        channelSession: channelSession,
+                        onShowChannels: { showsChannelList = true }
                     )
                     .transition(.opacity)
                 }
@@ -202,7 +252,7 @@ private struct MacPlayerScreen: View {
                     .transition(.opacity)
                 }
 
-                if request.watchPartyContext != nil {
+                if request?.watchPartyContext != nil {
                     if let countdown = WatchPartySession.shared.countdown {
                         WatchPartyCountdownView(session: .shared, transition: countdown)
                     } else {
@@ -218,7 +268,7 @@ private struct MacPlayerScreen: View {
                     }
                 }
 
-                MacPlayerKeyMonitor(isEnabled: openPanel == nil && !isTrackingMenu && !showsParty, controlHasFocus: hudHasFocus == true) { command in
+                MacPlayerKeyMonitor(isEnabled: openPanel == nil && !isTrackingMenu && !showsParty && !showsChannelList, controlHasFocus: hudHasFocus == true) { command in
                     handleCommand(command)
                 }
                 .frame(width: 0, height: 0)
@@ -228,7 +278,7 @@ private struct MacPlayerScreen: View {
             // The picture runs under the title bar, so swipes there count too.
             MacPlayerTrackpadScrubCapture(
                 viewModel: viewModel,
-                isEnabled: viewModel.error == nil && !viewModel.isStartingPlayback && openPanel == nil && !isTrackingMenu
+                isEnabled: viewModel.error == nil && !viewModel.isStartingPlayback && openPanel == nil && !isTrackingMenu && !showsChannelList
             )
             .ignoresSafeArea()
         }
@@ -251,7 +301,7 @@ private struct MacPlayerScreen: View {
         }
         .onChange(of: shouldShowControls) { _, showing in
             // The pointer goes with the controls and comes back on the next move.
-            if !showing, isPointerOver {
+            if !showing, isPointerOver, !showsChannelList {
                 NSCursor.setHiddenUntilMouseMoves(true)
             }
         }
@@ -281,25 +331,58 @@ private struct MacPlayerScreen: View {
             WatchPartyRoomPanel(session: .shared, playbackEnded: viewModel.hasReachedEndOfFile)
                 .frame(minWidth: 640, minHeight: 520)
         }
+        // Keep the channel layout mounted while onAppear opens the session.
+        // Only leaving the player should close it and dispose the view model.
+        .modifier(LiveTVChannelsLayout(
+            store: .shared, channelID: channelSession?.channelId ?? channelID,
+            presented: $showsChannelList, select: { channelSession?.select($0) }
+        ))
         .onAppear {
-            if let context = request.watchPartyContext {
-                WatchPartySession.shared.bind(WatchPartyPlaybackAdapter(player: viewModel), context: context)
-                return
+            if let channelID {
+                guard channelSession == nil else { return }
+                if viewModel.needsReplacementForPresentation, let onNeedsNewViewModel {
+                    onNeedsNewViewModel()
+                    return
+                }
+                channelSession = LiveChannelSession.open(channelID, in: viewModel, store: .shared)
+            } else if let request {
+                if let context = request.watchPartyContext {
+                    WatchPartySession.shared.bind(WatchPartyPlaybackAdapter(player: viewModel), context: context)
+                    return
+                }
+                viewModel.loadAndPlay(
+                    contentId: request.contentId,
+                    preferredFileId: request.preferredFileId,
+                    pinsVersion: request.pinsVersion,
+                    preferredAudioTrackIndex: request.preferredAudioTrackIndex,
+                    preferredSubtitleTrackIndex: request.preferredSubtitleTrackIndex,
+                    startFromBeginning: request.startFromBeginning,
+                    resumePositionOverride: request.resumePositionOverride,
+                    prefersLastUsedVersion: request.prefersLastUsedVersion,
+                    offlineDownloadId: request.offlineDownloadId
+                )
             }
-            viewModel.loadAndPlay(
-                contentId: request.contentId,
-                preferredFileId: request.preferredFileId,
-                pinsVersion: request.pinsVersion,
-                preferredAudioTrackIndex: request.preferredAudioTrackIndex,
-                preferredSubtitleTrackIndex: request.preferredSubtitleTrackIndex,
-                startFromBeginning: request.startFromBeginning,
-                resumePositionOverride: request.resumePositionOverride,
-                prefersLastUsedVersion: request.prefersLastUsedVersion,
-                offlineDownloadId: request.offlineDownloadId
-            )
         }
         .onDisappear {
+            channelSession?.close()
+            channelSession = nil
             viewModel.cleanup()
+        }
+        .onChange(of: showsChannelList) { _, visible in
+            if !visible { viewModel.revealControls() }
+        }
+        // Back in front, or awake again: ask what the channel shows now. The
+        // player and its position stay while it is still the same program.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            channelSession?.verify()
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
+            channelSession?.verify()
+        }
+        // The live point and the slot's end are counted on this Mac's clock.
+        // When the clock is set, a new tune measures them again.
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemClockDidChange)) { _ in
+            channelSession?.verify()
         }
         // Pills and notices wait while this window can't be seen.
         .background(MacWindowVisibilityReader { viewModel.playerWindowVisibilityChanged($0) })
@@ -325,8 +408,8 @@ private struct MacPlayerScreen: View {
     /// The controls come in at the first frame; a later stall leaves them as
     /// they are.
     private var shouldShowControls: Bool {
-        guard !viewModel.isStartingPlayback else { return false }
-        return viewModel.showControls || !viewModel.isPlaying || openPanel != nil || isTrackingMenu
+        guard !showsChannelList, !viewModel.isStartingPlayback else { return false }
+        return viewModel.showControls || !viewModel.offersPause || openPanel != nil || isTrackingMenu
     }
 
     private var playerSurface: some View {
@@ -342,12 +425,12 @@ private struct MacPlayerScreen: View {
     }
 
     private func closePlayer() {
-        if let onCloseParty = request.onCloseParty { onCloseParty() }
+        if let onCloseParty = request?.onCloseParty { onCloseParty() }
         else { dismiss() }
     }
 
     private func handleCommand(_ command: MacPlayerCommand) {
-        if request.watchPartyContext != nil, let countdown = WatchPartySession.shared.countdown {
+        if request?.watchPartyContext != nil, let countdown = WatchPartySession.shared.countdown {
             switch command {
             case .escape: showsParty = true
             case .playPause, .confirm: WatchPartySession.shared.advance(countdown, playNow: true)
@@ -356,6 +439,10 @@ private struct MacPlayerScreen: View {
             return
         }
         switch command {
+        case .channelUp:
+            channelSession?.channelUp()
+        case .channelDown:
+            channelSession?.channelDown()
         case .playPause:
             viewModel.togglePlayPause()
         case .skipBackward:
@@ -389,7 +476,7 @@ private struct MacPlayerScreen: View {
                 // the next Escape closes the player as usual.
             } else if viewModel.dismissIntroSkipPrompt() || viewModel.dismissSegmentSkipPrompt() {
                 // The timed skip pill consumes Escape before the room or window.
-            } else if request.watchPartyContext != nil {
+            } else if request?.watchPartyContext != nil {
                 showsParty = true
             } else if isFullScreen {
                 // Leave full screen first, as other Mac players do; the next

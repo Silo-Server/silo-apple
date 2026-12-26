@@ -29,6 +29,17 @@ enum AetherDisplayContext {
         #endif
     }
 
+    #if os(tvOS)
+    /// The TV is in a picture mode that a stream has asked for.
+    @MainActor
+    static var holdsPictureMode: Bool {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .contains { $0.avDisplayManager.preferredDisplayCriteria != nil }
+    }
+    #endif
+
     /// Mirror of the panel's live EDR headroom, which is what
     /// `LoadOptions.panelIsInHDRMode` documents itself as
     /// (`currentEDRHeadroom > 1`, api.md).

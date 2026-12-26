@@ -880,27 +880,24 @@ struct TVRowFocusObserver: ViewModifier {
     }
 }
 
-/// Bridges the row's boundary up/down move commands to the host. Only
-/// attaches an `onMoveCommand` when at least one handler is supplied, so a
-/// row that should stay out of the focus path (e.g. a non-paged row)
-/// never intercepts the commands the focus engine needs for normal
-/// row-to-row movement.
+/// Bridges the row's boundary up/down move commands to the host. Without a
+/// handler there is no action, so a row that should stay out of the focus
+/// path (e.g. a non-paged row) never intercepts the commands the focus engine
+/// needs for normal row-to-row movement. A row can become the first or stop
+/// being it while it has focus, so neither may rebuild it.
 struct TVRowMoveHandler: ViewModifier {
     let onMoveUp: (() -> Void)?
     let onMoveDown: (() -> Void)?
 
-    @ViewBuilder
     func body(content: Content) -> some View {
-        if onMoveUp != nil || onMoveDown != nil {
-            content.onMoveCommand { direction in
-                switch direction {
-                case .up: onMoveUp?()
-                case .down: onMoveDown?()
-                default: break
-                }
-            }
-        } else {
-            content
+        content.onMoveCommand(perform: onMoveUp == nil && onMoveDown == nil ? nil : move)
+    }
+
+    private func move(_ direction: MoveCommandDirection) {
+        switch direction {
+        case .up: onMoveUp?()
+        case .down: onMoveDown?()
+        default: break
         }
     }
 }
@@ -910,19 +907,15 @@ extension View {
     /// row's first card. The `.userInitiated` priority is the bit that
     /// `prefersDefaultFocus(_:in:)` lacks — it makes default focus win
     /// over geometric proximity on d-pad entry. See docs/tvos-focus.md
-    /// (default focus with `.userInitiated`).
-    @ViewBuilder
+    /// (default focus with `.userInitiated`). No default while not `enabled`,
+    /// without rebuilding the row that has focus.
     func applyDefaultFirstItemFocus(
         enabled: Bool,
         binding: FocusState<String?>.Binding,
         firstItemId: String?,
         priority: DefaultFocusEvaluationPriority
     ) -> some View {
-        if enabled, let firstItemId {
-            self.defaultFocus(binding, firstItemId, priority: priority)
-        } else {
-            self
-        }
+        defaultFocus(binding, enabled ? firstItemId : nil, priority: priority)
     }
 }
 #endif

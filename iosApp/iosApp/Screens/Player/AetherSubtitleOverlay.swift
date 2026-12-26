@@ -22,6 +22,8 @@ struct AetherSubtitleOverlay: View {
     /// rise above it; positioned cues, ASS and bitmap subtitles stay where
     /// they were authored.
     var bottomObstruction: CGFloat = 0
+    /// A trailing player menu can occupy part of the raised captions' line.
+    var trailingObstruction: CGFloat = 0
 
     @State private var primary: [SubtitleCue] = []
     @State private var secondary: [SubtitleCue] = []
@@ -286,6 +288,8 @@ struct AetherSubtitleOverlay: View {
                         rendered
                             .padding(resolved.insets)
                             .padding(.horizontal, videoRect.width * 0.04)
+                            .padding(.trailing, resolved.alignment.vertical == .bottom
+                                ? max(0, trailingObstruction - videoRect.minX) : 0)
                     }
                     .frame(
                         width: videoRect.width,

@@ -800,8 +800,8 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         let calls = harness.transport.effectiveCalls()
         XCTAssertEqual(
             calls.count,
-            4,
-            "the player batch, gated keys, buffering mode, and subtitle brightness"
+            5,
+            "the player batch, gated keys, buffering mode, subtitle brightness, and the live buffer"
         )
         XCTAssertFalse(calls[0].contains(.playbackCellularPreferredQuality))
         XCTAssertTrue(calls.dropFirst().contains(SettingKey.playerCellularQualitySettings + SettingKey.playerNextUpSettings))
@@ -873,6 +873,100 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         try await waitUntil("the hold clears") { settings.heldDeviceSettingKeys.isEmpty }
     }
     #endif
+
+    // MARK: - Live TV buffer
+
+    private static func liveBufferRow(_ seconds: Int, from source: SettingSource) -> EffectiveSettingValue {
+        var scope: SettingScope?
+        if case .scope(let stored) = source { scope = stored }
+        return .init(key: SettingKey.tvLiveBufferSeconds.rawValue, value: .int(seconds), source: source, scope: scope)
+    }
+
+    /// The administrator's default applies until this device has a value, and
+    /// again once that is deleted.
+    func testTheLiveBufferFollowsTheServersDefaultUntilThisDeviceChooses() async throws {
+        let harness = try PlayerSettingsHarness()
+        let settings = harness.settings
+        harness.transport.effective = [Self.liveBufferRow(5, from: .contractDefault)]
+        await settings.refreshFromServer()
+        XCTAssertEqual(settings.liveBufferSeconds, 5)
+        XCTAssertFalse(settings.hasDeviceOverride(.liveBuffer))
+
+        // Automatic is a choice of its own.
+        settings.setLiveBufferSeconds(0)
+        await settings.flushPendingDeviceSettings()
+        XCTAssertEqual(harness.transport.writes(), [.init(key: .tvLiveBufferSeconds, value: .int(0), profileId: nil, scope: .profileDevice)])
+        XCTAssertTrue(settings.hasDeviceOverride(.liveBuffer))
+
+        harness.transport.effective = [Self.liveBufferRow(7, from: .scope(.profileDevice))]
+        await settings.refreshFromServer()
+        XCTAssertEqual(settings.liveBufferSeconds, 7, "Another client's number is kept")
+        XCTAssertFalse(settings.liveBufferFollowsProfile)
+
+        harness.transport.effective = [Self.liveBufferRow(5, from: .contractDefault)]
+        await settings.useProfileSetting(.liveBuffer)
+        XCTAssertEqual(harness.transport.scopedDeletes(), [.init(key: .tvLiveBufferSeconds, scope: .profileDevice)])
+        XCTAssertEqual(settings.liveBufferSeconds, 5)
+        XCTAssertFalse(settings.hasDeviceOverride(.liveBuffer))
+
+        // Under the profile's value the server's default is not what comes next.
+        harness.transport.effective = [Self.liveBufferRow(10, from: .scope(.profile))]
+        await settings.refreshFromServer()
+        XCTAssertEqual(settings.liveBufferSeconds, 10)
+        XCTAssertTrue(settings.liveBufferFollowsProfile)
+    }
+
+    /// What applies once this device's value is gone is known only while it
+    /// has none: the profile can have changed beneath it.
+    @MainActor
+    func testRemovingTheLiveBufferNamesTheServersDefaultOnlyWhileThatApplies() async throws {
+        let harness = try PlayerSettingsHarness()
+        let viewModel = SettingsViewModel(playerSettings: harness.settings)
+        let useProfile = AppLanguage.string(SettingsViewModel.useProfileSettingLabel)
+        let serverDefault = AppLanguage.string(
+            .settingsLiveBufferServerDefault(AppLanguage.string(.settingsLiveBufferAutomatic))
+        )
+        for (row, choice, label) in [
+            (Self.liveBufferRow(0, from: .contractDefault), serverDefault, serverDefault),
+            (Self.liveBufferRow(5, from: .scope(.profileDevice)), useProfile, AppLanguage.string(.settingsLiveBufferExtra(5))),
+            (Self.liveBufferRow(10, from: .scope(.profile)), useProfile, AppLanguage.string(.settingsLiveBufferExtra(10))),
+        ] {
+            harness.transport.effective = [row]
+            await harness.settings.refreshFromServer()
+            XCTAssertEqual(AppLanguage.string(viewModel.liveBufferInheritedLabel), choice, "\(row.source)")
+            XCTAssertEqual(AppLanguage.string(viewModel.liveBufferLabel), label, "\(row.source)")
+        }
+    }
+
+    /// Neither an older server nor one that refuses the key loses another
+    /// setting over it, and nothing of this device's stays behind.
+    func testAServerWithoutTheLiveBufferKeepsTheOtherSettings() async throws {
+        for refuses in [false, true] {
+            let harness = try PlayerSettingsHarness()
+            let hdr = EffectiveSettingValue(key: SettingKey.playerHdrEnabled.rawValue, value: .bool(false), source: .contractDefault)
+            harness.transport.effective = [hdr, Self.liveBufferRow(5, from: .scope(.profileDevice))]
+            await harness.settings.refreshFromServer()
+            XCTAssertTrue(harness.settings.hasDeviceOverride(.liveBuffer))
+            harness.settings.setHDREnabled(true)
+            await harness.settings.flushPendingDeviceSettings()
+            harness.transport.reset()
+
+            if refuses {
+                harness.transport.onEffectiveValues = { [weak transport = harness.transport] keys in
+                    transport?.effectiveError = keys.contains(.tvLiveBufferSeconds)
+                        ? .unknownSetting(key: SettingKey.tvLiveBufferSeconds.rawValue) : nil
+                }
+            } else {
+                harness.transport.revision = SettingKey.liveBufferRevision - 1
+            }
+            let result = await harness.settings.refreshFromServer()
+            XCTAssertEqual(result, .refreshed)
+            XCTAssertFalse(harness.settings.hdrEnabled, "The other settings are read")
+            XCTAssertEqual(harness.settings.liveBufferSeconds, 0)
+            XCTAssertFalse(harness.settings.hasDeviceOverride(.liveBuffer))
+            XCTAssertEqual(harness.transport.effectiveCalls().contains { $0.contains(.tvLiveBufferSeconds) }, refuses)
+        }
+    }
 
     // MARK: - Buffering quality mode
 

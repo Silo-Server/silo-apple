@@ -155,6 +155,13 @@ final class ProfilePrefsEditor {
     private struct MetadataWrite: Equatable {
         let language: String?
         let profileId: String?
+        let owner: HTTPRequestIdentity?
+    }
+
+    /// Whether `write` belongs to the account and profile this editor shows.
+    /// Profile IDs repeat across accounts, so the ID alone can't tell.
+    private func isOwn(_ write: MetadataWrite?) -> Bool {
+        write.map { $0.profileId == boundProfileId && $0.owner == boundOwner } ?? false
     }
 
     /// What the screens show in place of server-backed controls when the
@@ -164,6 +171,7 @@ final class ProfilePrefsEditor {
     static let serverUpgradeMessage: LocalizedStringResource = .settingsProfilePrefsServerUpgrade
 
     private let writer: ProfileSettingsWriter
+    private let requestIdentity: @MainActor () -> HTTPRequestIdentity?
 
     /// The profile whose values this editor currently represents. Every write
     /// captures this before its first suspension so a later session switch
@@ -195,7 +203,7 @@ final class ProfilePrefsEditor {
     var hasHeldChanges: Bool {
         heldDeviceClears.contains { $0 == subtitleIdentity($0.key) }
             || heldSubtitleEditorValues.keys.contains { $0 == subtitleIdentity($0.key) }
-            || (heldMetadataWrite.map { $0.profileId == boundProfileId } ?? false)
+            || isOwn(heldMetadataWrite)
     }
 
     /// Coalescing for the metadata language: it has a side effect the others
@@ -211,8 +219,12 @@ final class ProfilePrefsEditor {
         ProfileSettingKeys.showForcedSubtitles,
     ]
 
-    init(writer: ProfileSettingsWriter = ProfileSettingsWriter()) {
+    init(
+        writer: ProfileSettingsWriter = ProfileSettingsWriter(),
+        requestIdentity: @escaping @MainActor () -> HTTPRequestIdentity? = HTTPRequestIdentity.activeProfile
+    ) {
         self.writer = writer
+        self.requestIdentity = requestIdentity
     }
 
     /// Bind subsequent edits to the profile painted into this editor.
@@ -220,7 +232,7 @@ final class ProfilePrefsEditor {
     func bindProfile(id: String?) {
         let trimmed = id?.trimmingCharacters(in: .whitespacesAndNewlines)
         let next = trimmed.flatMap { $0.isEmpty ? nil : $0 }
-        let owner = HTTPRequestIdentity.activeProfile()
+        let owner = requestIdentity()
         if boundProfileId != next || boundOwner != owner { metadataError = nil }
         boundProfileId = next
         boundOwner = owner
@@ -286,8 +298,7 @@ final class ProfilePrefsEditor {
     @MainActor
     private func hasUnsettledEdit(for key: SettingKey) -> Bool {
         if key == ProfileSettingKeys.metadataLanguage {
-            return (pendingMetadataWrite.map { $0.profileId == boundProfileId } ?? false)
-                || (inFlightMetadataWrite.map { $0.profileId == boundProfileId } ?? false)
+            return isOwn(pendingMetadataWrite) || isOwn(inFlightMetadataWrite)
         }
         let identity = subtitleIdentity(key)
         return pendingSubtitleEditorValues[identity] != nil || inFlightSubtitleWrites.contains(identity)
@@ -309,7 +320,7 @@ final class ProfilePrefsEditor {
             setEditorValue(value, for: identity.key)
         }
         if let held = heldMetadataWrite,
-           held.profileId == boundProfileId,
+           isOwn(held),
            !hasUnsettledEdit(for: ProfileSettingKeys.metadataLanguage) {
             preferredMetadataLanguage = held.language ?? PlaybackPrefSentinel.none
         }
@@ -342,12 +353,16 @@ final class ProfilePrefsEditor {
             pendingSubtitleEditorValues[identity] = value
         }
         heldSubtitleEditorValues.removeAll()
-        let heldMetadata = heldMetadataWrite
-        heldMetadataWrite = nil
+        if isOwn(heldMetadataWrite), pendingMetadataWrite == nil {
+            // Queued like an edit while the subtitles are sent, so a newer
+            // choice replaces it and a read doesn't paint over it.
+            pendingMetadataWrite = heldMetadataWrite
+            heldMetadataWrite = nil
+        }
         saveState = nil
         await drainSubtitleWrites()
-        if let heldMetadata {
-            await saveMetadataLanguage(retrying: heldMetadata)
+        if !isSavingMetadataLanguage, let owed = pendingMetadataWrite {
+            await drainMetadataWrites(startingWith: owed)
         }
     }
 
@@ -372,7 +387,7 @@ final class ProfilePrefsEditor {
             }
         }
         if let held = heldMetadataWrite,
-           held.profileId == boundProfileId,
+           isOwn(held),
            Self.outboundLanguage(preferredMetadataLanguage) == held.language {
             if pendingMetadataWrite == held { pendingMetadataWrite = nil }
             preferredMetadataLanguage = serverValues.metadataLanguage ?? PlaybackPrefSentinel.none
@@ -422,6 +437,7 @@ final class ProfilePrefsEditor {
             showForcedSubtitles: (profile?.showForcedSubtitles ?? true) ? "on" : "off",
             metadataLanguage: metadata.isEmpty ? PlaybackPrefSentinel.none : metadata
         ))
+        showHeldValues()
     }
 
     // MARK: - Edits
@@ -459,12 +475,12 @@ final class ProfilePrefsEditor {
             saveState = .serverUpgradeRequired
             return
         }
-        let write = MetadataWrite(language: Self.outboundLanguage(value), profileId: boundProfileId)
+        let write = MetadataWrite(
+            language: Self.outboundLanguage(value), profileId: boundProfileId, owner: boundOwner
+        )
         // A new edit replaces a held one. It is sent even when it matches the
         // server value, because the held one may have reached the server.
-        if let held = heldMetadataWrite, held.profileId == boundProfileId {
-            heldMetadataWrite = nil
-        }
+        if isOwn(heldMetadataWrite) { heldMetadataWrite = nil }
         if isSavingMetadataLanguage {
             pendingMetadataWrite = write
             return
@@ -782,16 +798,6 @@ final class ProfilePrefsEditor {
         }
     }
 
-    /// Send a held metadata language again (``retryHeldChanges()``).
-    @MainActor
-    private func saveMetadataLanguage(retrying write: MetadataWrite) async {
-        if isSavingMetadataLanguage {
-            pendingMetadataWrite = write
-            return
-        }
-        await drainMetadataWrites(startingWith: write)
-    }
-
     @MainActor
     private func drainMetadataWrites(startingWith write: MetadataWrite) async {
         pendingMetadataWrite = write
@@ -815,10 +821,11 @@ final class ProfilePrefsEditor {
                 ProfileSettingKeys.metadataLanguage,
                 value: ProfileSettingsWriter.languageValue(write.language),
                 profileId: write.profileId,
+                requestIdentity: write.owner,
                 isLatest: { [weak self] in
                     guard let self else { return false }
                     return self.pendingMetadataWrite == nil
-                        && self.boundProfileId == write.profileId
+                        && self.isOwn(write)
                         && Self.outboundLanguage(self.preferredMetadataLanguage) == write.language
                 }
             )
@@ -836,7 +843,7 @@ final class ProfilePrefsEditor {
             // A newer edit landed while this was in flight; let its own pass
             // report, or this one would announce a value already superseded.
             guard Self.outboundLanguage(preferredMetadataLanguage) == write.language,
-                  boundProfileId == write.profileId else {
+                  isOwn(write) else {
                 if pendingMetadataWrite == nil { saveState = nil }
                 return
             }
@@ -851,8 +858,10 @@ final class ProfilePrefsEditor {
             // The newer value queued in `pendingMetadataWrite` reports.
             if pendingMetadataWrite == nil { saveState = nil }
         } catch is ProfileSettingsWriter.HeldChange {
+            // A newer choice queued during the last attempt replaces it.
+            if let newer = pendingMetadataWrite, newer.profileId == write.profileId, newer.owner == write.owner { return }
             heldMetadataWrite = write
-            if boundProfileId == write.profileId {
+            if isOwn(write) {
                 saveState = .held
             } else if pendingMetadataWrite == nil {
                 saveState = nil
@@ -865,7 +874,7 @@ final class ProfilePrefsEditor {
                 return
             }
             guard Self.outboundLanguage(preferredMetadataLanguage) == write.language,
-                  boundProfileId == write.profileId else {
+                  isOwn(write) else {
                 if pendingMetadataWrite == nil { saveState = nil }
                 return
             }

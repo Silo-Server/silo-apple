@@ -1577,12 +1577,7 @@ final class AudioPlayerViewModel {
                     position: AudioPlaybackTimeline.localTime(for: currentTime, in: track),
                     isPaused: !isPlaying
                 )
-                _ = try await SiloAPI.shared.apiV2Client.updatePlaybackProgress(
-                    sessionID: session.sessionId,
-                    sample: sample,
-                    installationID: authority.installationID,
-                    auth: authority.owner
-                )
+                try await authority.reportProgress(sample, for: session.sessionId)
             } catch {
                 logger.warning(
                     "playback progress failed for session \(session.sessionId, privacy: .public): \(MediaLogRedactor.sanitize(error), privacy: .public)"

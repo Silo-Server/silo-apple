@@ -44,7 +44,8 @@ struct PlayerSettingsSheet: View {
     var onDismiss: (() -> Void)? = nil
     #if os(iOS)
     var onRotate: (() -> Void)?
-    let onLockTouches: () -> Void
+    /// Nil hides the row: the live player has no touch lock.
+    var onLockTouches: (() -> Void)?
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     #endif
 
@@ -488,7 +489,7 @@ struct PlayerSettingsSheet: View {
     /// How the title plays: its speed, what follows it, and when to stop.
     private var playbackSection: some View {
         Section {
-            if !viewModel.isWatchPartyPlayback {
+            if !viewModel.isWatchPartyPlayback, !viewModel.isLiveChannelPlayback {
                 Picker(selection: Binding(
                     get: { viewModel.effectivePlaybackSpeed },
                     set: { viewModel.setPlaybackSpeed($0) }
@@ -507,7 +508,8 @@ struct PlayerSettingsSheet: View {
 
             #if os(iOS)
             qualityRow
-            if !viewModel.chapters.isEmpty, viewModel.canRequestSeek {
+            // Some of a channel's chapters have not aired yet.
+            if !viewModel.isLiveChannelPlayback, !viewModel.chapters.isEmpty, viewModel.canRequestSeek {
                 Menu {
                     PlayerChapterMenuItems(viewModel: viewModel, onChoose: onDismiss)
                 } label: {
@@ -547,17 +549,19 @@ struct PlayerSettingsSheet: View {
                 .accessibilityIdentifier("player.rotate")
             }
 
-            Button(action: onLockTouches) {
-                Label {
-                    Text(.playerControlsLockTouches)
-                } icon: {
-                    Image(systemName: "lock.fill")
+            if let onLockTouches {
+                Button(action: onLockTouches) {
+                    Label {
+                        Text(.playerControlsLockTouches)
+                    } icon: {
+                        Image(systemName: "lock.fill")
+                    }
+                    .foregroundStyle(.white)
                 }
-                .foregroundStyle(.white)
+                .accessibilityIdentifier("player.touch-lock")
             }
-            .accessibilityIdentifier("player.touch-lock")
 
-            if !viewModel.isWatchPartyPlayback { autoPlayRow }
+            if !viewModel.isWatchPartyPlayback, !viewModel.isLiveChannelPlayback { autoPlayRow }
             #endif
         } header: {
             #if os(macOS)

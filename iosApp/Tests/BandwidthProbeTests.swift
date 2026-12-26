@@ -1726,7 +1726,7 @@ private extension BandwidthProbeScheduler {
 /// the real one, it keeps the latest result it is sent, and a Test speed
 /// result clears its playback sample.
 @MainActor
-private final class FakeProbeServer: BandwidthProbeServer {
+final class FakeProbeServer: BandwidthProbeServer {
     var result: BandwidthProbeResult = .measured(.init(kbps: 115_000, lowerBound: true, bytes: 7_187_500, durationMs: 500))
     /// The download never ends until cancelled.
     var hangs = false

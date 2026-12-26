@@ -142,10 +142,10 @@ struct SubtitleSettingsView: View {
 
     private var tracksFooter: LocalizedStringResource? {
         var lines: [String] = []
-        if viewModel.subtitleMatchesSystemAppearance {
-            lines.append(AppLanguage.string(.settingsSubtitlesFollowsDevicePrefs, locale: locale))
-        } else if viewModel.prefs.serverUpgradeRequired {
+        if viewModel.prefs.serverUpgradeRequired {
             lines.append(AppLanguage.string(ProfilePrefsEditor.serverUpgradeMessage, locale: locale))
+        } else if viewModel.subtitleMatchesSystemAppearance {
+            lines.append(AppLanguage.string(.settingsSubtitlesFollowsDevicePrefs, locale: locale))
         } else if let overrideMessage = viewModel.prefs.subtitleProfileOverrideMessage {
             lines.append(AppLanguage.string(
                 .settingsSubtitlesOverrideActive(AppLanguage.string(overrideMessage, locale: locale)),

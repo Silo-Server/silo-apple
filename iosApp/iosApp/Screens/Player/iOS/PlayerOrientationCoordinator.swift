@@ -33,6 +33,22 @@ enum PlayerScreenOrientation: Equatable {
     var mask: UIInterfaceOrientationMask { self == .portrait ? .portrait : .landscape }
 }
 
+/// Only drags that start on the video can change the Live TV layout.
+enum LiveTVPictureSwipe {
+    case expand, shrink, dock
+
+    init?(translation: CGSize, fullScreen: Bool) {
+        let dy = translation.height
+        guard abs(dy) >= 64, abs(dy) > 1.25 * abs(translation.width) else { return nil }
+        if dy < 0 {
+            guard !fullScreen else { return nil }
+            self = .expand
+        } else {
+            self = fullScreen ? .shrink : .dock
+        }
+    }
+}
+
 /// Locking captures an exact orientation (including the landscape side, except
 /// on iPhone Duo, see `PlayerOrientationCoordinator.lockMask`); explicit
 /// rotation moves that lock without unlocking it. The landscape lock is
@@ -200,6 +216,22 @@ final class PlayerOrientationCoordinator {
         let landscapeSide = lockLandscape ? preferredLandscapeMask() : nil
         rotationState.activate(lockedOrientation: landscapeSide.map(lockMask))
         updateOrientationPolicy(preferredOrientation: landscapeSide ?? deviceOrientationMask())
+    }
+
+    /// Live channels have a portrait guide under the picture. Rotating this
+    /// surface must not change the viewer's lock for movies and episodes.
+    func activateLivePlayer(owner: AnyObject) {
+        activeOwner = owner
+        refreshInterfaceOrientation()
+        rotationState.activate()
+        updateOrientationPolicy(preferredOrientation: deviceOrientationMask())
+    }
+
+    func rotateLivePlayer() {
+        guard isPlayerActive else { return }
+        refreshInterfaceOrientation()
+        let target = nextPlayerOrientation
+        updateOrientationPolicy(preferredOrientation: target == .landscape ? preferredLandscapeMask() : .portrait)
     }
 
     /// An outgoing player that another has already replaced leaves the

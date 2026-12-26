@@ -133,19 +133,23 @@ struct TVHomeCustomizeOverlay: View {
             }
         }
         .task {
-            async let layoutLoad = editor.load()
-            async let prefsLoad: Void = preferences.load()
-            _ = await (layoutLoad, prefsLoad)
+            await loadPage()
             seedInitialHighlightIfNeeded()
             reclaimCompositeFocus()
         }
         .onChange(of: editor.phase) { _, phase in
+            releaseMissingGrab()
+            // A page that isn't loaded takes no edit, so its row options would do nothing.
+            if phase != .loaded, rowOptionsRowId != nil { closeRowOptions() }
             switch phase {
             case .loaded:
                 seedInitialHighlightIfNeeded()
                 normalizeHighlight()
                 reclaimCompositeFocus()
             case .failed:
+                // A failed page has no Options button, and on a library page
+                // nothing in the open popover could take focus.
+                isShowingOptions = false
                 highlighted = .footer(.retry)
                 reclaimCompositeFocus()
             case .loading:
@@ -158,6 +162,7 @@ struct TVHomeCustomizeOverlay: View {
             if let optionsRowId = rowOptionsRowId, !rows.contains(where: { $0.id == optionsRowId }) {
                 closeRowOptions()
             }
+            releaseMissingGrab()
             normalizeHighlight()
         }
         .onDisappear {
@@ -174,11 +179,10 @@ struct TVHomeCustomizeOverlay: View {
 
             let bannerErrors: [String] = {
                 var messages: [String] = []
-                if let saveError = editor.saveError {
-                    messages.append(saveError)
-                }
-                if let prefError = preferences.errorMessage, !messages.contains(prefError) {
-                    messages.append(prefError)
+                // A failed page shows its own error below.
+                for message in [editor.saveError, preferences.errorMessage].compactMap({ $0 })
+                where editor.phase != .failed(message) && !messages.contains(message) {
+                    messages.append(message)
                 }
                 return messages
             }()
@@ -658,6 +662,8 @@ struct TVHomeCustomizeOverlay: View {
         guard !isOverlayOpen, !isFinishingDone else { return }
 
         if let grabbedId = grabbedRowId {
+            // The editor takes no edit during a reload; keep the row picked up.
+            guard editor.canEditLayout else { return }
             // Drop row in place and persist the final reordered draft once.
             editor.commitDraggedOrder()
             withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.84)) {
@@ -683,15 +689,7 @@ struct TVHomeCustomizeOverlay: View {
             switch action {
             case .retry:
                 guard !editor.isRefreshing else { return }
-                Task {
-                    async let layoutLoad = editor.load()
-                    if editor.scope == .home {
-                        async let prefsLoad: Void = preferences.load()
-                        _ = await (layoutLoad, prefsLoad)
-                    } else {
-                        _ = await layoutLoad
-                    }
-                }
+                Task { await loadPage() }
             case .addRow:
                 guard editor.phase == .loaded, !editor.isResetting else { return }
                 isShowingAddRow = true
@@ -713,6 +711,17 @@ struct TVHomeCustomizeOverlay: View {
             case .done:
                 finishAndClose()
             }
+        }
+    }
+
+    /// Home's options are preferences of their own; a library page has none.
+    private func loadPage() async {
+        async let layoutLoad = editor.load()
+        if editor.scope == .home {
+            async let prefsLoad: Void = preferences.load()
+            _ = await (layoutLoad, prefsLoad)
+        } else {
+            _ = await layoutLoad
         }
     }
 
@@ -754,7 +763,10 @@ struct TVHomeCustomizeOverlay: View {
 
     // MARK: - Row Options Popover
 
+    /// The popover is drawn only for a row that exists, but the page is
+    /// disabled as soon as an ID is set.
     private func openRowOptions(for rowId: String) {
+        guard editor.canEditLayout, editor.rows.contains(where: { $0.id == rowId }) else { return }
         rowOptionsRowId = rowId
     }
 
@@ -928,6 +940,21 @@ struct TVHomeCustomizeOverlay: View {
         if case .footer = highlighted {
             highlighted = .row(first.id)
         }
+    }
+
+    /// A rejected save can take away or hide the row being moved, and a failed
+    /// load replaces the whole list with Retry. Moves and Select would then go
+    /// to a row that isn't on screen. During a reload every row is gone for a
+    /// moment, so that doesn't count.
+    private func releaseMissingGrab() {
+        guard let id = grabbedRowId else { return }
+        switch editor.phase {
+        case .loading: return
+        case .loaded: if editor.visibleRows.contains(where: { $0.id == id }) { return }
+        case .failed: break
+        }
+        editor.cancelDraggedOrder()
+        grabbedRowId = nil
     }
 
     private func normalizeHighlight() {
@@ -1252,7 +1279,8 @@ struct TVAddRowModal: View {
                     case .myCollections:
                         collectionsGrid(
                             isEmpty: editor.personalCollections.isEmpty,
-                            error: editor.personalCollectionsError
+                            error: editor.personalCollectionsError,
+                            isLoading: editor.isLoadingPickerCatalog
                         ) {
                             ForEach(editor.personalCollections) { collection in
                                 collectionCard(
