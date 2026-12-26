@@ -27,6 +27,7 @@ struct APIv2PlaybackStartBody: Encodable {
     let watchPartyPreparation: WatchPartyPreparation?
     let bandwidthEstimateSource: String?
     let learnedLimit: String?
+    let origin: String?
     let mediaTransport: String?
 
     init(_ request: PlaybackV3StartRequest, installationID: String) {
@@ -61,6 +62,7 @@ struct APIv2PlaybackStartBody: Encodable {
         )
         bandwidthEstimateSource = permitted.bandwidthEstimateSource
         learnedLimit = permitted.learnedLimit
+        origin = request.origin
     }
 }
 

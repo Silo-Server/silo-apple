@@ -111,6 +111,22 @@ struct PlaybackSettingsView: View {
                 )
             }
 
+            if viewModel.showsLiveBuffer {
+                TheatreGlassDivider()
+
+                TheatreGlassPickerRow(
+                    title: .settingsLiveBufferTitle,
+                    subtitle: .settingsLiveBufferHelp,
+                    isCustom: !viewModel.usesProfileSetting(.liveBuffer),
+                    value: viewModel.liveBufferLabel,
+                    options: [SettingsChoice(id: SettingsViewModel.useProfileSettingTag, label: viewModel.liveBufferInheritedLabel)]
+                        + viewModel.liveBufferChoices.map {
+                            SettingsChoice(id: String($0), label: SettingsViewModel.liveBufferLabel($0))
+                        },
+                    selection: playbackSelection(.liveBuffer)
+                )
+            }
+
             if let limit = viewModel.learnedConnectionLimitText {
                 TheatreGlassDivider()
                 learnedLimitRow(limit)
@@ -474,10 +490,14 @@ struct PlaybackSettingsView: View {
             isCustom: !viewModel.usesProfileSetting(setting),
             value: value,
             options: [useProfileSettingChoice] + options,
-            selection: Binding(
-                get: { viewModel.playbackSelectionTag(setting) },
-                set: { viewModel.selectPlayback($0, for: setting) }
-            )
+            selection: playbackSelection(setting)
+        )
+    }
+
+    private func playbackSelection(_ setting: ProfileBackedPlaybackSetting) -> Binding<String> {
+        Binding(
+            get: { viewModel.playbackSelectionTag(setting) },
+            set: { viewModel.selectPlayback($0, for: setting) }
         )
     }
 

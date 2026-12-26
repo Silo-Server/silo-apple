@@ -76,6 +76,15 @@ struct TVPlaybackSettingsPane: View {
             .focused(detailFocus, equals: .playbackBufferingQualityMode)
         }
 
+        if viewModel.showsLiveBuffer {
+            TVSettingsPickerRow(
+                title: .settingsLiveBufferTitle,
+                value: viewModel.liveBufferLabel,
+                isCustom: !viewModel.usesProfileSetting(.liveBuffer)
+            ) { showPicker(.liveBuffer) }
+            .focused(detailFocus, equals: .playbackLiveBuffer)
+        }
+
         if let limit = viewModel.learnedConnectionLimitText {
             Button {
                 Task { await resetLearnedLimit() }
@@ -158,9 +167,9 @@ struct TVPlaybackSettingsPane: View {
         await viewModel.resetLearnedConnectionLimit()
         if viewModel.learnedConnectionLimit == nil,
            detailFocus.wrappedValue == .playbackLearnedLimitReset {
-            detailFocus.wrappedValue = viewModel.showsBufferingQualityMode
-                ? .playbackBufferingQualityMode
-                : .playbackMaxBitrate
+            detailFocus.wrappedValue = viewModel.showsLiveBuffer
+                ? .playbackLiveBuffer
+                : viewModel.showsBufferingQualityMode ? .playbackBufferingQualityMode : .playbackMaxBitrate
         }
     }
 
@@ -390,6 +399,15 @@ struct TVPlaybackSettingsPane: View {
                     + TVSettingsOptions.maxBitrate(viewModel.maxBitrateChoicesKbps),
                 selection: selection(.maxBitrate)
             )
+        case .liveBuffer:
+            TVSettingsPickerRequest(
+                title: .settingsLiveBufferTitle,
+                options: [TVSettingsOption(id: SettingsViewModel.useProfileSettingTag, label: viewModel.liveBufferInheritedLabel)]
+                    + viewModel.liveBufferChoices.map {
+                        TVSettingsOption(id: String($0), label: SettingsViewModel.liveBufferLabel($0))
+                    },
+                selection: selection(.liveBuffer)
+            )
         case .audioLanguage:
             TVSettingsPickerRequest(
                 title: .settingsControlAudioLanguage,
@@ -433,6 +451,7 @@ struct TVPlaybackSettingsPane: View {
     enum PickerKind {
         case resolution
         case maxBitrate
+        case liveBuffer
         case audioLanguage
         case stillWatching
         case skipInterval(SeekMedia, SeekDirection)

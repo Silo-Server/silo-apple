@@ -1,0 +1,954 @@
+#if os(tvOS)
+import SwiftUI
+import UIKit
+
+/// The guide's rows: the channels, which stay in place, and their programs,
+/// which scroll in time.
+///
+/// Both are collection views. In a SwiftUI grid every cell takes part in each
+/// step of focus, whether it changes or not, and that alone took longer than a
+/// frame. Here a step touches the cell it leaves and the one it enters. The
+/// cells still draw SwiftUI views.
+struct TVLiveTVGuideGrid: UIViewControllerRepresentable {
+    /// A control of the grid that can have focus.
+    enum Target: Hashable {
+        case channel(String), block(String)
+
+        var channelID: String {
+            switch self {
+            case .channel(let id): id
+            case .block(let id): LiveTVGuideBlock.channelId(ofBlock: id)
+            }
+        }
+    }
+
+    static let channelColumnWidth: CGFloat = 340
+    static let rowHeight: CGFloat = 84
+    /// Between two cells, and between the channels and their programs.
+    fileprivate static let gap = CGSize(width: 6, height: 10)
+    fileprivate static let columnGap: CGFloat = 10
+    fileprivate static let focusScale: CGFloat = 1.015
+
+    static func width(of interval: TimeInterval) -> CGFloat {
+        max(0, CGFloat(interval / 60) * 9)
+    }
+
+    let guide: LiveTVGuideWindow
+    let store: LiveTVStore
+    let format: LiveTVFormat
+    let now: Date
+    /// The block each channel shows now, by channel.
+    let onNow: [String: String]
+    let scroll: LiveTVGridScroll
+    let focus: TVLiveTVGridFocus
+    /// The row to rest at while nothing has brought one on screen: a list can
+    /// begin far down the lineup.
+    let restingRow: Int?
+    @Binding var selection: LiveTVProgramSelection?
+    let watch: (LiveTVChannel) -> Void
+    /// Focus went to another cell, or left the grid.
+    let onFocusMove: () -> Void
+
+    func makeUIViewController(context: Context) -> TVLiveTVGridController {
+        TVLiveTVGridController(grid: self, environment: context.environment)
+    }
+
+    func updateUIViewController(_ controller: TVLiveTVGridController, context: Context) {
+        controller.update(self, environment: context.environment)
+    }
+
+    static func dismantleUIViewController(_ controller: TVLiveTVGridController, coordinator: ()) {
+        controller.leave()
+    }
+}
+
+/// Where focus is in the grid, which the focus system owns there.
+@MainActor
+@Observable
+final class TVLiveTVGridFocus {
+    /// Focus is somewhere in the grid. It changes only when focus enters or
+    /// leaves, so a view can read it without being built on each step.
+    fileprivate(set) var isInside = false
+    /// The control that has focus.
+    @ObservationIgnored fileprivate(set) var target: TVLiveTVGuideGrid.Target?
+    /// Where focus enters the grid, from whichever side it comes.
+    @ObservationIgnored var entry: TVLiveTVGuideGrid.Target?
+    /// The time the viewer is looking at while focus is on a program.
+    @ObservationIgnored var time: TVLiveTVTimeFocus?
+    @ObservationIgnored fileprivate weak var controller: TVLiveTVGridController?
+
+    /// Between two cells. Focus outside the grid does not follow a request made in it.
+    func move(to target: TVLiveTVGuideGrid.Target) { controller?.moveFocus(to: target) }
+    /// Shows the row of `target` near the top and the grid from `x` on, without
+    /// moving focus.
+    func show(_ target: TVLiveTVGuideGrid.Target, row: Int, x: CGFloat) { controller?.show(target, row: row, x: x) }
+    func scrollToStart() { controller?.scrollToStart() }
+}
+
+// MARK: - Controller
+
+/// `vertical` scrolls the channels and programs, and `horizontal` in it the
+/// programs. The focus system takes a held arrow over to scroll fast, which it
+/// does well only in a view that scrolls one way. The collection views do not
+/// scroll: they lie over the part on screen and draw what belongs there.
+final class TVLiveTVGridController: UIViewController, UICollectionViewDelegate {
+    private typealias Target = TVLiveTVGuideGrid.Target
+
+    private var grid: TVLiveTVGuideGrid
+    private var environment: EnvironmentValues
+    /// The guide's rows with their short programs grouped, as they are drawn.
+    private var rows: [LiveTVGuideChannelRow] = []
+    private var rowIndex: [String: Int] = [:]
+    private var playing: String?
+    /// Goes up when cells have to be set up again. The ones that wait off
+    /// screen are set up as they appear.
+    private var revision = 0
+    /// The only cell that may take focus while the page moves it.
+    private var claimed: Target?
+
+    private let vertical = UIScrollView()
+    private let horizontal = UIScrollView()
+    private let programLayout = TVLiveTVProgramLayout()
+    private let channelLayout = TVLiveTVChannelLayout()
+    private lazy var channels = Self.collectionView(channelLayout)
+    private lazy var programs = Self.collectionView(programLayout)
+    private var channelSource: UICollectionViewDiffableDataSource<Int, String>!
+    private var programSource: UICollectionViewDiffableDataSource<String, String>!
+    private let nowLine = UIView()
+    /// Asked for before the grid had a size.
+    private var awaited: (target: Target, row: Int, x: CGFloat)?
+    private let pageEnd = UIHostingController<TVLiveTVGridEnd?>(rootView: nil)
+    /// Leads focus to `entry` from controls that stand to the side of it.
+    private let entryGuide = UIFocusGuide()
+
+    init(grid: TVLiveTVGuideGrid, environment: EnvironmentValues) {
+        self.grid = grid
+        self.environment = environment
+        super.init(nibName: nil, bundle: nil)
+        grid.focus.controller = self
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    private static func collectionView(_ layout: UICollectionViewLayout) -> UICollectionView {
+        let view = TVLiveTVCellList(frame: .zero, collectionViewLayout: layout)
+        view.backgroundColor = .clear
+        view.contentInsetAdjustmentBehavior = .never
+        view.isScrollEnabled = false
+        view.clipsToBounds = false
+        return view
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        let channel = UICollectionView.CellRegistration<TVLiveTVGridCell, String> { [weak self] cell, _, id in
+            self?.configure(cell, as: .channel(id))
+        }
+        let program = UICollectionView.CellRegistration<TVLiveTVGridCell, String> { [weak self] cell, _, id in
+            self?.configure(cell, as: .block(id))
+        }
+        channelSource = UICollectionViewDiffableDataSource(collectionView: channels) {
+            $0.dequeueConfiguredReusableCell(using: channel, for: $1, item: $2)
+        }
+        programSource = UICollectionViewDiffableDataSource(collectionView: programs) {
+            $0.dequeueConfiguredReusableCell(using: program, for: $1, item: $2)
+        }
+        channels.delegate = self
+        programs.delegate = self
+        for scroll in [vertical, horizontal] {
+            scroll.delegate = self
+            scroll.showsVerticalScrollIndicator = false
+            scroll.showsHorizontalScrollIndicator = false
+        }
+        // It keeps clear of the edges of the screen for all that is in it. A
+        // cell that knew of them would move its content off its place.
+        vertical.contentInsetAdjustmentBehavior = .always
+        horizontal.contentInsetAdjustmentBehavior = .never
+        // Behind the cells: their fill is thin enough to show the line, and
+        // titles stay in front of it.
+        nowLine.backgroundColor = UIColor(Color.red.opacity(0.85))
+        nowLine.isUserInteractionEnabled = false
+        horizontal.addSubview(nowLine)
+        horizontal.addSubview(programs)
+        vertical.addSubview(channels)
+        vertical.addSubview(horizontal)
+        pageEnd.view.backgroundColor = .clear
+        addChild(pageEnd)
+        vertical.addSubview(pageEnd.view)
+        pageEnd.didMove(toParent: self)
+        view.addSubview(vertical)
+        view.addLayoutGuide(entryGuide)
+        NSLayoutConstraint.activate([
+            entryGuide.topAnchor.constraint(equalTo: view.topAnchor),
+            entryGuide.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            entryGuide.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            entryGuide.heightAnchor.constraint(equalToConstant: 1),
+        ])
+        apply(replacing: nil)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let isFirst = vertical.bounds.isEmpty
+        layOut()
+        if isFirst, !vertical.bounds.isEmpty {
+            scrollToStart()
+            if let awaited { show(awaited.target, row: awaited.row, x: awaited.x) }
+            awaited = nil
+        }
+        rest()
+        follow()
+    }
+
+    /// The room of the scroll views. They go on under the edges of the screen,
+    /// and what is in `vertical` has its origin inside them.
+    private func layOut() {
+        let column = TVLiveTVGuideGrid.channelColumnWidth, safe = view.safeAreaInsets
+        let width = view.bounds.width - column, time = timeOffset
+        vertical.frame = view.bounds
+        horizontal.contentInset = isRightToLeft ? UIEdgeInsets(top: 0, left: safe.left, bottom: 0, right: 0)
+            : UIEdgeInsets(top: 0, left: 0, bottom: 0, right: safe.right)
+        horizontal.frame = CGRect(x: isRightToLeft ? -safe.left : column, y: 0, width: width, height: programLayout.rowsHeight)
+        horizontal.contentSize = programLayout.collectionViewContentSize
+        // Offsets count from the left, and time from the right in a mirrored grid.
+        if timeOffset != time { scroll(toTime: time) }
+        let x = TVLiveTVGuideGrid.width(of: grid.now.timeIntervalSince(grid.guide.start))
+        nowLine.isHidden = grid.now < grid.guide.start || grid.now >= grid.guide.end
+        nowLine.frame = CGRect(x: (isRightToLeft ? horizontal.contentSize.width - x : x) - 1.5, y: 0,
+                               width: 3, height: programLayout.rowsHeight)
+    }
+
+    // MARK: Updates
+
+    func update(_ new: TVLiveTVGuideGrid, environment: EnvironmentValues) {
+        let old = grid
+        grid = new
+        self.environment = environment
+        new.focus.controller = self
+        guard isViewLoaded else { return }
+        apply(replacing: old)
+        rest()
+        updateEntryGuide()
+    }
+
+    private var isRightToLeft: Bool { environment.layoutDirection == .rightToLeft }
+    private var isEnabled: Bool { environment.isEnabled }
+
+    private func apply(replacing old: TVLiveTVGuideGrid?) {
+        let direction: UISemanticContentAttribute = isRightToLeft ? .forceRightToLeft : .forceLeftToRight
+        for list in [view!, vertical, horizontal, channels, programs] where list.semanticContentAttribute != direction {
+            list.semanticContentAttribute = direction
+        }
+        channelLayout.isRightToLeft = isRightToLeft
+        programLayout.isRightToLeft = isRightToLeft
+        let playing = grid.store.stream.channel?.id
+        let isNewGuide = old == nil || old?.guide != grid.guide
+        if isNewGuide {
+            // A data source refuses two cells with one id, which a guide's
+            // source can send.
+            rows = grid.guide.rows.map { row in
+                var row = row, seen = Set<String>()
+                row.blocks = row.gridBlocks(shorterThan: LiveTVGuideBlock.shortProgram).filter { seen.insert($0.id).inserted }
+                return row
+            }
+            rowIndex = Dictionary(uniqueKeysWithValues: rows.enumerated().map { ($1.id, $0) })
+            programLayout.set(rows: rows, startOffset: grid.guide.startOffset, start: grid.guide.start, end: grid.guide.end)
+            channelLayout.set(count: rows.count, startOffset: grid.guide.startOffset)
+            applySnapshots()
+        }
+        if isNewGuide || old?.onNow != grid.onNow || old?.format != grid.format || playing != self.playing {
+            self.playing = playing
+            revision += 1
+            for case let cell as TVLiveTVGridCell in channels.visibleCells + programs.visibleCells { refresh(cell) }
+        }
+        layOut()
+        follow()
+    }
+
+    private func applySnapshots() {
+        var channel = NSDiffableDataSourceSnapshot<Int, String>()
+        channel.appendSections([0])
+        channel.appendItems(rows.map(\.id))
+        channelSource.apply(channel, animatingDifferences: false)
+        var program = NSDiffableDataSourceSnapshot<String, String>()
+        program.appendSections(rows.map(\.id))
+        for row in rows { program.appendItems(row.blocks.map(\.id), toSection: row.id) }
+        programSource.apply(program, animatingDifferences: false)
+    }
+
+    // MARK: Cells
+
+    private func block(_ id: String) -> (row: LiveTVGuideChannelRow, block: LiveTVGuideBlock)? {
+        guard let index = rowIndex[LiveTVGuideBlock.channelId(ofBlock: id)],
+              let block = rows[index].blocks.first(where: { $0.id == id }) else { return nil }
+        return (rows[index], block)
+    }
+
+    private func refresh(_ cell: TVLiveTVGridCell) {
+        if let target = cell.target, cell.revision != revision { configure(cell, as: target) }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        guard let cell = cell as? TVLiveTVGridCell else { return }
+        refresh(cell)
+        if collectionView === programs { placeLabel(of: cell) }
+    }
+
+    private func configure(_ cell: TVLiveTVGridCell, as target: Target) {
+        cell.revision = revision
+        switch target {
+        case .channel(let id):
+            guard let index = rowIndex[id] else { return }
+            cell.show(.channel(TVLiveTVChannelFace(channel: rows[index].channel, playing: playing == id)),
+                      as: target)
+        case .block(let id):
+            guard let (row, block) = block(id) else { return }
+            let summary = block.shortProgramCount == 0 ? block.program?.mediaItemId.flatMap { grid.guide.summaries[$0] } : nil
+            cell.show(.program(TVLiveTVProgramFace(
+                block: block, channel: row.channel, isNow: grid.onNow[row.id] == id, summary: summary,
+                format: grid.format, place: cell.place
+            )), as: target)
+            placeLabel(of: cell)
+        }
+    }
+
+    /// Pins the label of a cell the leading edge passes through. Focus makes
+    /// the cell larger, and more of it is past the edge then.
+    private func placeLabel(of cell: TVLiveTVGridCell) {
+        let past = isRightToLeft ? cell.frame.maxX - horizontal.bounds.maxX : horizontal.bounds.minX - cell.frame.minX
+        let scale = cell.target == grid.focus.target ? TVLiveTVGuideGrid.focusScale : 1, middle = cell.frame.width / 2
+        cell.pinLabel(past: max(0, middle - (middle - past) / scale))
+    }
+
+    // MARK: Scrolling
+
+    /// How far the programs are scrolled in time.
+    private var timeOffset: CGFloat {
+        isRightToLeft ? horizontal.contentSize.width - horizontal.bounds.maxX : horizontal.bounds.minX
+    }
+
+    private func scroll(toTime time: CGFloat) {
+        let room = horizontal.bounds.inset(by: horizontal.contentInset).width
+        let leading = min(max(0, time), max(0, horizontal.contentSize.width - room))
+        horizontal.contentOffset.x = isRightToLeft
+            ? horizontal.contentSize.width - horizontal.bounds.width - leading : leading
+    }
+
+    private func scroll(toRow row: Int) {
+        let room = vertical.bounds.inset(by: vertical.adjustedContentInset).height
+        let top = CGFloat(max(0, row - 2)) * TVLiveTVGuideGrid.rowHeight
+        vertical.contentOffset.y = min(top, max(0, vertical.contentSize.height - room))
+    }
+
+    func scrollToStart() { scroll(toTime: 0) }
+
+    func show(_ target: TVLiveTVGuideGrid.Target, row: Int, x: CGFloat) {
+        view.layoutIfNeeded()
+        guard !vertical.bounds.isEmpty else { return awaited = (target, row, x) }
+        // Focus can be back on it already. The viewer finds the grid as they left it then.
+        let seen = vertical.bounds.inset(by: vertical.adjustedContentInset)
+        if target == grid.focus.target, let frame = cell(for: target)?.frame,
+           frame.minY >= seen.minY, frame.maxY <= seen.maxY { return }
+        scroll(toTime: x)
+        scroll(toRow: row)
+        view.layoutIfNeeded()
+    }
+
+    /// Nothing else brings rows on screen while focus is not in a guide that
+    /// begins far down the list.
+    private func rest() {
+        guard let row = grid.restingRow, !grid.focus.isInside, !vertical.bounds.isEmpty,
+              vertical.bounds.minY < CGFloat(grid.guide.startOffset) * TVLiveTVGuideGrid.rowHeight else { return }
+        scroll(toRow: row)
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        if scrollView === vertical || scrollView === horizontal { follow() }
+    }
+
+    /// Lays the collection views over what is on screen, and a little more for
+    /// focus to move to.
+    private func follow() {
+        guard !vertical.bounds.isEmpty else { return }
+        placePageEnd()
+        let step = TVLiveTVGuideGrid.width(of: LiveTVGuideLoader.step)
+        let part = CGRect(x: horizontal.bounds.minX, y: vertical.bounds.minY,
+                          width: horizontal.bounds.width, height: vertical.bounds.height)
+            .insetBy(dx: -TVLiveTVGuideGrid.gap.width, dy: -TVLiveTVGuideGrid.rowHeight)
+            .intersection(CGRect(origin: .zero, size: programLayout.collectionViewContentSize))
+        guard !part.isNull else { return }
+        programs.frame = part
+        programs.contentOffset = part.origin
+        channels.frame = CGRect(x: isRightToLeft ? horizontal.frame.maxX : 0, y: part.minY,
+                                width: TVLiveTVGuideGrid.channelColumnWidth, height: part.height)
+        channels.contentOffset.y = part.minY
+        guard timeOffset != grid.scroll.x || grid.scroll.window.stepCount == 0 else { return }
+        for case let cell as TVLiveTVGridCell in programs.visibleCells { placeLabel(of: cell) }
+        grid.scroll.update(x: timeOffset, viewportWidth: horizontal.bounds.width, stepWidth: step)
+    }
+
+    /// The end of the rows read so far asks for the next ones as it comes near.
+    private func placePageEnd() {
+        let isNear = grid.guide.hasMoreChannels
+            && vertical.bounds.maxY >= programLayout.rowsHeight - 5 * TVLiveTVGuideGrid.rowHeight
+        let content = isNear ? TVLiveTVGridEnd(
+            count: rows.count, locale: environment.locale, isEnabled: isEnabled, store: grid.store
+        ) : nil
+        if pageEnd.rootView != content { pageEnd.rootView = content }
+        let below = programLayout.rowsHeight + SiloTheme.largePadding
+        let safe = view.safeAreaInsets, width = view.bounds.width - safe.left - safe.right
+        pageEnd.view.frame = CGRect(x: 0, y: below, width: width, height: TVLiveTVGridEnd.height)
+        let size = CGSize(width: width, height: below + (isNear ? TVLiveTVGridEnd.height : 0))
+        if vertical.contentSize != size { vertical.contentSize = size }
+    }
+
+    // MARK: Focus
+
+    override var preferredFocusEnvironments: [UIFocusEnvironment] {
+        (claimed ?? grid.focus.entry).flatMap(cell(for:)).map { [$0] } ?? super.preferredFocusEnvironments
+    }
+
+    /// The cell of a control on screen. A few more are built than can be seen.
+    private func cell(for target: Target) -> UICollectionViewCell? {
+        let cell = switch target {
+        case .channel(let id): channelSource.indexPath(for: id).flatMap(channels.cellForItem)
+        case .block(let id): programSource.indexPath(for: id).flatMap(programs.cellForItem)
+        }
+        guard let cell, cell.convert(cell.bounds, to: vertical).intersects(vertical.bounds) else { return nil }
+        return cell
+    }
+
+    func moveFocus(to target: TVLiveTVGuideGrid.Target) {
+        guard isEnabled, grid.focus.target != target, cell(for: target) != nil,
+              let system = UIFocusSystem.focusSystem(for: view) else { return }
+        claimed = target
+        system.requestFocusUpdate(to: self)
+        system.updateFocusIfNeeded()
+        claimed = nil
+    }
+
+    /// Up and Down lead to the program at the same time on the next channel,
+    /// however wide it is, and Left to the program's own channel. The focus
+    /// system makes every move itself: it is only given one place to go.
+    private func canFocus(_ target: Target) -> Bool {
+        guard isEnabled else { return false }
+        if let claimed { return target == claimed }
+        if let current = grid.focus.target {
+            if case .channel = current, case .channel = target { return true }
+            if current.channelID == target.channelID { return true }
+            if case .channel = current { return false }
+        } else if !grid.focus.isInside, let entry = grid.focus.entry, cell(for: entry) != nil {
+            return target == entry
+        } else if grid.focus.entry == nil, UIFocusSystem.focusSystem(for: view)?.focusedItem == nil {
+            // Focus is nowhere as the page opens, and the focus system picks a
+            // place itself. In a mirrored guide it took a cell here, and its
+            // scroll to that cell went on after the page had shown the right one.
+            return false
+        }
+        // A held arrow can leave the cell it was on behind, and focus is on no
+        // cell of the grid then. The viewer is still at the same time.
+        guard let time = grid.focus.time?.time else { return true }
+        guard case .block(let id) = target else { return false }
+        // The clock can move the guide on past the time of a program that is still on.
+        guard let row = block(id)?.row,
+              let there = TVLiveTVTimeFocus(time: max(time, grid.guide.start)).target(in: row.blocks[...]),
+              let frame = programSource.indexPath(for: there).flatMap(programLayout.layoutAttributesForItem)?.frame,
+              frame.maxX > horizontal.bounds.minX, frame.minX < horizontal.bounds.maxX else { return true }
+        return id == there
+    }
+
+    private func target(in list: UICollectionView, at path: IndexPath) -> Target? {
+        list === channels ? channelSource.itemIdentifier(for: path).map(Target.channel)
+            : programSource.itemIdentifier(for: path).map(Target.block)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, canFocusItemAt indexPath: IndexPath) -> Bool {
+        target(in: collectionView, at: indexPath).map(canFocus) ?? false
+    }
+
+    /// The grid goes, with focus in it or not. The next one starts anew.
+    func leave() {
+        guard grid.focus.controller === self else { return }
+        grid.focus.target = nil
+        grid.focus.isInside = false
+        entryGuide.preferredFocusEnvironments = []
+    }
+
+    override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
+        super.didUpdateFocus(in: context, with: coordinator)
+        let isInside = context.nextFocusedItem.map { contains($0) } ?? false
+        let cell = context.nextFocusedItem as? TVLiveTVGridCell
+        let target = isInside ? cell?.target : nil, moved = target != grid.focus.target
+        grid.focus.target = target
+        for case let cell as TVLiveTVGridCell in [context.previouslyFocusedItem, context.nextFocusedItem] {
+            if case .block = cell.target { placeLabel(of: cell) }
+        }
+        if grid.focus.isInside != isInside { grid.focus.isInside = isInside }
+        updateEntryGuide()
+        if moved { grid.onFocusMove() }
+    }
+
+    private func updateEntryGuide() {
+        entryGuide.isEnabled = isEnabled && !grid.focus.isInside
+        entryGuide.preferredFocusEnvironments = [self]
+    }
+
+    // MARK: Actions
+
+    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        collectionView.deselectItem(at: indexPath, animated: false)
+        guard let target = target(in: collectionView, at: indexPath) else { return }
+        switch target {
+        case .channel(let id):
+            if let index = rowIndex[id] { grid.watch(rows[index].channel) }
+        case .block(let id):
+            guard let (row, block) = block(id) else { return }
+            let now = grid.store.serverNow
+            if grid.store.usesLiveGuide && !(block.start <= now && now < block.end) {
+                grid.selection = LiveTVProgramSelection(channel: row.channel, block: block)
+            } else {
+                grid.watch(row.channel)
+            }
+        }
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath], point: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        let store = grid.store, locale = grid.format.locale
+        let channel: LiveTVChannel, block: LiveTVGuideBlock?
+        switch indexPaths.first.flatMap({ target(in: collectionView, at: $0) }) {
+        case .channel(let id):
+            guard let index = rowIndex[id] else { return nil }
+            channel = rows[index].channel
+            block = grid.onNow[id] == nil ? nil : store.nowAndNext(for: id).now
+        case .block(let id):
+            guard let found = self.block(id) else { return nil }
+            (channel, block) = (found.row.channel, found.block)
+        case nil:
+            return nil
+        }
+        let isWaiting = collectionView === programs
+            && block.map { $0.id == grid.onNow[channel.id] && !$0.hasListing && !$0.isUnlisted } == true
+        let watch = UIAction(title: AppLanguage.string(.tvMenuWatch, locale: locale),
+                             image: UIImage(systemName: isWaiting ? "clock" : "play.fill")) { [weak self] _ in
+            self?.grid.watch(channel)
+        }
+        let details = block.map { block in
+            UIAction(title: AppLanguage.string(.tvMenuDetails, locale: locale),
+                     image: UIImage(systemName: "info.circle")) { [weak self] _ in
+                self?.grid.selection = LiveTVProgramSelection(channel: channel, block: block)
+            }
+        }
+        let favorite = UIAction(
+            title: AppLanguage.string(channel.favorite ? .tvMenuRemoveFavorite : .tvMenuAddFavorite, locale: locale),
+            image: UIImage(systemName: channel.favorite ? "star.slash" : "star")
+        ) { _ in
+            Task { await store.setFavorite(channelId: channel.id, favorite: !channel.favorite) }
+        }
+        return UIContextMenuConfiguration(actionProvider: { _ in UIMenu(children: [watch, details, favorite].compactMap { $0 }) })
+    }
+}
+
+/// A list that something else scrolls. The focus system hands a held arrow to
+/// the innermost list that is long enough, even one with scrolling disabled,
+/// and stops there. The focus system does not see this one as a list. It gets
+/// the cells on screen, and no others: a list builds what it is asked for.
+private final class TVLiveTVCellList: UICollectionView {
+    private final class Cells: NSObject, UIFocusItemContainer {
+        private weak var list: TVLiveTVCellList?
+
+        init(of list: TVLiveTVCellList) { self.list = list }
+
+        var coordinateSpace: UICoordinateSpace { list ?? UIView() }
+        func focusItems(in rect: CGRect) -> [UIFocusItem] {
+            guard let list, rect.intersects(list.bounds) else { return [] }
+            return list.focusItems(in: rect.intersection(list.bounds))
+        }
+    }
+
+    private lazy var cells = Cells(of: self)
+
+    override var focusItemContainer: UIFocusItemContainer? { cells }
+}
+
+/// What a hosting controller of its own does not get from the page around it
+/// is handed on here.
+private struct TVLiveTVGridEnd: View, Equatable {
+    /// Holds a spinner, or a button to try again.
+    static let height: CGFloat = 100
+
+    let count: Int
+    let locale: Locale
+    let isEnabled: Bool
+    let store: LiveTVStore
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.count == rhs.count && lhs.locale == rhs.locale && lhs.isEnabled == rhs.isEnabled
+    }
+
+    var body: some View {
+        LiveTVPageEnd(store: store, view: .fullGuide, count: count)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .environment(\.locale, locale)
+            .disabled(!isEnabled)
+    }
+}
+
+// MARK: - Layout
+
+/// Rows of one height, each at its place in the whole lineup, so that earlier
+/// ones can arrive above the viewer without moving anything. While new rows
+/// arrive, the collection view can still ask for as many as it had.
+private class TVLiveTVRowLayout: UICollectionViewLayout {
+    fileprivate(set) var startOffset = 0
+    fileprivate(set) var count = 0
+    /// The places are mirrored here: the collection view leaves them as they are.
+    var isRightToLeft = false { didSet { if isRightToLeft != oldValue { invalidateLayout() } } }
+
+    /// Down to the last row. Every row has its place, read or not.
+    var rowsHeight: CGFloat { CGFloat(startOffset + count) * TVLiveTVGuideGrid.rowHeight }
+
+    func y(ofRow row: Int) -> CGFloat { CGFloat(startOffset + row) * TVLiveTVGuideGrid.rowHeight }
+
+    func rows(in rect: CGRect) -> Range<Int> {
+        guard rect.minY.isFinite, rect.maxY.isFinite else { return 0..<0 }
+        let first = Int((rect.minY / TVLiveTVGuideGrid.rowHeight).rounded(.down)) - startOffset
+        let last = Int((rect.maxY / TVLiveTVGuideGrid.rowHeight).rounded(.up)) - startOffset
+        let lower = min(max(0, first), count)
+        return lower..<max(lower, min(count, last))
+    }
+}
+
+private final class TVLiveTVChannelLayout: TVLiveTVRowLayout {
+    func set(count: Int, startOffset: Int) {
+        self.count = count
+        self.startOffset = startOffset
+        invalidateLayout()
+    }
+
+    override var collectionViewContentSize: CGSize { CGSize(width: TVLiveTVGuideGrid.channelColumnWidth, height: rowsHeight) }
+
+    override func layoutAttributesForItem(at path: IndexPath) -> UICollectionViewLayoutAttributes? {
+        let attributes = UICollectionViewLayoutAttributes(forCellWith: path)
+        let gap = TVLiveTVGuideGrid.columnGap
+        attributes.frame = CGRect(x: isRightToLeft ? gap : 0, y: y(ofRow: path.item),
+                                  width: TVLiveTVGuideGrid.channelColumnWidth - gap, height: TVLiveTVGuideGrid.rowHeight)
+            .insetBy(dx: 0, dy: TVLiveTVGuideGrid.gap.height / 2)
+        return attributes
+    }
+
+    override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
+        rows(in: rect).filter { $0 < collectionView?.numberOfItems(inSection: 0) ?? 0 }
+            .compactMap { layoutAttributesForItem(at: IndexPath(item: $0, section: 0)) }
+    }
+}
+
+/// A section for each channel, its programs as wide as they are long.
+private final class TVLiveTVProgramLayout: TVLiveTVRowLayout {
+    private var guideRows: [LiveTVGuideChannelRow] = []
+    private var start = Date.distantPast
+    private var end = Date.distantPast
+
+    func set(rows: [LiveTVGuideChannelRow], startOffset: Int, start: Date, end: Date) {
+        guideRows = rows
+        count = rows.count
+        self.startOffset = startOffset
+        self.start = start
+        self.end = end
+        invalidateLayout()
+    }
+
+    private func x(_ date: Date) -> CGFloat { TVLiveTVGuideGrid.width(of: date.timeIntervalSince(start)) }
+
+    override var collectionViewContentSize: CGSize { CGSize(width: x(end), height: rowsHeight) }
+
+    override func layoutAttributesForItem(at path: IndexPath) -> UICollectionViewLayoutAttributes? {
+        guard guideRows.indices.contains(path.section), guideRows[path.section].blocks.indices.contains(path.item) else { return nil }
+        let block = guideRows[path.section].blocks[path.item]
+        let attributes = UICollectionViewLayoutAttributes(forCellWith: path)
+        // The shortest program can have focus too, on the way to the next channel.
+        let gap = TVLiveTVGuideGrid.gap, width = max(gap.width + 1, x(block.end) - x(block.start))
+        attributes.frame = CGRect(x: isRightToLeft ? x(end) - x(block.end) : x(block.start), y: y(ofRow: path.section),
+                                  width: width, height: TVLiveTVGuideGrid.rowHeight).insetBy(dx: gap.width / 2, dy: gap.height / 2)
+        return attributes
+    }
+
+    override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
+        let from = isRightToLeft ? x(end) - rect.maxX : rect.minX, to = from + rect.width
+        guard let list = collectionView else { return nil }
+        return rows(in: rect).filter { $0 < list.numberOfSections }.flatMap { row in
+            guideRows[row].blocks.indices.prefix(list.numberOfItems(inSection: row)).compactMap { item in
+                let block = guideRows[row].blocks[item]
+                guard x(block.end) > from, x(block.start) < to else { return nil }
+                return layoutAttributesForItem(at: IndexPath(item: item, section: row))
+            }
+        }
+    }
+}
+
+// MARK: - Cells
+
+/// Where a program's label stands in its cell.
+@MainActor
+@Observable
+final class TVLiveTVLabelPlace {
+    /// How much of the cell is past the leading edge.
+    fileprivate(set) var hidden: CGFloat = 0
+    /// The label fits beside that on one line, so it only has to move. Any
+    /// other is laid out again in the room it has left, on each frame.
+    fileprivate(set) var hasRoom = true
+}
+
+private final class TVLiveTVGridCell: UICollectionViewCell {
+    enum Face: Equatable {
+        case channel(TVLiveTVChannelFace), program(TVLiveTVProgramFace)
+    }
+
+    private(set) var target: TVLiveTVGuideGrid.Target?
+    var revision = 0
+    let place = TVLiveTVLabelPlace()
+    /// What the cell last drew, so it is set up again only for a change.
+    private var face: Face?
+    private var labelWidth: CGFloat?
+
+    func show(_ face: Face, as target: TVLiveTVGuideGrid.Target) {
+        self.target = target
+        guard self.face != face else { return }
+        self.face = face
+        labelWidth = nil
+        pinLabel(past: 0)
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        setNeedsUpdateConfiguration()
+    }
+
+    /// Keeps the label in the visible part of the cell.
+    func pinLabel(past width: CGFloat) {
+        guard width != place.hidden, case .program(let face) = face else { return }
+        if width > 0, labelWidth == nil { labelWidth = face.labelWidth }
+        // Bold text is wider than what was measured.
+        let hasRoom = width == 0 || bounds.width - width >= labelWidth ?? 0 && !UIAccessibility.isBoldTextEnabled
+        if hasRoom != place.hasRoom { place.hasRoom = hasRoom }
+        place.hidden = width
+    }
+
+    override func updateConfiguration(using state: UICellConfigurationState) {
+        backgroundConfiguration = .clear()
+        guard let face else { return }
+        contentConfiguration = UIHostingConfiguration {
+            Group {
+                switch face {
+                case .channel(let face): face.focused(state.isFocused)
+                case .program(let face): face.focused(state.isFocused)
+                }
+            }
+            .scaleEffect(state.isHighlighted ? 0.98 : 1)
+            .animation(.easeOut(duration: SiloTheme.fastDuration), value: state.isHighlighted)
+        }
+        .margins(.all, 0)
+    }
+
+    /// Nothing in a cell takes focus, so there is nothing to look for in it.
+    override var focusItemContainer: UIFocusItemContainer? { nil }
+
+    /// The layout knows the size of every cell. Asking instead measures its text.
+    override func preferredLayoutAttributesFitting(
+        _ layoutAttributes: UICollectionViewLayoutAttributes
+    ) -> UICollectionViewLayoutAttributes { layoutAttributes }
+
+    // Worked out when VoiceOver asks, not for every cell that scrolls in.
+    override var accessibilityLabel: String? {
+        get {
+            switch face {
+            case .channel(let face): face.accessibilityLabel
+            case .program(let face): face.accessibilityLabel
+            case nil: nil
+            }
+        }
+        set {}
+    }
+
+    override var accessibilityHint: String? {
+        get { if case .channel(let face) = face { face.accessibilityHint } else { nil } }
+        set {}
+    }
+}
+
+private struct TVLiveTVChannelFace: View, Equatable {
+    let channel: LiveTVChannel
+    let playing: Bool
+    var isFocused = false
+
+    func focused(_ isFocused: Bool) -> Self {
+        var face = self
+        face.isFocused = isFocused
+        return face
+    }
+
+    @MainActor var accessibilityLabel: String { AppLanguage.string(.tvChannelWatch(channel.displayName)) }
+    @MainActor var accessibilityHint: String? { channel.isUnplayable ? AppLanguage.string(.tvLiveUnplayable) : nil }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            LiveTVChannelTile(channel: channel, size: 60)
+            LiveTVChannelLabel(
+                channel: channel,
+                numberFont: .system(size: 23, weight: .semibold),
+                nameFont: .system(size: 26, weight: .semibold),
+                highlighted: isFocused
+            )
+            .minimumScaleFactor(0.82)
+            if playing {
+                Image(systemName: "waveform")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(isFocused ? Color.black : .white)
+            }
+            if channel.favorite {
+                Image(systemName: "star.fill")
+                    .font(.system(size: 20))
+                    .foregroundStyle(isFocused ? Color.black : .yellow)
+            }
+            Spacer(minLength: 0)
+        }
+        // The header says why once the row has focus.
+        .opacity(channel.isUnplayable && !isFocused ? 0.45 : 1)
+        .padding(.horizontal, 8)
+        .frame(width: TVLiveTVGuideGrid.channelColumnWidth - TVLiveTVGuideGrid.columnGap,
+               height: TVLiveTVGuideGrid.rowHeight - TVLiveTVGuideGrid.gap.height)
+        .background(isFocused ? Color.white : .clear, in: RoundedRectangle(cornerRadius: 12))
+        .scaleEffect(isFocused ? TVLiveTVGuideGrid.focusScale : 1)
+    }
+}
+
+private struct TVLiveTVProgramFace: View, Equatable {
+    /// A cell at least this wide carries its program's picture.
+    private static let thumbnailCellWidth: CGFloat = 380
+
+    let block: LiveTVGuideBlock
+    let channel: LiveTVChannel
+    let isNow: Bool
+    let format: LiveTVFormat
+    let place: TVLiveTVLabelPlace
+    private var label: TVLiveTVProgramLabel
+    private var isFocused = false
+
+    init(
+        block: LiveTVGuideBlock, channel: LiveTVChannel, isNow: Bool, summary: LiveTVProgramSummary?,
+        format: LiveTVFormat, place: TVLiveTVLabelPlace
+    ) {
+        self.block = block
+        self.channel = channel
+        self.isNow = isNow
+        self.format = format
+        self.place = place
+        label = TVLiveTVProgramLabel(
+            title: block.gridTitle(locale: format.locale)
+                ?? AppLanguage.string(.tvGuideNothingScheduled, locale: format.locale),
+            line: block.shortProgramCount == 0 ? block.program.flatMap(format.episodeLine) : nil,
+            mark: block.detailProgram?.mark(onNow: isNow), isUnlisted: block.isUnlisted,
+            pictureURL: summary?.backdropUrl?.liveTVNonblank, thumbhash: summary?.backdropThumbhash
+        )
+    }
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.block == rhs.block && lhs.channel == rhs.channel && lhs.isNow == rhs.isNow
+            && lhs.format == rhs.format && lhs.label == rhs.label && lhs.isFocused == rhs.isFocused
+    }
+
+    func focused(_ isFocused: Bool) -> Self {
+        var face = self
+        face.isFocused = isFocused
+        face.label.isFocused = isFocused
+        return face
+    }
+
+    @MainActor var accessibilityLabel: String { format.accessibilityLabel(for: block, channel: channel, isOnNow: isNow) }
+
+    private var width: CGFloat { TVLiveTVGuideGrid.width(of: block.end.timeIntervalSince(block.start)) }
+    /// The room the label takes on one line, with its insets.
+    var labelWidth: CGFloat { label.width + 2 * Self.inset }
+    private static let inset: CGFloat = 14
+
+    var body: some View {
+        // Pin the label inside the visible part of a long program.
+        let hidden = min(place.hidden, max(0, width - TVLiveTVGuideGrid.gap.width)), available = width - hidden
+        ZStack(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(fill)
+            if available >= 110 {
+                label.showing(picture: available >= Self.thumbnailCellWidth)
+                    .equatable()
+                    .padding(.horizontal, Self.inset)
+                    .padding(.leading, place.hasRoom ? 0 : hidden)
+                    .offset(x: place.hasRoom ? hidden : 0)
+            }
+        }
+        .frame(width: max(0, width - TVLiveTVGuideGrid.gap.width), height: TVLiveTVGuideGrid.rowHeight - TVLiveTVGuideGrid.gap.height)
+        .scaleEffect(isFocused ? TVLiveTVGuideGrid.focusScale : 1)
+    }
+
+    private var fill: Color {
+        if isFocused { return Color.white }
+        if !block.hasListing { return Color.white.opacity(0.04) }
+        return Color.white.opacity(isNow ? 0.2 : 0.1)
+    }
+}
+
+/// A program's words and picture. The edge of the grid moves it in its cell,
+/// which is no reason to write it again.
+private struct TVLiveTVProgramLabel: View, Equatable {
+    let title: String
+    let line: String?
+    let mark: LiveTVMark?
+    let isUnlisted: Bool
+    var pictureURL: String?
+    let thumbhash: String?
+    var isFocused = false
+
+    /// Never less than what it takes: a few points more do no harm.
+    var width: CGFloat {
+        func width(of text: String, _ font: UIFont) -> CGFloat { (text as NSString).size(withAttributes: [.font: font]).width }
+        var title = width(of: title, .systemFont(ofSize: 26, weight: .semibold))
+        if let mark { title += 32 + width(of: AppLanguage.string(mark.name).uppercased(), .systemFont(ofSize: 18, weight: .heavy)) }
+        let words = max(title, line.map { width(of: $0, .systemFont(ofSize: 23)) } ?? 0)
+        return (words + (pictureURL == nil ? 0 : 128 + 14)).rounded(.up) + 4
+    }
+
+    func showing(picture: Bool) -> Self {
+        guard !picture else { return self }
+        var label = self
+        label.pictureURL = nil
+        return label
+    }
+
+    var body: some View {
+        HStack(spacing: 14) {
+            if let pictureURL {
+                LiveTVProgramArtwork(url: pictureURL, thumbhash: thumbhash, targetWidth: 128)
+                    .frame(width: 128, height: 72)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: title)
+                    .font(.system(size: 26, weight: .semibold))
+                    .marked(mark, orElse: .nowhere)
+                    .minimumScaleFactor(0.85)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .layoutPriority(1)
+                if let line {
+                    Text(verbatim: line)
+                        .font(.system(size: 23))
+                        .opacity(0.75)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .foregroundStyle(isFocused ? Color.black : Color.white.opacity(isUnlisted ? 0.6 : 1))
+    }
+}
+#endif
