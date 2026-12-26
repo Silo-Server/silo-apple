@@ -95,6 +95,22 @@ enum HeroBackdropPalette {
         cachedTints(for: url)?.base
     }
 
+    /// Base tints by ThumbHash, nil for an invalid one.
+    @MainActor private static var thumbhashTintCache: [String: Color?] = [:]
+
+    /// The base tint of artwork from its ThumbHash, without loading the
+    /// artwork: within about 5 of 255 of `tintColor(for:)`, close enough for
+    /// a faint wash. `nil` when there is no valid ThumbHash.
+    @MainActor static func tintColor(forThumbhash thumbhash: String?) -> Color? {
+        guard let thumbhash else { return nil }
+        if let cached = thumbhashTintCache[thumbhash] { return cached }
+        let tint = ThumbHashImageCache.shared.image(for: thumbhash)
+            .flatMap { samplePixels(from: $0) }
+            .flatMap { sample(pixels: $0)?.base.color }
+        thumbhashTintCache.updateValue(tint, forKey: thumbhash)
+        return tint
+    }
+
     /// Fetch and sample a tint color for the given URL. Returns `nil`
     /// if the image can't be loaded or sampled — callers should fall
     /// back to the app background.

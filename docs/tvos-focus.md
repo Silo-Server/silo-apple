@@ -68,11 +68,17 @@ actionable item can be a real focus target.
   every scroll frame then updates every row, which made navigation noticeably
   slower on older Apple TVs.
 
+- Rows that come in above the one with focus push it down, and neither focus
+  nor the scroll position follows. Hold the focused row where it is, as
+  `TVSkylineSectionFeed.keepFocusedRow` does when a Live TV row reaches Home
+  late. Only a page the viewer has just opened and not touched starts over on
+  its new first card.
+
 Good local examples:
 
 - `TVCatalogGrid`
 - `TVLibraryCollectionsView`
-- `TVForYouDropdown`
+- `TVRootDropdown`
 - `TVProfileDropdown`
 - `TVEpisodeRail` (Series carousel: native cards pinned to the leading edge)
 
@@ -254,6 +260,15 @@ key. Filter opens on the first available facet and remembers the facet when
 returning from its values. Check that Up from the top row stays in the
 panel and Menu returns to the button that opened it.
 
+A page that opens its own panel over its content, like the channel filter in the
+Live guide, publishes `TVPagePanelOpenKey`, and the shell disables the bar
+while the panel is open. The bar sits outside the page, so disabling the page's
+own content does not stop Up from the panel's first row from reaching a tab.
+Explicit bar claims, such as the focus watchdog's last-resort repair, lift that
+lock until the panel closes. Only publish it for a panel that reliably claims
+focus when it opens: with the bar disabled, a failed claim leaves nothing focused
+until that last-resort repair, about ten seconds later.
+
 The bar's own menus stay mounted when closed, so dwell-opening one does not
 mount a new panel subtree. A closed menu is invisible but still covers the page, and
 while it stays enabled the focus engine treats page controls under it as
@@ -275,7 +290,7 @@ menu, never to the page. The shell keeps the page out of reach of native focus
 while bar focus rests on one of them (`isPageBehindMenu`), so before the preview
 opens a Down click has no native target and the tab's move handler opens and
 enters the menu. A swipe fires no move handler; it enters once the preview is
-up. Home, Calendar, and Search have no menu and Down goes to the page.
+up. Home, Calendar, Live, and Search have no menu and Down goes to the page.
 Turning off hit testing does not stop every control from holding focus, so page
 placeholders and `ErrorView` also step aside on `isTVPageBehindMenu`.
 
@@ -326,6 +341,77 @@ as well, so queued layout callbacks cannot focus a page that has been left.
 
 Returning from a card's detail page still restores the launching card. Ordinary
 Up/Down navigation remains owned by the native focus engine.
+
+Live is the exception. Its lineup can hold thousands of channels, so the
+menu, Back and other tabs return to the channel and time the viewer left
+(`LiveTVStore.tvPlace`).
+
+Guide and On Now are switched on the page, first in the row of controls.
+Up is no way back to it from deep in a lineup, so Back goes from the list to the
+switch, and from the switch to the top bar. After the first Back the time button and
+the docked player are disabled until focus moves on (`returnsToList`), so Down
+returns to the channel the viewer left. Choosing a view enters its list there.
+
+While a channel plays in the dock, Play/Pause on the page returns to it full
+screen, whatever has focus. Without one it opens the focused program's details.
+
+The guide opens on the channel, so Down goes from one channel to the next. A
+viewer who was among the programs returns to the program
+(`TVLiveTVListingEntry.onProgram`).
+
+## The Guide's Grid
+
+The channels and programs of the guide are two collection views
+(`TVLiveTVGuideGrid`). In a SwiftUI grid, each step of focus made every built
+cell take part in it.
+
+The page binds the whole grid to one focus value,
+`.focused($focus, equals: .grid(nil))`. Setting that value is the only way in
+from another control: a focus request made in UIKit is ignored while something
+outside the grid has focus. The grid then goes to `TVLiveTVGridFocus.entry`.
+Between its own cells it moves focus itself (`move(to:)`).
+
+Up and Down keep the time the viewer is looking at, whatever the lengths of the
+programs. The focus system makes the move, and the grid only says which cells
+can take focus (`canFocus`): in another row, the program at that time.
+
+When an arrow is held, the focus system stops stepping after a while and scrolls
+the list itself. It takes the innermost list that is long enough, even one with
+scrolling disabled, and does it well only where the list scrolls one way. So the
+channels and programs stand in a view that scrolls down, the programs also in
+one that scrolls in time, and the collection views lie over the part on screen.
+They offer their cells as a plain view would (`TVLiveTVCellList`), which keeps
+them from being taken for the list.
+
+What changes with each step is kept in an observable (`Following`), not in state
+of the page. The page's body would run for every step otherwise.
+
+The guide can begin anywhere in a long lineup. Its rows stand at their place in
+the whole lineup, with empty space above the first one read, so earlier rows
+arrive without moving the focused one. They are asked for when focus is a dozen
+rows below them (`loadEarlierRows`), in the On Now grid too, where a row is
+three or four cards.
+
+An arrow held through all of them must not end in the controls or the top bar.
+Near the first row read, and only while the rows above are being read,
+everything above the list is disabled (`LiveTVStore.holdsUp`), the view switch
+with it, so Back leads straight to the bar.
+
+## Status Over a Picture
+
+A banner that only says what is on must not take focus. The picture keeps one
+focus target that owns the arrows, and the banner draws no buttons until the
+viewer opens the controls (`LiveTVStreamView.takesFocus`). A banner that took
+focus swallowed every channel press for as long as it showed.
+
+Once the viewer opens the controls, Up and Down only move among them: between
+the rewind bar (`LiveTVRewindBar`) and the row. They change the channel again
+when the controls are gone. The row of a failed channel is the exception. It
+comes by itself, and the viewer goes on to the next channel from it.
+
+A row of buttons that appears together with a full screen cover is entered at
+its first button. Claims made in `onAppear`, and even a turn later, come too
+early and are lost. Move the first landing instead (`LiveTVRowLanding`).
 
 ## Debugging Checklist
 
