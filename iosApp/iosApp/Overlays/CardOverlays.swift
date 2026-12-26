@@ -541,6 +541,9 @@ private struct OverlayBadgeView: View {
         let block = context.length(preset.paddingBlock) + borderWidth
         let gap = context.length(compact ? min(2, preset.iconGap) : preset.iconGap)
         let layout = stackRating ? AnyLayout(VStackLayout(spacing: gap)) : AnyLayout(HStackLayout(spacing: gap))
+        // On everything drawn in the text colour: a wordmark icon can be the
+        // badge's only text. A source chip is its own solid fill.
+        let textShadow = BadgeShadow(shadow: preset.textShadow, scale: context.scale)
         return layout {
             if let iconImage {
                 uploadedImage(iconImage, height: context.length(preset.iconSize))
@@ -548,20 +551,21 @@ private struct OverlayBadgeView: View {
                 if preset.sourceChips {
                     sourceChipView(sourceChip, color: badge.accent ?? .white, fit: stackRating)
                 } else {
-                    label(sourceChip, color: foreground).minimumScaleFactor(0.5)
+                    label(sourceChip, color: foreground).minimumScaleFactor(0.5).modifier(textShadow)
                 }
             } else if showIcon, let iconId = badge.iconId {
                 OverlayIcon(
                     iconId: iconId, size: context.length(preset.iconSize), tint: foreground,
                     fitWordmark: statusRoom != nil && compact
                 )
+                .modifier(textShadow)
             }
             if let text {
                 // A cut score ("6.") misleads, so a bare score never truncates.
                 label(text, color: foreground)
                     .fixedSize(horizontal: scoreOnly && !stackRating, vertical: false)
                     .minimumScaleFactor(stackRating ? 0.5 : 1)
-                    .modifier(BadgeShadow(shadow: preset.textShadow, scale: context.scale))
+                    .modifier(textShadow)
             }
         }
         // A border sits outside the padding, as CSS draws it. A rail tab has

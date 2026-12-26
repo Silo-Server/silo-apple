@@ -463,6 +463,31 @@ final class ProfileHomeLayoutTests: XCTestCase {
         XCTAssertTrue(secondDone)
     }
 
+    /// Home shows a refused Hide Row or Move to Top in an alert. Customize
+    /// Home uses the same editor and must not show it a second time.
+    @MainActor
+    func testFailedQuickActionDoesNotFollowIntoTheEditor() async throws {
+        let (stub, api, identity) = try await makeLayoutAPI(
+            serverId: "layout-test", serverURL: "https://layout.example"
+        )
+        let editor = await makeReorderEditor(stub: stub, api: api, identity: identity)
+        stub.sequence(path: "/api/v2/profile/sections", [
+            .json(200, #"{"items":[]}"#),
+            .json(403, #"{"title":"Forbidden","status":403,"detail":"Not allowed"}"#),
+            .json(200, #"{"items":[]}"#),
+        ])
+
+        let result = await editor.performQuickAction { $0.setHidden(true, id: "sec-a") }
+        XCTAssertFalse(result.succeeded)
+        XCTAssertNotNil(result.errorMessage)
+        XCTAssertEqual(editor.rows.map(\.hidden), [false, false, false])
+
+        await editor.load()
+        XCTAssertNil(editor.saveError)
+        let done = await editor.waitForPendingSaves()
+        XCTAssertTrue(done, "the first Done tap closes the editor")
+    }
+
     @MainActor
     func testPerformQuickActionAbortsWhenIdentityChanges() async throws {
         let (stub, api, identity) = try await makeLayoutAPI(
