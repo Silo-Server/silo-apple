@@ -2,6 +2,17 @@ import XCTest
 @testable import Silo
 
 final class HeroBackdropPaletteTests: XCTestCase {
+    @MainActor
+    func testTintSurvivesCacheChurnAndInvalidHashes() throws {
+        let hash = "1QcSHQRnh493V4dIh4eXh1h4kJUI"
+        let expected = try XCTUnwrap(HeroBackdropPalette.tintColor(forThumbhash: hash))
+        for i in 0..<1024 {
+            XCTAssertNil(HeroBackdropPalette.tintColor(forThumbhash: "invalid!\(i)"))
+        }
+        XCTAssertNil(HeroBackdropPalette.tintColor(forThumbhash: nil))
+        XCTAssertEqual(HeroBackdropPalette.tintColor(forThumbhash: hash), expected)
+    }
+
     func testDarkBlueAudioCoverProducesALegibleControlAccent() {
         let blue = HeroBackdropPalette.RGB(r: 0, g: 0, b: 0.05)
         let accent = blue.boostedForAudioAccent()
