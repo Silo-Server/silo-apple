@@ -301,7 +301,7 @@ struct HUDSubtitlesPane: View {
                 }
                 if let note = timingNote(entry, canSync: timing.canSync) {
                     Text(note.text)
-                        .font(.system(size: 17))
+                        .font(.system(size: viewModel.isLiveChannelPlayback ? 19 : 17))
                         .foregroundStyle(note.color)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -318,9 +318,12 @@ struct HUDSubtitlesPane: View {
     private func timingNote(_ entry: SubtitleSyncModel.Entry, canSync: Bool) -> (text: String, color: Color)? {
         if let error = entry.error { return (error, Color.siloErrorInk) }
         if let result = entry.result {
+            if viewModel.isLiveChannelPlayback {
+                return (result.text, result.isWarning ? Color.siloWarning : .white.opacity(0.82))
+            }
             return (result.text, result.isWarning ? Color.siloWarning.opacity(0.9) : .white.opacity(0.55))
         }
-        if canSync, !entry.isInProgress { return (entry.actionNote, .white.opacity(0.45)) }
+        if canSync, !entry.isInProgress { return (entry.actionNote, .white.opacity(viewModel.isLiveChannelPlayback ? 0.78 : 0.45)) }
         return nil
     }
 

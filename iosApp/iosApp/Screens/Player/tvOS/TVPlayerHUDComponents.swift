@@ -1,6 +1,10 @@
 #if os(tvOS)
 import SwiftUI
 
+extension EnvironmentValues {
+    @Entry var isTVChannelMenu = false
+}
+
 /// The presenting controls are disabled while the menu owns focus. Give the
 /// new rows a turn to mount, including when tvOS returns from sleep.
 struct HUDPaneEntry: ViewModifier {
@@ -27,6 +31,7 @@ struct HUDPaneEntry: ViewModifier {
 struct HUDMenuList<Content: View>: View {
     @ViewBuilder let content: () -> Content
     @State private var contentHeight: CGFloat?
+    @Environment(\.isTVChannelMenu) private var isChannel
 
     var body: some View {
         ScrollView {
@@ -37,13 +42,14 @@ struct HUDMenuList<Content: View>: View {
         }
         .frame(width: 530, height: min(contentHeight ?? 540, 540))
         .padding(20)
-        .tvPlayerGlassPanel(isDialog: false)
+        .tvPlayerGlassPanel(isDialog: false, tint: isChannel ? .black.opacity(0.4) : nil)
     }
 }
 
 // MARK: - Shared column header
 
 struct HUDPaneColumn<Content: View>: View {
+    @Environment(\.isTVChannelMenu) private var isChannel
     let header: LocalizedStringResource
     let containsRows: Bool
     let content: () -> Content
@@ -57,9 +63,9 @@ struct HUDPaneColumn<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: containsRows ? 8 : 14) {
             Text(header)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: isChannel ? 17 : 14, weight: .semibold))
                 .tracking(1.6)
-                .foregroundStyle(.white.opacity(0.5))
+                .foregroundStyle(.white.opacity(isChannel ? 0.82 : 0.5))
                 .textCase(.uppercase)
                 .padding(.leading, containsRows ? 14 : 0)
             content()
@@ -403,6 +409,7 @@ struct HUDTrackRowLabel: View {
     let isSelected: Bool
 
     @Environment(\.isFocused) private var isFocused
+    @Environment(\.isTVChannelMenu) private var isChannel
 
     var body: some View {
         HStack(alignment: .center, spacing: 14) {
@@ -439,8 +446,8 @@ struct HUDTrackRowLabel: View {
 
     private func detail(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 17))
-            .foregroundStyle(isFocused ? .black.opacity(0.62) : .white.opacity(0.55))
+            .font(.system(size: isChannel ? 19 : 17))
+            .foregroundStyle(isFocused ? .black.opacity(isChannel ? 0.84 : 0.62) : .white.opacity(isChannel ? 0.82 : 0.55))
             .lineLimit(1)
     }
 }

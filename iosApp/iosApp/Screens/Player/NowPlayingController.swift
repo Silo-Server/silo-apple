@@ -134,6 +134,10 @@ final class NowPlayingController {
         /// in that state reports work the system will never see happen.
         /// Defaults to actionable for a host that has not declared otherwise.
         var hasActiveLoad: () -> Bool = { true }
+        /// A live stream has no length: the system shows it as live, without
+        /// a scrub bar, and offers skips only while there is something to rewind.
+        var isLive = false
+        var canSkip: () -> Bool = { true }
     }
 
     private enum Destination: Equatable {
@@ -315,8 +319,10 @@ final class NowPlayingController {
         duration: Double,
         position: Double,
         isPlaying: Bool,
+        artist: String? = nil,
         playbackRate: Double = 1
     ) {
+        nowPlayingInfo[MPMediaItemPropertyArtist] = artist
         let safeDuration = duration.isFinite ? max(0, duration) : 0
         let safePosition = position.isFinite ? max(0, position) : 0
         let safeRate = playbackRate.isFinite && playbackRate > 0 ? playbackRate : 1
@@ -337,6 +343,7 @@ final class NowPlayingController {
         nowPlayingInfo[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? playbackRate : 0
         nowPlayingInfo[MPNowPlayingInfoPropertyDefaultPlaybackRate] = playbackRate
         nowPlayingInfo[MPNowPlayingInfoPropertyMediaType] = NSNumber(value: mediaKind.rawValue)
+        nowPlayingInfo[MPNowPlayingInfoPropertyIsLiveStream] = handlers?.isLive == true ? true : nil
         publishNowPlayingInfo()
         updateCommandAvailability()
     }
@@ -441,7 +448,7 @@ final class NowPlayingController {
             handlers.seek(max(0, handlers.currentTime() - interval))
         }
 
-        center.changePlaybackPositionCommand.isEnabled = true
+        center.changePlaybackPositionCommand.isEnabled = handlers?.isLive != true
         addTarget(to: center.changePlaybackPositionCommand) { [weak self] event in
             guard let handlers = self?.handlers,
                   let event = event as? MPChangePlaybackPositionCommandEvent else {
@@ -504,6 +511,9 @@ final class NowPlayingController {
 
     private func updateCommandAvailability() {
         guard drivesBoundCenters, let center = commandCenter else { return }
+        let canSkip = handlers?.canSkip() ?? true
+        center.skipForwardCommand.isEnabled = canSkip
+        center.skipBackwardCommand.isEnabled = canSkip
         center.stopCommand.isEnabled = handlers?.stop != nil
         center.nextTrackCommand.isEnabled = handlers.map {
             $0.next != nil && $0.isNextEnabled()

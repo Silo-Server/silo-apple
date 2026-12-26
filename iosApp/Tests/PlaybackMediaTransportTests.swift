@@ -751,6 +751,17 @@ final class PlaybackMediaTransportTests: XCTestCase {
         XCTAssertEqual(PlaybackTransportChoice.forStart(watchParty: true, airPlayRoute: true, directOnly: true), .advised)
     }
 
+    /// A channel goes on while its start waits, and a viewer changing
+    /// channels waits on every step.
+    func testAChannelsStartWaitsForNoDirectPath() {
+        func start(airPlay: Bool = false) -> PlaybackTransportChoice {
+            .forStart(watchParty: false, airPlayRoute: airPlay, directOnly: false, channel: true)
+        }
+        XCTAssertEqual(start(), .advisedNow)
+        XCTAssertEqual(start(airPlay: true), .fixed(.regular))
+        XCTAssertEqual(PlaybackTransportChoice.forReplan(viewerAsked: true, watchParty: false, start: start()), .advisedNow)
+    }
+
     /// A replan the app starts itself keeps the transport of the plan it
     /// replaces. A party whose start is fixed names that instead. On a
     /// Direct-only device a party's start is not fixed, and its replans are
