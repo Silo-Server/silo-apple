@@ -6486,8 +6486,7 @@ class PlayerViewModel {
         Task { await setSubtitleAppearance(next) }
     }
 
-    /// A preset from a remote control. It replaces any place the viewer chose,
-    /// as it did before subtitles could be moved.
+    /// A preset from a remote control. It replaces any place the viewer chose.
     func setSubtitlePosition(_ position: SubtitlePositionPreset) {
         settings.stageSubtitlePlacement(SubtitlePlacement(preset: position, x: nil, y: nil))
     }

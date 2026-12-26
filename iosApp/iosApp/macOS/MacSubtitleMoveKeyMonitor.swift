@@ -7,8 +7,6 @@ struct MacSubtitleMoveKeyMonitor: View {
     let onMove: (SubtitleMoveSession.Direction) -> Void
     let onDone: () -> Void
 
-    /// Fifteen steps a second, however fast the Mac repeats keys.
-    private static let shortestRepeat: TimeInterval = 1 / 15
     @State private var lastStep: TimeInterval = 0
 
     var body: some View {
@@ -16,7 +14,7 @@ struct MacSubtitleMoveKeyMonitor: View {
             switch Self.input(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers,
                               modifiers: event.modifierFlags) {
             case .move(let direction):
-                guard !event.isARepeat || event.timestamp - lastStep >= Self.shortestRepeat else { return true }
+                guard !event.isARepeat || event.timestamp - lastStep >= SubtitleMoveSession.repeatInterval else { return true }
                 lastStep = event.timestamp
                 onMove(direction)
             case .done: onDone()

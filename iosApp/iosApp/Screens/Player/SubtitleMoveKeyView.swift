@@ -36,7 +36,6 @@ struct SubtitleMoveKeyView: UIViewRepresentable {
 
 final class SubtitleMoveKeyUIView: UIView {
     static let repeatDelay: TimeInterval = 0.4
-    static let repeatInterval: TimeInterval = 0.07
 
     var onMove: (SubtitleMoveSession.Direction) -> Void = { _ in }
     var onReset: (() -> Void)?
@@ -97,7 +96,7 @@ final class SubtitleMoveKeyUIView: UIView {
         held = direction
         onMove(direction)
         let timer = Timer(
-            fire: .now + Self.repeatDelay, interval: Self.repeatInterval, repeats: true
+            fire: .now + Self.repeatDelay, interval: SubtitleMoveSession.repeatInterval, repeats: true
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, let held = self.held else { return }

@@ -547,8 +547,6 @@ struct TheatreGlassSwatchRow: View {
     }
 }
 
-// MARK: - Unified Percentage Stepper (replaces PercentField, lossless for off-list values)
-
 /// A row that changes a number one step at a time.
 struct TheatreGlassStepperRow: View {
     let title: LocalizedStringResource
@@ -575,6 +573,8 @@ struct TheatreGlassStepperRow: View {
         .frame(minHeight: 52)
     }
 }
+
+// MARK: - Unified Percentage Stepper (replaces PercentField, lossless for off-list values)
 
 /// Stepped percentage control for Text opacity, Background opacity, and
 /// SDR/HDR/Dolby Vision brightness. Displays any off-list stored integer

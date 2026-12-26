@@ -578,13 +578,13 @@ private struct MacPlayerScreen: View {
     }
 }
 
-/// Subtitles read `currentTime`, so they live in their own view: playback
-/// ticks then re-render only this layer, not the whole player.
 private struct MacTitleBarHeightKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
+/// Subtitles read `currentTime`, so they live in their own view: playback
+/// ticks then re-render only this layer, not the whole player.
 private struct MacSubtitleLayer: View {
     let viewModel: PlayerViewModel
     let bottomObstruction: CGFloat

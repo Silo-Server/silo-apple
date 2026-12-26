@@ -33,6 +33,9 @@ final class SubtitleMoveSession {
     /// a sideways one leaves the height alone and the other way round.
     static let slop: CGFloat = 8
 
+    /// The shortest time between two steps while a key is held.
+    static let repeatInterval: TimeInterval = 1 / 15
+
     let measurement = SubtitleStackMeasurement()
     private let settings: PlayerSettings
     private var dragStart: (measured: SubtitleStackMeasurement.Value, shift: Int)?
@@ -47,7 +50,10 @@ final class SubtitleMoveSession {
 
     var label: LocalizedStringResource { placement.label(height: measurement.height(of: placement)) }
 
-    /// The stored height, or the one that matches where the text is now.
+    /// The stored height, or the one that matches where the text is now. Unlike
+    /// ``SubtitleStackMeasurement/height(of:)``, which views show, it does not
+    /// wait for the layout pass to be over, or a quick second step would start
+    /// from the first one's place.
     private var currentHeight: Int {
         placement.y ?? measurement.current?.height ?? placement.height
     }
