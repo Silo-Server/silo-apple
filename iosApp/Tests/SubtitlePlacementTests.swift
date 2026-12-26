@@ -580,6 +580,55 @@ final class SubtitleMoveSessionTests: XCTestCase {
         XCTAssertEqual(harness.settings.subtitlePlacementFailures, 1)
     }
 
+    #if os(iOS)
+    /// Repeated taps in one spot have to keep hitting the same arrow.
+    func testTheArrowsStayPutWhileThePlaceChanges() async throws {
+        let harness = try await movableHarness()
+        let session = SubtitleMoveSession(settings: harness.settings)
+        for width in [370.0, 402, 720, 1000] {
+            for textSize in [DynamicTypeSize.large, .xxxLarge, .accessibility5] {
+                var places: Set<CGFloat> = []
+                for (x, y) in [(nil, nil), (0, 0), (0, 50), (1, 50), (-1, 50), (0, 100), (1, 100), (20, 100)] as [(Int?, Int?)] {
+                    harness.settings.stageSubtitlePlacement(SubtitlePlacement(preset: .bottom, x: x, y: y))
+                    places.insert(try leftArrow(of: session, width: width, textSize: textSize))
+                }
+                XCTAssertEqual(places.count, 1, "\(width) \(textSize): \(places.sorted())")
+            }
+        }
+    }
+
+    /// Where the drawn left arrow starts: the first white in the bar's top
+    /// row, which begins with the arrows in every layout.
+    private func leftArrow(of session: SubtitleMoveSession, width: CGFloat, textSize: DynamicTypeSize) throws -> CGFloat {
+        let window = try makeTestWindow(frame: CGRect(x: 0, y: 0, width: width, height: 400))
+        window.rootViewController = UIHostingController(rootView: SubtitleMoveBar(session: session, onDone: {})
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .background(.black)
+            .ignoresSafeArea()
+            .environment(\.dynamicTypeSize, textSize))
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil }
+        window.layoutIfNeeded()
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        // Ten points of padding, then arrows 44 points high.
+        let row = CGRect(x: 0, y: 14, width: width, height: 36)
+        let image = UIGraphicsImageRenderer(bounds: row, format: format).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        var pixels = [UInt8](repeating: 0, count: Int(row.width * row.height))
+        let context = try XCTUnwrap(CGContext(
+            data: &pixels, width: Int(row.width), height: Int(row.height), bitsPerComponent: 8,
+            bytesPerRow: Int(row.width), space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+        ))
+        context.draw(try XCTUnwrap(image.cgImage), in: CGRect(origin: .zero, size: row.size))
+        let column = (0..<Int(row.width)).first { x in
+            (0..<Int(row.height)).contains { pixels[$0 * Int(row.width) + x] > 200 }
+        }
+        return CGFloat(try XCTUnwrap(column, "the bar draws its arrows"))
+    }
+    #endif
+
     /// The style change is made before the settings heard of the refusal, so
     /// it still carries the refused place. That place is never the way back.
     func testAStyleChangeRightAfterARefusedMoveDoesNotKeepIt() async throws {

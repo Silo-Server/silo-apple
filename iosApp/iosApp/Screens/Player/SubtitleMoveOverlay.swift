@@ -137,7 +137,7 @@ struct SubtitleMoveSupervision: ViewModifier {
 
 /// The arrows, the current place, Reset and Done. A television only names the
 /// remote's buttons.
-private struct SubtitleMoveBar: View {
+struct SubtitleMoveBar: View {
     let session: SubtitleMoveSession
     let onDone: () -> Void
 
@@ -200,12 +200,23 @@ private struct SubtitleMoveBar: View {
     }
 
     #if !os(tvOS)
+    /// As wide as the longest place, or the arrows would slip from under the
+    /// finger that taps them.
     private var value: some View {
-        Text(session.label)
-            .font(.callout.weight(.semibold))
-            .monospacedDigit()
-            .lineLimit(1)
-            .padding(.horizontal, 4)
+        ZStack {
+            Text(SubtitlePlacement.normal.label).hidden()
+            Text(Self.farthest(SubtitlePlacement.xRange.lowerBound).label).hidden()
+            Text(Self.farthest(SubtitlePlacement.xRange.upperBound).label).hidden()
+            Text(session.label)
+        }
+        .font(.callout.weight(.semibold))
+        .monospacedDigit()
+        .lineLimit(1)
+        .padding(.horizontal, 4)
+    }
+
+    private static func farthest(_ shift: Int) -> SubtitlePlacement {
+        SubtitlePlacement(preset: .bottom, x: shift, y: SubtitlePlacement.yRange.upperBound)
     }
 
     private var actions: some View {
