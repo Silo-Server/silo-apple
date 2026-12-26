@@ -400,6 +400,7 @@ struct PlayerView: View {
                         }
                         tvBufferingPill
                     }
+                    .besideSubtitleMoveBar(viewModel.subtitleMove)
                     .padding(.trailing, trailingMenuClearance)
                     // Slides in, and out when its timer runs out; an answer
                     // takes it down at once (see `selectBufferingPrimary`).
@@ -420,8 +421,7 @@ struct PlayerView: View {
                             }
                             mobileBufferingPill
                         }
-                        // In the half without the bar that moves subtitles.
-                        .padding(.top, subtitleMoveBarIsAbove ? proxy.size.height / 2 : 0)
+                        .besideSubtitleMoveBar(viewModel.subtitleMove, barStaysBelow: tabletopLayout != nil)
                         // Slides in, and out when its timer runs out; a tap
                         // takes it down at once (see `selectBufferingPrimary`).
                         .animation(.easeOut(duration: 0.2), value: viewModel.showBufferingPill)
@@ -1157,10 +1157,6 @@ struct PlayerView: View {
     /// Only Info occupies the top of the screen.
     private static let playerMenuPanelBottom: CGFloat = 560
     #else
-    private var subtitleMoveBarIsAbove: Bool {
-        viewModel.subtitleMove.map { SubtitleMoveOverlay.barIsAbove($0, staysBelow: tabletopLayout != nil) } ?? false
-    }
-
     /// Where the top bar ends while it shows: two rows in portrait, one in
     /// landscape. The buffering pill, the subtitle-sync card, and the volume
     /// chip sit below it.

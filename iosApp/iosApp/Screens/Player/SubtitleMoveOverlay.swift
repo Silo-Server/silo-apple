@@ -117,6 +117,19 @@ private struct SubtitleMoveDragGesture: UIGestureRecognizerRepresentable {
 }
 #endif
 
+extension View {
+    /// Keeps notices, which start at the top, in the half without the bar that
+    /// moves subtitles.
+    func besideSubtitleMoveBar(_ session: SubtitleMoveSession?, barStaysBelow: Bool = false) -> some View {
+        VStack(spacing: 0) {
+            if let session, SubtitleMoveOverlay.barIsAbove(session, staysBelow: barStaysBelow) {
+                Color.clear
+            }
+            frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
+        }
+    }
+}
+
 /// Ends the move when something else takes the picture, and says when a move
 /// could not be saved. On the player itself, which outlives the overlay.
 struct SubtitleMoveSupervision: ViewModifier {

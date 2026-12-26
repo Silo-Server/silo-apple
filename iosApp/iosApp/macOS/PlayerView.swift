@@ -239,8 +239,8 @@ private struct MacPlayerScreen: View {
                         .playerNoticeStackPill()
                     }
                 }
+                .besideSubtitleMoveBar(viewModel.subtitleMove)
                 .padding(.top, 72)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
                 if let notice = viewModel.subtitleSync.notice {
                     SubtitleSyncIndicator(notice: notice) {
