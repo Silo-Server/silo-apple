@@ -30,6 +30,20 @@ struct TVPlaybackSettingsPane: View {
             }
 
             videoQualitySection
+            if LiveTVFeatureStore.shared.isEnabled {
+                TVSettingsSectionHeader(.settingsPlaybackVirtualChannelsSection)
+                TVSettingsToggleRow(
+                    title: .settingsPlaybackVirtualChannelsMatchFrameRate,
+                    isOn: viewModel.playerSettings.channelMatchFrameRate
+                ) { viewModel.playerSettings.channelMatchFrameRate.toggle() }
+                .focused(detailFocus, equals: .channelMatchFrameRate)
+
+                TVSettingsToggleRow(
+                    title: .settingsPlaybackVirtualChannelsMatchDynamicRange,
+                    isOn: viewModel.playerSettings.channelMatchDynamicRange
+                ) { viewModel.playerSettings.channelMatchDynamicRange.toggle() }
+                .focused(detailFocus, equals: .channelMatchDynamicRange)
+            }
             audioAndEpisodesSection
             skipIntervalsSection
             advancedAndResetSection
