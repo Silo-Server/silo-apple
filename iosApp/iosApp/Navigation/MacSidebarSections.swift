@@ -30,12 +30,14 @@ struct MacSidebarSection: Identifiable, Equatable {
 ///
 /// The Libraries group lists every library the profile can open, in server
 /// order. Discover holds Search, For You, Requests (while the server has it
-/// enabled, after For You as on the web) and Calendar.
+/// enabled, after For You as on the web), Calendar and Live TV (while the
+/// server has TV channels on for the profile).
 func macSidebarSections(
     destinations: [MainTabDestination],
     libraries: [Library],
     showAudiobooks: Bool,
-    requestsEnabled: Bool = false
+    requestsEnabled: Bool = false,
+    liveTVEnabled: Bool = false
 ) -> [MacSidebarSection] {
     let libraryItems = libraries
         .filter { showAudiobooks || !$0.isAudiobookLibrary }
@@ -52,6 +54,10 @@ func macSidebarSections(
         let afterForYou = discoverItems.firstIndex { $0.id == .app(.recommendations) }
             .map { $0 + 1 } ?? 1
         discoverItems.insert(.app(.requests), at: afterForYou)
+    }
+    // Live TV closes the group, after Calendar, as on the web.
+    if liveTVEnabled {
+        discoverItems.append(.app(.liveTV))
     }
     let yourStuffItems = destinations.filter { $0.id == .app(.downloads) }
 
@@ -80,6 +86,8 @@ func macSidebarHighlight(
             return .app(.requests)
         case .search:
             return .app(.search)
+        case .liveTV:
+            return .app(.liveTV)
         default:
             continue
         }
