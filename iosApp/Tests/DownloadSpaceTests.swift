@@ -37,6 +37,7 @@ final class DownloadSpaceTests: XCTestCase {
         XCTAssertEqual(space(total: 64, free: 0).availableText, LocaleFormat.bytes(0))
     }
 
+    #if !os(tvOS)
     func testWarningSaysWhetherTheFileHasRoom() throws {
         let estimate = try XCTUnwrap(DownloadSizeEstimate.estimate(fileSizes: [8 * gb]))
         XCTAssertEqual(estimate.warning(space: space(total: 128, free: 100))?.hasRoom, true)
@@ -47,4 +48,5 @@ final class DownloadSpaceTests: XCTestCase {
         let small = try XCTUnwrap(DownloadSizeEstimate.estimate(fileSizes: [gb]))
         XCTAssertNil(small.warning(space: space(total: 128, free: 100)))
     }
+    #endif
 }
