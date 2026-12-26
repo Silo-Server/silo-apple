@@ -402,6 +402,69 @@ final class DetailVersionSelectionTests: XCTestCase {
         return try! decoder.decode([FileVersion].self, from: Data(json.utf8))
     }
 
+    /// A channel plays the version the quality picks, among those that fill
+    /// the slot laid out for the scheduled file.
+    func testAChannelPlaysTheVersionTheQualityPicksForTheSlot() {
+        func pick(_ versions: String, quality: String? = nil, scheduled: Int = 1, at position: Double = 0) -> Int? {
+            DetailVersionSelection.channelVersion(
+                scheduledFileId: scheduled, in: decodedVersions(versions),
+                preferredQualityId: quality, position: position
+            )?.fileId
+        }
+        let slot = """
+        [
+          { "file_id": 1, "resolution": "2160p", "duration": 7200 },
+          { "file_id": 2, "resolution": "1080p", "duration": 7204 },
+          { "file_id": 3, "resolution": "720p", "duration": 7300 }
+        ]
+        """
+        XCTAssertEqual(pick(slot), 1, "Auto is the first the server lists")
+        XCTAssertEqual(pick(slot, quality: "1080p"), 2)
+        XCTAssertEqual(pick(slot, quality: "720p"), 2, "720p is longer than the slot, so the closest one above plays")
+        XCTAssertEqual(pick(slot, scheduled: 2), 1, "Auto picks the same whichever was added first")
+        XCTAssertEqual(pick(slot, scheduled: 9), nil)
+
+        XCTAssertEqual(pick("""
+        [
+          { "file_id": 1, "resolution": "2160p", "duration": 7200 },
+          { "file_id": 2, "resolution": "1080p", "duration": 7196 }
+        ]
+        """, quality: "1080p", at: 7198), 1, "1080p is over where the channel is")
+        XCTAssertEqual(pick("""
+        [
+          { "file_id": 1, "resolution": "2160p", "duration": 7200 },
+          { "file_id": 2, "resolution": "1080p", "duration": 7200, "edition_raw": "Extended", "edition_key": "extended" },
+          { "file_id": 3, "resolution": "1080p", "duration": 7200, "presentation_part_index": 1, "presentation_part_total": 2 }
+        ]
+        """, quality: "1080p"), 1, "Another cut and a part of a longer film are other programs")
+        XCTAssertEqual(pick("""
+        [
+          { "file_id": 2, "resolution": "1080p", "duration": 7200 },
+          { "file_id": 1, "resolution": "2160p" }
+        ]
+        """, quality: "1080p"), 1, "Without its length nothing can be compared to it")
+    }
+
+    /// A channel's start picks its version, not the last-played one. A file
+    /// it names wins: the one playing, or the scheduled file as a fallback.
+    func testAChannelsStartPicksAVersionUnlessItNamesOne() {
+        let versions = decodedVersions("""
+        [
+          { "file_id": 1, "resolution": "2160p", "duration": 7200 },
+          { "file_id": 2, "resolution": "1080p", "duration": 7200 }
+        ]
+        """)
+        func start(_ fileId: Int?) -> Int {
+            PlaybackSessionBridge.startSelection(
+                versions: versions, requestedFileId: fileId, lastFileId: 1, lastFileInProgress: true,
+                prefersLastUsedVersion: true, startsAtFirstPart: false, preferredQualityOverride: nil,
+                settingsQuality: AppleQualityAxes(resolution: "1080p", bitrateKbps: nil), channel: (1, 0)
+            ).version.fileId
+        }
+        XCTAssertEqual(start(nil), 2)
+        XCTAssertEqual(start(1), 1)
+    }
+
     func testEditionsGroupVersionsByEditionLabel() {
         let versions = decodedVersions("""
         [

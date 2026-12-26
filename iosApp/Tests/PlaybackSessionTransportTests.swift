@@ -89,7 +89,6 @@ final class PlaybackSessionTransportTests: XCTestCase {
     /// A play started from a TV channel's tune.
     private func channelStartRequest() -> PlaybackV3StartRequest {
         var request = startRequest()
-        request.allowAlternateVersions = false
         request.origin = "tv"
         return request
     }
@@ -102,9 +101,9 @@ final class PlaybackSessionTransportTests: XCTestCase {
 
     // MARK: Start and replan
 
-    /// The server refuses `origin: "tv"` without client-owned progress, and
-    /// a channel must stay on the file its schedule was built from.
-    func testAChannelStartIsLabelledAndKeepsItsProgressAndItsFile() async throws {
+    /// The server refuses `origin: "tv"` without client-owned progress.
+    /// Leaving `allow_alternate_versions` out lets it play another version.
+    func testAChannelStartIsLabelledAndKeepsItsProgress() async throws {
         let h = try await makeHarness()
         h.stub.reply(201, try fixture("playback_start_opaque_ids"))
 
@@ -113,13 +112,12 @@ final class PlaybackSessionTransportTests: XCTestCase {
         let sent = try body(try XCTUnwrap(h.stub.requests.single))
         XCTAssertEqual(sent["origin"] as? String, "tv")
         XCTAssertEqual(sent["progress_persistence"] as? String, "client")
-        XCTAssertEqual(sent["allow_alternate_versions"] as? Bool, false)
+        XCTAssertNil(sent["allow_alternate_versions"])
         XCTAssertTrue(Set(sent.keys).isSubset(of: Self.startMembers))
     }
 
-    /// The start is built in one place, which sets the three together
-    /// whatever the load asked for.
-    func testAChannelStartAlwaysCarriesItsOriginItsProgressRuleAndItsFile() throws {
+    /// The start is built in one place, which sets these together.
+    func testAChannelStartAlwaysCarriesItsOriginItsProgressRuleAndItsPlace() throws {
         let received = Date(timeIntervalSince1970: 1_767_377_045)
         let tune = try XCTUnwrap(LiveTVOnAir(
             answer: LiveTVTune(
@@ -132,22 +130,20 @@ final class PlaybackSessionTransportTests: XCTestCase {
         ))
         let later = received.addingTimeInterval(60)
 
-        // A reload that forgot to forbid other versions, asking past the channel.
+        // A reload asking past the channel.
         let reload = PlaybackSessionBridge.channelStartFields(
             LiveChannelStart(tune: tune, followsLivePoint: false),
-            startPosition: 9000, allowAlternateVersions: nil, now: later
+            startPosition: 9000, now: later
         )
         XCTAssertEqual(reload.origin, "tv")
         XCTAssertEqual(reload.progressPersistence, "client")
-        XCTAssertEqual(reload.allowAlternateVersions, false)
         XCTAssertEqual(try XCTUnwrap(reload.startPosition), 2105, accuracy: 0.001)
 
         let library = PlaybackSessionBridge.channelStartFields(
-            nil, startPosition: 9000, allowAlternateVersions: nil, now: later
+            nil, startPosition: 9000, now: later
         )
         XCTAssertNil(library.origin)
         XCTAssertNil(library.progressPersistence)
-        XCTAssertNil(library.allowAlternateVersions)
         XCTAssertEqual(library.startPosition, 9000)
     }
 

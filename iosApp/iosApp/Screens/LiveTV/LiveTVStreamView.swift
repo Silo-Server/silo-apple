@@ -110,6 +110,7 @@ struct LiveTVMessageCard: View {
         VStack(spacing: 8) {
             if message.busy { ProgressView().tint(.white) }
             Text(message.title).font(.headline)
+            if let reason = message.reason { Text(verbatim: reason).font(.subheadline).opacity(0.8) }
             if let detail = message.detail { Text(detail).font(.subheadline).opacity(0.8) }
             if message.canRetry, let retry {
                 Button(.commonTryAgain, action: retry)

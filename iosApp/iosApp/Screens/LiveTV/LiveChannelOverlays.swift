@@ -14,17 +14,23 @@ extension LiveChannelSession.Phase {
             return (.tvPlayerUnreachableTitle, .tvPlayerUnreachableBody, true)
         case .channelGone:
             return (.tvPlayerChannelGoneTitle, .tvPlayerChannelGoneBody, false)
-        case .startFailed(transient: true):
+        case .startFailed(transient: true, _):
             // The connection or the server, not the program: it is tried again.
             return (.tvPlayerUnreachableTitle, .tvPlayerUnreachableBody, true)
-        case .startFailed(transient: false):
+        case .startFailed(transient: false, _):
             return (.tvPlayerStartFailedTitle, .tvPlayerStartFailedNextProgram, false)
         }
     }
 
+    /// Why the program doesn't play, above the card's own detail.
+    var reason: String? {
+        guard case .startFailed(_, let reason) = self else { return nil }
+        return reason
+    }
+
     #if os(iOS) || os(tvOS)
     var message: LiveTVMessage? {
-        card.map { LiveTVMessage(title: $0.title, detail: $0.detail, busy: $0.busy) }
+        card.map { LiveTVMessage(title: $0.title, reason: reason, detail: $0.detail, busy: $0.busy) }
     }
     #endif
 }
@@ -96,6 +102,12 @@ struct LiveChannelCard: View {
                     #else
                     title(card.title)
                     #endif
+                    if let reason = phase.reason {
+                        Text(verbatim: reason)
+                            .font(Self.bodyFont)
+                            .foregroundStyle(Color.white.opacity(0.75))
+                            .multilineTextAlignment(.center)
+                    }
                     if let detail = card.detail {
                         Text(detail)
                             .font(Self.bodyFont)

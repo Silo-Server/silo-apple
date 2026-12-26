@@ -7968,7 +7968,8 @@ class PlayerViewModel {
         // This device does not see how the receiver's own stream arrives.
         let bufferingQualityMode = forReceiver ? .never : settings.bufferingQualityMode
         let preparation = watchPartyAdapter?.preparation
-        let startSession = { [sessionBridge] () async throws -> PreparedPlayback in
+        var requestedFileId: Int?
+        let start = { [sessionBridge] (request: LoadRequest) async throws -> PreparedPlayback in
             let prefetchedDetail: WatchDetail?
             if let watchRead {
                 let candidate = try? await withTaskCancellationHandler {
@@ -8018,8 +8019,32 @@ class PlayerViewModel {
                 mediaTransport: self.mediaTransportChoice,
                 forReceiver: forReceiver,
                 remoteStart: remoteStart,
-                onVersionSelected: { [weak self] in self?.prepareDisplay(for: $0) }
+                onVersionSelected: { [weak self] in
+                    requestedFileId = $0.fileId
+                    self?.prepareDisplay(for: $0)
+                }
             )
+        }
+        let startSession = { () async throws -> PreparedPlayback in
+            do {
+                return try await start(request)
+            } catch {
+                // The version picked for a channel is gone from disk. The
+                // scheduled file may be there. Tracks don't carry over.
+                guard let scheduledFileId = request.liveChannel?.fileId,
+                      let requestedFileId, requestedFileId != scheduledFileId,
+                      ErrorState(error).isNotFound else { throw error }
+                try Task.checkCancellation()
+                return try await start(request.copyForRecovery(
+                    preferredFileId: scheduledFileId,
+                    preferredAudioTrackIndex: nil,
+                    preferredSubtitleTrackIndex: DetailPlaybackFormatting.subtitleIndexAfterFileChange(
+                        request.preferredSubtitleTrackIndex) { nil },
+                    preferredSidecarSubtitleTrackId: nil,
+                    offlineDownloadId: nil,
+                    serverSubtitlesDisabled: true
+                ))
+            }
         }
         guard let timeout else {
             return try await startSession()
@@ -8304,7 +8329,11 @@ class PlayerViewModel {
             // The next try has no picture yet.
             resetChannelPicture()
             stopLiveChannelSession(at: currentTime)
-            liveChannelSession?.playerFailed(playKey: play.playKey, transient: retryable)
+            // The words of a missing scheduled file are for the logs.
+            let hidesReason = retryable || message == PlaybackSessionBridge.channelSourceFailure().message
+            liveChannelSession?.playerFailed(
+                playKey: play.playKey, transient: retryable, reason: hidesReason ? nil : displayMessage
+            )
             return
         }
         // The server's own text for that failure is diagnostic English.
@@ -14780,14 +14809,13 @@ extension PlayerViewModel {
         displayedError = nil
         var request = LoadRequest(
             contentId: play.contentId,
-            preferredFileId: play.tune.fileId,
+            // The start picks the version (`DetailVersionSelection.channelVersion`).
+            preferredFileId: nil,
             preferredAudioTrackIndex: nil,
             preferredSubtitleTrackIndex: nil,
             preferredSidecarSubtitleTrackId: nil,
             startFromBeginning: false
         )
-        // The schedule was built from this file's length: no other version.
-        request.allowAlternateVersions = false
         request.liveChannel = play.tune
         // Only a fresh tune authorizes the handoff. The normal start checks
         // the read's owner and invalidation token again after the stop.
@@ -15043,7 +15071,7 @@ extension PlayerViewModel {
         case .restart:
             restartLiveChannelPlay(play, at: nil, playing: true)
         case .nothing:
-            break
+            finishLiveChannelPlay(play)
         }
     }
 }

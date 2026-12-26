@@ -22,6 +22,13 @@ final class LiveTVMessageTests: XCTestCase {
         ]
     }
 
+    /// The longest reason a scheduled program is refused for.
+    private func only4K(in language: String) throws -> LiveTVMessage {
+        var reason = LocalizedStringResource.tvPlayerStartFailedOnly4K
+        reason.locale = AppLanguage.locale(for: language)
+        return try XCTUnwrap(LiveChannelSession.Phase.startFailed(transient: false, reason: String(localized: reason)).message)
+    }
+
     private func height(_ message: LiveTVMessage, in language: String, _ size: DynamicTypeSize) -> CGFloat {
         let locale = AppLanguage.locale(for: language)
         var message = message
@@ -33,10 +40,10 @@ final class LiveTVMessageTests: XCTestCase {
         return UIHostingController(rootView: card).sizeThatFits(in: picture).height
     }
 
-    func testEveryMessageFitsInEveryLanguage() {
+    func testEveryMessageFitsInEveryLanguage() throws {
         XCTAssertGreaterThan(AppLanguage.shipped.count, 30)
         for language in AppLanguage.shipped {
-            for message in messages {
+            for message in try messages + [only4K(in: language)] {
                 let height = height(message, in: language, .large)
                 XCTAssertLessThanOrEqual(height, picture.height, "\(language) \(message.title.key) \(message.detail?.key ?? "")")
             }

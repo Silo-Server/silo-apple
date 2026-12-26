@@ -154,6 +154,23 @@ final class LiveChannelSeekTests: XCTestCase {
 
     // MARK: A start that fails
 
+    func testOnlyAChannelWhoseTitleIsAll4KSaysSo() throws {
+        func shown(_ resolutions: [String], reason: String = "no_alternate_version", channel: Bool = true) throws -> String {
+            let rows = resolutions.enumerated().map { #"{"file_id":\#($0 + 1),"resolution":"\#($1)"}"# }
+            return PlaybackSessionBridge.terminalFailure(
+                PlaybackV3Terminal(reason: reason, message: "Server text", retryable: false), onChannel: channel,
+                versions: try HTTPClient.makeJSONDecoder().decode(
+                    [FileVersion].self, from: Data("[\(rows.joined(separator: ","))]".utf8))
+            ).localizedDescription
+        }
+        let only4K = AppLanguage.string(.tvPlayerStartFailedOnly4K)
+        XCTAssertEqual(try shown(["2160p"]), only4K)
+        XCTAssertEqual(try shown(["2160p", "4320p"]), only4K)
+        XCTAssertEqual(try shown(["2160p", "1080p"]), "Server text")
+        XCTAssertEqual(try shown(["2160p"], reason: "transcoding_disabled"), "Server text")
+        XCTAssertEqual(try shown(["2160p"], channel: false), "Server text")
+    }
+
     func testARefusalIsNotRetriedAndAPassingFailureIs() {
         XCTAssertFalse(LiveChannelPlay.isTransientStartFailure(
             PlaybackV3TerminalFailure(reason: "policy_denied", message: "No", retryable: false)
@@ -563,6 +580,11 @@ final class LiveChannelSeekTests: XCTestCase {
         // The file ended at its own end: the next program is the tuner's.
         XCTAssertEqual(
             LiveChannelRestore.goLive(livePosition: 3599, duration: 3600, transportReady: true, fileEnded: true),
+            .nothing
+        )
+        // Paused in a version shorter than its slot, which the channel is past.
+        XCTAssertEqual(
+            LiveChannelRestore.goLive(livePosition: 3700, duration: 3600, transportReady: true, fileEnded: false),
             .nothing
         )
     }
