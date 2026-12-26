@@ -332,10 +332,13 @@ final class RetryAfterOutageTests: XCTestCase {
         // `observe` waits for its first change.
         let home = Task {
             started.fulfill()
-            await HomeWatchStateRealtime.observe { outage.retries += 1 }
+            await HomeWatchStateRealtime.observe { id in
+                XCTAssertEqual(id, 7)
+                outage.retries += 1
+            }
         }
         await fulfillment(of: [started], timeout: 10)
-        HomeWatchStateRealtime.serverIsBack()
+        HomeWatchStateRealtime.serverIsBack(recoveryID: 7)
         try await eventually(outage.retries == 1)
         home.cancel()
     }

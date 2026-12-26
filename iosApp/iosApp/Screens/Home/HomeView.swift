@@ -55,6 +55,7 @@ struct HomeView: View {
     #if os(macOS)
     @State private var watchStateWindowVisible = false
     #endif
+    @Environment(RecoveryRefresh.self) private var recovery: RecoveryRefresh?
     @Environment(AppRouter.self) private var router
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.locale) private var locale
@@ -214,7 +215,10 @@ struct HomeView: View {
             // Return to the server even if the socket is unavailable.
             if hasObservedWatchState { scheduleWatchStateRefresh() }
             hasObservedWatchState = true
-            await HomeWatchStateRealtime.observe { scheduleWatchStateRefresh() }
+            await HomeWatchStateRealtime.observe { recoveryID in
+                guard viewModel.shouldRefreshWatchState(recoveryID: recoveryID) else { return }
+                scheduleWatchStateRefresh()
+            }
         }
         .onDisappear { cancelWatchStateRefresh() }
         .alert(
@@ -327,7 +331,8 @@ struct HomeView: View {
             ErrorView(
                 state: error,
                 onRetry: retryCatalog,
-                onManageServers: { router.navigate(to: .serverList) }
+                onManageServers: { router.navigate(to: .serverList) },
+                onRetryAfterOutage: retryCatalogAfterOutage
             )
         case .loading:
             #if os(tvOS)
@@ -373,6 +378,11 @@ struct HomeView: View {
         Task { await viewModel.loadSections() }
     }
 
+    private func retryCatalogAfterOutage() {
+        guard let id = recovery?.count else { return }
+        Task { await viewModel.retryAfterOutage(id) }
+    }
+
     private func catalogRecovery(_ error: ErrorState) -> some View {
         HStack(spacing: SiloTheme.padding) {
             Text(error.message)
@@ -389,6 +399,7 @@ struct HomeView: View {
         .frame(maxWidth: .infinity)
         .padding(.horizontal, SiloTheme.safePadding)
         .padding(.vertical, SiloTheme.smallPadding)
+        .modifier(RetryAfterOutage(isWanted: error.endsWithOutage, retry: retryCatalogAfterOutage))
     }
 
     #if os(iOS)

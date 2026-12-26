@@ -745,7 +745,7 @@ struct ContentView: View {
     }
 
     private func refreshAfterOutage() {
-        HomeWatchStateRealtime.serverIsBack()
+        HomeWatchStateRealtime.serverIsBack(recoveryID: recovery.count)
         Task { await configuration.refresh(reason: "reconnect", force: true) }
         #if !os(tvOS)
         Task { await DownloadManager.shared.ensureCapability(force: true) }

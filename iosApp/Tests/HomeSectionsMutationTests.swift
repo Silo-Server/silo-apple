@@ -737,6 +737,54 @@ final class HomeSectionsMutationTests: XCTestCase {
         XCTAssertEqual(cached?.sections.first?.items.first?.contentId, "new-profile-item")
     }
 
+    @MainActor
+    func testSlowHomeRecoveryKeepsItsReadWhenTheSocketReturns() async throws {
+        let gate = StubURLProtocol.Gate()
+        let started = expectation(description: "Recovery read started")
+        let section = makeSection(id: "movies", type: "movies", totalCount: 1,
+                                  items: [try makeItem(contentId: "target")])
+        var reads = 0
+        let model = HomeViewModel(fetchHomeSections: {
+            reads += 1
+            started.fulfill()
+            await gate.wait()
+            return SectionsResponse(sections: [section])
+        })
+        model.sections = []
+        model.error = ErrorState(HTTPError.network(underlying: URLError(.cannotConnectToHost)))
+        // The recovery notification can arrive before the error page's task.
+        XCTAssertFalse(model.shouldRefreshWatchState(recoveryID: 1))
+        let retry = Task { await model.retryAfterOutage(1) }
+        await fulfillment(of: [started], timeout: 5)
+        XCTAssertTrue(model.isLoading)
+        XCTAssertFalse(model.shouldRefreshWatchState(recoveryID: 1))
+        await gate.open()
+        await retry.value
+        XCTAssertEqual(reads, 1)
+        XCTAssertEqual(model.sections.map(\.id), ["movies"])
+        XCTAssertFalse(model.shouldRefreshWatchState(recoveryID: 1))
+        XCTAssertTrue(model.shouldRefreshWatchState(recoveryID: 2))
+        XCTAssertFalse(model.shouldRefreshWatchState(recoveryID: 2))
+        XCTAssertTrue(model.shouldRefreshWatchState(recoveryID: nil))
+    }
+
+    @MainActor
+    func testHomeRecoveryDoesNotRetryARateLimit() async {
+        var reads = 0
+        let model = HomeViewModel(fetchHomeSections: {
+            reads += 1
+            throw APIv2Error.httpStatus(429)
+        })
+        model.sections = []
+        model.error = ErrorState(APIv2Error.httpStatus(503))
+        await model.retryAfterOutage(1)
+        XCTAssertEqual(model.error?.statusCode, 429)
+        XCTAssertEqual(reads, 1)
+        XCTAssertFalse(model.shouldRefreshWatchState(recoveryID: 2))
+        await model.retryAfterOutage(2)
+        XCTAssertEqual(reads, 1)
+    }
+
     /// A Home load that fails while the app is in the background (cut off
     /// when the app was suspended, or with no network while a push woke it)
     /// leaves no error waiting for the person. Home keeps its placeholder

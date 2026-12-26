@@ -89,7 +89,25 @@ class HomeViewModel {
         }
     }
 
-    func loadSections() async {
+    @ObservationIgnored private var lastRecoveryID = 0
+
+    /// The visible error handles its own retry, including whether it is
+    /// eligible at all. Reconnection refreshes an already loaded Home. Claim
+    /// before starting either read so a late subscription cannot replace it.
+    func shouldRefreshWatchState(recoveryID: Int?) -> Bool {
+        guard let recoveryID else { return true }
+        guard recoveryID > lastRecoveryID, !isLoading, error == nil else { return false }
+        lastRecoveryID = recoveryID
+        return true
+    }
+
+    func retryAfterOutage(_ recoveryID: Int) async {
+        guard recoveryID > lastRecoveryID, error?.endsWithOutage == true else { return }
+        lastRecoveryID = recoveryID
+        await loadSections(afterOutage: true)
+    }
+
+    func loadSections(afterOutage: Bool = false) async {
         // A load that crossed into the background may be waiting on a request
         // that suspension cut off. Start a new request instead of joining it.
         if isLoadInFlight, loadCrossedBackground {
@@ -110,7 +128,7 @@ class HomeViewModel {
             // surface the error only when there's nothing to show.
             if generation == loadGeneration, sections.isEmpty {
                 let state = ErrorState(err)
-                if state.isTransient, !isInBackground {
+                if state.isTransient, !isInBackground, !afterOutage {
                     await retryTransientInitialLoad(generation)
                 } else {
                     showFailure(state)

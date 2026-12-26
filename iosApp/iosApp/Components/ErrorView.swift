@@ -19,6 +19,9 @@ struct ErrorView: View {
     var onManageServers: (() -> Void)? = nil
     /// False where a retry does more than load a page, such as start sound.
     var retriesAfterOutage = true
+    /// A page that also hears about recovery outside its error view can
+    /// coordinate those automatic loads without changing the Retry button.
+    var onRetryAfterOutage: (() -> Void)? = nil
     #if os(tvOS)
     /// For an `onRetry` that also moves focus from the button it removes: what
     /// the page runs by itself while focus is somewhere else.
@@ -42,6 +45,7 @@ struct ErrorView: View {
     }
 
     private var retryAfterOutage: (() -> Void)? {
+        if let onRetryAfterOutage { return onRetryAfterOutage }
         #if os(tvOS)
         if let onRetryInPlace { return { isPrimaryFocused ? onRetry?() : onRetryInPlace() } }
         #endif
