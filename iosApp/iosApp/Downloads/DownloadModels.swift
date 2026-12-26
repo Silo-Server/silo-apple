@@ -119,40 +119,6 @@ struct DownloadPreparation: Codable, Hashable, Sendable {
     let progress: Double?
     /// Estimated seconds left at the encode's speed.
     let remainingSeconds: Int?
-
-    /// The row's status line: "Waiting to prepare · 3rd in line",
-    /// "Preparing · 35% · 6 min left".
-    var statusLine: String {
-        switch state {
-        case "queued":
-            guard let position = queuePosition, position > 0 else {
-                return AppLanguage.string(.downloadsPreparationWaiting)
-            }
-            if position == 1 { return AppLanguage.string(.downloadsPreparationNextInLine) }
-            let ordinal = LocaleFormat.ordinal(position)
-            return AppLanguage.string(.downloadsPreparationInLine(ordinal))
-        case "retrying":
-            return AppLanguage.string(.downloadsPreparationRetrying)
-        case "paused":
-            return AppLanguage.string(.downloadsPreparationPausedOnServer)
-        default:
-            guard let progress else { return AppLanguage.string(.downloadsStatusPreparingOnServer) }
-            let percent = LocaleFormat.integer(Int((progress * 100).rounded(.down)))
-            guard let remainingSeconds else { return AppLanguage.string(.downloadsPreparationProgress(percent)) }
-            return AppLanguage.string(.downloadsPreparationProgressTimeLeft(percent, Self.timeLeft(remainingSeconds)))
-        }
-    }
-
-    /// "under a minute left", "6 min left", "1 hr 5 min left".
-    static func timeLeft(_ seconds: Int) -> String {
-        if seconds < 60 { return AppLanguage.string(.downloadsPreparationUnderAMinuteLeft) }
-        let minutes = (seconds + 59) / 60
-        if minutes < 60 { return AppLanguage.string(.downloadsPreparationMinutesLeft(LocaleFormat.integer(minutes))) }
-        let rest = minutes % 60
-        return rest == 0
-            ? AppLanguage.string(.downloadsPreparationHoursLeft(LocaleFormat.integer(minutes / 60)))
-            : AppLanguage.string(.downloadsPreparationHoursMinutesLeft(LocaleFormat.integer(minutes / 60), LocaleFormat.integer(rest)))
-    }
 }
 
 /// One quality preset as the server describes it: the video bitrate cap and
@@ -565,7 +531,10 @@ struct DownloadRecord: Codable, Identifiable, Hashable, Sendable {
     let id: String                       // server download id
     var contentId: String
     let episodeId: String?
-    let batchId: String?
+    var batchId: String?
+    /// The entry's place in the season or series page that registered it.
+    /// The server lists episodes in order.
+    var batchPosition: Int? = nil
     var mediaFileId: String
     var format: String
     var effectiveQuality: String? = nil
@@ -658,6 +627,8 @@ struct DownloadRecord: Codable, Identifiable, Hashable, Sendable {
     /// The server's preparation queue position or encode progress, while
     /// the entry is preparing.
     var preparation: DownloadPreparation? = nil
+    /// The server was still converting the file after it was asked for.
+    var waitedForConversion: Bool? = nil
     /// The media file's exact size from the manifest's integrity block, when
     /// the server sends one. A finished transfer of any other size is
     /// discarded and downloaded again.
@@ -679,6 +650,17 @@ struct DownloadRecord: Codable, Identifiable, Hashable, Sendable {
         guard !isOnDevice, resumeDataFilename != nil || localStatus == .paused else { return 0 }
         return max(0, bytesDownloaded)
     }
+
+    /// How large the file is: the manifest's size, or the server's figure while
+    /// the manifest has none. A manifest can say zero for a size it lacks.
+    var transferBytes: Int64 {
+        if let expectedBytes, expectedBytes > 0 { return expectedBytes }
+        return fileSize
+    }
+
+    /// What a restart needn't fetch again. Without resume data it starts from
+    /// zero, whatever the last attempt had received.
+    var resumableBytes: Int64 { resumeDataFilename == nil ? 0 : max(0, bytesDownloaded) }
 
     var isPlayableOffline: Bool { isOnDevice && mediaFilename != nil }
 

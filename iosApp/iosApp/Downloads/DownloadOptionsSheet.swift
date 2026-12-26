@@ -201,7 +201,7 @@ struct DownloadOptionsSheet: View {
     @State private var quality: String
     /// Free space for the size warning, read once in `.task` rather than on
     /// every render.
-    @State private var availableBytes: Int64 = 0
+    @State private var space: DownloadSpace?
 
     init(
         title: String,
@@ -322,7 +322,7 @@ struct DownloadOptionsSheet: View {
             }
             .onAppear(perform: clampQuality)
             .task {
-                availableBytes = DownloadFilePaths.availableCapacity()
+                space = .current()
                 // Permissions and server-side download settings can change at
                 // any time; re-fetch so the quality list reflects them now
                 // rather than after the next app foreground.
@@ -371,7 +371,7 @@ struct DownloadOptionsSheet: View {
     /// mirroring the one-tap confirmation so switching versions in the sheet
     /// keeps the warning honest.
     private var selectionSizeWarning: String? {
-        selectionEstimate?.warningMessage(availableBytes: availableBytes)
+        selectionEstimate?.warning(space: space)?.text
     }
 
     private var editionSection: some View {

@@ -109,38 +109,43 @@ struct DownloadSectionHeader: View {
 
 // MARK: - Storage summary
 
-/// The storage card at the top of the Downloads Manager: a big "used of
-/// device" figure over a breakdown bar in the Silo wordmark's colors
-/// (series / movies / in progress / other).
+/// The storage card at the top of the Downloads Manager: what downloads use,
+/// what is free on the device, and a bar of the room downloads have, split in
+/// the Silo wordmark's colors (series / movies / audiobooks / other).
 struct DownloadsStorageHeader: View {
     let used: Int64
     let breakdown: DownloadStorageBreakdown
-    var activeCount: Int = 0
+    let space: DownloadSpace?
+    /// The limit the person set; 0 for none.
+    let limit: Int64
     @Environment(\.locale) private var locale
 
     private static let seriesColor = Color.siloBrandBlue
     private static let moviesColor = Color.siloBrandRed
     private static let audiobooksColor = Color.purple
-    private static let inProgressColor = Color.siloBrandOrange
     private static let otherColor = Color.siloOnSurface.opacity(0.3)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            let amount = Text(DownloadFormatting.bytes(used))
-                .font(.title2.bold())
-                .foregroundColor(.siloOnSurface)
-            let context = Text(contextSuffix)
-                .font(.subheadline)
-                .foregroundColor(.siloSecondaryText)
-            Text("\(amount)\(context)") // i18n-ignore: joins two Text values
-
-            if activeCount > 0 {
-                Text(inProgressLine)
-                    .font(.footnote)
+            VStack(alignment: .leading, spacing: 2) {
+                let amount = Text(DownloadFormatting.bytes(used))
+                    .font(.title2.bold())
+                    .foregroundColor(.siloOnSurface)
+                let context = Text(verbatim: contextSuffix)
+                    .font(.subheadline)
                     .foregroundColor(.siloSecondaryText)
+                if used > 0 || space == nil {
+                    Text("\(amount)\(context)") // i18n-ignore: joins two Text values
+                }
+                if let space {
+                    Text(.downloadsStorageFreeOnDevice(space.availableText))
+                        .font(used > 0 ? .footnote : .subheadline)
+                        .foregroundColor(.siloSecondaryText)
+                }
             }
 
-            if breakdown.total > 0 {
+            // Not for the few kilobytes a starting download saves.
+            if breakdown.total >= 1_000_000 {
                 breakdownBar
                 legend
             }
@@ -150,34 +155,20 @@ struct DownloadsStorageHeader: View {
     }
 
     private var contextSuffix: String {
-        let deviceTotal = DownloadFilePaths.totalCapacity
-        let suffix: LocalizedStringResource = deviceTotal > 0
-            ? .downloadsStorageOfDevice(DownloadFormatting.bytes(deviceTotal))
-            : .downloadsStorageDownloaded
+        let suffix: LocalizedStringResource = limit > 0
+            ? .downloadsStorageOfLimit(AutoDownloadRules.limitText(limit)) : .downloadsStorageDownloaded
         return "  " + AppLanguage.string(suffix, locale: locale)
-    }
-
-    /// Mid-flight transfers are invisible to `used` (partial media sits in
-    /// the session's staging area), so this line keeps the hero honest
-    /// while something is downloading.
-    private var inProgressLine: String {
-        var parts = [AppLanguage.string(.downloadsStorageInProgress(count: activeCount, LocaleFormat.integer(activeCount, locale: locale)), locale: locale)]
-        if breakdown.inProgress > 0 {
-            parts.append(AppLanguage.string(.downloadsStorageSoFar(DownloadFormatting.bytes(breakdown.inProgress)), locale: locale))
-        }
-        return parts.joined(separator: " · ")
     }
 
     private var breakdownBar: some View {
         GeometryReader { geo in
-            let total = max(CGFloat(breakdown.total), 1)
-            let width = geo.size.width
+            let room = limit > 0 ? limit : space.map { breakdown.total + $0.available } ?? breakdown.total
+            let scale = geo.size.width / CGFloat(max(room, breakdown.total, 1))
             HStack(spacing: 2) {
-                segment(width: width * CGFloat(breakdown.series) / total, color: Self.seriesColor)
-                segment(width: width * CGFloat(breakdown.movies) / total, color: Self.moviesColor)
-                segment(width: width * CGFloat(breakdown.audiobooks) / total, color: Self.audiobooksColor)
-                segment(width: width * CGFloat(breakdown.inProgress) / total, color: Self.inProgressColor)
-                segment(width: width * CGFloat(breakdown.other) / total, color: Self.otherColor)
+                segment(breakdown.series, scale: scale, color: Self.seriesColor)
+                segment(breakdown.movies, scale: scale, color: Self.moviesColor)
+                segment(breakdown.audiobooks, scale: scale, color: Self.audiobooksColor)
+                segment(breakdown.other, scale: scale, color: Self.otherColor)
             }
         }
         .frame(height: 18)
@@ -185,8 +176,8 @@ struct DownloadsStorageHeader: View {
         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 
-    private func segment(width: CGFloat, color: Color) -> some View {
-        color.frame(width: max(0, width))
+    @ViewBuilder private func segment(_ bytes: Int64, scale: CGFloat, color: Color) -> some View {
+        if bytes > 0 { color.frame(width: max(3, CGFloat(bytes) * scale)) }
     }
 
     /// Two columns, so the categories fit a phone width without wrapping
@@ -200,7 +191,6 @@ struct DownloadsStorageHeader: View {
             legendItem(color: Self.seriesColor, bytes: breakdown.series, label: .downloadsStorageSeries)
             legendItem(color: Self.moviesColor, bytes: breakdown.movies, label: .downloadsStorageMovies)
             legendItem(color: Self.audiobooksColor, bytes: breakdown.audiobooks, label: .libraryKindAudiobooks)
-            legendItem(color: Self.inProgressColor, bytes: breakdown.inProgress, label: .downloadsStorageInProgressLegend)
             legendItem(color: Self.otherColor, bytes: breakdown.other, label: .downloadsStorageOtherLegend)
         }
     }
