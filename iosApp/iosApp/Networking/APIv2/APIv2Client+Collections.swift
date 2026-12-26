@@ -123,28 +123,6 @@ extension APIv2Client {
         return Set(decoded.items.map(\.id))
     }
 
-    /// The display cards of a personal collection, read as catalog pages
-    /// (`source=user_collection`). All pages keep the first page's owner and
-    /// query; a partial list is never published as a complete collection.
-    func personalCollectionCards(id: String, artwork: [String: String] = [:],
-                                 auth: CapturedOrdinaryRequestAuth) async throws -> CatalogResponse {
-        var query = APIv2CatalogQuery()
-        query.source = "user_collection"
-        query.collectionId = id
-        query.artwork = artwork
-        var result = try await catalogPage(query: query, auth: auth)
-        var items = result.value.items
-        for pageNumber in 1...100 {
-            guard let continuation = result.continuation else {
-                return CatalogResponse(completeItems: items)
-            }
-            guard pageNumber < 100 else { throw APIv2Error.incompleteCollection }
-            result = try await nextCatalogPage(continuation)
-            items.append(contentsOf: result.value.items)
-        }
-        throw APIv2Error.incompleteCollection
-    }
-
     /// The canonical read of item `id` under `prefix`, refused unless it
     /// answers for that same item.
     private func editorRead<Value: Decodable & Identifiable>(
