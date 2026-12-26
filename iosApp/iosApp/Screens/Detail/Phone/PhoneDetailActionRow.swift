@@ -92,6 +92,7 @@ struct PhoneLabeledMenu<MenuContent: View>: View {
         .menuIndicator(.hidden)
         #endif
         .accessibilityLabel(label)
+        .accessibilityIdentifier("detail.more")
     }
 }
 
@@ -121,6 +122,7 @@ struct PhoneLabeledActionRow<Content: View>: View {
                         action: toggle.action
                     )
                     .disabled(toggle.isDisabled)
+                    .accessibilityIdentifier(toggle.title.key)
                 }
                 content()
             }

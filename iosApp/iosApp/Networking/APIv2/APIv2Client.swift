@@ -651,9 +651,10 @@ struct APIv2Client: Sendable {
 
     /// Facets depend on the viewer's library access, so the read is bound to
     /// the caller's captured owner like the other catalog reads.
-    func catalogFilters(libraryId: String?, includeTechnical: Bool = true,
+    func catalogFilters(libraryId: String?, source: String? = nil, includeTechnical: Bool = true,
                         auth: CapturedOrdinaryRequestAuth) async throws -> APIv2CatalogFilters {
         var query: [String: String] = [:]
+        if let source { query["source"] = source }
         if let libraryId { query["library_id"] = libraryId }
         if !includeTechnical { query["skip_technical"] = "true" }
         let raw = try await profileCatalogRead(path: "/api/v2/catalog/filters", query: query, auth: auth)
@@ -1442,6 +1443,16 @@ struct APIv2Client: Sendable {
     /// Whether `auth` still describes the current owner.
     func isCurrentOwner(_ auth: CapturedOrdinaryRequestAuth) async -> Bool {
         await tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: auth) != nil
+    }
+
+    /// Whether a request of `owner` failed with `error` because another login
+    /// or profile took over. The server in use then can also have refused it
+    /// first, on its own account: one that needs an update refuses everything.
+    func wasReplaced(_ owner: CapturedOrdinaryRequestAuth, after error: Error) async -> Bool {
+        switch error {
+        case HTTPError.requestIdentityChanged, HTTPError.authorityChanged, is APIv2OwnerChangedBeforeDispatch: true
+        default: await !isCurrentOwner(owner)
+        }
     }
 
     /// Sends one request with a caller-built body under `auth` and returns the

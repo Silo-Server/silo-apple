@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 #if os(iOS)
 import UIKit
@@ -64,20 +65,6 @@ enum AudioFullPlayerLayout {
             + foldedControlsSpacing
             + foldedControlsVerticalPadding * 2
             + StatusColumnLayout.bottomMargin
-    }
-
-    /// Unlocks landscape strictly for Tent Mode (cover display active with the
-    /// hinge partially open and no active inner-display fold division), while
-    /// keeping flat Closed Duo portrait-locked.
-    static func allowsTentLandscape(
-        isPhoneIdiom: Bool,
-        isHingePartiallyOpen: Bool,
-        hasActiveDivisionFold: Bool,
-        horizontalSizeClass: UserInterfaceSizeClass?,
-        verticalSizeClass: UserInterfaceSizeClass?
-    ) -> Bool {
-        guard isPhoneIdiom, isHingePartiallyOpen, !hasActiveDivisionFold else { return false }
-        return horizontalSizeClass == .compact || verticalSizeClass == .compact
     }
 
     /// True on unfolded iPhone Duo landscape, where top-level player controls
@@ -229,6 +216,61 @@ struct AudioFullPlayerView: View {
 
     var body: some View {
         let player = audioStore.player
+        if let stop = player.directStop, !player.isLoading {
+            if audioStore.canRetryDirectStop(stop) {
+                directStopView(stop)
+                    .background(AudioPlayerBackground(palette: player.palette, isPlaying: false))
+                    // A profile switch can keep the same book in the player.
+                    // The profile mirror itself isn't observable by SwiftUI.
+                    .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+                        .receive(on: RunLoop.main)) { _ in
+                        if player.directStop === stop, !player.canRecover(stop) {
+                            audioStore.dismissFullPlayer()
+                        }
+                    }
+            } else {
+                ErrorView(state: ErrorState(HTTPError.authorityChanged), onGoBack: minimize)
+                    .background(AudioPlayerBackground(palette: .fallback, isPlaying: false))
+                    #if os(tvOS)
+                    .onExitCommand { minimize() }
+                    #endif
+            }
+        } else {
+            playerView(player)
+        }
+    }
+
+    private func directStopView(_ stop: AudioPlayerViewModel.DirectStop) -> some View {
+        let changesPath = audioStore.isSwitchingToAutomatic || DirectConnections.shared.connectionPath == .directOnly
+        let retryTitle: LocalizedStringResource = changesPath ? .playerErrorSwitchToAutomatic : .shellErrorViewTryAgain
+        let message = audioStore.player.error?.message ?? DirectOnlyUnavailable().localizedDescription
+        let retry: () -> Void = { audioStore.retryDirectStop(stop, switchToAutomatic: changesPath) }
+        #if os(tvOS)
+        return TVPlayerErrorCard(
+            message: message,
+            retryTitle: AppLanguage.string(retryTitle, locale: locale),
+            retryChangesASetting: changesPath,
+            onRetry: retry,
+            onGoBack: minimize
+        )
+        .id(changesPath)
+        .onExitCommand { minimize() }
+        #else
+        return ContentUnavailableView {
+            Label(.playerErrorCantPlayTitle, systemImage: "exclamationmark.triangle.fill")
+        } description: {
+            Text(verbatim: message)
+        } actions: {
+            Button(retryTitle, action: retry)
+                .siloPrimaryButton()
+                .disabled(audioStore.isSwitchingToAutomatic)
+            Button(.playerGoBack, action: minimize)
+                .buttonStyle(.plain)
+        }
+        #endif
+    }
+
+    private func playerView(_ player: AudioPlayerViewModel) -> some View {
         #if os(iOS)
         NavigationStack {
             AudioFullPlayerNavigationHost(
@@ -261,9 +303,9 @@ struct AudioFullPlayerView: View {
             content(player: player)
         }
         #if os(tvOS)
-        .onExitCommand {
-            minimize()
-        }
+        // tvOS has no mini player, so a book left playing behind the app
+        // would have nothing on screen to show or stop it. Back ends it.
+        .onExitCommand(perform: stopAndDismiss)
         #endif
         .sheet(isPresented: $showChapters) {
             AudioChaptersSheet(player: player)
@@ -292,6 +334,15 @@ struct AudioFullPlayerView: View {
         if !runtime.isEmpty { return runtime }
         return PlayerTimeFormatter.formatHMS(seconds, locale: locale)
     }
+
+    #if os(tvOS)
+    /// Leaves at once and saves the position behind the dismissal. Closing
+    /// through the store also cancels a start that is still loading.
+    private func stopAndDismiss() {
+        minimize()
+        Task { await audioStore.close() }
+    }
+    #endif
 
     private func stop(player: AudioPlayerViewModel) {
         Task {
@@ -535,6 +586,7 @@ private struct AudioFullPlayerNavigationHost: View {
                 TentAudioPlayerLayout(
                     player: player,
                     isPreparing: player.isLoading,
+                    statusColumn: statusColumn,
                     onShowChapters: onShowChapters,
                     onMinimize: onMinimize,
                     onStop: onStop

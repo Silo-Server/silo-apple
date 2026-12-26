@@ -294,6 +294,7 @@ struct TheatreGlassToggleRow: View {
             SettingsRowText(title: title, subtitle: subtitle, isCustom: isCustom)
         }
         .siloSettingsSwitchStyle()
+        .accessibilityIdentifier(title.key)
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
         .frame(minHeight: 46)
@@ -342,6 +343,7 @@ struct TheatreGlassActionRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier(title.key)
     }
 }
 
@@ -360,6 +362,7 @@ struct TheatreGlassNavigationRow<Destination: View>: View {
             )
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier(title.key)
     }
 }
 
@@ -459,6 +462,7 @@ struct TheatreGlassSegmentedRow<ID: Hashable>: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("\(title.key).\(option.id)")
             .accessibilityLabel(Text(option.accessibilityLabel ?? option.label))
             .accessibilityAddTraits(selected ? .isSelected : [])
         }
@@ -807,6 +811,7 @@ struct TheatreGlassChoiceList: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(option.id == selection ? .isSelected : [])
+                    .accessibilityIdentifier("\(title.key).\(option.id)")
                 }
             }
         }

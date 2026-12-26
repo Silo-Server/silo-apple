@@ -498,6 +498,28 @@ actor PlaybackSessionBridge {
         }
     }
 
+    /// A channel's start must stay on the file its schedule names. When that
+    /// file is not there to play, the failure says so in its own words, so a
+    /// diagnostics report does not read as a Watch Party's.
+    nonisolated static func channelSourceFailure() -> PlaybackV3TerminalFailure {
+        PlaybackV3TerminalFailure(
+            reason: "channel_source_unavailable",
+            message: "The channel's scheduled media file is unavailable.", // i18n-ignore: English data: logged or sent to the server (D44)
+            retryable: false
+        )
+    }
+
+    /// What a channel start sends together. The server refuses `origin: "tv"`
+    /// without client-held progress, and a channel never plays another
+    /// version than the file its schedule was built from, whatever the
+    /// caller asked. A library start sends none of it.
+    nonisolated static func channelStartFields(
+        _ liveChannel: LiveChannelStart?, startPosition: Double?, allowAlternateVersions: Bool?, now: Date
+    ) -> (origin: String?, progressPersistence: String?, startPosition: Double?, allowAlternateVersions: Bool?) {
+        guard let liveChannel else { return (nil, nil, startPosition, allowAlternateVersions) }
+        return ("tv", "client", liveChannel.startPosition(requested: startPosition, at: now), false)
+    }
+
     nonisolated static func fixedSourceFailure() -> PlaybackV3TerminalFailure {
         PlaybackV3TerminalFailure(
             reason: "room_source_unavailable",
@@ -546,7 +568,15 @@ actor PlaybackSessionBridge {
         /// Attempt-sticky like the origin state.
         let negotiatedSubtitleRenditionsAll: Bool
         let fixedMediaFileId: Int?
+        /// The fixed file is a channel's, not a Watch Party's.
+        let fixedForChannel: Bool
         var plan: PlaybackV3Plan
+        /// How the Direct connections client routes `plan`; nil when the
+        /// account has no such client and the plan plays as it came.
+        var route: PlaybackPlanRoute?
+        /// `plan` as the server sent it, kept while it is open: a plan whose
+        /// gateway moved is opened again from these bytes.
+        var rawPlan: Data?
     }
 
     private struct ProtocolV3AttemptIdentity: Equatable {
@@ -570,7 +600,14 @@ actor PlaybackSessionBridge {
         let negotiatedAuthorizedMediaOrigins: Bool
         let negotiatedSubtitleRenditionsAll: Bool
         let fixedMediaFileId: Int?
+        let fixedForChannel: Bool
         let plan: PlaybackV3Plan
+        let route: PlaybackPlanRoute?
+        let rawPlan: Data?
+        /// The transport the start named.
+        let requestedTransport: PlaybackMediaTransport?
+        /// See ``PreparedPlaybackV3/directPlanNotRunnable``.
+        let directPlanNotRunnable: Bool
         let sessionId: String
         let selectedVersion: FileVersion
         let session: PlaybackSessionResponse
@@ -605,6 +642,8 @@ actor PlaybackSessionBridge {
         let priorSessionId: String?
         let priorSession: PlaybackSessionResponse?
         let priorProtocolV3: ActiveProtocolV3?
+        // A superseded candidate may already have ended the prior plan's open.
+        let priorOpenEnded: Bool
         let candidateSessionId: String
         let candidatePlanId: String
         let commitEvent: String?
@@ -626,29 +665,107 @@ actor PlaybackSessionBridge {
         return ProtocolV3AttemptIdentity(activeProtocolV3) == expected
     }
 
-    private func discardStaleProtocolV3Response(
-        _ response: PlaybackV3DecisionValidation
-    ) {
-        let allocatedSessionId: String?
-        switch response {
-        case .playable(_, let responseSessionId):
-            allocatedSessionId = responseSessionId
-        case .incompatible(let responseSessionId):
-            allocatedSessionId = responseSessionId
-        case .terminal:
-            allocatedSessionId = nil
-        }
-        guard let allocatedSessionId, allocatedSessionId != sessionId else { return }
-        stopStaleSession(allocatedSessionId)
+    /// An abandoned replan never owns the original session: commit, rollback
+    /// or teardown handles it. A distinct allocation may also be owned by a
+    /// newer transition, including the session it would restore on rollback.
+    static func shouldRetireStaleSession(
+        _ allocated: String, replacing original: String?, current: String?,
+        pending: String?, prior: String?
+    ) -> Bool {
+        allocated != original && allocated != current && allocated != pending && allocated != prior
     }
 
     /// Cleanup must outlive the cancelled request that produced the stale
-    /// response. An unstructured task intentionally does not inherit its
-    /// caller's cancellation; failure remains best-effort and server timeout is
-    /// the final fallback.
-    private func stopStaleSession(_ staleSessionId: String) {
-        Task {
-            await self.retireAbandonedSession(staleSessionId, reason: "stale_allocation")
+    /// response. Check ownership when the task runs, but use the authority
+    /// that sent the replan even if another start has since been adopted.
+    @discardableResult
+    func stopStaleSession(
+        _ allocated: String?, replacing original: String? = nil,
+        authority: PlaybackV2SessionAuthority? = nil, reason: String = "stale_allocation",
+        api: APIv2Client = SiloAPI.shared.apiV2Client
+    ) -> Task<Void, Never>? {
+        guard let allocated else { return nil }
+        return Task {
+            guard Self.shouldRetireStaleSession(
+                allocated, replacing: original, current: sessionId,
+                pending: pendingProtocolV3Transition?.candidateSessionId,
+                prior: pendingProtocolV3Transition?.priorSessionId
+            ) else { return }
+            await retireAbandonedSession(allocated, reason: reason, authority: authority, api: api)
+        }
+    }
+
+    // A cancelled start can finish after the player's normal stop. Keep
+    // restoration blocked until that exact allocation has been reclaimed.
+    private struct RemoteAllocation {
+        var sessionId: String?
+        let release = AsyncStream<Bool>.makeStream()
+    }
+    private var remoteAllocation: RemoteAllocation?
+
+    func waitForRemoteRelease() async -> Bool {
+        guard let remoteAllocation else { return true }
+        for await confirmed in remoteAllocation.release.stream { return confirmed }
+        return false
+    }
+
+    private func finishRemoteAllocation(confirmed: Bool) {
+        remoteAllocation?.release.continuation.yield(confirmed)
+        remoteAllocation?.release.continuation.finish()
+        if confirmed { remoteAllocation = nil }
+    }
+
+    private func resolveRemoteStart(_ response: PlaybackV3DecisionResponse) {
+        if let session = Self.allocatedSessionId(in: response) {
+            remoteAllocation?.sessionId = session
+        } else if response.terminal?.reason == "replacement_required" {
+            // A replay of this start, refused after the device switched to
+            // Direct only. The session it first allocated lives on.
+            finishRemoteAllocation(confirmed: false)
+        } else {
+            finishRemoteAllocation(confirmed: true)
+        }
+    }
+
+    private func resolveRemoteStartError(_ error: Error, retried: Bool) {
+        // A refusal of the retry cannot prove the first POST allocated nothing.
+        guard !retried else { return finishRemoteAllocation(confirmed: false) }
+        switch error {
+        case APIv2Error.problem(let problem):
+            finishRemoteAllocation(confirmed: (400..<500).contains(problem.status))
+        case APIv2Error.httpStatus(let status):
+            finishRemoteAllocation(confirmed: (400..<500).contains(status))
+        case APIv2Error.serverUpdateRequired, APIv2Error.jellyfinCompatEndpoint:
+            finishRemoteAllocation(confirmed: true)
+        default:
+            finishRemoteAllocation(confirmed: false)
+        }
+    }
+
+    private func resolveRemoteStop(_ session: String, confirmed: Bool) {
+        if remoteAllocation?.sessionId == session { finishRemoteAllocation(confirmed: confirmed) }
+    }
+
+    /// Sends a prepared start (``PlaybackV2SessionAuthority/prepareStart(_:transport:advice:)``)
+    /// shielded from cancellation, and retires what it allocated if the caller
+    /// has walked away.
+    func allocateStart(_ request: PlaybackV3StartRequest, authority: PlaybackV2SessionAuthority, remote: Bool,
+                       api: APIv2Client = SiloAPI.shared.apiV2Client) async throws -> PlaybackV2SessionAuthority.Start {
+        try Task.checkCancellation()
+        if remote { remoteAllocation = RemoteAllocation() }
+        return try await PlaybackCancellationShield.run { [self] in
+            var retried = false
+            do {
+                let started = try await authority.send(request, api: api) { retried = true }
+                if remote { await resolveRemoteStart(started.decision) }
+                return started
+            } catch {
+                if remote { await resolveRemoteStartError(error, retried: retried) }
+                throw error
+            }
+        } reclaim: { [self] abandoned in
+            guard let orphaned = Self.allocatedSessionId(in: abandoned.decision) else { return }
+            await retireAbandonedSession(orphaned, reason: "cancelled_start", authority: authority, api: api)
         }
     }
 
@@ -660,18 +777,22 @@ actor PlaybackSessionBridge {
     private func retireAbandonedSession(
         _ abandonedSessionId: String,
         reason: String,
-        authority explicitAuthority: PlaybackV2SessionAuthority? = nil
+        authority explicitAuthority: PlaybackV2SessionAuthority? = nil,
+        api: APIv2Client = SiloAPI.shared.apiV2Client
     ) async {
         progressSequence.forget(abandonedSessionId)
         guard let authority = explicitAuthority ?? authority else {
+            resolveRemoteStop(abandonedSessionId, confirmed: false)
             logger.error(
                 "abandoned-session stop skipped for \(abandonedSessionId, privacy: .public) (\(reason, privacy: .public)): no playback authority; server-side session may linger until idle timeout"
             )
             return
         }
         do {
-            try await authority.stop(abandonedSessionId, finalSample: nil)
+            try await authority.stop(abandonedSessionId, finalSample: nil, api: api)
+            resolveRemoteStop(abandonedSessionId, confirmed: true)
         } catch {
+            resolveRemoteStop(abandonedSessionId, confirmed: false)
             logger.error(
                 "abandoned-session stop failed for \(abandonedSessionId, privacy: .public) (\(reason, privacy: .public)); server-side session may linger until idle timeout: \(MediaLogRedactor.sanitize(error), privacy: .public)"
             )
@@ -692,11 +813,12 @@ actor PlaybackSessionBridge {
         // session id, so the "abandoned" allocation is the one about to be
         // staged again; retiring it would DELETE the session the engine is
         // about to read from and strand playback in 404 backoff.
-        rollbackAnyPendingProtocolV3Transition(retainingSessionId: candidateSessionId)
+        let priorOpenEnded = rollbackAnyPendingProtocolV3Transition(retainingSessionId: candidateSessionId)
         pendingProtocolV3Transition = PendingProtocolV3Transition(
             priorSessionId: sessionId,
             priorSession: currentSession,
             priorProtocolV3: activeProtocolV3,
+            priorOpenEnded: priorOpenEnded,
             candidateSessionId: candidateSessionId,
             candidatePlanId: candidatePlanId,
             commitEvent: commitEvent,
@@ -747,6 +869,66 @@ actor PlaybackSessionBridge {
         return currentSession
     }
 
+    /// Opens the committed plan again after the Direct gateway moved (the
+    /// app was in the background and played nothing there), and returns the
+    /// session and plan to load: the same plan on new loopback URLs. Nil when
+    /// that plan is no longer the committed one.
+    ///
+    /// Throws ``PlaybackPlanNotRunnable`` when the direct path is not ready;
+    /// the caller then replans as after any failed load.
+    func reopenCommittedProtocolV3Plan(
+        planId expectedPlanId: String,
+        sessionId expectedSessionId: String,
+        selectedVersion: FileVersion
+    ) async throws -> (session: PlaybackSessionResponse, protocolV3: PreparedPlaybackV3)? {
+        func committed() -> ActiveProtocolV3? {
+            guard pendingProtocolV3Transition == nil, sessionId == expectedSessionId,
+                  let active = activeProtocolV3, active.plan.planId == expectedPlanId else { return nil }
+            return active
+        }
+        guard let active = committed(), let authority, let raw = active.rawPlan,
+              let serverPlan = try? APIv2Client.playbackPlan(from: raw) else { return nil }
+        let (plan, route) = try await Self.openPlan(serverPlan, raw: raw, owner: authority.owner) {
+            try await DirectConnections.shared.openPlan($0, owner: $1, reopening: true)
+        }
+        // The bridge may have moved on while the plan opened.
+        guard var active = committed() else {
+            await closeRoute(route)
+            return nil
+        }
+        // A stop or a new start must not interleave between the committed
+        // check and adoption. The gateway already retired the old handle.
+        forgetRoute(active.route, unless: route)
+        active.plan = plan
+        active.route = route
+        activeProtocolV3 = active
+        let session = ApplePlaybackV3PlanAdapter.playbackSession(
+            plan: plan, sessionId: expectedSessionId, selectedVersion: selectedVersion,
+            serverFeatures: active.serverFeatures)
+        currentSession = session
+        return (session, PreparedPlaybackV3(
+            playbackAttemptId: active.playbackAttemptId,
+            planAttemptId: active.planAttemptId,
+            planAttemptKey: active.planAttemptKey,
+            outputContextId: active.snapshot.outputContextId,
+            serverFeatures: active.serverFeatures,
+            negotiatedAuthorizedMediaOrigins: active.negotiatedAuthorizedMediaOrigins,
+            plan: plan,
+            route: route))
+    }
+
+    /// A source can be mounted before commit. Match the staged or committed
+    /// attempt and its actual open, including a reopen of the same plan.
+    func mediaAuthority(for prepared: PreparedPlaybackV3, sessionId expected: String) -> PlaybackV2SessionAuthority? {
+        guard !Task.isCancelled, sessionId == expected, currentSession?.sessionId == expected,
+              let active = activeProtocolV3,
+              active.playbackAttemptId == prepared.playbackAttemptId,
+              active.planAttemptId == prepared.planAttemptId,
+              active.plan.planId == prepared.plan.planId,
+              active.route == prepared.route else { return nil }
+        return authority
+    }
+
     /// The owner and installation of the committed session `expectedSessionId`,
     /// for its control socket. Nil once a newer transition or teardown replaced
     /// that session, so a late bind cannot mint tickets for it.
@@ -782,6 +964,9 @@ actor PlaybackSessionBridge {
            priorSessionId != pending.candidateSessionId {
             stopStaleSession(priorSessionId)
         }
+        // The plan this one replaced is no longer played: its open ends here,
+        // for a start that replaced a running session as for a replan.
+        forgetRoute(pending.priorProtocolV3?.route, unless: activeProtocolV3?.route)
         return pending
     }
 
@@ -789,22 +974,37 @@ actor PlaybackSessionBridge {
     /// cancellation, or Aether load failure and retires a distinct candidate
     /// session. Same-session replans restore client state; the server keeps its
     /// own immutable attempt history for the next bounded replan.
-    func rollbackPendingProtocolV3Transition(_ prepared: PreparedPlayback) {
+    ///
+    /// True when the plan restored is a Direct plan whose open has ended: the
+    /// Direct connections client ends a session's open when it opens another
+    /// plan of that session. The restored plan's URLs are then dead, and its
+    /// player opens it again (``reopenCommittedProtocolV3Plan``).
+    @discardableResult
+    func rollbackPendingProtocolV3Transition(_ prepared: PreparedPlayback) -> Bool {
         guard let pending = pendingProtocolV3Transition,
               pending.candidateSessionId == prepared.session.sessionId,
               pending.candidatePlanId == prepared.protocolV3?.plan.planId else {
-            return
+            return false
         }
-        rollbackAnyPendingProtocolV3Transition()
+        return rollbackAnyPendingProtocolV3Transition()
     }
 
     /// `retainingSessionId` names a session the caller is about to stage again;
     /// it is left alive on the server instead of being retired as abandoned.
+    @discardableResult
     private func rollbackAnyPendingProtocolV3Transition(
         retainingSessionId: String? = nil
-    ) {
-        guard let pending = pendingProtocolV3Transition else { return }
+    ) -> Bool {
+        guard let pending = pendingProtocolV3Transition else { return false }
         pendingProtocolV3Transition = nil
+        // The candidate's open ends with it.
+        let candidateRoute = activeProtocolV3?.route
+        let priorRoute = pending.priorProtocolV3?.route
+        forgetRoute(candidateRoute, unless: priorRoute)
+        let priorOpenEnded = Self.openEnded(
+            of: priorRoute, byOpening: candidateRoute,
+            sameSession: pending.priorSessionId == pending.candidateSessionId,
+            previouslyEnded: pending.priorOpenEnded)
         sessionId = pending.priorSessionId
         currentSession = pending.priorSession
         activeProtocolV3 = pending.priorProtocolV3
@@ -815,6 +1015,17 @@ actor PlaybackSessionBridge {
         ) {
             stopStaleSession(pending.candidateSessionId)
         }
+        return priorOpenEnded
+    }
+
+    /// Whether this or an earlier candidate ended the gateway open of `prior`. The
+    /// Direct connections client keeps one live open per playback session,
+    /// so any plan it opens for a session, Direct or regular, ends that
+    /// session's earlier one. A plan it never opened ends nothing.
+    static func openEnded(of prior: PlaybackPlanRoute?, byOpening candidate: PlaybackPlanRoute?,
+                          sameSession: Bool, previouslyEnded: Bool = false) -> Bool {
+        guard let prior, prior.usesGateway else { return false }
+        return previouslyEnded || (sameSession && candidate != nil && candidate != prior)
     }
 
     /// A rolled-back candidate is retired only when nothing else still owns
@@ -883,7 +1094,16 @@ actor PlaybackSessionBridge {
         // The viewer picked `preferredFileId` in a version picker.
         pinsVersion: Bool = false,
         startsAtFirstPart: Bool = false,
-        prefetchedWatchDetail: WatchDetail? = nil
+        // A TV channel's play: the tuned file, labelled `origin: "tv"`, with
+        // progress the server does not keep.
+        liveChannel: LiveChannelStart? = nil,
+        prefetchedWatchDetail: WatchDetail? = nil,
+        // `.fixed(.regular)` for a start that never takes the direct path: on
+        // an Automatic device a Watch Party, or one for a receiver.
+        mediaTransport: PlaybackTransportChoice = .advised,
+        remoteStart: SiloRemoteStart? = nil,
+        // Called with the file this start asks for, before the request.
+        onVersionSelected: (@MainActor (FileVersion) -> Void)? = nil
     ) async throws -> PreparedPlayback {
         let watchDetail: WatchDetail
         if let prefetchedWatchDetail {
@@ -898,12 +1118,16 @@ actor PlaybackSessionBridge {
         guard !watchDetail.versions.isEmpty else {
             throw APIError.httpError(statusCode: 404)
         }
-        if allowAlternateVersions == false {
-            try Self.validateFixedSource(
-                requestedFileId: preferredFileId,
-                availableFileIds: watchDetail.versions.map(\.fileId),
-                position: resumePosition
-            )
+        if allowAlternateVersions == false || liveChannel != nil {
+            do {
+                try Self.validateFixedSource(
+                    requestedFileId: preferredFileId,
+                    availableFileIds: watchDetail.versions.map(\.fileId),
+                    position: resumePosition
+                )
+            } catch {
+                throw liveChannel == nil ? error : Self.channelSourceFailure()
+            }
         }
 
         let start = Self.startSelection(
@@ -921,6 +1145,7 @@ actor PlaybackSessionBridge {
             settingsQuality: PlayerSettings.shared.playbackQualityAxes(for: networkTier)
         )
         let selectedVersion = start.version
+        await onVersionSelected?(selectedVersion)
         if let preferredFileId, start.source != .requested {
             logger.warning(
                 "Requested fileId=\(preferredFileId, privacy: .public) is unavailable; falling back to automatic selection"
@@ -975,7 +1200,7 @@ actor PlaybackSessionBridge {
                 : devicePreferences?.trackSignature,
             currentAudioLanguage: selectedAudioLanguage
         )
-        let effectiveStartPosition = allowAlternateVersions == false ? normalizedResumePosition : resolvedStartPosition(
+        var effectiveStartPosition = allowAlternateVersions == false ? normalizedResumePosition : resolvedStartPosition(
             startFromBeginning: startFromBeginning,
             explicitResumePosition: normalizedResumePosition,
             storedResumePosition: storedResumePosition,
@@ -983,6 +1208,11 @@ actor PlaybackSessionBridge {
             selectedVersion: selectedVersion,
             allowNearEndResume: allowNearEndResume
         )
+        if let remoteStart, let position = effectiveStartPosition {
+            effectiveStartPosition = Self.startPosition(
+                position, for: remoteStart, in: selectedVersion, quality: start.qualityPreference, cap: start.bandwidthCapKbps
+            )
+        }
         logger.info(
             "Selected version fileId=\(selectedVersion.fileId, privacy: .public) source=\(String(describing: start.source), privacy: .public) resolution=\(selectedVersion.resolution ?? "unknown", privacy: .public) codec=\(selectedVersion.codecVideo ?? "unknown", privacy: .public) bitrate=\(selectedVersion.bitrate ?? 0)"
         )
@@ -1021,7 +1251,10 @@ actor PlaybackSessionBridge {
             learnedLimit: learnedLimit,
             allowAlternateVersions: start.keepsVersion ? false : allowAlternateVersions,
             watchPartyPreparation: watchPartyPreparation,
-            fixedSource: allowAlternateVersions == false
+            fixedSource: allowAlternateVersions == false || liveChannel != nil,
+            liveChannel: liveChannel,
+            mediaTransport: mediaTransport,
+            remoteStart: remoteStart
         )
     }
 
@@ -1189,7 +1422,10 @@ actor PlaybackSessionBridge {
         learnedLimit: String? = nil,
         allowAlternateVersions: Bool? = nil,
         watchPartyPreparation: WatchPartyPreparation? = nil,
-        fixedSource: Bool = false
+        fixedSource: Bool = false,
+        liveChannel: LiveChannelStart? = nil,
+        mediaTransport: PlaybackTransportChoice = .advised,
+        remoteStart: SiloRemoteStart?
     ) async throws -> PreparedPlayback {
         let resolvedSubtitleCombinedIndex = subtitleCombinedIndex ?? subtitleTrackIndex.flatMap {
             ApplePlaybackV3PlanAdapter.serverCombinedSubtitleIndex(
@@ -1197,23 +1433,163 @@ actor PlaybackSessionBridge {
                 in: selectedVersion
             )
         }
-        let staged = try await stageProtocolV3Start(
-            watchDetail: watchDetail,
-            selectedVersion: selectedVersion,
-            profileId: profileId,
-            qualityPreference: qualityPreference,
-            bandwidthCapKbps: bandwidthCapKbps,
-            startPosition: startPosition,
-            audioTrackIndex: audioTrackIndex,
-            subtitleCombinedIndex: resolvedSubtitleCombinedIndex,
-            bufferingQualityMode: bufferingQualityMode,
-            probeEstimateKbps: probeEstimateKbps,
-            learnedLimit: learnedLimit,
-            allowAlternateVersions: allowAlternateVersions,
-            watchPartyPreparation: watchPartyPreparation,
-            fixedSource: fixedSource
-        )
+        func stage(_ transport: PlaybackTransportChoice) async throws -> StagedProtocolV3Start {
+            try await stageProtocolV3Start(
+                watchDetail: watchDetail,
+                selectedVersion: selectedVersion,
+                profileId: profileId,
+                qualityPreference: qualityPreference,
+                bandwidthCapKbps: bandwidthCapKbps,
+                startPosition: startPosition,
+                audioTrackIndex: audioTrackIndex,
+                subtitleCombinedIndex: resolvedSubtitleCombinedIndex,
+                bufferingQualityMode: bufferingQualityMode,
+                probeEstimateKbps: probeEstimateKbps,
+                learnedLimit: learnedLimit,
+                allowAlternateVersions: allowAlternateVersions,
+                watchPartyPreparation: watchPartyPreparation,
+                fixedSource: fixedSource,
+                liveChannel: liveChannel,
+                mediaTransport: transport,
+                remoteStart: remoteStart
+            )
+        }
+        let staged: StagedProtocolV3Start
+        do {
+            staged = try await stage(mediaTransport)
+        } catch is PlaybackPlanNotRunnable {
+            // The server planned Direct and the direct path cannot carry the
+            // plan. Its session is already retired; the attempt that follows
+            // names the regular path. A Direct-only device stops instead
+            // (``DirectOnlyUnavailable``).
+            staged = try await stage(.fixed(.regular))
+        } catch let failure as PlaybackV3TerminalFailure
+            where failure.reason == "replacement_required" && remoteStart == nil {
+            // A replayed start whose stored plan the device may no longer
+            // play, after it switched to Direct only. The server asks for a
+            // new attempt, and the viewer is shown no error for it. A Remote
+            // start has no other attempt: it fails, and its source resumes.
+            staged = try await stage(mediaTransport)
+        }
+        // There is another actor handoff after the plan was staged. Do not
+        // yield between this last ownership check and adoption.
+        try checkStartCancellation(staged.sessionId, route: staged.route, authority: staged.authority)
         return adoptProtocolV3Start(staged, watchDetail: watchDetail)
+    }
+
+    /// Whether a recovery's answer is a plan that already failed. A recovery
+    /// that moves the media between the direct path and the regular one is
+    /// the exception: the path failed, not the recipe, so the server keeps
+    /// the plan that was playing eligible and may send it again on the other
+    /// path (`docs/direct-connections-api.md` in silo-server, Media
+    /// Transport and client rule 9).
+    static func isReplanLoop(
+        _ nextKey: String, attemptedKeys: [String], failedKey: String, movesPath: Bool
+    ) -> Bool {
+        if movesPath, nextKey == failedKey { return false }
+        return attemptedKeys.contains(nextKey)
+    }
+
+    /// Whether a recovery of a plan that played on `failed`, which names
+    /// `requested` and is answered with a plan on `answered`, moved the media
+    /// to the other path: the answer is on the path the recovery asked for,
+    /// and that is not the one the plan failed on. A request that names no
+    /// transport is planned as regular. The answer counts because the server
+    /// may serve a recovery that asked for the direct path on the regular
+    /// one, and has then excluded the recipe that failed there.
+    static func movesPath(
+        failed: PlaybackMediaTransport, requested: PlaybackMediaTransport?, answered: PlaybackMediaTransport
+    ) -> Bool {
+        answered != failed && answered == (requested ?? .regular)
+    }
+
+    /// The plan to play for a decision, and its route. The Direct
+    /// connections client gets every plan exactly as the server sent it; a
+    /// Direct plan comes back with its media URLs on the loopback gateway.
+    /// Without a client for `owner`, or for a plan the client leaves on the
+    /// app's own stack, the plan plays as it came.
+    ///
+    /// Throws ``PlaybackPlanNotRunnable`` for a Direct plan that cannot be
+    /// opened: it must never be fetched on the regular stack. Throws
+    /// ``DirectOnlyUnavailable`` instead on a device set to Direct only.
+    static func openPlan(
+        _ serverPlan: PlaybackV3Plan, raw: Data?, owner: CapturedOrdinaryRequestAuth,
+        open: (Data, CapturedOrdinaryRequestAuth) async throws -> OpenedPlaybackPlan? = {
+            try await DirectConnections.shared.openPlan($0, owner: $1)
+        }
+    ) async throws -> (plan: PlaybackV3Plan, route: PlaybackPlanRoute?) {
+        var opened: OpenedPlaybackPlan?
+        if let raw {
+            do {
+                opened = try await open(raw, owner)
+            } catch let error where error is PlaybackPlanNotRunnable || error is DirectOnlyUnavailable
+                || error is CancellationError {
+                // The client's answer for this plan, or a caller that walked
+                // away while it opened: nothing went live, and that is not a
+                // plan the direct path refused.
+                throw error
+            } catch {
+                // The client closed or failed. A regular plan needs nothing
+                // of it.
+            }
+        }
+        guard let opened else {
+            guard serverPlan.transport == .regular else { throw PlaybackPlanNotRunnable() }
+            return (serverPlan, nil)
+        }
+        guard opened.route.usesGateway else { return (serverPlan, opened.route) }
+        do {
+            return (try APIv2Client.playbackPlan(from: opened.plan), opened.route)
+        } catch {
+            await DirectConnections.shared.closePlan(opened.route)
+            throw PlaybackPlanNotRunnable()
+        }
+    }
+
+    /// ``openPlan(_:raw:owner:open:)`` for a start. A Direct plan that cannot
+    /// be opened ends an ordinary start, and the caller sends another for the
+    /// regular path. The server issued a Remote start its only attempt and
+    /// refuses it with another body, so that one keeps its session, and the
+    /// player replans the plan onto the regular path as it does for a replan.
+    static func openStartPlan(
+        _ serverPlan: PlaybackV3Plan, raw: Data?, owner: CapturedOrdinaryRequestAuth, remote: Bool,
+        open: (Data, CapturedOrdinaryRequestAuth) async throws -> OpenedPlaybackPlan? = {
+            try await DirectConnections.shared.openPlan($0, owner: $1)
+        }
+    ) async throws -> (plan: PlaybackV3Plan, route: PlaybackPlanRoute?, directPlanNotRunnable: Bool) {
+        do {
+            let opened = try await openPlan(serverPlan, raw: raw, owner: owner, open: open)
+            return (opened.plan, opened.route, false)
+        } catch is PlaybackPlanNotRunnable where remote {
+            return (serverPlan, nil, true)
+        }
+    }
+
+    /// Ends the open of a plan the player never took.
+    private func closeRoute(_ route: PlaybackPlanRoute?) async {
+        guard let route else { return }
+        await DirectConnections.shared.closePlan(route)
+    }
+
+    /// ``closeRoute(_:)`` from a synchronous path. `kept` is a route that
+    /// stays in use and is left alone when it is the same one.
+    private func forgetRoute(_ route: PlaybackPlanRoute?, unless kept: PlaybackPlanRoute? = nil) {
+        guard let route, route != kept else { return }
+        Task { await DirectConnections.shared.closePlan(route) }
+    }
+
+    /// The shield hands the POST result to the start before Direct opens
+    /// the plan. Until adoption, stopSession cannot see either resource.
+    /// Both cleanups must outlive cancellation of the start itself.
+    func checkStartCancellation(
+        _ allocated: String, route: PlaybackPlanRoute?, authority: PlaybackV2SessionAuthority,
+        api: APIv2Client = SiloAPI.shared.apiV2Client,
+        close: @escaping @Sendable (PlaybackPlanRoute) async -> Void = { await DirectConnections.shared.closePlan($0) }
+    ) throws {
+        guard Task.isCancelled else { return }
+        if let route { Task { await close(route) } }
+        stopStaleSession(allocated, authority: authority, reason: "cancelled_start", api: api)
+        throw CancellationError()
     }
 
     /// The session a start/replan decision allocated, if any. A terminal
@@ -1244,9 +1620,16 @@ actor PlaybackSessionBridge {
         learnedLimit: String?,
         allowAlternateVersions: Bool?,
         watchPartyPreparation: WatchPartyPreparation?,
-        fixedSource: Bool
+        fixedSource: Bool,
+        liveChannel: LiveChannelStart? = nil,
+        mediaTransport: PlaybackTransportChoice,
+        remoteStart: SiloRemoteStart?
     ) async throws -> StagedProtocolV3Start {
-        let snapshot = ApplePlaybackV3Capabilities.snapshot()
+        // A single capability declaration covers every file the server may
+        // pick, including a substitution during a later quality change.
+        let snapshot = ApplePlaybackV3Capabilities.snapshot(
+            sourceVersions: allowAlternateVersions == false ? [selectedVersion] : watchDetail.versions
+        )
         cmpLog("[CMP-OUTPUT] phase=start \(snapshot.outputDiagnosticsLogFields)")
         // Every request of this session runs for the owner captured here; the
         // body's profile must be the one the request declares.
@@ -1257,9 +1640,12 @@ actor PlaybackSessionBridge {
         // A start refused because the server's playback installation changed
         // runs once more with the refreshed capability and a new attempt id.
         let gate = PlaybackV3CapabilityGate.shared
-        let (capability, playbackAttemptId, authority, response) = try await gate.withInstallationRefresh { capability in
+        let (capability, playbackAttemptId, authority, started) = try await gate.withInstallationRefresh { capability in
             let authority = PlaybackV2SessionAuthority(owner: owner, installationID: capability.installationID)
-            let playbackAttemptId = "apple:\(UUID().uuidString.lowercased())"
+            if let remoteStart, await TokenStore.shared.profileSelectionGeneration(matchingIdentityOf: owner) != remoteStart.selection {
+                throw HTTPError.requestIdentityChanged
+            }
+            let playbackAttemptId = remoteStart?.attemptId ?? "apple:\(UUID().uuidString.lowercased())"
             // Opts into buffering quality only where the server advertises it.
             // A fresh probe result goes out as the estimate, with source
             // `probe` where the server takes sources; in `never` the start
@@ -1275,6 +1661,9 @@ actor PlaybackSessionBridge {
                 bandwidthEstimateSource: PlaybackProtocolV3.BandwidthEstimateSource.probe,
                 learnedLimit: learnedLimit
             )
+            let channel = Self.channelStartFields(
+                liveChannel, startPosition: startPosition, allowAlternateVersions: allowAlternateVersions, now: Date()
+            )
             let request = PlaybackV3StartRequest(
                 protocolVersion: PlaybackProtocolV3.version,
                 clientFeatures: buffering.clientFeatures,
@@ -1283,8 +1672,10 @@ actor PlaybackSessionBridge {
                 playbackAttemptId: playbackAttemptId,
                 qualityPreference: Self.protocolV3QualityPreference(qualityPreference),
                 subtitleFidelityPreference: "preserve",
-                progressPersistence: nil,
-                startPosition: startPosition,
+                // A channel's play keeps its progress on the client, so it
+                // writes no resume point and no history for the title.
+                progressPersistence: channel.progressPersistence,
+                startPosition: channel.startPosition,
                 audioTrackId: audioTrackIndex.flatMap {
                     $0 >= 0 ? protocolV3TrackId(fileId: selectedVersion.fileId, kind: "audio", index: $0) : nil
                 },
@@ -1298,10 +1689,11 @@ actor PlaybackSessionBridge {
                 bandwidthCapKbps: bandwidthCapKbps,
                 clientCapabilities: snapshot.capabilities,
                 clientPlaybackContext: snapshot.context,
-                allowAlternateVersions: allowAlternateVersions,
+                allowAlternateVersions: channel.allowAlternateVersions,
                 watchPartyPreparation: watchPartyPreparation,
                 bandwidthEstimateSource: buffering.bandwidthEstimateSource,
-                learnedLimit: buffering.learnedLimit
+                learnedLimit: buffering.learnedLimit,
+                origin: channel.origin
             )
 
             logger.info(
@@ -1314,17 +1706,18 @@ actor PlaybackSessionBridge {
             // allocated if the caller has already walked away.
             // The transport retry runs inside the shield so the reclaim path
             // below sees the final outcome, not the ambiguous one.
-            let response = try await PlaybackCancellationShield.run {
-                try await authority.start(request)
-            } reclaim: { [self] abandoned in
-                guard let orphaned = Self.allocatedSessionId(in: abandoned) else { return }
-                await retireAbandonedSession(orphaned, reason: "cancelled_start", authority: authority)
-            }
-            return (capability, playbackAttemptId, authority, response)
+            // The transport is read outside the shield: a caller that walks
+            // away ends the wait for it, and nothing has been sent yet.
+            let outgoing = try await authority.prepareStart(request, transport: mediaTransport)
+            let started = try await allocateStart(outgoing, authority: authority, remote: remoteStart != nil)
+            return (capability, playbackAttemptId, authority, started)
         }
+        let response = started.decision
         // Optional opt-in: on a server that never advertises it the token is
-        // simply absent and the attempt stays entirely on the API origin.
-        let requestsAuthorizedMediaOrigins = capability.authorizedMediaOrigins
+        // simply absent and the attempt stays entirely on the API origin. A
+        // start that named the direct path left it out.
+        let requestsAuthorizedMediaOrigins = started.request.clientFeatures
+            .contains(PlaybackProtocolV3.authorizedMediaOriginsFeature)
         let requestsSubtitleRenditionsAll = capability.subtitleRenditionsAll
 
         switch response.validatedForApple() {
@@ -1356,11 +1749,17 @@ actor PlaybackSessionBridge {
                 retryable: false,
                 displayMessage: AppLanguage.string(.playerErrorIncompatiblePlan)
             )
-        case .playable(let plan, let resolvedSessionId):
-            if fixedSource, plan.effectiveMediaFileId != selectedVersion.fileId {
-                await retireAbandonedSession(resolvedSessionId, reason: "room_source_changed", authority: authority)
-                throw Self.fixedSourceFailure()
+        case .playable(let serverPlan, let resolvedSessionId):
+            try checkStartCancellation(resolvedSessionId, route: nil, authority: authority)
+            if fixedSource, serverPlan.effectiveMediaFileId != selectedVersion.fileId {
+                await retireAbandonedSession(
+                    resolvedSessionId, reason: liveChannel == nil ? "room_source_changed" : "channel_source_changed",
+                    authority: authority
+                )
+                throw liveChannel == nil ? Self.fixedSourceFailure() : Self.channelSourceFailure()
             }
+            // Confirm the server honored authenticated media before handing
+            // the plan and the account's bearer to the Direct client.
             guard response.serverFeatures.contains(
                 PlaybackProtocolV3.headerAuthenticatedMediaFeature
             ) else {
@@ -1376,9 +1775,25 @@ actor PlaybackSessionBridge {
                     displayMessage: AppLanguage.string(.playerErrorUnauthenticatedTransport)
                 )
             }
+            let plan: PlaybackV3Plan
+            let route: PlaybackPlanRoute?
+            let directPlanNotRunnable: Bool
+            do {
+                (plan, route, directPlanNotRunnable) = try await Self.openStartPlan(
+                    serverPlan, raw: response.rawPlaybackPlan, owner: authority.owner, remote: remoteStart != nil)
+            } catch {
+                try checkStartCancellation(resolvedSessionId, route: nil, authority: authority)
+                await retireAbandonedSession(
+                    resolvedSessionId,
+                    reason: error is CancellationError ? "cancelled_start" : "direct_plan_not_runnable",
+                    authority: authority)
+                throw error
+            }
+            try checkStartCancellation(resolvedSessionId, route: route, authority: authority)
             do {
                 try ApplePlaybackV3PlanAdapter.validate(plan)
             } catch {
+                await closeRoute(route)
                 await retireAbandonedSession(
                     resolvedSessionId,
                     reason: "unexecutable_start_plan",
@@ -1389,6 +1804,7 @@ actor PlaybackSessionBridge {
             guard let effectiveVersion = watchDetail.versions.first(where: {
                 $0.fileId == plan.effectiveMediaFileId
             }) else {
+                await closeRoute(route)
                 await retireAbandonedSession(
                     resolvedSessionId,
                     reason: "start_effective_file_unavailable",
@@ -1423,7 +1839,12 @@ actor PlaybackSessionBridge {
                 negotiatedSubtitleRenditionsAll: requestsSubtitleRenditionsAll
                     && response.serverFeatures.contains(PlaybackProtocolV3.hlsSubtitleRenditionsAllFeature),
                 fixedMediaFileId: fixedSource ? selectedVersion.fileId : nil,
+                fixedForChannel: liveChannel != nil,
                 plan: plan,
+                route: route,
+                rawPlan: response.rawPlaybackPlan,
+                requestedTransport: started.request.mediaTransport.flatMap(PlaybackMediaTransport.init(rawValue:)),
+                directPlanNotRunnable: directPlanNotRunnable,
                 sessionId: resolvedSessionId,
                 selectedVersion: effectiveVersion,
                 session: session,
@@ -1458,7 +1879,10 @@ actor PlaybackSessionBridge {
             negotiatedAuthorizedMediaOrigins: staged.negotiatedAuthorizedMediaOrigins,
             negotiatedSubtitleRenditionsAll: staged.negotiatedSubtitleRenditionsAll,
             fixedMediaFileId: staged.fixedMediaFileId,
-            plan: staged.plan
+            fixedForChannel: staged.fixedForChannel,
+            plan: staged.plan,
+            route: staged.route,
+            rawPlan: staged.rawPlan
         )
         protocolV3FirstFramePlanIds.removeAll()
         adoptSession(staged.session)
@@ -1469,7 +1893,10 @@ actor PlaybackSessionBridge {
             outputContextId: staged.snapshot.outputContextId,
             serverFeatures: staged.serverFeatures,
             negotiatedAuthorizedMediaOrigins: staged.negotiatedAuthorizedMediaOrigins,
-            plan: staged.plan
+            plan: staged.plan,
+            route: staged.route,
+            directPlanNotRunnable: staged.directPlanNotRunnable,
+            requestedTransport: staged.requestedTransport
         )
         logger.info(
             "Protocol V3 plan selected id=\(staged.plan.planId, privacy: .public) delivery=\(staged.plan.delivery, privacy: .public)"
@@ -1646,7 +2073,11 @@ actor PlaybackSessionBridge {
         bandwidthEstimateKbps: Int? = nil,
         bandwidthEstimateSource: String? = nil,
         learnedLimit: String? = nil,
-        observedThroughputKbps: Int? = nil
+        observedThroughputKbps: Int? = nil,
+        // Nil sends the transport of the plan being replaced: what a
+        // recovery, a reconnect, a seek and the buffering control ask for. A
+        // replan the viewer asked for passes `.advisedNow`.
+        mediaTransport: PlaybackTransportChoice? = nil
     ) async throws -> PreparedPlayback? {
         guard var active = activeProtocolV3,
               let currentSessionId = sessionId,
@@ -1671,7 +2102,9 @@ actor PlaybackSessionBridge {
         }
 
         if classification == "output_route_changed" {
-            active.snapshot = outputRouteSnapshot ?? ApplePlaybackV3Capabilities.snapshot()
+            active.snapshot = active.snapshot.updatingOutput(
+                from: outputRouteSnapshot ?? ApplePlaybackV3Capabilities.snapshot()
+            )
             cmpLog("[CMP-OUTPUT] phase=route_change \(active.snapshot.outputDiagnosticsLogFields)")
         }
 
@@ -1768,6 +2201,19 @@ actor PlaybackSessionBridge {
         guard isCurrentProtocolV3Attempt(expectedAttempt, sessionId: currentSessionId) else {
             throw CancellationError()
         }
+        // Read when the body is about to be encoded, not earlier.
+        let transport = await DirectConnections.shared.transportAdvice(
+            for: authority.owner,
+            // A Direct plan with no route never ran: it is replaced on the
+            // regular path.
+            choice: mediaTransport ?? .recovery(
+                planID: active.plan.planId, current: active.route == nil ? .regular : active.plan.transport))
+        guard transport != .stop else { throw DirectOnlyUnavailable() }
+        guard isCurrentProtocolV3Attempt(expectedAttempt, sessionId: currentSessionId) else {
+            throw CancellationError()
+        }
+        let carriesEstimate = PlaybackMediaTransport.carriesEstimate(
+            on: transport.mediaTransport, source: bandwidthEstimateSource)
 
         // A replan that lists client features replaces the session's stored
         // list, so it repeats the start's. The buffering feature follows the
@@ -1781,8 +2227,8 @@ actor PlaybackSessionBridge {
             ),
             serverAdvertisesFeature: active.serverFeatures.contains(PlaybackProtocolV3.bufferingQualityFeature),
             mode: bufferingQualityMode,
-            bandwidthEstimateKbps: bandwidthEstimateKbps,
-            bandwidthEstimateSource: bandwidthEstimateSource,
+            bandwidthEstimateKbps: carriesEstimate ? bandwidthEstimateKbps : nil,
+            bandwidthEstimateSource: carriesEstimate ? bandwidthEstimateSource : nil,
             learnedLimit: learnedLimit,
             observedThroughputKbps: observedThroughputKbps
         )
@@ -1815,20 +2261,25 @@ actor PlaybackSessionBridge {
             clientPlaybackContext: active.snapshot.context,
             bandwidthEstimateSource: buffering.bandwidthEstimateSource,
             learnedLimit: buffering.learnedLimit,
-            observedThroughputKbps: buffering.observedThroughputKbps
+            observedThroughputKbps: buffering.observedThroughputKbps,
+            mediaTransport: transport.mediaTransport?.rawValue
         )
-        let response = try await SiloAPI.shared.apiV2Client.replanPlayback(
-            sessionID: currentSessionId,
-            request,
-            installationID: authority.installationID,
-            auth: authority.owner
-        )
-        let validatedResponse = response.validatedForApple()
+        let response = try await PlaybackV2SessionAuthority.resendingWhenEnrollmentUnreadable(
+            namesTransport: request.mediaTransport != nil
+        ) {
+            try await SiloAPI.shared.apiV2Client.replanPlayback(
+                sessionID: currentSessionId,
+                request,
+                installationID: authority.installationID,
+                auth: authority.owner
+            )
+        }
         guard isCurrentProtocolV3Attempt(expectedAttempt, sessionId: currentSessionId) else {
-            discardStaleProtocolV3Response(validatedResponse)
+            stopStaleSession(Self.allocatedSessionId(in: response), replacing: currentSessionId,
+                             authority: authority)
             throw CancellationError()
         }
-        switch validatedResponse {
+        switch response.validatedForApple() {
         case .terminal(let terminal):
             if keepsSessionOnSubtitleRefusal,
                Self.isSubtitleSwitchRefusal(operation: operation, reason: terminal.reason) {
@@ -1857,9 +2308,9 @@ actor PlaybackSessionBridge {
                 displayMessage: AppLanguage.string(.playerErrorIncompatibleReplacementPlan),
                 retiring: allocatedSessionId.map { (sessionId: $0, reason: "incompatible_replan_response") }
             )
-        case .playable(let nextPlan, let nextSessionId):
-            if let fixedFileId = active.fixedMediaFileId, nextPlan.effectiveMediaFileId != fixedFileId {
-                let failure = Self.fixedSourceFailure()
+        case .playable(let serverPlan, let nextSessionId):
+            if let fixedFileId = active.fixedMediaFileId, serverPlan.effectiveMediaFileId != fixedFileId {
+                let failure = active.fixedForChannel ? Self.channelSourceFailure() : Self.fixedSourceFailure()
                 throw await failReplan(
                     active: active,
                     sessionId: currentSessionId,
@@ -1882,7 +2333,7 @@ actor PlaybackSessionBridge {
                 )
             }
             do {
-                try ApplePlaybackV3PlanAdapter.validate(nextPlan)
+                try ApplePlaybackV3PlanAdapter.validate(serverPlan)
             } catch {
                 await failReplan(
                     active: active,
@@ -1893,8 +2344,13 @@ actor PlaybackSessionBridge {
                 )
                 throw error
             }
-            let nextKey = nextPlan.planAttemptKey
-            guard isSeekReanchor || !attemptedKeys.contains(nextKey) else {
+            let nextKey = serverPlan.planAttemptKey
+            guard isSeekReanchor || !Self.isReplanLoop(
+                nextKey, attemptedKeys: attemptedKeys, failedKey: active.planAttemptKey,
+                movesPath: !invalidatesIntent && Self.movesPath(
+                    failed: active.plan.transport, requested: transport.mediaTransport,
+                    answered: serverPlan.transport)
+            ) else {
                 throw await failReplan(
                     active: active,
                     sessionId: currentSessionId,
@@ -1905,7 +2361,7 @@ actor PlaybackSessionBridge {
                 )
             }
             guard let selectedVersion = watchDetail.versions.first(where: {
-                $0.fileId == nextPlan.effectiveMediaFileId
+                $0.fileId == serverPlan.effectiveMediaFileId
             }) else {
                 throw await failReplan(
                     active: active,
@@ -1915,6 +2371,33 @@ actor PlaybackSessionBridge {
                     displayMessage: AppLanguage.string(.playerErrorReplacementVersionUnavailable),
                     retiring: (sessionId: nextSessionId, reason: "replan_effective_file_unavailable")
                 )
+            }
+            // Opened last, once nothing else can refuse the plan: opening it
+            // ends the open of the plan it replaces. A Direct plan the direct
+            // path cannot carry still becomes the session's plan, with no
+            // route, and the player replans it onto the regular path.
+            let nextPlan: PlaybackV3Plan
+            let nextRoute: PlaybackPlanRoute?
+            var directPlanNotRunnable = false
+            do {
+                (nextPlan, nextRoute) = try await Self.openPlan(
+                    serverPlan, raw: response.rawPlaybackPlan, owner: authority.owner)
+            } catch let error as DirectOnlyUnavailable {
+                // The session's plan is now one this device may not play.
+                stopStaleSession(nextSessionId, replacing: currentSessionId,
+                                 authority: authority, reason: "direct_only_unavailable")
+                throw error
+            } catch is CancellationError {
+                stopStaleSession(nextSessionId, replacing: currentSessionId,
+                                 authority: authority, reason: "cancelled_replan")
+                throw CancellationError()
+            } catch {
+                (nextPlan, nextRoute, directPlanNotRunnable) = (serverPlan, nil, true)
+            }
+            guard isCurrentProtocolV3Attempt(expectedAttempt, sessionId: currentSessionId) else {
+                await closeRoute(nextRoute)
+                stopStaleSession(nextSessionId, replacing: currentSessionId, authority: authority)
+                throw CancellationError()
             }
             let nextSession = ApplePlaybackV3PlanAdapter.playbackSession(
                 plan: nextPlan,
@@ -1932,6 +2415,7 @@ actor PlaybackSessionBridge {
                       nextPlan.transformations == active.plan.transformations,
                       nextPlan.appliedQuirks == active.plan.appliedQuirks,
                       nextPlan.runtimeCorrections == active.plan.runtimeCorrections else {
+                    await closeRoute(nextRoute)
                     throw await failReplan(
                         active: active,
                         sessionId: currentSessionId,
@@ -1948,6 +2432,10 @@ actor PlaybackSessionBridge {
             }
             active.serverFeatures = response.serverFeatures
             active.plan = nextPlan
+            // The replaced plan's route is closed when this transition
+            // commits, or kept when it is rolled back.
+            active.route = nextRoute
+            active.rawPlan = response.rawPlaybackPlan
             active.clientQualityId = requestedClientQualityId
             active.usesServerQualityPreference = requestedUsesServerQualityPreference
             active.bandwidthCapKbps = requestedBandwidthCapKbps
@@ -1970,7 +2458,10 @@ actor PlaybackSessionBridge {
                 outputContextId: active.snapshot.outputContextId,
                 serverFeatures: active.serverFeatures,
                 negotiatedAuthorizedMediaOrigins: active.negotiatedAuthorizedMediaOrigins,
-                plan: nextPlan
+                plan: nextPlan,
+                route: active.route,
+                directPlanNotRunnable: directPlanNotRunnable,
+                requestedTransport: transport.mediaTransport
             )
             return PreparedPlayback(
                 watchDetail: watchDetail,
@@ -2046,6 +2537,7 @@ actor PlaybackSessionBridge {
     nonisolated static let replanRefusalsThatFailAFreshStart: Set<String> = [
         "server_upgrade_required",
         fixedSourceFailure().reason,
+        channelSourceFailure().reason,
     ]
 
     func reportProtocolV3FirstFrame(
@@ -2185,6 +2677,23 @@ actor PlaybackSessionBridge {
         )
     }
 
+    /// A room that joins others loads ahead of them, which must not be past the
+    /// end. It has to have something left to start. A move starts exactly where
+    /// the other screen stopped.
+    static func startPosition(_ position: Double, for start: SiloRemoteStart, in version: FileVersion, quality: String? = nil,
+                              cap: Int? = nil, at now: Double = SiloRemoteClock.now) -> Double {
+        guard let aim = start.aim else { return position }
+        var bitrate = version.bitrate.map(Double.init)
+        if let cap { bitrate = bitrate.map { min($0, Double(cap)) } }
+        // On Auto the server converts what takes more than 80% of the line.
+        if let speed = aim.speed, protocolV3QualityPreference(quality) == ApplePlaybackQuality.autoId {
+            bitrate = bitrate.map { min($0, speed * 0.8) }
+        }
+        let position = aim.position(bitrate: bitrate, at: now)
+        guard let duration = version.duration, duration > 0 else { return position }
+        return min(position, max(0, duration - 5))
+    }
+
     private func resolvedStartPosition(
         startFromBeginning: Bool,
         explicitResumePosition: Double?,
@@ -2255,12 +2764,7 @@ actor PlaybackSessionBridge {
             let sample = try PlaybackSequencedSample(
                 sequence: progressSequence.next(for: sid), position: position, isPaused: isPaused
             )
-            _ = try await SiloAPI.shared.apiV2Client.updatePlaybackProgress(
-                sessionID: sid,
-                sample: sample,
-                installationID: authority.installationID,
-                auth: authority.owner
-            )
+            try await authority.reportProgress(sample, for: sid)
             consecutiveProgressFailures = 0
             emittedOrphanedSessionWarning = false
             return .success
@@ -2350,6 +2854,9 @@ actor PlaybackSessionBridge {
             : nil
         progressSequence.forget(sid)
 
+        // Playback of the session's plan ends here, and so does its open.
+        forgetRoute(stoppingProtocolV3?.route)
+        forgetRoute(pendingProtocolV3Transition?.priorProtocolV3?.route, unless: stoppingProtocolV3?.route)
         sessionId = nil
         currentSession = nil
         activeProtocolV3 = nil
@@ -2375,6 +2882,8 @@ actor PlaybackSessionBridge {
         )
         #endif
 
+        // The event below can outlast the login.
+        await stoppingAuthority?.keepNewestLogin()
         if let active = stoppingProtocolV3 {
             await emitProtocolV3Event(
                 active: active,
@@ -2392,7 +2901,10 @@ actor PlaybackSessionBridge {
         do {
             guard let stoppingAuthority else { throw HTTPError.requestIdentityChanged }
             try await stoppingAuthority.stop(sid, finalSample: finalSample)
+            lastConfirmedStop = sid
+            resolveRemoteStop(sid, confirmed: true)
         } catch {
+            resolveRemoteStop(sid, confirmed: false)
             // Best-effort delete; the server times out idle sessions on its
             // own, but a missed delete extends the grace period. Log so
             // accumulated failures are observable rather than silent.
@@ -2406,6 +2918,8 @@ actor PlaybackSessionBridge {
         TVTopShelfContentProvider.topShelfContentDidChange()
         #endif
     }
+
+    private(set) var lastConfirmedStop: String?
 
     // MARK: - Helpers
 

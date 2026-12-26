@@ -39,6 +39,21 @@ func mediaCardAccessibilityLabel(
     return components.joined(separator: ", ")
 }
 
+/// The caption and VoiceOver use the same episode count, date and runtime.
+struct EpisodeRailMetadata {
+    let rangeCount: String?
+    let dateAndRuntime: String?
+
+    init(_ episode: EpisodeListItem, locale: Locale) {
+        rangeCount = episode.rangeCountText(locale: locale)
+        dateAndRuntime = EpisodeCardCaption.railMetadata(for: episode)
+    }
+
+    var spoken: String {
+        [rangeCount, dateAndRuntime].compactMap { $0 }.joined(separator: ", ")
+    }
+}
+
 /// What a screen reader reads for an episode card in a season rail: a
 /// multi-episode video reads its range, its first episode's title and its
 /// episode count ("Season 1, Episodes 4 to 5, Aliens of London (1), 2 episodes, …").
@@ -47,6 +62,7 @@ func episodeRailAccessibilityLabel(
     isCurrent: Bool,
     isPlayed: Bool,
     episodeLabels: String? = nil,
+    metadata: EpisodeRailMetadata? = nil,
     locale: Locale = AppLanguage.formattingLocale
 ) -> String {
     episodeRailAccessibilityLabel(
@@ -54,8 +70,7 @@ func episodeRailAccessibilityLabel(
         episodeNumber: episode.episodeNumber,
         episodeNumberEnd: episode.episodeNumberEnd,
         title: episode.title,
-        metadata: [episode.rangeCountText(locale: locale), EpisodeCardCaption.railMetadata(for: episode)]
-            .compactMap { $0 }.joined(separator: ", "),
+        metadata: (metadata ?? EpisodeRailMetadata(episode, locale: locale)).spoken,
         isCurrent: isCurrent,
         isPlayed: isPlayed,
         episodeLabels: episodeLabels,
@@ -182,7 +197,12 @@ struct MediaCard: View {
     var usesProvidedTapAction = false
     var opensContinueWatching = false
 
-    @State private var personalState = MediaCardPersonalState()
+    /// Set by a list that keeps its cards' state (`MediaCardStates`).
+    /// Otherwise the state lives and goes with the card.
+    var keptState: MediaCardState? = nil
+    @State private var ownState = MediaCardState()
+    private var personalState: MediaCardPersonalState { (keptState ?? ownState).personal }
+    private var zoomSourceID: UUID { (keptState ?? ownState).zoomSourceID }
     @EnvironmentObject private var overlayStore: OverlayPrefsStore
     #if !os(tvOS)
     @State private var isShowingAddToCollection = false
@@ -210,10 +230,6 @@ struct MediaCard: View {
             * UICustomizationPreferences.shared.cardPresentation.posterSize.scale
         return aspect.artworkSize(width: width)
     }
-
-    /// This card's own artwork, so the detail zooms from the card that was
-    /// tapped even when the same title is in two rows.
-    @State private var zoomSourceID = UUID()
 
     var body: some View {
         cardBody.mediaActionFeedback(personalState.feedback)
@@ -317,6 +333,7 @@ struct MediaCard: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityDescription)
+        .accessibilityIdentifier(contentId.map { "card.\($0)" } ?? "card")
     }
 
     private var removalTitle: LocalizedStringResource {
@@ -517,6 +534,7 @@ private struct FocusableMediaCard<Content: View>: View {
     let removalTitle: LocalizedStringResource
     let stateMenu: MediaStateMenuItems?
     @ViewBuilder var content: () -> Content
+    @State private var isMenuOpen = false
     @Environment(\.locale) private var locale
 
     @ViewBuilder
@@ -550,6 +568,7 @@ private struct FocusableMediaCard<Content: View>: View {
                 focusedItemId: focusedItemId,
                 itemId: itemId,
                 standaloneFocused: standaloneFocused,
+                isMenuOpen: isMenuOpen,
                 spacing: tvMediaCardCaptionSpacing
             )
         }
@@ -574,15 +593,17 @@ private struct FocusableMediaCard<Content: View>: View {
         .applyPlayPauseAction(playAction)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityDescription)
+        .accessibilityIdentifier(self.itemId.map { "card.\($0)" } ?? "card")
 
         button.mediaCardMenu(
-            hasStateActions: stateMenu != nil,
+            isOpen: $isMenuOpen,
             playTitle: contextPlayTitle,
             play: playAction,
             detailTitle: contextDetailTitle,
             openDetail: onOpenContextDetail,
             removalTitle: removalTitle,
-            remove: onRemoveFromContinueWatching
+            remove: onRemoveFromContinueWatching,
+            locale: locale
         ) { stateMenu }
     }
 
@@ -623,9 +644,12 @@ struct TVMediaCardCaption: View {
     let focusedItemId: FocusState<String?>.Binding?
     let itemId: String?
     let standaloneFocused: FocusState<Bool>.Binding?
+    /// The card's long-press menu is open and has the focus.
+    let isMenuOpen: Bool
     let spacing: CGFloat
 
     private var isFocused: Bool {
+        if isMenuOpen { return true }
         guard let focusedItemId, let itemId else { return standaloneFocused?.wrappedValue ?? false }
         return focusedItemId.wrappedValue == itemId
     }

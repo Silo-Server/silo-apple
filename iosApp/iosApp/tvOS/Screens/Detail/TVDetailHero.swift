@@ -34,6 +34,20 @@ struct TVDetailPageSurface<Content: View>: View {
     let backdropURL: String?
     @ViewBuilder let content: () -> Content
 
+    var body: some View {
+        ZStack {
+            TVDetailPageBackground(backdropURL: backdropURL)
+            content()
+        }
+        .ignoresSafeArea()
+    }
+}
+
+/// Palette sampling can finish after the page appears. Only the background
+/// needs to update when the colors arrive.
+private struct TVDetailPageBackground: View {
+    let backdropURL: String?
+
     private static var fallbackTints: HeroBackdropPalette.Tints {
         .flat(Color.siloDefaultHeroTint)
     }
@@ -44,10 +58,10 @@ struct TVDetailPageSurface<Content: View>: View {
         ZStack {
             Color.black
             sampledTints.base.opacity(0.42)
-            TVBackdropTintWash(tints: sampledTints)
-            content()
+            if !AppleDecodeCapabilities.isAppleTVHD {
+                TVBackdropTintWash(tints: sampledTints)
+            }
         }
-        .ignoresSafeArea()
         .task(id: backdropURL) {
             guard let rawURL = backdropURL,
                   let url = URL(string: rawURL) else {
@@ -187,27 +201,24 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
     // MARK: - Backdrop
 
     private var backdrop: some View {
-        GeometryReader { geometry in
-            let resolvedBackdropHeight = backdropHeight ?? heroHeight
-            let artworkSize = TVBackdropArtworkLayout.artworkSize(
-                forViewportWidth: geometry.size.width
-            )
-
+        // tvOS uses the same logical canvas on the HD and 4K. Measuring
+        // the hero to size this overlay also lays out its text and actions.
+        Color.clear.overlay(alignment: .topTrailing) {
             if let url = backdropUrl, !url.isEmpty {
+                let artworkSize = TVBackdropArtworkLayout.artworkSize(
+                    forViewportWidth: TVBackdropArtworkLayout.viewportWidth
+                )
                 AsyncImageView(
                     url: url,
                     thumbhash: backdropThumbhash,
                     targetSize: artworkSize,
-                    contentMode: .fill
+                    contentMode: .fill,
+                    maxDecodeScale: TVBackdropArtworkLayout.maxDecodeScale
                 )
                 .frame(width: artworkSize.width, height: artworkSize.height)
                 .clipped()
                 .mask { TVBackdropArtworkFadeMask() }
-                .frame(
-                    width: geometry.size.width,
-                    height: resolvedBackdropHeight,
-                    alignment: .topTrailing
-                )
+                .frame(height: backdropHeight ?? heroHeight, alignment: .top)
             }
         }
     }
@@ -410,66 +421,79 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
     private var factsRow: some View {
         if !factsLine.isEmpty || !ratings.isEmpty || personalRating != nil
             || !sourceTokens.isEmpty || !ratingChips.isEmpty {
-            HStack(spacing: 14) {
-                if hasLeadingFacts {
-                    // The row never wraps. When the ratings don't all fit,
-                    // whole entries drop from the end of the server's list;
-                    // genres give way before any rating does.
-                    ViewThatFits(in: .horizontal) {
-                        ForEach(Array(factsRowRatingCandidates.enumerated()), id: \.offset) { _, shown in
-                            leadingFacts(ratings: shown)
-                        }
-                    }
-                }
-
-                ForEach(Array(sourceTokens.enumerated()), id: \.offset) { index, token in
-                    if !factsLine.isEmpty || !ratings.isEmpty || personalRating != nil || index > 0 {
-                        metadataDivider
-                    }
-                    Text(token)
-                        .font(.system(size: 24, weight: .medium))
-                        .foregroundColor(Color.white.opacity(0.90))
-                        .lineLimit(1)
-                        // Genres give way first when a long ratings row
-                        // leaves too little width; a score never truncates.
-                        .layoutPriority(-1)
-                }
-            }
+            TVHeroFacts(
+                ratingChips: ratingChips, factsLine: factsLine, ratings: ratings,
+                personalRating: personalRating, sourceTokens: sourceTokens
+            )
+            .equatable()
         }
     }
 
-    private var hasLeadingFacts: Bool {
-        !ratingChips.isEmpty || !factsLine.isEmpty || !ratings.isEmpty || personalRating != nil
+    private var ratingChips: [String] {
+        var chips = [ratingChip].compactMap { value in
+            value.flatMap { $0.isEmpty ? nil : $0 }
+        }
+        if advisoryAgePreference.showsAdvisoryAge,
+           let advisory = overlayData?.advisoryAgeBadgeLabel {
+            chips.append(advisory)
+        }
+        return chips
     }
 
-    /// Every rating first, then one fewer at a time. A single empty row
-    /// keeps the chip and facts when there are no ratings.
-    private var factsRowRatingCandidates: [[DisplayRating]] {
-        ratings.isEmpty ? [[]] : DisplayRating.rowCandidates(ratings)
+    private func heroCredit(_ value: String) -> some View {
+        Text(value)
+            .font(.system(size: 23, weight: .regular))
+            .foregroundColor(Color.white.opacity(0.70))
+            .lineLimit(1)
     }
+}
 
-    /// The rating chip, facts and the given ratings, none of which truncate.
-    private func leadingFacts(ratings shown: [DisplayRating]) -> some View {
+/// Measure the fixed chips and runtime once. Only the ratings compete for
+/// the remaining width. Changes to Play, audio and subtitles leave this
+/// line alone unless one of the displayed facts changes.
+private struct TVHeroFacts: View, Equatable {
+    let ratingChips: [String]
+    let factsLine: [DetailHeroFactToken]
+    let ratings: [DisplayRating]
+    let personalRating: TVHeroPersonalRating?
+    let sourceTokens: [String]
+
+    var body: some View {
         HStack(spacing: 14) {
             ForEach(Array(ratingChips.enumerated()), id: \.offset) { _, chip in
-                ratingBadge(chip)
-                    .fixedSize(horizontal: true, vertical: false)
+                ratingBadge(chip).fixedSize()
             }
-
             ForEach(Array(factsLine.enumerated()), id: \.offset) { index, token in
                 if index > 0 { metadataDivider }
-                factsItem(token)
+                factsItem(token).fixedSize()
             }
-
-            ForEach(Array(shown.enumerated()), id: \.offset) { index, rating in
-                if !factsLine.isEmpty || index > 0 { metadataDivider }
-                RatingEntryView(rating: rating, size: 24)
-                    .foregroundColor(.white)
+            if !ratings.isEmpty {
+                TVHeroRatingsLayout(spacing: 14) {
+                    ForEach(Array(ratings.enumerated()), id: \.offset) { index, rating in
+                        HStack(spacing: 14) {
+                            if !factsLine.isEmpty || index > 0 { metadataDivider }
+                            RatingEntryView(rating: rating, size: 24)
+                                .foregroundColor(.white)
+                        }
+                        .fixedSize()
+                    }
+                }
+                .clipped()
+                .accessibilityElement(children: .combine)
             }
-
             if let personalRating {
-                if !factsLine.isEmpty || !shown.isEmpty { metadataDivider }
+                if !factsLine.isEmpty || !ratings.isEmpty { metadataDivider }
                 TVHeroPersonalRatingEntry(rating: personalRating, size: 24)
+            }
+            ForEach(Array(sourceTokens.enumerated()), id: \.offset) { index, token in
+                if !factsLine.isEmpty || !ratings.isEmpty || personalRating != nil || index > 0 {
+                    metadataDivider
+                }
+                Text(token)
+                    .font(.system(size: 24, weight: .medium))
+                    .foregroundColor(Color.white.opacity(0.90))
+                    .lineLimit(1)
+                    .layoutPriority(-1)
             }
         }
     }
@@ -492,17 +516,6 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
             )
     }
 
-    private var ratingChips: [String] {
-        var chips = [ratingChip].compactMap { value in
-            value.flatMap { $0.isEmpty ? nil : $0 }
-        }
-        if advisoryAgePreference.showsAdvisoryAge,
-           let advisory = overlayData?.advisoryAgeBadgeLabel {
-            chips.append(advisory)
-        }
-        return chips
-    }
-
     @ViewBuilder
     private func factsItem(_ token: DetailHeroFactToken) -> some View {
         switch token {
@@ -512,12 +525,42 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
                 .foregroundColor(Color.white.opacity(0.88))
         }
     }
+}
 
-    private func heroCredit(_ value: String) -> some View {
-        Text(value)
-            .font(.system(size: 23, weight: .regular))
-            .foregroundColor(Color.white.opacity(0.70))
-            .lineLimit(1)
+/// Keep as many complete scores as fit in server order. A ViewThatFits
+/// candidate for every prefix used to build and measure the same scores
+/// repeatedly as the hero, scroll view and focus engine proposed sizes.
+struct TVHeroRatingsLayout: Layout {
+    let spacing: CGFloat
+
+    func makeCache(subviews: Subviews) -> [CGSize] {
+        subviews.map { $0.sizeThatFits(.unspecified) }
+    }
+
+    func fittingSize(_ sizes: [CGSize], width: CGFloat) -> CGSize {
+        guard var result = sizes.first else { return .zero }
+        for size in sizes.dropFirst() {
+            let next = result.width + spacing + size.width
+            guard next <= width else { break }
+            result.width = next
+            result.height = max(result.height, size.height)
+        }
+        return result
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGSize]) -> CGSize {
+        fittingSize(cache, width: proposal.width ?? .infinity)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGSize]) {
+        // The width returned above ends exactly at the last complete score.
+        // Lay the remaining entries beyond the clip, retaining all scores
+        // in the combined VoiceOver label.
+        var x = bounds.minX
+        for (view, size) in zip(subviews, cache) {
+            view.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(size))
+            x += size.width + spacing
+        }
     }
 }
 

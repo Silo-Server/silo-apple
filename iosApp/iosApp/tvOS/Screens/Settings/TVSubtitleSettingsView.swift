@@ -142,8 +142,7 @@ struct TVSubtitleSettingsPane: View {
                         SubtitleAppearance.fontColors,
                         including: viewModel.subtitleAppearance.fontColor
                     ),
-                    selection: appearanceStringBinding(\.fontColor),
-                    returnFocus: .subtitleFontColor
+                    selection: appearanceStringBinding(\.fontColor)
                 ))
             }
             .focused(detailFocus, equals: .subtitleFontColor)
@@ -157,8 +156,7 @@ struct TVSubtitleSettingsPane: View {
                     presentPicker(TVSettingsPickerRequest(
                         title: .settingsSubtitlesTextOpacity,
                         options: TVSettingsOptions.textOpacity(current: viewModel.subtitleAppearance.textOpacity),
-                        selection: textOpacityBinding,
-                        returnFocus: .subtitleTextOpacity
+                        selection: textOpacityBinding
                     ))
                 }
                 .focused(detailFocus, equals: .subtitleTextOpacity)
@@ -183,8 +181,7 @@ struct TVSubtitleSettingsPane: View {
                     presentPicker(TVSettingsPickerRequest(
                         title: .settingsSubtitlesBackgroundOpacity,
                         options: TVSettingsOptions.backgroundOpacity(current: viewModel.subtitleAppearance.backgroundOpacity),
-                        selection: backgroundOpacityBinding,
-                        returnFocus: .subtitleBackgroundOpacity
+                        selection: backgroundOpacityBinding
                     ))
                 }
                 .focused(detailFocus, equals: .subtitleBackgroundOpacity)
@@ -200,8 +197,7 @@ struct TVSubtitleSettingsPane: View {
                             SubtitleAppearance.backgroundColors,
                             including: viewModel.subtitleAppearance.backgroundColor
                         ),
-                        selection: backgroundColorBinding,
-                        returnFocus: .subtitleBackgroundColor
+                        selection: backgroundColorBinding
                     ))
                 }
                 .focused(detailFocus, equals: .subtitleBackgroundColor)
@@ -229,8 +225,7 @@ struct TVSubtitleSettingsPane: View {
                             SubtitleAppearance.outlineColors,
                             including: viewModel.subtitleAppearance.textOutlineColor
                         ),
-                        selection: appearanceStringBinding(\.textOutlineColor),
-                        returnFocus: .subtitleOutlineColor
+                        selection: appearanceStringBinding(\.textOutlineColor)
                     ))
                 }
                 .focused(detailFocus, equals: .subtitleOutlineColor)
@@ -276,8 +271,7 @@ struct TVSubtitleSettingsPane: View {
             presentPicker(TVSettingsPickerRequest(
                 title: title,
                 options: TVSettingsOptions.brightness(current: viewModel.subtitleBrightness[range]),
-                selection: brightnessBinding(for: range),
-                returnFocus: focus
+                selection: brightnessBinding(for: range)
             ))
         }
         .focused(detailFocus, equals: focus)
@@ -334,8 +328,7 @@ struct TVSubtitleSettingsPane: View {
                 title: title,
                 options: options(),
                 selection: selection,
-                subtitlePreviewAppearance: focus == .subtitleFontFamily ? viewModel.subtitleAppearance : nil,
-                returnFocus: focus
+                subtitlePreviewAppearance: focus == .subtitleFontFamily ? viewModel.subtitleAppearance : nil
             ))
         }
         .focused(detailFocus, equals: focus)

@@ -140,6 +140,7 @@ final class SessionConfiguration {
         #if !os(tvOS)
         DownloadManager.shared.resetCapabilitySession()
         #endif
+        DirectConnections.shared.accountChanged()
     }
 
     /// The remote playback receiver never reads the household's layout hints.
@@ -179,7 +180,10 @@ final class SessionConfiguration {
             return
         }
         if !force, let lastRefresh, ContinuousClock.now - lastRefresh < .seconds(30),
-           RequestsFeatureStore.shared.isResolved { return }
+           RequestsFeatureStore.shared.isResolved, LiveTVFeatureStore.shared.isResolved {
+            await IssueStore.shared.refreshIfUnresolved()
+            return
+        }
         let task = Task { @MainActor in
             var phase = reason
             repeat {
@@ -270,6 +274,7 @@ final class SessionConfiguration {
         if changes.contains(.catalogShowAdvisoryAge) { AdvisoryAgePreferenceStore.shared.invalidateRead() }
         if accessChanged {
             IssueStore.shared.requireFreshCheck()
+            LiveTVFeatureStore.shared.invalidateRead()
             RequestsFeatureStore.shared.requireFreshCheck()
             #if !os(tvOS)
             DownloadManager.shared.invalidateCapabilityRead()
@@ -355,6 +360,7 @@ final class SessionConfiguration {
             schedule(changes.contains(.uiAppLanguage)) { await AppLanguagePreferences.shared.refresh() }
             schedule(changes.contains(.uiCardPresentation)) { await UICustomizationPreferences.shared.refresh(force: true) }
             schedule(changes.contains(.catalogShowAdvisoryAge)) { await AdvisoryAgePreferenceStore.shared.refresh() }
+            schedule(checkAccess) { await LiveTVFeatureStore.shared.refresh() }
             schedule(checkAccess) {
                 async let issues = IssueStore.shared.refresh()
                 async let requests: Void = RequestsFeatureStore.shared.ensureAccess(force: true)
@@ -367,6 +373,9 @@ final class SessionConfiguration {
             schedule(checkAccess) { await DownloadManager.shared.refreshCapability() }
             #endif
         }
+        // The server sends no event for one capability document; a change of
+        // the account's access is the one that can change this one.
+        if checkAccess { Task { await DirectConnections.shared.refresh(reason: "access_changed") } }
     }
 
     private func invalidateMetadata() {
@@ -432,6 +441,7 @@ final class SessionConfiguration {
         async let ai: Void = AICapabilities.shared.refresh()
         async let issues = IssueStore.shared.refresh()
         async let imageSize: Void = ImageSizeCapability.shared.refresh()
+        async let liveTV: Void = LiveTVFeatureStore.shared.refresh()
         async let requests: Void = RequestsFeatureStore.shared.ensureAccess(force: true)
         async let shuffle: Void = ShuffleFeatureStore.shared.refresh()
         async let ratingSources: Void = RatingSourcesStore.shared.refresh()
@@ -444,8 +454,12 @@ final class SessionConfiguration {
         async let spoilers: Void = EpisodeSpoilerPreferences.shared.refresh()
         async let themeMusic: Void = ThemeMusicPreferences.shared.refresh()
         async let appLanguage: Void = AppLanguagePreferences.shared.refresh()
-        _ = await (overlay, ai, imageSize, requests, issues, shuffle, ratingSources, subtitles, sectionItemLimit, profile,
-                   customization, seek, titleArt, spoilers, themeMusic, appLanguage)
+        // The Direct connections capability is read at the moments the server
+        // contract names: after a profile is selected and on foregrounding.
+        // Nothing in this refresh waits on it.
+        Task { await DirectConnections.shared.refresh(reason: overlayPhase) }
+        _ = await (overlay, ai, imageSize, requests, issues, liveTV, shuffle, ratingSources, subtitles, sectionItemLimit,
+                   profile, customization, seek, titleArt, spoilers, themeMusic, appLanguage)
         #if os(iOS)
         if !Task.isCancelled { await refreshMetadataAccess() }
         #endif

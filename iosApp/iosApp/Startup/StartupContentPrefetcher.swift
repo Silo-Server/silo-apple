@@ -160,12 +160,6 @@ enum StartupContentPrefetcher {
         }
     }
 
-    static func prefetchHomeSections() {
-        Task {
-            _ = try? await fetchHomeSections()
-        }
-    }
-
     /// Cancels only Home's current single-flight request and prevents any
     /// waiter on that generation from applying its stale response. The shared
     /// response cache is intentionally left intact for the caller to update.
@@ -724,14 +718,19 @@ enum StartupContentPrefetcher {
         }
     }
 
-    static func prefetchAuthenticatedContent() {
+    /// The returned task ends when the server has answered, or failed to, for
+    /// what the first screen draws: Home's rows and the badges on its cards.
+    @discardableResult
+    static func prefetchAuthenticatedContent() -> Task<Void, Never> {
         ResponseCache.shared.seedFromSnapshots()
-        prefetchHomeSections()
+        let firstScreen = Task {
+            async let rows = try? fetchHomeSections()
+            async let badges = OverlayPrefsStore.shared.hydrateIfNeeded()
+            _ = await (rows, badges)
+        }
         prefetchRecommendations()
         prefetchLibraryTabLandings()
-        Task {
-            await OverlayPrefsStore.shared.hydrateIfNeeded()
-        }
+        return firstScreen
     }
 
     /// Opens the startup prefetch block. The individual fetches below report

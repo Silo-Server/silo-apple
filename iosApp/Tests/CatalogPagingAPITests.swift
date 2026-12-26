@@ -54,6 +54,18 @@ final class CatalogPagingAPITests: XCTestCase {
         XCTAssertEqual(requests[1].query["cursor"], "cursor-2")
     }
 
+    func testSavedListMatchesReadEveryPage() async throws {
+        let stub = APIv2TestStub()
+        let (api, _) = try await client(stub: stub)
+        stub.sequence([.json(200, firstPage), .json(200, lastPage)])
+
+        let ids = try await api.savedListMatches(.watchlist, arrangement: SavedListArrangement(sort: .title))
+
+        XCTAssertEqual(ids, ["movie:heat", "movie:ronin"])
+        XCTAssertEqual(stub.requests.map { $0.query["source"] }, ["watchlist", "watchlist"])
+        XCTAssertEqual(stub.requests.map { $0.query["cursor"] }, [nil, "cursor-2"])
+    }
+
     func testSourceQueriesCarryTheirScope() async throws {
         let stub = APIv2TestStub()
         let (api, _) = try await client(stub: stub)

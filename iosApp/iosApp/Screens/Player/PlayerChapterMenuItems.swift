@@ -1,10 +1,11 @@
 import SwiftUI
 
-/// Chapter rows for a native `Menu` (the iOS chapters pill and the Mac
+/// Chapter rows for a native `Menu` (iOS Playback and the Mac
 /// control bar), the current chapter checked. Reads the clock for the
 /// checkmark, so it is kept out of the controls' own body.
 struct PlayerChapterMenuItems: View {
     let viewModel: PlayerViewModel
+    var onChoose: (() -> Void)?
     @Environment(\.locale) private var locale
 
     var body: some View {
@@ -14,6 +15,7 @@ struct PlayerChapterMenuItems: View {
         ForEach(viewModel.chapters) { chapter in
             Button {
                 viewModel.jumpToChapter(at: chapter.time)
+                onChoose?()
             } label: {
                 if current?.id == chapter.id {
                     Label {

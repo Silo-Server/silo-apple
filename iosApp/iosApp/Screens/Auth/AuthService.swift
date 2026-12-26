@@ -25,6 +25,7 @@ final class AuthService: @unchecked Sendable {
     private let unregisterPush: @Sendable (String) async -> Void
     /// Turns it back on after a sign-out that did not happen (`ApplePushRegistrationCoordinator.restore`).
     private let restorePush: @Sendable (String) async -> Void
+    private let isAppOnScreen: @MainActor @Sendable () -> Bool
 
     enum SignOutAuthorization: Equatable, Sendable {
         case allowed(account: RefreshAccountIdentity?)
@@ -84,7 +85,8 @@ final class AuthService: @unchecked Sendable {
             #if os(iOS)
             await ApplePushRegistrationCoordinator.shared.restore(serverID: serverID)
             #endif
-        }
+        },
+        isAppOnScreen: @escaping @MainActor @Sendable () -> Bool = { ProfileLaunchPreferences.isAppOnScreen }
     ) {
         self.serverIdentityResolver = serverIdentityResolver
         self.serverRegistry = serverRegistry
@@ -99,6 +101,7 @@ final class AuthService: @unchecked Sendable {
         self.purgeDiagnostics = purgeDiagnostics
         self.unregisterPush = unregisterPush
         self.restorePush = restorePush
+        self.isAppOnScreen = isAppOnScreen
     }
 
     /// Runs the v2 contract probe for `serverId` and records the verdict.
@@ -155,11 +158,14 @@ final class AuthService: @unchecked Sendable {
     /// use none until that one is chosen (spec §4.4).
     var openAccount: Account? {
         guard let account = activeAccount,
-              AccountScope.current?.localAccountId == account.localAccountId else { return nil }
+              scope?.localAccountId == account.localAccountId else { return nil }
         return account
     }
 
     var hasProfile: Bool { profileId != nil }
+
+    /// The server, account and profile selected now.
+    var scope: AccountScope? { AccountScope.current(defaults: defaults) }
 
     // MARK: - Server Check
 
@@ -593,15 +599,15 @@ final class AuthService: @unchecked Sendable {
     func resolveActiveProfileForSession(
         holding transitionLease: HTTPIdentityTransitionLease
     ) async -> Bool {
-        guard await HTTPClient.shared.isIdentityTransitionActive(transitionLease) else {
+        guard await httpClient.isIdentityTransitionActive(transitionLease) else {
             return false
         }
-        guard let expectedAccount = await TokenStore.shared.refreshAccountIdentity(),
+        guard let expectedAccount = await tokenStore.refreshAccountIdentity(),
               let localAccountID = expectedAccount.localAccountId,
-              let accountEpoch = await TokenStore.shared.getOrCreateAccountEpoch() else {
+              let accountEpoch = await tokenStore.getOrCreateAccountEpoch() else {
             return false
         }
-        let profileToken = await TokenStore.shared.getProfileToken()
+        let profileToken = await tokenStore.getProfileToken()
         let knownProfileIDs: Set<String>? = await MainActor.run {
             ResponseCache.shared
                 .get(CacheKey.profiles, as: [UserProfile].self)
@@ -621,7 +627,7 @@ final class AuthService: @unchecked Sendable {
 
         switch resolution {
         case .needsSelection:
-            let committed = await TokenStore.shared.deactivateProfile(
+            let committed = await tokenStore.deactivateProfile(
                 expectedAccount: expectedAccount
             )
             if committed {
@@ -633,14 +639,17 @@ final class AuthService: @unchecked Sendable {
             return false
 
         case .restore(let remembered):
-            let committed = await TokenStore.shared.activateProfile(
+            let committed = await tokenStore.activateProfile(
                 profileID: remembered.profileID,
                 profileToken: remembered.requiredPINAtSelection ? profileToken : nil,
                 expectedAccount: expectedAccount
             )
             if committed {
-                guard launchPreferences.clearBackgroundedAt() else {
-                    _ = await TokenStore.shared.deactivateProfile(
+                // With nobody at the screen the interval away goes on, and
+                // opening the app settles it.
+                let isOnScreen = await isAppOnScreen()
+                guard !isOnScreen || launchPreferences.clearBackgroundedAt() else {
+                    _ = await tokenStore.deactivateProfile(
                         expectedAccount: expectedAccount,
                         expectedProfileID: remembered.profileID
                     )
@@ -652,7 +661,7 @@ final class AuthService: @unchecked Sendable {
                 await clearPerProfileCaches(preservingTrailerReturn: true, preservingWatchPartyRecent: true)
                 return true
             } else {
-                _ = await TokenStore.shared.deactivateProfile(
+                _ = await tokenStore.deactivateProfile(
                     expectedAccount: expectedAccount
                 )
                 return false
@@ -747,34 +756,36 @@ final class AuthService: @unchecked Sendable {
             launchPreferences.clearRememberedProfile(forAccount: localAccountID)
         }
 
-        guard let transitionLease = await HTTPClient.shared.beginIdentityTransition() else {
-            if markSelectionRequired, let localAccountID {
+        return await LiveTVStore.retiringStream(of: tokenStore) { [self] in
+            guard let transitionLease = await HTTPClient.shared.beginIdentityTransition() else {
+                if markSelectionRequired, let localAccountID {
+                    launchPreferences.clearSelectionRequired(forAccount: localAccountID)
+                }
+                restoreRememberedProfile(removedRememberedProfile, forAccount: localAccountID)
+                return false
+            }
+            #if os(iOS) || os(tvOS)
+            DiagnosticsCoordinator.activeProfileWillChange()
+            #endif
+            await HTTPClient.shared.cancelInFlightRequests()
+            let committed = await TokenStore.shared.deactivateProfile(
+                expectedAccount: expectedAccount,
+                expectedProfileID: expectedProfileID
+            )
+            if committed {
+                await clearPerProfileCaches()
+            } else if markSelectionRequired, let localAccountID {
                 launchPreferences.clearSelectionRequired(forAccount: localAccountID)
             }
-            restoreRememberedProfile(removedRememberedProfile, forAccount: localAccountID)
-            return false
+            if !committed {
+                restoreRememberedProfile(removedRememberedProfile, forAccount: localAccountID)
+            }
+            await HTTPClient.shared.endIdentityTransition(transitionLease)
+            #if os(iOS) || os(tvOS)
+            DiagnosticsCoordinator.activeProfileDidChange()
+            #endif
+            return committed
         }
-        #if os(iOS) || os(tvOS)
-        DiagnosticsCoordinator.activeProfileWillChange()
-        #endif
-        await HTTPClient.shared.cancelInFlightRequests()
-        let committed = await TokenStore.shared.deactivateProfile(
-            expectedAccount: expectedAccount,
-            expectedProfileID: expectedProfileID
-        )
-        if committed {
-            await clearPerProfileCaches()
-        } else if markSelectionRequired, let localAccountID {
-            launchPreferences.clearSelectionRequired(forAccount: localAccountID)
-        }
-        if !committed {
-            restoreRememberedProfile(removedRememberedProfile, forAccount: localAccountID)
-        }
-        await HTTPClient.shared.endIdentityTransition(transitionLease)
-        #if os(iOS) || os(tvOS)
-        DiagnosticsCoordinator.activeProfileDidChange()
-        #endif
-        return committed
     }
 
     private func activateProfile(
@@ -971,6 +982,10 @@ final class AuthService: @unchecked Sendable {
         ImageSizeCapability.shared.reset()
         WatchPartySession.shared.leave(forgetRecent: forgetWatchPartyRecent)
         SessionConfiguration.shared.invalidate()
+        // Channels, guide, favorites and the last channel are the outgoing
+        // profile's.
+        LiveTVFeatureStore.shared.reset()
+        LiveTVStore.shared.reset()
         ShuffleFeatureStore.shared.reset()
         RatingSourcesStore.shared.reset()
         // Theme music and its capability belong to the outgoing profile.
@@ -1048,6 +1063,8 @@ final class AuthService: @unchecked Sendable {
 
     /// Clear local credentials under the identity gate. Remote revocation uses
     /// only the outgoing credential and cannot delay logout or alter a new login.
+    /// A channel that is playing delays it by up to
+    /// `LiveTVStreamPlayer.retirementLimit`.
     func signOutWithOutcome() async -> SignOutOutcome {
         await signOut().outcome
     }
@@ -1058,8 +1075,15 @@ final class AuthService: @unchecked Sendable {
     func signOut(expecting expected: Account? = nil) async -> SignOutResult {
         let refused = SignOutResult(outcome: .refused, localAccountId: nil)
         let serverID = serverRegistry.activeServerId
+        // Pin the login before the first suspension, even when a damaged
+        // URL prevents a full request capture.
+        let generation = tokenStore.ownerSnapshot.credentialGenerationID
+        let sameLogin: @Sendable () -> Bool = {
+            self.serverRegistry.activeServerId == serverID &&
+                self.tokenStore.ownerSnapshot.credentialGenerationID == generation
+        }
         let capturedAuth = await tokenStore.captureOrdinaryRequestAuth()
-        guard case .allowed(let account) = Self.signOutAuthorization(
+        guard sameLogin(), case .allowed(let account) = Self.signOutAuthorization(
             activeServerId: serverID, capturedAuth: capturedAuth
         ) else { return refused }
         if let expected {
@@ -1074,50 +1098,73 @@ final class AuthService: @unchecked Sendable {
         // sign-out keeps the server signed in, so its pushes are turned back
         // on.
         if let serverID { await unregisterPush(serverID) }
-        guard let lease = await httpClient.beginIdentityTransition() else {
-            if let serverID { await restorePush(serverID) }
-            return refused
-        }
-        await httpClient.cancelInFlightRequests()
-        guard !Task.isCancelled,
-              serverRegistry.activeServerId == serverID,
-              await tokenStore.refreshAccountIdentity() == account else {
-            await httpClient.endIdentityTransition(lease)
-            if let serverID { await restorePush(serverID) }
-            return refused
-        }
-        #if os(iOS) || os(tvOS)
-        DiagnosticsCoordinator.activeProfileWillChange()
-        #endif
-        guard let signedOut = await tokenStore.signOutActiveAccount(ifCurrent: account) else {
-            await httpClient.endIdentityTransition(lease)
+        // A channel gives its session back first: what follows starts with
+        // this login's last requests.
+        return await LiveTVStore.retiringStream(of: tokenStore) { [self] in
+            // A new login can reuse the saved account ID during the push wait.
+            // Check the generation at detachment and again at withdrawal, before
+            // the HTTP transition closes dispatch.
+            let directAccountID = account?.localAccountId
+            if let serverID {
+                guard await DirectConnections.shared.signOut(
+                    registryServerID: serverID, localAccountID: directAccountID,
+                    expectedGeneration: generation, onlyIf: sameLogin
+                ) else {
+                    await restorePush(serverID)
+                    return refused
+                }
+            }
+            defer {
+                if let serverID {
+                    DirectConnections.signOutEnded(registryServerID: serverID, localAccountID: directAccountID)
+                }
+            }
+            guard sameLogin(), let lease = await httpClient.beginIdentityTransition() else {
+                if let serverID { await restorePush(serverID) }
+                return refused
+            }
+            // A replacement may have held the lease ahead of us.
+            if sameLogin() { await httpClient.cancelInFlightRequests() }
+            // The withdrawals above are this login's last requests. The server
+            // may answer them by refusing it, which is no reason to keep it.
+            guard !Task.isCancelled, sameLogin(), await tokenStore.stillHolds(account) else {
+                await httpClient.endIdentityTransition(lease)
+                if let serverID { await restorePush(serverID) }
+                return refused
+            }
             #if os(iOS) || os(tvOS)
-            DiagnosticsCoordinator.activeProfileDidChange()
+            DiagnosticsCoordinator.activeProfileWillChange()
             #endif
-            if let serverID { await restorePush(serverID) }
-            return refused
+            guard let signedOut = await tokenStore.signOutActiveAccount(ifCurrent: account) else {
+                await httpClient.endIdentityTransition(lease)
+                #if os(iOS) || os(tvOS)
+                DiagnosticsCoordinator.activeProfileDidChange()
+                #endif
+                if let serverID { await restorePush(serverID) }
+                return refused
+            }
+            var diagnosticsRemoved = true
+            if let localAccountID = signedOut.localAccountId {
+                launchPreferences.clearRememberedProfile(forAccount: localAccountID)
+            }
+            if let serverID {
+                diagnosticsRemoved = await purgeDiagnostics(serverID)
+            }
+            await clearAllCaches()
+            await httpClient.endIdentityTransition(lease)
+            if let capturedAuth {
+                Task { await httpClient.revokeSession(capturedAuth) }
+            }
+            let outcome: SignOutOutcome
+            if !signedOut.durable {
+                outcome = .localOnly
+            } else if diagnosticsRemoved {
+                outcome = .completed
+            } else {
+                outcome = .diagnosticsCleanupFailed
+            }
+            return SignOutResult(outcome: outcome, localAccountId: signedOut.localAccountId)
         }
-        var diagnosticsRemoved = true
-        if let localAccountID = signedOut.localAccountId {
-            launchPreferences.clearRememberedProfile(forAccount: localAccountID)
-        }
-        if let serverID {
-            diagnosticsRemoved = await purgeDiagnostics(serverID)
-        }
-        await clearAllCaches()
-        await httpClient.endIdentityTransition(lease)
-        if let capturedAuth {
-            Task { await httpClient.revokeSession(capturedAuth) }
-        }
-        let outcome: SignOutOutcome
-        if !signedOut.durable {
-            outcome = .localOnly
-        } else if diagnosticsRemoved {
-            outcome = .completed
-        } else {
-            outcome = .diagnosticsCleanupFailed
-        }
-        return SignOutResult(outcome: outcome, localAccountId: signedOut.localAccountId)
     }
 
     /// Decide whether a captured credential can authorize local sign-out.

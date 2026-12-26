@@ -57,6 +57,38 @@ struct BrowsePrefsStore {
         defaults.removeObject(forKey: key)
     }
 
+    // MARK: - Saved lists
+
+    /// A saved list's sort and filters, kept the same way as a library's.
+    func preserveEnabled(for list: APIv2PersonalListKind) -> Bool {
+        guard let key = key("preserve", list: list), defaults.containsObject(forKey: key) else { return true }
+        return defaults.bool(forKey: key)
+    }
+
+    func setPreserveEnabled(_ enabled: Bool, for list: APIv2PersonalListKind) {
+        guard let key = key("preserve", list: list) else { return }
+        defaults.set(enabled, forKey: key)
+        if !enabled, let state = self.key("state", list: list) { defaults.removeObject(forKey: state) }
+    }
+
+    func savedArrangement(for list: APIv2PersonalListKind) -> SavedListArrangement? {
+        guard preserveEnabled(for: list), let key = key("state", list: list),
+              let data = defaults.data(forKey: key) else { return nil }
+        return try? JSONDecoder().decode(SavedListArrangement.self, from: data)
+    }
+
+    func saveArrangement(_ arrangement: SavedListArrangement, for list: APIv2PersonalListKind) {
+        guard preserveEnabled(for: list), let key = key("state", list: list),
+              let data = try? JSONEncoder().encode(arrangement) else { return }
+        defaults.set(data, forKey: key)
+    }
+
+    private func key(_ field: String, list: APIv2PersonalListKind) -> String? {
+        AccountScope.current?.adoptedKey(
+            Self.platformPrefix, suffix: "list-\(list.rawValue).\(field)", defaults: defaults
+        )
+    }
+
     // MARK: - Keys
 
     /// `<platform>.v2.<server>.<account>.<profile>.<library>[.type-<scope>].<field>`,

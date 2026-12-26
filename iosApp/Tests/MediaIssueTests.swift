@@ -67,6 +67,55 @@ final class MediaIssueTests: XCTestCase {
         } catch { XCTAssertEqual(stub.requests.count, count) }
     }
 
+    func testCommentSharingDoesNotChangeInitialReportAudience() throws {
+        let body = #"{"state":"available","allowed":true,"shared_with_tracker":false,"comments_shared_with_tracker":true}"#
+        let status = try HTTPClient.makeJSONDecoder().decode(IssueStatus.self, from: Data(body.utf8))
+        XCTAssertEqual(status.commentsSharedWithTracker, true)
+        XCTAssertEqual(status.shares(nil), false)
+        XCTAssertEqual(status.shares(.audio), false)
+    }
+
+    func testRealtimeCommandsSupersedeTheIssuePauseEvenWhenAlreadyPaused() async throws {
+        let player = PlayerViewModel()
+        defer { player.cleanup() }
+        player.handleNowPlayingPause()
+        let firstPause = player.viewerTransportCommandCount
+        player.resumeAfterIssuePause(ifUnchangedSince: firstPause)
+        XCTAssertTrue(player.aetherPlaybackController.shouldPlayWhenReady)
+
+        for name in [PlaybackRealtimeCommandName.pause, .stop, .terminate] {
+            player.handleNowPlayingPause()
+            let stamp = player.viewerTransportCommandCount
+            let body = #"{"type":"command","command_id":"c","session_id":"s","name":"\#(name.rawValue)","issued_by":{"kind":"admin"}}"#
+            let command = try JSONDecoder().decode(PlaybackRealtimeCommandEnvelope.self, from: Data(body.utf8))
+            try await player.handleRealtimeCommand(command)
+            XCTAssertEqual(player.viewerTransportCommandCount, stamp + 1)
+            player.resumeAfterIssuePause(ifUnchangedSince: stamp)
+            XCTAssertFalse(player.aetherPlaybackController.shouldPlayWhenReady)
+            XCTAssertFalse(player.playIntent(since: stamp, fallback: true))
+        }
+    }
+
+    func testStaleProbeFailureCannotDenyTheReplacementCredential() async throws {
+        let (api, auth) = try await client()
+        let store = IssueStore(client: api) { APIv2Client.requestIdentity(auth, profile: "profile") }
+        stub.reply(200, available)
+        await store.refresh()
+        let session = try XCTUnwrap(store.available)
+        stub.reply(403, "{}")
+        stub.hold()
+        let probe = Task { await store.refresh() }
+        await stub.waitUntilHeld()
+        await api.tokenStore.saveTokens(accessToken: "new-access", refreshToken: "new-refresh")
+        stub.release()
+        _ = await probe.value
+        XCTAssertFalse(api.tokenStore.ownerSnapshot.matches(auth))
+        XCTAssertFalse(store.resolved)
+        XCTAssertTrue(store.session === session)
+        XCTAssertEqual(session.access, .checking)
+        XCTAssertNil(store.available)
+    }
+
     func testOnlyDefinitiveDenialRevokesTheGrant() async throws {
         let (api, auth) = try await client()
         let store = IssueStore(client: api) { APIv2Client.requestIdentity(auth, profile: "profile") }
@@ -141,6 +190,88 @@ final class MediaIssueTests: XCTestCase {
     }
 
     #if !os(tvOS)
+    func testPendingLinkRetriesColdFailureOnceAndStopsAtDefinitiveDenial() async throws {
+        let (api, auth) = try await client()
+        let owner = APIv2Client.requestIdentity(auth, profile: "profile")
+        let store = IssueStore(client: api) { owner }
+        stub.reply(503, "{}")
+        await store.refresh()
+        XCTAssertNil(store.session)
+        XCTAssertFalse(store.resolved)
+        let attempts = stub.requests.count
+        stub.reply(200, available)
+        await store.resolvePendingLink(for: owner, retryDelay: .zero)
+        XCTAssertEqual(stub.requests.count, attempts + 1)
+        XCTAssertNotNil(store.available)
+
+        store.reset()
+        stub.reply(403, "{}")
+        await store.resolvePendingLink(for: owner, retryDelay: .zero)
+        XCTAssertEqual(stub.requests.count, attempts + 2)
+        XCTAssertTrue(store.resolved)
+        XCTAssertNil(store.available)
+        await store.refreshIfUnresolved()
+        XCTAssertEqual(stub.requests.count, attempts + 2)
+    }
+
+    func testFailedLinkRetryLeavesAccessOpenToTheNextConfigurationRefresh() async throws {
+        let (api, auth) = try await client()
+        let owner = APIv2Client.requestIdentity(auth, profile: "profile")
+        let store = IssueStore(client: api) { owner }
+        stub.reply(200, "{}")
+        await store.resolvePendingLink(for: owner, retryDelay: .zero)
+        XCTAssertFalse(store.resolved)
+        XCTAssertEqual(stub.requests.count, 2)
+        stub.reply(200, available)
+        await store.refreshIfUnresolved()
+        XCTAssertNotNil(store.available)
+        XCTAssertEqual(stub.requests.count, 3)
+    }
+
+    func testSameOwnerRefreshKeepsCommentAndWithdrawalAcknowledgements() async throws {
+        let (api, auth) = try await client()
+        let store = IssueStore(client: api) { APIv2Client.requestIdentity(auth, profile: "profile") }
+        stub.reply(200, available)
+        await store.refresh()
+        let session = try XCTUnwrap(store.available)
+        for action in [IssueAction.comment("Once", disclosed: false), .withdraw] {
+            let path = "/api/v2/issues/report-1" + (action == .withdraw ? "" : "/comments")
+            stub.reply(path: path, action == .withdraw ? 204 : 201, "{}")
+            stub.hold(path: path)
+            let write = Task {
+                try await session.perform { try await $0.updateIssue("report-1", action: action, auth: $1) }
+            }
+            await stub.waitUntilHeld()
+            await store.refresh()
+            stub.release()
+            switch (action, try await write.value) {
+            case (.comment, .commented), (.withdraw, .withdrawn): break
+            default: XCTFail("Wrong acknowledgement")
+            }
+            XCTAssertEqual(stub.requestedPaths.filter { $0 == path }.count, 1)
+        }
+    }
+
+    func testAcknowledgementCannotCrossAnOwnerReset() async throws {
+        let (api, auth) = try await client()
+        let store = IssueStore(client: api) { APIv2Client.requestIdentity(auth, profile: "profile") }
+        stub.reply(200, available)
+        await store.refresh()
+        let session = try XCTUnwrap(store.available)
+        stub.reply(204, "")
+        stub.hold()
+        let write = Task {
+            try await session.perform { try await $0.updateIssue("report-1", action: .withdraw, auth: $1) }
+        }
+        await stub.waitUntilHeld()
+        store.reset()
+        stub.release()
+        do {
+            _ = try await write.value
+            XCTFail("Accepted an acknowledgement from a previous session")
+        } catch is CancellationError {}
+    }
+
     func testDelayedMutationCannotRestoreDetailsAfterAccessRefresh() async throws {
         let (api, auth) = try await client()
         let store = IssueStore(client: api) { APIv2Client.requestIdentity(auth, profile: "profile") }

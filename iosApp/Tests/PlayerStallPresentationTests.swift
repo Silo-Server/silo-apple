@@ -9,15 +9,24 @@ final class PlayerStallPresentationTests: XCTestCase {
 
     private func isLoading(_ phase: PlaybackPhase, isPlaying: Bool = true,
                            movedSecondsAgo: Double?, bufferEmptySecondsAgo: Double? = nil,
-                           preparingReplacement: Bool = false) -> Bool {
+                           preparingReplacement: Bool = false, isOpening: Bool = false) -> Bool {
         PlayerStallPresentation.isLoading(
             phase: phase,
             isPlaying: isPlaying,
             playheadMovedAt: movedSecondsAgo.map { now - .milliseconds(Int($0 * 1_000)) },
             bufferEmptySince: bufferEmptySecondsAgo.map { now - .milliseconds(Int($0 * 1_000)) },
             preparingReplacement: preparingReplacement,
+            isOpening: isOpening,
             now: now
         )
+    }
+
+    /// The engine counts as paused once it could play, seconds before a TV
+    /// that is changing its display mode shows anything.
+    func testPausedIsLoadingOnlyWhileTheLoadOpens() {
+        XCTAssertTrue(isLoading(.paused, isPlaying: false, movedSecondsAgo: nil, isOpening: true))
+        XCTAssertFalse(isLoading(.paused, isPlaying: false, movedSecondsAgo: nil))
+        XCTAssertFalse(isLoading(.playing, movedSecondsAgo: nil, isOpening: true))
     }
 
     func testReconnectingSourceWithAMovingPlayheadIsNotLoading() {

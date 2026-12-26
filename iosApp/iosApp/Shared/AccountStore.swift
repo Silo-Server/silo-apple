@@ -458,7 +458,8 @@ final class AccountStore: @unchecked Sendable {
     /// A replacement login changes the epoch, even for the same saved row.
     func stillOwnsLogin(_ expected: Account) -> Bool {
         guard let saved = try? account(expected.localAccountId, onServer: expected.serverId) else { return false }
-        return saved.origin == expected.origin && saved.epoch == expected.epoch
+        // A login the server refused leaves no epoch, and no newer login to keep.
+        return saved.origin == expected.origin && (saved.epoch == expected.epoch || saved.needsSignIn)
     }
 
     /// Signs out of one account: its record, legacy-data ownership, and this

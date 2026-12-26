@@ -68,6 +68,8 @@ final class AppRouter {
             // was open when the menu row was chosen. Any route change, even
             // to Home again under another account or profile, closes them.
             if addProfileRequest != nil { addProfileRequest = nil }
+            if isProfileSwitcherPresented { isProfileSwitcherPresented = false }
+            justOpenedAccount = nil
             #if os(tvOS)
             // Back reopens the closed profile only from the picker Switch
             // Profile opened. Any later route, including another account's
@@ -79,11 +81,15 @@ final class AppRouter {
                 // choose one, the profile flow starts at Change Account
                 // (spec §4.1, §4.2); otherwise a fresh picker for the open
                 // account, which may have just changed.
-                showsChangeAccountRoot = AuthService.shared.openAccount == nil || choosesAccountFirst
+                showsChangeAccountRoot = accountStores.auth.openAccount == nil || choosesAccountFirst
                 profileFlowRevision &+= 1
             } else if authState == .authenticated {
                 choosesAccountFirst = false
             }
+            if authState != .needsProfile || showsChangeAccountRoot { pickerStart = nil }
+            // The cover belongs to one profile opening. Any other route, such
+            // as a picker that asks again, has something to show.
+            if authState != .authenticated, !opensProfileFromPicker { profileCover = nil }
             guard oldValue != authState else { return }
             recordAuthStateBreadcrumb(from: oldValue, to: authState, reason: reason)
             // Leaving the authenticated state is an identity boundary: a video
@@ -95,7 +101,7 @@ final class AppRouter {
                 pendingSoloPlayback = nil
                 watchPartySheetPresented = false
                 pendingWatchPartyPresentation = nil
-                PlayerIdentityBoundary.endEngagedVideoPictureInPicture()
+                PlayerIdentityBoundary.endVideo()
                 dismissItemDetail()
             }
         }
@@ -155,14 +161,30 @@ final class AppRouter {
     /// One sign-out, removal, or switch runs at a time; repeated taps
     /// can't queue another behind it.
     @ObservationIgnored var isSigningOut = false
+    /// An account switch is running and routes when it ends (`openAccount`).
+    @ObservationIgnored var isOpeningAccount = false
+    /// The account `openAccount` just opened, until its picker is left.
+    @ObservationIgnored var justOpenedAccount: AccountSelection?
+    /// The stores an account switch works on. Tests replace them.
+    @ObservationIgnored var accountStores = AccountSessions.Stores.live
     private var accountError: (message: String, origin: AccountAlertScene)?
     var accountActionError: String? {
         get { accountError?.message }
-        set { accountError = newValue.map { ($0, .main) } }
+        set {
+            accountError = newValue.map { ($0, .main) }
+            closeSwitcherForAccountError()
+        }
     }
 
     func setAccountActionError(_ message: String, originScene: AccountAlertScene) {
         accountError = (message, originScene)
+        closeSwitcherForAccountError()
+    }
+
+    /// The main window's alert can't present over the switcher.
+    private func closeSwitcherForAccountError() {
+        guard isProfileSwitcherPresented, accountError != nil, accountActionErrorScene == .main else { return }
+        isProfileSwitcherPresented = false
     }
 
     // MARK: - Accounts
@@ -192,6 +214,59 @@ final class AppRouter {
     /// Add Profile was chosen in the profile menu and its new-profile form
     /// is up (`AddProfileFromMenuModifier`).
     var addProfileRequest: AddProfileRequest?
+    /// The profile menu's profile and account switcher is up
+    /// (`ProfileSwitcherModifier`; not on Apple TV).
+    var isProfileSwitcherPresented = false
+    /// What the picker does as soon as it opens, chosen in the switcher.
+    @ObservationIgnored private(set) var pickerStart: PickerStart?
+
+    func takePickerStart() -> PickerStart? {
+        defer { pickerStart = nil }
+        return pickerStart
+    }
+
+    private var opensProfileFromPicker: Bool {
+        if case .open = pickerStart { return true }
+        return false
+    }
+
+    /// The profile being opened, drawn over the app until its Home is ready
+    /// (`ProfileOpeningCoverModifier`; not on Apple TV).
+    struct ProfileCover: Identifiable {
+        let id = UUID()
+        let profile: UserProfile
+    }
+
+    static let profileCoverFade = 0.2
+    private(set) var profileCover: ProfileCover?
+
+    /// Keeps a cover already up for the same profile, so it doesn't redraw.
+    func coverApp(opening profile: UserProfile) {
+        guard profileCover?.profile.id != profile.id else { return }
+        profileCover = ProfileCover(profile: profile)
+    }
+
+    func uncoverApp() {
+        profileCover = nil
+    }
+
+    /// Uncovers Home once `content` has loaded. A slow server can't hold it
+    /// back past `limit`: Home then shows what it has and fills in.
+    func uncoverApp(after content: Task<Void, Never>, limit: Duration = .seconds(5)) {
+        guard let id = profileCover?.id else { return }
+        func uncover() {
+            if profileCover?.id == id { profileCover = nil }
+        }
+        Task {
+            await content.value
+            uncover()
+        }
+        Task {
+            try? await Task.sleep(for: limit)
+            uncover()
+        }
+    }
+
     /// The person asked for the picker (Switch Profile), so it shows even
     /// when there is only one profile to choose.
     var pickerRequestedByPerson = false
@@ -527,6 +602,22 @@ final class AppRouter {
         #endif
     }
 
+    /// A transfer is already addressed to this device. Keep the visible
+    /// detail sheet as its owner and bypass the outgoing LAN interceptor.
+    func presentRemoteStart(_ command: SiloRemoteCommand, start: SiloRemoteStart, position: Double?) -> UUID? {
+        guard presentedPlayer == nil, let content = command.contentId,
+              let fileId = command.fileId.flatMap(Int.init) else { return nil }
+        let presentation = PlayerPresentation(
+            contentId: content, fileId: fileId, pinsVersion: true,
+            audioTrackIndex: command.track(command.audioTrackId, kind: "audio"),
+            subtitleTrackIndex: nil, startFromBeginning: false, resumePosition: position,
+            prefersLastUsedVersion: false, returnToContentId: nil, detailPresentationID: currentDetailPresentationID,
+            remoteStart: start, posterURL: nil, backdropURL: nil
+        )
+        presentedPlayer = presentation
+        return presentation.id
+    }
+
     struct SoloPlaybackChoice {
         let roomId: String
         let selectionRevision: Int64
@@ -578,6 +669,9 @@ final class AppRouter {
         if watchPartySheetPresented, presentedPlayer?.watchPartyContext == nil { return }
         pendingWatchPartyPresentation = nil
         guard presentedPlayer?.watchPartyContext != context else { return }
+        #if os(iOS) || os(tvOS)
+        LiveTVStore.shared.stream.stop()
+        #endif
         // Reuse the active presenter's cover, including a detail-owned player,
         // and replace only the player inside it. Presenting a new cover would
         // race its dismissal, and SwiftUI briefly mounts the next player in
@@ -820,6 +914,22 @@ final class AppRouter {
         #endif
     }
 
+    /// Confirm departure before a channel can replace the room, including
+    /// streams that play inside the guide without opening a player cover.
+    func watchChannel(_ channel: LiveTVChannel, in store: LiveTVStore) {
+        guard channel.supportsPlayback, !channel.isLive || store.usesLiveGuide else { return }
+        if needsPartyDeparture({ router in
+            router.watchChannel(channel, in: store)
+        }) { return }
+        #if os(iOS) || os(tvOS)
+        // Keep a single cover and dock when the viewer switches between
+        // a scheduled library channel and a live stream.
+        store.stream.tune(channel, store: store)
+        #else
+        navigate(to: .liveChannel(channelId: channel.id))
+        #endif
+    }
+
     /// Play a new shuffle's first pick from its beginning. The up-next screen
     /// then offers the shuffle's picks until the viewer stops. A shuffle
     /// always plays here: an engaged TV would play the first pick alone.
@@ -950,6 +1060,17 @@ final class AppRouter {
     }
     #endif
 
+    #if os(macOS)
+    /// The Mac pushes its player as a route, so opening another page from the
+    /// sidebar, the menu bar or Settings would end playback.
+    var isPlayerOnScreen: Bool {
+        switch visiblePushedRoutes.last {
+        case .player, .playerWithFile, .offlinePlayer, .liveChannel: return true
+        default: return false
+        }
+    }
+    #endif
+
     #if !os(tvOS)
     /// A detail page or the player is in front of the screen that offered
     /// cards to `DetailPrewarmer`, whose requests would compete with it.
@@ -958,11 +1079,8 @@ final class AppRouter {
         #if os(iOS)
         return presentedItemDetail != nil
         #else
-        // The Mac pushes its player as a route.
-        switch visiblePushedRoutes.last {
-        case .itemDetail, .player, .playerWithFile, .offlinePlayer: return true
-        default: return false
-        }
+        if case .itemDetail = visiblePushedRoutes.last { return true }
+        return isPlayerOnScreen
         #endif
     }
     #endif
@@ -1029,6 +1147,14 @@ final class AppRouter {
         #endif
 
         recordPush(route)
+        #if os(tvOS)
+        // On the HD, the player can already be loading while the detail
+        // transition still blocks Play/Pause. Hand it focus immediately.
+        if case .tvDetailPlayer = route, AppleDecodeCapabilities.isAppleTVHD {
+            withoutStackCrossfade { path.append(route) }
+            return
+        }
+        #endif
         path.append(route)
     }
 
@@ -1303,7 +1429,14 @@ final class AppRouter {
 
     /// User-initiated profile switching has one persistence and cache
     /// boundary regardless of which menu or settings surface initiated it.
-    func switchProfile() {
+    func switchProfile() { showPicker(starting: nil) }
+
+    /// Closes the open profile and shows its account's picker, which goes on
+    /// with `start` when there is one. `start` belongs to the profile and
+    /// account it was chosen under. Closing the profile can wait on the
+    /// server, and if either changes meanwhile, as when Profile Selection
+    /// asks again on a return from the background, that route stands.
+    func showPicker(starting start: PickerStart?) {
         #if os(tvOS)
         guard !isSwitchingProfile else { return }
         isSwitchingProfile = true
@@ -1315,14 +1448,28 @@ final class AppRouter {
             let returnPoint = currentReturnPoint()
             let place = tvShellPlace
             #endif
-            let result = await completeRequestedProfileSwitch()
+            let scope = start == nil ? nil : AccountScope.current
+            // Closing the profile resets its cards, so the cover goes first.
+            if profileCover != nil { try? await Task.sleep(for: .seconds(Self.profileCoverFade)) }
+            let result = await completeRequestedProfileSwitch(from: scope)
+            if let scope {
+                let now = AccountScope.current
+                guard authState == .authenticated, now?.serverId == scope.serverId,
+                      now?.localAccountId == scope.localAccountId else {
+                    uncoverApp()
+                    return
+                }
+            }
             guard result.switched else {
+                uncoverApp()
                 // A refusal here leaves the user on the current screen with no
                 // visible change, which reads as "the app ignored me".
                 Self.recordAuthActionBreadcrumb(reason: "switchProfile", outcome: "refused")
+                if start != nil { accountActionError = AppLanguage.string(.shellErrorIdentityChanged) }
                 return
             }
             pickerRequestedByPerson = true
+            pickerStart = start
             #if os(tvOS)
             // From a pushed screen (Settings) the shell's stack would pop
             // while fading out and leave the picker with nothing focused, so
@@ -1437,7 +1584,7 @@ final class AppRouter {
         loginNotice = nil
         sessionReturnPoint = nil
         recordScreenBreadcrumb(target: state.diagnosticsState, action: "reset")
-        PlayerIdentityBoundary.endEngagedVideoPictureInPicture()
+        PlayerIdentityBoundary.endVideo()
         presentedPlayer = nil
         dismissItemDetail()
         clearStack(before: state)
@@ -1507,7 +1654,10 @@ final class AppRouter {
     #endif
 
     /// Whether the switch went ahead and, on Apple TV, the profile it closed.
-    private func completeRequestedProfileSwitch() async -> (switched: Bool, closed: ClosedProfile?) {
+    /// Off Apple TV, `scope` refuses to close any profile but its own.
+    private func completeRequestedProfileSwitch(
+        from scope: AccountScope? = nil
+    ) async -> (switched: Bool, closed: ClosedProfile?) {
         #if os(tvOS)
         var closing = await AuthService.shared.openProfileForSwitch()
         if await AuthService.shared.beginExplicitProfileSelection(expectedProfileID: closing?.profileID) {
@@ -1521,7 +1671,7 @@ final class AppRouter {
         let switched = await AuthService.shared.beginExplicitProfileSelection(expectedProfileID: closing?.profileID)
         return (switched, closing)
         #else
-        return (await AuthService.shared.beginExplicitProfileSelection(), nil)
+        return (await AuthService.shared.beginExplicitProfileSelection(expectedProfileID: scope?.profileId), nil)
         #endif
     }
 
@@ -1530,6 +1680,13 @@ final class AppRouter {
     /// login screen so the user can re-enter credentials. If no server
     /// is active at all (e.g. all removed), fall back to server setup.
     func expiredSession() {
+        // The switch routes for this account itself, or already has.
+        guard !isOpeningAccount, !isRenewingAccountOnActiveServer else { return }
+        if let opened = justOpenedAccount,
+           accountStores.needsSignIn(opened.localAccountId, onServer: opened.serverId) {
+            showExpiredSignIn(account: opened.localAccountId, onServer: opened.serverId)
+            return
+        }
         sessionReturnPoint = currentReturnPoint()
         // The account stays saved with its downloads; it only has to sign
         // in again. Change Account offers it and the other saved accounts
@@ -1553,6 +1710,12 @@ final class AppRouter {
                 setAuthState(.needsLogin, reason: "sessionExpired")
             }
         }
+    }
+
+    /// Sign-in for a saved account on the active server is already showing.
+    private var isRenewingAccountOnActiveServer: Bool {
+        authState == .needsLogin && accountSignIn?.renewingAccountId != nil
+            && accountSignIn?.serverId == accountStores.registry.activeServerId
     }
 
     /// The open screens, if there is anything beyond Home to return to.
@@ -1695,5 +1858,16 @@ final class AppRouter {
             ]
         )
         #endif
+    }
+}
+
+extension LiveTVStore {
+    @discardableResult
+    func openHomeDestination(using router: AppRouter) -> Bool {
+        guard let destination = takeHomeDestination() else { return false }
+        if let channel = destination.channel, !LiveTVFeatureStore.shared.isKnownUnavailable {
+            router.watchChannel(channel, in: self)
+        }
+        return true
     }
 }

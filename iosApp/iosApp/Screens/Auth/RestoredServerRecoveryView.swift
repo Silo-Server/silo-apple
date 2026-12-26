@@ -129,19 +129,15 @@ struct RestoredServerRecoveryView: View {
             } card: {
                 EmptyView()
             }
-            .disabled(showForgetConfirmation)
-
-            if showForgetConfirmation {
-                TVSettingsConfirmationOverlay(
-                    title: .setupRecoveryForgetTitle,
-                    message: .verbatim(forgetMessage),
-                    confirmTitle: .setupRecoveryForgetConfirm,
-                    cancel: cancelForget,
-                    confirm: confirmForget
-                )
-                .transition(.opacity.combined(with: .scale(scale: 0.96)))
-                .zIndex(1)
-            }
+        }
+        .tvFocusCover(isPresented: showForgetConfirmation) {
+            TVSettingsConfirmationOverlay(
+                title: .setupRecoveryForgetTitle,
+                message: .verbatim(forgetMessage),
+                confirmTitle: .setupRecoveryForgetConfirm,
+                cancel: { showForgetConfirmation = false },
+                confirm: confirmForget
+            )
         }
         .onAppear { MarqueeScene.shared.showActiveServer() }
         .ignoresSafeArea()
@@ -149,7 +145,6 @@ struct RestoredServerRecoveryView: View {
         .defaultFocus($focusedAction, .retry, priority: .userInitiated)
         .marqueeTVSeedFocus($focusedAction, .retry)
         .animation(.easeInOut(duration: 0.2), value: error)
-        .animation(.easeOut(duration: SiloTheme.fastDuration), value: showForgetConfirmation)
         .onDisappear(perform: cancelWork)
     }
     #endif
@@ -351,16 +346,6 @@ struct RestoredServerRecoveryView: View {
         error = nil
         coordinator.forget(serverID: serverID, router: router)
     }
-
-    #if os(tvOS)
-    private func cancelForget() {
-        showForgetConfirmation = false
-        Task {
-            await Task.yield()
-            focusedAction = .forget
-        }
-    }
-    #endif
 
     private func cancelWork() {
         retryTask?.cancel()

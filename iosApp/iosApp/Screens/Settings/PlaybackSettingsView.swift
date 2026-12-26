@@ -28,6 +28,9 @@ struct PlaybackSettingsView: View {
             videoQualitySection
             audioAndEpisodesSection
             skipIntervalsSection
+            #if os(iOS)
+            if !SiloRemoteDevices.shared.permissions.isEmpty { otherDevicesSection }
+            #endif
             advancedSection
 
             if viewModel.hasPlaybackDeviceOverrides {
@@ -108,6 +111,22 @@ struct PlaybackSettingsView: View {
                 )
             }
 
+            if viewModel.showsLiveBuffer {
+                TheatreGlassDivider()
+
+                TheatreGlassPickerRow(
+                    title: .settingsLiveBufferTitle,
+                    subtitle: .settingsLiveBufferHelp,
+                    isCustom: !viewModel.usesProfileSetting(.liveBuffer),
+                    value: viewModel.liveBufferLabel,
+                    options: [SettingsChoice(id: SettingsViewModel.useProfileSettingTag, label: viewModel.liveBufferInheritedLabel)]
+                        + viewModel.liveBufferChoices.map {
+                            SettingsChoice(id: String($0), label: SettingsViewModel.liveBufferLabel($0))
+                        },
+                    selection: playbackSelection(.liveBuffer)
+                )
+            }
+
             if let limit = viewModel.learnedConnectionLimitText {
                 TheatreGlassDivider()
                 learnedLimitRow(limit)
@@ -116,6 +135,12 @@ struct PlaybackSettingsView: View {
             if viewModel.showsConnectionGroup {
                 TheatreGlassDivider()
                 connectionSpeedRow
+
+                // After a test that measured the direct path too.
+                if viewModel.directSpeedLine(at: Date()) != nil {
+                    TheatreGlassDivider()
+                    directSpeedRow
+                }
             }
         }
     }
@@ -124,6 +149,9 @@ struct PlaybackSettingsView: View {
         var lines = [AppLanguage.string(.settingsPlaybackVideoQualityCaption, locale: locale)]
         if let error = viewModel.learnedLimitResetError {
             lines.append(AppLanguage.string(error, locale: locale))
+        }
+        if viewModel.directDeviceLimitReached {
+            lines.append(AppLanguage.string(SettingsViewModel.directDeviceLimitMessage, locale: locale))
         }
         if let message = viewModel.connectionSpeedMessage {
             lines.append(AppLanguage.string(message, locale: locale))
@@ -180,6 +208,26 @@ struct PlaybackSettingsView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
+    }
+
+    /// The direct path's speed, or that the last test found no direct path.
+    /// Test speed on the row above measures both.
+    private var directSpeedRow: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(SettingsViewModel.directSpeedTitle)
+                .font(.body.weight(.medium))
+                .foregroundStyle(Color.siloSettingsTextPrimary)
+            TimelineView(.everyMinute) { context in
+                Text(verbatim: viewModel.directSpeedLine(at: context.date) ?? "")
+                    .font(.subheadline)
+                    .foregroundStyle(Color.siloSettingsTextSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .accessibilityElement(children: .combine)
     }
 
     private func inlinePillButton(
@@ -361,6 +409,36 @@ struct PlaybackSettingsView: View {
         return lines.isEmpty ? nil : .verbatim(lines.joined(separator: "\n"))
     }
 
+    #if os(iOS)
+    /// The devices this phone always or never lets play something here, and
+    /// the way back to being asked.
+    private var otherDevicesSection: some View {
+        let permissions = SiloRemoteDevices.shared.permissions
+        return TheatreGlassSection(title: .remoteDevicesPermissions, footer: .remoteDevicesPermissionsHint) {
+            ForEach(permissions) { permission in
+                if permission.id != permissions.first?.id { TheatreGlassDivider() }
+                SettingsLabelValue {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: permission.name)
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(Color.siloSettingsTextPrimary)
+                        Text(permission.allowed ? .remoteDevicesAlways : .remoteDevicesNever)
+                            .font(.subheadline)
+                            .foregroundStyle(Color.siloSettingsTextSecondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                } value: {
+                    inlinePillButton(.remoteDevicesAskAgain, disabled: false) {
+                        SiloRemoteDevices.shared.askAgain(permission)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+            }
+        }
+    }
+    #endif
+
     // MARK: - Advanced & Reset
 
     private var advancedSection: some View {
@@ -412,10 +490,14 @@ struct PlaybackSettingsView: View {
             isCustom: !viewModel.usesProfileSetting(setting),
             value: value,
             options: [useProfileSettingChoice] + options,
-            selection: Binding(
-                get: { viewModel.playbackSelectionTag(setting) },
-                set: { viewModel.selectPlayback($0, for: setting) }
-            )
+            selection: playbackSelection(setting)
+        )
+    }
+
+    private func playbackSelection(_ setting: ProfileBackedPlaybackSetting) -> Binding<String> {
+        Binding(
+            get: { viewModel.playbackSelectionTag(setting) },
+            set: { viewModel.selectPlayback($0, for: setting) }
         )
     }
 

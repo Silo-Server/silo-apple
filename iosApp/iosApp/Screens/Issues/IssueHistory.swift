@@ -296,14 +296,14 @@ struct IssueDetail: View {
             defer { busy = false }
             do {
                 let response = try await session.perform { try await $0.updateIssue(id, action: action, auth: $1) }
-                switch action {
-                case .withdraw: close()
-                case .comment:
+                switch response {
+                case .withdrawn: close()
+                case .commented:
                     comment = ""
                     await load()
-                case .resolve, .reopen:
-                    report = response
-                    if action == .resolve && response?.status == "open" { message = .webIssuesDetailFixedThanks }
+                case .report(let updated):
+                    report = updated
+                    if action == .resolve && updated.status == "open" { message = .webIssuesDetailFixedThanks }
                 }
             } catch {
                 if action == .withdraw && error as? IssueFailure == .missing {

@@ -40,7 +40,7 @@ enum HUDPickerOptions {
     }
 }
 
-/// The row to return to travels with the dialog it opened.
+/// An option list opened from a menu row, named by `returnField`.
 struct HUDPickerPresentation<Field: Hashable>: Identifiable {
     let id = UUID()
     let returnField: Field
@@ -50,8 +50,7 @@ struct HUDPickerPresentation<Field: Hashable>: Identifiable {
     let onSelect: (String) -> Void
 }
 
-/// Modal option list over a dimmed, `.disabled` pane — disabling the
-/// background is what keeps focus contained in here. Movement and
+/// Modal option list, shown with `playerDialogCover`. Movement and
 /// keep-visible scrolling are native; focus is seeded onto the current
 /// selection when the dialog appears.
 struct HUDPickerDialog<Field: Hashable>: View {

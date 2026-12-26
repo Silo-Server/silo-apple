@@ -32,6 +32,7 @@ struct AppleVideoDecodeCapability: Equatable, Sendable {
 enum AppleDecodeCapabilities {
     enum StreamingVideoCapabilityMode: Equatable {
         case aetherDeclared
+        case appleTVHD
         case platformAttested
     }
 
@@ -53,16 +54,15 @@ enum AppleDecodeCapabilities {
     }()
 
     /// iPhone, iPad, and Apple TV 4K use Aether's original-file executor.
-    /// Keep the optimistic engine declaration off Apple TV HD. It has much
-    /// less software-decode headroom than every Apple TV 4K generation and no
-    /// online performance signal exists yet that can trigger a typed replan.
+    /// Apple TV HD needs the device's smaller H.264 envelope even when
+    /// VideoToolbox opens the stream successfully.
     static func streamingVideoCapabilityModeForDevice(
         isTVOS: Bool,
         machineIdentifier: String
     ) -> StreamingVideoCapabilityMode {
         if isTVOS {
-            return machineIdentifier.hasPrefix("AppleTV") && machineIdentifier != "AppleTV5,3"
-                ? .aetherDeclared : .platformAttested
+            if machineIdentifier == "AppleTV5,3" { return .appleTVHD }
+            return machineIdentifier.hasPrefix("AppleTV") ? .aetherDeclared : .platformAttested
         }
         return machineIdentifier.hasPrefix("iPhone") || machineIdentifier.hasPrefix("iPad")
             ? .aetherDeclared : .platformAttested
@@ -80,9 +80,7 @@ enum AppleDecodeCapabilities {
         )
     }
 
-    private static var isAppleTVHD: Bool {
-        machineIdentifier == "AppleTV5,3"
-    }
+    static let isAppleTVHD = streamingVideoCapabilityMode == .appleTVHD
 
     /// Silo's declared online video set for the pinned AetherEngine and
     /// FFmpegBuild. Newly bundled formats await capability and playback
@@ -174,7 +172,7 @@ enum AppleDecodeCapabilities {
         switch mode {
         case .aetherDeclared:
             return declaredOnlineVideo.codecs
-        case .platformAttested:
+        case .appleTVHD, .platformAttested:
             return attestedVideoCodecs
         }
     }
@@ -260,17 +258,9 @@ enum AppleDecodeCapabilities {
         isAppleTVHD ? "1080p" : nil
     }
 
-    /// `maxResolution` for surfaces that need it spelled out rather than left
-    /// open — the V3 snapshot's per-codec decode entries pair it with
-    /// explicit pixel dimensions, so "no cap" has nothing to mean there.
-    static var maxResolutionToken: String { maxResolution ?? "2160p" }
-
     static func streamingMaxResolutionToken(for mode: StreamingVideoCapabilityMode) -> String {
-        mode == .aetherDeclared ? "2160p" : maxResolutionToken
+        mode == .appleTVHD ? "1080p" : "2160p"
     }
-
-    static var maxDecodeWidth: Int { maxDecodeHeight >= 2_160 ? 3_840 : 1_920 }
-    static var maxDecodeHeight: Int { isAppleTVHD ? 1_080 : 2_160 }
 
     /// The hardware attestations VideoToolbox supplies, followed by the
     /// narrower software envelopes proven with Aether fixtures. This is the
@@ -284,7 +274,29 @@ enum AppleDecodeCapabilities {
 
     private static let videoDecodeAttestationValue = makeVideoDecodeAttestation()
 
-    private static func makeVideoDecodeAttestation() -> [AppleVideoDecodeCapability] {
+    /// Apple specifies H.264 High/Main through level 4.2 for Apple TV HD
+    /// (support.apple.com/111928). Higher levels can start successfully and
+    /// corrupt the picture after a seek without reporting dropped frames.
+    private static let appleTVHDOnlineVideo = makeVideoDecodeAttestation(forHDStreaming: true)
+
+    /// Aether decodes interlaced H.264 in software for deinterlacing.
+    /// The HD can sustain a 4.8 Mbps source but repeatedly runs out of
+    /// frames at 22 Mbps. Use the software H.264 budget for that input.
+    static func appleTVHDVideoDecode(interlacedH264: Bool) -> [AppleVideoDecodeCapability] {
+        guard interlacedH264 else { return appleTVHDOnlineVideo }
+        return appleTVHDOnlineVideo.map { entry in
+            guard entry.codec == "h264", entry.hardware else { return entry }
+            return AppleVideoDecodeCapability(
+                codec: entry.codec, decoderName: "libavcodec", profiles: entry.profiles,
+                levels: entry.levels, bitDepths: entry.bitDepths,
+                maxWidth: entry.maxWidth, maxHeight: entry.maxHeight,
+                maxFrameRate: 30, maxBitrateKbps: 10_000, hardware: false
+            )
+        }
+    }
+
+    private static func makeVideoDecodeAttestation(forHDStreaming: Bool = false) -> [AppleVideoDecodeCapability] {
+        let hdLimits = forHDStreaming || isAppleTVHD
         let codecTypes: [(String, CMVideoCodecType)] = [
             ("h264", kCMVideoCodecType_H264),
             ("hevc", kCMVideoCodecType_HEVC)
@@ -297,12 +309,12 @@ enum AppleDecodeCapabilities {
                 codec: codec,
                 decoderName: "VideoToolbox",
                 profiles: [],
-                levels: [],
+                levels: forHDStreaming && codec == "h264" ? [42] : [],
                 bitDepths: codec == "hevc" ? [8, 10] : [8],
-                maxWidth: maxDecodeWidth,
-                maxHeight: maxDecodeHeight,
+                maxWidth: hdLimits ? 1_920 : 3_840,
+                maxHeight: hdLimits ? 1_080 : 2_160,
                 maxFrameRate: 60,
-                maxBitrateKbps: maxDecodeHeight >= 2_160 ? 120_000 : 25_000,
+                maxBitrateKbps: hdLimits ? 25_000 : 120_000,
                 hardware: true
             )
         }
@@ -319,8 +331,8 @@ enum AppleDecodeCapabilities {
             ("av1", "dav1d", ["main"], [10], 1_920, 1_080, 30, 3_000),
             ("vp9", "libavcodec", ["profile 0"], [8], 1_920, 1_080, 30, 3_000),
             // Blu-ray MPEG-2 up to its 40 Mbps video ceiling. 31 fps admits
-            // the exercised NTSC fixture, which reports 30.303 fps. Not yet
-            // measured on Apple TV HD (silo-apple#1124).
+            // the NTSC fixture at 30.303 fps. The HD played 1080p24 at
+            // 39.97 Mbps. The upper frame rate remains unverified (#1124).
             ("mpeg2video", "libavcodec", ["main"], [8], 1_920, 1_080, 31, 40_000),
             ("vc1", "libavcodec", ["advanced"], [8], 1_920, 1_080, 30, 32_000),
         ]

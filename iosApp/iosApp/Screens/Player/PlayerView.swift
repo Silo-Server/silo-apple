@@ -30,6 +30,7 @@ struct PlayerView: View {
     let posterURLHint: String?
     let backdropURLHint: String?
     let watchPartyContext: WatchPartyPlaybackContext?
+    let remoteStart: SiloRemoteStart?
     let shuffle: APIv2Shuffle?
     let onPlaybackStarted: (() -> Void)?
     let onDismissRequested: (() -> Void)?
@@ -49,15 +50,40 @@ struct PlayerView: View {
     @State private var pictureInPicture = PictureInPictureCoordinator.shared
     /// Set while an iPhone Duo is half-folded with its fold across the screen.
     @State private var tabletopLayout: PlayerTabletopLayout?
+    @State private var spinnerPlacement: MobileSpinnerPlacement = .picture
+    // Touch lock removes the controls, but preserves these display choices.
+    @State private var showsRemainingTime = true
+    @State private var showsStats = false
+    @State private var mobileBottomInset: CGFloat = 0
     @Environment(\.scenePhase) private var scenePhase
     #endif
     #if os(tvOS)
     /// The buffering prompt's buttons mirror in RTL; remote presses don't.
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var detailPlayback: TVDetailPlayback?
+
+    init(detailPlayback: TVDetailPlayback) {
+        self.init(contentId: detailPlayback.contentId, libraryId: detailPlayback.libraryId)
+        self.detailPlayback = detailPlayback
+    }
+
+    /// The guide owns this tune, including while the video is docked. Set when
+    /// the player shows a TV channel instead of a library title.
+    private var scheduled: LiveTVStreamPlayer.Scheduled?
+    private var channelSession: LiveChannelSession? { scheduled?.session }
+    @State private var showsChannelList = false
+
+    init(scheduled: LiveTVStreamPlayer.Scheduled, onDismissRequested: @escaping () -> Void) {
+        self.init(contentId: "", onDismissRequested: onDismissRequested)
+        self.scheduled = scheduled
+        _viewModelBox = StateObject(wrappedValue: PlayerViewModelBox(scheduled.model))
+    }
+
     private let controlReceiver = TVControlReceiver.shared
     @State private var remoteIdentityNotice: RemotePlaybackIdentityManager.ActiveIdentity?
     @State private var isTimelinePreviewVisible = false
+    @State private var timelinePreviewFade: UUID?
     @State private var timelinePreviewHideTask: Task<Void, Never>?
     /// The buffering pill's buttons. Owned here because the pill is drawn at
     /// the notice position; `TVPlayerControls` applies its focus rules.
@@ -85,6 +111,7 @@ struct PlayerView: View {
         posterURLHint: String? = nil,
         backdropURLHint: String? = nil,
         watchPartyContext: WatchPartyPlaybackContext? = nil,
+        remoteStart: SiloRemoteStart? = nil,
         shuffle: APIv2Shuffle? = nil,
         onPlaybackStarted: (() -> Void)? = nil,
         onDismissRequested: (() -> Void)? = nil
@@ -103,6 +130,7 @@ struct PlayerView: View {
         self.posterURLHint = posterURLHint
         self.backdropURLHint = backdropURLHint
         self.watchPartyContext = watchPartyContext
+        self.remoteStart = remoteStart
         self.shuffle = shuffle
         self.onPlaybackStarted = onPlaybackStarted
         self.onDismissRequested = onDismissRequested
@@ -159,7 +187,9 @@ struct PlayerView: View {
                     loadingCloseButton
                     #endif
                 } else {
-                    if !viewModel.showNextUpScreen {
+                    if showsChannelCard {
+                        channelCard
+                    } else if !viewModel.showNextUpScreen {
 
                         #if os(tvOS)
                         // Focus sink with UIKit-backed press capture. Mounted
@@ -187,7 +217,7 @@ struct PlayerView: View {
                         // Never while the HUD is presented: the sink and the HUD's
                         // focus graph would be two owners for the same presses
                         // (docs/tvos-focus.md).
-                        if !viewModel.isStartingPlayback && !viewModel.isHUDPresented &&
+                        if !showsChannelList && !viewModel.isStartingPlayback && !viewModel.isHUDPresented &&
                             (!viewModel.showControls || viewModel.isHoldSeeking) {
                             TVPressCaptureView(
                                 onArrowTap: { direction in
@@ -198,11 +228,20 @@ struct PlayerView: View {
                                         case .up, .down: break
                                         }
                                     } else if !moveBufferingSelectTarget(direction) {
+                                        // A channel answers the arrows as
+                                        // a live one does: Up and Down
+                                        // change it, Left lists the channels
+                                        // and Right brings up the controls.
+                                        let isChannel = channelSession != nil
                                         switch direction {
+                                        case .left where isChannel: showsChannelList = true
                                         case .left:  viewModel.skipBackward()
+                                        case .right where isChannel: viewModel.revealControls()
                                         case .right: viewModel.skipForward()
-                                        case .down:  viewModel.openHUD(.info)
-                                        case .up:    viewModel.revealControls()
+                                        case .down where isChannel: LiveTVStore.shared.stepChannel(1)
+                                        case .down: viewModel.openHUD(.info)
+                                        case .up where isChannel: LiveTVStore.shared.stepChannel(-1)
+                                        case .up: viewModel.revealControls()
                                         }
                                     }
                                 },
@@ -232,16 +271,13 @@ struct PlayerView: View {
                             .ignoresSafeArea()
                         }
 
-                        // A buffering pill can show while a load is starting and
-                        // nothing above is mounted. Give it a sink of its own
-                        // that answers Select, moves between the prompt's
-                        // buttons on Left and Right, and leaves every other
-                        // press inert, as during any start; Menu reaches
-                        // `onExitCommand` through it.
-                        if capturesSelectForBufferingPillWhileLoading {
+                        // Keep a focus target under the player's Play/Pause
+                        // and Menu handlers until the controls can take over.
+                        // Only a visible buffering prompt takes arrows or Select.
+                        if !showsChannelList && viewModel.isStartingPlayback && !viewModel.isHUDPresented {
                             TVPressCaptureView(
                                 onArrowTap: { _ = moveBufferingSelectTarget($0) },
-                                onSelect: { selectBufferingTarget() }
+                                onSelect: { if showsBufferingPill { selectBufferingTarget() } }
                             )
                             .ignoresSafeArea()
                         }
@@ -259,7 +295,12 @@ struct PlayerView: View {
                                 showsTimelinePreview: isTimelinePreviewVisible,
                                 bufferingPillFocus: $focusedBufferingAction,
                                 showsCornerCapsule: showsWatchPartySyncCapsule,
+                                channelSession: channelSession,
+                                onShowChannels: { showsChannelList = true },
+                                onShowGuide: showFullGuide,
+                                channelsPresented: showsChannelList,
                                 onTimelineScrubbingChange: { isTimelineScrubbing = $0 },
+                                onBack: backFromPlayer,
                                 onDismiss: { dismissPlayer() }
                             )
                         }
@@ -287,6 +328,14 @@ struct PlayerView: View {
                         // controls. tvOS gets this via Menu in `onExitCommand`.
                         if viewModel.isStartingPlayback {
                             loadingCloseButton
+                        } else if viewModel.touchesLocked {
+                            // Remove the gesture recognizers as well as the buttons.
+                            // A glass overlay alone can still let a double tap seek.
+                            MobilePlayerTouchLock {
+                                viewModel.touchesLocked = false
+                                viewModel.revealControls()
+                            }
+                            .zIndex(2)
                         } else {
                             // Invisible gestures (tap-to-toggle, double-tap skip,
                             // hold-2×, edge swipes, pinch) live in a dedicated
@@ -302,12 +351,22 @@ struct PlayerView: View {
                             MobilePlayerControls(
                                 viewModel: viewModel,
                                 showsLoadingSpinner: showsLoadingSpinner,
-                                onDismiss: { dismissPlayer() }
+                                showsRemainingTime: $showsRemainingTime,
+                                showsStats: $showsStats,
+                                onDismiss: { dismissPlayer() },
+                                onLockTouches: {
+                                    viewModel.touchesLocked = true
+                                    viewModel.dismissControls()
+                                }
                             )
                         }
                         #endif
 
                         subtitleSyncIndicator
+                            #if os(iOS)
+                            .allowsHitTesting(!viewModel.touchesLocked)
+                            .accessibilityHidden(viewModel.touchesLocked)
+                            #endif
                     }
 
                     // Outside the playback-only branch, so an end that stopped
@@ -320,6 +379,10 @@ struct PlayerView: View {
                     // identity notices remain visible during slow remote starts.
                     remotePlaybackTransitionOverlay
                     #endif
+                    if remoteStart != nil {
+                        SiloRemoteLaunchOverlay(start: remoteStart, title: viewModel.title,
+                                                incoming: SiloRemoteDevices.shared.joining)
+                    }
                     #if os(tvOS)
                     // Keep the pill below Info while it is open.
                     PlayerNoticeStack(pillMinY: showsInfoPanel ? Self.playerMenuPanelBottom : SiloTheme.safePadding) {
@@ -356,13 +419,15 @@ struct PlayerView: View {
                         .animation(.easeOut(duration: 0.2), value: viewModel.showBufferingPill)
                         .animation(.easeOut(duration: 0.2), value: viewModel.shouldShowMobilePlayerChrome)
                     }
+                    .allowsHitTesting(!viewModel.touchesLocked)
+                    .accessibilityHidden(viewModel.touchesLocked)
                     #endif
                     #if os(iOS)
                     // Above the notice, which starts at the same corner.
                     if viewModel.showNextUpScreen { loadingCloseButton }
                     #endif
 
-                    loadingSpinner
+                    if !showsChannelCard { loadingSpinner }
                     if watchPartyContext != nil, let activity = WatchPartySession.shared.activity {
                         WatchPartyActivityView(activity: activity)
                     }
@@ -377,9 +442,19 @@ struct PlayerView: View {
                     #endif
                 }
             }
+            #if os(tvOS)
+            .opacity(showsChannelList ? 0 : 1)
+            #endif
         }
         .playerLoadingSpinnerVisibility(isActive: isLoadingSpinnerActive, isVisible: $showsLoadingSpinner)
         #if os(iOS)
+        .onPreferenceChange(MobileSpinnerPlacement.self) { spinnerPlacement = $0 }
+        .onPreferenceChange(MobilePlayerBottomInsetKey.self) { mobileBottomInset = $0 }
+        .onChange(of: viewModel.showNextUpScreen || viewModel.hasReachedEndOfFile
+            || viewModel.error != nil || viewModel.isStartingPlayback || partyCountdown != nil
+        ) { _, interrupted in
+            if interrupted { viewModel.touchesLocked = false }
+        }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
             orientationCoordinator.refreshInterfaceOrientation()
         }
@@ -407,7 +482,7 @@ struct PlayerView: View {
             PlayerTrackpadScrubRecognizer(
                 viewModel: viewModel,
                 isEnabled: !viewModel.isStartingPlayback && viewModel.error == nil
-                    && !viewModel.showNextUpScreen
+                    && !viewModel.showNextUpScreen && !viewModel.touchesLocked
             )
         )
         #endif
@@ -430,7 +505,9 @@ struct PlayerView: View {
         // `onExitCommand` handles the common case where focus is inside
         // it; this fallback keeps the user from getting stuck.
         .onExitCommand {
-            if let countdown = partyCountdown, WatchPartySession.shared.room?.selfCanManageRoom == true,
+            if showsChannelList {
+                showsChannelList = false
+            } else if let countdown = partyCountdown, WatchPartySession.shared.room?.selfCanManageRoom == true,
                WatchPartySession.shared.room?.upNext != nil {
                 WatchPartySession.shared.advance(countdown, playNow: false)
             } else if partyCountdown != nil {
@@ -452,7 +529,7 @@ struct PlayerView: View {
                 // load starts, and Menu answers it instead of exiting. The
                 // press ends there; the next Menu behaves normally.
             } else if viewModel.isStartingPlayback {
-                dismissPlayer()
+                backFromPlayer()
             } else if viewModel.dismissIntroSkipPrompt() || viewModel.dismissSegmentSkipPrompt() {
                 // A timed skip pill is the most transient thing on screen:
                 // Menu takes it down and the press ends there, so it can
@@ -463,11 +540,11 @@ struct PlayerView: View {
             } else if !viewModel.isPlaying {
                 // While paused, Menu exits the player instead of hiding the
                 // controls over a frozen frame.
-                dismissPlayer()
+                backFromPlayer()
             } else if viewModel.showControls {
                 viewModel.dismissControls()
             } else {
-                dismissPlayer()
+                backFromPlayer()
             }
         }
         #endif
@@ -515,6 +592,7 @@ struct PlayerView: View {
             }
         }
         #endif
+        .modifier(RemotePlayerObserver(viewModel: viewModel))
         .onChange(of: viewModel.remoteDismissToken) { _, newValue in
             guard newValue != nil else { return }
             dismissPlayer()
@@ -532,64 +610,23 @@ struct PlayerView: View {
             orientationCoordinator.setPlayerCovered(isPresented)
         }
         #endif
-        .onAppear {
-            if let context = watchPartyContext {
-                #if os(iOS)
-                orientationCoordinator.activatePlayer(owner: viewModel)
-                viewModel.playerPresentationDidAppear()
-                #endif
-                let adapter = WatchPartyPlaybackAdapter(player: viewModel)
-                WatchPartySession.shared.bind(adapter, context: context)
-                #if os(tvOS)
-                TVControlReceiver.shared.registerPlayer(viewModel, contentId: contentId)
-                #endif
-                return
-            }
-            #if os(iOS)
-            // A Picture in Picture restore re-presents this cover for a session
-            // that is still playing. Adopt that view model instead of minting a
-            // new one, and skip the load — the session never stopped.
-            if let restored = PlayerPresentationRestoration.consumeAdoption(matching: contentId) {
-                viewModel = restored
-                orientationCoordinator.activatePlayer(owner: restored)
-                restored.playerPresentationDidAppear()
-                bindPictureInPicture(to: restored)
-                return
-            }
-            #endif
-            let activeViewModel: PlayerViewModel
-            if viewModel.needsReplacementForPresentation {
-                let replacement = PlayerViewModel(libraryId: libraryId)
-                viewModel = replacement
-                activeViewModel = replacement
-            } else {
-                activeViewModel = viewModel
-            }
-            #if os(iOS)
-            orientationCoordinator.activatePlayer(owner: activeViewModel)
-            activeViewModel.playerPresentationDidAppear()
-            bindPictureInPicture(to: activeViewModel)
-            #endif
-            activeViewModel.loadAndPlay(
-                contentId: contentId,
-                preferredFileId: preferredFileId,
-                pinsVersion: pinsVersion,
-                preferredAudioTrackIndex: preferredAudioTrackIndex,
-                preferredSubtitleTrackIndex: preferredSubtitleTrackIndex,
-                startFromBeginning: startFromBeginning,
-                resumePositionOverride: resumePositionOverride,
-                prefersLastUsedVersion: prefersLastUsedVersion,
-                offlineDownloadId: offlineDownloadId,
-                artworkURLHint: NowPlayingController.preferredArtworkURL(poster: posterURLHint, backdrop: backdropURLHint),
-                shuffle: shuffle
-            )
-            #if os(tvOS)
-            TVControlReceiver.shared.registerPlayer(activeViewModel, contentId: contentId)
-            withAnimation(.easeInOut(duration: 0.2)) {
-                remoteIdentityNotice = RemotePlaybackIdentityManager.shared.activeIdentity
-            }
-            #endif
+        #if os(tvOS)
+        .modifier(LiveTVChannelsLayout(
+            store: .shared, channelID: channelSession?.channelId, presented: $showsChannelList,
+            select: { channelSession?.select($0) }
+        ))
+        // Back in front, or awake again: ask what the channel shows now. The
+        // player and its position stay while it is still the same program.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            channelSession?.verify()
         }
+        // The live point and the slot's end are counted on this device's
+        // clock. When the clock is set, a new tune measures them again.
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemClockDidChange)) { _ in
+            channelSession?.verify()
+        }
+        #endif
+        .onAppear(perform: playerAppeared)
         #if os(tvOS)
         .task(id: remoteIdentityNotice?.generationID) {
             guard remoteIdentityNotice != nil else { return }
@@ -605,6 +642,7 @@ struct PlayerView: View {
             timelinePreviewHideTask?.cancel()
             timelinePreviewHideTask = nil
             #endif
+            guard ownsPlayer else { return }
             #if os(iOS)
             viewModel.playerPresentationDidDisappear()
             #else
@@ -644,17 +682,118 @@ struct PlayerView: View {
         .preferredColorScheme(.dark)
     }
 
+    /// False for a channel, whose player outlives this screen.
+    private var ownsPlayer: Bool {
+        #if os(tvOS)
+        scheduled == nil
+        #else
+        true
+        #endif
+    }
+
+    private func playerAppeared() {
+        guard ownsPlayer else { return }
+        if let context = watchPartyContext {
+            #if os(iOS)
+            orientationCoordinator.activatePlayer(owner: viewModel)
+            viewModel.playerPresentationDidAppear()
+            #endif
+            let adapter = WatchPartyPlaybackAdapter(player: viewModel)
+            WatchPartySession.shared.bind(adapter, context: context)
+            #if DEBUG && (os(iOS) || os(tvOS))
+            AgentAutomation.shared.player = viewModel
+            #endif
+            #if os(tvOS)
+            TVControlReceiver.shared.registerPlayer(viewModel, contentId: contentId)
+            #endif
+            return
+        }
+        #if os(iOS)
+        // A Picture in Picture restore re-presents this cover for a session
+        // that is still playing. Adopt that view model instead of minting a
+        // new one, and skip the load — the session never stopped.
+        if let restored = PlayerPresentationRestoration.consumeAdoption(matching: contentId) {
+            viewModel = restored
+            orientationCoordinator.activatePlayer(owner: restored)
+            restored.playerPresentationDidAppear()
+            SiloRemoteDevices.shared.attach(restored, start: nil)
+            bindPictureInPicture(to: restored)
+            return
+        }
+        #endif
+        let activeViewModel: PlayerViewModel
+        if viewModel.needsReplacementForPresentation {
+            let replacement = PlayerViewModel(libraryId: libraryId)
+            viewModel = replacement
+            activeViewModel = replacement
+        } else {
+            activeViewModel = viewModel
+        }
+        #if os(iOS)
+        orientationCoordinator.activatePlayer(owner: activeViewModel)
+        activeViewModel.playerPresentationDidAppear()
+        bindPictureInPicture(to: activeViewModel)
+        #endif
+        SiloRemoteDevices.shared.attach(activeViewModel, start: remoteStart)
+        startPlayback(on: activeViewModel)
+        #if os(tvOS)
+        TVControlReceiver.shared.registerPlayer(activeViewModel, contentId: contentId)
+        withAnimation(.easeInOut(duration: 0.2)) {
+            remoteIdentityNotice = RemotePlaybackIdentityManager.shared.activeIdentity
+        }
+        #endif
+    }
+
+    private func startPlayback(on activeViewModel: PlayerViewModel) {
+        #if os(tvOS)
+        if let detailPlayback {
+            activeViewModel.loadAndPlay(from: detailPlayback)
+            return
+        }
+        #endif
+        activeViewModel.loadAndPlay(
+            contentId: contentId,
+            preferredFileId: preferredFileId,
+            pinsVersion: pinsVersion,
+            preferredAudioTrackIndex: preferredAudioTrackIndex,
+            preferredSubtitleTrackIndex: preferredSubtitleTrackIndex,
+            startFromBeginning: startFromBeginning,
+            resumePositionOverride: resumePositionOverride,
+            prefersLastUsedVersion: prefersLastUsedVersion,
+            offlineDownloadId: offlineDownloadId,
+            artworkURLHint: NowPlayingController.preferredArtworkURL(poster: posterURLHint, backdrop: backdropURLHint),
+            shuffle: shuffle,
+            remoteStart: remoteStart
+        )
+    }
+
     private var partyCountdown: WatchPartyUpNext? {
         guard let watchPartyContext, watchPartyContext == WatchPartySession.shared.playbackContext else { return nil }
         return WatchPartySession.shared.countdown
     }
+
+    #if os(tvOS)
+    /// Menu docks either kind of channel. The close button still stops it.
+    private func backFromPlayer() {
+        if let scheduled, LiveTVStore.shared.stream.scheduled?.session === scheduled.session {
+            LiveTVStore.shared.stream.expanded = false
+        } else {
+            dismissPlayer()
+        }
+    }
+
+    private func showFullGuide() {
+        guard let channelSession else { return }
+        LiveTVStore.shared.requestFullGuide(channelID: channelSession.channelId)
+    }
+    #endif
 
     private func dismissPlayer() {
         if watchPartyContext != nil, WatchPartySession.shared.isEngaged, viewModel.remoteDismissToken == nil {
             showsPartyPanel = true
             return
         }
-        viewModel.cleanup()
+        if ownsPlayer { viewModel.cleanup() }
         closePresentation()
     }
 
@@ -701,6 +840,7 @@ struct PlayerView: View {
 
         timelinePreviewHideTask?.cancel()
         timelinePreviewHideTask = nil
+        timelinePreviewFade = nil
         withAnimation(.easeOut(duration: SiloTheme.fastDuration)) {
             if !isTimelinePreviewVisible {
                 isTimelinePreviewVisible = true
@@ -721,13 +861,18 @@ struct PlayerView: View {
     private func hideTimelinePreview(immediately: Bool = false) {
         timelinePreviewHideTask?.cancel()
         timelinePreviewHideTask = nil
-        guard isTimelinePreviewVisible else { return }
         if immediately {
+            timelinePreviewFade = nil
             isTimelinePreviewVisible = false
-        } else {
-            withAnimation(.easeOut(duration: SiloTheme.fastDuration)) {
-                isTimelinePreviewVisible = false
-            }
+            return
+        }
+        guard isTimelinePreviewVisible else { return }
+        let token = UUID()
+        timelinePreviewFade = token
+        withAnimation(.easeOut(duration: SiloTheme.fastDuration), completionCriteria: .removed) {
+            isTimelinePreviewVisible = false
+        } completion: {
+            if timelinePreviewFade == token { timelinePreviewFade = nil }
         }
     }
     #endif
@@ -738,11 +883,14 @@ struct PlayerView: View {
     ///
     /// Aether owns native/software route selection behind this one surface.
     private func playerSurface() -> some View {
-        AetherPlayerSurface(engine: viewModel.aetherEngine)
-            .background(Color.black)
-            .overlay {
-                PlayerSubtitleLayer(viewModel: viewModel)
-            }
+        #if os(tvOS)
+        PlayerVideoSurface(
+            viewModel: viewModel, showsPlayerControls: !showsChannelList,
+            showsTimelinePreview: isTimelinePreviewVisible || timelinePreviewFade != nil
+        )
+        #else
+        PlayerVideoSurface(viewModel: viewModel, bottomObstruction: mobileBottomInset)
+        #endif
     }
 
     #if os(tvOS)
@@ -808,32 +956,58 @@ struct PlayerView: View {
 
     // MARK: - Loading spinner
 
+    private var showsChannelCard: Bool {
+        #if os(tvOS)
+        guard let channelSession else { return false }
+        return channelSession.phase.displayed(showsPicture: viewModel.showsChannelPicture) != .playing
+        #else
+        return false
+        #endif
+    }
+
+    /// The channel has no picture: its card takes the screen, with the
+    /// channel controls.
+    @ViewBuilder
+    private var channelCard: some View {
+        #if os(tvOS)
+        if let channelSession {
+            LiveChannelCard(
+                session: channelSession,
+                onGuide: showFullGuide,
+                onChannels: { showsChannelList = true },
+                channelsPresented: showsChannelList,
+                showsPicture: viewModel.showsChannelPicture
+            )
+        }
+        #endif
+    }
+
     /// Over playback only: the Next Up screen shows its own progress. On tvOS
     /// the remote playback transition overlay takes its place while active.
     private var isLoadingSpinnerActive: Bool {
+        // A channel's card says what it is waiting for itself.
+        if showsChannelCard { return false }
+        if let remoteStart, SiloRemoteDevices.shared.joining?.playbackAttemptId == remoteStart.attemptId { return false }
         #if os(tvOS)
         if activeRemoteTransition != nil { return false }
         #endif
         return viewModel.isWaitingToPlay && !viewModel.showNextUpScreen
     }
 
-    #if os(iOS)
-    /// While the iPhone and iPad controls show, the spinner takes the
-    /// play/pause button's place instead.
-    private var loadingSpinnerSitsInControls: Bool {
-        !viewModel.isStartingPlayback && viewModel.showControls
-    }
-    #endif
-
     /// Centered on the picture: above the fold in the tabletop posture, and
     /// on tvOS below the player menu's panel while it is open.
     private var loadingSpinner: some View {
         ZStack {
             #if os(iOS)
-            if showsLoadingSpinner && !loadingSpinnerSitsInControls {
+            if showsLoadingSpinner && spinnerPlacement != .playButton {
                 GeometryReader { proxy in
+                    let height = pictureHeight(in: proxy)
+                    let aboveSheet = spinnerPlacement == .aboveSheet && tabletopLayout == nil
+                    let drawer = MobilePlayerInspectorLayout.drawerWidth + MobilePlayerInspectorLayout.drawerInset
                     PlayerLoadingSpinner()
-                        .frame(width: proxy.size.width, height: pictureHeight(in: proxy))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: aboveSheet ? height / 2 : height)
+                        .padding(.trailing, spinnerPlacement == .besideDrawer ? drawer : 0)
                 }
                 .ignoresSafeArea()
                 .transition(.opacity)
@@ -851,7 +1025,7 @@ struct PlayerView: View {
         }
         #if os(iOS)
         // Moves with the controls' own fade.
-        .animation(.easeOut(duration: 0.18), value: loadingSpinnerSitsInControls)
+        .animation(.easeOut(duration: 0.18), value: spinnerPlacement)
         #else
         .animation(.easeOut(duration: SiloTheme.fastDuration), value: viewModel.isHUDPresented)
         #endif
@@ -875,18 +1049,12 @@ struct PlayerView: View {
     }
 
     #if os(tvOS)
-    /// A starting load mounts neither the press capture nor the controls, so
-    /// a buffering pill gets a Select-only sink of its own then.
-    private var capturesSelectForBufferingPillWhileLoading: Bool {
-        viewModel.isStartingPlayback && showsBufferingPill && !viewModel.isHUDPresented
-    }
-
     /// Root Select acts on the pill: a press capture is mounted and no seek
     /// session claims Select first.
     private var bufferingPillIsSelectTarget: Bool {
-        if capturesSelectForBufferingPillWhileLoading { return true }
-        return !viewModel.isStartingPlayback && !viewModel.isHUDPresented && !viewModel.showControls &&
-            !viewModel.isHoldSeeking
+        guard !viewModel.isHUDPresented else { return false }
+        if viewModel.isStartingPlayback { return showsBufferingPill }
+        return !viewModel.showControls && !viewModel.isHoldSeeking
     }
 
     /// One focus owner at a time (docs/tvos-focus.md), as for the intro pill.
@@ -1049,9 +1217,14 @@ struct PlayerView: View {
         TVPlayerErrorCard(
             message: error,
             retryTitle: viewModel.errorIsRetryable ? viewModel.retryButtonTitle : nil,
+            retryChangesASetting: viewModel.errorOffersAutomatic,
             onRetry: { viewModel.retry() },
             onGoBack: { dismissPlayer() }
         )
+        // A card whose Retry comes to change a setting while it is on screen
+        // is another card: it mounts anew and takes its own first focus, so
+        // the button under the viewer's finger is never renamed in place.
+        .id(viewModel.errorOffersAutomatic)
         #else
         VStack(spacing: 16) {
             Image(systemName: "exclamationmark.triangle.fill")
@@ -1094,10 +1267,47 @@ private final class PlayerViewModelBox: ObservableObject {
     }
 }
 
+struct PlayerVideoSurface: View {
+    let viewModel: PlayerViewModel
+    var showsPlayerControls = false
+    var showsTimelinePreview = false
+    var bottomObstruction: CGFloat = 0
+
+    var body: some View {
+        AetherPlayerSurface(engine: viewModel.aetherEngine)
+            .background(Color.black)
+            .overlay {
+                PlayerSubtitleLayer(
+                    viewModel: viewModel, showsPlayerControls: showsPlayerControls,
+                    showsTimelinePreview: showsTimelinePreview, bottomObstruction: bottomObstruction
+                )
+            }
+    }
+}
+
 /// Subtitle overlay. It reads the playback clock, so clock ticks re-render
 /// this layer rather than the player shell.
 private struct PlayerSubtitleLayer: View {
     let viewModel: PlayerViewModel
+    let showsPlayerControls: Bool
+    let showsTimelinePreview: Bool
+    let bottomObstruction: CGFloat
+
+    private var channelSubtitleClearance: CGFloat {
+        #if os(tvOS)
+        showsPlayerControls ? viewModel.tvChannelSubtitleClearance(showsTimelinePreview: showsTimelinePreview) : 0
+        #else
+        bottomObstruction
+        #endif
+    }
+
+    private var channelSubtitleTrailingClearance: CGFloat {
+        #if os(tvOS)
+        showsPlayerControls ? viewModel.tvChannelSubtitleTrailingClearance : 0
+        #else
+        0
+        #endif
+    }
 
     var body: some View {
         AetherSubtitleOverlay(
@@ -1115,7 +1325,23 @@ private struct PlayerSubtitleLayer: View {
                 : [],
             appearance: viewModel.settings.effectiveSubtitleAppearance,
             subtitleSyncMs: viewModel.settings.subtitleSyncMs,
-            brightnessPercent: viewModel.activeSubtitleBrightness
+            brightnessPercent: viewModel.activeSubtitleBrightness,
+            bottomObstruction: channelSubtitleClearance,
+            trailingObstruction: channelSubtitleTrailingClearance
         )
+    }
+}
+
+private struct RemotePlayerObserver: ViewModifier {
+    let viewModel: PlayerViewModel
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: viewModel.remoteSessionReady) { _, _ in SiloRemoteDevices.shared.playerChanged(viewModel) }
+            .onChange(of: viewModel.currentRemoteSessionId) { _, _ in SiloRemoteDevices.shared.playerChanged(viewModel) }
+            .onChange(of: viewModel.isPlaying) { _, _ in SiloRemoteDevices.shared.playerChanged(viewModel) }
+            .onChange(of: viewModel.selectedAudioId) { _, _ in SiloRemoteDevices.shared.playerChanged(viewModel) }
+            .onChange(of: viewModel.selectedSubtitleId) { _, _ in SiloRemoteDevices.shared.playerChanged(viewModel) }
+            .onChange(of: viewModel.error != nil) { _, _ in SiloRemoteDevices.shared.playerChanged(viewModel) }
     }
 }

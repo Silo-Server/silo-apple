@@ -80,6 +80,86 @@ final class PhoneDetailSplitPageLayoutTests: XCTestCase {
         XCTAssertLessThanOrEqual(leadMaxY, 802 - 19, "Lead section should sit above the 20pt bottom inset")
         XCTAssertGreaterThan(leadMaxY, 700, "Lead section should stay near the lower edge of the window")
     }
+
+    /// While an iPhone Duo unfolds, the status column can be there before the
+    /// bar moves into it. The chrome then draws nothing, and must still know
+    /// that it is beside the column.
+    func testTopChromeSettlesBesideTheStatusColumn() async throws {
+        let passes = LayoutPasses()
+        let chrome = PhoneDetailTopChrome(
+            title: "Title",
+            isScrollGlassEnabled: true,
+            scrollState: PhoneDetailScrollState(),
+            leadingSystemName: "xmark",
+            leadingAccessibilityLabel: nil,
+            onLeadingTap: {},
+            trailingSystemName: nil,
+            onTrailingTap: nil
+        )
+        let host = UIHostingController(rootView: LoopBreaker(passes: passes) { chrome })
+        host.additionalSafeAreaInsets.right = 84
+        try await layOut(host, size: CGSize(width: 678, height: 466))
+        XCTAssertGreaterThan(passes.count, 0)
+        XCTAssertLessThan(passes.count, LoopBreaker.limit, "the chrome never settled")
+    }
+
+    /// 783 by 669 points is a size an iPhone Duo passes through as it unfolds.
+    /// The split page hides the navigation bar, which must not change the choice.
+    func testTheNavigationBarDoesNotDecideWhetherThePageSplits() async throws {
+        var choices: [Bool] = []
+        for bar in [CGFloat(0), 24] {
+            let page = Color.clear.onGeometryChange(for: PhoneDetailSplitChromeMetrics.self) { proxy in
+                PhoneDetailSplitChromeMetrics.resolve(in: proxy, verticalSizeClass: .regular)
+            } action: { choices.append($0.isSplitSidebar) }
+            let host = UIHostingController(rootView: page)
+            host.additionalSafeAreaInsets.top = bar
+            try await layOut(host, size: CGSize(width: 783, height: 669))
+        }
+        XCTAssertEqual(Set(choices), [false], "\(choices)")
+    }
+
+    private func layOut(_ host: UIViewController, size: CGSize) async throws {
+        let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        window.windowScene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        window.rootViewController = host
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        for _ in 0..<5 {
+            window.setNeedsLayout()
+            window.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+}
+
+private final class LayoutPasses: @unchecked Sendable {
+    var count = 0
+}
+
+/// Lays a view out at the top of the page. A view that keeps changing its size
+/// would never return from here, so in the end it no longer reaches the page's
+/// trailing edge.
+private struct LoopBreaker: Layout {
+    static let limit = 60
+    let passes: LayoutPasses
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        passes.count += 1
+        let width = passes.count < Self.limit ? bounds.width : 100
+        for view in subviews {
+            view.place(
+                at: CGPoint(x: bounds.minX + width / 2, y: bounds.minY), anchor: .top,
+                proposal: ProposedViewSize(width: width, height: bounds.height)
+            )
+        }
+    }
 }
 
 @MainActor

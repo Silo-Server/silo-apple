@@ -144,6 +144,12 @@ private struct TVRootPage: View, Equatable {
                 isTopMenuFocused: menuOwnsFocus,
                 onTopMenuFocusRequest: requestTopMenuFocus
             )
+        case .root(.liveTV):
+            TVLiveTVGuideView(
+                focusRequest: focusRequest,
+                isTopMenuFocused: menuOwnsFocus,
+                onTopMenuFocusRequest: requestTopMenuFocus
+            )
         case .personal(.watchlist):
             WatchlistView(
                 showsNavigationTitle: false,
@@ -372,7 +378,7 @@ struct TVMainTabView: View {
                     isMenuFocused: $isTopMenuFocused,
                     focusedPanelElement: $barFocusedPanel,
                     isFocusSuppressed: isTopMenuFocusSuppressed,
-                    isLockedForContentHandoff: isBarLockedForContentHandoff || isBarLockedByPagePanel,
+                    isLockedForContentHandoff: isBarLockedForContentHandoff || isBarLockedByPagePanel || liveTVCoverOpen,
                     focusRequest: topMenuFocusRequest,
                     focusResetRequest: topMenuFocusResetRequest,
                     focusRequestTarget: panelReturnFocus,
@@ -438,7 +444,10 @@ struct TVMainTabView: View {
         // A phone's Play on TV can arrive under the startup splash; the
         // player waits for it to lift instead of covering it.
         .fullScreenCover(item: Binding(
-            get: { isStartupSplashVisible ? nil : router.presentedPlayer.map(AppRouter.PlayerCover.init) },
+            get: { () -> AppRouter.PlayerCover? in
+                guard !isStartupSplashVisible, !LiveTVStore.shared.stream.blocksLibraryPlayer else { return nil }
+                return router.presentedPlayer.map(AppRouter.PlayerCover.init)
+            },
             set: { router.presentedPlayer = $0?.presentation }
         )) { cover in
             let payload = cover.presentation
@@ -455,6 +464,7 @@ struct TVMainTabView: View {
                 posterURLHint: payload.posterURL,
                 backdropURLHint: payload.backdropURL,
                 watchPartyContext: payload.watchPartyContext,
+                remoteStart: payload.remoteStart,
                 shuffle: payload.shuffle,
                 onPlaybackStarted: {
                     guard let returnToContentId = payload.returnToContentId,
@@ -470,8 +480,11 @@ struct TVMainTabView: View {
         .environment(router)
     }
 
-    var body: some View {
+    private var navigationShell: some View {
         presentedShell
+        #if DEBUG
+        .modifier(AgentShellRequests(open: openForAgent))
+        #endif
         .task {
             // Re-read tab-visibility prefs for the now-known profile (the
             // singleton may hold the previous profile's value after a switch).
@@ -526,88 +539,104 @@ struct TVMainTabView: View {
                 }
             }
         }
-        .onChange(of: isStartupSplashVisible) { _, isVisible in
-            guard !isVisible else { return }
-            lockBarForContentHandoff()
-            contentFocusRequest += 1
-        }
-        // The bar starts locked; this schedules the release for a launch that
-        // never runs another hand-off (e.g. entering from the profile picker).
-        .onAppear {
-            lockBarForContentHandoff()
-            router.didRestoreShellPlace()
-        }
-        .onChange(of: shellPlace, initial: true) { _, place in
-            router.tvShellPlace = place
-        }
-        // Up reaches the bar natively now, without `focusTopMenuIfVisible`.
-        // Record the ownership change so the menu state stays truthful: pages
-        // stop entry claims, and Menu/Back and dwell work from the bar.
-        .onChange(of: isTopMenuFocused) { _, isFocused in
-            guard isFocused, isTopMenuFocusSuppressed else { return }
-            // Up from a row below the first should have landed on the row
-            // above. Reaching the bar means a quick run of presses outran the
-            // rows loading above it (#1152): hand focus back to the page,
-            // which keeps the bar suppressed.
-            if isPageFocusBelowFirstRow, router.path.isEmpty {
-                enterContentFromBar()
-                return
-            }
-            unlockBar()
-            isTopMenuFocusSuppressed = false
-        }
-        .onChange(of: topMenuFocusRelay.request) { _, _ in
-            focusTopMenuIfVisible()
-        }
-        .onChange(of: barFocusedPanel) { _, focused in
-            if focused != nil, focused == pendingBarReturn {
-                pendingBarReturn = nil
-            }
-        }
-        .onChange(of: router.requestedTab) { _, requestedTab in
-            guard let requestedTab else { return }
-            router.requestedTab = nil
+    }
 
-            // tvOS owns a custom root selector rather than MainTabView's
-            // AppTab binding. Settings uses this one-shot request so its
-            // final Menu/Back exits to Home regardless of the prior root.
-            if requestedTab == .home {
-                selectRoot(.home)
+    var body: some View {
+        navigationShell
+            .onChange(of: isStartupSplashVisible) { _, isVisible in
+                guard !isVisible else { return }
+                lockBarForContentHandoff()
+                contentFocusRequest += 1
             }
-        }
-        .onChange(of: router.requestedSearch) { _, _ in
-            openRequestedSearch()
-        }
-        .onChange(of: visibleRoots) { _, _ in
-            reconcileVisibleRootsChange()
-        }
-        .onDisappear {
-            controlReceiver.stop()
-        }
-        .onChange(of: ServerRegistry.shared.activeServerId) {
-            controlReceiver.start(router: router)
-        }
-        .onChange(of: ServerRegistry.shared.activeServer?.displayName) {
-            controlReceiver.start(router: router)
-        }
-        .onChange(of: scenePhase) { _, newPhase in
-            // Returning from a suspension can leave the Bonjour listener dead
-            // (its state handler nils it out); restart so phones can still
-            // find this TV. No-op when the listener is healthy.
-            if newPhase == .background { librariesStaleSinceBackground = true }
-            guard newPhase == .active else { return }
-            controlReceiver.start(router: router)
-            // Libraries refresh only on a real return from background, not on
-            // an `.inactive` blip such as the TV button's Control Center.
-            guard librariesStaleSinceBackground else { return }
-            librariesStaleSinceBackground = false
-            let authority = currentLibraryAuthority
-            Task { await loadLibraries(for: authority) }
-        }
-        .tvFocusWatchdog(
-            isActive: focusWatchdogIsActive,
-            onRepair: { attempt in repairLostFocus(attempt: attempt) }
-        )
+            // The bar starts locked; this schedules the release for a launch that
+            // never runs another hand-off (e.g. entering from the profile picker).
+            .onAppear {
+                lockBarForContentHandoff()
+                router.didRestoreShellPlace()
+            }
+            .onChange(of: liveTVCoverOpen) { wasOpen, open in
+                // tvOS can repair focus to the selected tab before the guide
+                // restores the playing row. Keep the tab out of that repair.
+                if wasOpen && !open && isLiveTVRoot {
+                    suppressTopMenuFocusForContentHandoff()
+                }
+            }
+            .onChange(of: shellPlace, initial: true) { previous, place in
+                if previous.root == .liveTV && place.root != .liveTV {
+                    LiveTVStore.shared.leaveTVGuide()
+                }
+                router.tvShellPlace = place
+            }
+            // Up reaches the bar natively now, without `focusTopMenuIfVisible`.
+            // Record the ownership change so the menu state stays truthful: pages
+            // stop entry claims, and Menu/Back and dwell work from the bar.
+            .onChange(of: isTopMenuFocused) { _, isFocused in
+                guard isFocused, isTopMenuFocusSuppressed else { return }
+                // Up from a row below the first should have landed on the row
+                // above. Reaching the bar means a quick run of presses outran the
+                // rows loading above it (#1152): hand focus back to the page,
+                // which keeps the bar suppressed.
+                if isPageFocusBelowFirstRow, router.path.isEmpty {
+                    enterContentFromBar()
+                    return
+                }
+                unlockBar()
+                isTopMenuFocusSuppressed = false
+            }
+            .onChange(of: topMenuFocusRelay.request) { _, _ in
+                focusTopMenuIfVisible()
+            }
+            .onChange(of: barFocusedPanel) { _, focused in
+                if focused != nil, focused == pendingBarReturn {
+                    pendingBarReturn = nil
+                }
+            }
+            .onChange(of: router.requestedTab) { _, requestedTab in
+                guard let requestedTab else { return }
+                router.requestedTab = nil
+
+                // tvOS owns a custom root selector rather than MainTabView's
+                // AppTab binding. Settings uses this one-shot request so its
+                // final Menu/Back exits to Home regardless of the prior root.
+                if requestedTab == .home {
+                    selectRoot(.home)
+                } else if requestedTab == .liveTV, visibleRoots.contains(.liveTV) {
+                    selectRoot(.liveTV)
+                }
+            }
+            .onChange(of: router.requestedSearch) { _, _ in
+                openRequestedSearch()
+            }
+            .onChange(of: visibleRoots) { _, _ in
+                reconcileVisibleRootsChange()
+            }
+            .onDisappear {
+                controlReceiver.stop()
+            }
+            .onChange(of: ServerRegistry.shared.activeServerId) {
+                controlReceiver.start(router: router)
+            }
+            .onChange(of: ServerRegistry.shared.activeServer?.displayName) {
+                controlReceiver.start(router: router)
+            }
+            .onChange(of: scenePhase) { _, newPhase in
+                // Returning from a suspension can leave the Bonjour listener dead
+                // (its state handler nils it out); restart so phones can still
+                // find this TV. No-op when the listener is healthy.
+                if newPhase == .background { librariesStaleSinceBackground = true }
+                guard newPhase == .active else { return }
+                controlReceiver.start(router: router)
+                // Libraries refresh only on a real return from background, not on
+                // an `.inactive` blip such as the TV button's Control Center.
+                guard librariesStaleSinceBackground else { return }
+                librariesStaleSinceBackground = false
+                let authority = currentLibraryAuthority
+                Task { await loadLibraries(for: authority) }
+            }
+            .tvFocusWatchdog(
+                isActive: focusWatchdogIsActive,
+                onRepair: { attempt in repairLostFocus(attempt: attempt) }
+            )
     }
 
     /// The watchdog's reading is only actionable while this shell's focus graph
@@ -618,6 +647,7 @@ struct TVMainTabView: View {
         scenePhase == .active
             && !isStartupSplashVisible
             && router.presentedPlayer == nil
+            && !liveTVCoverOpen
             && !audioStore.isShowingFullPlayer
             && router.pendingRemoval == nil
             && controlReceiver.standbyState == nil
@@ -783,14 +813,7 @@ struct TVMainTabView: View {
     /// every time the cascade overlay appeared, even when its rows were
     /// passive labels.
     private var persistentPanels: [TVTopMenuPanel] {
-        var panels = visibleRoots.compactMap { root -> TVTopMenuPanel? in
-            switch root {
-            case .libraryType, .recommendations:
-                return .root(root)
-            case .home, .calendar:
-                return nil
-            }
-        }
+        var panels = visibleRoots.compactMap(\.panel)
         panels.append(.profile)
         return panels
     }
@@ -862,14 +885,6 @@ struct TVMainTabView: View {
         case .profile:
             // Right-aligned to safeArea.x (§5.8).
             return max(safe, screenWidth - safe - level1Width)
-        case .root(.recommendations):
-            guard let anchor = anchors[panel] else {
-                return safe
-            }
-            let rect = proxy[anchor]
-            let centered = rect.midX - level1Width / 2
-            let maxLeading = max(safe, screenWidth - safe - panelIntrinsicWidth(for: panel))
-            return min(max(centered, safe), maxLeading)
         case .root:
             guard let anchor = anchors[panel] else {
                 // Anchor not published yet — fall back to the safe-area edge.
@@ -880,10 +895,7 @@ struct TVMainTabView: View {
             // The two-level cascade extends level1 + gap + flyout to the
             // right; keep the whole thing on screen while preferring to
             // center level-1 under the tab.
-            let totalWidth = level1Width
-                + SiloTheme.Skyline.flyoutGap
-                + SiloTheme.Skyline.flyoutWidth
-            let maxLeading = max(safe, screenWidth - safe - totalWidth)
+            let maxLeading = max(safe, screenWidth - safe - panelIntrinsicWidth(for: panel))
             return min(max(centered, safe), maxLeading)
         }
     }
@@ -912,7 +924,7 @@ struct TVMainTabView: View {
                 cascadePanel(for: type, isActive: isActive)
             case .recommendations:
                 forYouPanel(isActive: isActive)
-            case .home, .calendar:
+            case .home, .calendar, .liveTV:
                 EmptyView()
             }
         case .profile:
@@ -939,18 +951,37 @@ struct TVMainTabView: View {
         )
     }
 
+    private enum ForYouAction { case watchlist, favorites, recommendations }
+
     private func forYouPanel(isActive: Bool) -> some View {
-        TVForYouDropdown(
+        TVRootDropdown<ForYouAction>(
+            spoken: .menuForYouSpoken,
+            rows: [
+                .init(id: .watchlist, title: .menuWatchlist, symbol: "bookmark.fill") {
+                    closePanel(then: { navigateFromBar(.watchlist) })
+                },
+                .init(id: .favorites, title: .menuFavorites, symbol: "heart.fill") {
+                    closePanel(then: { navigateFromBar(.favorites) })
+                },
+                .init(id: .recommendations, title: .forYouRecommendations, symbol: "sparkles") {
+                    selectRoot(.recommendations)
+                }
+            ],
             entersPanel: isActive && panelEntersFocus,
             focusEntryGeneration: panelFocusEntryGeneration,
             focusEntryRetry: panelFocusEntryRetry,
-            onPanelFocusChanged: { handlePanelFocusChanged($0) },
+            onPanelFocusChanged: handlePanelFocusChanged,
             onClose: { leavePanelForAnchor(closing: false) },
-            onExitToContent: { exitPanelToContent() },
-            onWatchlist: { closePanel(then: { navigateFromBar(.watchlist) }) },
-            onFavorites: { closePanel(then: { navigateFromBar(.favorites) }) },
-            onRecommendations: { closePanel(then: { selectRoot(.recommendations) }) }
+            onExitToContent: exitPanelToContent
         )
+    }
+
+    private var isLiveTVRoot: Bool {
+        selectedRoot == .liveTV && personalRoot == nil
+    }
+
+    private var liveTVCoverOpen: Bool {
+        isLiveTVRoot && (LiveTVStore.shared.stream.expanded || LiveTVStore.shared.tvPanel == .search)
     }
 
     private func profilePanel(isActive: Bool) -> some View {
@@ -1073,23 +1104,20 @@ struct TVMainTabView: View {
         confirmPanelEntry(generation: panelFocusEntryGeneration)
     }
 
-    /// Check that a hand-in landed. The bar's own focus state is the reliable
-    /// sign: while it still names the menu's anchor, focus never left the tab.
-    /// The menu is asked to claim again; if it still has not taken focus, it
-    /// falls back to a preview, which is what the screen then shows.
+    /// Only the menu can confirm that a row took focus. Losing focus on
+    /// the tab is not enough: on a quick reopen tvOS can pick a control
+    /// underneath the menu instead.
     private func confirmPanelEntry(generation: Int) {
         Task { @MainActor in
             for attempt in 0..<5 {
                 try? await Task.sleep(for: .milliseconds(60))
-                guard panelEntersFocus,
+                guard panelEntersFocus, openPanel != nil, panelReturn == nil,
                       panelFocusEntryGeneration == generation,
-                      let openPanel,
-                      barFocusedPanel == openPanel else { return }
+                      panelFocusReportedGeneration != generation else { return }
                 if attempt < 4 {
                     panelFocusEntryRetry += 1
                 } else {
-                    panelEntersFocus = false
-                    panelHasFocus = false
+                    leavePanelForAnchor(closing: true)
                 }
             }
         }
@@ -1357,7 +1385,8 @@ struct TVMainTabView: View {
     private var visibleRoots: [TVRootDestination] {
         TVRootDestination.visibleRoots(
             libraries: libraries,
-            showAudiobooks: navPrefs.showAudiobooks
+            showAudiobooks: navPrefs.showAudiobooks,
+            liveTVEnabled: LiveTVFeatureStore.shared.isEnabled
         )
     }
 
@@ -1654,10 +1683,9 @@ struct TVMainTabView: View {
     ///
     /// Video playback closes the way Menu closes it. A player started from a
     /// detail page is a route and leaves with the pop; one started from a
-    /// card is a cover and is dismissed here. An audiobook's full player
-    /// steps aside while the audiobook keeps playing in the mini player. An
-    /// open sign-out confirmation is cancelled; Search takes focus instead of
-    /// the profile button.
+    /// card is a cover and is dismissed here. An audiobook stops, as Back
+    /// stops it. An open sign-out confirmation is cancelled; Search takes
+    /// focus instead of the profile button.
     ///
     /// A Siri press on this TV's remote means someone here is taking over, so
     /// an idle phone remote-control session ends the way the standby screen's
@@ -1666,12 +1694,16 @@ struct TVMainTabView: View {
         guard let request = router.requestedSearch else { return }
         router.requestedSearch = nil
         siriSearchRequest = request
+        // Global search replaces Live TV. Stop the stream so audio cannot
+        // continue behind Search and dismiss either Live TV cover.
+        LiveTVStore.shared.tvPanel = nil
+        LiveTVStore.shared.stream.stop()
         if controlReceiver.standbyState != nil {
             controlReceiver.disconnectRemoteControl()
         }
         router.presentedPlayer = nil
         if audioStore.isShowingFullPlayer {
-            audioStore.dismissFullPlayer()
+            Task { await audioStore.close() }
         }
         router.pendingRemoval = nil
         closePanelForContentHandoff()
@@ -1680,6 +1712,24 @@ struct TVMainTabView: View {
         }
         navigateFromBar(.search)
     }
+
+    #if DEBUG
+    /// Opens a page for `AgentAutomation` the way the bar and its menus do, so
+    /// focus ends up where a person's press would leave it.
+    private func openForAgent(_ request: AgentAutomation.ShellRequest) {
+        switch request {
+        case .library(let library):
+            guard let type = TVLibraryTabType.allCases.first(where: { $0.matches(library) }) else { return }
+            commitScope(type: type, library: library, pill: nil)
+        case .tab(.recommendations): selectRoot(.recommendations)
+        case .tab(.calendar): selectRoot(.calendar)
+        case .tab: selectRoot(.home)
+        case .route(let route):
+            closePanelForContentHandoff()
+            navigateFromBar(route)
+        }
+    }
+    #endif
 
     private func showPersonalRoot(_ destination: TVPersonalRootDestination) {
         router.popToRoot()
@@ -1747,6 +1797,8 @@ struct TVMainTabView: View {
     @ViewBuilder
     private func hostRouteContent(for route: Route) -> some View {
         switch route {
+        case .tvDetailPlayer(let play):
+            PlayerView(detailPlayback: play)
         case .player(let contentId, let startFromBeginning, let resumePosition, let prefersLastUsedVersion, let libraryId):
             PlayerView(
                 contentId: contentId,
@@ -1766,6 +1818,9 @@ struct TVMainTabView: View {
                 startFromBeginning: startFromBeginning,
                 resumePositionOverride: resumePosition
             )
+        case .liveTV, .liveChannel:
+            // The guide is a root page and shows the player as its own cover.
+            EmptyView()
         case .requestsHub:
             // The profile menu shows Requests as a root page under the bar
             // (`navigateFromBar`); nothing on tvOS pushes this route. A pushed

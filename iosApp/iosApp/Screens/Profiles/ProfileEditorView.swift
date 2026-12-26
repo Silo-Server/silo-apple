@@ -1286,8 +1286,8 @@ private struct PresetCell: View {
             .frame(maxWidth: cellSize, maxHeight: cellSize)
             .aspectRatio(1, contentMode: .fit)
             .overlay {
-                if let url = ProfileAvatarResolver.serverResolvedImageURL(preset.url) {
-                    AsyncImageView(url: url, contentMode: .fill)
+                if let url = ProfileAvatarResolver.serverResolvedImageURL(preset.pictureURL) {
+                    AsyncImageView(url: url, contentMode: .fill, placeholderSymbol: nil)
                         .clipShape(Circle())
                 }
             }

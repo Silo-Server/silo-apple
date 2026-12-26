@@ -772,6 +772,20 @@ final class PlaybackProtocolV3Tests: XCTestCase {
             selectedTrackID: SubtitleTrackIdSpace.makeSidecarTrackId(urlIndex: 7)))
     }
 
+    func testAppleTVHDRequestsBurnInForEmbeddedPGSOnPackagedVideoEvenWithAnInventoryURL() {
+        let pgs = makeInventoryItem(combinedIndex: 2, source: "embedded", codec: "hdmv_pgs_subtitle", streamIndex: 5)
+        let selection = ProtocolV3SubtitleSelection.track(pgs.trackId)
+        for delivery in ["server_remux_progressive", "server_remux_hls", "server_transcode_hls"] {
+            let plan = makePlan(delivery: delivery, subtitleInventory: [pgs])
+            XCTAssertFalse(selection.canApplyLocally(to: plan, isMounted: false, isAppleTVHD: true), delivery)
+            XCTAssertFalse(selection.canApplyLocally(to: plan, isMounted: true, isAppleTVHD: true), delivery)
+            XCTAssertTrue(selection.canApplyLocally(to: plan, isMounted: true, isAppleTVHD: false), delivery)
+            XCTAssertEqual(selection.replanIndex(in: plan), 2)
+        }
+        let original = makePlan(delivery: "original_http", container: "mkv", subtitleInventory: [pgs])
+        XCTAssertTrue(selection.canApplyLocally(to: original, isMounted: true, isAppleTVHD: true))
+    }
+
     func testSubtitleSwitchCanUseSidecarWithoutReplacingAnyVideoDelivery() throws {
         for delivery in ["original_http", "server_remux_progressive", "server_remux_hls", "server_transcode_hls"] {
             let plan = makePlan(delivery: delivery, selectedSubtitleIndex: 0, subtitleMode: "render",
@@ -2363,7 +2377,7 @@ final class PlaybackProtocolV3Tests: XCTestCase {
         )
     }
 
-    /// The attested profile Apple TV HD and macOS send. Hardware codecs and
+    /// The attested profile for macOS and unknown models. Hardware codecs and
     /// HDR come from the platform probes, so only the parts that do not
     /// depend on the test host are pinned here.
     func testPlatformAttestedCapabilitiesAreNeutralAndOutputScoped() throws {

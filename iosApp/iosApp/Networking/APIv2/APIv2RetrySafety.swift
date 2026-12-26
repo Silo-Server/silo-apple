@@ -117,6 +117,10 @@ enum APIv2MutationCatalog {
         .init("POST", "/api/v2/playback/start", .domainIdentity),
         .init("POST", "/api/v2/playback/{session_id}/progress", .domainIdentity),
         .init("DELETE", "/api/v2/playback/{session_id}", .domainIdentity),
+        // Direct connections: enrolling the same device and node key again
+        // renews the lease, and a withdrawal of nothing succeeds.
+        .init("POST", "/api/v2/direct-connections/enrollment", .naturalIdempotent),
+        .init("DELETE", "/api/v2/direct-connections/enrollment", .naturalIdempotent),
         // Shuffle: advance and skip name the item they act on, so a replay
         // after that item has moved changes nothing.
         .init("POST", "/api/v2/shuffles/{shuffle_id}/advance", .naturalIdempotent),

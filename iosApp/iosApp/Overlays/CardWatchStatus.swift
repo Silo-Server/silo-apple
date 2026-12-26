@@ -32,6 +32,15 @@ struct WatchStatusMetrics {
         inset = points(min(artwork.width, artwork.height) * 0.045, within: 5...9)
         #endif
     }
+
+    /// At least the width `CardWatchStatus` takes, its inset included.
+    func maxWidth(played: Bool, episodesLeft: Int?) -> CGFloat {
+        if played { return checkDiameter + inset }
+        guard let episodesLeft else { return 0 }
+        // One more character than the digits, for a grouping separator.
+        let count = CGFloat(String(episodesLeft).count + 1) * fontSize * 0.75
+        return max(countHeight, count + fontSize * 0.8) + inset
+    }
 }
 
 /// The top right corner belongs to the watched check or the number of

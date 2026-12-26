@@ -1387,13 +1387,14 @@ final class PlayerSettingsFlushTests: XCTestCase {
             .init(key: SettingKey.playerHdrEnabled.rawValue, value: .bool(!initialHDR), source: .scope(.profile)),
         ]
 
-        // The player batch, the revision-gated batch, buffering and brightness.
+        // The player batch, the revision-gated batch, buffering, brightness and the live buffer.
         let cellular = PlayerSettings.offersCellularQuality ? SettingKey.playerCellularQualitySettings : []
         let switchingBatches = [
             SettingKey.playerReadSettings,
             cellular + SettingKey.playerNextUpSettings,
             SettingKey.playerBufferingQualitySettings,
             SettingKey.playerSubtitleBrightnessSettings,
+            SettingKey.playerLiveBufferSettings,
         ]
         for batch in switchingBatches {
             scope.value = "scope-a"
@@ -1438,13 +1439,14 @@ final class PlayerSettingsFlushTests: XCTestCase {
         await settings.flushPendingDeviceSettings()
         try await waitUntil("the change is held") { settings.heldDeviceSettingKeys == [.playerHdrEnabled] }
 
-        // The player batch, the revision-gated batch, buffering and brightness.
+        // The player batch, the revision-gated batch, buffering, brightness and the live buffer.
         let cellular = PlayerSettings.offersCellularQuality ? SettingKey.playerCellularQualitySettings : []
         let switchingBatches = [
             SettingKey.playerReadSettings,
             cellular + SettingKey.playerNextUpSettings,
             SettingKey.playerBufferingQualitySettings,
             SettingKey.playerSubtitleBrightnessSettings,
+            SettingKey.playerLiveBufferSettings,
         ]
         for batch in switchingBatches {
             scope.value = "scope-a"
@@ -1907,6 +1909,18 @@ final class PlayerSettingsFlushTests: XCTestCase {
         XCTAssertEqual(harness.settings.deviceChangedSettingCount, 0)
     }
 
+    func testDeinterlacingKeepsTheViewersChoiceAcrossLaunches() throws {
+        let harness = try PlayerSettingsHarness()
+        let initial = harness.settings.deinterlaceFieldRate
+        let choice: DeinterlaceFieldRatePreference = initial == .film ? .fullMotion : .film
+        harness.settings.setDeinterlaceFieldRate(choice)
+        let restored = PlayerSettings(defaults: harness.defaults)
+        XCTAssertEqual(restored.deinterlaceFieldRate, choice)
+        XCTAssertEqual(restored.deviceChangedSettingCount, 1)
+        restored.setDeinterlaceFieldRate(initial)
+        XCTAssertEqual(restored.deviceChangedSettingCount, 0)
+    }
+
     func testSubtitleAppearanceIsSentAsAnObjectWithItsCamelCaseKeys() async throws {
         let harness = try PlayerSettingsHarness()
         await harness.settings.refreshFromServer()
@@ -2140,7 +2154,7 @@ final class PlayerSettingsFlushTests: XCTestCase {
 
         // One batch for the player's keys, one for the keys gated on the
         // manifest revision (Show Next Up Off, plus the cellular pair on
-        // iPhone and iPad) and separate buffering and brightness reads. A server that
+        // iPhone and iPad) and separate buffering, brightness and live buffer reads. A server that
         // predates a newer key would refuse the whole first batch over it.
         let calls = harness.transport.effectiveCalls()
         let cellular = PlayerSettings.offersCellularQuality ? SettingKey.playerCellularQualitySettings : []
@@ -2148,6 +2162,7 @@ final class PlayerSettingsFlushTests: XCTestCase {
             cellular + SettingKey.playerNextUpSettings,
             SettingKey.playerBufferingQualitySettings,
             SettingKey.playerSubtitleBrightnessSettings,
+            SettingKey.playerLiveBufferSettings,
         ]
         XCTAssertEqual(calls.count, 1 + expectedFollowUps.count, "a refresh must be batched, not one call per key")
         XCTAssertEqual(Set(calls[0]), Set(SettingKey.playerReadSettings))

@@ -82,10 +82,15 @@ struct PlayerSurfaceLayout<Surface: View, Content: View>: View {
             frame.size.height = min(max(videoMaxY, 0), frame.height)
         }
         guard fitsSafeArea else { return frame }
+        // The Duo's status column protects controls. Mirroring it would
+        // shrink the picture on both sides, so let video extend behind
+        // the corner camera. Other phones still clear the notch or island.
+        let hasStatusColumn = UIDevice.current.userInterfaceIdiom == .phone
+            && StatusColumnLayout(safeArea: insets) != nil
+        let side = hasStatusColumn ? 0 : max(insets.leading, insets.trailing)
         // Matching insets on opposite edges keep the picture centred. The top
         // inset is mirrored at the bottom in place of the home indicator's,
         // which may overlay video and would shrink landscape Fit for nothing.
-        let side = max(insets.leading, insets.trailing)
         let vertical = min(insets.top, frame.height / 2)
         frame = frame.inset(by: UIEdgeInsets(top: vertical, left: side, bottom: vertical, right: side))
         #endif

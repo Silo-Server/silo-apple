@@ -74,11 +74,9 @@ struct EpisodeThumbCard: View {
     private static let captionSpacing: CGFloat = 14
 
     @FocusState private var standaloneFocused: Bool
+    @State private var isMenuOpen = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var isFocused: Bool {
-        guard let focusedItemId else { return standaloneFocused }
-        return focusedItemId.wrappedValue == item.contentId
-    }
     #endif
 
     var body: some View {
@@ -98,6 +96,7 @@ struct EpisodeThumbCard: View {
                 focusedItemId: focusedItemId,
                 itemId: item.contentId,
                 standaloneFocused: $standaloneFocused,
+                isMenuOpen: isMenuOpen,
                 spacing: Self.captionSpacing
             )
         }
@@ -382,17 +381,30 @@ struct EpisodeThumbCard: View {
             itemId: item.contentId,
             standaloneBinding: $standaloneFocused
         )
-        .shadow(
-            color: .black.opacity(isFocused ? 0.5 : 0.2),
-            radius: isFocused ? 20 : 8,
-            y: isFocused ? 10 : 4
-        )
-        .animation(.easeOut(duration: SiloTheme.fastDuration), value: isFocused)
         .applyPlayPauseAction(playAction)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityDescription)
 
-        withMenu(button)
+        if AppleDecodeCapabilities.isAppleTVHD {
+            // The button style already marks focus. Reading the row's focus
+            // here for a second shadow rebuilt every thumbnail and its menu.
+            withMenu(button)
+        } else {
+            let focused = isMenuOpen
+                || (focusedItemId.map { $0.wrappedValue == item.contentId } ?? standaloneFocused)
+            withMenu(button
+                .background {
+                    ZStack {
+                        TVCardShadow(style: .thumbnail, cornerRadius: SiloTheme.stillCornerRadius)
+                            .opacity(focused ? 0 : 1)
+                        TVCardShadow(style: .focusedThumbnail, cornerRadius: SiloTheme.stillCornerRadius)
+                            .opacity(focused ? 1 : 0)
+                    }
+                    // The button style lifts the card inside this background.
+                    .scaleEffect(focused && !reduceMotion ? TVCardOutlineButtonStyle.scale : 1)
+                }
+                .animation(.easeOut(duration: SiloTheme.fastDuration), value: focused))
+        }
     }
     #endif
 
@@ -400,32 +412,49 @@ struct EpisodeThumbCard: View {
 
     private func withMenu(_ button: some View) -> some View {
         let partyRemoval = watchPartyCardRemoval?(item.contentId, true)
+        let removalTitle = partyRemoval == nil ? HomeDismissal.menuTitle(for: item) : .watchPartyNextHide
+        #if os(tvOS)
+        // The TV episode menu has neither collection nor Not interested actions.
+        return button.mediaCardMenu(
+            isOpen: $isMenuOpen,
+            playTitle: contextPlayTitle,
+            play: playAction,
+            detailTitle: contextDetailTitle,
+            openDetail: onOpenContextDetail,
+            removalTitle: removalTitle,
+            remove: partyRemoval ?? onRemoveFromContinueWatching,
+            locale: locale
+        ) {
+            personalState.menuItems(
+                contentId: item.contentId,
+                userState: item.userState,
+                mediaType: nil,
+                allowsWatched: !item.isAudiobook,
+                seriesId: item.seriesId,
+                onSetWatched: onSetWatched
+            )
+        }
+        #else
         return button.mediaCardMenu(
             hasStateActions: item.userState != nil || onSetWatched != nil,
             playTitle: contextPlayTitle,
             play: playAction,
             detailTitle: contextDetailTitle,
             openDetail: onOpenContextDetail,
-            removalTitle: partyRemoval == nil ? HomeDismissal.menuTitle(for: item) : .watchPartyNextHide,
+            removalTitle: removalTitle,
             remove: partyRemoval ?? onRemoveFromContinueWatching
         ) {
-            #if os(tvOS)
-            // The TV episode menu has neither collection nor Not interested actions.
-            let add: (() -> Void)? = nil
-            let type: String? = nil
-            #else
             let add: (() -> Void)? = addToCollectionTargetId != nil ? { isShowingAddToCollection = true } : nil
-            let type = item.type
-            #endif
             return personalState.menuItems(
                 contentId: item.contentId,
                 userState: item.userState,
-                mediaType: type,
+                mediaType: item.type,
                 allowsWatched: !item.isAudiobook,
                 seriesId: item.seriesId,
                 onSetWatched: onSetWatched,
                 onAddToCollection: add
             )
         }
+        #endif
     }
 }

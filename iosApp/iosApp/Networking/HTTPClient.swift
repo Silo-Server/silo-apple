@@ -261,8 +261,9 @@ actor HTTPClient {
         decoder.dateDecodingStrategy = .custom { decoder in
             let container = try decoder.singleValueContainer()
             let str = try container.decode(String.self)
-            if let date = Self.isoFractional.date(from: str) { return date }
-            if let date = Self.isoWhole.date(from: str) { return date }
+            // Not `.iso8601`: every date is cut to milliseconds the same way,
+            // because stored dates are compared with freshly read ones.
+            if let date = DateFormatters.parseRFC3339(str) { return date }
             throw DecodingError.dataCorruptedError(
                 in: container,
                 debugDescription: "Unparseable ISO-8601 date: \(str)"
@@ -291,21 +292,6 @@ actor HTTPClient {
         // route (LocalRouteTrust); every other host keeps default handling.
         return URLSession(configuration: config, delegate: LocalRouteTrustDelegate.shared, delegateQueue: nil)
     }
-
-    /// Parser for the fractional-second ISO-8601 timestamps the Silo
-    /// server emits (e.g. `2026-04-13T04:46:42.211273Z`). The default
-    /// `.iso8601` decoder strategy rejects fractional seconds outright.
-    private static let isoFractional: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f
-    }()
-
-    private static let isoWhole: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime]
-        return f
-    }()
 
     // MARK: - Public API
 
@@ -337,9 +323,9 @@ actor HTTPClient {
 
     /// Read a public endpoint of the active server with no bearer or profile
     /// headers. A 401 never starts a refresh, so an expired or revoked session
-    /// cannot fail the read. Unlike ``getUnauthenticated(serverURL:path:quietStatuses:timeout:)``,
-    /// the outcome feeds `ConnectionMonitor`: the response comes from the
-    /// server every other request goes to.
+    /// cannot fail the read. It takes the same route as every other request to
+    /// that server. `ConnectionMonitor` probes with it and draws its own
+    /// conclusion, so the outcome is not reported there.
     func getUnauthenticatedFromActiveServer<T: Decodable>(_ path: String) async throws -> T {
         // Capture the dispatch revision before the URL, as ordinary requests
         // do, so a server switch in between rejects this read instead of
@@ -356,7 +342,6 @@ actor HTTPClient {
             quietStatuses: [],
             timeout: nil,
             dispatchRevision: dispatchRevision,
-            reportReachability: true,
             routesLocally: true
         )
     }
@@ -387,7 +372,6 @@ actor HTTPClient {
         quietStatuses: Set<Int>,
         timeout: TimeInterval?,
         dispatchRevision capturedRevision: UInt64? = nil,
-        reportReachability: Bool = false,
         routesLocally: Bool = false
     ) async throws -> T {
         let dispatchRevision = try capturedRevision ?? captureRequestDispatchRevision()
@@ -406,7 +390,7 @@ actor HTTPClient {
         let (data, response) = try await perform(
             request: request,
             dispatchRevision: dispatchRevision,
-            reportReachability: reportReachability,
+            reportReachability: false,
             routesLocally: routesLocally
         )
         try ensureSuccess(data, response, method: "GET", quietStatuses: quietStatuses)
@@ -441,17 +425,45 @@ actor HTTPClient {
             var request = try buildRequest(serverUrl: serverURL,
                 method: "POST", path: "/api/v2/auth/logout", query: [:])
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-            request.timeoutInterval = 5
-            // Removing the server or signing in again cancels ordinary traffic.
-            // Let this one captured revocation finish independently.
-            let revocationSession = URLSession(configuration: session.configuration,
-                                               delegate: InsecureRedirectRefusingDelegate.shared,
-                                               delegateQueue: nil)
-            defer { revocationSession.invalidateAndCancel() }
-            _ = try await revocationSession.data(for: request)
+            _ = try await sendIndependently(request)
         } catch {
             // Local sign-out is complete even when the server is unavailable.
         }
+    }
+
+    /// Sends the last request of a login that is being replaced, as that login
+    /// and at its own server. Never refreshed or retried. The errors name
+    /// neither the server nor a credential, so a caller can log them.
+    func finishOutgoing(method: String, path: String, body: Data? = nil, auth: CapturedOrdinaryRequestAuth) async throws {
+        guard let profileId = auth.profileId else { throw HTTPError.requestIdentityChanged }
+        var request = try buildRequest(serverUrl: auth.account.serverURL, method: method, path: path, query: [:])
+        attachCapturedAuthHeaders(&request, auth: CapturedHTTPRequestAuth(
+            account: auth.account, serverURL: auth.account.serverURL, accessValue: auth.accessToken, refreshValue: nil,
+            profileId: profileId, profileValue: auth.profileToken, credentialOwner: auth.credentialOwner
+        ))
+        if let body {
+            request.httpBody = body
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        let response: URLResponse
+        do {
+            response = try await sendIndependently(request)
+        } catch {
+            throw HTTPError.network(underlying: error)
+        }
+        guard let status = (response as? HTTPURLResponse)?.statusCode else { throw HTTPError.invalidResponse }
+        guard (200..<300).contains(status) else { throw HTTPError.http(statusCode: status, body: nil) }
+    }
+
+    /// Removing the server or signing in again cancels ordinary traffic.
+    /// A request captured from the outgoing login finishes on its own.
+    private func sendIndependently(_ request: URLRequest) async throws -> URLResponse {
+        var request = request
+        request.timeoutInterval = 5
+        let independent = URLSession(configuration: session.configuration,
+                                     delegate: InsecureRedirectRefusingDelegate.shared, delegateQueue: nil)
+        defer { independent.invalidateAndCancel() }
+        return try await independent.data(for: request).1
     }
 
     /// Send a request with a caller-supplied body and extra headers, doing no
@@ -1447,7 +1459,7 @@ actor HTTPClient {
     /// has a parallel chokepoint in
     /// ``performRefreshTransport(request:session:)``. Those two functions are
     /// the only places in this file that may call `session.data(for:)`, apart
-    /// from the best-effort, unclassified `revokeSession`; adding another
+    /// from the best-effort, unclassified `sendIndependently`; adding another
     /// would reintroduce an unclassified path.
     ///
     /// `routesLocally` lets an ordinary active-server request take the local
@@ -1517,7 +1529,7 @@ actor HTTPClient {
             // learns "server down" passively. Cancellation says nothing about
             // reachability, so it is excluded.
             if reportReachability, localRouteFailure == nil {
-                await Self.noteServerUnreachable(for: transportError)
+                await Self.noteRequestFailed(transportError)
             }
             #if os(iOS) || os(tvOS)
             // Split on the same axis reachability does. A cancellation is
@@ -1525,6 +1537,10 @@ actor HTTPClient {
             // it is verbose; a real transport failure is the "it won't connect"
             // evidence this instrumentation exists for, so it is essential.
             let isCancellation = (transportError as? URLError)?.code == .cancelled
+            let errorCode = HTTPDiagnosticsErrorCode.classify(transport: transportError)
+            if !isCancellation {
+                Self.logger.error("No response (\(errorCode, privacy: .public)): \(diagnosticsMethod, privacy: .public) \(diagnosticsPath, privacy: .public)")
+            }
             DiagTrace.log(
                 isCancellation ? .verbose : .essential,
                 level: isCancellation ? .debug : .error,
@@ -1540,7 +1556,7 @@ actor HTTPClient {
                             ? HTTPDiagnosticsOutcome.cancelled
                             : HTTPDiagnosticsOutcome.transportError
                     ),
-                    "error_code": .string(HTTPDiagnosticsErrorCode.classify(transport: transportError)),
+                    "error_code": .string(errorCode),
                 ]
             )
             #endif
@@ -1800,7 +1816,7 @@ actor HTTPClient {
     #endif
 
     /// Runs after every response. Always hops to the main actor, like
-    /// `noteServerUnreachable`, so a failure queued there before this
+    /// `noteRequestFailed`, so a failure queued there before this
     /// success cannot be applied after it and mark a live server unreachable.
     private static func noteServerResponded() async {
         await MainActor.run {
@@ -1813,12 +1829,10 @@ actor HTTPClient {
     /// server answered and must not start the offline reprobe loop. Returns
     /// true when `error` is a non-cancelled transport error.
     @discardableResult
-    private static func noteServerUnreachable(for error: Error) async -> Bool {
+    private static func noteRequestFailed(_ error: Error) async -> Bool {
         guard let urlError = error as? URLError,
               urlError.code != .cancelled else { return false }
-        await MainActor.run {
-            ConnectionMonitor.shared.noteServerUnreachable()
-        }
+        await ConnectionMonitor.shared.noteRequestFailed()
         return true
     }
 
@@ -2144,7 +2158,7 @@ actor HTTPClient {
             return nil
         } catch {
             Self.logger.error("Scoped refresh threw: \(String(describing: error), privacy: .public)")
-            guard !Task.isCancelled, await noteServerUnreachable(for: error) else { return nil }
+            guard !Task.isCancelled, await noteRequestFailed(error) else { return nil }
             return .network(error)
         }
     }
@@ -2399,7 +2413,7 @@ actor HTTPClient {
             }
         } catch {
             Self.logger.error("Refresh threw: \(String(describing: error), privacy: .public)")
-            guard !Task.isCancelled, await noteServerUnreachable(for: error) else { return nil }
+            guard !Task.isCancelled, await noteRequestFailed(error) else { return nil }
             return .network(error)
         }
     }
@@ -2909,7 +2923,7 @@ enum HTTPDiagnosticsOutcome {
     static let transportError = "transport_error"
     /// URLSession cancellation. Says nothing about the server, and is
     /// deliberately not a `transport_error`, matching the reachability rule in
-    /// ``HTTPClient/noteServerUnreachable(for:)``.
+    /// ``HTTPClient/noteRequestFailed(_:)``.
     static let cancelled = "cancelled"
     /// Rejected because the active server/profile changed around the request.
     static let identityChanged = "identity_changed"

@@ -5,7 +5,9 @@ import Foundation
 final class IssueStore {
     static let shared = IssueStore()
     private(set) var session: IssueSession?
-    private(set) var resolved = false
+    private enum Probe { case pending, failed, resolved }
+    private var probe = Probe.pending
+    var resolved: Bool { probe == .resolved }
     var available: IssueSession? { session?.ready == true ? session : nil }
     @ObservationIgnored private var flight: Task<Bool, Never>?
     @ObservationIgnored fileprivate var revision = 0
@@ -21,7 +23,7 @@ final class IssueStore {
     func reset(denied: Bool = false) {
         requireFreshCheck()
         session = nil
-        resolved = denied
+        if denied { probe = .resolved }
     }
 
     func requireFreshCheck() {
@@ -29,8 +31,27 @@ final class IssueStore {
         flight?.cancel()
         flight = nil
         session?.access = .checking
-        resolved = false
+        probe = .pending
     }
+
+    func refreshIfUnresolved() async {
+        guard !resolved, !Task.isCancelled else { return }
+        await refresh()
+    }
+
+    #if !os(tvOS)
+    /// Join launch hydration and give a pending link one retry without
+    /// waiting for another foreground transition or refreshing other stores.
+    func resolvePendingLink(for identity: HTTPRequestIdentity, retryDelay: Duration = .seconds(1)) async {
+        guard owner() == identity else { return }
+        if probe == .pending { await refreshIfUnresolved() }
+        guard probe == .failed, owner() == identity else { return }
+        let stamp = revision
+        try? await Task.sleep(for: retryDelay)
+        guard stamp == revision, owner() == identity else { return }
+        await refreshIfUnresolved()
+    }
+    #endif
 
     /// Shell refreshes join. Each new draft supersedes any pending read.
     @discardableResult
@@ -44,10 +65,11 @@ final class IssueStore {
         requireFreshCheck()
         let stamp = revision
         let task = Task { @MainActor in
+            let captured = await client.tokenStore.captureOrdinaryRequestAuth()
+            guard stamp == revision, !Task.isCancelled, owner() == identity else { return false }
             do {
-                guard let auth = await client.tokenStore.captureOrdinaryRequestAuth(),
-                      auth.credentialOwner != .temporary, let profile = auth.profileId,
-                      stamp == revision, !Task.isCancelled else { throw CancellationError() }
+                guard let auth = captured, auth.credentialOwner != .temporary,
+                      let profile = auth.profileId else { throw CancellationError() }
                 try APIv2Client.requireSettingsIdentity(identity, matches: APIv2Client.requestIdentity(auth, profile: profile))
                 if let session, !session.auth.sameCredentialIdentity(as: auth) {
                     self.session = nil
@@ -66,14 +88,15 @@ final class IssueStore {
                 } else {
                     session = IssueSession(auth: auth, status: status, store: self, client: client)
                 }
-                resolved = true
+                probe = .resolved
                 return true
             } catch {
                 guard stamp == revision, !Task.isCancelled, owner() == identity else { return false }
+                if let captured, !client.tokenStore.ownerSnapshot.matches(captured) { return false }
                 if IssueFailure.classify(error, probing: true) == .disabled {
                     reset(denied: true)
                 } else {
-                    // A cold launch link waits for a definitive answer on reconnect.
+                    probe = .failed
                     session?.access = .failed
                 }
                 return false
@@ -111,14 +134,26 @@ final class IssueSession: Identifiable {
 
     func checkAudience() async { _ = await store?.refresh(for: self) }
 
+    // These responses carry no report details or replies that a recheck
+    // could have revoked. A lost acknowledgement invites a duplicate write.
+    private func isAcknowledgement<T>(_ result: T) -> Bool {
+        #if !os(tvOS)
+        if let update = result as? IssueUpdate {
+            switch update {
+            case .commented, .withdrawn: return true
+            case .report: return false
+            }
+        }
+        #endif
+        return result is IssueConfirmation
+    }
+
     func perform<T>(_ call: (APIv2Client, CapturedOrdinaryRequestAuth) async throws -> T) async throws -> T {
         guard ready, let revision = store?.revision, !Task.isCancelled else { throw CancellationError() }
         do {
             let result = try await call(client, auth)
             guard active, !Task.isCancelled else { throw CancellationError() }
-            // A 201 acknowledges this viewer's write. Its ID is safe across a
-            // recheck, but title details and replies need current access.
-            guard result is IssueConfirmation || (ready && revision == store?.revision) else {
+            guard isAcknowledgement(result) || (ready && revision == store?.revision) else {
                 throw CancellationError()
             }
             return result

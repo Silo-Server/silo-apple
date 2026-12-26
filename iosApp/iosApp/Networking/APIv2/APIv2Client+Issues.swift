@@ -18,7 +18,7 @@ struct IssueStatus: Decodable {
 
     /// Until a category is chosen a restricted tracker has no definite audience.
     func shares(_ category: IssueCategory?) -> Bool? {
-        guard sharedWithTracker == true || commentsSharedWithTracker == true else { return false }
+        guard sharedWithTracker == true else { return false }
         guard let scope = trackerCategories, !scope.isEmpty else { return true }
         return category.map { scope.contains($0.rawValue) }
     }
@@ -121,6 +121,11 @@ struct IssueReport: Decodable, Identifiable {
     }
 }
 
+enum IssueUpdate {
+    case commented, withdrawn
+    case report(IssueReport)
+}
+
 enum IssueAction: Equatable {
     case comment(String, disclosed: Bool)
     case resolve, reopen, withdraw
@@ -180,7 +185,7 @@ extension APIv2Client {
         return result
     }
 
-    func updateIssue(_ id: String, action: IssueAction, auth: CapturedOrdinaryRequestAuth) async throws -> IssueReport? {
+    func updateIssue(_ id: String, action: IssueAction, auth: CapturedOrdinaryRequestAuth) async throws -> IssueUpdate {
         guard IssueReport.validID(id) else { throw IssueFailure.invalid }
         let path = "/" + id
         switch action {
@@ -192,16 +197,16 @@ extension APIv2Client {
             let body = Comment(body: text, trackerDisclosureShown: disclosed ? true : nil)
             _ = try await issueRequest(auth, "POST", suffix: path + "/comments",
                                        body: Self.sortedSnakeCaseEncoder.encode(body), status: 201)
-            return nil
+            return .commented
         case .withdraw:
             _ = try await issueRequest(auth, "DELETE", suffix: path, status: 204)
-            return nil
+            return .withdrawn
         case .resolve, .reopen:
             let suffix = action == .resolve ? "/resolve" : "/reopen"
             let result: IssueReport = try await issueRequest(auth, "POST", suffix: path + suffix,
                                                              canHitQuota: action == .reopen).decoded()
             guard result.id == id else { throw IssueFailure.missing }
-            return result
+            return .report(result)
         }
     }
 

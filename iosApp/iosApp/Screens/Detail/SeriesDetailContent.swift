@@ -102,6 +102,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
     @Environment(AppRouter.self) private var router
     #if os(iOS)
     @Environment(\.detailUsesDuoLandscapeCanvas) private var usesDuoLandscapeCanvas
+    @Environment(SiloControlClient.self) private var siloControl: SiloControlClient?
     #endif
     /// The series download sheet, opened from the action row's Download
     /// control or the open Duo's More menu.
@@ -411,15 +412,25 @@ struct SeriesDetailContent<BelowOverview: View>: View {
         isShowingSeriesDownload = true
     }
 
+    /// The TV that plays this page's episode now.
+    private var playingOn: String? {
+        #if os(iOS)
+        siloControl?.targetName(playing: nextUpEpisode?.contentId)
+        #else
+        nil
+        #endif
+    }
+
     private var playProgress: Double? {
-        guard let episode = nextUpEpisode else { return nil }
+        guard let episode = nextUpEpisode, playingOn == nil else { return nil }
         return DetailPlayLabel.resumeFraction(
             episode.userData, shown: shownVersion(for: episode), in: nextUpVersions
         )
     }
 
     private var playTitle: String {
-        nextUpEpisode.map(playButtonLabel)
+        if let playingOn { return AppLanguage.string(.castPlayingOn(playingOn), locale: locale) }
+        return nextUpEpisode.map(playButtonLabel)
             ?? AppLanguage.string(isLoadingEpisodes ? .detailEpisodesLoading : .commonPlay, locale: locale)
     }
 
@@ -692,6 +703,12 @@ struct SeriesDetailContent<BelowOverview: View>: View {
     }
 
     private func handlePrimaryPlayTap() {
+        #if os(iOS)
+        if playingOn != nil {
+            siloControl?.showRemoteControl()
+            return
+        }
+        #endif
         guard let nextUpEpisode else {
             pendingEpisodePlayRequest = PendingEpisodePlayRequest(
                 seasonNumber: selectedSeason?.seasonNumber

@@ -76,6 +76,15 @@ struct TVPlaybackSettingsPane: View {
             .focused(detailFocus, equals: .playbackBufferingQualityMode)
         }
 
+        if viewModel.showsLiveBuffer {
+            TVSettingsPickerRow(
+                title: .settingsLiveBufferTitle,
+                value: viewModel.liveBufferLabel,
+                isCustom: !viewModel.usesProfileSetting(.liveBuffer)
+            ) { showPicker(.liveBuffer) }
+            .focused(detailFocus, equals: .playbackLiveBuffer)
+        }
+
         if let limit = viewModel.learnedConnectionLimitText {
             Button {
                 Task { await resetLearnedLimit() }
@@ -98,6 +107,10 @@ struct TVPlaybackSettingsPane: View {
             TVSettingsWarningFooter(error)
         }
 
+        if viewModel.directDeviceLimitReached {
+            TVSettingsWarningFooter(SettingsViewModel.directDeviceLimitMessage)
+        }
+
         if viewModel.showsConnectionGroup {
             Button {
                 Task { await viewModel.testConnectionSpeed() }
@@ -113,6 +126,20 @@ struct TVPlaybackSettingsPane: View {
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                         }
+                        // After a Test speed that measured the direct path too.
+                        // Inside the row, so the pane gains no stop.
+                        if viewModel.directSpeedLine(at: Date()) != nil {
+                            Text(SettingsViewModel.directSpeedTitle)
+                                .font(.system(size: 25, weight: .medium))
+                                .padding(.top, 8)
+                            TimelineView(.everyMinute) { context in
+                                Text(verbatim: viewModel.directSpeedLine(at: context.date) ?? "")
+                                    .font(.system(size: 20))
+                                    .opacity(0.68)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                            }
+                        }
                     }
                     Spacer(minLength: 16)
                     if viewModel.connectionSpeedSkippedText == nil {
@@ -124,7 +151,8 @@ struct TVPlaybackSettingsPane: View {
                 }
             }
             .buttonStyle(TVSettingsPaneRowStyle())
-            .disabled(viewModel.connectionSpeedSkippedText != nil || viewModel.isTestingConnectionSpeed)
+            .disabled(viewModel.connectionSpeedSkippedText != nil)
+            .disabledWhileBusy(viewModel.isTestingConnectionSpeed)
             .focused(detailFocus, equals: .playbackConnectionSpeedTest)
 
             if let message = viewModel.connectionSpeedMessage {
@@ -139,9 +167,9 @@ struct TVPlaybackSettingsPane: View {
         await viewModel.resetLearnedConnectionLimit()
         if viewModel.learnedConnectionLimit == nil,
            detailFocus.wrappedValue == .playbackLearnedLimitReset {
-            detailFocus.wrappedValue = viewModel.showsBufferingQualityMode
-                ? .playbackBufferingQualityMode
-                : .playbackMaxBitrate
+            detailFocus.wrappedValue = viewModel.showsLiveBuffer
+                ? .playbackLiveBuffer
+                : viewModel.showsBufferingQualityMode ? .playbackBufferingQualityMode : .playbackMaxBitrate
         }
     }
 
@@ -362,16 +390,23 @@ struct TVPlaybackSettingsPane: View {
             TVSettingsPickerRequest(
                 title: .settingsControlResolution,
                 options: [TVSettingsOptions.useProfileSetting] + TVSettingsOptions.resolution,
-                selection: selection(.resolution),
-                returnFocus: .top
+                selection: selection(.resolution)
             )
         case .maxBitrate:
             TVSettingsPickerRequest(
                 title: .settingsControlBitrate,
                 options: [TVSettingsOptions.useProfileSetting]
                     + TVSettingsOptions.maxBitrate(viewModel.maxBitrateChoicesKbps),
-                selection: selection(.maxBitrate),
-                returnFocus: .playbackMaxBitrate
+                selection: selection(.maxBitrate)
+            )
+        case .liveBuffer:
+            TVSettingsPickerRequest(
+                title: .settingsLiveBufferTitle,
+                options: [TVSettingsOption(id: SettingsViewModel.useProfileSettingTag, label: viewModel.liveBufferInheritedLabel)]
+                    + viewModel.liveBufferChoices.map {
+                        TVSettingsOption(id: String($0), label: SettingsViewModel.liveBufferLabel($0))
+                    },
+                selection: selection(.liveBuffer)
             )
         case .audioLanguage:
             TVSettingsPickerRequest(
@@ -380,16 +415,14 @@ struct TVPlaybackSettingsPane: View {
                     viewModel.audioLanguageOptions,
                     language: AppLanguage.language(of: locale)
                 ),
-                selection: selection(.audioLanguage),
-                returnFocus: .playbackAudioLanguage
+                selection: selection(.audioLanguage)
             )
         case .stillWatching:
             TVSettingsPickerRequest(
                 title: .settingsManifestPlayerPassoutThresholdLabel,
                 options: SettingsViewModel.stillWatchingChoices(including: viewModel.stillWatchingThreshold)
                     .map { TVSettingsOption(id: $0.id, label: $0.label) },
-                selection: $viewModel.stillWatchingSelection,
-                returnFocus: .playbackStillWatching
+                selection: $viewModel.stillWatchingSelection
             )
         case .skipInterval(let media, let direction):
             TVSettingsPickerRequest(
@@ -403,8 +436,7 @@ struct TVPlaybackSettingsPane: View {
                         guard let seconds = Int(value) else { return }
                         seekIntervals.setInterval(seconds, media: media, direction: direction)
                     }
-                ),
-                returnFocus: Self.focus(media, direction)
+                )
             )
         }
     }
@@ -419,6 +451,7 @@ struct TVPlaybackSettingsPane: View {
     enum PickerKind {
         case resolution
         case maxBitrate
+        case liveBuffer
         case audioLanguage
         case stillWatching
         case skipInterval(SeekMedia, SeekDirection)

@@ -300,9 +300,11 @@ final class ProfilesV2Tests: XCTestCase {
         stub.reply(200, """
             {"categories":[
               {"id":"new","label":"Novidades","presets":[
-                {"id":"farm-red-tractor","label":"Trator vermelho","url":"/profile-avatars/farm-red-tractor.png"}]},
+                {"id":"farm-red-tractor","label":"Trator vermelho","url":"/profile-avatars/farm-red-tractor.png",
+                 "image_url":"/api/v2/profile-avatars/farm-red-tractor.0a.png?exp=1&sig=a"}]},
               {"id":"animals","label":"Animais","presets":[
-                {"id":"farm-cow","label":"Vaca","url":"/profile-avatars/farm-cow.png"}]}
+                {"id":"farm-cow","label":"Vaca","url":"/profile-avatars/farm-cow.png",
+                 "image_url":"https://other.example/api/v2/profile-avatars/farm-cow.0a.png"}]}
             ]}
             """)
 
@@ -317,6 +319,10 @@ final class ProfilesV2Tests: XCTestCase {
         XCTAssertEqual(preset.label, "Trator vermelho")
         XCTAssertEqual(preset.ref, "preset:farm-red-tractor")
         XCTAssertEqual(ProfileAvatarCatalog.imagePath(for: preset.id), preset.url)
+        XCTAssertEqual(categories.flatMap(\.presets).map(\.pictureURL), [
+            "/api/v2/profile-avatars/farm-red-tractor.0a.png?exp=1&sig=a",
+            "/profile-avatars/farm-cow.png",
+        ])
     }
 
     func testMissingOrUnsafeCatalogFallsBackToLegacyChoices() async throws {

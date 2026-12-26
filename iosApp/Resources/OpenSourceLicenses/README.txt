@@ -6,7 +6,7 @@ texts are bundled beside this file and are available from Settings > About >
 Acknowledgements.
 
 AetherEngine
-  Revision: 0ec76b86b802787c6afa4ad9efeb1bd38849eddd (upstream release
+  Revision: cede20d201ece364d2b554abae005cf69a594ada (upstream release
   7.82.0 and upstream main through commit 9f61a88a, plus Silo patches for
   subtitle renditions, source timing, primary ASS routing with normalized
   secondary/PiP text, refreshable authorization for native HLS, sidecar
@@ -20,7 +20,7 @@ AetherEngine
   The fork also updates decoder selection, startup, buffering, seeking
   and frame timing.
   License: GNU LGPL version 3 with the upstream Apple Store / DRM exception
-  Source (modified, as built): https://github.com/Silo-Server/AetherEngine/tree/0ec76b86b802787c6afa4ad9efeb1bd38849eddd
+  Source (modified, as built): https://github.com/Silo-Server/AetherEngine/tree/cede20d201ece364d2b554abae005cf69a594ada
   Upstream base: https://github.com/superuser404notfound/AetherEngine/tree/9f61a88afb1e87543cc8d7cab4e8b39397266d19
   Rebuild: use Package.swift and the source tree at the Silo revision above.
   The default traits exclude TrueHD Atmos and DTS:X object rendering,
@@ -84,6 +84,14 @@ Nuke and NukeUI
   Revision: 9e37a277bdb527bf3ae71156ded1423f495f5168 (release 13.2.3)
   License: MIT
   Source: https://github.com/kean/Nuke/tree/9e37a277bdb527bf3ae71156ded1423f495f5168
+
+Silo Direct
+  Revision: 59da316819d69d5604f9aa3537d8e168a5d11d9d (release 0.1.0, built from
+  4245db2a9ac7b8da4e2631b9e569c9b18c9aee4d)
+  License: BSD 3-Clause
+  Source: https://github.com/Silo-Server/silo-direct/tree/59da316819d69d5604f9aa3537d8e168a5d11d9d
+  SiloDirectC is a Go library. It links the Go runtime and the Go modules
+  whose licenses are in SiloDirect-Third-Party-Notices.txt.
 
 ThumbHash decoder
   Revision: a652ce6ed691242f459f468f0a8756cda3b90a82

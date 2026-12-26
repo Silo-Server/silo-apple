@@ -19,7 +19,7 @@ final class DetailMediaInfoTests: XCTestCase {
         hdr10Plus: Bool? = nil
     ) -> VideoTrack {
         VideoTrack(
-            index: nil, codec: "hevc", width: 3840, height: 2160, frameRate: frameRate, bitrate: nil,
+            index: nil, codec: "hevc", width: 3840, height: 2160, interlaced: nil, frameRate: frameRate, bitrate: nil,
             profile: profile, level: nil, bitDepth: bitDepth, colorRange: nil, colorSpace: nil,
             colorPrimaries: nil, colorTransfer: nil, videoRange: nil, videoRangeType: videoRangeType,
             dolbyVision: dolbyVision, hdr10Plus: hdr10Plus, title: nil, language: nil

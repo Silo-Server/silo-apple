@@ -14,8 +14,12 @@ struct TVSkylineSectionFeed: View {
     /// with cards, `hasCards`, and non-featured by the caller). A row may
     /// hold collections instead of titles.
     let sections: [ResolvedSection]
+    private let tvRails: [LiveTVHomeRail]
+    private let slots: [HomeFeedSlot]
+    private let onOpenTV: (LiveTVHomeDestination) -> Void
     /// The app language, so a switch gives the marquee the row's current title.
     @Environment(\.locale) private var locale
+    @Environment(\.displayScale) private var displayScale
     /// Marquee scale. Every Skyline landing currently uses `.home` so the
     /// pages render identically; kept as a parameter for explicit variants.
     var marqueeScale: TVFocusMarquee.Scale = .home
@@ -42,16 +46,19 @@ struct TVSkylineSectionFeed: View {
 
     /// Immediate foreground content with a separately delayed backdrop.
     @State private var marqueeModel: TVFocusMarqueeModel
-    /// Token handed only to row 1 when the shell explicitly enters content.
-    /// It is never changed during ordinary row-to-row navigation.
+    /// Token handed only to `entryRow` when the shell explicitly enters
+    /// content. It is never changed during ordinary row-to-row navigation.
     @State private var contentFocusToken = 0
+    /// The row that was first when the token was issued. A row that becomes
+    /// first later was not entered, and keeps the card it has.
+    @State private var entryRow: String?
     /// Entry tokens that arrived before any row mounted — sections load
     /// async, so the initial hand-down would land on nothing.
     @State private var pendingFocusRequest: Int?
     @State private var lastAppliedRequest = 0
     /// The row that owns card focus or its context-menu dismissal flow. Unlike
     /// the marquee preview, this is cleared when focus moves into chrome.
-    @State private var focusRestorationOwnerSectionId: String?
+    @State private var restorationOwner = TVRowRestoration.Owner()
     /// The row whose card last took focus. Unlike the restoration owner, it
     /// holds while the menu has focus, so the shell can tell where an Up
     /// that reached the bar came from. The body never reads it.
@@ -63,9 +70,14 @@ struct TVSkylineSectionFeed: View {
     /// settings change can rebuild it. The settings load after sign-in and
     /// can land after Home has already seeded the marquee.
     @State private var marqueeSource: TVSkylineMarqueeSource?
+    /// When focus entered the first card. Nil once it has gone anywhere else.
+    @State private var enteredAt: Date?
+    @State private var heldRow: TVHeldRow?
 
     init(
         sections: [ResolvedSection],
+        tvRails: [LiveTVHomeRail] = [],
+        onOpenTV: @escaping (LiveTVHomeDestination) -> Void = { _ in },
         libraryId: Int? = nil,
         marqueeScale: TVFocusMarquee.Scale = .home,
         focusRequest: Int = 0,
@@ -78,6 +90,9 @@ struct TVSkylineSectionFeed: View {
         onSetWatched: ((SectionItem, Bool) async -> Bool)? = nil
     ) {
         self.sections = sections
+        self.tvRails = tvRails
+        self.slots = HomeFeedSlot.layout(sections, with: tvRails)
+        self.onOpenTV = onOpenTV
         self.marqueeScale = marqueeScale
         self.focusRequest = focusRequest
         self.detailReturnFocusRequest = detailReturnFocusRequest
@@ -107,7 +122,7 @@ struct TVSkylineSectionFeed: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .environment(\.browseLibraryId, marqueeModel.libraryId)
-        .preference(key: TVPageFocusBelowFirstRowKey.self, value: isFocusBelowFirstRow)
+        .modifier(TVSkylineRowPosition(isBelowFirstRow: $isFocusBelowFirstRow))
         .onAppear {
             marqueeModel.resume()
             seedMarqueeFromFirstItem()
@@ -117,18 +132,21 @@ struct TVSkylineSectionFeed: View {
         .onChange(of: focusRequest) { _, request in requestEntryFocus(request) }
         .onChange(of: isTopMenuFocused) { _, isFocused in
             if isFocused {
-                focusRestorationOwnerSectionId = nil
+                restorationOwner.sectionId = nil
+                enteredAt = nil
             }
         }
         // Rows mount only after the async section load; a deferred entry
         // token re-fires once they exist.
-        .onChange(of: sections.map(\.id)) { oldIds, newIds in
+        .onChange(of: slots.map(\.id)) { oldIds, newIds in
             handOffFocusRestoration(from: oldIds, to: newIds)
+            keepFocusedRow(from: oldIds, to: newIds)
             updateFocusBelowFirstRow()
             seedMarqueeFromFirstItem()
             if let pending = pendingFocusRequest { requestEntryFocus(pending) }
         }
         .onChange(of: sections.map(\.items)) { _, _ in refreshMarqueeSource() }
+        .onChange(of: tvRails) { _, _ in refreshMarqueeSource() }
         .onChange(of: sections.map(\.collections)) { _, _ in refreshMarqueeSource() }
         // A refresh can change only a row's library; the marquee warms in it.
         .onChange(of: sections.map(\.libraryId)) { _, _ in refreshMarqueeSource() }
@@ -176,10 +194,10 @@ struct TVSkylineSectionFeed: View {
                 // The native scroll container loads directional targets;
                 // its viewport uses the corrected layout frames above.
                 LazyVStack(alignment: .leading, spacing: SiloTheme.Skyline.rowBandPreviewSpacing) {
-                    ForEach(Array(sections.enumerated()), id: \.element.id) { index, section in
-                        featuredRow(section, index: index)
+                    ForEach(Array(slots.enumerated()), id: \.element.id) { index, slot in
+                        feedRow(slot, index: index)
                             .fixedSize(horizontal: false, vertical: true)
-                            .id(section.id)
+                            .id(slot.id)
                     }
                 }
                 .scrollTargetLayout()
@@ -194,11 +212,36 @@ struct TVSkylineSectionFeed: View {
             .onScrollPhaseChange { _, phase in
                 marqueeModel.setBackdropDeferred(phase != .idle)
             }
-            .modifier(TVMenuEntryScroll(request: lastAppliedRequest, isTopMenuFocused: isTopMenuFocused, onReady: claimEntryFocus))
+            .modifier(TVMenuEntryScroll(
+                request: lastAppliedRequest, isTopMenuFocused: isTopMenuFocused, heldRow: heldRow, onReady: claimEntryFocus
+            ))
             .frame(width: proxy.size.width, height: visibleBandHeight, alignment: .topLeading)
             .clipped()
             .padding(.top, bandTop)
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+        }
+    }
+
+    @ViewBuilder
+    private func feedRow(_ slot: HomeFeedSlot, index: Int) -> some View {
+        switch slot {
+        case .section(let section):
+            featuredRow(section, index: index)
+        case .tv(let rail):
+            LiveTVHomeRowView(
+                rail: rail, open: onOpenTV, isFirst: index == 0, isTopMenuFocused: isTopMenuFocused,
+                focusRequest: entryToken(for: rail.id),
+                mayClaimFocus: { !isTopMenuFocused && restorationOwner.sectionId == rail.id },
+                onMoveUp: onTopMenuFocusRequest,
+                onFocus: { item in
+                    noteCardFocus(item?.id, in: rail.id)
+                    restorationOwner.sectionId = rail.id
+                    guard let item else { return }
+                    let source = TVSkylineMarqueeSource.channel(item, rail: rail)
+                    marqueeSource = source
+                    marqueeModel.preview(marqueeContent(for: source), neighborBackdropURLs: [])
+                }
+            )
         }
     }
 
@@ -225,45 +268,37 @@ struct TVSkylineSectionFeed: View {
             // entry token below is unchanged and covers every other entry path.
             prefersDefaultFocusOnFirstItem: isFirstRow,
             defaultFocusPriority: isTopMenuFocused ? .userInitiated : .automatic,
-            focusRequest: isFirstRow ? contentFocusToken : 0,
+            focusRequest: entryToken(for: section.id),
             detailReturnFocusRequest: detailReturnFocusRequest,
             // This is the sole directional interception: Up from the first
             // content row crosses the intentional page-to-tab-bar boundary.
             // Every other vertical move remains native.
             onMoveUp: isFirstRow ? onTopMenuFocusRequest : nil,
             onItemFocus: { item in
-                noteCardFocus(in: section.id)
-                focusRestorationOwnerSectionId = section.id
+                noteCardFocus(item.contentId, in: section.id)
+                restorationOwner.sectionId = section.id
                 previewFocusedItem(item, in: section)
             },
             // The marquee keeps the last card it previewed.
             onExploreAllFocus: {
-                noteCardFocus(in: section.id)
-                focusRestorationOwnerSectionId = section.id
+                noteCardFocus(nil, in: section.id)
+                restorationOwner.sectionId = section.id
             },
             onCollectionFocus: { card in
-                noteCardFocus(in: section.id)
-                focusRestorationOwnerSectionId = section.id
+                noteCardFocus(card.rowKey, in: section.id)
+                restorationOwner.sectionId = section.id
                 previewFocusedCollection(card, in: section)
             },
             cardWidth: SiloTheme.Skyline.denseCardWidth(for: SectionRow.layout(for: section)),
             cardVerticalPadding: SiloTheme.Skyline.rowBandCardVerticalPadding,
-            focusRestorationOwner: Binding(
-                get: { focusRestorationOwnerSectionId == section.id },
-                set: { ownsRestoration in
-                    // A row may reassert ownership while its context menu is
-                    // dismissing. Ignore false writes—the next real card focus,
-                    // top-menu focus, or row change remains authoritative.
-                    if ownsRestoration {
-                        focusRestorationOwnerSectionId = section.id
-                    }
-                }
-            )
+            focusRestorationOwner: TVRowRestoration(owner: restorationOwner, sectionId: section.id)
         )
         .transformEnvironment(\.watchPartyCardRemoval) { action in
             if section.sectionType != "watch_party_together", !section.isContinueWatchingSection { action = nil }
         }
-        .modifier(TVSkylineArtworkVisibility(onVisible: { warmRows(after: index) }))
+        .modifier(TVSkylineArtworkVisibility(onVisible: {
+            warmRows(after: tvRails.isEmpty ? index : sections.firstIndex { $0.id == section.id } ?? index)
+        }))
         // Play and the card menus open in the row's library too.
         .environment(\.browseLibraryId, rowLibraryId)
     }
@@ -275,7 +310,8 @@ struct TVSkylineSectionFeed: View {
     }
 
     /// Decode the leading cards of the rows below one that came into view,
-    /// so a Down press reveals painted artwork rather than thumbhashes.
+    /// so a Down press reveals painted artwork rather than thumbhashes, and
+    /// draw their badges so mounting the row takes less of a frame.
     private func warmRows(after index: Int) -> [CardArtwork] {
         let next = sections.dropFirst(index + 1).prefix(ArtworkLookahead.rowsAhead)
         let titles = ArtworkLookahead.warmRows(next, items: \.items) { section, item in
@@ -288,6 +324,16 @@ struct TVSkylineSectionFeed: View {
         }
         let collections = ArtworkLookahead.warmRows(next, items: \.collections) { _, card in
             TVCollectionsRow.cardArtwork(for: card, cardWidth: SiloTheme.Skyline.denseCardWidth(for: .poster))
+        }
+        for section in next {
+            let layout = SectionRow.layout(for: section)
+            TVCardBadges.shared.prepare(
+                section.items.prefix(ArtworkLookahead.cardsAhead),
+                layout: layout,
+                size: MediaRow.artworkSize(layout: layout, cardWidth: SiloTheme.Skyline.denseCardWidth(for: layout)),
+                scale: displayScale,
+                locale: locale
+            )
         }
         return titles + collections
     }
@@ -304,7 +350,7 @@ struct TVSkylineSectionFeed: View {
     /// onAppear/onChange can't double-claim the same value.
     private func requestEntryFocus(_ request: Int) {
         guard request > 0 else { return }
-        guard !sections.isEmpty else {
+        guard !slots.isEmpty else {
             pendingFocusRequest = request
             return
         }
@@ -314,7 +360,13 @@ struct TVSkylineSectionFeed: View {
         lastAppliedRequest = request
     }
 
-    private func noteCardFocus(in sectionId: String) {
+    /// `card` is nil for a row's trailing Explore all card.
+    private func noteCardFocus(_ card: String?, in sectionId: String) {
+        if card == nil || sectionId != slots.first?.id || card != slots.first?.firstCardID {
+            enteredAt = nil
+        } else if focusedRowSectionId == nil {
+            enteredAt = .now
+        }
         if focusedRowSectionId != sectionId { focusedRowSectionId = sectionId }
         updateFocusBelowFirstRow()
     }
@@ -322,29 +374,49 @@ struct TVSkylineSectionFeed: View {
     /// Read against the current rows, so a refresh that removes the rows above
     /// the focused one doesn't leave it marked as below the first.
     private func updateFocusBelowFirstRow() {
-        let index = focusedRowSectionId.flatMap { id in sections.firstIndex { $0.id == id } }
+        let index = focusedRowSectionId.flatMap { id in slots.firstIndex { $0.id == id } }
         let isBelow = (index ?? 0) > 0
         if isFocusBelowFirstRow != isBelow { isFocusBelowFirstRow = isBelow }
     }
 
+    private func entryToken(for row: String) -> Int { row == entryRow ? contentFocusToken : 0 }
+
     private func claimEntryFocus(_ request: Int) {
         guard !isTopMenuFocused,
               lastAppliedRequest == request,
-              let firstSectionId = sections.first?.id else { return }
-        focusRestorationOwnerSectionId = firstSectionId
-        noteCardFocus(in: firstSectionId)
+              let firstSectionId = slots.first?.id else { return }
+        restorationOwner.sectionId = firstSectionId
+        focusedRowSectionId = firstSectionId
+        updateFocusBelowFirstRow()
+        enteredAt = .now
+        entryRow = firstSectionId
         contentFocusToken += 1
+    }
+
+    /// Home's Live TV rows load by themselves, and one can come in above the
+    /// row with focus. Everything below it moves down then, but focus does not
+    /// and nothing scrolls. A page that has only just opened starts over on its
+    /// new first card. Anywhere else the viewer stays where they are.
+    private func keepFocusedRow(from oldIds: [String], to newIds: [String]) {
+        switch TVFeedRowChange(
+            from: oldIds, to: newIds, focused: focusedRowSectionId, menuHasFocus: isTopMenuFocused,
+            hasJustEntered: enteredAt.map { Date.now.timeIntervalSince($0) < TVFeedRowChange.entryLimit } == true
+        ) {
+        case .none: break
+        case .enterAgain: claimEntryFocus(lastAppliedRequest)
+        case .hold(let row): heldRow = TVHeldRow(id: row)
+        }
     }
 
     /// Not interested on a title page can empty the row it was opened from,
     /// and Home then drops that row. Hand restoration to the row that took its
     /// place (or the one above, when it was last), so Back still lands on a card.
     private func handOffFocusRestoration(from oldIds: [String], to newIds: [String]) {
-        guard let ownerId = focusRestorationOwnerSectionId,
+        guard let ownerId = restorationOwner.sectionId,
               !newIds.contains(ownerId),
               let ownerIndex = oldIds.firstIndex(of: ownerId),
               !newIds.isEmpty else { return }
-        focusRestorationOwnerSectionId = newIds[min(ownerIndex, newIds.count - 1)]
+        restorationOwner.sectionId = newIds[min(ownerIndex, newIds.count - 1)]
     }
 
     private func previewFocusedItem(_ item: SectionItem, in section: ResolvedSection) {
@@ -367,7 +439,26 @@ struct TVSkylineSectionFeed: View {
         switch source {
         case .title(let item, let section): marqueeContent(for: item, in: section)
         case .collection(let card, let section): marqueeContent(for: card, in: section)
+        case .channel(let item, let rail): marqueeContent(for: LiveTVOnNowCard(item), in: rail)
         }
+    }
+
+    /// A station has no library item to enrich or write watch state against.
+    private func marqueeContent(for card: LiveTVOnNowCard, in rail: LiveTVHomeRail) -> TVMarqueeContent {
+        let format = LiveTVFormat(zone: rail.timeZone, locale: locale)
+        let meta = [card.channel.displayName, format.secondLine(card)].compactMap { $0 }
+        return TVMarqueeContent(
+            id: "\(rail.id)#\(card.id)", contentId: nil, rowId: rail.id,
+            eyebrow: rail.title(locale: locale), title: card.heading ?? card.channel.displayName,
+            logoUrl: nil, badges: [], metaParts: meta, rating: nil, trailingMetaParts: [],
+            runtimeMetaIndex: meta.count, runtimeText: nil, synopsis: card.overview,
+            backdropUrl: card.backdropUrl, backdropThumbhash: card.backdropThumbhash,
+            fallbackArtworkUrl: card.posterUrl, fallbackArtworkThumbhash: card.posterThumbhash,
+            fallbackArtworkAspect: .poster, baseOverlayData: nil, contentRatingBadge: card.rating,
+            progressUpdatedAt: nil, prefersLastUsedPlaybackMetadata: false,
+            isEpisode: false, protectsEpisodeImages: false, seriesContextId: nil,
+            seriesContextSeasonNumber: nil
+        )
     }
 
     private func marqueeContent(for item: SectionItem, in section: ResolvedSection) -> TVMarqueeContent {
@@ -468,7 +559,7 @@ struct TVSkylineSectionFeed: View {
     /// report remains authoritative if the engine lands on another card.
     private func seedMarqueeFromFirstItem() {
         guard marqueeModel.content == nil,
-              let source = sections.first.flatMap(TVSkylineMarqueeSource.firstCard(in:)) else { return }
+              let source = slots.first.flatMap(TVSkylineMarqueeSource.firstCard(in:)) else { return }
         marqueeSource = source
         marqueeModel.seed(marqueeContent(for: source))
     }
@@ -476,7 +567,7 @@ struct TVSkylineSectionFeed: View {
     /// The rows changed: keep the previewed card, rebuilt from the new rows,
     /// while it is still there; otherwise start over from the first card.
     private func refreshMarqueeSource() {
-        guard let source = marqueeSource?.refreshed(in: sections) else {
+        guard let source = marqueeSource?.refreshed(in: sections, tvRails: tvRails) else {
             marqueeSource = nil
             marqueeModel.clearSelection()
             seedMarqueeFromFirstItem()
@@ -488,23 +579,67 @@ struct TVSkylineSectionFeed: View {
 
 }
 
+/// What happens to the row with focus when rows come or go around it.
+enum TVFeedRowChange: Equatable {
+    case none
+    /// Focus goes to the first card.
+    case enterAgain
+    /// This row stays at the top of the band.
+    case hold(String)
+
+    /// How long after focus entered the page a new first row still takes it.
+    static let entryLimit: TimeInterval = 2
+
+    init(from old: [String], to new: [String], focused: String?, menuHasFocus: Bool, hasJustEntered: Bool) {
+        guard let focused, let before = old.firstIndex(of: focused) else {
+            self = .none
+            return
+        }
+        guard let now = new.firstIndex(of: focused) else {
+            // The first row is gone, and focus with it. The next one is first.
+            self = before == 0 && !menuHasFocus && !new.isEmpty ? .enterAgain : .none
+            return
+        }
+        if before == now {
+            self = .none
+        } else if before > 0 {
+            self = .hold(focused)
+        } else if menuHasFocus {
+            // The page is at its top, and shows the new row there.
+            self = .none
+        } else {
+            self = hasJustEntered ? .enterAgain : .hold(focused)
+        }
+    }
+}
+
 /// The card the marquee preview was built from: a title or a collection,
 /// with its row.
 private enum TVSkylineMarqueeSource {
     case title(SectionItem, section: ResolvedSection)
     case collection(SectionCollectionCard, section: ResolvedSection)
+    case channel(LiveTVOnNowItem, rail: LiveTVHomeRail)
 
     /// The first card of `section`, in the kind the row holds.
-    static func firstCard(in section: ResolvedSection) -> TVSkylineMarqueeSource? {
-        if section.holdsCollections {
-            return section.collections.first.map { .collection($0, section: section) }
+    static func firstCard(in slot: HomeFeedSlot) -> TVSkylineMarqueeSource? {
+        switch slot {
+        case .tv(let rail):
+            return rail.items.first.map { .channel($0, rail: rail) }
+        case .section(let section):
+            if section.holdsCollections {
+                return section.collections.first.map { .collection($0, section: section) }
+            }
+            return section.items.first.map { .title($0, section: section) }
         }
-        return section.items.first.map { .title($0, section: section) }
     }
 
     /// The same card in `sections`, or nil when its row no longer shows it.
-    func refreshed(in sections: [ResolvedSection]) -> TVSkylineMarqueeSource? {
+    func refreshed(in sections: [ResolvedSection], tvRails: [LiveTVHomeRail]) -> TVSkylineMarqueeSource? {
         switch self {
+        case .channel(let item, let rail):
+            guard let row = tvRails.first(where: { $0.id == rail.id }),
+                  let current = row.items.first(where: { $0.id == item.id }) else { return nil }
+            return .channel(current, rail: row)
         case .title(let item, let section):
             guard let row = sections.first(where: { $0.id == section.id }),
                   let current = row.items.first(where: { $0.contentId == item.contentId }) else { return nil }
@@ -514,6 +649,16 @@ private enum TVSkylineMarqueeSource {
                   let current = row.collections.first(where: { $0.rowKey == card.rowKey }) else { return nil }
             return .collection(current, section: row)
         }
+    }
+}
+
+/// Crossing the first row only changes the shell's Up behavior. Keep the
+/// preference read out of the feed so it doesn't rebuild the visible cards.
+private struct TVSkylineRowPosition: ViewModifier {
+    @Binding var isBelowFirstRow: Bool
+
+    func body(content: Content) -> some View {
+        content.preference(key: TVPageFocusBelowFirstRowKey.self, value: isBelowFirstRow)
     }
 }
 
@@ -527,18 +672,25 @@ private struct TVSkylineArtworkVisibility: ViewModifier {
     @State private var warmed: [CardArtwork] = []
 
     func body(content: Content) -> some View {
-        content
-            .environment(\.tvArtworkLoadingEnabled, isVisible)
-            .onScrollVisibilityChange(threshold: 0.01) { visible in
-                isVisible = visible
-                if visible {
-                    warmed = onVisible()
-                } else {
-                    // Cards already on screen keep their own requests.
-                    PosterImageCache.stopPrefetchingArtwork(warmed)
-                    warmed = []
+        if AppleDecodeCapabilities.isAppleTVHD {
+            // The lazy stack mounts nearby rows and LazyImage cancels at
+            // disappearance. Toggling the environment as each row crosses
+            // the viewport rebuilds all its images during the scroll.
+            content
+        } else {
+            content
+                .environment(\.tvArtworkLoadingEnabled, isVisible)
+                .onScrollVisibilityChange(threshold: 0.01) { visible in
+                    isVisible = visible
+                    if visible {
+                        warmed = onVisible()
+                    } else {
+                        // Cards already on screen keep their own requests.
+                        PosterImageCache.stopPrefetchingArtwork(warmed)
+                        warmed = []
+                    }
                 }
-            }
+        }
     }
 }
 

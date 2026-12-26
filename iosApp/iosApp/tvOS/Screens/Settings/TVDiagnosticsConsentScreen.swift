@@ -38,8 +38,8 @@ struct TVDiagnosticsConsentScreen: View {
                     .focused($focusedAction, equals: .never)
             }
             .frame(maxWidth: 950, alignment: .leading)
-            .disabled(proposedMode != nil)
-
+        }
+        .tvFocusCover(isPresented: proposedMode != nil) {
             if proposedMode == .always {
                 TVSettingsConfirmationOverlay(
                     title: .diagnosticsAlwaysSendConfirmTitle,
@@ -48,7 +48,6 @@ struct TVDiagnosticsConsentScreen: View {
                     cancel: cancelConfirmation,
                     confirm: { confirm(.always) }
                 )
-                .zIndex(1)
             } else if proposedMode == .never {
                 TVSettingsConfirmationOverlay(
                     title: .diagnosticsTurnOffTitle,
@@ -59,7 +58,6 @@ struct TVDiagnosticsConsentScreen: View {
                     cancel: cancelConfirmation,
                     confirm: { confirm(.never) }
                 )
-                .zIndex(1)
             }
         }
         .focusSection()
@@ -82,10 +80,6 @@ struct TVDiagnosticsConsentScreen: View {
 
     private func cancelConfirmation() {
         proposedMode = nil
-        Task { @MainActor in
-            await Task.yield()
-            focusedAction = .cancel
-        }
     }
 
     private enum Action: Hashable {

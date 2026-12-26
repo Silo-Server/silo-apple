@@ -191,6 +191,10 @@ mockups is presentation-only — do not implement.
 | Sections flyout | 160 ms scale 0.97→1.0 + fade from the focused row; follows focus with the same 150 ms rest debounce |
 | Focus scale | cards 1.05, pills/tabs none (they invert instead), spring response 0.35 damping 0.85 |
 
+On Apple TV HD, cards show focus with an outline and a brighter caption.
+The title follows focus immediately. After 320 ms at rest, the marquee
+swaps the backdrop without a crossfade and uses a single sampled tint.
+
 ---
 
 ## 5. Components
@@ -310,7 +314,7 @@ and read what each item is without entering detail pages.
 | Poster (dense rows) | 208×312, r 12 | used on landing rows so two rows + marquee fit |
 | Continue-watching thumb | 372×209 (16:9), r 12 | progress bar inset 14/12, h 5, white on white @ 26%; meta block below: title 20 + right-aligned `S2 · E7 · 23m left` 17 tertiary |
 | Collection fan card | 430×234, r 16 | three 104×156 mini posters fanned (−8°, −1°, +7°) left cluster; right block: name 25/700, count 17 caps tertiary. Surface: vertical `#2E3036→#121316` @ ~90% + hairline |
-| Focus (all cards) | scale 1.05 + 2 px white border + drop shadow | existing grammar; no outline ring |
+| Focus (all cards) | scale 1.05 + 2 px white border + drop shadow (`TVCardShadow`, not `.shadow`) | existing grammar; no outline ring |
 
 ### 5.7 Rows / shelves
 
@@ -430,7 +434,7 @@ display-only and never participates in focus.
   (Android default).
 - **Long-press on any card** keeps the existing context menu (watchlist,
   favorite, mark played).
-- The marquee debounce (150 ms rest, §4.2) keeps rapid horizontal scrubbing
+- The marquee debounce (§4.2) keeps rapid horizontal scrubbing
   through a row from thrashing backdrops; the card focus ring still moves at
   the standard 120 ms.
 
