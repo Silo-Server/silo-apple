@@ -227,6 +227,7 @@ struct TVSubtitleSettingsPane: View {
             }
 
             if viewModel.offersSubtitlePosition { positionRows }
+            if viewModel.offersSubtitlePosition || viewModel.offersOnlySubtitlePositionReset { resetPositionRow }
         }
     }
 
@@ -249,8 +250,12 @@ struct TVSubtitleSettingsPane: View {
         ) {
             TVSettingsOptions.steps(SubtitlePlacement.xRange, label: SubtitlePlacement.shiftLabel)
         }
+    }
 
+    private var resetPositionRow: some View {
         Button {
+            // On its own, the row goes away once it has been used.
+            if viewModel.offersOnlySubtitlePositionReset { detailFocus.wrappedValue = .subtitleTextOutline }
             viewModel.updateSubtitlePlacement { $0 = .normal }
         } label: {
             HStack(spacing: 16) {

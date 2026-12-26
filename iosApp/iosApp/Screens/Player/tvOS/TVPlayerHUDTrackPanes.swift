@@ -433,13 +433,17 @@ struct HUDSubtitlesPane: View {
             .disabled(availability != .available)
             .opacity(availability == .available ? 1 : 0.5)
         }
-        if availability == .available {
+        let resetsOnly = viewModel.settings.offersOnlySubtitlePositionReset
+            && !viewModel.settings.subtitleMatchesSystemAppearance
+        if availability == .available || resetsOnly {
             HUDSettingRow(
                 label: .playerSubtitlesMoveReset,
                 value: "",
                 systemImage: "arrow.counterclockwise",
                 showsChevron: false
             ) {
+                // On its own, the row goes away once it has been used.
+                if resetsOnly { focusedOption = .appearance }
                 viewModel.setSubtitlePlacement(.normal)
             }
             .focused($focusedOption, equals: .resetPosition)

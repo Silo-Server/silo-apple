@@ -312,6 +312,7 @@ final class SettingsViewModel {
 
     /// True only once the server is known to store a free position.
     var offersSubtitlePosition: Bool { PlayerSettings.shared.offersSubtitlePosition }
+    var offersOnlySubtitlePositionReset: Bool { PlayerSettings.shared.offersOnlySubtitlePositionReset }
 
     @MainActor
     func updateSubtitlePlacement(_ mutate: (inout SubtitlePlacement) -> Void) {

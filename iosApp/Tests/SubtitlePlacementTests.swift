@@ -453,6 +453,30 @@ final class SubtitleMoveSessionTests: XCTestCase {
         }
     }
 
+    /// The presets are gone, so text one of them left at the top would
+    /// otherwise stay there on a server that stores no free place.
+    func testAnOlderServerOffersOnlyTheWayBackToTheBottom() async throws {
+        let harness = try PlayerSettingsHarness()
+        XCTAssertFalse(harness.settings.offersOnlySubtitlePositionReset)
+        var top = SubtitleAppearance.default
+        top.position = .top
+        harness.settings.stageSubtitleAppearance(top)
+        XCTAssertTrue(harness.settings.offersOnlySubtitlePositionReset, "also while the server is unknown")
+
+        harness.transport.revision = SettingKey.subtitlePositionRevision - 1
+        await harness.settings.refreshFromServer()
+        await harness.settings.flushPendingDeviceSettings()
+        XCTAssertTrue(harness.settings.offersOnlySubtitlePositionReset)
+        harness.transport.reset()
+        harness.settings.stageSubtitlePlacement(.normal)
+        await harness.settings.flushPendingDeviceSettings()
+        guard case .object(let fields)? = harness.transport.writes().last?.value else { return XCTFail("no write") }
+        XCTAssertEqual(fields["position"], .string("bottom"))
+        XCTAssertNil(fields["positionX"])
+        XCTAssertNil(fields["positionY"])
+        XCTAssertFalse(harness.settings.offersOnlySubtitlePositionReset)
+    }
+
     /// A second language keeps clear of a main track that cannot move, so
     /// there is nothing to move.
     func testATrackWithItsOwnPlacesCannotBeMovedEvenWithASecondLanguage() async throws {
@@ -474,6 +498,13 @@ final class SubtitleMoveSessionTests: XCTestCase {
             player.selectedSecondarySubtitleId = 8
             XCTAssertEqual(player.subtitleMoveAvailability, expected, codec)
         }
+    }
+
+    func testThePlaceIsNamedInTheLanguagesDigits() {
+        let arabic = Locale(identifier: "ar")
+        let label = AppLanguage.string(SubtitlePlacement(preset: .bottom, x: -12, y: 34).label, locale: arabic)
+        XCTAssertTrue(label.contains(LocaleFormat.integer(34, locale: arabic)), label)
+        XCTAssertTrue(label.contains(LocaleFormat.integer(12, locale: arabic)), label)
     }
 
     func testARefusalSparesANewerMove() async throws {

@@ -895,6 +895,12 @@ final class PlayerSettings {
         return knownManifestRevision >= SettingKey.subtitlePositionRevision
     }
 
+    /// Whether to offer only the way back to the bottom, for a preset stored
+    /// before the choice of presets went away.
+    var offersOnlySubtitlePositionReset: Bool {
+        !offersSubtitlePosition && subtitleAppearance.position != .bottom
+    }
+
     /// Whether Show Next Up offers Off: once the server is known to store
     /// `playback.next_up_enabled`, and while this device's last choice is Off
     /// and the revision is not known yet, so that choice can be changed.
@@ -1490,20 +1496,20 @@ final class PlayerSettings {
     /// unless this device keeps its own appearance (the device override is
     /// on), in which case only this device's value changes.
     func stageSubtitleAppearance(_ appearance: SubtitleAppearance) {
+        // Any edit sends the whole style, so a move can join one on its way.
+        let isFirstUnsaved = !flusher.unsettledKeys.contains(.subtitleAppearance)
+        let placement = subtitleAppearance.placement
         ensureUnifiedSubtitleDeviceOverrideIfPartiallyActive()
+        if isFirstUnsaved {
+            savedSubtitlePlacement = (placement, subtitleDisplayWriteScope, scopeIdentifier())
+            flusher.forgetStoredValue(of: .subtitleAppearance)
+        }
         let sanitized = appearance.sanitized()
         // A manual edit takes over from the system-matching source.
         subtitleMatchesSystemAppearance = false
         if subtitleUsesDeviceAppearanceOverride {
             deviceSubtitleAppearance = sanitized
-        // Any edit sends the whole style, so a move can join one on its way.
-        let isFirstUnsaved = !flusher.unsettledKeys.contains(.subtitleAppearance)
-        let placement = subtitleAppearance.placement
         } else {
-        if isFirstUnsaved {
-            savedSubtitlePlacement = (placement, subtitleDisplayWriteScope, scopeIdentifier())
-            flusher.forgetStoredValue(of: .subtitleAppearance)
-        }
             inheritedSubtitleAppearance = sanitized
         }
         enqueueSubtitleAppearance(sanitized, scope: subtitleDisplayWriteScope)

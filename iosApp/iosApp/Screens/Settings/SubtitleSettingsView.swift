@@ -318,13 +318,14 @@ struct SubtitleSettingsView: View {
                     ) { shift in
                         viewModel.updateSubtitlePlacement { $0.setShift(shift) }
                     }
-
+                }
+                if viewModel.offersSubtitlePosition || viewModel.offersOnlySubtitlePositionReset {
                     TheatreGlassDivider()
 
                     TheatreGlassActionRow(title: .playerSubtitlesMoveReset) {
                         viewModel.updateSubtitlePlacement { $0 = .normal }
                     }
-                    .disabled(!placement.isMoved)
+                    .disabled(!viewModel.subtitleAppearance.placement.isMoved)
                 }
             }
         }

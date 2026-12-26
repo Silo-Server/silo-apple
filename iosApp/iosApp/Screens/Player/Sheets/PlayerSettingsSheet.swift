@@ -422,6 +422,11 @@ struct PlayerSettingsSheet: View {
                     Text(.playerSubtitlesStylePosition)
                 }
                 .disabled(matchesSystem)
+            } else if viewModel.settings.offersOnlySubtitlePositionReset {
+                Section {
+                    Button(.playerSubtitlesMoveReset) { viewModel.setSubtitlePlacement(.normal) }
+                }
+                .disabled(matchesSystem)
             }
         }
         .navigationTitle(Text(.playerSubtitlesAppearanceTitle))
