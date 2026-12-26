@@ -183,7 +183,10 @@ final class SeekIntervalPreferences {
         func isCancelled() -> Bool {
             guard Task.isCancelled else { return false }
             if refreshSequence == sequence, isCurrent(context) {
-                syncState = shown.state == .checking ? .unavailable : shown.state
+                // An earlier refresh may have passed its probe but still be
+                // awaiting the first values. Its answer is now superseded.
+                let unfinished = shown.state == .checking || (shown.state == .supported && values == nil)
+                syncState = unfinished ? .unavailable : shown.state
                 readErrorMessage = shown.readError
             }
             return true

@@ -78,9 +78,9 @@ final class PlanSummaryJournalTests: XCTestCase {
         journal.keep(entry("mine"))
         journal.keep(entry("other profile", profile: "someone else"))
         journal.keep(entry("other server", server: "elsewhere"))
-        journal.keep(entry("too old", startedHoursAgo: 25))
+        journal.keep(entry("too old", startedHoursAgo: 23))
 
-        await journal.replay(as: owner(), now: now)
+        await journal.replay(as: owner(), now: now.addingTimeInterval(3_600))
 
         XCTAssertEqual(sent.eventIds, ["mine"])
         XCTAssertEqual(journal.entries.map(\.eventId), ["other profile", "other server"])
@@ -141,6 +141,16 @@ final class PlanSummaryJournalTests: XCTestCase {
         }
         XCTAssertEqual(sent.eventIds, later)
         XCTAssertEqual(journal.entries.map(\.eventId), later)
+    }
+
+    func testExpiredIncomingSummaryCannotEvictOrReplaceACurrentPlan() {
+        let plans = (1...PlanSummaryJournal.entryLimit).map { entry("plan \($0)") }
+        for plan in plans { journal.keep(plan) }
+
+        journal.keep(entry("expired", startedHoursAgo: 25))
+        XCTAssertEqual(journal.entries, plans)
+        journal.keep(entry("plan 1", startedHoursAgo: 25))
+        XCTAssertEqual(journal.entries, plans)
     }
 
     /// A quitting Mac waits no longer than its limit, even for a send that

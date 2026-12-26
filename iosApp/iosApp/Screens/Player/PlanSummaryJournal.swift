@@ -114,8 +114,13 @@ final class PlanSummaryJournal {
     /// what is too old to send, and the oldest past ``entryLimit``: a server
     /// that stays down while the app plays on would grow the list without end.
     func keep(_ entry: Entry) {
-        let others = entries.filter { $0.eventId != entry.eventId && Self.isCurrent($0, at: Date()) }
-        store(others.suffix(Self.entryLimit - 1) + [entry])
+        let now = Date()
+        var current = entries.filter { Self.isCurrent($0, at: now) }
+        if Self.isCurrent(entry, at: now) {
+            current.removeAll { $0.eventId == entry.eventId }
+            current.append(entry)
+        }
+        store(Array(current.suffix(Self.entryLimit)))
     }
 
     func forget(eventId: String) {

@@ -393,6 +393,29 @@ final class SeekIntervalPreferencesTests: XCTestCase {
         }
     }
 
+    func testCancelledProbeSupersedingTheFirstReadLeavesARecoverableState() async {
+        let store = makeStore()
+        transport.beforeEffectiveReadReturns = { [unowned self] in
+            self.transport.beforeEffectiveReadReturns = nil
+            var second: Task<Void, Never>?
+            self.transport.onCapabilityProbe = { second?.cancel() }
+            second = Task { await store.refresh() }
+            await second?.value
+            self.transport.onCapabilityProbe = nil
+        }
+        await store.refresh()
+
+        XCTAssertEqual(transport.capabilityProbes, 2)
+        XCTAssertEqual(transport.effectiveReads, 1)
+        XCTAssertNil(store.values)
+        XCTAssertEqual(store.syncState, .unavailable)
+        XCTAssertNotNil(store.statusMessage)
+
+        await store.refresh()
+        XCTAssertTrue(store.allowsEditing)
+        XCTAssertNil(store.statusMessage)
+    }
+
     func testAChoiceMadeDuringTheProbeSurvivesAStaleRead() async {
         transport.effective = ["player.video_skip_forward_seconds": 45]
         let store = makeStore()

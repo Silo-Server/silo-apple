@@ -2547,6 +2547,36 @@ final class PlaybackProtocolV3Tests: XCTestCase {
         XCTAssertTrue(WatchPartyCorrection.seeks(drift: -5.1))
     }
 
+    #if os(tvOS)
+    func testTimelineSelectCannotPauseTheRoomWithoutSeekPermission() {
+        let player = PlayerViewModel()
+        let adapter = WatchPartyPlaybackAdapter(player: player)
+        defer { adapter.stop() }
+        adapter.prepare(WatchPartyPlaybackContext(
+            roomId: "room", selectionRevision: 1, contentId: "movie",
+            fileId: 42, libraryId: nil, startPosition: 0
+        ))
+        player.duration = 100
+        player.chapters = [.init(index: 0, title: nil, time: 0)]
+        var requests: [WatchPartyPlaybackAction] = []
+        adapter.onUserTransport = { action, _, _ in requests.append(action); return true }
+        adapter.canSeek = false
+        for canPlayPause in [false, true] {
+            adapter.canPlayPause = canPlayPause
+            XCTAssertFalse(player.offersChapterJumps)
+            XCTAssertNil(player.openTimelineSelection())
+            XCTAssertFalse(player.isScrubbing)
+            XCTAssertTrue(requests.isEmpty)
+        }
+
+        adapter.canSeek = true
+        XCTAssertTrue(player.offersChapterJumps)
+        XCTAssertNotNil(player.openTimelineSelection())
+        XCTAssertTrue(player.isScrubbing)
+        XCTAssertEqual(requests, [.pause])
+    }
+    #endif
+
     func testWatchPartyScrubResumeIsPartOfTheSeekRequest() {
         let player = PlayerViewModel()
         let adapter = WatchPartyPlaybackAdapter(player: player)
