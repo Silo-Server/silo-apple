@@ -153,6 +153,36 @@ final class DownloadPipelineReliabilityTests: XCTestCase {
         XCTAssertEqual(queued.transferBytes, 4_000)
     }
 
+    func testReadySizeReplacesPreparingEstimateBeforeTheSpaceCheck() {
+        let gb: Int64 = 1_000_000_000
+        let space = DownloadSpace(total: 100 * gb, available: 13 * gb)
+        var download = record(.preparing)
+        download.serverStatus = "preparing"
+        download.revision = 1
+        download.fileSize = 12 * gb
+        XCTAssertFalse(space.fits(expected: download.transferBytes))
+
+        let ready = APIv2DownloadEntry(
+            id: download.id, contentId: download.contentId, episodeId: nil, batchId: nil, deviceId: nil,
+            mediaFileId: download.mediaFileId, fileSize: gb, kind: "movie", status: "ready", quality: "1mbps",
+            effectiveQuality: "1mbps", deliveryFormat: "mp4", targetBitrateKbps: 1_000,
+            revision: 1, createdAt: download.registeredAt, completedAt: nil, preparation: nil
+        )
+        DownloadManager.applyServerRow(ready, to: &download)
+        XCTAssertEqual(download.localStatus, .queued)
+        XCTAssertEqual(download.transferBytes, gb)
+        XCTAssertTrue(space.fits(expected: download.transferBytes))
+
+        download.localStatus = .paused
+        DownloadManager.applyServerRow(ready, to: &download)
+        XCTAssertEqual(download.localStatus, .paused)
+        download.localStatus = .completed
+        download.mediaFilename = "media.mp4"
+        download.fileSize = gb - 1
+        DownloadManager.applyServerRow(ready, to: &download)
+        XCTAssertEqual(download.fileSize, gb - 1)
+    }
+
     /// A smaller replacement must not wait for the room its predecessor needed.
     func testReplacedFileForgetsItsPredecessorsSize() {
         var replaced = record(.completed)

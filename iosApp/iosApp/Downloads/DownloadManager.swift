@@ -2434,7 +2434,7 @@ final class DownloadManager {
             record.seriesPosterThumbhash = manifest.seriesPosterThumbhash ?? record.seriesPosterThumbhash
         }
         record.stableIdentity = manifest.stableIdentity
-        if record.fileSize <= 0, let size = manifest.fileSize { record.fileSize = size }
+        if let size = manifest.fileSize, size > 0 { record.fileSize = size }
         record.expectedBytes = manifest.integrity?.expectedBytes
         file.records[recordId] = record
         persist()
@@ -3164,9 +3164,8 @@ final class DownloadManager {
         record.downloadedAt = Date()
         record.taskIdentifier = nil
         record.lastError = nil
-        if record.fileSize <= 0 {
-            record.fileSize = fileSizeOnDisk(destination)
-        }
+        let size = fileSizeOnDisk(destination)
+        if size > 0 { record.fileSize = size }
         record.bytesDownloaded = record.fileSize
         record.pendingStatusEvent = Self.statusEvent(.completed, for: record)
         file.records[record.id] = record
@@ -3540,10 +3539,6 @@ final class DownloadManager {
             if let row = byId[id] {
                 var record = mergeExistingRecord(original, with: row)
                 switch row.status {
-                case "ready":
-                    if record.localStatus == .preparing || record.localStatus == .registering {
-                        record.localStatus = .queued
-                    }
                 case "revoked":
                     if record.localStatus == .completed {
                         record.localStatus = .revoked
@@ -5202,7 +5197,7 @@ final class DownloadManager {
             removeDownloadDirectory(recordId: record.id)
             Self.resetLocalAssets(on: &record, status: row.status)
         }
-        applyServerRow(row, to: &record)
+        Self.applyServerRow(row, to: &record)
         return record
     }
 
@@ -5239,7 +5234,7 @@ final class DownloadManager {
         record.pendingStatusEvent = nil
     }
 
-    private func applyServerRow(_ row: APIv2DownloadEntry, to record: inout DownloadRecord) {
+    nonisolated static func applyServerRow(_ row: APIv2DownloadEntry, to record: inout DownloadRecord) {
         record.contentId = row.contentId
         record.mediaFileId = row.mediaFileId
         record.format = row.quality
@@ -5250,8 +5245,14 @@ final class DownloadManager {
         record.serverStatus = row.status
         record.preparation = row.status == "preparing" ? row.preparation : nil
         if row.status == "preparing" { record.waitedForConversion = true }
-        if row.fileSize > 0, record.fileSize <= 0 {
+        // Preparation lists the original size. The ready entry reports
+        // the converted size under the same revision, before the space check.
+        if row.fileSize > 0, record.mediaFilename == nil {
             record.fileSize = row.fileSize
+        }
+        if mapInitialStatus(row.status) == .queued,
+           record.localStatus == .preparing || record.localStatus == .registering {
+            record.localStatus = .queued
         }
         if let completedAt = row.completedAt {
             record.downloadedAt = completedAt
