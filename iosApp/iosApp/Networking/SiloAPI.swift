@@ -666,16 +666,6 @@ actor SiloAPI {
         }
     }
 
-    /// Every display card in a personal collection, read as catalog pages.
-    func collectionItems(collectionId: String) async throws -> CatalogResponse {
-        let auth = try await detailReadAuth()
-        let cards = try await apiV2Client.personalCollectionCards(
-            id: collectionId, artwork: await artworkQuery(.cards), auth: auth
-        )
-        try await requireCurrentOwner(auth)
-        return cards
-    }
-
     /// `non_retryable`: dispatched once. A lost answer may still have created
     /// the collection, so the caller re-reads the list instead of resending.
     func createCollection(

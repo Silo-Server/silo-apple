@@ -32,7 +32,7 @@ struct InterfaceCustomizationView: View {
             }
             if preferences.hasHeldChanges {
                 TheatreGlassHeldChangesCard(
-                    retry: { preferences.retryHeldChanges() },
+                    retry: { await preferences.retryHeldChanges() },
                     discard: { await preferences.discardHeldChanges() }
                 )
             }

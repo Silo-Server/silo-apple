@@ -827,7 +827,7 @@ enum StartupContentPrefetcher {
             let layout = SectionRow.layout(for: section)
             return items.lazy.map { rowCardArtwork(for: $0, in: section, layout: layout)?.url }
             #else
-            return items.lazy.map { HomeFeedRow.cardArtwork(for: $0, in: section)?.url }
+            return items.lazy.map { HomeFeedRow.cardArtwork(for: $0, in: section, cardWidths: nil)?.url }
             #endif
         }
         return uniqueURLs(cards, limit: maxHomeArtworkURLs)
@@ -863,7 +863,7 @@ enum StartupContentPrefetcher {
         return MediaRow.cardArtwork(for: item, layout: layout, cardWidth: SiloTheme.Skyline.denseCardWidth(for: layout))
         #else
         if section.isContinueWatchingSection {
-            return HomeFeedRow.cardArtwork(for: item, in: section)
+            return HomeFeedRow.cardArtwork(for: item, in: section, cardWidths: nil)
         }
         return MediaRow.cardArtwork(
             for: item,

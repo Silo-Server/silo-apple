@@ -1049,6 +1049,9 @@ final class HomeSectionsEditorModel {
             }
             let failed = self.saveFailureCount > startFailureCount
             let message = failed ? self.saveError : nil
+            // Home shows this failure in an alert, so the editor must not
+            // show it again the next time it opens.
+            if failed { self.acknowledgedFailureCount = self.saveFailureCount }
             return QuickActionResult(succeeded: !failed, errorMessage: message)
         }
         quickActionChain = Task { _ = await task.value }
@@ -1059,9 +1062,15 @@ final class HomeSectionsEditorModel {
     /// Returns `false` if any unacknowledged save failed (either right before
     /// Done or during the waited batch, even if a later save succeeded) so the
     /// editor stays open once to show the failure; a subsequent Done tap with no
-    /// new failure acknowledges it and closes cleanly. Pass `acknowledgeFailureIf`
-    /// to skip acknowledging when the caller will not display this editor's error.
-    func waitForPendingSaves(acknowledgeFailureIf shouldAcknowledge: (() -> Bool)? = nil) async -> Bool {
+    /// new failure acknowledges it and closes cleanly. Pass `acknowledgesFailure:
+    /// false` for an editor that isn't on screen, so its error is still there
+    /// when it is shown.
+    func waitForPendingSaves(acknowledgesFailure: Bool = true) async -> Bool {
+        // Home reports the failures of its own quick actions.
+        await quickActionChain?.value
+        // Edits made before a failed reload are still unsent. Loading the
+        // layout again saves them.
+        if phase != .loaded, !pendingEdits.isEmpty { await load() }
         let failureCountAtTap = saveFailureCount
         var generation: Int
         repeat {
@@ -1069,9 +1078,7 @@ final class HomeSectionsEditorModel {
             await saveChain?.value
         } while generation != editGeneration || pendingSaveCount > 0
         if saveFailureCount > acknowledgedFailureCount || saveFailureCount > failureCountAtTap {
-            if shouldAcknowledge?() ?? true {
-                acknowledgedFailureCount = saveFailureCount
-            }
+            if acknowledgesFailure { acknowledgedFailureCount = saveFailureCount }
             return false
         }
         return true
