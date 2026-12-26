@@ -188,6 +188,7 @@ struct ForYouDockedView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .environment(pageChromeStates[page] ?? PageChromeScrollState())
                         .environment(\.libraryPageScrollToTopRequest, scrollToTopRequests[page, default: 0])
+                        .environment(\.isPageShown, isSelected)
                         .opacity(isSelected ? 1 : 0)
                         .allowsHitTesting(isSelected)
                         .accessibilityHidden(!isSelected)

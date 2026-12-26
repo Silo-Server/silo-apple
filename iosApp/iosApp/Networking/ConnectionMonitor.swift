@@ -198,8 +198,23 @@ final class ConnectionMonitor {
     private var confirmation: (serverId: String?, task: Task<Bool, Never>)?
     /// Counts the responses, to notice one that arrives while it asks.
     private var responses: UInt64 = 0
-    /// Seconds between health probes while the server is unreachable.
-    private let reprobeInterval: TimeInterval = 15
+    /// When the outage began that spaces the health probes. One that starts
+    /// soon after a recovery continues the last, so a flapping link is not
+    /// asked every second for as long as it flaps.
+    private var outageBegan: ContinuousClock.Instant?
+    private var recoveredAt: ContinuousClock.Instant?
+
+    /// The wait before the next health probe, give or take a fifth: a quarter
+    /// of the outage so far, so a short one is noticed soon after it ends, and
+    /// 15 seconds at most.
+    nonisolated static func reprobeDelay(after outage: Duration) -> Duration {
+        min(max(outage / 4, .seconds(1)), .seconds(15))
+    }
+
+    /// Whether an outage that starts this long after a recovery is a new one.
+    nonisolated static func isNewOutage(after recovery: Duration?) -> Bool {
+        recovery.map { $0 >= .seconds(30) } ?? true
+    }
 
     private init() {
         pathMonitor.pathUpdateHandler = { [weak self] path in
@@ -241,6 +256,7 @@ final class ConnectionMonitor {
         // launch, which `refreshActiveServerName` already covers.
         let recoveredFromOutage = serverStatus == .unreachable
         serverStatus = .reachable
+        if recoveredFromOutage { recoveredAt = .now }
         stopReprobeLoop()
         if recoveredFromOutage, isServerUpdateRequired {
             Self.logger.info("Server recovered while update-required; requesting contract re-probe")
@@ -285,6 +301,7 @@ final class ConnectionMonitor {
         )
         #endif
         serverStatus = .unreachable
+        if Self.isNewOutage(after: recoveredAt.map { ContinuousClock.now - $0 }) { outageBegan = .now }
         startReprobeLoop()
     }
 
@@ -386,6 +403,9 @@ final class ConnectionMonitor {
             // loop was suspended while offline (probes can't succeed without
             // a path), so restart it too in case the server is still down.
             if serverStatus == .unreachable {
+                // How long the device was offline says nothing about how soon
+                // the server answers now.
+                outageBegan = .now
                 startReprobeLoop()
                 Task { await self.probeServer() }
             }
@@ -410,7 +430,10 @@ final class ConnectionMonitor {
         reprobeTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
-                try? await Task.sleep(for: .seconds(self.reprobeInterval))
+                let outage = self.outageBegan.map { ContinuousClock.now - $0 } ?? .zero
+                // Clients that lost a restarting server together must not
+                // all ask again at the same moment.
+                try? await Task.sleep(for: Self.reprobeDelay(after: outage) * Double.random(in: 0.8...1.2))
                 guard !Task.isCancelled else { return }
                 guard self.serverStatus == .unreachable, self.isDeviceOnline else { return }
                 await self.probeServer()

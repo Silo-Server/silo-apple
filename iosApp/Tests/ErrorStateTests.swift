@@ -129,6 +129,18 @@ final class ErrorStateTests: XCTestCase {
         XCTAssertEqual(state.message, "Scanner unavailable.")
     }
 
+    /// These load again by themselves when the server is back.
+    func testOnlyAnOutageEndsWithOne() {
+        let outages: [Error] = [HTTPError.network(underlying: URLError(.timedOut)), APIv2Error.httpStatus(503),
+            HTTPError.http(statusCode: 502, body: nil)]
+        for error in outages { XCTAssertTrue(ErrorState(error).endsWithOutage, "\(error)") }
+
+        let others: [Error] = [HTTPError.decodingFailed(type: "Item", underlying: URLError(.cannotParseResponse)),
+            HTTPError.authorityChanged, APIv2Error.httpStatus(401), APIv2Error.httpStatus(404), APIv2Error.httpStatus(429), APIv2Error.serverUpdateRequired]
+        for error in others { XCTAssertFalse(ErrorState(error).endsWithOutage, "\(error)") }
+        XCTAssertFalse(ErrorState(statusCode: nil, message: "No series.").endsWithOutage)
+    }
+
     func testV2UpgradeProblemKeepsItsStatus() {
         let state = ErrorState(problem(410, UpdateRequirement.clientUpgradeRequiredProblem, detail: "Upgrade."))
         XCTAssertEqual(state.updateRequirement, .app)

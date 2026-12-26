@@ -361,7 +361,8 @@ struct AudioFullPlayerView: View {
             ErrorView(
                 state: error,
                 onRetry: { audioStore.retryLastRequest() },
-                onGoBack: { audioStore.dismissFullPlayer() }
+                onGoBack: { audioStore.dismissFullPlayer() },
+                retriesAfterOutage: false
             )
         } else if player.hasActiveSession {
             TVPlayerLayout(
@@ -377,7 +378,8 @@ struct AudioFullPlayerView: View {
             ErrorView(
                 state: error,
                 onRetry: { audioStore.retryLastRequest() },
-                onGoBack: { audioStore.dismissFullPlayer() }
+                onGoBack: { audioStore.dismissFullPlayer() },
+                retriesAfterOutage: false
             )
         } else if player.hasActiveSession || (player.isLoading && player.loadingPreview != nil) {
             PortraitPlayerLayout(
@@ -550,7 +552,7 @@ private struct AudioFullPlayerNavigationHost: View {
     @ViewBuilder
     private var bodyContent: some View {
         if let error = player.error, !player.isLoading {
-            ErrorView(state: error, onRetry: onRetry, onGoBack: onErrorGoBack)
+            ErrorView(state: error, onRetry: onRetry, onGoBack: onErrorGoBack, retriesAfterOutage: false)
         } else if player.hasActiveSession || (player.isLoading && player.loadingPreview != nil) {
             switch currentMode {
             case .tabletop:
