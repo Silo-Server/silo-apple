@@ -59,14 +59,12 @@ enum AgentSettings {
             do {
                 try await SiloAPI.shared.deleteValue(key: key, scope: scope, requestIdentity: owner)
                 await apply(key)
-                break
             } catch SettingsAPIError.scopeNotAllowed {
                 continue
-            } catch SettingsAPIError.noValueAtScope {
-                break
-            }
+            } catch SettingsAPIError.noValueAtScope {}
+            return json(try await effective(key, for: owner))
         }
-        return json(try await effective(key, for: owner))
+        throw AgentError("invalid_argument", "\(key.rawValue) cannot be reset at that scope.")
     }
 
     // MARK: Server settings

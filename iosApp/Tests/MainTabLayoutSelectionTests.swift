@@ -30,7 +30,12 @@ final class MainTabLayoutSelectionTests: XCTestCase {
             MainTabView.compactFallbackDestination(from: .app(.requests)),
             .home(opening: .requestsHub)
         )
-        for id: MainTabDestinationID in [.app(.home), .app(.libraries), .app(.recommendations), .app(.calendar), .app(.downloads)] {
+        // Calendar gives up its place in a narrow bar, never Live.
+        XCTAssertEqual(
+            MainTabView.compactFallbackDestination(from: .app(.calendar)),
+            .home(opening: .calendar)
+        )
+        for id: MainTabDestinationID in [.app(.home), .app(.libraries), .app(.recommendations), .app(.liveTV), .app(.downloads)] {
             XCTAssertEqual(
                 MainTabView.compactFallbackDestination(from: id),
                 .unchanged,

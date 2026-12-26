@@ -122,30 +122,36 @@ final class TitleArtPreferencesTests: XCTestCase {
     }
 
     func testTheMainSwitchWritesTheProfileWhileApplyingToAllDevices() async {
-        transport.effective = (true, "profile")
-        let store = makeStore()
-        await store.refresh()
-        XCTAssertTrue(store.appliesToAllDevices)
+        for showTitleArt in [false, true] {
+            transport = FakeTitleArtTransport()
+            transport.effective = (!showTitleArt, "profile")
+            let store = makeStore()
+            await store.refresh()
+            XCTAssertTrue(store.appliesToAllDevices)
 
-        store.setShowTitleArt(false)
-        await store.waitForPendingWrites()
+            store.setShowTitleArt(showTitleArt)
+            await store.waitForPendingWrites()
 
-        XCTAssertEqual(transport.calls, [.put(.profile, false)])
-        XCTAssertFalse(store.showsTitleArt)
-        XCTAssertTrue(store.appliesToAllDevices)
+            XCTAssertEqual(transport.calls, [.put(.profile, showTitleArt)])
+            XCTAssertEqual(store.showsTitleArt, showTitleArt)
+            XCTAssertTrue(store.appliesToAllDevices)
+        }
     }
 
     func testTurningApplyToAllDevicesOnWritesTheCurrentValueAtProfile() async {
-        transport.effective = (false, "profile_device")
-        let store = makeStore()
-        await store.refresh()
+        for showTitleArt in [false, true] {
+            transport = FakeTitleArtTransport()
+            transport.effective = (showTitleArt, "profile_device")
+            let store = makeStore()
+            await store.refresh()
 
-        store.setAppliesToAllDevices(true)
-        await store.waitForPendingWrites()
+            store.setAppliesToAllDevices(true)
+            await store.waitForPendingWrites()
 
-        XCTAssertEqual(transport.calls, [.put(.profile, false)])
-        XCTAssertTrue(store.appliesToAllDevices)
-        XCTAssertFalse(store.showsTitleArt)
+            XCTAssertEqual(transport.calls, [.put(.profile, showTitleArt)])
+            XCTAssertTrue(store.appliesToAllDevices)
+            XCTAssertEqual(store.showsTitleArt, showTitleArt)
+        }
     }
 
     func testTurningApplyToAllDevicesOffPinsThisDeviceThenClearsTheProfile() async {

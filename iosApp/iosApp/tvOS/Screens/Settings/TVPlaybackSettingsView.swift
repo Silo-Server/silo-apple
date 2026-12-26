@@ -76,6 +76,15 @@ struct TVPlaybackSettingsPane: View {
             .focused(detailFocus, equals: .playbackBufferingQualityMode)
         }
 
+        if viewModel.showsLiveBuffer {
+            TVSettingsPickerRow(
+                title: .settingsLiveBufferTitle,
+                value: viewModel.liveBufferLabel,
+                isCustom: !viewModel.usesProfileSetting(.liveBuffer)
+            ) { showPicker(.liveBuffer) }
+            .focused(detailFocus, equals: .playbackLiveBuffer)
+        }
+
         if let limit = viewModel.learnedConnectionLimitText {
             Button {
                 Task { await resetLearnedLimit() }
@@ -158,9 +167,9 @@ struct TVPlaybackSettingsPane: View {
         await viewModel.resetLearnedConnectionLimit()
         if viewModel.learnedConnectionLimit == nil,
            detailFocus.wrappedValue == .playbackLearnedLimitReset {
-            detailFocus.wrappedValue = viewModel.showsBufferingQualityMode
-                ? .playbackBufferingQualityMode
-                : .playbackMaxBitrate
+            detailFocus.wrappedValue = viewModel.showsLiveBuffer
+                ? .playbackLiveBuffer
+                : viewModel.showsBufferingQualityMode ? .playbackBufferingQualityMode : .playbackMaxBitrate
         }
     }
 
@@ -390,6 +399,15 @@ struct TVPlaybackSettingsPane: View {
                     + TVSettingsOptions.maxBitrate(viewModel.maxBitrateChoicesKbps),
                 selection: selection(.maxBitrate)
             )
+        case .liveBuffer:
+            TVSettingsPickerRequest(
+                title: .settingsLiveBufferTitle,
+                options: [TVSettingsOption(id: SettingsViewModel.useProfileSettingTag, label: viewModel.liveBufferInheritedLabel)]
+                    + viewModel.liveBufferChoices.map {
+                        TVSettingsOption(id: String($0), label: SettingsViewModel.liveBufferLabel($0))
+                    },
+                selection: selection(.liveBuffer)
+            )
         case .audioLanguage:
             TVSettingsPickerRequest(
                 title: .settingsControlAudioLanguage,
@@ -433,6 +451,7 @@ struct TVPlaybackSettingsPane: View {
     enum PickerKind {
         case resolution
         case maxBitrate
+        case liveBuffer
         case audioLanguage
         case stillWatching
         case skipInterval(SeekMedia, SeekDirection)
@@ -591,7 +610,7 @@ struct TVPlaybackAdvancedOverlay: View {
                 Text(verbatim: footerText)
                     .font(.system(size: 18))
                     .foregroundStyle(Color.siloSettingsTextSecondary)
-                    .lineLimit(2)
+                    .lineLimit(2, reservesSpace: true)
             }
             .padding(34)
             .frame(width: 960, height: 780, alignment: .top)
@@ -629,6 +648,7 @@ struct TVPlaybackAdvancedOverlay: View {
         }
     }
 
+    /// Describes the focused row. Empty for a row without a description.
     private var footerText: String {
         switch focusedRow {
         case .hdr, .dolbyVision:
@@ -638,8 +658,8 @@ struct TVPlaybackAdvancedOverlay: View {
         case .trueHDAtmos:
             return AppLanguage.string(.settingsPlaybackAtmosFooter, locale: locale)
                 + " " + AppLanguage.string(.settingsPlaybackAtmosReceiverFooter, locale: locale)
-        default:
-            return SettingsViewModel.hdrFooterText
+        case .bufferAhead, .deinterlacing, .fieldRate, .done, nil:
+            return ""
         }
     }
 }

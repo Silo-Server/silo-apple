@@ -281,6 +281,17 @@ final class ProfileLaunchPolicyTests: XCTestCase {
         XCTAssertNil(ProfileLaunchPreferences(defaults: defaults).state.backgroundedAt)
     }
 
+    /// Set back to before they left, the clock cannot say how long it was.
+    func testALaunchAfterTheClockWasSetBackAsks() throws {
+        let defaults = try makeDefaults()
+        let preferences = ProfileLaunchPreferences(defaults: defaults)
+        preferences.behavior = .afterTwelveHours
+        XCTAssertTrue(preferences.markBackgrounded(at: .now.addingTimeInterval(3600), stillInUse: true))
+        XCTAssertFalse(preferences.requiresSelectionAfterBackground(), "What plays keeps the profile open in this process")
+
+        XCTAssertTrue(ProfileLaunchPreferences(defaults: defaults).state.requiresSelectionAtLaunch())
+    }
+
     func testBehaviorRollsBackWhenPersistenceFails() throws {
         let suiteName = "ProfileLaunchPolicyTests.\(UUID().uuidString)"
         let suite = try XCTUnwrap(UserDefaults(suiteName: suiteName))

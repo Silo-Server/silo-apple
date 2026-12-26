@@ -16,13 +16,15 @@ final class MacSidebarSectionsTests: XCTestCase {
         libraries: [Library],
         showAudiobooks: Bool = true,
         downloads: Bool = false,
-        requests: Bool = false
+        requests: Bool = false,
+        liveTV: Bool = false
     ) -> [MacSidebarSection] {
         macSidebarSections(
             destinations: mainTabDestinations(downloadsEnabled: downloads),
             libraries: libraries,
             showAudiobooks: showAudiobooks,
-            requestsEnabled: requests
+            requestsEnabled: requests,
+            liveTVEnabled: liveTV
         )
     }
 
@@ -65,6 +67,25 @@ final class MacSidebarSectionsTests: XCTestCase {
             ids(.discover, in: sections(libraries: allLibraries, requests: true)),
             [.app(.search), .app(.recommendations), .app(.requests), .app(.calendar)]
         )
+    }
+    #endif
+
+    func testLiveTVClosesDiscoverOnlyWhileTheProfileMayUseIt() {
+        let off = ids(.discover, in: sections(libraries: allLibraries)) ?? []
+        XCTAssertFalse(off.contains(.app(.liveTV)))
+        XCTAssertEqual(ids(.discover, in: sections(libraries: allLibraries, liveTV: true)), off + [.app(.liveTV)])
+        // The guide pushed from elsewhere lights its own row.
+        XCTAssertEqual(macSidebarHighlight(selected: .app(.home), pushedRoutes: [.liveTV]), .app(.liveTV))
+    }
+
+    #if os(iOS)
+    func testTheIPadSidebarListsLiveTVAfterCalendarAndTheTabBarDoesNot() {
+        let roots = mainTabDestinations(downloadsEnabled: true)
+        XCTAssertEqual(MainTabView.withLiveTV(roots, shown: false), roots)
+        let shown = MainTabView.withLiveTV(roots, shown: true).map(\.id)
+        let calendar = shown.firstIndex(of: .app(.calendar))
+        XCTAssertEqual(calendar.map { shown[$0 + 1] }, .app(.liveTV))
+        XCTAssertEqual(shown.last, .app(.downloads))
     }
     #endif
 

@@ -83,6 +83,33 @@ final class OverlayPresetTests: XCTestCase {
         assertColor(tinted.background, dim.mixed(0.3, with: .black))
     }
 
+    /// Vibrant fills the whole badge with the accent, so a light accent needs
+    /// black text and a dark one white.
+    func testVibrantTextReadsOnEveryAccent() {
+        let vibrant = OverlayPresets.preset(.vibrant)
+        assertColor(vibrant.paint(gold).foreground, .black, "IMDb gold")
+        assertColor(vibrant.paint(OverlayColor(rgb: 1, 180, 228)).foreground, .black, "TMDB cyan")
+        assertColor(vibrant.paint(OverlayColor(rgb: 100, 116, 139)).foreground, .white, "slate")
+        assertColor(vibrant.paint(nil).foreground, .black, "the preset's own light fill")
+    }
+
+    /// Below half opacity the artwork, not the fill, is behind the text. The
+    /// presets that fill with the accent chose their text for that fill.
+    func testSeeThroughFillDrawsTextThatReadsOnTheArtwork() {
+        for id in [PresetId.classic, .vibrant, .pill] {
+            for background in ["#00000000", "#ffffff40"] {
+                let styled = OverlayPresets.preset(id).applying(OverlayStyle(background: background))
+                assertColor(styled.paint(nil).foreground, .white, "\(id) on \(background)")
+                assertColor(styled.paint(gold).foreground, .white, "\(id) with an accent on \(background)")
+                XCTAssertNotNil(styled.textShadow, "\(id) on \(background)")
+            }
+        }
+        let chosen = OverlayPresets.preset(.vibrant)
+            .applying(OverlayStyle(background: "#00000000", textColor: "#102030", shadow: false))
+        assertColor(chosen.paint(nil).foreground, OverlayColor(rgb: 16, 32, 48), "a chosen text colour stays")
+        XCTAssertNil(chosen.textShadow, "the viewer turned shadows off")
+    }
+
     func testStyleColorsYieldToTheAccentWhereThePresetPaintsIt() {
         let style = OverlayStyle(background: "#20304080", textColor: "#abcdef", borderColor: "#11223344")
         let fill = try! XCTUnwrap(OverlayColor(hex: "#20304080"))

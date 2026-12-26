@@ -529,7 +529,7 @@ final class SettingsRedesignTests: XCTestCase {
             requestIdentity: { identity },
             initialCapabilityState: .supported
         )
-        restarted.retryHeldChanges()
+        await restarted.retryHeldChanges()
         await restarted.waitForPendingSaves()
 
         let replaySteps = Array(await transport.steps().dropFirst(mark))

@@ -101,6 +101,17 @@ final class CatalogV2Tests: XCTestCase {
         return (APIv2Client(http: http, tokenStore: tokens, isUpdateRequired: { updateRequired }), tokens)
     }
 
+    func testLineupPreservesChannelModesAcrossPageBoundaries() async throws {
+        let (api, _) = try await client()
+        stub.sequence([
+            .json(200, #"{"items":[{"id":"a","name":"A"},{"id":"b","name":"B","mode":"live"}],"page":{"has_more":true,"next_cursor":"more"},"lineup_revision":"1"}"#),
+            .json(200, #"{"items":[{"id":"c","name":"C","mode":"live"},{"id":"d","name":"D"}],"lineup_revision":"1"}"#),
+        ])
+        let list = try await api.liveTVChannels()
+        XCTAssertEqual(list.items.map(\.id), ["a", "b", "c", "d"])
+        XCTAssertEqual(list.items.map(\.isLive), [false, true, true, false])
+    }
+
     // MARK: Ownership fences
 
     func testCatalogPagesRetainFullOwnerAtCaptureAndContinuation() async throws {

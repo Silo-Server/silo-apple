@@ -660,6 +660,17 @@ final class PlaybackMediaTransportTests: XCTestCase {
         XCTAssertTrue(PlaybackMediaTransport.carriesEstimate(on: .direct, source: observed))
     }
 
+    /// A channel goes on while its start waits, and a viewer changing
+    /// channels waits on every step.
+    func testAChannelsStartWaitsForNoDirectPath() {
+        func start(airPlay: Bool = false) -> PlaybackTransportChoice {
+            .forStart(watchParty: false, airPlayRoute: airPlay, directOnly: false, channel: true)
+        }
+        XCTAssertEqual(start(), .advisedNow)
+        XCTAssertEqual(start(airPlay: true), .fixed(.regular))
+        XCTAssertEqual(PlaybackTransportChoice.forReplan(viewerAsked: true, watchParty: false, start: start()), .advisedNow)
+    }
+
     /// The error screen says what happened and its button switches the
     /// Connection path to Automatic, whatever else the failure allows.
     @MainActor

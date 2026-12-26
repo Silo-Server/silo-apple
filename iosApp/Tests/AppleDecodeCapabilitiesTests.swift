@@ -306,22 +306,30 @@ final class AppleDecodeCapabilitiesTests: XCTestCase {
         )
     }
 
-    func testOriginalFileListsClaimWhatTheEnginePlaysAndLeaveOutASF() {
+    func testEngineDeclarationCoversPinnedAetherFFmpegManifest() {
+        let video = Set(AppleDecodeCapabilities.aetherOriginalHTTPVideoCodecs)
         let audio = Set(AppleDecodeCapabilities.aetherOriginalHTTPAudioCodecs)
         let containers = Set(AppleDecodeCapabilities.aetherOriginalHTTPContainers)
 
-        // The most common files. Without these the server converts them.
-        XCTAssertTrue(AppleDecodeCapabilities.aetherOriginalHTTPVideoCodecs.contains("h264"))
-        XCTAssertTrue(audio.isSuperset(of: ["aac", "ac3", "flac"]))
-        XCTAssertTrue(containers.contains("mp4"))
-        // Without it, an M2TS file with LPCM audio goes through a transcode.
-        XCTAssertTrue(audio.contains("pcm_bluray"))
+        XCTAssertEqual(video, Set([
+            "h264", "hevc", "av1", "vp9", "vp8", "mpeg4", "mpeg2video", "vc1",
+            "qtrle", "msmpeg4v1", "msmpeg4v2", "msmpeg4v3", "wmv1", "wmv2", "wmv3",
+        ]))
+        XCTAssertEqual(audio, Set([
+            "aac", "ac3", "eac3", "mp3", "mp2", "flac", "opus", "vorbis", "alac",
+            "truehd", "mlp", "dts", "dca", "dts-hd", "dtshd", "pcm", "pcm_s16le",
+            "pcm_s24le", "pcm_f32le", "pcm_bluray",
+        ]))
+        XCTAssertEqual(containers, Set([
+            "mp4", "m4v", "mov", "mkv", "matroska", "avi", "mpegts", "ts", "m2ts",
+            "mts", "3gp", "3g2", "mpeg", "vob", "ogg", "webm", "flv", "mp3", "aac",
+            "m4a", "m4b", "flac", "alac", "wav", "opus",
+        ]))
+        XCTAssertFalse(containers.contains("asf"))
         // The scanner normalizes MPEG program streams (`.mpg`/`.vob`) to
         // `mpeg`; without that token DVD-class sources could never take
-        // `original_http` despite the mpeg2video claim.
+        // `original_http` despite the mpeg2video claim above.
         XCTAssertTrue(containers.contains("mpeg"))
-        // ASF waits until its audio has been checked too (#299).
-        XCTAssertFalse(containers.contains("asf"))
     }
 
     func testAppleTVHDDeclaresItsHardwareLevelForStreamPlanning() throws {
