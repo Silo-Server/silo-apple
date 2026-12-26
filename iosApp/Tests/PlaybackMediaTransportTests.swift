@@ -663,6 +663,8 @@ final class PlaybackMediaTransportTests: XCTestCase {
         }
     }
 
+    // AetherAudioSessionOwnership.stopMixing is declared under #if os(iOS).
+    #if os(iOS)
     /// iOS keeps what mixes with other apps off the lock screen, and the
     /// remotes leave the session mixing.
     @MainActor
@@ -678,6 +680,7 @@ final class PlaybackMediaTransportTests: XCTestCase {
         XCTAssertEqual(session.category, .playback)
         XCTAssertFalse(session.categoryOptions.contains(.mixWithOthers))
     }
+    #endif
 
     /// A seek that needs a new stream brings that one's timeline first. The
     /// outgoing stream's last tick, placed on it, showed a time far off.
@@ -699,6 +702,8 @@ final class PlaybackMediaTransportTests: XCTestCase {
         XCTAssertEqual(ticks, [0.5])
     }
 
+    // AirPlayRoute and AirPlayPlayback are declared under #if os(iOS).
+    #if os(iOS)
     /// With no other app playing, a device is chosen as one for films.
     @MainActor
     func testTheAirPlayListIsForFilmsWithNoOtherAppPlaying() async throws {
@@ -826,6 +831,7 @@ final class PlaybackMediaTransportTests: XCTestCase {
         XCTAssertFalse(model.aetherPlaybackController.shouldPlayWhenReady)
         XCTAssertTrue(AirPlayPlayback.shared.player === model, "the bar still offers it")
     }
+    #endif
 
     /// A receiver fetches the media itself: the account's credential stays
     /// here, and an address only this device can reach is refused.
