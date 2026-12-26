@@ -33,7 +33,7 @@ enum MobileSpinnerPlacement: PreferenceKey {
     }
 }
 
-private enum PlayerSheet: Identifiable {
+enum PlayerSheet: Identifiable {
     case audio, subtitles, playback
     var id: Self { self }
 }
@@ -514,66 +514,18 @@ struct MobilePlayerControls: View {
 
     // MARK: - Center
 
-    /// Play/pause is the largest control, flanked by smaller skips — the
-    /// same 64/52pt hierarchy and 48pt spacing as the Android phone player.
     private var centerCluster: some View {
-        HStack(spacing: 48) {
-            Button {
-                viewModel.skipBackward()
-            } label: {
-                Image(systemName: SeekIntervalLabel.symbolName(.backward, seconds: viewModel.skipIntervals.backward))
-                    .font(.system(size: 24, weight: .medium))
-                    .foregroundStyle(.white)
-                    .frame(width: Self.skipButtonSize, height: Self.skipButtonSize)
-            }
-            .buttonStyle(MobilePlayerGlassButtonStyle(size: Self.skipButtonSize))
-            .accessibilityLabel(SeekIntervalLabel.accessibilityLabel(.backward, seconds: viewModel.skipIntervals.backward))
-            .accessibilityIdentifier("player.skip-back")
-            .disabled(!viewModel.canRequestSeek)
-
-            // Still play/pause while it shows the spinner.
-            Button {
-                viewModel.togglePlayPause()
-            } label: {
-                Group {
-                    if showsLoadingSpinner {
-                        ProgressView()
-                            .progressViewStyle(.circular)
-                            .tint(.black.opacity(0.85))
-                            .scaleEffect(1.4)
-                    } else {
-                        Image(systemName: viewModel.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 28, weight: .semibold))
-                            .foregroundStyle(.black.opacity(0.85))
-                            // play.fill reads left-heavy inside a circle;
-                            // nudge it toward the optical center.
-                            .offset(x: viewModel.isPlaying ? 0 : 2)
-                    }
-                }
-                .frame(width: Self.playButtonSize, height: Self.playButtonSize)
-            }
-            .buttonStyle(MobilePlayerGlassButtonStyle(tint: .white.opacity(0.9), size: Self.playButtonSize))
-            .accessibilityLabel(Text(viewModel.isPlaying
-                ? LocalizedStringResource.playerControlsPause
-                : .playerControlsPlay))
-            .accessibilityValue(showsLoadingSpinner ? Text(.commonLoading) : Text(verbatim: ""))
-            .accessibilityIdentifier("player.play-pause")
-            .disabled(!viewModel.canRequestPlayPause)
-
-            Button {
-                viewModel.skipForward()
-            } label: {
-                Image(systemName: SeekIntervalLabel.symbolName(.forward, seconds: viewModel.skipIntervals.forward))
-                    .font(.system(size: 24, weight: .medium))
-                    .foregroundStyle(.white)
-                    .frame(width: Self.skipButtonSize, height: Self.skipButtonSize)
-            }
-            .buttonStyle(MobilePlayerGlassButtonStyle(size: Self.skipButtonSize))
-            .accessibilityLabel(SeekIntervalLabel.accessibilityLabel(.forward, seconds: viewModel.skipIntervals.forward))
-            .accessibilityIdentifier("player.skip-forward")
-            .disabled(!viewModel.canRequestSeek)
-        }
-        .mediaLayoutDirection()
+        MobilePlayerCenterCluster(
+            isPlaying: viewModel.isPlaying,
+            showsLoadingSpinner: showsLoadingSpinner,
+            skipIntervals: viewModel.skipIntervals,
+            canSkipBackward: viewModel.canRequestSeek,
+            canSkipForward: viewModel.canRequestSeek,
+            canPlayPause: viewModel.canRequestPlayPause,
+            skipBackward: { viewModel.skipBackward() },
+            togglePlayPause: { viewModel.togglePlayPause() },
+            skipForward: { viewModel.skipForward() }
+        )
     }
 
     static let playButtonSize: CGFloat = 64
@@ -687,20 +639,104 @@ struct MobilePlayerControls: View {
     }
 }
 
+/// Play/pause is the largest control, flanked by smaller skips — the
+/// same 64/52pt hierarchy and 48pt spacing as the Android phone player.
+struct MobilePlayerCenterCluster: View {
+    let isPlaying: Bool
+    var showsLoadingSpinner = false
+    let skipIntervals: SeekIntervalPair
+    let canSkipBackward: Bool
+    let canSkipForward: Bool
+    let canPlayPause: Bool
+    let skipBackward: () -> Void
+    let togglePlayPause: () -> Void
+    let skipForward: () -> Void
+
+    var body: some View {
+        HStack(spacing: 48) {
+            skipButton(.backward, action: skipBackward)
+                .accessibilityIdentifier("player.skip-back")
+                .disabled(!canSkipBackward)
+
+            // Still play/pause while it shows the spinner.
+            Button(action: togglePlayPause) {
+                Group {
+                    if showsLoadingSpinner {
+                        ProgressView()
+                            .progressViewStyle(.circular)
+                            .tint(.black.opacity(0.85))
+                            .scaleEffect(1.4)
+                    } else {
+                        Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 28, weight: .semibold))
+                            .foregroundStyle(.black.opacity(0.85))
+                            // play.fill reads left-heavy inside a circle;
+                            // nudge it toward the optical center.
+                            .offset(x: isPlaying ? 0 : 2)
+                    }
+                }
+                .frame(width: MobilePlayerControls.playButtonSize, height: MobilePlayerControls.playButtonSize)
+            }
+            .buttonStyle(MobilePlayerGlassButtonStyle(tint: .white.opacity(0.9), size: MobilePlayerControls.playButtonSize))
+            .accessibilityLabel(Text(isPlaying
+                ? LocalizedStringResource.playerControlsPause
+                : .playerControlsPlay))
+            .accessibilityValue(showsLoadingSpinner ? Text(.commonLoading) : Text(verbatim: ""))
+            .accessibilityIdentifier("player.play-pause")
+            .disabled(!canPlayPause)
+
+            skipButton(.forward, action: skipForward)
+                .accessibilityIdentifier("player.skip-forward")
+                .disabled(!canSkipForward)
+        }
+        .mediaLayoutDirection()
+    }
+
+    private func skipButton(_ direction: SeekDirection, action: @escaping () -> Void) -> some View {
+        let seconds = skipIntervals[direction]
+        return Button(action: action) {
+            Image(systemName: SeekIntervalLabel.symbolName(direction, seconds: seconds))
+                .font(.system(size: 24, weight: .medium))
+                .foregroundStyle(.white)
+                .frame(width: MobilePlayerControls.skipButtonSize, height: MobilePlayerControls.skipButtonSize)
+        }
+        .buttonStyle(MobilePlayerGlassButtonStyle(size: MobilePlayerControls.skipButtonSize))
+        .accessibilityLabel(SeekIntervalLabel.accessibilityLabel(direction, seconds: seconds))
+    }
+}
+
 /// The clocks stay above the ends of the track, independent of the menu widths.
-private struct MobilePlayerTimeline: View {
+struct MobilePlayerTimeline: View {
     let viewModel: PlayerViewModel
     @Binding var showsRemainingTime: Bool
     /// The side column with the camera beside the buttons, which stay out of
     /// it. The track runs above the camera, across the column.
-    let cameraColumn: StatusColumnLayout?
-    let open: (PlayerSheet) -> Void
-    var openRooms: (() -> Void)?
+    private let cameraColumn: StatusColumnLayout?
+    /// Opens a menu from the pills under the track. Nil without them, as in
+    /// the live player, which has pills of its own.
+    private let open: ((PlayerSheet) -> Void)?
+    private let openRooms: (() -> Void)?
     /// Set only while a finger drags the scrub bar. Skip buttons and
     /// hold-seek also set `isScrubbing`, but they shouldn't play chapter ticks
     /// or change scrub speed.
     @GestureState private var scrubDrag: MobileScrubDrag?
+    @State private var ownsTimelineScrub = false
     @Environment(\.locale) private var locale
+
+    init(viewModel: PlayerViewModel, showsRemainingTime: Binding<Bool>) {
+        self.init(viewModel: viewModel, showsRemainingTime: showsRemainingTime, cameraColumn: nil, open: nil, openRooms: nil)
+    }
+
+    fileprivate init(
+        viewModel: PlayerViewModel, showsRemainingTime: Binding<Bool>, cameraColumn: StatusColumnLayout?,
+        open: ((PlayerSheet) -> Void)?, openRooms: (() -> Void)?
+    ) {
+        self.viewModel = viewModel
+        _showsRemainingTime = showsRemainingTime
+        self.cameraColumn = cameraColumn
+        self.open = open
+        self.openRooms = openRooms
+    }
 
     /// The bubble grows upward from the top of the bar's touch strip.
     private static let scrubBubbleGap: CGFloat = 16
@@ -728,23 +764,22 @@ private struct MobilePlayerTimeline: View {
                     // Losing seek permission can cancel a drag without onEnded.
                     if !allowed { cancelPreview() }
                 }
-            ViewThatFits(in: .horizontal) {
-                actions(labeled: true)
-                // The next episode button is known by its symbol, so it gives
-                // up its name before the menus lose anything.
-                actions(labeled: true, namesNextEpisode: false)
-                actions(labeled: true, symbols: false, namesNextEpisode: false)
-                actions(labeled: false, namesNextEpisode: false)
+            if let open {
+                MobilePlayerActionRow(viewModel: viewModel, open: open, openRooms: openRooms)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .mediaLayoutDirection()
+                    .padding(cameraColumn?.edgeSet ?? [], cameraColumn?.width)
+                    .opacity(viewModel.showsScrubPreview ? 0.12 : 1)
             }
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .mediaLayoutDirection()
-            .padding(cameraColumn?.edgeSet ?? [], cameraColumn?.width)
-            .opacity(viewModel.showsScrubPreview ? 0.12 : 1)
         }
+        .onChange(of: scrubDrag == nil) { _, ended in
+            if ended { cancelTimelineDrag() }
+        }
+        .onDisappear { cancelTimelineDrag() }
         .onAppear {
             // A provider may have been added since the last lookup. Even a
             // file with no tracks must be able to acquire subtitles.
-            if viewModel.subtitleTracks.isEmpty, viewModel.subtitleSearchVisible,
+            if open != nil, viewModel.subtitleTracks.isEmpty, viewModel.subtitleSearchVisible,
                !viewModel.subtitleSearchEnabled {
                 viewModel.refreshSubtitleProviders()
             }
@@ -761,7 +796,8 @@ private struct MobilePlayerTimeline: View {
             now: now,
             remaining: remaining,
             speed: viewModel.nominalPlaybackSpeed,
-            locale: locale
+            locale: locale,
+            timeZone: playerClockZone(viewModel)
         ) : time
 
         return HStack(alignment: .bottom, spacing: 0) {
@@ -796,25 +832,51 @@ private struct MobilePlayerTimeline: View {
         .minimumScaleFactor(0.8)
         .mediaLayoutDirection()
     }
+}
 
-    private func actions(labeled: Bool, symbols: Bool = true, namesNextEpisode: Bool = true) -> some View {
-        HStack(spacing: 8) {
+struct MobilePlayerActionRow: View {
+    let viewModel: PlayerViewModel
+    let open: (PlayerSheet) -> Void
+    let openRooms: (() -> Void)?
+    @Environment(\.locale) private var locale
+
+    private enum Presentation {
+        case full, compactNext, textMenus, namedDevices, icons
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            actions(.full)
+            actions(.compactNext)
+            actions(.textMenus)
+            actions(.namedDevices)
+            actions(.icons)
+        }
+    }
+
+    private func actions(_ presentation: Presentation) -> some View {
+        let labeled = presentation != .namedDevices && presentation != .icons
+        let symbols = presentation != .textMenus
+        let namesDevices = presentation != .icons
+        return HStack(spacing: 8) {
             if viewModel.canPlayNextEpisode {
-                nextEpisodeButton(labeled: namesNextEpisode)
+                nextEpisodeButton(labeled: presentation == .full)
             }
             if let openRooms {
-                // It keeps its name when the others have only their symbols.
                 Button(action: openRooms) {
                     HStack(spacing: 6) {
                         if symbols {
                             Image(systemName: SiloRemoteRoomsButton.symbol).font(.system(size: 15, weight: .medium))
                         }
-                        Text(.remoteDevicesTitle).font(.subheadline.weight(.semibold)).lineLimit(1)
+                        if namesDevices {
+                            Text(.remoteDevicesTitle).font(.subheadline.weight(.semibold)).lineLimit(1)
+                        }
                     }
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, namesDevices ? 14 : 0)
                 }
                 .buttonStyle(MobilePlayerGlassButtonStyle(size: 48))
+                .accessibilityLabel(Text(.remoteDevicesTitle))
                 .accessibilityIdentifier("player.remote-devices")
             }
             if viewModel.audioTracks.count > 1 {
@@ -884,7 +946,9 @@ private struct MobilePlayerTimeline: View {
             ""
         }
     }
+}
 
+extension MobilePlayerTimeline {
     private func statusChip(systemImage: String, text: String) -> some View {
         HStack(spacing: 5) {
             Image(systemName: systemImage)
@@ -958,6 +1022,15 @@ private struct MobilePlayerTimeline: View {
                     opacity: 0.45
                 )
 
+                // Where the channel is: the bar cannot be dragged past it.
+                if let live = viewModel.liveChannelPosition, viewModel.duration > 0 {
+                    Capsule()
+                        .fill(Color.red)
+                        .frame(width: 3, height: barHeight + 8)
+                        .offset(x: width * min(max(live / viewModel.duration, 0), 1) - 1.5)
+                        .accessibilityHidden(true)
+                }
+
                 if viewModel.canBeginScrub {
                     Circle()
                         .fill(.white)
@@ -982,11 +1055,14 @@ private struct MobilePlayerTimeline: View {
                         // seek so it can't land under the finger.
                         if startsDrag || !viewModel.isScrubbing {
                             viewModel.beginScrub(fraction: next.fraction)
+                            ownsTimelineScrub = true
                         } else {
                             viewModel.updateScrub(fraction: next.fraction)
                         }
                     }
                     .onEnded { _ in
+                        guard ownsTimelineScrub else { return }
+                        ownsTimelineScrub = false
                         if viewModel.canBeginScrub {
                             viewModel.endScrub()
                         } else {
@@ -1036,6 +1112,13 @@ private struct MobilePlayerTimeline: View {
             }
         }
         .frame(height: 48)
+    }
+
+    /// A drag that ended without `onEnded`, or whose timeline went away.
+    private func cancelTimelineDrag() {
+        guard ownsTimelineScrub else { return }
+        ownsTimelineScrub = false
+        if viewModel.isScrubbing { viewModel.cancelScrub() }
     }
 
     private func cancelPreview() {

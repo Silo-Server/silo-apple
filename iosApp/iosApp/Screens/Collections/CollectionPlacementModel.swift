@@ -972,7 +972,6 @@ final class AddToCollectionModel {
     }
 
     private func invalidateMembership(_ id: String, notify: Bool = true) {
-        ResponseCache.shared.remove(CacheKey.collectionItems(id))
         ResponseCache.shared.removeAll(withPrefix: CacheKey.catalogCollectionItems(id))
         ResponseCache.shared.remove(CacheKey.collections)
         HomeSectionsEditorModel.refreshCollectionMembership(collectionId: id, postCollectionItemsChange: notify)

@@ -55,6 +55,12 @@ extension Route {
             return "changeAccount"
         case .watchParty:
             return "watchParty"
+        case .calendar:
+            return "calendar"
+        case .liveTV:
+            return "liveTV"
+        case .liveChannel:
+            return "liveChannel"
         case .requestsHub:
             return "requestsHub"
         case .requestDetail:

@@ -296,6 +296,11 @@ enum SiloMediaType {
         episodes.contains(normalized(type))
     }
 
+    /// A local trailer, featurette or other extra of a movie or series.
+    static func isExtra(_ type: String) -> Bool {
+        normalized(type) == "extra"
+    }
+
     /// Leaf media that can be handed directly to the player.
     static func isDirectlyPlayable(_ type: String) -> Bool {
         playable.contains(normalized(type))
