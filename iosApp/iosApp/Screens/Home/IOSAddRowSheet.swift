@@ -245,9 +245,10 @@ private struct IOSConfigureRecipeRowView: View {
             _rotationCadence = State(initialValue: cadence)
         }
         if let themes = params["enabled_themes"]?.arrayValue {
-            let keys = themes.compactMap(\.stringValue)
-            if !keys.isEmpty {
-                _enabledSeasonalThemes = State(initialValue: Set(keys))
+            // Family Movie Night's own theme is not a holiday the viewer can pick.
+            let holidays = Set(themes.compactMap(\.stringValue)).intersection(AddRowCatalog.defaultHolidayThemeKeys)
+            if !holidays.isEmpty {
+                _enabledSeasonalThemes = State(initialValue: holidays)
             }
         }
     }
@@ -1402,7 +1403,7 @@ private struct IOSLibraryFilterPickerView: View {
                         }
                     } label: {
                         HStack(spacing: 12) {
-                            Image(systemName: symbol(for: library))
+                            Image(systemName: library.filledNavigationIcon)
                                 .foregroundStyle(Color.siloSecondaryText)
                                 .frame(width: 22)
                             Text(verbatim: library.name)
@@ -1430,12 +1431,6 @@ private struct IOSLibraryFilterPickerView: View {
         #if os(iOS)
         .sensoryFeedback(.selection, trigger: hapticCount)
         #endif
-    }
-
-    private func symbol(for library: Library) -> String {
-        if library.isAudiobookLibrary { return "books.vertical.fill" }
-        if library.isSeriesLibrary { return "tv.fill" }
-        return "film.stack.fill"
     }
 }
 

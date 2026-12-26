@@ -214,6 +214,8 @@ final class AppRouter {
     /// Add Profile was chosen in the profile menu and its new-profile form
     /// is up (`AddProfileFromMenuModifier`).
     var addProfileRequest: AddProfileRequest?
+    /// Reads the profile list before Add Profile shows, or after it closes.
+    @ObservationIgnored var addProfileLookup: Task<Void, Never>?
     /// The profile menu's profile and account switcher is up
     /// (`ProfileSwitcherModifier`; not on Apple TV).
     var isProfileSwitcherPresented = false

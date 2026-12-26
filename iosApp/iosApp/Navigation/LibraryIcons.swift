@@ -42,6 +42,12 @@ extension Library {
         LibraryIcon.forMediaType(type)
     }
 
+    /// The filled symbol, for lists whose other icons are filled. Every kind
+    /// but music has one.
+    var filledNavigationIcon: String {
+        isMusicLibrary ? navigationIcon : navigationIcon + ".fill"
+    }
+
     /// The symbol for a selected sidebar row. Only the stacked symbols
     /// (mixed and unknown kinds) fill; media-type symbols keep their outline
     /// so a selected row reads the same as the rest of its group.
