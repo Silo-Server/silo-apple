@@ -1,4 +1,3 @@
-#if os(macOS)
 import AppKit
 import SwiftUI
 
@@ -299,4 +298,3 @@ struct MacSettingsSceneView: View {
         NSApp.activate(ignoringOtherApps: true)
     }
 }
-#endif

@@ -119,7 +119,6 @@ class ServerSetupViewModel {
     }
 
     /// Validate the server URL and determine whether setup or login is needed.
-    @MainActor
     func connect(router: AppRouter) async {
         guard !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             error = FormError(AppLanguage.string(.setupErrorEmpty))
@@ -361,7 +360,7 @@ class ServerSetupViewModel {
             candidates.append(try makeURL(scheme: "http", host: parsed.host, port: Self.nativeServerPort, path: parsed.path))
         }
 
-        return unique(candidates)
+        return candidates
     }
 
     private func candidateSchemes(parsedScheme: String?) -> [String] {
@@ -394,7 +393,7 @@ class ServerSetupViewModel {
                 schemeOverride: parsedScheme,
                 host: parsedHost,
                 portOverride: parsedPort,
-                path: normalizedPath(components.percentEncodedPath)
+                path: components.percentEncodedPath
             )
         }
 
@@ -410,13 +409,6 @@ class ServerSetupViewModel {
             throw ServerSetupValidationError.invalidPort
         }
         return String(intValue)
-    }
-
-    private func normalizedPath(_ path: String) -> String {
-        guard !path.isEmpty, path != "/" else { return "" }
-        var normalized = path
-        while normalized.hasSuffix("/") { normalized.removeLast() }
-        return normalized
     }
 
     private func makeURL(scheme: String, host: String, port: String?, path: String) throws -> String {
@@ -435,11 +427,6 @@ class ServerSetupViewModel {
 
     private func isDefaultPort(_ port: String, for scheme: String) -> Bool {
         (scheme == "https" && port == "443") || (scheme == "http" && port == "80")
-    }
-
-    private func unique(_ values: [String]) -> [String] {
-        var seen = Set<String>()
-        return values.filter { seen.insert($0).inserted }
     }
 }
 

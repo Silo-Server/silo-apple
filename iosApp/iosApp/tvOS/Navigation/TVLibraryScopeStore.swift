@@ -23,15 +23,11 @@ import Foundation
 final class TVLibraryScopeStore {
     static let shared = TVLibraryScopeStore()
 
-    private let defaults: SharedDefaults
+    private let defaults = SharedDefaults.shared
     /// Choices already read or written this session, by defaults key. The
     /// top menu resolves every type's scope on each body pass, and this store
     /// is the only writer of these keys.
     private var cache: [String: Int?] = [:]
-
-    init(defaults: SharedDefaults = .shared) {
-        self.defaults = defaults
-    }
 
     /// The persisted library id for `type` under the active profile, or
     /// `nil` if nothing has been chosen yet (cold start).

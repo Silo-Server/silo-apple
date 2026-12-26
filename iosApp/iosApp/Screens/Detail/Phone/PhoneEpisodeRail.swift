@@ -784,8 +784,9 @@ struct PhoneEpisodeCard: View {
     }
 
     private var accessibilityDescription: String {
-        PhoneEpisodeFormatting.accessibilityDescription(
-            for: episode, isCurrent: isCurrent, episodeLabels: episodeLabels, locale: locale
+        episodeRailAccessibilityLabel(
+            for: episode, isCurrent: isCurrent, isPlayed: episode.userData?.played == true,
+            episodeLabels: episodeLabels, locale: locale
         )
     }
 

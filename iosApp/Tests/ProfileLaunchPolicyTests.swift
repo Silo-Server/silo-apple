@@ -1023,7 +1023,7 @@ final class ProfileLaunchMigrationTests: XCTestCase {
         let localAccountID = "local-account-a"
         XCTAssertTrue(preferences.adoptLegacyServerMemory(owners: [serverID: localAccountID]))
         XCTAssertEqual(
-            preferences.resolution(forAccount: localAccountID, accountEpoch: accountEpoch, hasStoredProfileToken: false),
+            preferences.state.resolution(forAccount: localAccountID, accountEpoch: accountEpoch, hasStoredProfileToken: false),
             .restore(RememberedProfile(profileID: "profile-a", requiredPINAtSelection: false, accountEpoch: accountEpoch))
         )
     }

@@ -130,6 +130,8 @@ struct SectionCatalogTarget: Hashable {
     /// The row's card shape, so the page's first-load placeholders match
     /// the cards: square for a row of audiobooks.
     var cardAspect: MediaCardAspect = .poster
+    /// The row lists one collection's titles, so the page can shuffle it.
+    var isCollection: Bool = false
 
     func displayTitle(in locale: Locale) -> String {
         AppLanguage.serverText(title, key: titleKey, args: titleArgs, language: AppLanguage.language(of: locale))
@@ -141,7 +143,8 @@ extension SectionCatalogTarget {
         self.init(
             scope: scope, sectionId: section.id, title: section.title, mediaScope: mediaScope,
             titleKey: section.titleKey, titleArgs: section.titleArgs,
-            cardAspect: SectionRow.layout(for: section) == .square ? .square : .poster
+            cardAspect: SectionRow.layout(for: section) == .square ? .square : .poster,
+            isCollection: section.sectionType == ResolvedSection.collectionType
         )
     }
 }

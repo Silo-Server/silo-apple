@@ -56,7 +56,7 @@ final class TVSignInTests: XCTestCase {
         XCTAssertEqual(TVSignInPresentation.host(of: "http://192.168.1.4:8090/"), "192.168.1.4:8090")
         XCTAssertEqual(TVSignInPresentation.host(of: " 192.168.1.4:8090/silo?x=1"), "192.168.1.4:8090")
         XCTAssertEqual(TVSignInPresentation.host(of: "https://silo.example.com"), "silo.example.com")
-        XCTAssertEqual(TVSignInPresentation.qrAccessibilityPrefix(typedURL: "silo.example.com/activate"),
+        XCTAssertEqual(TVSignInPresentation.qrAccessibilityLabel(typedURL: "silo.example.com/activate", spokenCode: ""),
             "Sign-in QR code. Or go to silo.example.com slash activate and enter ")
 
         func line(_ status: QRLoginViewModel.Status, renewed: Bool = false) -> String? {

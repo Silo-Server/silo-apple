@@ -96,7 +96,6 @@ final class UICustomizationPreferencesTests: XCTestCase {
             airDate: nil,
             airTime: nil,
             airAt: nil,
-            airTimezone: nil,
             localAirDate: nil,
             posterUrl: nil,
             posterThumbhash: nil,
@@ -149,7 +148,6 @@ final class UICustomizationPreferencesTests: XCTestCase {
             airDate: nil,
             airTime: nil,
             airAt: nil,
-            airTimezone: nil,
             localAirDate: nil,
             posterUrl: nil,
             posterThumbhash: nil,
@@ -454,7 +452,6 @@ final class UICustomizationPreferencesTests: XCTestCase {
             requestIdentity: { testRequestIdentity(for: cacheKey) }
         )
         XCTAssertEqual(preferences.cardPresentation, CardPresentationPreference(posterSize: .large))
-        XCTAssertTrue(preferences.cardPresentationUsesFamilyOverride)
         XCTAssertFalse(preferences.hasHeldChanges, "held top-menu changes are dropped, not shown")
 
         await preferences.refresh()
@@ -657,7 +654,6 @@ final class UICustomizationPreferencesTests: XCTestCase {
         }
         XCTAssertTrue(preferences.hasHeldChanges, "the change is held once the bound runs out")
         XCTAssertEqual(preferences.syncErrorMessage, HeldSettingChange.message)
-        XCTAssertFalse(preferences.hasArmedOutboxRetry, "no retry after the bound")
         let heldSteps = await transport.steps()
         XCTAssertEqual(
             heldSteps,
@@ -1016,53 +1012,47 @@ final class UICustomizationPreferencesTests: XCTestCase {
             UserDefaults().removePersistentDomain(forName: standardName)
         }
 
+        // Saved by a build whose settings could still reset this family's card
+        // row, before the server took the delete.
         let defaults = SharedDefaults(suite: suite, standard: standard)
         let cacheKey = testCacheKey(family: "mobile")
-        let transport = FakeUICustomizationTransport(
-            rows: [
-                try .init(
-                    .uiCardPresentation,
-                    .profileClient,
-                    encoding: CardPresentationPreference(posterSize: .compact)
-                ),
+        let cache: [String: Any] = [
+            "cardPresentation": [
+                "poster_size": "compact",
+                "caption": "title_metadata",
             ],
-            persistsPuts: false
+            "supportProjection": "supported",
+            "pendingDeletes": [
+                "\(SettingKey.uiCardPresentation.rawValue)|profile_client": [
+                    "scope": "profile_client",
+                    "operationId": "card-reset",
+                    "retry": ["failedAttempts": 1, "isHeld": false],
+                ],
+            ],
+        ]
+        defaults.set(
+            try JSONSerialization.data(withJSONObject: cache, options: [.sortedKeys]),
+            forKey: cacheKey
         )
-        await transport.fail(.deletes)
-        let preferences = UICustomizationPreferences(
-            defaults: defaults,
-            transport: transport,
-            cacheKey: { cacheKey },
-            requestIdentity: { testRequestIdentity(for: cacheKey) }
-        )
-
-        await preferences.refresh()
-        XCTAssertTrue(preferences.cardPresentationUsesFamilyOverride)
-        XCTAssertEqual(preferences.cardPresentation, CardPresentationPreference(posterSize: .compact))
-
-        let mark = await transport.steps().count
-        preferences.resetCardPresentationToInherited()
-        await transport.waitForStarted(.delete, count: 1)
-        await transport.stopFailing(.deletes)
-
+        let transport = FakeUICustomizationTransport(rows: [
+            try .init(.uiCardPresentation, .profileClient, encoding: CardPresentationPreference(posterSize: .compact)),
+        ])
         let restarted = UICustomizationPreferences(
             defaults: defaults,
             transport: transport,
             cacheKey: { cacheKey },
             requestIdentity: { testRequestIdentity(for: cacheKey) }
         )
+        XCTAssertEqual(restarted.cardPresentation, CardPresentationPreference(posterSize: .compact))
+
         await restarted.refresh()
 
-        let steps = Array(await transport.steps().dropFirst(mark))
-        let deleteScopes = await transport.calls(.delete).compactMap(\.scope)
+        let steps = await transport.steps()
         XCTAssertEqual(steps, [
-            .delete(.uiCardPresentation, .profileClient, .failed),
             .delete(.uiCardPresentation, .profileClient, .succeeded),
             .read(.succeeded),
         ])
-        XCTAssertEqual(deleteScopes, [.profileClient, .profileClient])
         XCTAssertEqual(restarted.cardPresentation, .standard)
-        XCTAssertFalse(restarted.cardPresentationUsesFamilyOverride)
         XCTAssertNil(restarted.syncErrorMessage)
     }
 
@@ -1113,7 +1103,7 @@ final class UICustomizationPreferencesTests: XCTestCase {
         XCTAssertFalse(preferences.isSaving)
     }
 
-    func testFailedDeviceDeleteKeepsTheOverrideAndReplaysAfterRestart() async throws {
+    func testFailedDeviceDeleteKeepsTheChoiceAndReplaysAfterRestart() async throws {
         let suiteName = "ui-customization-device-delete-suite-\(UUID().uuidString)"
         let standardName = "ui-customization-device-delete-standard-\(UUID().uuidString)"
         let suite = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -1126,8 +1116,7 @@ final class UICustomizationPreferencesTests: XCTestCase {
         let cacheKey = testCacheKey(family: "tv")
         let defaults = SharedDefaults(suite: suite, standard: standard)
         let transport = FakeUICustomizationTransport(
-            rows: try deviceOverrideRows(),
-            persistsPuts: false
+            rows: try deviceOverrideRows()
         )
         await transport.fail(.delete(.uiCardPresentation))
         let preferences = UICustomizationPreferences(
@@ -1140,14 +1129,14 @@ final class UICustomizationPreferencesTests: XCTestCase {
         await preferences.refresh()
         XCTAssertTrue(preferences.cardPresentationUsesDeviceOverride)
 
-        preferences.useFamilySettings()
+        preferences.setPosterSize(.large)
         guard await eventually({ !preferences.isSaving }) else { return XCTFail("the device delete never settled") }
 
-        XCTAssertTrue(
-            preferences.cardPresentationUsesDeviceOverride,
-            "the failed device delete must keep its effective value and source"
+        XCTAssertEqual(
+            preferences.cardPresentation,
+            CardPresentationPreference(posterSize: .large),
+            "a failed device delete must not undo the size just chosen"
         )
-        XCTAssertEqual(preferences.cardPresentation, CardPresentationPreference(posterSize: .compact))
         XCTAssertNotNil(preferences.syncErrorMessage)
 
         await transport.stopFailing()
@@ -1167,7 +1156,7 @@ final class UICustomizationPreferencesTests: XCTestCase {
             "restart must replay the failed device delete"
         )
         XCTAssertFalse(restarted.cardPresentationUsesDeviceOverride)
-        XCTAssertEqual(restarted.cardPresentation, .standard)
+        XCTAssertEqual(restarted.cardPresentation, CardPresentationPreference(posterSize: .large))
     }
 
     func testDeviceDeleteReadFailureRemainsDurableUntilRestartReconcilesIt() async throws {
@@ -1183,8 +1172,7 @@ final class UICustomizationPreferencesTests: XCTestCase {
         let cacheKey = testCacheKey(family: "tv")
         let defaults = SharedDefaults(suite: suite, standard: standard)
         let transport = FakeUICustomizationTransport(
-            rows: try deviceOverrideRows(),
-            persistsPuts: false
+            rows: try deviceOverrideRows()
         )
         let preferences = UICustomizationPreferences(
             defaults: defaults,
@@ -1196,12 +1184,13 @@ final class UICustomizationPreferencesTests: XCTestCase {
         await preferences.refresh()
         // The delete lands, but the read of the value underneath it fails.
         await transport.fail(.reads, times: 1)
-        preferences.useFamilySettings()
+        preferences.setPosterSize(.large)
         guard await eventually({ !preferences.isSaving }) else { return XCTFail("the device delete never settled") }
 
-        XCTAssertTrue(
-            preferences.cardPresentationUsesDeviceOverride,
-            "a successful delete without its inherited value must retain the safe cached pair"
+        XCTAssertEqual(
+            preferences.cardPresentation,
+            CardPresentationPreference(posterSize: .large),
+            "a failed read after the delete must not undo the size just chosen"
         )
         XCTAssertNotNil(preferences.syncErrorMessage)
 
@@ -1221,7 +1210,7 @@ final class UICustomizationPreferencesTests: XCTestCase {
             "the delete whose effective read failed stays in the durable outbox"
         )
         XCTAssertFalse(restarted.cardPresentationUsesDeviceOverride)
-        XCTAssertEqual(restarted.cardPresentation, .standard)
+        XCTAssertEqual(restarted.cardPresentation, CardPresentationPreference(posterSize: .large))
         XCTAssertNil(restarted.syncErrorMessage)
     }
 

@@ -13,7 +13,7 @@ final class ArtworkRetryPolicyTests: XCTestCase {
         // 404 is also what the server returns for an expired signature.
         for status in [401, 403, 404, 429] {
             let error = loadingFailed(DataLoader.Error.statusCodeUnacceptable(status))
-            XCTAssertNil(ArtworkRetryPolicy.delay(afterFailure: error, failedAttempts: 1), "\(status)")
+            XCTAssertFalse(ArtworkRetryPolicy.isRetryable(error), "\(status)")
         }
     }
 

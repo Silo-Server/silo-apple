@@ -162,7 +162,7 @@ struct HomeFeedRow: View {
                                 showsProgress: isResume,
                                 opensResumeContext: isResume,
                                 aspect: isAudiobookRow ? .square : .poster,
-                                episodeAccessibilityLabel: episodeAccessibilityLabel(for: item),
+                                episodeAccessibilityLabel: EpisodeCardCaption.accessibilityLabel(for: item, locale: locale),
                                 onRemoveFromContinueWatching: removalAction(for: item),
                                 onSetWatched: watchedAction(for: item)
                             )
@@ -213,12 +213,6 @@ struct HomeFeedRow: View {
             return section.items.first?.contentId
         }
         return preferred
-    }
-
-    /// Episode context for accessibility when episode-discovery cards are
-    /// visually captioned with their series name.
-    private func episodeAccessibilityLabel(for item: SectionItem) -> String? {
-        EpisodeCardCaption.accessibilityLabel(for: item, locale: locale)
     }
 
     /// Removal is only offered where it means something: Continue Watching

@@ -50,15 +50,6 @@ extension View {
             #endif
     }
 
-    /// Settings pickers open as a menu on macOS and push a choice list on iOS.
-    func settingsPickerStyle() -> some View {
-        #if os(macOS)
-        return pickerStyle(.menu)
-        #else
-        return pickerStyle(.navigationLink)
-        #endif
-    }
-
     /// A Settings page's title and adaptive column margins on wide regular
     /// screens (Open iPhone Duo and iPad); keeps the native navigation bar
     /// and Back behavior everywhere.

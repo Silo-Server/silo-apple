@@ -3,10 +3,6 @@ import SwiftUI
 /// A typed percentage value (min...100). A slider makes the low end — where a
 /// few percent is the difference between legible and invisible — fiddly to
 /// hit; typing the number directly doesn't have that problem.
-///
-/// Shared by the Settings subtitle-appearance screen (iOS + macOS) and the
-/// in-player subtitle-appearance sheet (iOS) so the two never drift on the
-/// clamp, commit, or accessibility behavior.
 struct PercentField: View {
     let label: String
     let accessibilityLabelText: String

@@ -1,6 +1,5 @@
 #if os(tvOS)
 import SwiftUI
-import UIKit
 
 // MARK: - Primary pill
 
@@ -11,7 +10,6 @@ struct TVPrimaryPillButton: View {
     let title: String
     var subtitle: String? = nil
     var progress: Double? = nil
-    var stabilizesFocusMotion = false
     var fixedWidth: CGFloat? = nil
     let action: () -> Void
     /// Optional focus binding so the owning detail view can both observe and
@@ -27,7 +25,6 @@ struct TVPrimaryPillButton: View {
                 icon: icon,
                 title: title,
                 subtitle: subtitle,
-                stabilizesFocusMotion: stabilizesFocusMotion,
                 fitsFixedWidth: fixedWidth != nil
             )
         }
@@ -35,7 +32,7 @@ struct TVPrimaryPillButton: View {
             TVPillButtonStyle(
                 kind: .primary,
                 focusTreatment: .compact,
-                stabilizesFocusMotion: stabilizesFocusMotion,
+                stabilizesFocusMotion: true,
                 fixedWidth: fixedWidth,
                 progress: progress
             )
@@ -48,41 +45,30 @@ private struct TVPrimaryPillLabel: View {
     let icon: String
     let title: String
     let subtitle: String?
-    let stabilizesFocusMotion: Bool
     /// The pill has a fixed width, so the text must fit the space left
     /// beside the icon: it scales down, then truncates, instead of drawing
     /// past the capsule. Without a fixed width the pill grows to fit.
     let fitsFixedWidth: Bool
-
-    @Environment(\.isFocused) private var isFocused
 
     var body: some View {
         HStack(spacing: 16) {
             Image(systemName: icon)
                 .font(.system(size: 31, weight: .bold))
                 .frame(width: 36, height: 36)
-            if isFocused || stabilizesFocusMotion {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(title)
-                        .font(.system(size: 29, weight: .semibold))
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title)
+                    .font(.system(size: 29, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(fitsFixedWidth ? 0.7 : 1)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
-                        .minimumScaleFactor(fitsFixedWidth ? 0.7 : 1)
-                    if let subtitle, !subtitle.isEmpty {
-                        Text(subtitle)
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
                 }
-                .fixedSize(horizontal: !fitsFixedWidth, vertical: false)
-                .transition(
-                    stabilizesFocusMotion
-                        ? .opacity
-                        : .opacity.combined(with: .move(edge: .leading))
-                )
             }
+            .fixedSize(horizontal: !fitsFixedWidth, vertical: false)
         }
-        .animation(.easeInOut(duration: 0.18), value: isFocused)
     }
 }
 
@@ -106,8 +92,8 @@ private extension View {
 struct TVSecondaryPillButton: View {
     let icon: String
     let title: String
-    /// Same opt-in as `TVPrimaryPillButton`: no scale on focus, so only the
-    /// fill changes and the row never shifts under the pill.
+    /// No scale on focus, so only the fill changes and the row never shifts
+    /// under the pill.
     var stabilizesFocusMotion = false
     let action: () -> Void
 
@@ -144,14 +130,13 @@ struct TVSecondaryPillButton: View {
 /// and it swallows d-pad input until the dismiss completes.
 /// `TVActionMenuPresenter` gets focus back to this button in a frame.
 struct TVCircleMenuButton: View {
-    let icon: String
-    /// Short label revealed while focused ("Version", "More"). Nil keeps the
-    /// button a fixed icon-only circle.
-    let title: String?
+    var icon = "ellipsis"
+    /// Short label revealed while focused ("Version", "More").
+    let title: String
     let accessibilityLabel: String
-    let stabilizesFocusMotion: Bool
+    var stabilizesFocusMotion = false
     let items: () -> [TVActionPopoverItem]
-    let onOpen: (() -> Void)?
+    var onOpen: (() -> Void)? = nil
     let onSelect: (TVActionPopoverItem) -> Void
 
     @Environment(\.isEnabled) private var isEnabled
@@ -163,24 +148,6 @@ struct TVCircleMenuButton: View {
     @State private var isPresented = false
     @State private var presentationId = UUID()
     @State private var isPressed = false
-
-    init(
-        icon: String = "ellipsis",
-        title: String? = nil,
-        accessibilityLabel: String,
-        stabilizesFocusMotion: Bool = false,
-        items: @escaping () -> [TVActionPopoverItem],
-        onOpen: (() -> Void)? = nil,
-        onSelect: @escaping (TVActionPopoverItem) -> Void
-    ) {
-        self.icon = icon
-        self.title = title
-        self.accessibilityLabel = accessibilityLabel
-        self.stabilizesFocusMotion = stabilizesFocusMotion
-        self.items = items
-        self.onOpen = onOpen
-        self.onSelect = onSelect
-    }
 
     var body: some View {
         TVCirclePillSurface(
@@ -237,33 +204,14 @@ struct TVCircleMenuButton: View {
 /// Start Over / Watchlist in the hero row.
 struct TVCircleActionButton: View {
     let icon: String
-    let iconActive: String?
-    let isActive: Bool
+    var iconActive: String? = nil
+    var isActive = false
     let title: String
     let accessibilityLabel: String
-    let stabilizesFocusMotion: Bool
     let action: () -> Void
 
     @FocusState private var isFocused: Bool
     @State private var isPressed = false
-
-    init(
-        icon: String,
-        iconActive: String? = nil,
-        isActive: Bool = false,
-        title: String,
-        accessibilityLabel: String,
-        stabilizesFocusMotion: Bool = false,
-        action: @escaping () -> Void
-    ) {
-        self.icon = icon
-        self.iconActive = iconActive
-        self.isActive = isActive
-        self.title = title
-        self.accessibilityLabel = accessibilityLabel
-        self.stabilizesFocusMotion = stabilizesFocusMotion
-        self.action = action
-    }
 
     private var resolvedIcon: String {
         if isActive, let iconActive { return iconActive }
@@ -276,7 +224,7 @@ struct TVCircleActionButton: View {
             title: title,
             isFocused: isFocused,
             isPressed: isPressed,
-            stabilizesFocusMotion: stabilizesFocusMotion
+            stabilizesFocusMotion: true
         )
         .accessibilityHidden(true)
         .overlay {
@@ -302,17 +250,12 @@ struct TVCircleActionButton: View {
 /// the neighbours' reflow into one transaction.
 private struct TVCirclePillSurface: View {
     let icon: String
-    let title: String?
+    let title: String
     let isFocused: Bool
     let isPressed: Bool
     let stabilizesFocusMotion: Bool
 
     @State private var isExpanded = false
-
-    private var canExpand: Bool {
-        guard let title else { return false }
-        return !title.isEmpty
-    }
 
     var body: some View {
         HStack(spacing: 14) {
@@ -320,7 +263,7 @@ private struct TVCirclePillSurface: View {
                 .font(.system(size: 31, weight: .semibold))
                 .frame(width: 38, height: 38, alignment: .center)
                 .contentTransition(.symbolEffect(.replace))
-            if isExpanded, let title {
+            if isExpanded {
                 Text(title)
                     .font(.system(size: 26, weight: .semibold))
                     .lineLimit(1)
@@ -359,10 +302,9 @@ private struct TVCirclePillSurface: View {
         .animation(TVCircleFocusMotion.resize, value: isFocused)
         .animation(.easeOut(duration: SiloTheme.fastDuration), value: isPressed)
         .onChange(of: isFocused, initial: true) { _, focused in
-            let expanded = focused && canExpand
-            guard expanded != isExpanded else { return }
+            guard focused != isExpanded else { return }
             withAnimation(TVCircleFocusMotion.resize) {
-                isExpanded = expanded
+                isExpanded = focused
             }
         }
     }
@@ -550,7 +492,6 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
                         ),
                         subtitle: playSubtitle,
                         progress: playProgress,
-                        stabilizesFocusMotion: stabilizesFocusMotion,
                         fixedWidth: primaryButtonWidth,
                         action: onPlay
                     )
@@ -576,7 +517,6 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
                         icon: "backward.end.fill",
                         title: AppLanguage.string(.detailStartOver, locale: locale),
                         accessibilityLabel: AppLanguage.string(.detailStartOver, locale: locale),
-                        stabilizesFocusMotion: stabilizesFocusMotion,
                         action: onStartOver
                     )
                     .disabled(isEditingRating)
@@ -599,7 +539,6 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
                     inWatchlist ? .detailWatchlistRemove : .detailWatchlistAdd,
                     locale: locale
                 ),
-                stabilizesFocusMotion: stabilizesFocusMotion,
                 action: onToggleWatchlist
             )
             .disabled(isEditingRating)
@@ -836,29 +775,13 @@ struct TVPillButtonStyle: ButtonStyle {
     enum FocusTreatment { case hero, compact }
 
     let kind: Kind
-    let focusTreatment: FocusTreatment
-    let stabilizesFocusMotion: Bool
-    let fixedWidth: CGFloat?
+    var focusTreatment: FocusTreatment = .hero
+    var stabilizesFocusMotion = false
+    var fixedWidth: CGFloat? = nil
     /// Drawn focused without holding focus: the player's press capture owns
     /// the remote and sends Select here.
-    let isSelectTarget: Bool
-    let progress: Double?
-
-    init(
-        kind: Kind,
-        focusTreatment: FocusTreatment = .hero,
-        stabilizesFocusMotion: Bool = false,
-        fixedWidth: CGFloat? = nil,
-        isSelectTarget: Bool = false,
-        progress: Double? = nil
-    ) {
-        self.kind = kind
-        self.focusTreatment = focusTreatment
-        self.stabilizesFocusMotion = stabilizesFocusMotion
-        self.fixedWidth = fixedWidth
-        self.isSelectTarget = isSelectTarget
-        self.progress = progress
-    }
+    var isSelectTarget = false
+    var progress: Double? = nil
 
     func makeBody(configuration: Configuration) -> some View {
         TVPillButtonBody(

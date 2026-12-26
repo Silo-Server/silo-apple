@@ -96,10 +96,9 @@ final class ChangeAccountModel {
     /// switch still in progress, or it draws the half-switched list.
     static let shared = ChangeAccountModel()
 
-    private let directory: AccountDirectory
+    private let directory = AccountDirectory.shared
 
-    init(directory: AccountDirectory? = nil) {
-        self.directory = directory ?? .shared
+    init() {
         reload(refreshingDirectory: false)
     }
 

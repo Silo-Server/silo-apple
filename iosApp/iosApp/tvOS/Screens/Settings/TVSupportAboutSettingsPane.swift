@@ -1,10 +1,8 @@
 #if os(tvOS)
 import SwiftUI
 
-/// Unified tvOS Support & About pane (6th rail category), merging Diagnostics
-/// and About cleanly. Omits the verbose "Feature State" card (showing a short
-/// inline status banner only when non-available) and hides empty Pending and
-/// Sent history sections.
+/// The Support & About pane: diagnostics, then the app's version and links.
+/// Empty Pending and Sent sections stay hidden.
 struct TVSupportAboutSettingsPane: View {
     @Bindable var diagnosticsModel: DiagnosticsViewModel
     let detailFocus: FocusState<TVSettingsDetailFocus?>.Binding

@@ -495,7 +495,7 @@ extension AppRouter {
             resetAfterServerResolution(to: .needsLogin)
             accountSignIn = AccountSignInRequest(serverId: serverId, username: account?.username,
                                                  renewingAccountId: localAccountId, returnsToChangeAccount: true)
-            loginNotice = .sessionExpired
+            showsSessionExpired = true
         }
     }
 
@@ -568,7 +568,7 @@ extension AppRouter {
             } else if request.renewingAccountId == nil {
                 await AccountSessions.verifyActiveAccountIfNeeded()
             }
-            loginNotice = nil
+            showsSessionExpired = false
             accountSignIn = request
             recordScreenBreadcrumb(target: "login", action: request.renewingAccountId == nil ? "addAccount" : "signInAgain")
             withoutStackCrossfade {

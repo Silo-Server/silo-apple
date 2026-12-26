@@ -33,9 +33,6 @@ extension Font {
     /// Smallest text — badges, episode numbers, tab labels (20pt regular)
     static let siloSmall = Font.system(size: 20, weight: .regular)
 
-    /// Numeric displays like PINs (64pt monospaced bold)
-    static let siloPIN = Font.system(size: 64, weight: .bold, design: .monospaced)
-
     #else
 
     #if os(macOS)

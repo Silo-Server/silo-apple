@@ -286,7 +286,6 @@ final class PersonalRatingTests: XCTestCase {
         XCTAssertEqual(RatingScore.none.steppedDown.value, 0)
         XCTAssertEqual(RatingScore(7).steppedUp.value, 8)
         XCTAssertEqual(RatingScore(7).stars, 3.5)
-        XCTAssertNil(RatingScore.none.serverValue)
         XCTAssertEqual((0..<5).map { RatingScore(7).fill(ofStar: $0) }, [.full, .full, .full, .half, .empty])
     }
 

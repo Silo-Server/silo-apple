@@ -255,7 +255,7 @@ final class MetadataCurationTests: XCTestCase {
         ))
         XCTAssertNotNil(MetadataCurationTarget.fromCard(
             contentId: "series:20",
-            mediaType: nil,
+            mediaType: "series",
             title: "Severance",
             year: 2022,
             libraryId: 2,

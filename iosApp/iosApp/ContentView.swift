@@ -63,10 +63,6 @@ struct ContentView: View {
     /// every publish.
     private let overlayPrefs = OverlayPrefsStore.shared
 
-    /// Server-synced navigation and card presentation for this client family.
-    /// The store paints its offline cache first, then reconciles whenever the
-    /// authenticated server/profile boundary changes.
-    @State private var uiCustomization = UICustomizationPreferences.shared
     @Environment(\.scenePhase) private var scenePhase
     /// Set when the scene enters the background, so `.active` refreshes only
     /// on a real return to the app.
@@ -848,7 +844,6 @@ struct ContentView: View {
             return
         }
         var deactivated = await AuthService.shared.deactivateProfile(
-            preserveRememberedProfile: true,
             markSelectionRequired: true,
             expectedProfileID: expectedProfileID
         )
@@ -866,7 +861,6 @@ struct ContentView: View {
                 return
             }
             deactivated = await AuthService.shared.deactivateProfile(
-                preserveRememberedProfile: true,
                 markSelectionRequired: true,
                 expectedProfileID: expectedProfileID
             )
@@ -1146,7 +1140,6 @@ struct ContentView: View {
         }
         #endif
 
-        guard !url.pathComponents.isEmpty else { return }
         let contentId = url.pathComponents
             .dropFirst()
             .first?

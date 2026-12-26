@@ -35,7 +35,6 @@ struct SiloPageBackdrop: View {
 }
 
 enum SiloNavigationTitleDisplayMode {
-    case automatic
     case inline
     case large
 }
@@ -82,8 +81,6 @@ extension View {
         self
         #else
         switch mode {
-        case .automatic:
-            self.navigationBarTitleDisplayMode(.automatic)
         case .inline:
             self.navigationBarTitleDisplayMode(.inline)
         case .large:

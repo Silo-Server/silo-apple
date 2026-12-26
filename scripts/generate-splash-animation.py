@@ -74,7 +74,6 @@ def main(path):
     lines.append("            c1 = CGPoint(x: a, y: b); c2 = CGPoint(x: c, y: d); end = CGPoint(x: e, y: f) } }")
     lines.append("    struct P { let start: (Double, Double); let segments: [S] }")
     lines.append("    struct Layer {")
-    lines.append("        let name: String")
     lines.append("        let inPoint: Double")
     lines.append("        let anchor: CGPoint")
     lines.append("        let position: [K]")
@@ -101,7 +100,6 @@ def main(path):
                     color = it["c"]["k"]
                     assert it.get("r", 1) == 2, "expected even-odd fill"
         lines.append("        Layer(")
-        lines.append(f"            name: \"{L['nm']}\",")
         lines.append(f"            inPoint: {L['ip']},")
         lines.append(f"            anchor: CGPoint(x: {fmt(anchor[0])}, y: {fmt(anchor[1])}),")
         lines.append(f"            position: {swift_keyframes(keyframes(ks['p'], 2), 2)},")

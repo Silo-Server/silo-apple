@@ -107,9 +107,9 @@ final class MacSidebarSectionsTests: XCTestCase {
     /// A library row and its media-type group show the same symbol on every
     /// surface (sidebars, the iPhone library menu, the Apple TV cascade).
     func testLibraryRowsUseMediaTypeIcons() {
-        XCTAssertEqual(movies.navigationIcon, LibraryMediaCategory.movies.navigationIcon)
-        XCTAssertEqual(series.navigationIcon, LibraryMediaCategory.series.navigationIcon)
-        XCTAssertEqual(audiobooks.navigationIcon, LibraryMediaCategory.audiobooks.navigationIcon)
+        XCTAssertEqual(movies.navigationIcon, LibraryIcon.movies)
+        XCTAssertEqual(series.navigationIcon, LibraryIcon.series)
+        XCTAssertEqual(audiobooks.navigationIcon, LibraryIcon.audiobooks)
         let rows = sections(libraries: [movies, series, audiobooks], requests: false)
             .first { $0.id == .libraries }?.items ?? []
         XCTAssertEqual(rows.map(\.icon), [movies, series, audiobooks].map(\.navigationIcon))

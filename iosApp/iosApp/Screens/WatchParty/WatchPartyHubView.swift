@@ -966,8 +966,7 @@ struct WatchPartyLobbyView: View {
                     TVCircleActionButton(
                         icon: "ellipsis",
                         title: AppLanguage.string(.watchPartyOptionsButton),
-                        accessibilityLabel: AppLanguage.string(.watchPartyOptionsTitle),
-                        stabilizesFocusMotion: true
+                        accessibilityLabel: AppLanguage.string(.watchPartyOptionsTitle)
                     ) {
                         showsHostControls = true
                     }

@@ -1,4 +1,3 @@
-#if os(macOS)
 import AppKit
 import Foundation
 import SwiftUI
@@ -210,9 +209,7 @@ struct MacPlayerControls: View {
 
             groupDivider
 
-            panelButton(.tracks, help: "\(AppLanguage.string(.playerTracksTitle, locale: locale)) (⌘S)") {
-                glyph("captions.bubble")
-            } panel: {
+            panelButton(.tracks, help: "\(AppLanguage.string(.playerTracksTitle, locale: locale)) (⌘S)", systemImage: "captions.bubble") {
                 TrackSelectionSheet(
                     viewModel: viewModel,
                     nestedSheetCoversPlayer: .constant(false),
@@ -241,9 +238,7 @@ struct MacPlayerControls: View {
                 speedMenu
             }
 
-            panelButton(.settings, help: AppLanguage.string(.playerSettingsSheetTitle, locale: locale)) {
-                glyph("gearshape")
-            } panel: {
+            panelButton(.settings, help: AppLanguage.string(.playerSettingsSheetTitle, locale: locale), systemImage: "gearshape") {
                 PlayerSettingsSheet(
                     viewModel: viewModel,
                     sleepTimer: viewModel.sleepTimer,
@@ -251,9 +246,7 @@ struct MacPlayerControls: View {
                 )
             }
 
-            panelButton(.playbackInfo, help: "Playback Info (⌘I)") {
-                glyph("info.circle")
-            } panel: {
+            panelButton(.playbackInfo, help: "Playback Info (⌘I)", systemImage: "info.circle") {
                 MacPlaybackInfoView(viewModel: viewModel)
             }
 
@@ -284,16 +277,16 @@ struct MacPlayerControls: View {
 
     /// A button that opens `panel` in a popover above it. The popover takes
     /// the system's glass and the player's dark scheme.
-    private func panelButton<Label: View, Panel: View>(
+    private func panelButton<Panel: View>(
         _ kind: MacPlayerPanel,
         help: String,
-        @ViewBuilder label: () -> Label,
+        systemImage: String,
         @ViewBuilder panel: @escaping () -> Panel
     ) -> some View {
         Button {
             openPanel = openPanel == kind ? nil : kind
         } label: {
-            label()
+            glyph(systemImage)
         }
         .help(help)
         .popover(isPresented: Binding(
@@ -721,4 +714,3 @@ private struct MacPlayerPlayDiscStyle: ButtonStyle {
         }
     }
 }
-#endif

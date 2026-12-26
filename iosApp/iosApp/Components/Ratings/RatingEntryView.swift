@@ -80,7 +80,7 @@ struct PhoneRatingsRow: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            ForEach(Array(DisplayRating.phoneRowCandidates(ratings).enumerated()), id: \.offset) { _, row in
+            ForEach(Array(DisplayRating.rowCandidates(ratings, limit: DisplayRating.phoneLimit).enumerated()), id: \.offset) { _, row in
                 HStack(alignment: .firstTextBaseline, spacing: spacing) {
                     ForEach(Array(row.enumerated()), id: \.offset) { _, rating in
                         RatingEntryView(rating: rating, size: size)

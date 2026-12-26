@@ -800,10 +800,9 @@ final class DetailDismissalNavigationTests: XCTestCase {
     }
 
     func testRemotePullDownLeavesOtherScrollGesturesAlone() {
-        XCTAssertTrue(DetailDismissalPolicy.canBeginBack(isAtTop: true, velocity: .init(x: 10, y: 200)))
-        XCTAssertFalse(DetailDismissalPolicy.canBeginBack(isAtTop: false, velocity: .init(x: 0, y: 500)))
-        XCTAssertFalse(DetailDismissalPolicy.canBeginBack(isAtTop: true, velocity: .init(x: 500, y: 20)))
-        XCTAssertFalse(DetailDismissalPolicy.canBeginBack(isAtTop: true, velocity: .init(x: 0, y: -500)))
+        XCTAssertTrue(DetailDismissalPolicy.canBeginBack(velocity: .init(x: 10, y: 200)))
+        XCTAssertFalse(DetailDismissalPolicy.canBeginBack(velocity: .init(x: 500, y: 20)))
+        XCTAssertFalse(DetailDismissalPolicy.canBeginBack(velocity: .init(x: 0, y: -500)))
     }
 
     /// Back is a swipe to the right, or to the left in right-to-left layouts.

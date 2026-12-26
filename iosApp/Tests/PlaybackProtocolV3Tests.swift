@@ -2159,10 +2159,8 @@ final class PlaybackProtocolV3Tests: XCTestCase {
         XCTAssertEqual(postLoadPick.srcId, 2, "the post-load pick must be the same combined ordinal")
         XCTAssertEqual(inventory.map(\.isDownloaded), [false, false, false, true])
 
-        let indexed = SubtitleTrackCandidates.indexedPlayerTracks(from: version.subtitleTracks ?? [])
-        XCTAssertEqual(indexed.map(\.ordinal), [0, 1, 2, 3], "ordinals follow the combined order, not catalog offsets")
-        let candidates = indexed.map(\.track)
-        XCTAssertEqual(candidates.map(\.isExternal), [true, true, false, false])
+        let candidates = SubtitleTrackCandidates.playerTracks(from: version.subtitleTracks ?? [])
+        XCTAssertEqual(candidates.map(\.isExternal), [true, true, false, false], "the combined order, not catalog offsets")
         XCTAssertEqual(candidates.map(\.srcId), [0, 1, nil, nil])
         XCTAssertEqual(candidates.map(\.ffIndex), [nil, nil, 3, 4])
     }

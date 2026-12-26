@@ -1,10 +1,5 @@
 import Foundation
 
-/// A token in the hero's facts row, joined by middle dots.
-enum DetailHeroFactToken: Hashable {
-    case text(String)
-}
-
 /// Builds the eyebrow, source, facts and credit strings the detail heroes
 /// show (`PhoneDetailHero` on iPhone, iPad and Mac, `TVDetailHero` on Apple
 /// TV) from an `ItemDetail`, so the platforms share one set of editorial
@@ -51,17 +46,17 @@ enum DetailHeroMetadata {
 
     // MARK: - Facts row
 
-    static func movieFactsLine(from detail: ItemDetail, version selectedVersion: FileVersion? = nil) -> [DetailHeroFactToken] {
-        var tokens: [DetailHeroFactToken] = []
+    static func movieFactsLine(from detail: ItemDetail, version selectedVersion: FileVersion? = nil) -> [String] {
+        var tokens: [String] = []
         if detail.type == "episode",
            let airDate = DetailDateFormatting.abbreviatedDate(detail.airDate) {
-            tokens.append(.text(airDate))
+            tokens.append(airDate)
         } else if let year = detail.year, year > 0 {
-            tokens.append(.text(LocaleFormat.integer(year)))
+            tokens.append(LocaleFormat.integer(year))
         }
         let runtime = SelectedMediaRuntime.minutes(detail: detail, selectedVersion: selectedVersion)
         if let runtimeText = MediaTextFormatting.runtime(minutes: runtime) {
-            tokens.append(.text(runtimeText))
+            tokens.append(runtimeText)
         }
         return tokens
     }
@@ -72,12 +67,12 @@ enum DetailHeroMetadata {
         from detail: ItemDetail,
         seasons: [Season],
         locale: Locale = AppLanguage.displayedLocale
-    ) -> [DetailHeroFactToken] {
-        var tokens: [DetailHeroFactToken] = []
-        if let year = detail.year, year > 0 { tokens.append(.text(LocaleFormat.integer(year, locale: locale))) }
+    ) -> [String] {
+        var tokens: [String] = []
+        if let year = detail.year, year > 0 { tokens.append(LocaleFormat.integer(year, locale: locale)) }
         let count = seasons.librarySeasonCount
         if count > 0 {
-            tokens.append(.text(AppLanguage.string(.catalogSeasons(count), locale: locale)))
+            tokens.append(AppLanguage.string(.catalogSeasons(count), locale: locale))
         }
         return tokens
     }
@@ -88,16 +83,16 @@ enum DetailHeroMetadata {
         episode: EpisodeListItem,
         playbackDetail: ItemDetail?,
         selectedVersion: FileVersion?
-    ) -> [DetailHeroFactToken] {
-        var tokens: [DetailHeroFactToken] = []
+    ) -> [String] {
+        var tokens: [String] = []
         if let airDate = DetailDateFormatting.abbreviatedDate(episode.airDate) {
-            tokens.append(.text(airDate))
+            tokens.append(airDate)
         }
         let runtime = playbackDetail.flatMap {
             SelectedMediaRuntime.minutes(detail: $0, selectedVersion: selectedVersion)
         } ?? episode.runtime
         if let runtimeText = MediaTextFormatting.runtime(minutes: runtime) {
-            tokens.append(.text(runtimeText))
+            tokens.append(runtimeText)
         }
         return tokens
     }

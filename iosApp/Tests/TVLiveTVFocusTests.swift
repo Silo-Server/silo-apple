@@ -47,7 +47,7 @@ final class TVLiveTVFocusTests: XCTestCase {
         let shell: Shell
         var body: some View {
             TVSkylineSectionFeed(sections: shell.sections, tvRails: shell.rails, focusRequest: shell.focusRequest,
-                                 onTopMenuFocusRequest: {}, onItemTap: { _, _, _ in })
+                                 onTopMenuFocusRequest: {}, onItemTap: { _, _ in })
         }
     }
 
@@ -460,6 +460,35 @@ final class TVLiveTVFocusTests: XCTestCase {
         try await Task.sleep(for: .seconds(1))
         let after = try XCTUnwrap(focusFrame)
         XCTAssertEqual(after.midX, before.midX, accuracy: 4, "The same card, not the first one")
+        XCTAssertEqual(after.midY, before.midY, accuracy: 4)
+    }
+
+    func testAChannelKeepsFocusWhenItsRowBecomesFirst() async throws {
+        // A poster row fills the viewport, so a lazy channel row below
+        // it may not have any focus targets yet. Enter the channel first
+        // and let a late section arrive above it, then remove that section.
+        shell.sections = try ["two", "three"].map(section)
+        var rail = onNowRail()
+        rail.row.after = "one"
+        shell.rails = [rail]
+        try show(Home(shell: shell))
+        try await wait("Home takes focus on a channel") { self.focusFrame.map { abs($0.width - 380) < 4 } == true }
+        try await moveFocus(right: 3)
+        try await Task.sleep(for: .seconds(TVFeedRowChange.entryLimit + 0.5))
+        let original = try XCTUnwrap(focusFrame)
+        XCTAssertEqual(original.width, 380, accuracy: 4)
+
+        shell.sections.insert(try section("one"), at: 0)
+        try await Task.sleep(for: .seconds(1))
+        let before = try XCTUnwrap(focusFrame)
+        XCTAssertEqual(before.width, original.width, accuracy: 4)
+        XCTAssertEqual(before.midX, original.midX, accuracy: 4)
+
+        shell.sections.removeFirst()
+        try await Task.sleep(for: .seconds(1))
+        let after = try XCTUnwrap(focusFrame)
+        XCTAssertEqual(after.width, before.width, accuracy: 4)
+        XCTAssertEqual(after.midX, before.midX, accuracy: 4)
         XCTAssertEqual(after.midY, before.midY, accuracy: 4)
     }
 
