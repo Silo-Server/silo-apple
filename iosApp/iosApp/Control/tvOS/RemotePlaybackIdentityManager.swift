@@ -308,8 +308,9 @@ final class RemotePlaybackIdentityManager {
     /// Picks the address this TV will use for the handoff. Only candidates
     /// that report `offer.serverIdentity` qualify: an address that answers
     /// with another identity is refused rather than skipped, because the
-    /// phone believes it belongs to this server. Reachability is decided
-    /// here, never by the server.
+    /// phone believes it belongs to this server. Only the address this TV had
+    /// saved is skipped: another server may have it by now. Reachability is
+    /// decided here, never by the server.
     private func resolveReachableURL(
         offer: SiloControlHandoffOffer,
         offeredURL: String
@@ -322,13 +323,15 @@ final class RemotePlaybackIdentityManager {
             offeredURL: offeredURL,
             endpoints: offer.serverEndpoints
         )
+        let offered = RemotePlaybackCandidatePolicy.candidateURLs(
+            savedURL: nil, offeredURL: offeredURL, endpoints: offer.serverEndpoints)
         for candidate in candidates {
             try Task.checkCancellation()
             switch await identityResolver.probeIdentity(serverURL: candidate) {
             case .identity(let id) where id == expectedIdentity:
                 return candidate
             case .identity:
-                throw HandoffError.identityMismatch
+                if offered.contains(candidate) { throw HandoffError.identityMismatch }
             case .unsupportedServer:
                 // Reachable, but it cannot prove who it is; the phone's own
                 // address is still trusted the legacy way.

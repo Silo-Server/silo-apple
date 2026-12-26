@@ -769,6 +769,34 @@ final class WatchPartyStateTests: XCTestCase {
         await socketGate.open()
     }
 
+    /// Nothing else asks for the title again until the host picks another one.
+    @MainActor
+    func testTheRoomShowsItsTitleAfterOneReadOfItFailed() async throws {
+        let handler = StubURLProtocol.Handler()
+        let caps = sessionCapabilities
+        handler.route(StubURLProtocol.pathSuffix("/capabilities")) { _ in .json(caps) }
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        encoder.dateEncodingStrategy = .iso8601
+        let receipt = String(decoding: try encoder.encode(WatchPartyRoomResponse(room: room(phase: .lobby), roomAccessToken: "room-proof")), as: UTF8.self)
+        handler.route(StubURLProtocol.path("/api/v2/watch-together/join")) { _ in .json(receipt) }
+        handler.route(StubURLProtocol.path("/api/v2/watch-together/rooms/room-one")) { _ in .json(receipt) }
+        handler.route(StubURLProtocol.pathSuffix("/ws-ticket")) { _ in .status(503) }
+        let item = #"{"content_id":"movie:123","type":"movie","title":"Heat","status":"","genres":[],"keywords":[],"cast":[],"crew":[],"versions":[],"subtitles":[]}"#
+        let reads = OSAllocatedUnfairLock(initialState: 0)
+        handler.route({ $0.path.contains("/catalog/items/") }) { _ in
+            reads.withLock { $0 += 1; return $0 } == 1 ? .status(503) : .json(item)
+        }
+        let session = try await sessionClient(urlSession: handler.makeSession())
+        defer { session.leave() }
+        let entered = await session.join(code: "PARTY")
+        XCTAssertTrue(entered)
+        let deadline = ContinuousClock.now + .seconds(10)
+        while session.selectedItem == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(session.selectedItem?.title, "Heat")
+        XCTAssertFalse(session.selectedItemUnavailable)
+    }
+
     /// A playback failure belongs to the room it happened in. In the next
     /// room the same words, shown for another reason, are not withdrawn by
     /// a title that plays.

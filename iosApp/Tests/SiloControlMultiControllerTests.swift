@@ -646,6 +646,28 @@ extension SiloControlMultiControllerTests {
         XCTAssertEqual(roster(idle, moved).selectedDevice(member, preferredSession: nil)?.id, "b")
     }
 
+    /// Saving a group replaces its members, and the roster has no device for one
+    /// that is asleep. The server refuses a sleeping device no group names.
+    func testSavingAGroupKeepsItsSleepingRooms() {
+        func room(_ id: String) -> SiloRemoteDevice {
+            SiloRemoteDevice(id: id, name: id, platform: "tvos", sessionId: nil, contentId: nil, fileId: nil,
+                             position: nil, paused: nil, groupId: nil, leader: nil)
+        }
+        let opened = SiloRemoteSnapshot.Group(id: "g", name: "Evening", deviceIds: ["den", "asleep"])
+        func saved(_ rooms: Set<String>, editing group: SiloRemoteSnapshot.Group?, now: [String]? = nil) -> [String] {
+            SiloRemoteSnapshot(
+                selfId: "phone", revision: 1, serverMs: 1, devices: [room("den"), room("loft")],
+                groups: [.init(id: "g", name: "Evening", deviceIds: now ?? opened.deviceIds)], commands: [], operations: []
+            ).members(rooms, editing: group)
+        }
+        XCTAssertEqual(saved(["den", "asleep"], editing: opened), ["den", "asleep"])
+        XCTAssertEqual(saved(["loft", "asleep"], editing: opened), ["loft", "asleep"])
+        XCTAssertEqual(saved(["den"], editing: opened), ["den"], "turned off before it fell asleep")
+        XCTAssertEqual(saved(["den", "asleep"], editing: nil), ["den"], "a new group")
+        XCTAssertEqual(saved(["den", "asleep"], editing: opened, now: ["den", "asleep", "added"]),
+                       ["den", "asleep", "added"], "another device added one that sleeps")
+    }
+
     /// The command does not say which group it is for.
     func testAStartJoinsTheScreensItWasWrittenFor() throws {
         func device(_ id: String, _ position: Double, paused: Bool = false, group: String? = nil, leader: Bool? = nil,

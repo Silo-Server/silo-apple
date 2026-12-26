@@ -13,7 +13,11 @@ final class WatchPartySession {
     private(set) var state = WatchPartyRoomState()
     private(set) var votes = WatchPartyVotes()
     private(set) var errorMessage: String?
-    private(set) var isBusy = false
+    private(set) var isBusy = false {
+        // `refreshSuggestions` waits for this, and one that came meanwhile has
+        // no vote of this profile yet.
+        didSet { if !isBusy, votes.lacksPersonalVotes { refreshSuggestions() } }
+    }
     private(set) var recentRoom: WatchPartyRecentRoom?
     private(set) var wasReplaced = false
     private(set) var selectedItem: WatchPartySelectedItem?
@@ -541,10 +545,14 @@ final class WatchPartySession {
                 }
                 failures += 1
                 self.connection = .reconnecting
-                do { try await Task.sleep(for: .seconds(min(15, pow(2, Double(min(failures - 1, 4)))))) }
+                do { try await Task.sleep(for: Self.retryDelay(after: failures)) }
                 catch { return }
             }
         }
+    }
+
+    private static func retryDelay(after failures: Int) -> Duration {
+        .seconds(min(15, pow(2, Double(min(failures - 1, 4)))))
     }
 
     private func isTerminalError(_ error: Error) -> Bool {
@@ -1410,35 +1418,45 @@ final class WatchPartySession {
         let owner = engagement
         selectedItemTask = Task { [weak self] in
             guard let self else { return }
-            do {
-                // The room draws its backdrop across the whole window, like a detail hero.
-                let detail = try await self.api.catalogItem(id: contentId, libraryId: room.selectedLibraryId,
-                                                            artwork: await SiloAPI.shared.artworkQuery(.detail, slotWidthsOnly: true), auth: auth)
-                var item = WatchPartySelectedItem(detail)
-                // Servers with `episode_parent_artwork` already put the
-                // season or series poster on the episode.
-                if detail.type == "episode", detail.episodeShowPoster == nil,
-                   let seriesId = detail.seriesId, !seriesId.isEmpty,
-                   let poster = await self.showPoster(seriesId: seriesId, seasonNumber: detail.seasonNumber,
-                                                      libraryId: room.selectedLibraryId, auth: auth) {
-                    item.posterUrl = poster.url
-                    item.posterThumbhash = poster.thumbhash
-                    item.posterIsEpisodeStill = false
+            var failures = 0
+            while !Task.isCancelled {
+                do {
+                    // The room draws its backdrop across the whole window, like a detail hero.
+                    let detail = try await self.api.catalogItem(id: contentId, libraryId: room.selectedLibraryId,
+                                                                artwork: await SiloAPI.shared.artworkQuery(.detail, slotWidthsOnly: true), auth: auth)
+                    var item = WatchPartySelectedItem(detail)
+                    // Servers with `episode_parent_artwork` already put the
+                    // season or series poster on the episode.
+                    if detail.type == "episode", detail.episodeShowPoster == nil,
+                       let seriesId = detail.seriesId, !seriesId.isEmpty,
+                       let poster = await self.showPoster(seriesId: seriesId, seasonNumber: detail.seasonNumber,
+                                                          libraryId: room.selectedLibraryId, auth: auth) {
+                        item.posterUrl = poster.url
+                        item.posterThumbhash = poster.thumbhash
+                        item.posterIsEpisodeStill = false
+                    }
+                    guard await self.validateIdentity(), owner == self.engagement, self.isEngaged, !Task.isCancelled,
+                          self.room?.selectedContentId == contentId, self.room?.selectedLibraryId == room.selectedLibraryId else { return }
+                    if let position = self.locallyStartedPosition { item.recordPlaybackProgress(position) }
+                    self.selectedItem = item
+                    if self.selectionPreview?.contentId == contentId { self.selectionPreview = nil }
+                    self.recentRoom?.selectedTitle = detail.title
+                    self.persistRecentRoom()
+                    return
+                } catch {
+                    // Metadata is optional, but a refusal means this profile cannot
+                    // see the title at all and playback will be refused the same way.
+                    guard !Task.isCancelled, owner == self.engagement, self.isEngaged,
+                          self.room?.selectedContentId == contentId else { return }
+                    if Self.isAccessRefusal(error) {
+                        self.selectedItemUnavailable = true
+                        if self.selectionPreview?.contentId == contentId { self.selectionPreview = nil }
+                    }
+                    guard PlaybackReconnectPolicy.isTransient(error) else { return }
                 }
-                guard await self.validateIdentity(), owner == self.engagement, self.isEngaged, !Task.isCancelled,
-                      self.room?.selectedContentId == contentId, self.room?.selectedLibraryId == room.selectedLibraryId else { return }
-                if let position = self.locallyStartedPosition { item.recordPlaybackProgress(position) }
-                self.selectedItem = item
-                if self.selectionPreview?.contentId == contentId { self.selectionPreview = nil }
-                self.recentRoom?.selectedTitle = detail.title
-                self.persistRecentRoom()
-            } catch {
-                // Metadata is optional, but a refusal means this profile cannot
-                // see the title at all and playback will be refused the same way.
-                guard !Task.isCancelled, owner == self.engagement, self.isEngaged,
-                      self.room?.selectedContentId == contentId, Self.isAccessRefusal(error) else { return }
-                self.selectedItemUnavailable = true
-                if self.selectionPreview?.contentId == contentId { self.selectionPreview = nil }
+                // Nothing else asks for it again while the title stays selected.
+                failures += 1
+                try? await Task.sleep(for: Self.retryDelay(after: failures))
             }
         }
     }

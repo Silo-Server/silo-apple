@@ -20,6 +20,7 @@ struct RemotePlaybackRoutingModifier: ViewModifier {
                 router.remotePlaybackInterceptor = { [siloControl] request, replaceConsent in
                     await siloControl.launchOnEngagedTV(request, replaceConsent: replaceConsent)
                 }
+                router.reportEngagedTVLeft = { [siloControl] in siloControl.reportEngagedTVLeft() }
                 router.isRemotePlaybackEngaged = { [siloControl] in siloControl.remotePlaybackEngaged }
                 router.remotePlaybackCurrentTitle = { [siloControl] in
                     guard siloControl.remotePlaybackEngaged,
@@ -78,7 +79,7 @@ private struct RemotePlaybackPrompts: ViewModifier {
                 ),
                 titleVisibility: .visible
             ) {
-                Button((siloControl.activeTarget?.name ?? siloControl.lastTarget?.name)
+                Button(siloControl.engagedTargetName
                     .map { LocalizedStringResource.shellRemotePlaybackPlayOn($0) } ?? .shellRemotePlaybackPlayOnTv) {
                     router.sendPendingOfflinePlayToTV()
                 }

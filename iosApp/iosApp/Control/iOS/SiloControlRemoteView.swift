@@ -299,7 +299,7 @@ struct SiloControlRemoteView: View {
             Image(systemName: "appletvremote.gen4")
                 .font(.system(size: 44, weight: .medium))
                 .foregroundStyle(Color.siloOnSurface)
-            Text(.castRemoteConnectedTo(controller.activeTarget?.name ?? "Silo TV"))
+            Text(.castRemoteConnectedTo(controller.activeTarget?.pickerTitle ?? "Silo TV"))
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(Color.siloOnSurface)
             Text(.castRemoteIdleHint)
@@ -321,7 +321,7 @@ struct SiloControlRemoteView: View {
     private var reconnectingView: some View {
         VStack(spacing: 18) {
             ProgressView()
-            Text(.remoteReconnectingTo(controller.lastTarget?.name ?? "Silo TV"))
+            Text(.remoteReconnectingTo(controller.lastTarget?.pickerTitle ?? "Silo TV"))
                 .font(.headline)
                 .foregroundStyle(Color.siloSecondaryText)
             (controller.lastTarget?.transport.isRoku == true
@@ -366,7 +366,7 @@ struct SiloControlRemoteView: View {
                 .tint(Color.siloOnSurface)
             } else {
                 ProgressView()
-                Text(.castRemoteConnectingTo(controller.activeTarget?.name ?? "Silo TV"))
+                Text(.castRemoteConnectingTo(controller.activeTarget?.pickerTitle ?? "Silo TV"))
                     .font(.headline)
                     .foregroundStyle(Color.siloSecondaryText)
             }
@@ -1081,7 +1081,11 @@ private struct RemoteOptionMenus: View, Equatable {
     let model: RemoteMenuModel
     let onCommand: (SiloControlCommand) -> Void
 
-    private let speedOptions: [Double] = [0.75, 1.0, 1.25, 1.5, 2.0]
+    /// The TV's own menu has these. It does not say how fast it can go, and
+    /// none plays video faster than 2×.
+    private var speedOptions: [Double] {
+        PlaybackSpeedOptions.choices(current: model.playbackSpeed, maximum: max(2, model.playbackSpeed))
+    }
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.model == rhs.model
@@ -1169,15 +1173,11 @@ private struct RemoteOptionMenus: View, Equatable {
         Menu {
             ForEach(speedOptions, id: \.self) { speed in
                 Button { onCommand(.setPlaybackSpeed(speed)) } label: {
-                    Label(speedLabel(speed), systemImage: abs(model.playbackSpeed - speed) < 0.01 ? "checkmark" : "speedometer")
+                    Label(PlaybackSpeedOptions.label(speed), systemImage: abs(model.playbackSpeed - speed) < 0.01 ? "checkmark" : "speedometer")
                 }
             }
         } label: { RemoteChipLabel(systemImage: "speedometer", caption: .playerSettingsSpeed) }
-        .accessibilityValue(speedLabel(model.playbackSpeed))
-    }
-
-    private func speedLabel(_ speed: Double) -> String {
-        LocaleFormat.localized("\(speed)") + "×"
+        .accessibilityValue(PlaybackSpeedOptions.label(model.playbackSpeed))
     }
 }
 
