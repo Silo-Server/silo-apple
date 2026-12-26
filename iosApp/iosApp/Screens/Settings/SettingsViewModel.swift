@@ -216,7 +216,7 @@ final class SettingsViewModel {
     @MainActor
     init(playerSettings: PlayerSettings = .shared) {
         self.playerSettings = playerSettings
-        showCachedAccount()
+        showCachedAccount(for: Self.accountCacheKey, last: Self.lastUserInfo)
     }
 
     var hdrEnabled: Bool {
@@ -444,7 +444,7 @@ final class SettingsViewModel {
         loadGeneration &+= 1
         let generation = loadGeneration
         prefs.bindProfile(id: AuthService.shared.profileId)
-        showCachedAccount()
+        showCachedAccount(for: accountKey, last: Self.lastUserInfo)
 
         // Independent reads, so none waits behind another.
         async let deviceSettings = PlayerSettings.shared.refreshFromServer()
@@ -456,20 +456,18 @@ final class SettingsViewModel {
         // while the reads ran made them stale. A cancelled read can still
         // return a value, so cancellation is checked as well.
         guard !Task.isCancelled, generation == loadGeneration,
-              accountKey == Self.accountCacheKey else { return }
+              let accountKey, accountKey == Self.accountCacheKey else { return }
 
         // A failed read keeps the account the card is already showing.
         if let loadedUser {
             userInfo = loadedUser
-            if let accountKey {
-                Self.lastUserInfo = (accountKey, loadedUser)
-            }
+            Self.lastUserInfo = (accountKey, loadedUser)
         }
 
         // The fresh profile carries edits made since the session loaded it.
         // The store keeps its avatar URL while the avatar is unchanged, so the
         // card and the top bar do not download the same image again.
-        let activeProfileId = AuthService.shared.profileId
+        let activeProfileId = accountKey.identity.profileId
         let store = CurrentProfileStore.shared
         if let fresh = loadedProfiles?.first(where: { $0.id == activeProfileId }) {
             store.adopt(fresh)
@@ -495,31 +493,36 @@ final class SettingsViewModel {
 
     // MARK: Account card
 
+    /// The legacy profile ID "default" repeats across accounts. A new
+    /// sign-in to the same saved account can also change its admin status.
+    struct AccountCardKey: Equatable {
+        let identity: HTTPRequestIdentity
+        let owner: CredentialOwnerSnapshot
+    }
+
+    @MainActor private static var accountCacheKey: AccountCardKey? {
+        let owner = TokenStore.shared.ownerSnapshot
+        guard TokenStore.shared.temporaryOwnerSnapshot == nil,
+              let identity = HTTPRequestIdentity.activeProfile(),
+              identity.profileId == owner.profileId else { return nil }
+        return AccountCardKey(identity: identity, owner: owner)
+    }
+
     /// The account details the last Settings visit read, so the next visit
     /// draws the card at once instead of after `/api/v2/account/me` answers.
-    /// Keyed by server and profile so it never shows under another sign-in.
-    @MainActor private static var lastUserInfo: (key: String, user: UserInfo)?
+    @MainActor private static var lastUserInfo: (key: AccountCardKey, user: UserInfo)?
 
     /// Bumped by every `loadSettings()` so an older load that finishes last
     /// does not publish over a newer one.
     @ObservationIgnored private var loadGeneration: UInt64 = 0
 
-    @MainActor private static var accountCacheKey: String? {
-        guard let profileId = AuthService.shared.profileId else { return nil }
-        return "\(ServerRegistry.shared.activeServerUrl)|\(profileId)"
-    }
-
-    /// Fill the account card from what this session already loaded, so it
-    /// does not open empty and fill in a moment later.
+    /// A reused view model must also drop the previous card before a read
+    /// that may fail or stay pending while the server is unreachable.
     @MainActor
-    private func showCachedAccount() {
-        let profileId = AuthService.shared.profileId
-        if activeProfile == nil, let cached = CurrentProfileStore.shared.profile, cached.id == profileId {
-            activeProfile = cached
-        }
-        if userInfo == nil, let key = Self.accountCacheKey, let last = Self.lastUserInfo, last.key == key {
-            userInfo = last.user
-        }
+    func showCachedAccount(for key: AccountCardKey?, last: (key: AccountCardKey, user: UserInfo)?) {
+        userInfo = last?.key == key ? last?.user : nil
+        let cached = CurrentProfileStore.shared.profile
+        activeProfile = cached?.id == key?.identity.profileId ? cached : nil
     }
 
     /// Apply a shared preset to the cellular pair.

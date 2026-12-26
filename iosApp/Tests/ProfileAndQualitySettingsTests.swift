@@ -13,6 +13,29 @@ import XCTest
 @MainActor
 final class ProfileAndQualitySettingsTests: XCTestCase {
 
+    func testAccountCardDoesNotReuseAnotherAccountsDefaultProfileOrAdminStatus() {
+        let generation = UUID()
+        func key(_ account: String, profile: String = "default", epoch: UUID? = nil) -> SettingsViewModel.AccountCardKey {
+            .init(
+                identity: HTTPRequestIdentity(serverId: "server", serverURL: "https://server.example",
+                                              profileId: profile, clientFamily: "apple", localAccountId: account),
+                owner: CredentialOwnerSnapshot(credentialGenerationID: epoch ?? generation, profileId: profile)
+            )
+        }
+
+        let model = SettingsViewModel()
+        let first = key("first")
+        let cached = (key: first, user: UserInfo(id: "1", username: "first", isAdmin: true))
+        for other in [key("second"), key("first", profile: "other"), key("first", epoch: UUID()), nil] {
+            model.showCachedAccount(for: first, last: cached)
+            XCTAssertEqual(model.userInfo?.username, "first")
+            XCTAssertEqual(model.userInfo?.isAdmin, true)
+            model.showCachedAccount(for: other, last: cached)
+            XCTAssertNil(model.userInfo)
+            XCTAssertNil(model.userInfo?.isAdmin)
+        }
+    }
+
     // MARK: - Language catalog
 
     func testLanguageOptionsUnionContractRuntimeAndExactCurrentValue() {
