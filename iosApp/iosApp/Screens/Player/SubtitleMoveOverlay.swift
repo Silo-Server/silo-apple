@@ -9,8 +9,9 @@ struct SubtitleMoveOverlay: View {
     /// half-folded phone: the bar goes there and never covers text.
     var barStaysBelow = false
 
+    #if os(macOS)
     @GestureState private var isDragging = false
-    #if os(tvOS)
+    #elseif os(tvOS)
     @FocusState private var hasFocus: Bool
     #endif
 
@@ -53,6 +54,9 @@ struct SubtitleMoveOverlay: View {
             .contentShape(Rectangle())
             .ignoresSafeArea()
             .onTapGesture {}
+            #if os(iOS)
+            .gesture(SubtitleMoveDragGesture(onDrag: session.drag, onEnd: session.endDrag))
+            #else
             .highPriorityGesture(
                 DragGesture(minimumDistance: 2)
                     .updating($isDragging) { _, dragging, _ in dragging = true }
@@ -62,6 +66,7 @@ struct SubtitleMoveOverlay: View {
             .onChange(of: isDragging) { _, dragging in
                 if !dragging { session.endDrag() }
             }
+            #endif
             .environment(\.layoutDirection, .leftToRight)
             .accessibilityHidden(true)
     }
@@ -79,6 +84,33 @@ struct SubtitleMoveOverlay: View {
     }
     #endif
 }
+
+#if os(iOS)
+/// A drag by the first finger. `DragGesture` goes on with a second finger
+/// where the first one was, which makes the text jump.
+private struct SubtitleMoveDragGesture: UIGestureRecognizerRepresentable {
+    let onDrag: (CGSize) -> Void
+    let onEnd: () -> Void
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.maximumNumberOfTouches = 1
+        return pan
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        switch recognizer.state {
+        case .began, .changed:
+            let translation = recognizer.translation(in: recognizer.view)
+            onDrag(CGSize(width: translation.x, height: translation.y))
+        case .ended, .cancelled:
+            onEnd()
+        default:
+            break
+        }
+    }
+}
+#endif
 
 /// Ends the move when something else takes the picture, says when a move could
 /// not be saved, and keeps a second tap on Done from the player. On the player itself, which outlives the overlay.
