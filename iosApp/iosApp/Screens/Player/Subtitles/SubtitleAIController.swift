@@ -646,6 +646,13 @@ final class SubtitleAIController {
         }
         // The poller gave up after repeated read failures.
         guard !Task.isCancelled, gen == self.generation, phase == .running else { return }
+        // The websocket may already have handed off the stored track and
+        // closed the live one while these reads were failing.
+        if handedOffJobIds.contains(jobId) {
+            phase = .completed
+            errorMessage = nil
+            return
+        }
         if liveCoordinator?.hasLiveTrack == true || ownHandoffsInFlight > 0 {
             // The websocket is still delivering this job. Keep the live track;
             // its `completed` or `failed` frame, or the handoff it already
