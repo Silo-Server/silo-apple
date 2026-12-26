@@ -47,10 +47,20 @@ extension Route {
             return "serverList"
         case .accounts:
             return "accounts"
+        #if os(tvOS)
+        case .notInterested:
+            return "notInterested"
+        #endif
         case .changeAccount:
             return "changeAccount"
         case .watchParty:
             return "watchParty"
+        case .calendar:
+            return "calendar"
+        case .liveTV:
+            return "liveTV"
+        case .liveChannel:
+            return "liveChannel"
         case .requestsHub:
             return "requestsHub"
         case .requestDetail:

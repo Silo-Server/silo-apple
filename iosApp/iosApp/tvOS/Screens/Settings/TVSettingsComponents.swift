@@ -369,10 +369,11 @@ struct TVSettingsCustomBadge: View {
 // MARK: - Pane rows
 
 /// Picker row: title, optional `Custom` badge, current value, chevron.
-/// Activating it presents the focus-isolated option sheet.
+/// Activating it presents the focus-isolated option sheet or opens a page.
 struct TVSettingsPickerRow: View {
     let title: LocalizedStringResource
-    let value: LocalizedStringResource
+    /// Nil for a row that only opens a page.
+    var value: LocalizedStringResource? = nil
     var isCustom: Bool = false
     let action: () -> Void
 
@@ -386,11 +387,13 @@ struct TVSettingsPickerRow: View {
                     TVSettingsCustomBadge()
                 }
                 Spacer(minLength: 16)
-                Text(value)
-                    .font(.system(size: 23))
-                    .opacity(0.68)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                if let value {
+                    Text(value)
+                        .font(.system(size: 23))
+                        .opacity(0.68)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
                 Image(systemName: "chevron.forward")
                     .font(.system(size: 17, weight: .semibold))
                     .opacity(0.5)

@@ -380,7 +380,7 @@ struct SiloRemoteFollowing {
             // A seek to what lies ready throws nothing away. The first one shows
             // how long that takes. If the second is late as well, more of them
             // would only keep the film from playing.
-            let jumpsAhead = hasPlayed && jumps < 2 && cue(leader: leader, screen: screen).isCached
+            let jumpsAhead = hasPlayed(screen) && jumps < 2 && cue(leader: leader, screen: screen).isCached
             guard !screen.isFixed, position > screen.onHand.upperBound, !jumpsAhead else {
                 if jumpsAhead { jumps += 1 }
                 return park(for: leader, screen: screen, duration: duration, at: now)
@@ -393,8 +393,9 @@ struct SiloRemoteFollowing {
         return starts(at: position, when: earliest, corrects: screen.isRolling)
     }
 
-    /// Until it has, its viewer waits for that and not for the others.
-    private var hasPlayed: Bool { startsAt > -.infinity }
+    /// Until it has, its viewer waits for that and not for the others. A
+    /// screen that led before was never told to start.
+    private func hasPlayed(_ screen: Screen) -> Bool { screen.isRolling || startsAt > -.infinity }
 
     /// Media loads faster than it plays, so what is missing arrives in time.
     /// That takes no longer while the screen plays what it has.
@@ -403,7 +404,7 @@ struct SiloRemoteFollowing {
         shortSince = since
         let isTooFar = missing > Self.farBehind && skips == 0
         // On a slow line every seek would end up late again.
-        if hasPlayed, isTooFar || now - since > Self.patience * pow(2, Double(skips)) {
+        if hasPlayed(screen), isTooFar || now - since > Self.patience * pow(2, Double(skips)) {
             skips += 1
             return park(for: leader, screen: screen, duration: duration, at: now)
         }

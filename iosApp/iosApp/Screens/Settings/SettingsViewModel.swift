@@ -12,6 +12,8 @@ import Foundation
 @Observable
 final class SettingsViewModel {
     var userInfo: UserInfo?
+    /// The server lists the titles the profile marked Not interested.
+    private(set) var offersNotInterested = false
     var activeProfile: UserProfile?
     var isLoading = false
     var error: String?
@@ -86,6 +88,43 @@ final class SettingsViewModel {
     /// The manifest's label and description for `playback.buffering_quality_mode`.
     static let bufferingQualityTitle: LocalizedStringResource = .settingsBufferingQualityTitle
     static let bufferingQualityDescription: LocalizedStringResource = .settingsBufferingQualityDescription
+
+    /// Where live channels play and the server has the setting.
+    @MainActor
+    var showsLiveBuffer: Bool {
+        #if os(macOS)
+        false
+        #else
+        LiveTVFeatureStore.shared.bufferDefaultSeconds != nil
+        #endif
+    }
+
+    @MainActor
+    var liveBufferLabel: LocalizedStringResource {
+        usesProfileSetting(.liveBuffer) && !playerSettings.liveBufferFollowsProfile
+            ? liveBufferInheritedLabel : Self.liveBufferLabel(playerSettings.liveBufferSeconds)
+    }
+
+    /// The choice that removes this device's value. It names the server's
+    /// default only while that applies: the server does not say what is stored
+    /// beneath a value of this device's own, and the profile can have one.
+    @MainActor
+    var liveBufferInheritedLabel: LocalizedStringResource {
+        guard usesProfileSetting(.liveBuffer), !playerSettings.liveBufferFollowsProfile else {
+            return Self.useProfileSettingLabel
+        }
+        let seconds = LiveTVFeatureStore.shared.bufferDefaultSeconds ?? 0
+        return .settingsLiveBufferServerDefault(AppLanguage.string(Self.liveBufferLabel(seconds)))
+    }
+
+    /// A number another client stored stays on the list while it applies.
+    var liveBufferChoices: [Int] {
+        Set([0, 5, 10] + (usesProfileSetting(.liveBuffer) ? [] : [PlayerSettings.shared.liveBufferSeconds])).sorted()
+    }
+
+    static func liveBufferLabel(_ seconds: Int) -> LocalizedStringResource {
+        seconds == 0 ? .settingsLiveBufferAutomatic : .settingsLiveBufferExtra(seconds)
+    }
 
     var preferredAudioLanguage: String {
         get { PlayerSettings.shared.audioLanguage }
@@ -443,6 +482,15 @@ final class SettingsViewModel {
         prefs.bindProfile(id: activeProfileId)
         prefs.seed(from: activeProfile)
         await prefs.load()
+    }
+
+    /// Asks until the server says yes. Kept out of `loadSettings()`, which
+    /// Diagnostics waits for. General asks too, since opening it on iPhone
+    /// cancels the overview's read.
+    @MainActor
+    func loadNotInterestedOffer() async {
+        guard !offersNotInterested, let offered = try? await SiloAPI.shared.offersNotInterested() else { return }
+        offersNotInterested = offered
     }
 
     // MARK: Account card
@@ -899,7 +947,7 @@ final class SettingsViewModel {
 
     /// Whether the row shows the profile's value rather than this device's.
     func usesProfileSetting(_ setting: ProfileBackedPlaybackSetting) -> Bool {
-        !PlayerSettings.shared.hasDeviceOverride(setting)
+        !playerSettings.hasDeviceOverride(setting)
     }
 
     /// The selected picker tag for a profile-backed Playback row. Resolution
@@ -912,6 +960,7 @@ final class SettingsViewModel {
         case .maxBitrate: return PlayerSettings.shared.maxBitrateKbps.map(String.init) ?? Self.noBitrateLimitTag
         case .cellularQuality: return cellularQualityPresetId ?? Self.customQualityTag
         case .bufferingQualityMode: return bufferingQualityMode.wireValue
+        case .liveBuffer: return String(PlayerSettings.shared.liveBufferSeconds)
         case .audioLanguage: return audioLanguageChoiceID
         case .introSkipMode: return introSkipMode.wireValue
         case .autoSkipRecap: return skipRecaps ? Self.onTag : Self.offTag
@@ -950,6 +999,9 @@ final class SettingsViewModel {
         case .bufferingQualityMode:
             guard let mode = BufferingQualityMode(wireValue: tag) else { return }
             bufferingQualityMode = mode
+        case .liveBuffer:
+            guard let seconds = Int(tag) else { return }
+            PlayerSettings.shared.setLiveBufferSeconds(seconds)
         case .audioLanguage:
             // "Original language" is stored as the contract's sentinel, not
             // as null: a null device row is also "Original language" from

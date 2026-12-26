@@ -1,9 +1,10 @@
 import Foundation
 
 extension APIv2Client {
-    /// Every item on the acting profile's favorites or watchlist, newest
-    /// first. All pages keep the first page's owner; a list longer than the
-    /// page budget throws rather than showing a truncated list as complete.
+    /// Every item on the acting profile's favorites, watchlist or Not
+    /// interested list, newest first. All pages keep the first page's owner;
+    /// a list longer than the page budget throws rather than showing a
+    /// truncated list as complete.
     func personalListItems(kind: APIv2PersonalListKind, artwork: [String: String],
                            auth: CapturedOrdinaryRequestAuth) async throws -> CatalogResponse {
         var items: [BrowseItem] = []
@@ -25,6 +26,14 @@ extension APIv2Client {
         throw APIv2Error.incompletePersonalList
     }
 
+    /// Whether `GET /api/v2/capabilities/not-interested` reports the feature
+    /// available. A server without the route throws.
+    func offersNotInterested(auth: CapturedOrdinaryRequestAuth) async throws -> Bool {
+        let raw = try await collectionRequest("GET", path: "/api/v2/capabilities/not-interested", status: 200, auth: auth)
+        let capability = try HTTPClient.makeJSONDecoder().decode(APIv2NotInterestedCapability.self, from: raw.data)
+        return capability.state == "available" && capability.allowed != false
+    }
+
     private func personalListPage(kind: APIv2PersonalListKind, artwork: [String: String], cursor: String?,
                                   auth: CapturedOrdinaryRequestAuth) async throws -> APIv2PersonalListPage {
         var query = artwork
@@ -34,4 +43,9 @@ extension APIv2Client {
         let response = try await profileCatalogRead(path: path, query: query, auth: auth)
         return try HTTPClient.makeJSONDecoder(artworkServerURL: response.url).decode(APIv2PersonalListPage.self, from: response.data)
     }
+}
+
+private struct APIv2NotInterestedCapability: Decodable {
+    let state: String
+    let allowed: Bool?
 }

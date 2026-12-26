@@ -69,12 +69,18 @@ extension SettingKey {
             return 28
         case .playbackConnectionPath:
             return 31
+        case .tvLastChannel, .tvOnScreenLogos, .tvTimezone:
+            return Self.tvChannelsRevision
         case .playbackSubtitleBrightness:
             return Self.subtitleBrightnessRevision
         case .playbackNextUpEnabled:
             return Self.nextUpEnabledRevision
         case .uiCardUnstartedEpisodeCounts:
             return 34
+        case .uiCustomCardOverlays:
+            return 38
+        case .tvLiveBufferSeconds:
+            return Self.liveBufferRevision
         case .catalogMetadataLanguage, .downloadsDefaultQuality, .downloadsKeepWatched,
              .downloadsWifiOnly, .navShowAudiobooks, .playbackAudioLanguage,
              .playbackAutoPlayNext, .playbackAutoPlayNextPreview, .playbackAutoSkipCredits,
@@ -108,6 +114,10 @@ extension SettingKey {
     /// `profile` scope. Older servers only accept `profile_device` for it.
     static let subtitleSyncProfileScopeRevision = 19
 
+    /// The manifest revision that added the TV channel keys (`tv.timezone`
+    /// and `tv.last_channel`).
+    static let tvChannelsRevision = 39
+
     /// The manifest revision that added the cellular quality pair
     /// (`playback.cellular_preferred_quality` and
     /// `playback.cellular_max_bitrate_kbps`).
@@ -119,6 +129,9 @@ extension SettingKey {
     /// The manifest revision that added `playback.next_up_enabled` (Show Next
     /// Up Off).
     static let nextUpEnabledRevision = 33
+
+    /// The manifest revision that added `tv.live_buffer_seconds`.
+    static let liveBufferRevision = 39
 
     /// Whether sending this key depends on the server's manifest revision
     /// because the key is newer than ``minimumServerRevision``: an older

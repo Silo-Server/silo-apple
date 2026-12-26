@@ -2,8 +2,9 @@ import Foundation
 import XCTest
 @testable import Silo
 
-/// Favorites and watchlist screens read the whole list from
-/// `/api/v2/favorites` and `/api/v2/watchlist` by cursor, with no item cap.
+/// Favorites, Watchlist and Not Interested read the whole list from
+/// `/api/v2/favorites`, `/api/v2/watchlist` and `/api/v2/not-interested` by
+/// cursor, with no item cap.
 final class PersonalListsAPITests: XCTestCase {
     private func client(stub: APIv2TestStub) async throws -> (SiloAPI, TokenStore) {
         let name = "PersonalListsAPITests.\(UUID().uuidString)"
@@ -31,7 +32,7 @@ final class PersonalListsAPITests: XCTestCase {
         stub.sequence([.json(200, page(firstIDs, next: "c2")), .json(200, page([], next: "c3")),
                        .json(200, page(["movie:last"], next: nil))])
 
-        let response = try await api.favorites()
+        let response = try await api.personalList(.favorites)
 
         XCTAssertEqual(response.items.map(\.contentId), firstIDs + ["movie:last"],
                        "items past the first 100 stay, and an empty middle page still advances")
@@ -53,7 +54,7 @@ final class PersonalListsAPITests: XCTestCase {
         let (api, _) = try await client(stub: stub)
         stub.sequence([.json(200, page(["show:one"], next: "c2")), .json(200, page(["movie:two"], next: nil))])
 
-        let response = try await api.watchlist()
+        let response = try await api.personalList(.watchlist)
 
         XCTAssertEqual(response.items.map(\.contentId), ["show:one", "movie:two"])
         XCTAssertEqual(stub.requests.map(\.path), ["/api/v2/watchlist", "/api/v2/watchlist"])
@@ -65,7 +66,7 @@ final class PersonalListsAPITests: XCTestCase {
         stub.sequence((1...101).map { .json(200, page(["movie:\($0)"], next: "c\($0 + 1)")) })
 
         do {
-            _ = try await api.favorites()
+            _ = try await api.personalList(.favorites)
             XCTFail("a list that never ends is not shown as complete")
         } catch APIv2Error.incompletePersonalList {
         } catch {
@@ -80,7 +81,7 @@ final class PersonalListsAPITests: XCTestCase {
         stub.sequence([.json(200, page(["movie:one"], next: "c2")), .json(200, page(["movie:two"], next: "c2"))])
 
         do {
-            _ = try await api.watchlist()
+            _ = try await api.personalList(.watchlist)
             XCTFail("a repeated cursor would loop")
         } catch APIv2Error.invalidPersonalListContinuation {
         } catch {
@@ -92,7 +93,7 @@ final class PersonalListsAPITests: XCTestCase {
     func testSavedListReadCannotRestoreARemovedCard() async throws {
         let stub = APIv2TestStub()
         let (api, _) = try await client(stub: stub)
-        for kind in [APIv2PersonalListKind.favorites, .watchlist] {
+        for kind in [APIv2PersonalListKind.favorites, .watchlist, .notInterested] {
             stub.reply(200, page(["movie:removed", "movie:kept"], next: nil))
             stub.hold()
             var published: [String] = []
@@ -102,7 +103,7 @@ final class PersonalListsAPITests: XCTestCase {
             await stub.waitUntilHeld()
             // A successful card action invalidates the list while the view
             // removes the card. The pending refresh still has the old page.
-            ResponseCache.shared.remove(kind == .favorites ? CacheKey.favorites : CacheKey.watchlist)
+            PersonalStateSync.invalidateDerivedLists()
             stub.release()
 
             do {
@@ -115,6 +116,31 @@ final class PersonalListsAPITests: XCTestCase {
             try await kind.fetchItems(api: api) { published = $0.items.map(\.contentId) }
             XCTAssertEqual(published, ["movie:kept"])
         }
+        XCTAssertEqual(Set(stub.requests.map(\.path)),
+                       ["/api/v2/favorites", "/api/v2/watchlist", "/api/v2/not-interested"])
+    }
+
+    /// Settings shows Not Interested only on a definite yes.
+    func testNotInterestedIsOfferedOnlyWhenTheServerHasIt() async throws {
+        let stub = APIv2TestStub()
+        let (api, _) = try await client(stub: stub)
+        stub.sequence([
+            .json(200, #"{"revision":"r1","state":"available"}"#),
+            .json(200, #"{"revision":"r1","state":"unsupported"}"#),
+            .json(200, #"{"revision":"r1","state":"available","allowed":false}"#),
+            .json(404, #"{"type":"about:blank","status":404}"#),
+        ])
+
+        let available = try await api.offersNotInterested()
+        let unsupported = try await api.offersNotInterested()
+        let refused = try await api.offersNotInterested()
+        let olderServer = try? await api.offersNotInterested()
+
+        XCTAssertTrue(available)
+        XCTAssertFalse(unsupported)
+        XCTAssertFalse(refused)
+        XCTAssertNotEqual(olderServer, true)
+        XCTAssertEqual(stub.requests.first?.path, "/api/v2/capabilities/not-interested")
     }
 
     @MainActor
@@ -144,7 +170,7 @@ final class PersonalListsAPITests: XCTestCase {
         stub.sequence([.json(200, page(["movie:one"], next: nil))])
         stub.hold()
 
-        let read = Task { try await api.favorites() }
+        let read = Task { try await api.personalList(.favorites) }
         await stub.waitUntilHeld()
         await tokens.setProfileId("profile-two")
         stub.release()
