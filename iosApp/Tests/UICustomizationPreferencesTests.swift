@@ -741,7 +741,7 @@ final class UICustomizationPreferencesTests: XCTestCase {
         XCTAssertTrue(preferences.hasHeldChanges)
 
         await transport.stopFailing(.puts)
-        preferences.retryHeldChanges()
+        await preferences.retryHeldChanges()
         await transport.waitForStarted(.put, count: 2)
         for _ in 0..<200 where preferences.hasHeldChanges {
             try await Task.sleep(for: .milliseconds(5))
@@ -760,6 +760,123 @@ final class UICustomizationPreferencesTests: XCTestCase {
         XCTAssertEqual(storedPresentation, desired)
         XCTAssertFalse(preferences.hasHeldChanges)
         XCTAssertNil(preferences.syncErrorMessage)
+    }
+
+    /// The refresh after a discard paints nothing while the server is out of
+    /// reach, so the discard itself has to put the server's value back.
+    func testDiscardingAHeldChangeOfflineGoesBackToTheServersValue() async throws {
+        let served = CardPresentationPreference(posterSize: .compact)
+        let transport = FakeUICustomizationTransport(rows: [
+            try .init(.uiCardPresentation, .profileClient, encoding: served),
+        ])
+        let defaults = try isolatedDefaults()
+        let preferences = heldChangePreferences(transport: transport, defaults: defaults)
+        await preferences.refresh()
+        try await hold(CardPresentationPreference(posterSize: .large), in: preferences, transport: transport)
+
+        await transport.setCapabilities(.unavailable)
+        await preferences.discardHeldChanges()
+
+        XCTAssertFalse(preferences.hasHeldChanges)
+        XCTAssertEqual(preferences.cardPresentation, served)
+        let restarted = heldChangePreferences(transport: transport, defaults: defaults)
+        XCTAssertEqual(restarted.cardPresentation, served)
+    }
+
+    /// The screen opened while the server could not be checked. "Try Again"
+    /// has to check it again, or it does nothing until something else does.
+    func testTryAgainChecksAServerThatWasUnavailable() async throws {
+        let transport = FakeUICustomizationTransport(rows: [
+            try .init(.uiCardPresentation, .profileClient, encoding: CardPresentationPreference.standard),
+        ])
+        let preferences = heldChangePreferences(transport: transport, defaults: try isolatedDefaults())
+        let desired = CardPresentationPreference(posterSize: .large)
+        try await hold(desired, in: preferences, transport: transport)
+        await transport.setCapabilities(.unavailable)
+        await preferences.refresh()
+        XCTAssertFalse(preferences.allowsEditing)
+
+        await transport.stopFailing(.puts)
+        await transport.setCapabilities(.available(FakeUICustomizationTransport.capabilities()))
+        await preferences.retryHeldChanges()
+        await preferences.waitForPendingSaves()
+
+        XCTAssertFalse(preferences.hasHeldChanges)
+        let stored = await transport.stored(.uiCardPresentation, at: .profileClient, as: CardPresentationPreference.self)
+        XCTAssertEqual(stored, desired)
+    }
+
+    /// A retry waits while the person opens their other account and comes
+    /// back. The other account's outbox is still the loaded one then.
+    func testARetryNeverSendsAnotherAccountsChange() async throws {
+        let first = testRequestIdentity(family: "mobile")
+        let second = HTTPRequestIdentity(
+            serverId: first.serverId, serverURL: first.serverURL, profileId: first.profileId,
+            clientFamily: first.clientFamily, localAccountId: UUID().uuidString
+        )
+        let transport = FakeUICustomizationTransport()
+        await transport.fail(.puts)
+        let defaults = try isolatedDefaults()
+        let identity = MutableRequestIdentity(second)
+        func preferences(retryingAfter delay: Duration) -> UICustomizationPreferences {
+            UICustomizationPreferences(
+                defaults: defaults, transport: transport,
+                cacheKey: { testCacheKey(for: identity.value) }, requestIdentity: { identity.value },
+                initialCapabilityState: .supported,
+                writeRetryPolicy: .init(maximumAutomaticRetries: 5, base: delay, maximum: delay)
+            )
+        }
+        let earlier = preferences(retryingAfter: .seconds(60))
+        earlier.setPosterSize(.compact)
+        await earlier.waitForPendingSaves()
+
+        identity.value = first
+        let current = preferences(retryingAfter: .milliseconds(200))
+        current.setPosterSize(.large)
+        await current.waitForPendingSaves()
+        await transport.setCapabilities(.unavailable)
+        identity.value = second
+        await current.refresh()
+        XCTAssertEqual(current.cardPresentation.posterSize, .compact, "the second account's change is loaded")
+        identity.value = first
+        try await Task.sleep(for: .milliseconds(400))
+        await current.waitForPendingSaves()
+
+        let sentForFirst = await transport.calls(.put).filter { $0.identity == first }.compactMap(\.value)
+        XCTAssertFalse(sentForFirst.contains(try .encoding(CardPresentationPreference(posterSize: .compact))))
+    }
+
+    private func isolatedDefaults() throws -> SharedDefaults {
+        let name = "ui-customization-held-\(UUID().uuidString)"
+        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
+        return SharedDefaults(suite: suite, standard: suite)
+    }
+
+    /// Holds a change after its first failed write.
+    private func heldChangePreferences(
+        transport: FakeUICustomizationTransport, defaults: SharedDefaults
+    ) -> UICustomizationPreferences {
+        let cacheKey = testCacheKey(family: "mobile")
+        return UICustomizationPreferences(
+            defaults: defaults,
+            transport: transport,
+            cacheKey: { cacheKey },
+            requestIdentity: { testRequestIdentity(for: cacheKey) },
+            initialCapabilityState: .supported,
+            writeRetryPolicy: .init(maximumAutomaticRetries: 0)
+        )
+    }
+
+    private func hold(
+        _ value: CardPresentationPreference, in preferences: UICustomizationPreferences,
+        transport: FakeUICustomizationTransport
+    ) async throws {
+        await transport.fail(.puts)
+        preferences.setCardPresentation(value)
+        await preferences.waitForPendingSaves()
+        XCTAssertTrue(preferences.hasHeldChanges)
+        XCTAssertEqual(preferences.cardPresentation, value)
     }
 
     func testUnavailableOrOldCapabilitiesDoNotDrainRevisionFiveOutbox() async throws {

@@ -106,6 +106,9 @@ final class UICustomizationPreferences {
 
     private var storedCardPresentation: CardPresentationPreference = .standard
     private var storedCardPresentationSource: SettingSource?
+    /// What the server last answered or accepted, for discarding a held
+    /// change while the server is out of reach. Never read to send anything.
+    @ObservationIgnored private var serverCard: ServerCard?
     private(set) var isSaving = false
     private(set) var syncErrorMessage: String?
     private(set) var capabilityState: UICustomizationCapabilityState = .checking
@@ -257,11 +260,17 @@ final class UICustomizationPreferences {
         }
     }
 
+    private struct ServerCard: Codable {
+        let presentation: CardPresentationPreference
+        let source: SettingSource
+    }
+
     /// Caches written before the menu settings were dropped also carry menu
     /// and shortcut members; decoding ignores them.
     private struct Cache: Codable {
         let cardPresentation: CardPresentationPreference
         let cardPresentationSource: SettingSource?
+        let serverCard: ServerCard?
         let supportProjection: UICustomizationSupportProjection?
         let pendingSyncWrites: [String: PendingSyncWrite]?
         let pendingDeletes: [String: PendingDelete]?
@@ -377,6 +386,11 @@ final class UICustomizationPreferences {
                     continue
                 }
                 decodedEveryValue = applyEffectiveValue(row, for: key) && decodedEveryValue
+            }
+            // A held change stays on screen; a discard goes back to this.
+            if heldKeys.contains(.uiCardPresentation), let row = values[.uiCardPresentation],
+               let presentation = try? row.value.decoded(as: CardPresentationPreference.self) {
+                serverCard = ServerCard(presentation: presentation, source: row.source)
             }
 
             if decodedEveryValue {
@@ -531,6 +545,11 @@ final class UICustomizationPreferences {
                     requestIdentity: context.requestIdentity
                 )
                 guard contextIsCurrent(context) else { return }
+                // A device override still hides this value until it is cleared.
+                if key == .uiCardPresentation, !write.clearsDeviceOverride,
+                   let presentation = try? write.value.decoded(as: CardPresentationPreference.self) {
+                    serverCard = ServerCard(presentation: presentation, source: .scope(scope.scope))
+                }
                 let isLatest = pendingSyncWrites[key.rawValue]?.operationId == write.operationId
                 if isLatest {
                     pendingSyncWrites.removeValue(forKey: key.rawValue)
@@ -761,6 +780,7 @@ final class UICustomizationPreferences {
             switch key {
             case .uiCardPresentation:
                 let presentation = try row.value.decoded(as: CardPresentationPreference.self)
+                serverCard = ServerCard(presentation: presentation, source: row.source)
                 storedCardPresentation = presentation
                 storedCardPresentationSource = row.source
             default:
@@ -888,9 +908,14 @@ final class UICustomizationPreferences {
     }
 
     /// "Try Again": send every held change once more with a fresh retry
-    /// budget.
-    func retryHeldChanges() {
-        guard let context = operationContext() else { return }
+    /// budget. Checks a server that could not be checked before again first;
+    /// without an answer the changes stay held.
+    func retryHeldChanges() async {
+        let owner = loadedCacheKey
+        if !allowsEditing { await refresh() }
+        guard let context = operationContext(), context.cacheKey == owner else { return }
+        // A refresh that read the server before this must not paint over it.
+        localMutationRevision += 1
         var released = Set<OutboxEntry>()
         for (key, var write) in pendingSyncWrites where write.retry.isHeld {
             write.retry = OutboxRetryState()
@@ -912,7 +937,7 @@ final class UICustomizationPreferences {
     /// "Discard Held Change": forget every held change and repaint what the
     /// server holds. Nothing is sent.
     func discardHeldChanges() async {
-        guard let targetCacheKey = cacheKey() else { return }
+        guard let targetCacheKey = cacheKey(), targetCacheKey == loadedCacheKey else { return }
         for (key, write) in pendingSyncWrites where write.retry.isHeld {
             pendingSyncWrites.removeValue(forKey: key)
             if let settingKey = SettingKey(rawValue: key) { setSyncError(nil, for: settingKey) }
@@ -920,6 +945,13 @@ final class UICustomizationPreferences {
         for (identity, delete) in pendingDeletes where delete.retry.isHeld {
             pendingDeletes.removeValue(forKey: identity)
             if let key = Self.deleteKey(identity) { setSyncError(nil, for: key) }
+        }
+        // The refresh below paints nothing while the server is out of reach,
+        // which is usually why the change was held. Without a last answer the
+        // default shows until the server gives one.
+        if pendingSyncWrites.isEmpty, pendingDeletes.isEmpty {
+            storedCardPresentation = serverCard?.presentation ?? .standard
+            storedCardPresentationSource = serverCard?.source
         }
         saveCache(for: targetCacheKey)
         updateSyncErrorMessage()
@@ -961,6 +993,7 @@ final class UICustomizationPreferences {
             .flatMap { try? SettingsWireCoding.makeDecoder().decode(Cache.self, from: $0) }
         storedCardPresentation = cached?.cardPresentation ?? .standard
         storedCardPresentationSource = cached?.cardPresentationSource
+        serverCard = cached?.serverCard
         supportProjection = cached?.supportProjection ?? .unknown
         // Older caches can hold queued top-menu writes; those settings are no
         // longer synced from Apple clients, so drop them.
@@ -982,6 +1015,7 @@ final class UICustomizationPreferences {
               let data = try? SettingsWireCoding.makeEncoder().encode(Cache(
                 cardPresentation: storedCardPresentation,
                 cardPresentationSource: storedCardPresentationSource,
+                serverCard: serverCard,
                 supportProjection: supportProjection,
                 pendingSyncWrites: pendingSyncWrites.isEmpty ? nil : pendingSyncWrites,
                 pendingDeletes: pendingDeletes.isEmpty ? nil : pendingDeletes
@@ -1020,15 +1054,20 @@ final class UICustomizationPreferences {
             ?? Self.keys.lazy.compactMap { self.syncErrorsByKey[$0.rawValue] }.first
     }
 
+    /// Nil until the active identity's own outbox is loaded: the one still in
+    /// memory after an account switch belongs to the account that was left.
     private func operationContext() -> OperationContext? {
         guard allowsEditing,
-              let targetCacheKey = cacheKey(),
+              let targetCacheKey = cacheKey(), targetCacheKey == loadedCacheKey,
               let identity = capturedIdentity(for: targetCacheKey) else { return nil }
         return OperationContext(cacheKey: targetCacheKey, requestIdentity: identity)
     }
 
+    /// Also false while another account's outbox is loaded, so a retry timer
+    /// can't send that account's changes for this one.
     private func contextIsCurrent(_ context: OperationContext) -> Bool {
         cacheKey() == context.cacheKey
+            && loadedCacheKey == context.cacheKey
             && capturedIdentity(for: context.cacheKey) == context.requestIdentity
     }
 
