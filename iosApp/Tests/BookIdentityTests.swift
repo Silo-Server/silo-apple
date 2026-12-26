@@ -60,24 +60,37 @@ final class BookIdentityTests: XCTestCase {
         XCTAssertEqual(title.pageId, bookId)
         XCTAssertNil(title.pageEditionId)
         XCTAssertEqual(title.personalId, bookId)
-        XCTAssertEqual(title.finishedId, bookId)
+        XCTAssertEqual(title.finishedId, firstRecording)
     }
 
-    /// Only a book's mark names the library its card is in. A server without
-    /// books refuses the parameter, and the mark of a movie with it.
+    /// The second card's main Play button names an ebook. Both marking and
+    /// clearing must use the recording the Apple app plays instead.
     @MainActor
-    func testOnlyABooksFinishedMarkNamesItsLibrary() async throws {
+    func testCardsMarkAndClearOnlyTheRecordingTheyPlay() async throws {
         let movie = try card(#"{"content_id":"m","type":"movie","title":"M"}"#)
-        for (item, query) in [(try XCTUnwrap(cards().first), ["library_id": "4"]), (movie, [:])] {
+        let books = try cards()
+        XCTAssertEqual(books.count, 2)
+        for (item, expected) in zip(books + [movie], [firstRecording, "1840000000000000004", "m"]) {
             let stub = APIv2TestStub(fallback: .json(204, ""))
             let (api, tokens) = try await client(stub)
-            let title = item.identity
-            try await PersonalStateSync.set(.watched, contentId: title.finishedId, to: true,
-                                            bookLibraryId: title.finishedLibraryId(in: 4),
-                                            api: api.apiV2Client, tokens: tokens)
-            XCTAssertEqual(marks(stub), ["POST \(item.contentId)"])
-            XCTAssertEqual(stub.requests.last?.query, query)
+            let id = try XCTUnwrap(item.identity.finishedId)
+            for played in [true, false] {
+                try await PersonalStateSync.set(.watched, contentId: id, to: played, api: api.apiV2Client, tokens: tokens)
+            }
+            XCTAssertEqual(marks(stub), ["POST \(expected)", "DELETE \(expected)"])
+            XCTAssertTrue(stub.requests.allSatisfy { $0.query["library_id"] == nil })
         }
+    }
+
+    @MainActor
+    func testMissingRecordingHidesOnlyFinishedEvenWithAHostAction() throws {
+        let title = try card(#"{"content_id":"b","type":"book","title":"B","play_content_id":"e","book":{"formats":["audiobook","ebook"],"format":"ebook"}}"#).identity
+        XCTAssertNil(title.finishedId)
+        let state = MediaCardPersonalState()
+        let menu = try XCTUnwrap(state.menuItems(title: title, userState: .init(), onSetWatched: { _ in false }))
+        XCTAssertNil(menu.onToggleWatched)
+        XCTAssertNotNil(menu.onToggleFavorite)
+        XCTAssertNotNil(menu.onToggleWatchlist)
     }
 
     /// A book read last as an ebook names the ebook, also in a list of
@@ -112,7 +125,9 @@ final class BookIdentityTests: XCTestCase {
             #"{"content_id":"b","type":"book","title":"B","play_content_id":"e","book":{"formats":["ebook"],"format":"ebook"}}"#,
         ]
         for json in cards {
-            switch try card(json).identity.playback {
+            let title = try card(json).identity
+            XCTAssertNil(title.finishedId, json)
+            switch title.playback {
             case .video(let id): XCTFail("\(id) went to the video player: \(json)")
             case .audiobook(let id): XCTAssertNotEqual(id, "b", json)
             case .none: break

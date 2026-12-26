@@ -376,7 +376,6 @@ struct MediaCard: View {
         }
         return personalState.menuItems(
             title: identity,
-            libraryId: browseLibraryId,
             userState: userState,
             seriesId: seriesId,
             onSetWatched: onSetWatched,

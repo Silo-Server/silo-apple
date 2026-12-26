@@ -104,7 +104,7 @@ final class CatalogGridCardTests: XCTestCase {
             let ask: @MainActor () async -> PersonalStateOutcome = {
                 await withCheckedContinuation { self.waiting.append($0) }
             }
-            return .init(watched: { _, _, _, _ in await ask() }, favorite: { _, _, _ in await ask() },
+            return .init(watched: { _, _, _ in await ask() }, favorite: { _, _, _ in await ask() },
                          watchlist: { _, _, _ in await ask() }, notInterested: { _, _ in await ask() })
         }
     }

@@ -583,6 +583,32 @@ final class HomeSectionsMutationTests: XCTestCase {
     }
 
     @MainActor
+    func testFinishingABookCardRemovesOnlyItsRecordingFromContinueListening() async throws {
+        var recording = try makeItem(contentId: "recording", type: "audiobook")
+        var sibling = try makeItem(contentId: "sibling", type: "audiobook")
+        recording.workId = "book"
+        sibling.workId = "book"
+        let card = try HTTPClient.makeJSONDecoder().decode(SectionItem.self, from: Data(#"""
+        {"content_id":"book","type":"book","title":"Book","play_content_id":"ebook",
+         "book":{"formats":["audiobook","ebook"],"format":"ebook","audiobook":{"content_id":"recording"}}}
+        """#.utf8))
+        let row = makeSection(id: "continue", type: "continue_watching", totalCount: 2, items: [recording, sibling])
+        ResponseCache.shared.set(SectionsResponse(sections: [row]), for: CacheKey.homeSections)
+        defer { ResponseCache.shared.remove(CacheKey.homeSections) }
+        var marked: [String] = []
+        let model = HomeViewModel(
+            setWatched: { id, _ in marked.append(id) },
+            fetchHomeSections: { throw TestError.failed }
+        )
+        let succeeded = await model.setWatched(card, played: true)
+        XCTAssertTrue(succeeded)
+        XCTAssertEqual(marked, ["recording"])
+        XCTAssertEqual(model.sections.first?.items.map(\.contentId), ["sibling"])
+        let cached: SectionsResponse? = ResponseCache.shared.get(CacheKey.homeSections)
+        XCTAssertEqual(cached?.sections.first?.items.map(\.contentId), ["sibling"])
+    }
+
+    @MainActor
     func testFailedWatchedUpdatePreservesStateAndSurfacesError() async throws {
         let target = try makeItem(contentId: "target")
         let sections = [

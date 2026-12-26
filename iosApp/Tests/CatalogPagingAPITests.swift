@@ -246,7 +246,51 @@ final class CatalogPagingAPITests: XCTestCase {
             _ = try await api.catalogPage(.history(limit: 2))
             XCTFail("a list that goes in circles")
         } catch {}
-        XCTAssertEqual(stub.requests.count, before + 2)
+        XCTAssertEqual(stub.requests.count, before + 4, "one restart, even for a repeating cursor")
+    }
+
+    func testRejectedCursorDuringInitialReadAheadDiscardsPartialResults() async throws {
+        let stub = APIv2TestStub()
+        let (api, _) = try await client(stub: stub)
+        stub.sequence([page(["movie", "ebook"], next: "old", total: 5), .json(400, changedSource),
+                       .json(200, freshFirstPage)])
+
+        let restarted = try await api.catalogPage(.history(limit: 60))
+        XCTAssertTrue(restarted.startsOver)
+        XCTAssertEqual(restarted.response.items.map(\.contentId), ["movie:thief"])
+        XCTAssertEqual(restarted.response.total, 3)
+        XCTAssertEqual(restarted.continuation?.cursor, "fresh-2")
+        XCTAssertEqual(stub.requests.map { $0.query["cursor"] }, [nil, "old", nil])
+    }
+
+    func testRejectedCursorAfterAnEbookOnlyPageRestartsAndReadsAheadAgain() async throws {
+        let stub = APIv2TestStub()
+        let (api, _) = try await client(stub: stub)
+        stub.sequence([.json(200, firstPage), page(["ebook"], next: "old", total: 4), .json(400, changedSource),
+                       page(["ebook"], next: "new", total: 2), .json(200, lastPage)])
+
+        let first = try await api.catalogPage(.history(limit: 60))
+        let restarted = try await api.nextCatalogPage(XCTUnwrap(first.continuation))
+        XCTAssertTrue(restarted.startsOver)
+        XCTAssertEqual(restarted.response.items.map(\.contentId), ["movie:ronin"])
+        XCTAssertNil(restarted.continuation)
+        XCTAssertEqual(stub.requests.map { $0.query["cursor"] }, [nil, "cursor-2", "old", nil, "new"])
+        XCTAssertTrue(stub.requests.allSatisfy { $0.header("x-profile-id") == "profile-one" && $0.query["source"] == "history" })
+    }
+
+    func testSecondRejectionDuringReadAheadPropagates() async throws {
+        let stub = APIv2TestStub()
+        let (api, _) = try await client(stub: stub)
+        stub.sequence([.json(200, firstPage), .json(400, changedSource),
+                       page(["ebook"], next: "new", total: 2), .json(400, changedSource), .json(200, lastPage)])
+        let first = try await api.catalogPage(.history(limit: 60))
+        do {
+            _ = try await api.nextCatalogPage(XCTUnwrap(first.continuation))
+            XCTFail("Only one restart is allowed")
+        } catch APIv2Error.problem(let problem) {
+            XCTAssertEqual(problem.identifier, "invalid_cursor")
+        }
+        XCTAssertEqual(stub.requests.map { $0.query["cursor"] }, [nil, "cursor-2", nil, "new"])
     }
 
     /// A grid asks for more when a card near its end appears. Pages with one

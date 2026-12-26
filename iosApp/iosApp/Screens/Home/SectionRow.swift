@@ -290,9 +290,9 @@ struct SectionRow: View {
             return await onSetWatched(item, played)
         }
 
+        guard let finishedId = item.identity.finishedId else { return false }
         let outcome = await MediaCardWatchedSync.setWatched(
-            contentId: item.identity.finishedId, played: played, seriesId: item.identity.workId ?? item.seriesId,
-            bookLibraryId: item.identity.finishedLibraryId(in: browseLibraryId)
+            contentId: finishedId, played: played, seriesId: item.identity.finishedBookId ?? item.seriesId
         )
         // The card confirms an applied change itself; reporting it here too
         // would play the success haptic twice.

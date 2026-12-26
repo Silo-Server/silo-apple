@@ -89,14 +89,14 @@ enum HomeSectionsMutation {
 
     /// Removes a newly completed item from rows whose membership is derived
     /// from playback state. Other Home rows can still show the same title.
-    /// Continue Listening shows a book as one of its audiobooks, so finishing
-    /// the book from another row takes that card too.
+    /// Only remove the recording that was finished, even when another
+    /// recording of the same book is also in Continue Listening.
     static func removingCompletedItem(
         contentId: String,
         from sections: [ResolvedSection]
     ) -> [ResolvedSection] {
         removingItems(from: sections, sectionTypes: playbackSectionTypes) {
-            $0.contentId == contentId || $0.identity.workId == contentId
+            $0.identity.finishedId == contentId
         }
     }
 

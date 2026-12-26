@@ -17,16 +17,13 @@ final class MediaCardPersonalState {
     enum WatchedWrite {
         /// The host page writes it and shows its own failure alert (Home).
         case host((Bool) async -> Bool)
-        /// The catalog write. A `seriesId` also drops the series' cached
-        /// state; for `bookLibraryId` see `TitleIdentity.finishedLibraryId`.
-        case catalog(contentId: String, seriesId: String? = nil, bookLibraryId: Int? = nil)
+        /// The catalog write. A `seriesId` also drops the series' cached state.
+        case catalog(contentId: String, seriesId: String? = nil)
     }
 
     /// The server write behind each toggle.
     struct Writes {
-        var watched: @MainActor (
-            _ contentId: String, _ played: Bool, _ seriesId: String?, _ bookLibraryId: Int?
-        ) async -> PersonalStateOutcome
+        var watched: @MainActor (_ contentId: String, _ played: Bool, _ seriesId: String?) async -> PersonalStateOutcome
         var favorite: @MainActor (_ contentId: String, _ isFavorite: Bool, _ inWatchlist: Bool) async -> PersonalStateOutcome
         var watchlist: @MainActor (_ contentId: String, _ isFavorite: Bool, _ inWatchlist: Bool) async -> PersonalStateOutcome
         var notInterested: @MainActor (_ contentId: String, _ marked: Bool) async -> PersonalStateOutcome = {
@@ -35,9 +32,7 @@ final class MediaCardPersonalState {
 
         static var live: Writes {
             Writes(
-                watched: {
-                    await MediaCardWatchedSync.setWatched(contentId: $0, played: $1, seriesId: $2, bookLibraryId: $3)
-                },
+                watched: { await MediaCardWatchedSync.setWatched(contentId: $0, played: $1, seriesId: $2) },
                 favorite: { await PersonalListSync.setFavorite(contentId: $0, isFavorite: $1, inWatchlist: $2) },
                 watchlist: { await PersonalListSync.setWatchlist(contentId: $0, isFavorite: $1, inWatchlist: $2) }
             )
@@ -111,8 +106,8 @@ final class MediaCardPersonalState {
             switch write {
             case .host(let setWatched):
                 return await setWatched(played) ? .applied : .failed(nil)
-            case .catalog(let contentId, let seriesId, let bookLibraryId):
-                return await writes.watched(contentId, played, seriesId, bookLibraryId)
+            case .catalog(let contentId, let seriesId):
+                return await writes.watched(contentId, played, seriesId)
             }
         } applied: {
             onApplied?(self.state(from: base, played: played))

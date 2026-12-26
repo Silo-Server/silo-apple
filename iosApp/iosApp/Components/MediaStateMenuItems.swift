@@ -94,11 +94,9 @@ extension MediaCardPersonalState {
     /// its own watched action even when no catalog state is available.
     ///
     /// `title` is the card's identity: a book keeps its favorite, watchlist
-    /// and collections, while Finished on a Continue Listening card goes to
-    /// the audiobook it shows. `libraryId` is the library the card is in.
+    /// and collections, while Finished goes to the audiobook it shows.
     func menuItems(
         title: TitleIdentity?,
-        libraryId: Int? = nil,
         userState: MediaItemUserState?,
         offersNotInterested: Bool = true,
         seriesId: String? = nil,
@@ -118,16 +116,15 @@ extension MediaCardPersonalState {
             isUpdating: feedback.isUpdating,
             onAddToCollection: onAddToCollection
         )
-        if let onSetWatched {
+        if let onSetWatched, title == nil || title?.finishedId != nil {
             menu.onToggleWatched = {
                 self.toggleWatched(from: userState, via: .host(onSetWatched), onApplied: onApplied)
             }
-        } else if let catalogTitle {
+        } else if let catalogTitle, let finishedId = catalogTitle.finishedId {
             menu.onToggleWatched = {
                 self.toggleWatched(
                     from: userState,
-                    via: .catalog(contentId: catalogTitle.finishedId, seriesId: seriesId,
-                                  bookLibraryId: catalogTitle.finishedLibraryId(in: libraryId)),
+                    via: .catalog(contentId: finishedId, seriesId: catalogTitle.finishedBookId ?? seriesId),
                     onApplied: onApplied
                 )
             }
