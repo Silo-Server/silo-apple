@@ -585,7 +585,7 @@ struct AetherLoadSpec {
         self.isForReceiver = isForReceiver
         self.externalSubtitleAppTrackIDs = externalSubtitleAppTrackIDs
         self.declaresEmbeddedTrackExtract = declaresEmbeddedTrackExtract
-        if let item = plan.selectedSubtitleInventoryItem, let value = item.fontBundleUrl {
+        if !isForReceiver, let item = plan.selectedSubtitleInventoryItem, let value = item.fontBundleUrl {
             let url = resolveSubtitleURL.map { $0(value) } ?? URL(string: value)
             guard let url, ["http", "https", "file"].contains(url.scheme?.lowercased() ?? "") else {
                 throw ValidationError.invalidSubtitleArtifactURL(PlaybackGatewayURL.redacted(value))

@@ -1879,10 +1879,33 @@ final class AetherPlaybackBoundaryTests: XCTestCase {
             XCTAssertTrue(player.allowsExternalPlayback)
             player.rate = 1
 
-            _ = controller.beginLoad(try spec("second"))
+            let outgoing = player.currentItem
+            let next = controller.beginLoad(try spec("second"))
             XCTAssertEqual(player.allowsExternalPlayback, forReceiver)
-            if forReceiver { XCTAssertEqual(player.rate, 0) }
             XCTAssertTrue(controller.shouldPlayWhenReady)
+            guard forReceiver else { continue }
+            XCTAssertEqual(player.rate, 0)
+            XCTAssertTrue(player.currentItem === outgoing, "the TV keeps its picture until the next stream is there")
+            try await controller.finishLoad(next)
+            XCTAssertTrue(controller.engine.currentAVPlayer === player)
+            XCTAssertFalse(player.currentItem === outgoing)
+            XCTAssertTrue(player.allowsExternalPlayback)
+
+            // Locking the phone must not take the title off the TV, playing
+            // or paused, whatever the device's own setting.
+            XCTAssertTrue(controller.engine.backgroundPlaybackEnabled)
+            XCTAssertTrue(controller.engine.retainsVideoPipelineWhenBackgrounded)
+
+            // What comes next is played here. AirPlay must be off before the
+            // engine serves a byte of it.
+            controller.prepareForReplacement()
+            XCTAssertTrue(player.allowsExternalPlayback)
+            _ = controller.beginLoad(try AetherLoadSpec(
+                offlineURL: URL(fileURLWithPath: "/tmp/movie.mkv"), startPosition: 0, audioOnly: false))
+            #if os(iOS)
+            XCTAssertFalse(player.allowsExternalPlayback, "this device never serves a receiver")
+            #endif
+            XCTAssertFalse(controller.engine.retainsVideoPipelineWhenBackgrounded)
         }
     }
 
