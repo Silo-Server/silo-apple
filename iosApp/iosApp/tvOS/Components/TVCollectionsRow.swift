@@ -115,6 +115,7 @@ struct TVCollectionsRow: View {
                             collection: card.libraryCollection,
                             action: { router.navigate(to: card.route(mediaScope: mediaScope)) },
                             cardWidth: posterWidth,
+                            showsItemCount: mediaScope == nil,
                             focusBinding: $focusedKey,
                             focusContentId: card.rowKey
                         )

@@ -809,7 +809,7 @@ struct LibraryCollectionDetailView: View {
         .navigationTitle(title.map { Text($0) } ?? Text(.collectionsCollection))
         .siloNavigationTitleDisplayMode(.large)
         .task(id: "\(libraryId)-\(collectionId)-\(mediaScope?.rawValue ?? "all")-\(kind?.rawValue ?? "regular")") {
-            await loadItems(reset: true)
+            await loadItems(reset: true, keepsPlace: true)
         }
         .shuffleFailureAlert(shuffleLauncher)
         .refreshable {
@@ -858,7 +858,7 @@ struct LibraryCollectionDetailView: View {
                     onItemTap: { item in
                         router.navigate(to: .itemDetail(browseItem: item))
                     },
-                    onNearEnd: { _ in Task { await loadMoreIfNeeded() } }
+                    onNearEnd: { _ in Task { await loadItems(reset: false) } }
                 )
                 #else
                 CatalogGrid(
@@ -870,7 +870,7 @@ struct LibraryCollectionDetailView: View {
                         router.navigate(to: .itemDetail(browseItem: item))
                     },
                     onLoadMore: {
-                        Task { await loadMoreIfNeeded() }
+                        Task { await loadItems(reset: false) }
                     }
                 )
                 #endif
@@ -883,19 +883,14 @@ struct LibraryCollectionDetailView: View {
 
     private var countLabel: LocalizedStringResource {
         if viewModel.hasMore {
-            return .collectionsItemCountMore(count: viewModel.items.count, LocaleFormat.integer(viewModel.items.count))
+            return .collectionsItemCountMore(count: viewModel.items.count, LocaleFormat.groupedCount(viewModel.items.count))
         }
         let count = viewModel.totalItems ?? viewModel.items.count
-        return .collectionsItemCount(count: count, LocaleFormat.integer(count))
+        return .collectionsItemCount(count: count, LocaleFormat.groupedCount(count))
     }
 
-    private func loadMoreIfNeeded() async {
-        guard viewModel.hasMore, !viewModel.isLoading else { return }
-        await loadItems(reset: false)
-    }
-
-    private func loadItems(reset: Bool) async {
+    private func loadItems(reset: Bool, keepsPlace: Bool = false) async {
         await viewModel.load(libraryId: libraryId, collectionId: collectionId,
-                             kind: kind ?? .regular, mediaScope: mediaScope, reset: reset)
+                             kind: kind ?? .regular, mediaScope: mediaScope, reset: reset, keepsPlace: keepsPlace)
     }
 }

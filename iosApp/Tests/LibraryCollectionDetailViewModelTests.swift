@@ -157,4 +157,134 @@ final class LibraryCollectionDetailViewModelTests: XCTestCase {
         XCTAssertFalse(model.hasMore)
         XCTAssertEqual(handler.requests.count, 3)
     }
+
+    func testComingBackCostsOneReadAndKeepsEveryPage() async throws {
+        let handler = StubURLProtocol.Handler()
+        handler.expect(StubURLProtocol.any) { _ in Self.page("first", type: "movie", cursor: "second-page") }
+        handler.expect(StubURLProtocol.any) { _ in Self.page("second", type: "movie") }
+        handler.route(StubURLProtocol.any) { _ in Self.page("first", type: "movie", cursor: "second-page") }
+        let (api, tokens) = try await client(handler)
+        let model = LibraryCollectionDetailViewModel(api: api, tokens: tokens)
+        await open(model)
+        await load(model, scope: .movie, reset: false)
+        // A change to a title on the first page comes with that page.
+        PersonalStateSync.invalidateItemState(contentId: "first")
+        await open(model)
+        XCTAssertEqual(model.items.map(\.contentId), ["first", "second"])
+        XCTAssertFalse(model.hasMore)
+        XCTAssertEqual(handler.requests.count, 3)
+    }
+
+    /// A collection can hide watched titles. The one played from its own page
+    /// was further down, so the first page alone doesn't show the change.
+    func testATitleWatchedMeanwhileLeavesTheListAndThePlaceIsKept() async throws {
+        let handler = StubURLProtocol.Handler()
+        handler.expect(StubURLProtocol.any) { _ in Self.page("first", type: "movie", cursor: "second-page") }
+        handler.expect(StubURLProtocol.any) { _ in Self.page("watched", type: "movie") }
+        handler.expect(StubURLProtocol.any) { _ in Self.page("first", type: "movie", cursor: "second-page") }
+        handler.expect(StubURLProtocol.any) { _ in Self.page("next", type: "movie") }
+        let (api, tokens) = try await client(handler)
+        let model = LibraryCollectionDetailViewModel(api: api, tokens: tokens)
+        await open(model)
+        await load(model, scope: .movie, reset: false)
+        XCTAssertEqual(model.items.map(\.contentId), ["first", "watched"])
+
+        ResponseCache.shared.noteTitleChanged("watched")
+        await open(model)
+        XCTAssertEqual(model.items.map(\.contentId), ["first", "next"])
+    }
+
+    func testSyncedProgressWithoutAStopRefreshesLaterCardsOnceOnReturn() async throws {
+        let handler = StubURLProtocol.Handler()
+        let first = Self.page("first", type: "movie", cursor: "second-page")
+        let movie = Self.page("download", type: "movie")
+        let completed = StubURLProtocol.Response.json(#"""
+        {"items":[{"content_id":"download","type":"movie","title":"download",
+          "user_state":{"played":true,"is_favorite":false,"in_watchlist":false}}],
+         "total":2,"total_exact":true,"page":{"has_more":false}}
+        """#)
+        handler.expect(StubURLProtocol.any) { _ in first }
+        handler.expect(StubURLProtocol.any) { _ in movie }
+        handler.route(StubURLProtocol.any) { $0.query["cursor"] == nil ? first : completed }
+        let (api, tokens) = try await client(handler)
+        let model = LibraryCollectionDetailViewModel(api: api, tokens: tokens)
+        await open(model)
+        await load(model, scope: .movie, reset: false)
+        XCTAssertEqual(model.items.last?.contentId, "download")
+        XCTAssertNotEqual(model.items.last?.userState?.played, true)
+
+        let payload = #"{"type":"event","channel":"user_state","event":"user_state.changed","data":{"profile_id":"profile-one","content_id":"download","change":"progress"}}"#
+        let frame = try JSONDecoder().decode(HomeWatchStateRealtime.Frame.self, from: Data(payload.utf8))
+        XCTAssertTrue(frame.isWatchStateChange(profileID: "profile-one"))
+        for _ in 0..<5 {
+            ResponseCache.shared.noteTitlesChanged(frame.changedTitles)
+        }
+        XCTAssertEqual(handler.requests.count, 2)
+
+        await open(model)
+        XCTAssertEqual(model.items.map(\.contentId), ["first", "download"])
+        XCTAssertEqual(model.items.last?.userState?.played, true)
+        await open(model)
+        XCTAssertEqual(model.items.last?.userState?.played, true)
+        XCTAssertEqual(handler.requests.map { $0.query["cursor"] },
+                       [nil, "second-page", nil, "second-page", nil])
+    }
+
+    func testThePageAskedForBeforeLeavingIsLoadedOnReturn() async throws {
+        let handler = StubURLProtocol.Handler()
+        let gate = StubURLProtocol.Gate()
+        handler.expect(StubURLProtocol.any) { _ in Self.page("first", type: "movie", cursor: "second-page") }
+        handler.expect(StubURLProtocol.any) { _ in Self.page("second", type: "movie", cursor: "third-page") }
+        handler.expect(StubURLProtocol.any) { _ in
+            await gate.wait()
+            return Self.page("late", type: "movie")
+        }
+        handler.expect(StubURLProtocol.any) { _ in Self.page("first", type: "movie", cursor: "second-page") }
+        handler.expect(StubURLProtocol.any) { _ in Self.page("third", type: "movie") }
+        let (api, tokens) = try await client(handler)
+        let model = LibraryCollectionDetailViewModel(api: api, tokens: tokens)
+        await open(model)
+        await load(model, scope: .movie, reset: false)
+        let scroll = Task { await load(model, scope: .movie, reset: false) }
+        try await waitUntil("the third page") { handler.requests.count == 3 }
+
+        await open(model)
+        await gate.open()
+        await scroll.value
+        XCTAssertEqual(model.items.map(\.contentId), ["first", "second", "third"])
+        XCTAssertFalse(model.isLoading)
+    }
+
+    func testAPageOpenedOfflineShowsWhatWasCachedAndIsReadOnReturn() async throws {
+        let handler = StubURLProtocol.Handler()
+        handler.expect(StubURLProtocol.any) { _ in Self.page("cached", type: "movie") }
+        handler.expect(StubURLProtocol.any) { _ in throw URLError(.networkConnectionLost) }
+        handler.route(StubURLProtocol.any) { _ in Self.page("fresh", type: "movie") }
+        let (api, tokens) = try await client(handler)
+        await open(LibraryCollectionDetailViewModel(api: api, tokens: tokens))
+
+        let offline = LibraryCollectionDetailViewModel(api: api, tokens: tokens)
+        await open(offline)
+        XCTAssertEqual(offline.items.map(\.contentId), ["cached"])
+        await open(offline)
+        XCTAssertEqual(offline.items.map(\.contentId), ["fresh"])
+    }
+
+    func testComingBackAsAnotherProfileReadsTheCollectionAgain() async throws {
+        let handler = StubURLProtocol.Handler()
+        handler.route(StubURLProtocol.any) { Self.page($0.header("x-profile-id") ?? "", type: "movie") }
+        let (api, tokens) = try await client(handler)
+        let model = LibraryCollectionDetailViewModel(api: api, tokens: tokens)
+        await open(model)
+        XCTAssertEqual(model.items.map(\.contentId), ["profile-one"])
+
+        await tokens.setProfileId("profile-two")
+        await open(model)
+        XCTAssertEqual(model.items.map(\.contentId), ["profile-two"])
+    }
+
+    private func open(_ model: LibraryCollectionDetailViewModel) async {
+        await model.load(libraryId: 7, collectionId: "mixed-review", kind: .regular, mediaScope: .movie,
+                         reset: true, keepsPlace: true)
+    }
 }

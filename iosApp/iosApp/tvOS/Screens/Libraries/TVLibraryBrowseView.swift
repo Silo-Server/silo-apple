@@ -108,20 +108,21 @@ struct TVLibraryBrowseView: View {
     }
 
     private var emptyHint: some View {
-        EmptyStateView(
+        let title = AppLanguage.string(
+            scopeIncomplete ? .libraryErrorSomeShelvesTitle
+                : mediaScope != nil ? .libraryNoTitlesForTab : .libraryEmptyNamed(library.name),
+            locale: locale
+        )
+        return EmptyStateView(
             icon: library.navigationIcon,
-            title: AppLanguage.string(
-                scopeIncomplete ? .libraryErrorSomeShelvesTitle
-                    : mediaScope != nil ? .libraryNoTitlesForTab : .libraryEmptyNamed(library.name),
-                locale: locale
-            ),
+            title: title,
             subtitle: AppLanguage.string(mediaScope != nil ? .libraryNoTitlesForTabBody : .libraryEmptyNamedBody, locale: locale)
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .tvPageFocusOwner(
             focusRequest: focusRequest,
             isTopMenuFocused: isTopMenuFocused,
-            accessibilityLabel: AppLanguage.string(.libraryEmptyNamed(library.name), locale: locale),
+            accessibilityLabel: title,
             onMoveUp: onMoveUp
         )
     }
@@ -149,6 +150,9 @@ struct TVLibraryBrowseView: View {
         }
         isLoadingSections = true
         sectionsError = nil
+        // Captured before the read, so rows read before a watched change
+        // cannot refill the cache it cleared.
+        let writeToken = ResponseCache.shared.writeToken
         do {
             if let mediaScope {
                 let read = try await StartupContentPrefetcher.fetchLibrarySectionsRead(libraryId: library.id)
@@ -172,7 +176,8 @@ struct TVLibraryBrowseView: View {
                 sections = scoped.map(\.section)
                 scopeIncomplete = scoped.contains { $0.incomplete }
                 if let scopedCacheKey {
-                    ResponseCache.shared.set((sections: sections, incomplete: scopeIncomplete), for: scopedCacheKey)
+                    ResponseCache.shared.set((sections: sections, incomplete: scopeIncomplete),
+                                             for: scopedCacheKey, fetchedAt: writeToken)
                 }
             } else {
                 let read = try await StartupContentPrefetcher.fetchLibrarySectionsRead(libraryId: library.id)

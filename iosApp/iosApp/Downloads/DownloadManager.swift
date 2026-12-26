@@ -4493,8 +4493,21 @@ final class DownloadManager {
             file.progressQueue = queue
             persist()
             if case .answered(let results) = outcome {
-                appliedProgressItemIds.formUnion(results.filter(\.succeeded).map(\.mediaItemId))
+                let applied = results.filter(\.succeeded).map(\.mediaItemId)
+                appliedProgressItemIds.formUnion(applied)
+                for contentId in applied {
+                    ResponseCache.shared.noteTitleChanged(contentId)
+                    // A list may show an episode's series, which only the
+                    // download names. It can be deleted before the upload.
+                    guard let record = fileRecord(forContentId: contentId) else {
+                        ResponseCache.shared.noteAllTitlesChanged()
+                        continue
+                    }
+                    if let seriesId = record.seriesId { ResponseCache.shared.noteTitleChanged(seriesId) }
+                }
             }
+            // Without an answer the server may have applied any of them.
+            if case .uncertain = outcome { ResponseCache.shared.noteAllTitlesChanged() }
             if let failure = outcome.failureSummary {
                 Self.logger.warning("offline progress upload: \(failure, privacy: .public)")
             }

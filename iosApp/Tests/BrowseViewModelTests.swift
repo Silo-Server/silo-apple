@@ -92,6 +92,92 @@ final class BrowseViewModelTests: XCTestCase {
         XCTAssertFalse(viewModel.hasMore)
     }
 
+    func testAFailedReloadAfterAJumpKeepsEachLetterInItsPlace() async throws {
+        let stub = APIv2TestStub()
+        let api = try await stubbedAPI(stub)
+        let letters = #"{"total":130,"letters":[{"letter":"A","count":70,"position":0},{"letter":"Y","count":60,"position":70}],"runs":[{"letter":"A","position":0},{"letter":"Y","position":70}]}"#
+        let titles = { (range: Range<Int>) in range.map { "movie:t\($0)" } }
+        stub.sequence([
+            .json(200, Self.page(["movie:t0", "movie:t1"], nextCursor: "cursor-2")),
+            .json(200, letters),
+            .json(200, Self.page(titles(51..<129))),
+            .failure(URLError(.networkConnectionLost)),
+            .json(200, Self.page(titles(0..<60))),
+        ])
+        let cacheKey = CacheKey.browse(libraryId: 814, filterKey: CatalogFilterState.none.cacheKeyFragment)
+        defer {
+            ResponseCache.shared.remove(cacheKey)
+            ResponseCache.shared.remove("browseletters:" + cacheKey)
+        }
+        let viewModel = makeGrid(api)
+        await viewModel.configure(libraryId: 814, libraryType: "movies")
+        await viewModel.loadItems(reset: true)
+        await viewModel.loadLetterIndex()
+        _ = await viewModel.jump(to: "Y", columns: 3)
+
+        // Coming back to the grid reloads it, and the server is out of reach.
+        await viewModel.loadItems(reset: true)
+        XCTAssertEqual(viewModel.items.first?.contentId, "movie:t51")
+        XCTAssertTrue(viewModel.hasEarlier, "the titles above Y are still a scroll away")
+
+        let jumped = await viewModel.jump(to: "A", columns: 3)
+        XCTAssertEqual(jumped, "movie:t0")
+    }
+
+    func testAJumpWithinTheLoadedTitlesOutlivesAReloadStillOnItsWay() async throws {
+        let stub = APIv2TestStub()
+        let api = try await stubbedAPI(stub)
+        let letters = #"{"total":130,"letters":[{"letter":"A","count":70,"position":0},{"letter":"X","count":30,"position":70},{"letter":"Y","count":30,"position":100}],"runs":[{"letter":"A","position":0},{"letter":"X","position":70},{"letter":"Y","position":100}]}"#
+        let titles = { (range: Range<Int>) in range.map { "movie:t\($0)" } }
+        stub.sequence([
+            .json(200, Self.page(titles(0..<60), nextCursor: "cursor-2")),
+            .json(200, letters),
+            .json(200, Self.page(titles(51..<130))),
+            .json(200, Self.page(titles(0..<60), nextCursor: "cursor-2")),
+            .json(200, Self.page(titles(0..<51))),
+        ])
+        let cacheKey = CacheKey.browse(libraryId: 815, filterKey: CatalogFilterState.none.cacheKeyFragment)
+        defer {
+            ResponseCache.shared.remove(cacheKey)
+            ResponseCache.shared.remove("browseletters:" + cacheKey)
+        }
+        // While `parking` is set, a read of earlier titles waits, then fails.
+        var parking = false
+        var parked: CheckedContinuation<Void, Never>?
+        let viewModel = makeGrid(api, readPage: { query in
+            if parking {
+                await withCheckedContinuation { parked = $0 }
+                throw URLError(.networkConnectionLost)
+            }
+            return try await api.catalogPage(query)
+        })
+        await viewModel.configure(libraryId: 815, libraryType: "movies")
+        await viewModel.loadItems(reset: true)
+        await viewModel.loadLetterIndex()
+        _ = await viewModel.jump(to: "X", columns: 3)
+
+        stub.hold()
+        let reload = Task { await viewModel.loadItems(reset: true) }
+        await stub.waitUntilHeld()
+        parking = true
+        let earlier = Task { await viewModel.loadEarlier(columns: 3) }
+        while parked == nil { await Task.yield() }
+        let landed = await viewModel.jump(to: "Y", columns: 3)
+        XCTAssertEqual(landed, "movie:t100")
+        XCTAssertFalse(viewModel.hasMore, "the last title is loaded")
+        stub.release()
+        await reload.value
+        parked?.resume()
+        await earlier.value
+        XCTAssertTrue(viewModel.items.contains { $0.contentId == "movie:t100" })
+        XCTAssertEqual(viewModel.windowStart, 51)
+        XCTAssertFalse(viewModel.isLoading)
+
+        parking = false
+        await viewModel.loadEarlier(columns: 3)
+        XCTAssertEqual(viewModel.windowStart, 0, "titles above can still be read")
+    }
+
     func testTitleOrderReadsTheListByPositionOnceTheLetterIndexArrives() async throws {
         let stub = APIv2TestStub()
         let api = try await stubbedAPI(stub)

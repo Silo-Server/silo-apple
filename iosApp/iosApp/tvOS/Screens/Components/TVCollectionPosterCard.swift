@@ -18,6 +18,9 @@ struct TVCollectionPosterCard: View {
     /// Poster width; height tracks the 2:3 ratio. Defaults to the standard
     /// tvOS poster so the collections grid matches the library grid.
     var cardWidth: CGFloat = SiloTheme.posterCardWidth
+    /// Off in a Movies or Series view of a mixed library, whose page lists
+    /// one type while the count covers the whole collection.
+    var showsItemCount = true
     /// Default-focus hook for the grid's first card on tab entry.
     var prefersDefaultFocus: Bool = false
     var defaultFocusNamespace: Namespace.ID? = nil
@@ -125,10 +128,15 @@ struct TVCollectionPosterCard: View {
 
     // MARK: - Derived
 
+    private var shownCount: Int? {
+        guard showsItemCount, let count = collection.itemCount, count > 0 else { return nil }
+        return count
+    }
+
     /// `12 MOVIES`-style caps count. Uses the collection's content noun when
     /// the type is known, else the neutral `ITEMS`.
     private var countText: String? {
-        guard let count = collection.itemCount, count > 0 else { return nil }
+        guard let count = shownCount else { return nil }
         return AppLanguage.string(countMessage(for: count), locale: locale).uppercased(with: locale)
     }
 
@@ -150,7 +158,7 @@ struct TVCollectionPosterCard: View {
     }
 
     private var accessibilityLabel: String {
-        if let count = collection.itemCount, count > 0 {
+        if let count = shownCount {
             return AppLanguage.string(.libraryCollectionCardSpokenCount(count: count, LocaleFormat.groupedCount(count, locale: locale), collection.name), locale: locale)
         }
         return AppLanguage.string(.libraryCollectionCardSpoken(collection.name), locale: locale)

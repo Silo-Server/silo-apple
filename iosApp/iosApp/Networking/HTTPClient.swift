@@ -740,6 +740,7 @@ actor HTTPClient {
             throw HTTPError.invalidURL(request.url?.absoluteString ?? "")
         }
         components.queryItems = (components.queryItems ?? []) + items
+        components.encodePlusSigns()
         guard let updated = components.url else { throw HTTPError.invalidURL(url.absoluteString) }
         request.url = updated
     }
@@ -1300,6 +1301,7 @@ actor HTTPClient {
             components.queryItems = query
                 .sorted(by: { $0.key < $1.key })
                 .map { URLQueryItem(name: $0.key, value: $0.value) }
+            components.encodePlusSigns()
         }
 
         guard let url = components.url else {
@@ -3144,5 +3146,12 @@ enum ApproverBearer: Equatable, Sendable {
     var token: String? {
         if case .token(let token) = self, !token.isEmpty { return token }
         return nil
+    }
+}
+
+private extension URLComponents {
+    /// `queryItems` leaves "+" as it is, and the server decodes that as a space.
+    mutating func encodePlusSigns() {
+        percentEncodedQuery = percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
     }
 }
