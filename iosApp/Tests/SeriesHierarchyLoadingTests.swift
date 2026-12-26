@@ -415,6 +415,38 @@ final class SeriesHierarchyLoadingTests: XCTestCase {
         clearCache()
     }
 
+    func testLatestMenuReadWinsPerEpisode() async {
+        let model = ItemDetailViewModel()
+        let first = ResponseGate<(Bool, Bool)>()
+        let other = ResponseGate<(Bool, Bool)>()
+        let started = expectation(description: "Both episode menus started reading")
+        started.expectedFulfillmentCount = 2
+        let firstRead = Task {
+            await model.refreshSeriesEpisodePersonalLists(contentId: "episode-1") {
+                started.fulfill()
+                return await first.wait()
+            }
+        }
+        let otherRead = Task {
+            await model.refreshSeriesEpisodePersonalLists(contentId: "episode-2") {
+                started.fulfill()
+                return await other.wait()
+            }
+        }
+        await fulfillment(of: [started], timeout: 2)
+
+        await model.refreshSeriesEpisodePersonalLists(contentId: "episode-1") { (false, false) }
+        XCTAssertEqual(model.episodeFavoriteStates["episode-1"], false)
+        XCTAssertEqual(model.episodeWatchlistStates["episode-1"], false)
+        await other.finish((true, false))
+        await first.finish((true, true))
+        await otherRead.value
+        await firstRead.value
+
+        XCTAssertEqual(model.episodeFavoriteStates, ["episode-1": false, "episode-2": true])
+        XCTAssertEqual(model.episodeWatchlistStates, ["episode-1": false, "episode-2": false])
+    }
+
     func testFailedFlagReadKeepsWhatTheMenuShowed() async throws {
         let server = try await signIn(status: 503, body: "{}")
         let model = ItemDetailViewModel()

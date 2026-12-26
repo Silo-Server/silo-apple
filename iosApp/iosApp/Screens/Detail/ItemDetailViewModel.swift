@@ -186,9 +186,8 @@ class ItemDetailViewModel {
     var isLoadingEpisodes = false
     private var isUpdatingEpisodeWatched = false
 
-    /// Protects local context-menu updates from older favorite lookups that
-    /// finish after the user has already changed an episode's state.
-    private var episodePersonalListMutationVersions: [String: Int] = [:]
+    /// A new menu read or a successful edit supersedes pending reads for that episode.
+    @ObservationIgnored private var episodePersonalListGenerations: [String: Int] = [:]
     /// Cancels publication from an older season request after the user has
     /// already moved to another page.
     private var episodeLoadGeneration = 0
@@ -1571,16 +1570,25 @@ class ItemDetailViewModel {
     /// card on Apple TV, the pressed card elsewhere. Only that menu shows them,
     /// so loading a long season must not start one request per episode.
     func refreshSeriesEpisodePersonalLists(contentId: String) async {
-        let mutationVersion = episodePersonalListMutationVersions[contentId, default: 0]
-        let owner = await currentPersonalStateOwner()
-        let api = SiloAPI.shared.apiV2Client
-        // Episodes carry `user_data` but no `user_state`, so each card still
-        // reads its two memberships. One that fails keeps its last known value.
-        async let favorite = try? api.personalMembership(id: contentId, watchlist: false, auth: owner)
-        async let watchlist = try? api.personalMembership(id: contentId, watchlist: true, auth: owner)
-        let state = await (favorite: favorite, watchlist: watchlist)
-        guard !Task.isCancelled,
-              episodePersonalListMutationVersions[contentId, default: 0] == mutationVersion else { return }
+        await refreshSeriesEpisodePersonalLists(contentId: contentId) {
+            let owner = await currentPersonalStateOwner()
+            let api = SiloAPI.shared.apiV2Client
+            // Episodes carry `user_data` but no `user_state`, so each card still
+            // reads its two memberships. One that fails keeps its last known value.
+            async let favorite = try? api.personalMembership(id: contentId, watchlist: false, auth: owner)
+            async let watchlist = try? api.personalMembership(id: contentId, watchlist: true, auth: owner)
+            return await (favorite, watchlist)
+        }
+    }
+
+    func refreshSeriesEpisodePersonalLists(
+        contentId: String,
+        fetch: () async -> (favorite: Bool?, watchlist: Bool?)
+    ) async {
+        let generation = episodePersonalListGenerations[contentId, default: 0] + 1
+        episodePersonalListGenerations[contentId] = generation
+        let state = await fetch()
+        guard !Task.isCancelled, episodePersonalListGenerations[contentId] == generation else { return }
         if let isFavorite = state.favorite { episodeFavoriteStates[contentId] = isFavorite }
         if let inWatchlist = state.watchlist { episodeWatchlistStates[contentId] = inWatchlist }
     }
@@ -1993,7 +2001,7 @@ class ItemDetailViewModel {
             // writing a potentially stale sibling flag to the cache.
             ResponseCache.shared.remove(CacheKey.itemUserState(contentId))
         }
-        episodePersonalListMutationVersions[contentId, default: 0] += 1
+        episodePersonalListGenerations[contentId, default: 0] += 1
         episodeFavoriteStates[contentId] = isFavorite
         invalidateRelatedCaches(contentId: contentId)
         return .applied
@@ -2009,7 +2017,7 @@ class ItemDetailViewModel {
         } else {
             ResponseCache.shared.remove(CacheKey.itemUserState(contentId))
         }
-        episodePersonalListMutationVersions[contentId, default: 0] += 1
+        episodePersonalListGenerations[contentId, default: 0] += 1
         episodeWatchlistStates[contentId] = inWatchlist
         invalidateRelatedCaches(contentId: contentId)
         return .applied
