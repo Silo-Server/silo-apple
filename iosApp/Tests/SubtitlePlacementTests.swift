@@ -501,6 +501,39 @@ final class SubtitleMoveSessionTests: XCTestCase {
         }
     }
 
+    /// An older app could keep only the brightness on this device. The next
+    /// brightness or timing edit gives it a style of its own as well.
+    func testARefusedMoveGoesBackWhileAnotherEditStartsTheDeviceStyle() async throws {
+        let edits: [(String, (PlayerSettings) -> Void)] = [
+            ("brightness", { $0.stageSubtitleBrightness(.default) }),
+            ("timing", { $0.setSubtitleSyncMs(125) }),
+        ]
+        for (name, edit) in edits {
+            for answers in [[false, true], [true, true]] {
+                let harness = try PlayerSettingsHarness()
+                harness.transport.revision = SettingKey.subtitlePositionRevision
+                harness.transport.effective = [.init(
+                    key: SettingKey.playbackSubtitleBrightness.rawValue, value: ["hdr": 60],
+                    source: .scope(.profileDevice), scope: .profileDevice
+                )]
+                await harness.settings.refreshFromServer()
+                XCTAssertTrue(harness.settings.subtitleUsesDeviceBrightnessOverride)
+                XCTAssertFalse(harness.settings.subtitleUsesDeviceAppearanceOverride)
+                answerStyleSaves(refusing: answers, on: harness)
+                await harness.transport.writeGate.block()
+                edit(harness.settings)
+                let sending = Task { await harness.settings.flushPendingDeviceSettings() }
+                await harness.transport.writeGate.waitUntilEntered()
+                harness.settings.stageSubtitlePlacement(SubtitlePlacement(preset: .bottom, x: 0, y: 60))
+                await harness.transport.writeGate.release()
+                await sending.value
+                try await settle(harness)
+                XCTAssertEqual(harness.settings.subtitleAppearance.placement, .normal, "\(name) \(answers)")
+                XCTAssertEqual(harness.settings.subtitlePlacementFailures, 1, "\(name) \(answers)")
+            }
+        }
+    }
+
     /// A move for the profile, then the switch to this device's own style
     /// before the server answered. The profile's save goes out first.
     func testEachScopeGoesBackByItselfWhenTheDeviceStartsItsOwnStyle() async throws {

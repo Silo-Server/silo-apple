@@ -1656,6 +1656,8 @@ final class PlayerSettings {
             enqueueDeviceValue(.subtitleSyncMs, value: .int(subtitleSyncMs))
         }
         if !subtitleUsesDeviceAppearanceOverride {
+            // Timing and brightness edits get here without one.
+            noteSubtitleAppearanceBaseline()
             let current = inheritedSubtitleAppearance.sanitized()
             deviceSubtitleAppearance = current
             subtitleUsesDeviceAppearanceOverride = true
