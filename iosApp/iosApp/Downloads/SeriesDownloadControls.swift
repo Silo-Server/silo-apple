@@ -120,7 +120,7 @@ struct SeasonDownloadStrip: View {
         let season = manager.records(forSeriesId: seriesId)
             .filter { ($0.seasonNumber ?? $0.requestSeasonNumber) == seasonNumber }
         guard season.contains(where: \.localStatus.isActive) else { return nil }
-        return DownloadUnit(id: seriesId, members: season) { manager.progress(for: $0) }
+        return DownloadUnit(id: .series(seriesId), members: season) { manager.progress(for: $0) }
     }
 
     var body: some View {

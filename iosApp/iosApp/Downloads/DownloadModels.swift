@@ -531,7 +531,7 @@ struct DownloadRecord: Codable, Identifiable, Hashable, Sendable {
     let id: String                       // server download id
     var contentId: String
     let episodeId: String?
-    let batchId: String?
+    var batchId: String?
     /// The entry's place in the season or series page that registered it.
     /// The server lists episodes in order.
     var batchPosition: Int? = nil

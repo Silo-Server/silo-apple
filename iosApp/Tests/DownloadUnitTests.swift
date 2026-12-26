@@ -82,6 +82,76 @@ final class DownloadUnitTests: XCTestCase {
         XCTAssertEqual(unit.records.map(\.episodeNumber), [3])
     }
 
+    func testSeparateSeasonsKeepTheirProgressAndCancellationScope() throws {
+        let first = [episode(1, .completed), episode(2, .downloading, done: 0.6)]
+        let second = [episode(1, .preparing, season: 2, batch: "b2"), episode(2, .queued, season: 2, batch: "b2")]
+        let records = first + second + [episode(1, .completed, season: 3, batch: "old")]
+        let cards = units(records)
+        XCTAssertEqual(cards.count, 2)
+        let one = try XCTUnwrap(cards.first { $0.seasonNumber == 1 })
+        let two = try XCTUnwrap(cards.first { $0.seasonNumber == 2 })
+        XCTAssertEqual(one.id, units(first).first?.id)
+        XCTAssertNotEqual(one.id, two.id)
+        XCTAssertEqual(one.seriesId, two.seriesId)
+        XCTAssertEqual(one.fraction, 0.8, accuracy: 0.001)
+        XCTAssertEqual(two.fraction, 0)
+        XCTAssertEqual(one.cancellableIds, ["s1e2"])
+        XCTAssertEqual(two.cancellableIds, ["s2e1", "s2e2"])
+
+        let title = try XCTUnwrap(DownloadUnit.seriesProgress(
+            id: "series", records: records, progress: DownloadProgress.fraction
+        ))
+        XCTAssertEqual(title.records.count, 4)
+        XCTAssertEqual(title.fraction, 0.4, accuracy: 0.001)
+    }
+
+    func testBatchCanSpanSeasonsButNotSeriesOrIndividualRequests() throws {
+        var otherSeries = episode(3, .queued)
+        otherSeries.seriesId = "other"
+        let cards = units([episode(1, .failed), episode(2, .paused, season: 2), otherSeries,
+                           episode(4, .queued, batch: nil), episode(5, .queued, batch: nil)])
+        XCTAssertEqual(cards.count, 4)
+        let series = try XCTUnwrap(cards.first(where: \.isGroup))
+        XCTAssertNil(series.seasonNumber)
+        XCTAssertEqual(Set(series.cancellableIds), ["s1e1", "s2e2"])
+    }
+
+    func testLastPreparationFailureEndsBatchOnlyOnce() throws {
+        let saved = episode(1, .completed)
+        let pending = episode(2, .preparing)
+        var failed = pending
+        failed.localStatus = .failed
+        failed.lastError = "server_failed"
+        let before = [saved.id: saved, pending.id: pending]
+        let after = [saved.id: saved, failed.id: failed]
+        let summaries = DownloadUnit.failedBatches(before: before, after: after)
+        XCTAssertEqual(summaries.count, 1)
+        XCTAssertEqual(summaries.first?.readyCount, 1)
+        XCTAssertEqual(summaries.first?.failed.count, 1)
+        XCTAssertTrue(DownloadUnit.failedBatches(before: after, after: after).isEmpty)
+        XCTAssertTrue(DownloadUnit.failedBatches(before: before, after: [failed.id: failed]).isEmpty)
+        failed.lastError = "removed_on_server"
+        XCTAssertTrue(DownloadUnit.failedBatches(before: before, after: [saved.id: saved, failed.id: failed]).isEmpty)
+        XCTAssertTrue(DownloadUnit.failedBatches(before: before, after: [saved.id: saved]).isEmpty)
+    }
+
+    func testFailuresInOneReadWaitForPausedMemberAndSendOneSummary() {
+        let pending = [episode(1, .preparing), episode(2, .preparing)]
+        let before = Dictionary(uniqueKeysWithValues: pending.map { ($0.id, $0) })
+        var after = before.mapValues { record in
+            var failed = record
+            failed.localStatus = .failed
+            failed.lastError = "server_failed"
+            return failed
+        }
+        let ended = DownloadUnit.failedBatches(before: before, after: after)
+        XCTAssertEqual(ended.count, 1)
+        XCTAssertEqual(ended.first?.failed.count, 2)
+        let paused = episode(3, .paused)
+        after[paused.id] = paused
+        XCTAssertTrue(DownloadUnit.failedBatches(before: before, after: after).isEmpty)
+    }
+
     func testFinishedSeasonIsNoLongerListed() {
         XCTAssertTrue(units([episode(1, .completed), episode(2, .completed)]).isEmpty)
     }
