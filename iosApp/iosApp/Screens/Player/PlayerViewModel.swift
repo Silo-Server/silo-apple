@@ -7543,8 +7543,6 @@ class PlayerViewModel {
                 let prepared: PreparedPlayback
                 var preparedOfflineContext: OfflinePlaybackContext?
                 var preparedOfflineArtworkURL: URL?
-                // The estimate the start sends, for the plan's summary.
-                var probeEstimateKbps: Int?
                 if let offlineDownloadId = request.offlineDownloadId {
                     // Fully local prepare from the stored record + manifest.
                     // Must keep working in airplane mode, so nothing on this
@@ -7573,16 +7571,9 @@ class PlayerViewModel {
                     // annoying but doesn't wedge the UI; a hung autoplay does
                     // (the user is stuck on a half-cross-faded Next Up screen
                     // with no obvious way out).
-                    // The start carries a fresh bandwidth probe result, and a
-                    // running probe stops so it cannot slow the start.
-                    // Only a reading of the server this start goes to (a TV
-                    // can start for another one), taken over the route its
-                    // media takes: an Automatic device's Watch Party keeps
-                    // the saved address.
                     let startOwner = await TokenStore.shared.captureOrdinaryRequestAuth()
                     try self.requireCurrentStreamLoad(currentStreamLoadGeneration)
                     self.streamOwner = startOwner
-                    let startServerId = startOwner?.account.serverId
                     #if os(tvOS)
                     // A detail start has already chosen a file and a position
                     // from this read. Never apply them to another profile.
@@ -7591,11 +7582,6 @@ class PlayerViewModel {
                         return
                     }
                     #endif
-                    probeEstimateKbps = BandwidthProbeScheduler.shared.freshEstimateKbps(
-                        forServer: startServerId,
-                        overLocalRoute: !self.isRegularOnlyParty && startServerId != nil
-                            && LocalRoute.active?.serverID == startServerId
-                    )
                     BandwidthProbeScheduler.shared.playbackStarting(by: self)
                     // An Automatic device's Watch Party stays on the regular
                     // path, so it reports no play.
@@ -7610,7 +7596,6 @@ class PlayerViewModel {
                         remoteStart: remoteStart,
                         resumePosition: resumePositionOverride,
                         allowNearEndResume: allowNearEndResume,
-                        probeEstimateKbps: probeEstimateKbps,
                         // A Restore this start displaced: its clear rides here.
                         learnedLimit: self.takeOwedBufferingLearnedLimitClear(),
                         watchRead: watchRead,
@@ -7756,7 +7741,7 @@ class PlayerViewModel {
                     self.settleViewerQualityChange(qualityChange, adopted: true)
                     self.adoptBufferingPlan(
                         prepared,
-                        requestedEstimateKbps: probeEstimateKbps,
+                        requestedEstimateKbps: prepared.protocolV3?.startEstimateKbps,
                         controllerInitiated: false
                     )
                     adoptedBufferingPlan = true
@@ -7904,7 +7889,6 @@ class PlayerViewModel {
         remoteStart: SiloRemoteStart?,
         resumePosition: Double?,
         allowNearEndResume: Bool,
-        probeEstimateKbps: Int?,
         learnedLimit: String?,
         watchRead: WatchDetailRead? = nil,
         timeout: TimeInterval?
@@ -7965,7 +7949,7 @@ class PlayerViewModel {
                 preferredQualityOverride: request.preferredQualityOverride,
                 networkTier: networkTier,
                 bufferingQualityMode: bufferingQualityMode,
-                probeEstimateKbps: probeEstimateKbps,
+                allowsLocalRoute: !self.isRegularOnlyParty,
                 learnedLimit: learnedLimit,
                 allowAlternateVersions: request.allowAlternateVersions,
                 watchPartyPreparation: preparation,

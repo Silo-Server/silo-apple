@@ -243,6 +243,48 @@ final class PlaybackSessionTransportTests: XCTestCase {
         XCTAssertTrue(h.stub.requests.isEmpty)
     }
 
+    @MainActor
+    func testAReplacementStartDropsAProbeThatExpiresWhileChoosingTransport() async throws {
+        let h = try await makeHarness()
+        let clock = ManualBufferingQualityClock()
+        let server = FakeProbeServer()
+        server.maxAge = 60
+        server.automatic = false
+        server.stored.probe = BandwidthReading(kbps: 12_000, lowerBound: false,
+            measuredAt: clock.now.addingTimeInterval(-30), source: .probe(transport: "wifi"))
+        server.stored.playbackSample = BandwidthReading(kbps: 15_858, lowerBound: true,
+            measuredAt: clock.now, source: .playbackSample)
+        let scheduler = BandwidthProbeScheduler(server: server, clock: clock)
+        scheduler.planSummariesSent = {}
+        scheduler.setForeground(true)
+        scheduler.networkChanged(.init(isConnected: true, transport: "wifi", usesCellular: false,
+                                       isMetered: false, key: "wifi"))
+        scheduler.setActiveServer("server")
+        try await waitUntil("the stored probe and sample") { scheduler.freshEstimateKbps() == 15_858 }
+        scheduler.playbackStarting()
+        let probe: @MainActor @Sendable (String) -> Int? = { serverId in
+            scheduler.freshEstimateKbps(forServer: serverId, overLocalRoute: false)
+        }
+        var request = startRequest()
+        request.clientFeatures.append(PlaybackProtocolV3.bufferingQualityFeature)
+        let session = authority(h)
+        let initial = try await session.prepareStart(
+            request, transport: .advised, probe: probe, advice: { _, _ in .transport(.regular) })
+        XCTAssertEqual(initial.bandwidthEstimateKbps, 15_858)
+        XCTAssertEqual(initial.bandwidthEstimateSource, "probe")
+        let outgoing = try await session.prepareStart(
+            request, transport: .fixed(.regular), probe: probe,
+            advice: { _, _ in
+                await clock.advance(to: 30_000)
+                return .transport(.regular)
+            })
+        h.stub.reply(201, try fixture("playback_start_opaque_ids"))
+        _ = try await PlaybackSessionBridge().allocateStart(outgoing, authority: session, remote: false, api: h.api)
+        let sent = try body(h.stub.requests.single)
+        XCTAssertNil(sent["bandwidth_estimate_kbps"])
+        XCTAssertNil(sent["bandwidth_estimate_source"])
+    }
+
     /// The transport is read once: the resend after a transport failure is
     /// the same body, which the server replays.
     func testTheResendAfterATransportFailureCarriesTheSameTransport() async throws {

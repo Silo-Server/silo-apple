@@ -80,6 +80,7 @@ struct PlaybackV2SessionAuthority: Sendable {
     func prepareStart(
         _ request: PlaybackV3StartRequest,
         transport: PlaybackTransportChoice,
+        probe: (@MainActor @Sendable (String) -> Int?)? = nil,
         advice: @Sendable (CapturedOrdinaryRequestAuth, PlaybackTransportChoice) async -> PlaybackTransportAdvice
             = { await DirectConnections.shared.transportAdvice(for: $0, choice: $1) }
     ) async throws -> PlaybackV3StartRequest {
@@ -87,10 +88,22 @@ struct PlaybackV2SessionAuthority: Sendable {
         let advice = await advice(owner, transport)
         try Task.checkCancellation()
         guard advice != .stop else { throw DirectOnlyUnavailable() }
-        return request.applying(advice)
+        var outgoing = request.applying(advice)
+        // The earlier attempt or the wait for a path can outlast a speed test.
+        // Read it for each new attempt, but keep the same body for resends.
+        if let probe, advice.mediaTransport != .direct {
+            let estimate = await probe(owner.account.serverId)
+            try Task.checkCancellation()
+            outgoing.bandwidthEstimateKbps = estimate
+            outgoing.bandwidthEstimateSource = PlaybackV3BufferingQualityRequest.permittedMembers(
+                clientFeatures: outgoing.clientFeatures, bandwidthEstimateKbps: estimate,
+                bandwidthEstimateSource: PlaybackProtocolV3.BandwidthEstimateSource.probe,
+                learnedLimit: outgoing.learnedLimit).bandwidthEstimateSource
+        }
+        return outgoing
     }
 
-    /// Sends a start prepared by ``prepareStart(_:transport:advice:)``.
+    /// Sends a start prepared by ``prepareStart(_:transport:probe:advice:)``.
     /// `onRetry` runs before a resend that follows a transport failure, after
     /// which a refusal no longer proves that the first request allocated
     /// nothing.
