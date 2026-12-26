@@ -184,7 +184,6 @@ private struct SurfaceWithSubtitles: View {
                 primaryUsesMovieTimeline: true,
                 secondaryUsesMovieTimeline: true,
                 livePrimaryCues: liveCues.cues,
-                liveSecondaryCues: [],
                 appearance: .default,
                 subtitleSyncMs: 0
             )

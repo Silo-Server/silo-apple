@@ -95,7 +95,7 @@ final class PlayerSurfaceLayoutTests: XCTestCase {
             #"{"contentId":"synthetic-episode-b","seasonNumber":1,"episodeNumber":2,"title":"The next chapter"}"#.utf8
         ))
         let model = PlayerViewModel()
-        model.nextUpEpisode = PlayerNextUpEpisode(episode: episode, seriesId: "synthetic-series", seriesTitle: "Playback regression fixture")
+        model.nextUpEpisode = PlayerNextUpEpisode(episode: episode, seriesTitle: "Playback regression fixture")
         model.nextUpCountdownSeconds = 5
         return model
     }
@@ -149,7 +149,7 @@ final class PlayerSurfaceLayoutTests: XCTestCase {
         let episode = try JSONDecoder().decode(EpisodeListItem.self, from: Data(
             #"{"contentId":"synthetic-episode","seasonNumber":1,"episodeNumber":2,"title":"A longer episode title for a narrow screen","stillUrl":""}"#.utf8
         ))
-        model.nextUpEpisode = PlayerNextUpEpisode(episode: episode, seriesId: "fixture", seriesTitle: "Synthetic series title")
+        model.nextUpEpisode = PlayerNextUpEpisode(episode: episode, seriesTitle: "Synthetic series title")
         model.nextUpOnDeckItems = try (0..<8).map { index in
             let item = try JSONDecoder().decode(SectionItem.self, from: Data(
                 "{\"contentId\":\"fixture-deck-\(index)\",\"type\":\"movie\",\"title\":\"On Deck fixture \(index)\"}".utf8

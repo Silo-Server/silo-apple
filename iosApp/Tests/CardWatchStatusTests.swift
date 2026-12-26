@@ -15,7 +15,7 @@ final class CardWatchStatusTests: XCTestCase {
         // Compare the opaque columns near the top with the count on its own.
         // This also catches a fixed-width rating drawing through the gap.
         func columns(_ id: OverlayId?, preset: PresetId = .classic, size: Double = 1) throws -> Set<Int> {
-            var prefs = CardOverlayPrefs(version: 2, preset: preset, order: [], items: [:])
+            var prefs = CardOverlayPrefs(preset: preset, order: [], items: [:])
             prefs.style = OverlayStyle(size: size)
             if let id { prefs.items[id] = OverlayItemConfig(enabled: true, position: .topLeft) }
             let overlay = CardOverlays(

@@ -64,7 +64,7 @@ final class AetherPlaybackStatsProjectionTests: XCTestCase {
             activeVideoDecoder: "VideoToolbox HEVC (HW)",
             activeAudioDecoder: "Stream-copy (EAC3+JOC Atmos)",
             sourceVideoFormat: .dolbyVision,
-            outputVideoFormat: .hdr10,
+            dynamicRangeState: .confirmed(.hdr10),
             sourceDVProfile: 7,
             sourceVideoWidth: 3840,
             sourceVideoHeight: 2160,
@@ -182,11 +182,15 @@ final class AetherPlaybackStatsProjectionTests: XCTestCase {
     }
 
     func testDolbyVisionProfileConversionRequiresEngineConfirmation() {
-        let cases: [(DolbyVisionConversion?, VideoFormat, String)] = [
-            (.profile7ToProfile81, .dolbyVision, "Dolby Vision Profile 7 → Profile 8.1"),
-            (nil, .dolbyVision, "Dolby Vision Profile 7"),
-            (.profile7ToProfile81, .hdr10, "Dolby Vision Profile 7 → HDR10"),
-            (.profile7ToProfile81, .hdr10Plus, "Dolby Vision Profile 7 → HDR10+"),
+        let cases: [(DolbyVisionConversion?, VideoDynamicRangeState, String)] = [
+            (.profile7ToProfile81, .confirmed(.dolbyVision), "Dolby Vision Profile 7 → Profile 8.1"),
+            (nil, .confirmed(.dolbyVision), "Dolby Vision Profile 7"),
+            (.profile7ToProfile81, .confirmed(.hdr10), "Dolby Vision Profile 7 → HDR10"),
+            (.profile7ToProfile81, .confirmed(.hdr10Plus), "Dolby Vision Profile 7 → HDR10+"),
+            // An Apple TV can't confirm what the TV shows; the label names what was sent.
+            (.profile7ToProfile81, .unconfirmedSent(.dolbyVision),
+             "Dolby Vision Profile 7 → Profile 8.1 (unconfirmed)"),
+            (.profile7ToProfile81, .unconfirmedSent(.hdr10), "Dolby Vision Profile 7 → HDR10 (unconfirmed)"),
         ]
         for (conversion, output, expected) in cases {
             let stats = AetherPlaybackStatsProjection.make(
@@ -194,7 +198,7 @@ final class AetherPlaybackStatsProjectionTests: XCTestCase {
                     route: .loopback,
                     phase: .playing,
                     sourceVideoFormat: .dolbyVision,
-                    outputVideoFormat: output,
+                    dynamicRangeState: output,
                     sourceDVProfile: 7,
                     dolbyVisionConversion: conversion,
                     sourceVideoWidth: 3840,
@@ -209,53 +213,6 @@ final class AetherPlaybackStatsProjectionTests: XCTestCase {
             )
 
             XCTAssertEqual(stats.dynamicRange, expected)
-        }
-    }
-
-    /// Aether reports SDR on an Apple TV it can't prove left SDR, though it
-    /// sent the HDR stream; the label names what was sent, unconfirmed.
-    func testUnprovenAppleTVShowsTheSentRangeAsUnconfirmed() {
-        let dolbyVisionTV = DisplayCapabilities(
-            supportsHDR: true, supportsDolbyVision: true, supportsHDR10: true, supportsHLG: true)
-        let hdr10TV = DisplayCapabilities(
-            supportsHDR: true, supportsDolbyVision: false, supportsHDR10: true, supportsHLG: true)
-        let sdrTV = DisplayCapabilities(
-            supportsHDR: false, supportsDolbyVision: false, supportsHDR10: false, supportsHLG: false)
-        let cases: [(VideoRoute, VideoFormat, Int?, String?, DisplayCapabilities?, String)] = [
-            (.loopback, .dolbyVision, 7, "smpte2084", dolbyVisionTV,
-             "Dolby Vision Profile 7 → Profile 8.1 (unconfirmed)"),
-            (.remoteBypass, .hdr10, nil, "smpte2084", dolbyVisionTV, "HDR10 (unconfirmed)"),
-            (.loopback, .dolbyVision, 7, "smpte2084", hdr10TV, "Dolby Vision Profile 7 → HDR10 (unconfirmed)"),
-            (.loopback, .dolbyVision, 8, "arib-std-b67", hdr10TV, "Dolby Vision Profile 8 → HLG (unconfirmed)"),
-            (.loopback, .dolbyVision, 8, "bt709", hdr10TV, "Dolby Vision Profile 8 → SDR"),
-            (.loopback, .dolbyVision, 8, "bt709", dolbyVisionTV, "Dolby Vision Profile 8 → SDR"),
-            (.loopback, .dolbyVision, 7, "smpte2084", sdrTV, "Dolby Vision Profile 7 → SDR"),
-            (.loopback, .dolbyVision, 7, "smpte2084", nil, "Dolby Vision Profile 7 → SDR"),
-            (.software, .dolbyVision, 7, "smpte2084", dolbyVisionTV, "Dolby Vision Profile 7 → SDR"),
-        ]
-        for (route, sourceFormat, profile, transfer, display, expected) in cases {
-            let stats = AetherPlaybackStatsProjection.make(
-                snapshot: AetherPlaybackStatsSnapshot(
-                    route: route,
-                    phase: .playing,
-                    sourceVideoFormat: sourceFormat,
-                    outputVideoFormat: .sdr,
-                    sourceDVProfile: profile,
-                    dolbyVisionConversion: profile == 7 ? .profile7ToProfile81 : nil,
-                    sourceVideoTransfer: transfer,
-                    tvDisplay: display,
-                    sourceVideoWidth: 3840,
-                    sourceVideoHeight: 2160
-                ),
-                source: AetherPlaybackStatsSourceMetadata(
-                    sourceURL: nil,
-                    delivery: "original_http",
-                    container: "mkv",
-                    playbackRate: 1
-                )
-            )
-
-            XCTAssertEqual(stats.dynamicRange, expected, "\(route) \(profile.map(String.init) ?? "-") \(transfer ?? "-")")
         }
     }
 
@@ -351,7 +308,6 @@ final class AetherPlaybackStatsProjectionTests: XCTestCase {
                 route: .remoteBypass,
                 phase: .playing,
                 sourceVideoFormat: .sdr,
-                outputVideoFormat: .sdr,
                 sourceVideoWidth: 1_920,
                 sourceVideoHeight: 1_080
             ),

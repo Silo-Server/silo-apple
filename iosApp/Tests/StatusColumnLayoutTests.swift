@@ -94,10 +94,11 @@ final class StatusColumnLayoutTests: XCTestCase {
     /// are bottom-anchored so playing an audiobook — which activates a Now
     /// Playing Live Activity — never collides with the status indicators.
     func testFoldedAudioPlayerControlsClearActiveLiveActivity() {
+        typealias Layout = AudioFullPlayerLayout
         let foldedSheetHeight: CGFloat = 640
-        let controlsTop = foldedSheetHeight - AudioFullPlayerLayout.foldedControlsOccupiedBottomHeight
-        XCTAssertEqual(AudioFullPlayerLayout.foldedControlsOccupiedBottomHeight, 126)
-        XCTAssertGreaterThan(controlsTop, StatusColumnLayout.systemStatusClearanceTop + 200)
+        let controlsHeight = Layout.foldedControlsButtonSize * 2 + Layout.foldedControlsSpacing
+            + Layout.foldedControlsVerticalPadding * 2 + StatusColumnLayout.bottomMargin
+        XCTAssertGreaterThan(foldedSheetHeight - controlsHeight, StatusColumnLayout.systemStatusClearanceTop + 200)
     }
 
     /// Presented sheets must stay inset beside the status column while their

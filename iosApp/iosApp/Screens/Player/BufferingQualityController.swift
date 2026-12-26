@@ -81,9 +81,6 @@ final class BufferingQualityController {
     /// route resumes at a 2 s lead, under half of this. AVPlayer has no ample
     /// threshold (``BufferingSignalMapper``).
     nonisolated static let rendererWaitAmpleMs = 5_000
-    /// `STEP_DOWN_RATIO`, as the vectors state it. The estimate itself is the
-    /// exact integer `delivered × 7 / 10` (``stepDownEstimate(deliveredKbps:)``).
-    nonisolated static let stepDownRatio = 0.7
     nonisolated static let minEstimateKbps = 100
 
     // MARK: - Copy
@@ -505,10 +502,6 @@ final class BufferingQualityController {
         case .player: current?.cleanWindowRestartsOnResume = true
         }
         refreshPill()
-    }
-
-    func seeked() {
-        endStall(at: nowMs, resumed: false)
     }
 
     /// Media requests are failing or the device is offline. A stall that runs

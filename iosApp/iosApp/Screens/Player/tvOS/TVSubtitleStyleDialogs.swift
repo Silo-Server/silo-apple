@@ -51,7 +51,6 @@ struct TVSubtitleAppearanceDialog: View {
                             viewModel.setSubtitleMatchesSystemAppearance(enabled)
                         }
                         .focused($focusedField, equals: .matchSystem)
-                        .id(Field.matchSystem)
 
                         HUDSettingRow(
                             label: .playerSubtitlesStyleBackgroundStyle,
@@ -75,7 +74,6 @@ struct TVSubtitleAppearanceDialog: View {
                             )
                         }
                         .focused($focusedField, equals: .style)
-                        .id(Field.style)
 
                         HUDSettingRow(
                             label: .playerSubtitlesStyleFont,
@@ -94,7 +92,6 @@ struct TVSubtitleAppearanceDialog: View {
                             )
                         }
                         .focused($focusedField, equals: .font)
-                        .id(Field.font)
 
                         HUDSettingRow(
                             label: .playerSubtitlesStyleSize,
@@ -113,7 +110,6 @@ struct TVSubtitleAppearanceDialog: View {
                             )
                         }
                         .focused($focusedField, equals: .size)
-                        .id(Field.size)
 
                         HUDSettingRow(
                             label: .playerHudAppearanceText,
@@ -131,7 +127,6 @@ struct TVSubtitleAppearanceDialog: View {
                             )
                         }
                         .focused($focusedField, equals: .textColor)
-                        .id(Field.textColor)
 
                         if viewModel.settings.offersSubtitleTextOpacity {
                             HUDSettingRow(label: .playerSubtitlesStyleTextOpacityLabel, value: textOpacityLabel) {
@@ -151,7 +146,6 @@ struct TVSubtitleAppearanceDialog: View {
                                 )
                             }
                             .focused($focusedField, equals: .textOpacity)
-                            .id(Field.textOpacity)
                         }
 
                         HUDToggleRow(
@@ -161,7 +155,6 @@ struct TVSubtitleAppearanceDialog: View {
                             viewModel.updateSubtitleAppearance { $0.hasOutline = enabled }
                         }
                         .focused($focusedField, equals: .outlineToggle)
-                        .id(Field.outlineToggle)
 
                         HUDSettingRow(
                             label: .playerHudSubtitleOutline,
@@ -187,7 +180,6 @@ struct TVSubtitleAppearanceDialog: View {
                             )
                         }
                         .focused($focusedField, equals: .outlineColor)
-                        .id(Field.outlineColor)
 
                         HUDSettingRow(
                             label: .playerSubtitlesStyleBackground,
@@ -216,7 +208,6 @@ struct TVSubtitleAppearanceDialog: View {
                             )
                         }
                         .focused($focusedField, equals: .backgroundColor)
-                        .id(Field.backgroundColor)
 
                         HUDSettingRow(label: .playerSubtitlesStyleOpacity, value: opacityLabel) {
                             activePicker = HUDPickerPresentation(
@@ -240,7 +231,6 @@ struct TVSubtitleAppearanceDialog: View {
                             )
                         }
                         .focused($focusedField, equals: .opacity)
-                        .id(Field.opacity)
 
                         HUDSettingRow(
                             label: .playerSubtitlesStylePosition,
@@ -259,7 +249,6 @@ struct TVSubtitleAppearanceDialog: View {
                             )
                         }
                         .focused($focusedField, equals: .position)
-                        .id(Field.position)
                     }
                     .padding(.trailing, 8)
                 }
@@ -418,19 +407,17 @@ struct TVSubtitleBrightnessDialog: View {
                             .disabled(matchesSystem)
                             .opacity(matchesSystem ? 0.45 : 1)
                             .focused($focusedField, equals: .range(range))
-                            .id(Field.range(range))
                         }
 
                         HUDToggleRow(
                             label: .playerHudOnlyOnThisAppleTv,
                             isOn: viewModel.settings.subtitleUsesDeviceOverride
                         ) { enabled in
-                            Task { await viewModel.setSubtitleDeviceOverrideEnabled(enabled) }
+                            Task { await viewModel.settings.setUnifiedSubtitleDeviceOverrideEnabled(enabled) }
                         }
                         .disabled(matchesSystem)
                         .opacity(matchesSystem ? 0.45 : 1)
                         .focused($focusedField, equals: .deviceOverride)
-                        .id(Field.deviceOverride)
 
                         Text(matchesSystem
                              ? LocalizedStringResource.playerSubtitlesDeviceStyleNote

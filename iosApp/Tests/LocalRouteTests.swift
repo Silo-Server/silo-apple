@@ -354,14 +354,14 @@ final class LocalRouteTests: XCTestCase {
 
     func testRoutedMediaIsScopedToTheRouteButOwnedByTheSavedAddress() throws {
         let media = try XCTUnwrap(URL(string: localOrigin + "/api/v2/stream/session-one"))
-        XCTAssertNoThrow(try PlaybackMediaAuthorization.make(
+        XCTAssertNoThrow(try PlaybackMediaAuthorization.makeResolver(
             sourceURL: media, serverURL: savedOrigin, transportServerURL: localOrigin, sessionID: "session-one",
             expectedAuth: owner(), baseHeaders: [:], http: HTTPClient(session: URLSession(configuration: .ephemeral))))
-        XCTAssertThrowsError(try PlaybackMediaAuthorization.make(
+        XCTAssertThrowsError(try PlaybackMediaAuthorization.makeResolver(
             sourceURL: media, serverURL: savedOrigin, sessionID: "session-one",
             expectedAuth: owner(), baseHeaders: [:], http: HTTPClient(session: URLSession(configuration: .ephemeral))),
             "without the route, media on another origin is outside the session's scope")
-        XCTAssertThrowsError(try PlaybackMediaAuthorization.make(
+        XCTAssertThrowsError(try PlaybackMediaAuthorization.makeResolver(
             sourceURL: media, serverURL: savedOrigin, transportServerURL: localOrigin, sessionID: "session-one",
             expectedAuth: owner(serverURL: "https://elsewhere.example"), baseHeaders: [:],
             http: HTTPClient(session: URLSession(configuration: .ephemeral)))) { error in

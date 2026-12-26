@@ -7,7 +7,7 @@ import Foundation
 /// ``IntroSkipPrompt`` implements the tables in its "Prompt behaviour"
 /// section, and `IntroSkipPromptTests` asserts them case for case. Web and
 /// Android implement the same tables.
-enum IntroSkipMode: String, CaseIterable, Identifiable, Sendable {
+enum IntroSkipMode: String, CaseIterable, Sendable {
     /// Entering an intro does nothing: no pill, no skip.
     case never
     /// Offer a "Skip Intro" pill for ``IntroSkipPrompt/promptSeconds``.
@@ -18,19 +18,8 @@ enum IntroSkipMode: String, CaseIterable, Identifiable, Sendable {
     /// The contract default, and exactly what `auto_skip_intro = false` did.
     static let `default`: IntroSkipMode = .ask
 
-    var id: String { rawValue }
-
     /// The contract's enum member spelling.
     var wireValue: String { rawValue }
-
-    /// The contract's option labels, shared with web and Android.
-    var label: String {
-        switch self {
-        case .never: return AppLanguage.string(.settingsIntroSkipNever)
-        case .ask: return AppLanguage.string(.settingsIntroSkipAsk)
-        case .always: return AppLanguage.string(.settingsIntroSkipAlways)
-        }
-    }
 
     /// Parses a stored or wire value; nil for absent or unrecognized input.
     init?(wireValue: String?) {
@@ -44,9 +33,6 @@ enum IntroSkipMode: String, CaseIterable, Identifiable, Sendable {
     init(legacyAutoSkip: Bool) {
         self = legacyAutoSkip ? .always : .ask
     }
-
-    /// The deprecated boolean this mode projects onto.
-    var legacyAutoSkip: Bool { self == .always }
 }
 
 /// The skip pill's state machine, shared by the iOS, tvOS and macOS players.
@@ -143,7 +129,6 @@ final class IntroSkipPrompt {
 
     let segment: Segment
     @ObservationIgnored private let clock: PlayerPromptClock
-    @ObservationIgnored private let duration: TimeInterval
 
     /// Intros the viewer has decided in this playback. A resolved intro never
     /// shows a pill again, including after scrubbing back into it.
@@ -163,12 +148,10 @@ final class IntroSkipPrompt {
 
     init(
         segment: Segment = .intro,
-        clock: PlayerPromptClock? = nil,
-        duration: TimeInterval = IntroSkipPrompt.promptSeconds
+        clock: PlayerPromptClock? = nil
     ) {
         self.segment = segment
         self.clock = clock ?? LivePlayerPromptClock()
-        self.duration = duration
     }
 
     /// Re-evaluates the pill against the latest playback inputs.
@@ -245,11 +228,11 @@ final class IntroSkipPrompt {
         case .always:
             active = (key, range, .undo, true)
             resolved.insert(key)
-            arm(remaining: duration)
+            arm(remaining: Self.promptSeconds)
             return range.end
         case .ask:
             active = (key, range, .skip, true)
-            arm(remaining: duration)
+            arm(remaining: Self.promptSeconds)
             return nil
         case .never:
             return nil
@@ -397,7 +380,7 @@ final class IntroSkipPrompt {
             isTimed: active.isTimed,
             deadline: deadline,
             remaining: remaining,
-            total: duration
+            total: Self.promptSeconds
         )
     }
 

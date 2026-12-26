@@ -751,7 +751,7 @@ struct ContentView: View {
             audioStore.player.isPlaying || audioStore.player.isLoading || audioStore.player.engineState == .loading
         }
         guard router.authState == .authenticated else {
-            scheduler.setActiveServer(nil)
+            scheduler.setActiveSession(nil)
             return
         }
         // Captures only a committed identity, never one mid-transition.

@@ -45,7 +45,6 @@ final class PlaybackTimelineMapperTests: XCTestCase {
             seekRestoration: "source_position"
         ))
 
-        XCTAssertEqual(mapper.earliestLocalSourceSeconds, 1000)
         XCTAssertEqual(mapper.seekDisposition(forSourceTime: 60), .replan(sourceSeconds: 60))
         XCTAssertEqual(mapper.seekDisposition(forSourceTime: 0), .replan(sourceSeconds: 0))
         XCTAssertEqual(

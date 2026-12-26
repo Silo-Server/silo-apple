@@ -727,7 +727,6 @@ final class IntroSkipPromptTests: XCTestCase {
         XCTAssertEqual(IntroSkipMode(legacyAutoSkip: true), .always)
         XCTAssertEqual(IntroSkipMode(legacyAutoSkip: false), .ask)
         XCTAssertEqual(IntroSkipMode.default, .ask)
-        XCTAssertEqual(IntroSkipMode.allCases.map(\.label), ["Never", "Ask to skip", "Skip automatically"])
     }
 }
 

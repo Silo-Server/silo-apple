@@ -11,12 +11,6 @@
 //  intervals and never receive a write. Apple builds before revision 9 stored
 //  no interval on the device, so there is nothing to import.
 //
-//  The Apple app has no events-stream subscriber, so it does not see the
-//  server's `user_settings.changed` event. A change made on another device
-//  arrives at the next refresh point: app launch, server or profile switch,
-//  return to the foreground, opening a video or audiobook, or opening
-//  playback settings. Wire `refresh()` to that event once a subscriber exists.
-//
 
 import Foundation
 
@@ -131,10 +125,6 @@ final class SeekIntervalPreferences {
 
     func seconds(_ direction: SeekDirection, for surface: SeekIntervalSurface) -> Int {
         pair(for: surface)[direction]
-    }
-
-    func interval(_ direction: SeekDirection, for surface: SeekIntervalSurface) -> Double {
-        Double(seconds(direction, for: surface))
     }
 
     /// Calls `onChange` on the main actor whenever the resolved intervals may

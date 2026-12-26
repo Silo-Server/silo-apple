@@ -52,10 +52,6 @@ struct AudioChaptersSheet: View {
         #endif
         .preferredColorScheme(.dark)
     }
-
-    static func chapterDurationLabel(_ seconds: Double, locale: Locale) -> String {
-        AudioFullPlayerView.compactDurationLabel(seconds, locale: locale)
-    }
 }
 
 /// One chapter's place in the book, as the chapter lists show it.
@@ -90,7 +86,7 @@ struct AudioChapterEntry: Identifiable {
                 in: chapters,
                 totalDuration: total
             ),
-            duration: AudioChaptersSheet.chapterDurationLabel(
+            duration: AudioFullPlayerView.compactDurationLabel(
                 AudioPlaybackTimeline.chapterDuration(at: offset, in: chapters, totalDuration: total),
                 locale: locale
             )

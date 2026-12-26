@@ -113,21 +113,21 @@ final class MediaAuthorizationPlaybackTests: XCTestCase {
         var options = LoadOptions()
         options.nativeRemoteHLS = true
         options.httpHeaders = ["Authorization": RotatingMediaOrigin.initialAuthorization]
-        options.httpRequestAuthorization = try PlaybackMediaAuthorization.make(
+        options.httpRequestAuthorization = HTTPRequestAuthorization(resolver: try PlaybackMediaAuthorization.makeResolver(
             sourceURL: url,
             serverURL: auth.serverURL,
             sessionID: RotatingMediaOrigin.sessionID,
             expectedAuth: auth.owner,
             baseHeaders: options.httpHeaders,
             http: auth.http
-        )
+        ))
         options.autoplay = false
         options.preserveASSMarkup = true
-        let subtitleAuthorization = try PlaybackMediaAuthorization.makeSubtitleAuthorization(
+        let subtitleAuthorization = HTTPRequestAuthorization(resolver: try PlaybackMediaAuthorization.makeSubtitleResolver(
             source: StreamRequest.SubtitleSource(serverURL: auth.serverURL, route: nil),
             sessionID: RotatingMediaOrigin.sessionID,
             expectedAuth: auth.owner, baseHeaders: options.httpHeaders, http: auth.http
-        )
+        ))
         let subtitleURL = try XCTUnwrap(URL(string: auth.serverURL + RotatingMediaOrigin.subtitlePath))
         let spec = try playbackSpec(sourceURL: url, auth: auth, options: options,
                                     subtitleAuthorization: subtitleAuthorization)

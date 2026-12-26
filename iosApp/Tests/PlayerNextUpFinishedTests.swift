@@ -126,7 +126,7 @@ final class PlayerNextUpFinishedTests: XCTestCase {
         let model = PlayerViewModel(settings: settings)
         model.bindMarkerReconciliationForTesting(sessionId: "session", detail: detail, version: try fileVersion())
         model.metadata = PlayerMetadata(
-            seriesTitle: seriesTitle, episodeTag: nil, primaryTitle: title, year: nil, overview: nil, badges: []
+            seriesTitle: seriesTitle, episodeTag: nil, primaryTitle: title, year: nil, overview: nil
         )
         model.showNextUpScreen = true
         model.nextUpScreenVideoEnded = true

@@ -3,15 +3,9 @@
 //  Silo (iOS + tvOS)
 //
 //  Typed decoders for the five AI subtitle live-streaming events that ride
-//  the existing playback control websocket (Milestone 4). The generic
-//  envelope parser (`parsePlaybackRealtimeInboundMessage`) already turns the
-//  wire JSON into a `PlaybackRealtimePayload` tree; this file maps that loose
-//  `[String: PlaybackRealtimeValue]` into a strongly-typed
-//  ``PlaybackRealtimeSubtitleEvent`` the same way
-//  `PlaybackRealtimeMarkersUpdatedPayload` does — keeping subtitle-specific
-//  parsing out of the generic protocol file.
+//  the playback control websocket.
 //
-//  Wire shapes (see the design's "Realtime events" block):
+//  Wire shapes:
 //    subtitle_translation_started   { file_id, job_id, track_key, language, label, total_cues }
 //    subtitle_translation_cues      { track_key, cues:[{start,end,text}], done, total }
 //    subtitle_translation_completed { track_key, subtitle_id, language, label }
@@ -20,20 +14,13 @@
 //
 //  `track_key = "ai-<jobID>"` joins the stream to the synthetic live track.
 //
-//  Cue `start`/`end` are **absolute media-time seconds**; `text` may carry
-//  `\n` line breaks. They are kept as raw `Double` seconds + raw `String`
-//  text here. The live-track sink normalizes and deduplicates them on Silo's
-//  source timeline before the Aether-clocked overlay consumes them.
-//
 
 import Foundation
 
 /// A single streamed cue, in **absolute media-time seconds**, exactly as the
 /// server emits it. Millisecond normalization happens downstream in the sink.
 struct PlaybackRealtimeSubtitleCue: Equatable {
-    /// Absolute cue start in media-time seconds.
     let start: Double
-    /// Absolute cue end in media-time seconds.
     let end: Double
     /// Cue text; may contain `\n` line breaks and remains normalized text in
     /// Silo's Aether-clocked presentation overlay.
@@ -108,9 +95,6 @@ enum PlaybackRealtimeSubtitleEvent: Equatable {
         }
     }
 
-    /// Build a typed subtitle event from a realtime event name + its loose
-    /// payload tree. Returns `nil` for non-subtitle names or malformed
-    /// payloads (a missing `track_key` on the track-scoped events).
     init?(name: PlaybackRealtimeEventName, payload: PlaybackRealtimePayload) {
         switch name {
         case .subtitleTranslationStarted:

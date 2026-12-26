@@ -10,19 +10,18 @@
 //  and auto-selects with no session restart (the same sidecar handoff the AI
 //  flow uses; see `PlayerViewModel.downloadSearchedSubtitle`).
 //
-//  Presented next to the "AI Subtitles…" entry — from the Audio & Subtitles
-//  menu in ``MobilePlayerControls`` (iOS) and the Subtitles pane's options
-//  column in ``TVPlayerInfoHUD`` (tvOS).
+//  Presented next to the "AI Subtitles…" entry — from ``TrackSelectionSheet``
+//  (iOS and macOS) and the Subtitles pane's options column in
+//  ``TVPlayerInfoHUD`` (tvOS).
 //  The entry row is shown only per ``PlayerViewModel/subtitleSearchEnabled``:
 //  an active server session (none for offline/local playback) and a server
 //  with external providers configured. Without providers the row is hidden
 //  rather than running a search that can only come back empty.
 //
-//  Two-platform split mirrors ``SubtitleTranslateMenu``: iOS renders a
+//  Two-way split mirrors ``SubtitleTranslateMenu``: iOS and macOS render a
 //  sectioned `List` in a sheet; tvOS renders a centered floating panel with a
 //  single panel-level `@FocusState` (scroll-follow + nil-recovery), backdrop
-//  tap + `onExitCommand` dismissal. Not compiled for macOS, which has no entry
-//  point to it.
+//  tap + `onExitCommand` dismissal.
 //
 
 import SwiftUI

@@ -38,8 +38,7 @@ final class PlayerSettingsFlushTests: XCTestCase {
         let flusher = PlayerSettingsFlusher(transport: transport, debounce: .milliseconds(150))
 
         flusher.enqueue(.playerHdrEnabled, value: .bool(false))
-        // Well inside the window: the timer is armed and nothing has been sent.
-        XCTAssertTrue(flusher.hasArmedDebounce)
+        // Well inside the window: nothing has been sent.
         XCTAssertTrue(transport.writes().isEmpty, "a write must not leave before the debounce elapses")
 
         try await waitUntil("the debounced write lands") { transport.writes().count == 1 }
@@ -140,7 +139,6 @@ final class PlayerSettingsFlushTests: XCTestCase {
         try await waitUntil("the debounced drain finishes") {
             transport.writes().count == 1 && !flusher.hasPendingWrites
         }
-        XCTAssertFalse(flusher.hasArmedDebounce, "no timer is left to fire a second drain")
         XCTAssertFalse(flusher.hasArmedRetry)
         XCTAssertEqual(transport.writes().map(\.value), [.int(200)])
         XCTAssertEqual(transport.cancelledAttemptCount(), 0)
@@ -1871,7 +1869,6 @@ final class PlayerSettingsFlushTests: XCTestCase {
 
         XCTAssertTrue(harness.settings.hasDeviceOverride(.audioLanguage))
         XCTAssertFalse(harness.settings.hasDeviceOverride(.autoPlayNext))
-        XCTAssertEqual(harness.settings.deviceChangedSettingCount, 1)
     }
 
     /// A build from before the override record synced this scope without
@@ -1906,7 +1903,6 @@ final class PlayerSettingsFlushTests: XCTestCase {
     func testAFreshCacheStartsWithNoDeviceValues() throws {
         let harness = try PlayerSettingsHarness()
         XCTAssertFalse(harness.settings.hasDeviceOverride(.audioLanguage))
-        XCTAssertEqual(harness.settings.deviceChangedSettingCount, 0)
     }
 
     func testDeinterlacingKeepsTheViewersChoiceAcrossLaunches() throws {
@@ -1916,9 +1912,7 @@ final class PlayerSettingsFlushTests: XCTestCase {
         harness.settings.setDeinterlaceFieldRate(choice)
         let restored = PlayerSettings(defaults: harness.defaults)
         XCTAssertEqual(restored.deinterlaceFieldRate, choice)
-        XCTAssertEqual(restored.deviceChangedSettingCount, 1)
         restored.setDeinterlaceFieldRate(initial)
-        XCTAssertEqual(restored.deviceChangedSettingCount, 0)
     }
 
     func testSubtitleAppearanceIsSentAsAnObjectWithItsCamelCaseKeys() async throws {
@@ -2206,18 +2200,13 @@ final class PlayerSettingsFlushTests: XCTestCase {
         await harness.settings.refreshFromServer()
 
         XCTAssertTrue(harness.settings.autoSkipRecap)
-        XCTAssertEqual(harness.settings.deviceChangedSettingCount, 1)
-        XCTAssertFalse(
-            harness.settings.deviceChangesIncludeDeviceOnlySettings,
-            "the recap goes back to the profile's value, not to a default"
-        )
+        XCTAssertTrue(harness.settings.hasDeviceOverride(.autoSkipRecap))
 
         harness.transport.effective = []
         await harness.settings.resetPlaybackDeviceOverrides()
 
         XCTAssertTrue(harness.transport.deletes().contains(.playbackAutoSkipRecap))
         XCTAssertFalse(harness.settings.autoSkipRecap)
-        XCTAssertEqual(harness.settings.deviceChangedSettingCount, 0)
     }
 
     func testRefreshAdoptsEverySyncedPlayerSetting() async throws {
@@ -2436,7 +2425,6 @@ final class PlayerSettingsFlushTests: XCTestCase {
         // The server mirrors the pair, and false -> ask would undo the never.
         XCTAssertEqual(harness.transport.writes().map(\.key), [.playbackIntroSkipMode])
         XCTAssertEqual(harness.transport.writes().first?.value, .string("never"))
-        XCTAssertFalse(harness.settings.autoSkipIntro)
     }
 
     func testTheLegacySnapshotCarriesTheCachedModeAsTheEnum() async throws {
@@ -2841,7 +2829,8 @@ final class FakeSettingsTransport: PlayerSettingsTransport, @unchecked Sendable 
         key: SettingKey,
         scope: PlayerSettingWriteScope,
         value: SettingJSONValue,
-        profileId: String?
+        profileId: String?,
+        scopeIdentifier: String?
     ) async throws {
         try failIfCancelled()
         onAttemptStart?()
@@ -2866,7 +2855,8 @@ final class FakeSettingsTransport: PlayerSettingsTransport, @unchecked Sendable 
         if let error { throw error }
     }
 
-    func deleteValue(key: SettingKey, scope: PlayerSettingWriteScope, profileId: String?) async throws {
+    func deleteValue(key: SettingKey, scope: PlayerSettingWriteScope, profileId: String?,
+                     scopeIdentifier: String?) async throws {
         try failIfCancelled()
         await writeGate.waitIfBlocked()
         try failIfCancelled()

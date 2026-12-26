@@ -74,11 +74,6 @@ struct SubtitleFontFamilyPreset: RawRepresentable, Codable, CaseIterable, Hashab
         self.rawValue = trimmed.isEmpty ? Self.sansSerif.rawValue : trimmed
     }
 
-    func encode(to encoder: Encoder) throws {
-        var container = encoder.singleValueContainer()
-        try container.encode(rawValue)
-    }
-
     static let sansSerif = SubtitleFontFamilyPreset(rawValue: "sans-serif")!
     static let serif = SubtitleFontFamilyPreset(rawValue: "serif")!
     static let monospace = SubtitleFontFamilyPreset(rawValue: "monospace")!
@@ -93,7 +88,6 @@ struct SubtitleFontFamilyPreset: RawRepresentable, Codable, CaseIterable, Hashab
         let legacyValues = Set(legacy.map(\.rawValue))
         let systemFamilies = CTFontManagerCopyAvailableFontFamilyNames() as? [String] ?? []
         let systemPresets = systemFamilies
-            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             .filter { !legacyValues.contains($0) }
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
             .compactMap(SubtitleFontFamilyPreset.init(rawValue:))
@@ -187,24 +181,6 @@ struct SystemCaptionContentOverrides: OptionSet, Equatable {
     static let size = SystemCaptionContentOverrides(rawValue: 1 << 1)
     static let foregroundColor = SystemCaptionContentOverrides(rawValue: 1 << 2)
     static let foregroundOpacity = SystemCaptionContentOverrides(rawValue: 1 << 3)
-    static let backgroundColor = SystemCaptionContentOverrides(rawValue: 1 << 4)
-    static let backgroundOpacity = SystemCaptionContentOverrides(rawValue: 1 << 5)
-    static let edge = SystemCaptionContentOverrides(rawValue: 1 << 6)
-    static let windowColor = SystemCaptionContentOverrides(rawValue: 1 << 7)
-    static let windowOpacity = SystemCaptionContentOverrides(rawValue: 1 << 8)
-    static let windowCornerRadius = SystemCaptionContentOverrides(rawValue: 1 << 9)
-
-    static let colors: SystemCaptionContentOverrides = [
-        .foregroundColor,
-        .foregroundOpacity,
-        .backgroundColor,
-        .backgroundOpacity,
-    ]
-    static let window: SystemCaptionContentOverrides = [
-        .windowColor,
-        .windowOpacity,
-        .windowCornerRadius,
-    ]
 }
 
 struct SubtitleAppearance: Codable, Equatable {
@@ -217,7 +193,7 @@ struct SubtitleAppearance: Codable, Equatable {
     /// Opacity of the subtitle text itself, 1-100. Independent of
     /// `backgroundOpacity` and distinct from the runtime-only `fontOpacity`
     /// below: this one is a synced, server-backed user preference.
-    var textOpacity: Int
+    var textOpacity: Int = 100
     var textOutline: Bool
     var textOutlineColor: String
     var position: SubtitlePositionPreset
@@ -225,51 +201,13 @@ struct SubtitleAppearance: Codable, Equatable {
     // Runtime-only MediaAccessibility details. These are intentionally not
     // CodingKeys: a device caption profile must never leak into the user's
     // server-synced Silo appearance or another platform.
-    var fontOpacity: Int
+    var fontOpacity: Int = 100
     var systemRelativeFontScale: Double?
     var systemTextEdgeStyle: SystemCaptionTextEdgeStyle?
-    var captionWindowColor: String
-    var captionWindowOpacity: Int
-    var captionWindowCornerRadius: Double
-    var systemContentOverrides: SystemCaptionContentOverrides
-
-    init(
-        fontSize: SubtitleFontSizePreset,
-        fontFamily: SubtitleFontFamilyPreset,
-        fontColor: String,
-        backgroundColor: String,
-        backgroundStyle: SubtitleBackgroundStylePreset,
-        backgroundOpacity: Int,
-        textOpacity: Int = 100,
-        textOutline: Bool,
-        textOutlineColor: String,
-        position: SubtitlePositionPreset,
-        fontOpacity: Int = 100,
-        systemRelativeFontScale: Double? = nil,
-        systemTextEdgeStyle: SystemCaptionTextEdgeStyle? = nil,
-        captionWindowColor: String = "#000000",
-        captionWindowOpacity: Int = 0,
-        captionWindowCornerRadius: Double = 0,
-        systemContentOverrides: SystemCaptionContentOverrides = []
-    ) {
-        self.fontSize = fontSize
-        self.fontFamily = fontFamily
-        self.fontColor = fontColor
-        self.backgroundColor = backgroundColor
-        self.backgroundStyle = backgroundStyle
-        self.backgroundOpacity = backgroundOpacity
-        self.textOpacity = textOpacity
-        self.textOutline = textOutline
-        self.textOutlineColor = textOutlineColor
-        self.position = position
-        self.fontOpacity = fontOpacity
-        self.systemRelativeFontScale = systemRelativeFontScale
-        self.systemTextEdgeStyle = systemTextEdgeStyle
-        self.captionWindowColor = captionWindowColor
-        self.captionWindowOpacity = captionWindowOpacity
-        self.captionWindowCornerRadius = captionWindowCornerRadius
-        self.systemContentOverrides = systemContentOverrides
-    }
+    var captionWindowColor: String = "#000000"
+    var captionWindowOpacity: Int = 0
+    var captionWindowCornerRadius: Double = 0
+    var systemContentOverrides: SystemCaptionContentOverrides = []
 
     static let `default` = SubtitleAppearance(
         fontSize: .large,
@@ -326,27 +264,6 @@ struct SubtitleAppearance: Codable, Equatable {
         case textOutline
         case textOutlineColor
         case position
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.fontSize = try container.decodeIfPresent(SubtitleFontSizePreset.self, forKey: .fontSize) ?? Self.default.fontSize
-        self.fontFamily = try container.decodeIfPresent(SubtitleFontFamilyPreset.self, forKey: .fontFamily) ?? Self.default.fontFamily
-        self.fontColor = try container.decodeIfPresent(String.self, forKey: .fontColor) ?? Self.default.fontColor
-        self.backgroundColor = try container.decodeIfPresent(String.self, forKey: .backgroundColor) ?? Self.default.backgroundColor
-        self.backgroundStyle = try container.decodeIfPresent(SubtitleBackgroundStylePreset.self, forKey: .backgroundStyle) ?? Self.default.backgroundStyle
-        self.backgroundOpacity = try container.decodeIfPresent(Int.self, forKey: .backgroundOpacity) ?? Self.default.backgroundOpacity
-        self.textOpacity = try container.decodeIfPresent(Int.self, forKey: .textOpacity) ?? Self.default.textOpacity
-        self.textOutline = try container.decodeIfPresent(Bool.self, forKey: .textOutline) ?? Self.default.textOutline
-        self.textOutlineColor = try container.decodeIfPresent(String.self, forKey: .textOutlineColor) ?? Self.default.textOutlineColor
-        self.position = try container.decodeIfPresent(SubtitlePositionPreset.self, forKey: .position) ?? Self.default.position
-        self.fontOpacity = 100
-        self.systemRelativeFontScale = nil
-        self.systemTextEdgeStyle = nil
-        self.captionWindowColor = "#000000"
-        self.captionWindowOpacity = 0
-        self.captionWindowCornerRadius = 0
-        self.systemContentOverrides = []
     }
 
     static func decode(from json: String?) -> SubtitleAppearance {
@@ -450,5 +367,22 @@ struct SubtitleAppearance: Codable, Equatable {
         let trimmed = value.hasPrefix("#") ? String(value.dropFirst()) : value
         guard trimmed.count == 6 else { return false }
         return UInt32(trimmed, radix: 16) != nil
+    }
+}
+
+/// In an extension, so the struct keeps its memberwise initializer.
+extension SubtitleAppearance {
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.fontSize = try container.decodeIfPresent(SubtitleFontSizePreset.self, forKey: .fontSize) ?? Self.default.fontSize
+        self.fontFamily = try container.decodeIfPresent(SubtitleFontFamilyPreset.self, forKey: .fontFamily) ?? Self.default.fontFamily
+        self.fontColor = try container.decodeIfPresent(String.self, forKey: .fontColor) ?? Self.default.fontColor
+        self.backgroundColor = try container.decodeIfPresent(String.self, forKey: .backgroundColor) ?? Self.default.backgroundColor
+        self.backgroundStyle = try container.decodeIfPresent(SubtitleBackgroundStylePreset.self, forKey: .backgroundStyle) ?? Self.default.backgroundStyle
+        self.backgroundOpacity = try container.decodeIfPresent(Int.self, forKey: .backgroundOpacity) ?? Self.default.backgroundOpacity
+        self.textOpacity = try container.decodeIfPresent(Int.self, forKey: .textOpacity) ?? Self.default.textOpacity
+        self.textOutline = try container.decodeIfPresent(Bool.self, forKey: .textOutline) ?? Self.default.textOutline
+        self.textOutlineColor = try container.decodeIfPresent(String.self, forKey: .textOutlineColor) ?? Self.default.textOutlineColor
+        self.position = try container.decodeIfPresent(SubtitlePositionPreset.self, forKey: .position) ?? Self.default.position
     }
 }

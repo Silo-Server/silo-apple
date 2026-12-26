@@ -42,11 +42,10 @@ let supportedApplePlaybackRealtimeCommands: [PlaybackRealtimeCommandName] = [
 /// Decodes unknown event names to ``unknown(_:)`` so a newer server event
 /// never fails the whole envelope. Consumers switch on the known cases and
 /// ignore ``unknown(_:)``.
-enum PlaybackRealtimeEventName: Codable, Equatable {
+enum PlaybackRealtimeEventName: Decodable, Equatable {
     case chapterThumbnailReady
     case markersUpdated
-    // AI subtitle live-streaming events (Milestone 4). These ride the same
-    // socket; payloads are decoded by `PlaybackRealtimeSubtitleEvent`.
+    // AI subtitle live-streaming events. These ride the same socket; payloads are decoded by `PlaybackRealtimeSubtitleEvent`.
     case subtitleTranslationStarted
     case subtitleTranslationCues
     case subtitleTranslationCompleted
@@ -97,11 +96,6 @@ enum PlaybackRealtimeEventName: Codable, Equatable {
     init(from decoder: Decoder) throws {
         let raw = try decoder.singleValueContainer().decode(String.self)
         self = PlaybackRealtimeEventName(rawValue: raw)
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var container = encoder.singleValueContainer()
-        try container.encode(rawValue)
     }
 }
 
@@ -328,9 +322,6 @@ struct PlaybackRealtimeEventEnvelope: Decodable, Equatable {
 struct PlaybackRealtimeMarkersUpdatedPayload: Equatable {
     let sessionId: String?
     let fileId: Int
-    let intro: TimeRange?
-    let credits: TimeRange?
-    let recap: TimeRange?
     let introUpdate: PlaybackRealtimeMarkerRangeUpdate
     let creditsUpdate: PlaybackRealtimeMarkerRangeUpdate
     let recapUpdate: PlaybackRealtimeMarkerRangeUpdate
@@ -352,9 +343,6 @@ struct PlaybackRealtimeMarkersUpdatedPayload: Equatable {
         introUpdate = payload.markerRangeUpdate(forKey: "intro")
         creditsUpdate = payload.markerRangeUpdate(forKey: "credits")
         recapUpdate = payload.markerRangeUpdate(forKey: "recap")
-        self.intro = introUpdate.range
-        self.credits = creditsUpdate.range
-        self.recap = recapUpdate.range
     }
 }
 
@@ -522,24 +510,6 @@ func makePlaybackRealtimeHello(sessionId: String) -> PlaybackRealtimeHelloEnvelo
             version: "1"
         ),
         capabilities: PlaybackRealtimeCapabilities(commands: supportedApplePlaybackRealtimeCommands)
-    )
-}
-
-func makePlaybackRealtimeAck(sessionId: String, commandId: String) -> PlaybackRealtimeAckEnvelope {
-    PlaybackRealtimeAckEnvelope(commandId: commandId, sessionId: sessionId)
-}
-
-func makePlaybackRealtimeResult(
-    sessionId: String,
-    commandId: String,
-    status: PlaybackRealtimeResultStatus,
-    error: String? = nil
-) -> PlaybackRealtimeResultEnvelope {
-    PlaybackRealtimeResultEnvelope(
-        commandId: commandId,
-        sessionId: sessionId,
-        status: status,
-        error: error
     )
 }
 

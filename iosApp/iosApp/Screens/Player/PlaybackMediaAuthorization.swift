@@ -1,7 +1,5 @@
 import Foundation
-#if canImport(AetherEngine)
 import AetherEngine
-#endif
 
 /// Binds rotating media credentials to the source a validated playback plan
 /// named. A playlist or redirect cannot expand that credential scope.
@@ -12,7 +10,6 @@ enum PlaybackMediaAuthorization {
         case credentialOwnerMismatch
     }
 
-    /// Foundation-only so URL admission can be tested without loading Aether.
     struct Scope: Sendable {
         private let sourceURL: URL
         private let sourcePath: [String]
@@ -176,22 +173,10 @@ enum PlaybackMediaAuthorization {
         }
     }
 
-    #if canImport(AetherEngine)
     /// The authorization of the subtitle and font requests of `source`. Its
     /// credentials belong to the saved address, and its scope admits only the
     /// address the requests are on: the Local route's when they take it
     /// (``StreamRequest/SubtitleSource``).
-    static func makeSubtitleAuthorization(
-        source: StreamRequest.SubtitleSource, sessionID: String,
-        expectedAuth: CapturedOrdinaryRequestAuth,
-        baseHeaders: [String: String], http: HTTPClient
-    ) throws -> HTTPRequestAuthorization {
-        HTTPRequestAuthorization(resolver: try makeSubtitleResolver(
-            source: source, sessionID: sessionID,
-            expectedAuth: expectedAuth, baseHeaders: baseHeaders, http: http))
-    }
-
-    /// The closure behind ``makeSubtitleAuthorization``.
     static func makeSubtitleResolver(
         source: StreamRequest.SubtitleSource, sessionID: String,
         expectedAuth: CapturedOrdinaryRequestAuth,
@@ -221,29 +206,10 @@ enum PlaybackMediaAuthorization {
     /// `transportServerURL` is the local route's origin when the media moved
     /// to it (`StreamRequest.localRoute`): the credentials still belong to
     /// `serverURL`, and the scope admits only the origin the media is on.
-    static func make(
-        sourceURL: URL,
-        serverURL: String,
-        transportServerURL: String? = nil,
-        sessionID: String,
-        expectedAuth: CapturedOrdinaryRequestAuth,
-        baseHeaders: [String: String],
-        http: HTTPClient
-    ) throws -> HTTPRequestAuthorization {
-        HTTPRequestAuthorization(resolver: try makeResolver(
-            sourceURL: sourceURL,
-            serverURL: serverURL,
-            transportServerURL: transportServerURL,
-            sessionID: sessionID,
-            expectedAuth: expectedAuth,
-            baseHeaders: baseHeaders,
-            http: http
-        ))
-    }
-
-    /// The closure behind ``make``. Aether keeps an `HTTPRequestAuthorization`'s
-    /// closure to itself and asks it only for HLS, so direct play holds this
-    /// one and pushes its answers into the engine (`AetherPlaybackController`).
+    ///
+    /// Aether keeps an `HTTPRequestAuthorization`'s closure to itself and asks
+    /// it only for HLS, so direct play holds this one and pushes its answers
+    /// into the engine (`AetherPlaybackController`).
     static func makeResolver(
         sourceURL: URL,
         serverURL: String,
@@ -267,5 +233,4 @@ enum PlaybackMediaAuthorization {
             )
         }
     }
-    #endif
 }

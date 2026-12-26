@@ -46,7 +46,7 @@ struct PlayerNoticeOverlay: View {
             // second line.
             detail: notice.message.isEmpty ? nil : notice.message
         )
-        .playerNoticeCard()
+        .playerNoticeCard(countdown: nil, metrics: .standard)
         .padding(.horizontal, SiloTheme.safePadding)
         .padding(.top, SiloTheme.safePadding)
         .transition(
@@ -177,10 +177,6 @@ extension View {
     /// a light shadow. The card takes the width its content needs, at most
     /// the cap, rather than the whole proposal. With `countdown`, a thin
     /// track along the card's bottom edge drains as that timer runs out.
-    func playerNoticeCard(countdown: (any PlayerTimedPill)? = nil) -> some View {
-        playerNoticeCard(countdown: countdown, metrics: .standard)
-    }
-
     fileprivate func playerNoticeCard(
         countdown: (any PlayerTimedPill)?,
         metrics: PlayerNoticeCardMetrics
@@ -291,8 +287,6 @@ extension BufferingQualityController.Notice {
 /// card still reaches the player.
 struct PlayerBufferingPillCard<Actions: View>: View {
     let pill: BufferingQualityController.Pill
-    /// The first line; the kind's own copy when nil.
-    var title: String? = nil
     @ViewBuilder let actions: () -> Actions
 
     var body: some View {
@@ -340,7 +334,7 @@ struct PlayerBufferingPillCard<Actions: View>: View {
         PlayerNoticeCardHeader(
             symbol: pill.kind.symbol,
             tone: pill.kind.tone,
-            title: title ?? pill.kind.message,
+            title: pill.kind.message,
             detail: detail,
             metrics: Self.metrics
         )

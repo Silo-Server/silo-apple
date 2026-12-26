@@ -10,7 +10,7 @@ struct BandwidthProbeNetwork: Equatable, Sendable {
     var transport: String
     var usesCellular: Bool
     /// Mobile data, a hotspot the system marks expensive, or Low Data Mode
-    /// (``PlaybackNetworkPath/isMetered(usesCellular:isExpensive:isConstrained:)``):
+    /// (``PlaybackNetworkPath/isMetered(_:)``):
     /// no probe runs, and no cached estimate is sent.
     var isMetered: Bool
     /// Which network a measurement describes: another interface, gateway or
@@ -98,8 +98,6 @@ struct BandwidthStoredReadings: Equatable, Sendable {
     var playbackSample: BandwidthReading?
     var learnedLimitPresent: Bool = false
     var retestAfter: Date? = nil
-
-    static let none = BandwidthStoredReadings()
 }
 
 /// The active server's speed test, from a fresh capability response.
@@ -146,17 +144,6 @@ protocol BandwidthProbeServer: Sendable {
     func measureDirect(_ target: BandwidthProbeTarget, mode: BandwidthProbeMeter.Mode) async throws -> BandwidthProbeResult
     /// Tells the account's Direct connections client of a finished test.
     func record(_ reading: DirectSpeedTestReading, for target: BandwidthProbeTarget) async
-}
-
-/// A server without Direct connections measures one path and tells nobody.
-extension BandwidthProbeServer {
-    func measuresDirect(_ target: BandwidthProbeTarget) async -> Bool { false }
-    func needsRouteComparison(_ target: BandwidthProbeTarget, network: String, waitsForPath: Bool) async -> Bool { false }
-    func record(_ comparison: DirectRouteComparison, network: String, for target: BandwidthProbeTarget) async {}
-    func measureDirect(_ target: BandwidthProbeTarget, mode: BandwidthProbeMeter.Mode) async throws -> BandwidthProbeResult {
-        .unavailable(status: 0)
-    }
-    func record(_ reading: DirectSpeedTestReading, for target: BandwidthProbeTarget) async {}
 }
 
 /// What became of a reported measurement.
@@ -714,14 +701,7 @@ final class BandwidthProbeScheduler {
         } else {
             timer?.cancel()
             timer = nil
-            retestTimer?.cancel()
-            retestTimer = nil
         }
-    }
-
-    /// ``setActiveSession(_:)`` for a server alone.
-    func setActiveServer(_ serverId: String?) {
-        setActiveSession(serverId.map { BandwidthProbeSession(serverId: $0) })
     }
 
     /// Another network has its own readings on the server: a check reads them
@@ -822,7 +802,6 @@ final class BandwidthProbeScheduler {
     private func armRetestTimer(after delay: TimeInterval) {
         retestTimer?.cancel()
         retestTimer = nil
-        guard delay > 0 else { return }
         retestTimer = clock.schedule(after: delay) { [weak self] in
             guard let self else { return }
             self.retestTimer = nil
@@ -1138,11 +1117,6 @@ final class BandwidthProbeScheduler {
             Self.logger.notice("speed test failed: \(reason, privacy: .public)")
             return .networkError
         }
-        // A result outside the contract's range is never kept or sent.
-        guard (BandwidthProbe.minKbps...BandwidthProbe.maxKbps).contains(rate.kbps) else {
-            Self.logger.notice("speed test out of range: \(rate.kbps, privacy: .public) kbps")
-            return .tooLittleData
-        }
         // A change mid-test cancels it; this catches one that raced its end.
         guard network.key == measuredOn.key, session == measuredFor,
               currentConnection == measuredOver else { return .interrupted }
@@ -1227,8 +1201,7 @@ final class BandwidthProbeScheduler {
         if ran { directSpeedUnavailable = false }
         switch result {
         case .measured(let rate, let receipt, let networkProtocol):
-            guard (BandwidthProbe.minKbps...BandwidthProbe.maxKbps).contains(rate.kbps),
-                  network.key == measuredOn.key, session == measuredFor, currentConnection == measuredOver else { return }
+            guard network.key == measuredOn.key, session == measuredFor, currentConnection == measuredOver else { return }
             let measurement = BandwidthMeasurement(
                 kbps: rate.kbps, lowerBound: rate.lowerBound, bytes: rate.bytes, durationMs: rate.durationMs,
                 transport: transport, measuredAt: clock.now, manual: run.isTestSpeed)

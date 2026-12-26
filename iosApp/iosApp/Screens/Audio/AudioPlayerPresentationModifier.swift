@@ -122,9 +122,7 @@ struct AudioPlayerPresentationModifier: ViewModifier {
             .onGeometryChange(for: StatusColumnLayout?.self) { proxy in
                 StatusColumnLayout(safeArea: proxy.safeAreaInsets)
             } action: { column in
-                if column != statusColumn {
-                    statusColumn = column
-                }
+                statusColumn = column
             }
             .onChange(of: isPresented, initial: true) { _, presented in
                 if presented {
@@ -275,13 +273,6 @@ private final class AudioPlayerPullDownDismissCoordinator: NSObject, UIGestureRe
             view = current.superview
         }
         return false
-    }
-
-    func gestureRecognizer(
-        _ gestureRecognizer: UIGestureRecognizer,
-        shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
-    ) -> Bool {
-        false
     }
 
     @objc private func handlePan(_ recognizer: UIPanGestureRecognizer) {

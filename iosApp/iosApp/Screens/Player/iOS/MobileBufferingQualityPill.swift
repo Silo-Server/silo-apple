@@ -12,13 +12,11 @@ import SwiftUI
 /// along the card's bottom edge.
 struct MobileBufferingQualityPill: View {
     let pill: BufferingQualityController.Pill
-    /// The card's first line; the kind's own copy when nil.
-    var title: String? = nil
     let onPrimary: () -> Void
     let onSecondary: () -> Void
 
     var body: some View {
-        PlayerBufferingPillCard(pill: pill, title: title) {
+        PlayerBufferingPillCard(pill: pill) {
             HStack(spacing: SiloTheme.smallPadding) {
                 Button(action: onPrimary) {
                     label(pill.kind.primaryAction)

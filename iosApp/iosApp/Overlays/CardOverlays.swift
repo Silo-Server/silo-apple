@@ -277,7 +277,7 @@ private struct ResolvedBadge: Identifiable {
     ) {
         guard let label = def.getValue(data), !label.isEmpty else { return nil }
         let candidateIcon = def.getIcon?(data) ?? def.iconId
-        let showIcon = def.iconCapable && candidateIcon != nil && (config?.showIcon ?? preset.preferIcon)
+        let showIcon = candidateIcon != nil && (config?.showIcon ?? preset.preferIcon)
         let score = def.getScore?(data)
         id = def.id
         self.label = label

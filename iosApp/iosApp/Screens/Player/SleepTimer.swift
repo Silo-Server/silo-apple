@@ -15,8 +15,9 @@ final class SleepTimer {
     }
 
     private(set) var mode: Mode = .off
-    private(set) var isActive: Bool = false
     private(set) var remainingSeconds: Int = 0
+
+    var isActive: Bool { mode != .off }
 
     var isEndOfChapter: Bool { mode == .endOfChapter }
 
@@ -38,7 +39,6 @@ final class SleepTimer {
         cancel()
         guard minutes > 0 else { return }
         mode = .minutes(minutes)
-        isActive = true
         remainingSeconds = minutes * 60
 
         task = Task { [weak self] in
@@ -50,7 +50,6 @@ final class SleepTimer {
             guard let self, self.isActive, self.mode != .endOfChapter else { return }
             self.onFire?()
             self.mode = .off
-            self.isActive = false
             self.remainingSeconds = 0
         }
     }
@@ -61,7 +60,6 @@ final class SleepTimer {
     func startEndOfChapter(remainingSeconds: Int = 0) {
         cancel()
         mode = .endOfChapter
-        isActive = true
         self.remainingSeconds = max(0, remainingSeconds)
     }
 
@@ -79,7 +77,6 @@ final class SleepTimer {
     func triggerEndOfChapter() {
         guard mode == .endOfChapter, isActive else { return }
         mode = .off
-        isActive = false
         remainingSeconds = 0
         onFire?()
     }
@@ -88,7 +85,6 @@ final class SleepTimer {
         task?.cancel()
         task = nil
         mode = .off
-        isActive = false
         remainingSeconds = 0
     }
 }

@@ -112,21 +112,7 @@ actor ASSOverlayPresenter {
         /// nominal frame rate.
         let frameInterval: Double
         /// 8-bit luminance multiplier (`26...255`) applied per `ASS_Image`.
-        let brightnessScale: Int
-
-        init(
-            canvas: ASSSubtitleRenderer.Canvas,
-            cueOffset: Double,
-            axis: ClockAxis,
-            frameInterval: Double,
-            brightnessScale: Int = 255
-        ) {
-            self.canvas = canvas
-            self.cueOffset = cueOffset
-            self.axis = axis
-            self.frameInterval = frameInterval
-            self.brightnessScale = brightnessScale
-        }
+        var brightnessScale: Int = 255
 
         /// Which of Aether's frame reports describe this clock.
         var frameSource: ASSFrameSchedule.Source { axis == .source ? .software : .native }
@@ -137,7 +123,6 @@ actor ASSOverlayPresenter {
         /// Rendered frames whose timestamps Aether reported; the rest were
         /// spaced by the nominal frame rate.
         var reportedFrames = 0
-        var queuedCanvases = 0
         var renderSeconds: Double = 0
         var slowestRenderSeconds: Double = 0
         var drewSomething = false
@@ -308,12 +293,10 @@ actor ASSOverlayPresenter {
                         return report
                     }
                     sink.enqueue(clear, at: frame.stamp, generation: generation)
-                    report.queuedCanvases += 1
                 }
                 queuedPixels = false
             case .frame(let buffer):
                 sink.enqueue(buffer, at: frame.stamp, generation: generation)
-                report.queuedCanvases += 1
                 report.drewSomething = true
                 queuedPixels = true
             }

@@ -218,7 +218,7 @@ struct PlayerSettingsSheet: View {
                         title: .playerSettingsSubtitleDelayTitle,
                         value: Binding(
                             get: { viewModel.settings.subtitleSyncMs },
-                            set: { viewModel.setSubtitleSyncMilliseconds($0) }
+                            set: { viewModel.settings.setSubtitleSyncMs($0) }
                         ),
                         range: -10000...10000,
                         step: 100,
@@ -283,7 +283,7 @@ struct PlayerSettingsSheet: View {
                 Toggle(isOn: Binding(
                     get: { viewModel.settings.subtitleUsesDeviceOverride },
                     set: { enabled in
-                        Task { await viewModel.setSubtitleDeviceOverrideEnabled(enabled) }
+                        Task { await viewModel.settings.setUnifiedSubtitleDeviceOverrideEnabled(enabled) }
                     }
                 )) {
                     Text(.playerSubtitlesOnlyOnThisDevice)
@@ -406,7 +406,7 @@ struct PlayerSettingsSheet: View {
                 Toggle(isOn: Binding(
                     get: { viewModel.settings.subtitleUsesDeviceOverride },
                     set: { enabled in
-                        Task { await viewModel.setSubtitleDeviceOverrideEnabled(enabled) }
+                        Task { await viewModel.settings.setUnifiedSubtitleDeviceOverrideEnabled(enabled) }
                     }
                 )) {
                     Text(.playerSubtitlesOnlyOnThisDevice)

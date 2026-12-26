@@ -178,7 +178,7 @@ struct TabletopAudioPlayerLayout: View {
                 .mediaLayoutDirection()
                 .padding(.horizontal, 24)
 
-            AudioTransportControls(player: player, compact: false)
+            AudioTransportControls(player: player, density: .regular)
                 .mediaLayoutDirection()
 
             HStack(spacing: 10) {

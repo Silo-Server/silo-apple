@@ -1198,7 +1198,7 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
         server.stored.playbackSample = sample(kbps: 120_000, ageDays: 1)
         await signIn()
         XCTAssertEqual(scheduler.freshEstimateKbps(), 120_000)
-        server.stored = .none
+        server.stored = BandwidthStoredReadings()
         server.readsFail = true
         scheduler.setForeground(false)
         scheduler.setForeground(true)
@@ -1714,6 +1714,13 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
     }
 }
 
+private extension BandwidthProbeScheduler {
+    /// ``setActiveSession(_:)`` for a server alone.
+    func setActiveServer(_ serverId: String?) {
+        setActiveSession(serverId.map { BandwidthProbeSession(serverId: $0) })
+    }
+}
+
 /// A probe server whose answers the test sets. Main-actor isolated, so a
 /// test runs entirely on the main actor and a few yields let it finish. Like
 /// the real one, it keeps the latest result it is sent, and a Test speed
@@ -1729,7 +1736,7 @@ final class FakeProbeServer: BandwidthProbeServer {
     var maxAge: TimeInterval = 7 * 24 * 60 * 60
     /// The server the speed test belongs to.
     var serverId = "server"
-    var stored = BandwidthStoredReadings.none
+    var stored = BandwidthStoredReadings()
     private(set) var storedDirectProbe: BandwidthReading?
     private(set) var storedCount = 0
     private(set) var targetCount = 0

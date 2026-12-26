@@ -599,8 +599,8 @@ final class PlaybackMediaTransportTests: XCTestCase {
         // The next plan is regular while the outgoing stream is still mounted.
         let controller = model.aetherPlaybackController
         controller.holdsGatewayPlan = true
-        let stream = try XCTUnwrap(URL(string: "http://127.0.0.1:54545/d/\(token)/api/v2/stream/\(session)"))
-        controller.beginLoad(try AetherLoadSpec(directURL: stream, headers: [:], startPosition: 0, audioOnly: false),
+        let outgoing = URL(fileURLWithPath: "/tmp/outgoing.mkv")
+        controller.beginLoad(try AetherLoadSpec(offlineURL: outgoing, startPosition: 0, audioOnly: false),
                              shouldPlayWhenReady: false)
         XCTAssertNil(descriptor("9"))
         controller.stop()

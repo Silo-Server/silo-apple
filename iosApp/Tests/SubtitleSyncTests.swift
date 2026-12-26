@@ -54,7 +54,9 @@ final class SubtitleSyncTests: XCTestCase {
 
     func testStatusLineMatchesTheWebPlayer() {
         let shifted = SubtitleTiming(offsetMs: -3200, scale: 1)
-        let label = SubtitleSyncLabel.status(for:)
+        let label = { (subtitle: DownloadedSubtitle) in
+            SubtitleSyncLabel.status(timing: subtitle.timing, sync: subtitle.sync)
+        }
         XCTAssertNil(label(Self.subtitle()))
         XCTAssertEqual(label(Self.subtitle(status: "running")), "Syncing…")
         XCTAssertEqual(label(Self.subtitle(timing: shifted, status: "synced", result: shifted)), "Synced \u{2212}3.2 s")

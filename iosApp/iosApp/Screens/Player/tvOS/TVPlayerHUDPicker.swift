@@ -98,7 +98,6 @@ struct HUDPickerDialog<Field: Hashable>: View {
         .focusSection()
         .defaultFocus($focusedOptionID, initialFocusID)
         .onExitCommand(perform: onClose)
-        .transition(.scale(scale: 0.96).combined(with: .opacity))
     }
 
     private func isSelected(_ option: HUDDropdownOption) -> Bool {

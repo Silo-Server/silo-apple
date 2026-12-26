@@ -710,7 +710,9 @@ final class ASSSubtitleRendererTests: XCTestCase {
         let text = controller.engine.secondarySubtitleCues.compactMap(\.text)
         XCTAssertTrue(text.contains("X"), "The companion overlay must receive display text, not an ASS event")
         XCTAssertFalse(text.contains { $0.contains("Default,,") || $0.contains("\\pos(") })
-        XCTAssertFalse(controller.engine.subtitleCues.flatMap(ASSSubtitleRenderer.Cue.lines(of:)).isEmpty,
+        XCTAssertFalse(controller.engine.subtitleCues
+            .filter { ASSSubtitleRenderer.Cue.hasUsableWindow(start: $0.startTime, end: $0.endTime) }
+            .compactMap(\.text).flatMap(ASSSubtitleRenderer.Cue.lines(fromRaw:)).isEmpty,
                        "The primary overlay must retain authored ASS events")
     }
 

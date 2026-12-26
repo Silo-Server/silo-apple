@@ -52,10 +52,6 @@ enum PlaybackNetworkPath {
         )
     }
 
-    static func isMetered(usesCellular: Bool, isExpensive: Bool, isConstrained: Bool) -> Bool {
-        tier(usesCellular: usesCellular, isExpensive: isExpensive, isConstrained: isConstrained).isMetered
-    }
-
     static func isMetered(_ path: NWPath) -> Bool {
         tier(path).isMetered
     }
@@ -149,7 +145,6 @@ final class PlaybackConnection {
     static let shared = PlaybackConnection()
 
     private(set) var tier: PlaybackNetworkTier = .unmetered
-    var isMetered: Bool { tier.isMetered }
     @ObservationIgnored private var observation: PlaybackNetworkMonitor.ObserverToken?
 
     private init() {

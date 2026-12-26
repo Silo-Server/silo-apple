@@ -20,7 +20,6 @@ enum OverlaySchema {
             )
         }
         return CardOverlayPrefs(
-            version: CardOverlayPrefs.currentVersion,
             preset: .classic,
             order: [],
             items: items

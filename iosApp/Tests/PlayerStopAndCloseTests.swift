@@ -48,7 +48,7 @@ final class PlayerStopAndCloseTests: XCTestCase {
         player.metadata = PlayerMetadata(
             seriesTitle: "Outgoing series", episodeTag: "S1 · E2",
             primaryTitle: "Outgoing episode", year: nil,
-            overview: "Outgoing overview", badges: ["HD"]
+            overview: "Outgoing overview"
         )
 
         player.replaceSiloControlPlayback(SiloControlPlaybackRequest(

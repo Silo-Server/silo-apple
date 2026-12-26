@@ -36,16 +36,6 @@ struct AudioTransportControls: View {
     let player: AudioPlayerViewModel
     let density: Density
 
-    init(player: AudioPlayerViewModel, compact: Bool = false) {
-        self.player = player
-        self.density = compact ? .compact : .regular
-    }
-
-    init(player: AudioPlayerViewModel, density: Density) {
-        self.player = player
-        self.density = density
-    }
-
     private var showsChapterButtons: Bool { density != .narrow }
     private var buttonSpacing: CGFloat {
         switch density {

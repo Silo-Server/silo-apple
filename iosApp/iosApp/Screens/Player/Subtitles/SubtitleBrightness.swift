@@ -18,8 +18,6 @@ enum SubtitleDynamicRange: String, CaseIterable, Hashable, Identifiable, Sendabl
         }
     }
 
-    var shortLabel: String { AppLanguage.string(shortLabelResource) }
-
     var settingsLabelResource: LocalizedStringResource {
         switch self {
         case .sdr: return .settingsSubtitlesBrightnessSdr
@@ -42,12 +40,8 @@ enum SubtitleDynamicRange: String, CaseIterable, Hashable, Identifiable, Sendabl
 
     /// Maps a Playback V3 plan dynamic-range token (`sdr`, `hdr10`, `hdr10_plus`,
     /// `hlg`, `dolby_vision`) onto the three subtitle brightness buckets.
-    static func from(plannedDynamicRange value: String?) -> SubtitleDynamicRange? {
-        guard let normalized = value?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-              !normalized.isEmpty else {
-            return nil
-        }
-        switch normalized {
+    private static func from(plannedDynamicRange value: String) -> SubtitleDynamicRange? {
+        switch value {
         case "sdr":
             return .sdr
         case "hdr10", "hdr10_plus", "hdr10+", "hlg":
@@ -114,12 +108,6 @@ struct SubtitleBrightness: Codable, Equatable, Sendable {
         self.sdr = Self.clamp(sdr)
         self.hdr = Self.clamp(hdr)
         self.dolbyVision = Self.clamp(dolbyVision)
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case sdr
-        case hdr
-        case dolbyVision
     }
 
     /// Sparse server payloads such as `{"hdr": 70}` merge missing ranges over 100.

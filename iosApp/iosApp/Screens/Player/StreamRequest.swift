@@ -96,10 +96,9 @@ struct StreamRequest {
     /// carries both the opt-in and the pin: a non-nil, non-empty value means the
     /// attempt negotiated `authorized_media_origins_v1` and absolute proxy URLs
     /// are allowed, pinned to exactly this session — a plan cannot point the
-    /// bearer at some other session's grant. Nil (or empty) means origins are
-    /// not allowed at all, identical to behavior before the feature existed.
-    /// Everything else — including every relative URL and every non-negotiated
-    /// attempt — keeps the API-origin rule byte-for-byte.
+    /// bearer at some other session's grant. Nil or empty means no proxy
+    /// origin is allowed, and the API-origin rules below apply, as they do to
+    /// every relative URL.
     static func resolve(
         rawURL: String,
         serverURL: String,

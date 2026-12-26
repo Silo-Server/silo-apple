@@ -63,11 +63,6 @@ final class PlaybackNetworkQualityTests: XCTestCase {
                 isConstrained: path.constrained
             )
             XCTAssertEqual(tier, path.tier, path.name)
-            XCTAssertEqual(
-                PlaybackNetworkPath.isMetered(usesCellular: path.cellular, isExpensive: path.expensive, isConstrained: path.constrained),
-                path.tier.isMetered,
-                path.name
-            )
 
             let axes = harness.settings.playbackQualityAxes(for: tier)
             #if os(iOS)

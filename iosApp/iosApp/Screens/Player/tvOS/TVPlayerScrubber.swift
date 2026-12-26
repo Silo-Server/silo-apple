@@ -270,7 +270,7 @@ struct TVPlayerScrubber: View {
             .onMoveCommand(perform: handleMove)
             .onExitCommand {
                 if isTimelineScrubbing || viewModel.isScrubbing {
-                    cancelTimelineScrub()
+                    dropTimelineScrub()
                 } else {
                     onExitWhenIdle()
                 }
@@ -305,12 +305,9 @@ struct TVPlayerScrubber: View {
         }
         .frame(height: Self.trackStackHeight)
         .animation(.easeOut(duration: SiloTheme.fastDuration), value: isFocused)
-        // Deliberately no animation on `progressFraction` — it animated every
-        // tick of the playhead AND every transition between scrub preview and
-        // live position, which turned any state drift (keyframe snapping,
-        // filter-release handoff) into a visible 100 ms slide. With it
-        // removed, normal playback ticks step forward discretely (at the
-        // periodic observer's cadence) and seek commits snap cleanly.
+        // Deliberately no animation on `progressFraction`: it would slide the
+        // bar on every playback tick and on every switch between scrub preview
+        // and live position.
     }
 
     private func puck(barWidth: CGFloat) -> some View {
@@ -353,18 +350,6 @@ struct TVPlayerScrubber: View {
     // MARK: - Input
 
     private func handleArrowTap(_ direction: TVPressCaptureView.ArrowDirection) {
-        if isTimelineAutoSeeking {
-            switch direction {
-            case .left:
-                adjustTimelineAutoSeekRate(delta: -1)
-            case .right:
-                adjustTimelineAutoSeekRate(delta: 1)
-            case .up, .down:
-                break
-            }
-            return
-        }
-
         switch direction {
         case .left:
             if isTimelineScrubbing {
@@ -435,7 +420,6 @@ struct TVPlayerScrubber: View {
     }
 
     private func adjustTimelineAutoSeekRate(delta: Int) {
-        guard isTimelineAutoSeeking else { return }
         guard let currentIdx = PlayerViewModel.seekRates.firstIndex(of: timelineAutoSeekRate) else { return }
         let newIdx = max(0, min(PlayerViewModel.seekRates.count - 1, currentIdx + delta))
         timelineAutoSeekRate = PlayerViewModel.seekRates[newIdx]
@@ -445,11 +429,6 @@ struct TVPlayerScrubber: View {
         timelineAutoSeekTask?.cancel()
         timelineAutoSeekTask = nil
         timelineAutoSeekRate = 0
-    }
-
-    private func cancelTimelineScrub() {
-        guard isTimelineScrubbing || viewModel.isScrubbing else { return }
-        dropTimelineScrub()
     }
 
     /// Ends the scrub without seeking. A hold that paused a landing resume

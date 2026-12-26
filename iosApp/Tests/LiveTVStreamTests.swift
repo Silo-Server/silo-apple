@@ -929,7 +929,7 @@ final class LiveTVStreamTests: XCTestCase {
         tests.networkChanged(BandwidthProbeNetwork(
             isConnected: true, transport: "wifi", usesCellular: false, isMetered: false, key: "home"
         ))
-        tests.setActiveServer("server")
+        tests.setActiveSession(BandwidthProbeSession(serverId: "server"))
         await comeBack()
         XCTAssertTrue(tests.isProbing)
 
@@ -1395,7 +1395,7 @@ final class LiveTVStreamTests: XCTestCase {
         await settle()
 
         time.advance(to: Int(BandwidthProbeScheduler.playbackQuietPeriod * 1000))
-        tests.setActiveServer("server")
+        tests.setActiveSession(BandwidthProbeSession(serverId: "server"))
         await settle()
         time.advance(to: time.nowMs + Int(BandwidthProbeScheduler.startDelay * 1000))
         await settle()

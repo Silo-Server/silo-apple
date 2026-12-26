@@ -3,7 +3,6 @@ import Foundation
 struct ApplePlaybackQualityOption: Identifiable, Hashable {
     let id: String
     let label: String
-    let resolution: String
     let bitrateKbps: Int
     let isAuto: Bool
     /// The label in English, for the Remote Control state sent to a phone
@@ -61,7 +60,6 @@ enum ApplePlaybackQuality {
         ApplePlaybackQualityOption(
             id: autoId,
             label: AppLanguage.string(.optionsAuto),
-            resolution: "",
             bitrateKbps: 0,
             isAuto: true,
             englishLabel: AppLanguage.inEnglish { AppLanguage.string(.optionsAuto) }
@@ -74,7 +72,6 @@ enum ApplePlaybackQuality {
         ApplePlaybackQualityOption(
             id: autoId,
             label: AppLanguage.string(.bufferingQualityAutoLimited),
-            resolution: "",
             bitrateKbps: 0,
             isAuto: true,
             englishLabel: AppLanguage.inEnglish { AppLanguage.string(.bufferingQualityAutoLimited) }
@@ -86,7 +83,6 @@ enum ApplePlaybackQuality {
     static let ultraHD = ApplePlaybackQualityOption(
         id: ultraHDId,
         label: "4K", // i18n-ignore: resolution name
-        resolution: ultraHDId,
         bitrateKbps: 0,
         isAuto: false
     )
@@ -129,7 +125,6 @@ enum ApplePlaybackQuality {
             ApplePlaybackQualityOption(
                 id: $0.id,
                 label: $0.displayLabel,
-                resolution: $0.resolution,
                 bitrateKbps: $0.bitrateKbps,
                 isAuto: false
             )
@@ -192,7 +187,6 @@ enum ApplePlaybackQuality {
             return ApplePlaybackQualityOption(
                 id: id,
                 label: label(),
-                resolution: height <= 0 ? "" : "\(height)p",
                 bitrateKbps: max(0, quality.bitrateKbps),
                 isAuto: false,
                 englishLabel: AppLanguage.inEnglish(label)

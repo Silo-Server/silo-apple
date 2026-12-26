@@ -30,7 +30,6 @@ enum PlaybackProtocolV3 {
     /// original delivery. Older servers ignore the opt-in and keep their
     /// hardware-only strict-tier behavior.
     static let softwareVideoDecodeFeature = "software_video_decode_v1"
-    static let planSourceDurationFeature = "plan_source_duration_v1"
     /// The plan names the `available_qualities` entry it delivers in
     /// `active_quality`, so an absent field means "no entry" rather than "a
     /// server that predates the field". API v2 only.

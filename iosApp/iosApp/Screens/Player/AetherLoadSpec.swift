@@ -344,95 +344,6 @@ struct AetherLoadSpec {
 
     @MainActor
     init(
-        directURL: URL,
-        headers: [String: String],
-        startPosition: Double,
-        audioOnly: Bool,
-        sidecars: [SubtitleUrl] = [],
-        preferredAudioLanguages: [String] = [],
-        preferredSubtitleLanguages: [String] = [],
-        forwardBufferSegments: Int? = nil,
-        audioBridgeMode: AudioBridgeMode = Self.defaultAudioBridgeMode,
-        objectAudioRendering: ObjectAudioRendering = .off,
-        deinterlaceMode: DeinterlaceMode = Self.defaultDeinterlaceMode,
-        deinterlaceFieldRate: DeinterlaceFieldRate = Self.defaultDeinterlaceFieldRate,
-        dolbyVisionHandling: DolbyVisionHandling = .automatic,
-        panelIsInHDRMode: Bool? = nil
-    ) throws {
-        guard ["http", "https", "file"].contains(directURL.scheme?.lowercased() ?? "") else {
-            throw ValidationError.invalidStreamURL(directURL.absoluteString)
-        }
-        let externalSubtitles = try sidecars.map { sidecar -> ExternalSubtitleTrack in
-            guard let url = Self.resolveSidecarURL(sidecar.url, relativeTo: directURL),
-                  ["http", "https", "file"].contains(url.scheme?.lowercased() ?? "") else {
-                throw ValidationError.invalidSubtitleArtifactURL(sidecar.url)
-            }
-            return ExternalSubtitleTrack(
-                url: url,
-                name: sidecar.label,
-                language: sidecar.language,
-                isForced: sidecar.forced ?? false,
-                isHearingImpaired: sidecar.hearingImpaired ?? false,
-                isDefault: sidecar.default ?? false,
-                httpHeaders: Self.subtitleRequestHeaders(
-                    headers,
-                    resourceURL: url,
-                    trustedOriginURLs: [directURL]
-                ),
-                formatHint: sidecar.codec
-            )
-        }
-        planID = "legacy-direct"
-        subtitleRequestAuthorization = nil
-        requestHeaderResolver = nil
-        subtitleAuthorizationOrigin = nil
-        subtitleSource = nil
-        sessionID = "legacy-direct"
-        delivery = PlaybackProtocolV3.PlanDelivery.originalHTTP
-        sourceURL = directURL
-        timeline = PlaybackTimelineMapper(directStartSeconds: startPosition)
-        aetherStartPosition = timeline.aetherStartPosition
-        audioSourceStreamIndex = nil
-        subtitleFontRequests = Dictionary(uniqueKeysWithValues: sidecars.compactMap { sidecar in
-            guard let value = sidecar.fontBundleUrl,
-                  let url = Self.resolveSidecarURL(value, relativeTo: directURL),
-                  ["http", "https", "file"].contains(url.scheme?.lowercased() ?? "") else { return nil }
-            var request = URLRequest(url: url)
-            request.allHTTPHeaderFields = Self.subtitleRequestHeaders(
-                headers, resourceURL: url, trustedOriginURLs: [directURL])
-            return (SubtitleTrackIdSpace.makeSidecarTrackId(urlIndex: sidecar.index), request)
-        })
-        embeddedSubtitleAlias = nil
-        declaresEmbeddedTrackExtract = false
-        hlsSubtitleRenditions = [:]
-        externalSubtitleAppTrackIDs = sidecars.map { sidecar -> Int64? in
-            SubtitleTrackIdSpace.makeSidecarTrackId(urlIndex: sidecar.index)
-        }
-        // No container is known here (online loads take a v3 plan); keep the default probe.
-        options = LoadOptions(
-            httpHeaders: headers,
-            dolbyVisionHandling: dolbyVisionHandling,
-            panelIsInHDRMode: panelIsInHDRMode ?? AetherDisplayContext.panelIsInHDRMode,
-            audioBridgeMode: audioBridgeMode,
-            objectAudioRendering: objectAudioRendering,
-            audioOnly: audioOnly,
-            preserveASSMarkup: true,
-            prepareNativeSubtitles: true,
-            eagerNativeSubtitleReaders: true,
-            nativeSubtitlePreferredLanguages: preferredSubtitleLanguages,
-            preferredAudioLanguages: preferredAudioLanguages,
-            preferredSubtitleLanguages: preferredSubtitleLanguages,
-            externalSubtitles: externalSubtitles,
-            forwardBufferSegments: forwardBufferSegments,
-            progressiveSegmentDelivery: !audioOnly,
-            autoplay: false,
-            deinterlaceMode: deinterlaceMode,
-            deinterlaceFieldRate: deinterlaceFieldRate
-        )
-    }
-
-    @MainActor
-    init(
         validating plan: PlaybackV3Plan,
         sessionID: String,
         sourceIdentity: String? = nil,
@@ -677,17 +588,6 @@ struct AetherLoadSpec {
     static func trailingIndexPrefetchBytes(container: String?) -> Int? {
         guard let container = container?.lowercased(), ["mkv", "matroska"].contains(container) else { return nil }
         return 3 * 1024 * 1024
-    }
-
-    private static func resolveSidecarURL(_ value: String, relativeTo mediaURL: URL) -> URL? {
-        if let absolute = URL(string: value), absolute.scheme != nil {
-            return absolute
-        }
-        guard !mediaURL.isFileURL else {
-            return URL(fileURLWithPath: value, relativeTo: mediaURL.deletingLastPathComponent())
-                .standardizedFileURL
-        }
-        return URL(string: value, relativeTo: mediaURL)?.absoluteURL
     }
 
     /// A subtitle file or font bundle the server names on the saved address,

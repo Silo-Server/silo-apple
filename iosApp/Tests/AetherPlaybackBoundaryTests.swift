@@ -797,17 +797,8 @@ final class AetherPlaybackBoundaryTests: XCTestCase {
                 dolbyVisionHandling: handling,
                 panelIsInHDRMode: false
             )
-            let direct = try AetherLoadSpec(
-                directURL: remote,
-                headers: [:],
-                startPosition: 0,
-                audioOnly: false,
-                dolbyVisionHandling: handling,
-                panelIsInHDRMode: false
-            )
             XCTAssertEqual(planned.options.dolbyVisionHandling, handling)
             XCTAssertEqual(offline.options.dolbyVisionHandling, handling)
-            XCTAssertEqual(direct.options.dolbyVisionHandling, handling)
         }
     }
 
@@ -1323,82 +1314,6 @@ final class AetherPlaybackBoundaryTests: XCTestCase {
         ))
     }
 
-    func testDirectLoadResolvesRelativeSubtitleBesideRemoteMedia() throws {
-        let media = try XCTUnwrap(URL(string: "https://dev.example.test/media/movie.mkv"))
-        let subtitle = SubtitleUrl(
-            index: 3,
-            language: "eng",
-            codec: "srt",
-            label: "English",
-            source: "server",
-            forced: false,
-            url: "subtitles/movie.en.srt"
-        )
-        let spec = try AetherLoadSpec(
-            directURL: media,
-            headers: ["Authorization": "Bearer test"],
-            startPosition: 0,
-            audioOnly: false,
-            sidecars: [subtitle]
-        )
-
-        XCTAssertEqual(
-            spec.options.externalSubtitles.first?.url.absoluteString,
-            "https://dev.example.test/media/subtitles/movie.en.srt"
-        )
-        XCTAssertEqual(
-            spec.options.externalSubtitles.first?.httpHeaders,
-            ["Authorization": "Bearer test"]
-        )
-        XCTAssertEqual(
-            spec.externalSubtitleAppTrackIDs,
-            [SubtitleTrackIdSpace.makeSidecarTrackId(urlIndex: 3)]
-        )
-    }
-
-    func testDirectLoadDoesNotForwardBearerToCrossOriginSubtitle() throws {
-        let media = try XCTUnwrap(URL(string: "https://dev.example.test/media/movie.mkv"))
-        let subtitle = SubtitleUrl(
-            index: 4,
-            language: "eng",
-            codec: "vtt",
-            label: "External English",
-            source: "provider",
-            forced: false,
-            url: "https://subtitles.example.net/movie.vtt"
-        )
-        let spec = try AetherLoadSpec(
-            directURL: media,
-            headers: ["Authorization": "Bearer silo-token"],
-            startPosition: 0,
-            audioOnly: false,
-            sidecars: [subtitle]
-        )
-
-        XCTAssertEqual(spec.options.httpHeaders["Authorization"], "Bearer silo-token")
-        XCTAssertEqual(spec.options.externalSubtitles.first?.httpHeaders, [:])
-    }
-
-    func testDirectFontBundlesUseOnlySupportedTransports() throws {
-        let media = try XCTUnwrap(URL(string: "https://dev.example.test/media/movie.mkv"))
-        for (fontURL, accepted) in [
-            ("fonts.json", true),
-            ("https://dev.example.test/fonts.json", true),
-            ("http://fonts.example.test/fonts.json", true),
-            ("file:///tmp/fonts.json", true),
-            ("ftp://fonts.example.test/fonts.json", false),
-            ("data:application/json,[]", false),
-        ] {
-            let subtitle = SubtitleUrl(index: 3, language: "eng", codec: "ass", label: "English",
-                                       source: "server", forced: false, fontBundleUrl: fontURL,
-                                       url: "movie.ass")
-            let spec = try AetherLoadSpec(directURL: media, headers: [:], startPosition: 0,
-                                          audioOnly: false, sidecars: [subtitle])
-            XCTAssertEqual(spec.subtitleFontRequests.count, accepted ? 1 : 0, fontURL)
-            XCTAssertEqual(spec.options.externalSubtitles.count, 1)
-        }
-    }
-
     /// The reproduction for the ordering mismatch: a plan whose subtitle mode
     /// is `off` declares no external track to Aether, so it must publish no
     /// alias either — even when a stale artifact and `track_id` survive on the
@@ -1731,8 +1646,8 @@ final class AetherPlaybackBoundaryTests: XCTestCase {
     func testSidecarWhoseTimingChangedWhileHiddenIsFetchedAgainWhenSelected() throws {
         let controller = try AetherPlaybackController()
         defer { controller.stop() }
-        let media = URL(string: "https://media.example.test/movie.mkv")!
-        _ = controller.beginLoad(try AetherLoadSpec(directURL: media, headers: [:], startPosition: 0,
+        let media = URL(fileURLWithPath: "/tmp/movie.mkv")
+        _ = controller.beginLoad(try AetherLoadSpec(offlineURL: media, startPosition: 0,
                                                     audioOnly: false, preferredSubtitleLanguages: ["eng"]))
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("stale-\(UUID().uuidString).srt")
         try "1\n00:00:01,000 --> 00:00:03,000\nLine\n\n".write(to: url, atomically: true, encoding: .utf8)
@@ -1790,8 +1705,6 @@ final class AetherPlaybackBoundaryTests: XCTestCase {
         controller.setVolume(0.4)
         controller.setMuted(true)
         controller.setVolume(0.7)
-        XCTAssertTrue(controller.isMuted)
-        XCTAssertEqual(controller.volume, 0.7, accuracy: 0.001)
         XCTAssertEqual(controller.engine.volume, 0, accuracy: 0.001)
         controller.setMuted(false)
         XCTAssertEqual(controller.engine.volume, 0.7, accuracy: 0.001)
@@ -1813,7 +1726,7 @@ final class AetherPlaybackBoundaryTests: XCTestCase {
         let controller = try AetherPlaybackController()
         defer { controller.stop() }
         let spec = try AetherLoadSpec(
-            directURL: URL(string: "https://example.test/video.mp4")!, headers: [:],
+            offlineURL: URL(fileURLWithPath: "/tmp/video.mp4"),
             startPosition: 12, audioOnly: false
         )
         let epoch = controller.beginLoad(spec)
@@ -1901,8 +1814,7 @@ final class AetherPlaybackBoundaryTests: XCTestCase {
         let controller = try AetherPlaybackController()
         defer { controller.stop() }
         let spec = try AetherLoadSpec(
-            directURL: URL(string: "https://dev.example.test/api/v2/stream/session")!,
-            headers: [:],
+            offlineURL: URL(fileURLWithPath: "/tmp/video.mp4"),
             startPosition: 0,
             audioOnly: false
         )
@@ -2035,30 +1947,11 @@ final class AetherPlaybackBoundaryTests: XCTestCase {
     // ready). Play in that window must not call `reloadAtCurrentPosition()`,
     // which starts a second `load` and cancels startup.
 
-    func testPlayDuringUncommittedLoadDoesNotRestore() {
-        XCTAssertEqual(
-            AetherPlayIntent.action(
-                hasCommittedActiveLoad: false,
-                sessionRequiresRestore: true
-            ),
-            .ignore
-        )
-        XCTAssertEqual(
-            AetherPlayIntent.action(
-                hasCommittedActiveLoad: false,
-                sessionRequiresRestore: false
-            ),
-            .ignore,
-            "an uncommitted load must not start transport even when the route looks live"
-        )
-    }
-
     func testTransportIntentCanChangeDuringAnUncommittedLoad() throws {
         let controller = try AetherPlaybackController()
         defer { controller.stop() }
         let spec = try AetherLoadSpec(
-            directURL: URL(string: "https://dev.example.test/media.mp4")!,
-            headers: [:],
+            offlineURL: URL(fileURLWithPath: "/tmp/video.mp4"),
             startPosition: 0,
             audioOnly: false
         )
@@ -2071,27 +1964,11 @@ final class AetherPlaybackBoundaryTests: XCTestCase {
         controller.play()
         XCTAssertTrue(controller.shouldPlayWhenReady)
 
+        let start = controller.beginSyncTransport()
+        controller.play()
+        XCTAssertTrue(controller.isCurrentTransport(start), "Play must not start its own transport or restore")
+
         controller.pause()
         XCTAssertFalse(controller.shouldPlayWhenReady)
-    }
-
-    func testPlayAfterCommitRestoresATornDownSession() {
-        XCTAssertEqual(
-            AetherPlayIntent.action(
-                hasCommittedActiveLoad: true,
-                sessionRequiresRestore: true
-            ),
-            .restoreThenPlay
-        )
-    }
-
-    func testPlayAfterCommitStartsTransportWhenTheSessionIsLive() {
-        XCTAssertEqual(
-            AetherPlayIntent.action(
-                hasCommittedActiveLoad: true,
-                sessionRequiresRestore: false
-            ),
-            .play
-        )
     }
 }

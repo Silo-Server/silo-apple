@@ -81,7 +81,6 @@ enum SystemCaptionAppearance {
                 behavior: behavior
             )
         }
-        if behavior == .useValue { result.contentOverrides.insert(.backgroundColor) }
 
         behavior = .useValue
         let backgroundOpacity = MACaptionAppearanceGetBackgroundOpacity(.user, &behavior)
@@ -89,7 +88,6 @@ enum SystemCaptionAppearance {
             Double(backgroundOpacity),
             behavior: behavior
         )
-        if behavior == .useValue { result.contentOverrides.insert(.backgroundOpacity) }
 
         behavior = .useValue
         let window = MACaptionAppearanceCopyWindowColor(.user, &behavior).takeRetainedValue()
@@ -99,7 +97,6 @@ enum SystemCaptionAppearance {
                 behavior: behavior
             )
         }
-        if behavior == .useValue { result.contentOverrides.insert(.windowColor) }
 
         behavior = .useValue
         let windowOpacity = MACaptionAppearanceGetWindowOpacity(.user, &behavior)
@@ -107,7 +104,6 @@ enum SystemCaptionAppearance {
             Double(windowOpacity),
             behavior: behavior
         )
-        if behavior == .useValue { result.contentOverrides.insert(.windowOpacity) }
 
         behavior = .useValue
         let windowCornerRadius = MACaptionAppearanceGetWindowRoundedCornerRadius(.user, &behavior)
@@ -115,12 +111,10 @@ enum SystemCaptionAppearance {
             Double(windowCornerRadius),
             behavior: behavior
         )
-        if behavior == .useValue { result.contentOverrides.insert(.windowCornerRadius) }
 
         behavior = .useValue
         let edge = MACaptionAppearanceGetTextEdgeStyle(.user, &behavior)
         result.edgeStyle = valueForMatchingDeviceSettings(edge, behavior: behavior)
-        if behavior == .useValue { result.contentOverrides.insert(.edge) }
 
         behavior = .useValue
         let size = MACaptionAppearanceGetRelativeCharacterSize(.user, &behavior)
@@ -226,7 +220,6 @@ enum SystemCaptionAppearance {
         }
         if let relativeSize = snapshot.relativeCharacterSize {
             result.systemRelativeFontScale = relativeSize
-            result.fontSize = fontSizePreset(forRelativeSize: relativeSize)
         }
         if let family = snapshot.fontFamilyName,
            let preset = SubtitleFontFamilyPreset(rawValue: family) {
@@ -235,20 +228,6 @@ enum SystemCaptionAppearance {
         result.systemContentOverrides = snapshot.contentOverrides
 
         return result.sanitized()
-    }
-
-    /// Map the system's relative character size (1.0 = default) onto our
-    /// preset ladder, anchoring 1.0 at the Silo default preset.
-    static func fontSizePreset(forRelativeSize relative: Double) -> SubtitleFontSizePreset {
-        let anchors: [(preset: SubtitleFontSizePreset, relative: Double)] = [
-            (.small, 0.6),
-            (.medium, 0.8),
-            (.large, 1.0),
-            (.xlarge, 1.4),
-            (.xxlarge, 1.8),
-        ]
-        return anchors.min(by: { abs($0.relative - relative) < abs($1.relative - relative) })?.preset
-            ?? SubtitleAppearance.default.fontSize
     }
 
     /// `#RRGGBB` from a CGColor, converted through sRGB. Alpha is carried

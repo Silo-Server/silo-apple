@@ -12,7 +12,6 @@ struct AetherSubtitleOverlay: View {
     let primaryUsesMovieTimeline: Bool
     let secondaryUsesMovieTimeline: Bool
     let livePrimaryCues: [LiveSubtitleCue]
-    let liveSecondaryCues: [LiveSubtitleCue]
     let appearance: SubtitleAppearance
     let subtitleSyncMs: Int
     /// Luminance percentage (`10...100`) applied to every client-rendered cue
@@ -36,7 +35,6 @@ struct AetherSubtitleOverlay: View {
     @State private var primaryStack = SubtitleCueStack()
     @State private var secondaryStack = SubtitleCueStack()
     @State private var livePrimaryCursor = SubtitleCueCursor<LiveSubtitleCue>()
-    @State private var liveSecondaryCursor = SubtitleCueCursor<LiveSubtitleCue>()
     @State private var primaryTrack = LTRAuthoredSubtitles.Track()
     @State private var secondaryTrack = LTRAuthoredSubtitles.Track()
 
@@ -91,9 +89,7 @@ struct AetherSubtitleOverlay: View {
                              stack: secondaryStack, style: style, videoRect: videoRect, textRect: textRect, secondary: true,
                              bottomClearance: clearance)
                     liveCueLayer(activeLiveCues(livePrimaryCursor, in: livePrimaryCues),
-                                 style: style, videoRect: textRect, secondary: false, bottomClearance: clearance)
-                    liveCueLayer(activeLiveCues(liveSecondaryCursor, in: liveSecondaryCues),
-                                 style: style, videoRect: textRect, secondary: true, bottomClearance: clearance)
+                                 style: style, videoRect: textRect, bottomClearance: clearance)
                 }
                 .subtitleBrightnessDimming(brightnessPercent)
             }
@@ -133,7 +129,6 @@ struct AetherSubtitleOverlay: View {
         primaryCursor.reposition()
         secondaryCursor.reposition()
         livePrimaryCursor.reposition()
-        liveSecondaryCursor.reposition()
     }
 
     /// The engine clock itself. `aetherSourceTime` lags it while ticks are
@@ -176,7 +171,6 @@ struct AetherSubtitleOverlay: View {
         _ cues: [LiveSubtitleCue],
         style: AetherSubtitleRenderStyle,
         videoRect: CGRect,
-        secondary: Bool,
         bottomClearance: CGFloat
     ) -> some View {
         ForEach(cues) { cue in
@@ -185,7 +179,7 @@ struct AetherSubtitleOverlay: View {
                 placement: nil,
                 style: style,
                 videoRect: videoRect,
-                secondary: secondary,
+                secondary: false,
                 bottomClearance: bottomClearance
             )
         }

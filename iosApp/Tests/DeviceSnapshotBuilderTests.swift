@@ -53,14 +53,11 @@ final class DeviceSnapshotBuilderTests: XCTestCase {
 
     func testCapabilityProbeRecordsCurrentHDRPlaybackModes() {
         let snapshot = DiagnosticsCapabilityProbe.snapshot(
-            displayCapabilities: ApplePlaybackDisplayCapabilities(
+            displayCapabilities: ApplePlaybackHDRAvailability(
                 hdrPlaybackEligible: true,
-                supportsDolbyVision: true,
                 supportsHDR10: true,
                 supportsHLG: false,
-                supportsAtmos: false,
-                maxResolution: nil,
-                supportsTenBit: true
+                supportsDolbyVision: true
             )
         )
 
@@ -74,14 +71,11 @@ final class DeviceSnapshotBuilderTests: XCTestCase {
 
     func testDeclaredEngineDiagnosticsDoNotInventPerCodecDisplayFacts() {
         let snapshot = DiagnosticsCapabilityProbe.snapshot(
-            displayCapabilities: ApplePlaybackDisplayCapabilities(
+            displayCapabilities: ApplePlaybackHDRAvailability(
                 hdrPlaybackEligible: true,
-                supportsDolbyVision: true,
                 supportsHDR10: true,
                 supportsHLG: true,
-                supportsAtmos: false,
-                maxResolution: .uhd4K,
-                supportsTenBit: true
+                supportsDolbyVision: true
             ),
             videoCapabilityMode: .aetherDeclared
         )

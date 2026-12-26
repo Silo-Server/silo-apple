@@ -19,8 +19,6 @@ struct TVBufferingQualityPill: View {
     }
 
     let pill: BufferingQualityController.Pill
-    /// The card's first line; the kind's own copy when nil.
-    var title: String? = nil
     /// The button drawn lit without holding focus: with the controls hidden
     /// the player's press capture owns the remote, sends Select to it, and
     /// moves it between the prompt's buttons on Left and Right.
@@ -30,7 +28,7 @@ struct TVBufferingQualityPill: View {
     let onSecondary: () -> Void
 
     var body: some View {
-        PlayerBufferingPillCard(pill: pill, title: title) {
+        PlayerBufferingPillCard(pill: pill) {
             HStack(spacing: SiloTheme.smallPadding) {
                 Button(action: onPrimary) {
                     Text(pill.kind.primaryAction)
