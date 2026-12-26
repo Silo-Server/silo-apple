@@ -95,6 +95,22 @@ enum HeroBackdropPalette {
         cachedTints(for: url)?.base
     }
 
+    /// Base tints by ThumbHash, nil for an invalid one.
+    @MainActor private static var thumbhashTintCache: [String: Color?] = [:]
+
+    /// The base tint of artwork from its ThumbHash, without loading the
+    /// artwork: within about 5 of 255 of `tintColor(for:)`, close enough for
+    /// a faint wash. `nil` when there is no valid ThumbHash.
+    @MainActor static func tintColor(forThumbhash thumbhash: String?) -> Color? {
+        guard let thumbhash else { return nil }
+        if let cached = thumbhashTintCache[thumbhash] { return cached }
+        let tint = ThumbHashImageCache.shared.image(for: thumbhash)
+            .flatMap { samplePixels(from: $0) }
+            .flatMap { sample(pixels: $0)?.base.color }
+        thumbhashTintCache.updateValue(tint, forKey: thumbhash)
+        return tint
+    }
+
     /// Fetch and sample a tint color for the given URL. Returns `nil`
     /// if the image can't be loaded or sampled — callers should fall
     /// back to the app background.
@@ -126,7 +142,10 @@ enum HeroBackdropPalette {
         }
     }
 
-    private static func sampleTints(from image: PlatformImage) -> Tints? {
+    /// Draws `image` into an `edge` × `edge` RGBA8 bitmap and returns row-major
+    /// sRGB pixels. Shared by `HeroBackdropPalette` and `AudioCoverPaletteSampler`
+    /// so every artwork palette uses one single-pass `CGContext` sampler.
+    static func samplePixels(from image: PlatformImage, edge: Int = sampleEdge) -> [RGB]? {
         #if canImport(UIKit)
         guard let cgImage = image.cgImage else { return nil }
         #elseif canImport(AppKit)
@@ -135,7 +154,6 @@ enum HeroBackdropPalette {
         }
         #endif
 
-        let edge = sampleEdge
         var bitmap = [UInt8](repeating: 0, count: edge * edge * 4)
         let drawn = bitmap.withUnsafeMutableBytes { buffer -> Bool in
             guard let context = CGContext(
@@ -153,14 +171,19 @@ enum HeroBackdropPalette {
         }
         guard drawn else { return nil }
 
-        let pixels = stride(from: 0, to: bitmap.count, by: 4).map { index in
+        return stride(from: 0, to: bitmap.count, by: 4).map { index in
             RGB(
                 r: Double(bitmap[index]) / 255.0,
                 g: Double(bitmap[index + 1]) / 255.0,
                 b: Double(bitmap[index + 2]) / 255.0
             )
         }
-        guard let sampled = sample(pixels: pixels),
+    }
+
+    private static func sampleTints(from image: PlatformImage) -> Tints? {
+        let edge = sampleEdge
+        guard let pixels = samplePixels(from: image, edge: edge),
+              let sampled = sample(pixels: pixels),
               let corners = sampleCorners(pixels: pixels, width: edge, height: edge) else { return nil }
         return Tints(
             base: sampled.base.color,

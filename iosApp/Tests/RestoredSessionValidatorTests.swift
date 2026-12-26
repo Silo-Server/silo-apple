@@ -226,6 +226,7 @@ final class RestoredSessionValidatorTests: XCTestCase {
     /// screen, and only a refresh the server rejects signs the user out.
     func testV2RepliesKeepRecoveryUpdateAndLoginOutcomes() async throws {
         let setupPath = "/api/v2/system/setup"
+        let brandingPath = APIv2Probe.brandingConfigurationPath
         let accountPath = "/api/v2/account/me"
         let setupOK = StubURLProtocol.Response.json(#"{"needs_setup":false,"wizard_completed":true}"#)
         let account = StubURLProtocol.Response.json(
@@ -233,7 +234,12 @@ final class RestoredSessionValidatorTests: XCTestCase {
         let legacyNotFound = StubURLProtocol.Response.text(
             UpdateRequirementTests.legacyNotFound, status: 404, contentType: "text/plain; charset=utf-8")
         let proxyNotFound = StubURLProtocol.Response.text("<h1>Not Found</h1>", status: 404, contentType: "text/html")
+        let brandingNotFound = StubURLProtocol.Response.text(
+            UpdateRequirementTests.legacyNotFound, status: 404, contentType: "text/plain; charset=utf-8")
+        let siloJellyfinBranding = StubURLProtocol.Response.json(
+            #"{"LoginDisclaimer":"Silo provides Jellyfin-compatible app support. Silo is not affiliated with or endorsed by the Jellyfin project.","SplashscreenEnabled":false}"#)
         let upgrade = Self.problem(status: 410, body: UpdateRequirementTests.upgradeProblem)
+        let jellyfinCompat = Self.problem(status: 404, type: APIv2Probe.jellyfinCompatEndpointProblem)
         let notFound = Self.problem(status: 404, type: "not_found")
         let unavailable = Self.problem(status: 503, type: "service_unavailable")
         let unauthorized = Self.problem(status: 401, type: "invalid_token")
@@ -241,6 +247,7 @@ final class RestoredSessionValidatorTests: XCTestCase {
         struct Case {
             let name: String
             let setup: StubURLProtocol.Response
+            var branding: StubURLProtocol.Response? = nil
             var account: StubURLProtocol.Response? = nil
             var refresh: StubURLProtocol.Response? = nil
             let expected: RestoredSessionValidationResult
@@ -250,14 +257,21 @@ final class RestoredSessionValidatorTests: XCTestCase {
         let cases = [
             Case(name: "valid", setup: setupOK, account: account, expected: .valid,
                  paths: [setupPath, accountPath]),
-            Case(name: "setup legacy 404", setup: legacyNotFound, expected: .serverRecovery(.serverUpdateRequired),
-                 paths: [setupPath]),
+            Case(name: "setup legacy 404", setup: legacyNotFound, branding: brandingNotFound,
+                 expected: .serverRecovery(.serverUpdateRequired),
+                 paths: [setupPath, brandingPath]),
+            Case(name: "setup legacy 404 with Silo Jellyfin branding", setup: legacyNotFound,
+                 branding: siloJellyfinBranding, expected: .serverRecovery(.serverNotRecognized),
+                 paths: [setupPath, brandingPath]),
             Case(name: "setup 410 upgrade", setup: upgrade, expected: .serverRecovery(.appUpdateRequired),
                  paths: [setupPath]),
+            Case(name: "setup jellyfin compat problem 404", setup: jellyfinCompat,
+                 expected: .serverRecovery(.serverNotRecognized), paths: [setupPath]),
             Case(name: "setup problem 404", setup: notFound, expected: .serverRecovery(.serverNotRecognized),
                  paths: [setupPath]),
-            Case(name: "setup proxy 404", setup: proxyNotFound, expected: .serverRecovery(.serverNotRecognized),
-                 paths: [setupPath]),
+            Case(name: "setup proxy 404", setup: proxyNotFound, branding: brandingNotFound,
+                 expected: .serverRecovery(.serverNotRecognized),
+                 paths: [setupPath, brandingPath]),
             Case(name: "account legacy 404", setup: setupOK, account: legacyNotFound,
                  expected: .serverRecovery(.serverUpdateRequired), paths: [setupPath, accountPath]),
             Case(name: "account 410 upgrade", setup: setupOK, account: upgrade,
@@ -276,6 +290,9 @@ final class RestoredSessionValidatorTests: XCTestCase {
         for c in cases {
             let stub = StubURLProtocol.Handler()
             stub.route(StubURLProtocol.method("GET", path: setupPath)) { _ in c.setup }
+            if let reply = c.branding {
+                stub.route(StubURLProtocol.method("GET", path: brandingPath)) { _ in reply }
+            }
             if let reply = c.account {
                 stub.route(StubURLProtocol.method("GET", path: accountPath)) { _ in reply }
             }

@@ -21,9 +21,13 @@ struct TVItemDetailLoadingView: View {
                 cinematicLayout
             }
         }
-        .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(accessibilityLabel))
+        .tvPageFocusOwner(
+            focusRequest: 0,
+            isTopMenuFocused: false,
+            accessibilityLabel: AppLanguage.string(accessibilityLabel),
+            onMoveUp: nil
+        )
     }
 
     // MARK: - Movie / series / episode
@@ -73,7 +77,8 @@ struct TVItemDetailLoadingView: View {
                         url: url,
                         thumbhash: seed?.backdropThumbhash,
                         targetSize: artworkSize,
-                        contentMode: .fill
+                        contentMode: .fill,
+                        maxDecodeScale: TVBackdropArtworkLayout.maxDecodeScale
                     )
                     .episodeSpoilerBlur(hidesEpisodeStill)
                 } else {

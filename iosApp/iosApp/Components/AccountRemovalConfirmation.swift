@@ -12,26 +12,35 @@ import SwiftUI
 /// sign-out on a TV.
 struct AccountRemovalConfirmationModifier: ViewModifier {
     let router: AppRouter
+    var scene: AccountAlertScene = .main
+
+    private var isActive: Bool { router.pendingRemovalScene == scene }
 
     func body(content: Content) -> some View {
+        confirmation(content.alert(.accountAlertTitle, isPresented: Binding(
+            get: { router.accountActionErrorScene == scene && router.accountActionError != nil },
+            set: { if !$0, router.accountActionErrorScene == scene { router.accountActionError = nil } }
+        )) {
+            Button(.shellNoticeOk, role: .cancel) { }
+        } message: {
+            Text(router.accountActionError ?? "")
+        })
+    }
+
+    private func confirmation(_ content: some View) -> some View {
         #if os(tvOS)
-        content
-            // Focus stays in the dialog while it is up.
-            .disabled(router.pendingRemoval != nil)
-            .overlay {
-                if let request = router.pendingRemoval {
-                    TVSettingsConfirmationOverlay(
-                        // AppRouter writes this text in English for now.
-                        title: .verbatim(request.title),
-                        message: request.message.flatMap { $0.isEmpty ? nil : .verbatim($0) },
-                        confirmTitle: .verbatim(request.confirmTitle),
-                        cancel: cancel,
-                        confirm: { router.perform(request) }
-                    )
-                    .transition(.opacity)
-                }
+        content.tvFocusCover(isPresented: isActive && router.pendingRemoval != nil) {
+            if let request = router.pendingRemoval {
+                TVSettingsConfirmationOverlay(
+                    // AppRouter writes this text in English for now.
+                    title: .verbatim(request.title),
+                    message: request.message.flatMap { $0.isEmpty ? nil : .verbatim($0) },
+                    confirmTitle: .verbatim(request.confirmTitle),
+                    cancel: cancel,
+                    confirm: { router.perform(request) }
+                )
             }
-            .animation(.easeOut(duration: 0.2), value: router.pendingRemoval)
+        }
         #else
         content
             .alert(
@@ -52,13 +61,13 @@ struct AccountRemovalConfirmationModifier: ViewModifier {
     #if !os(tvOS)
     private var isPresented: Binding<Bool> {
         Binding(
-            get: { router.pendingRemoval != nil },
-            set: { if !$0 { cancel() } }
+            get: { isActive && router.pendingRemoval != nil },
+            set: { if !$0, isActive { cancel() } }
         )
     }
     #endif
 
     private func cancel() {
-        router.pendingRemoval = nil
+        if isActive { router.pendingRemoval = nil }
     }
 }

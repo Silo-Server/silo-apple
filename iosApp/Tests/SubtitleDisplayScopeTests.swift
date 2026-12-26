@@ -76,19 +76,26 @@ final class SubtitleDisplayScopeTests: XCTestCase {
         XCTAssertTrue(harness.settings.subtitleUsesDeviceAppearanceOverride)
     }
 
+    /// Model an old device override followed by a profile read. A bare
+    /// UserDefaults key would seed the legacy import instead of this cache.
+    private func settingsWithStaleDeviceCopy(profileSize: SubtitleFontSizePreset) async throws -> PlayerSettingsHarness {
+        let harness = try PlayerSettingsHarness()
+        harness.transport.effective = [appearanceRow(["fontSize": "small", "fontColor": "#facc15"], at: .profileDevice)]
+        await harness.settings.refreshFromServer()
+        harness.transport.effective = [appearanceRow(["fontSize": .string(profileSize.rawValue)], at: .profile)]
+        await harness.settings.refreshFromServer()
+        XCTAssertEqual(harness.settings.deviceSubtitleAppearance.fontSize, .small)
+        XCTAssertFalse(harness.settings.subtitleUsesDeviceAppearanceOverride)
+        harness.transport.reset()
+        return harness
+    }
+
     /// The in-player controls mutate `subtitleAppearance`. That must be what is
     /// on screen (the profile's appearance), not a device copy an earlier
     /// override left in the cache, or the first in-player edit would replace
     /// the profile's style with stale values.
     func testAnEditStartsFromTheAppearanceOnScreenNotAStaleDeviceCopy() async throws {
-        let harness = try PlayerSettingsHarness()
-        var stale = SubtitleAppearance.default
-        stale.fontSize = .small
-        stale.fontColor = "#facc15"
-        harness.defaults.set(stale.jsonString, forKey: "player.subtitleAppearance")
-        harness.transport.effective = [appearanceRow(["fontSize": "xxlarge"], at: .profile)]
-        await harness.settings.refreshFromServer()
-        harness.transport.reset()
+        let harness = try await settingsWithStaleDeviceCopy(profileSize: .xxlarge)
 
         XCTAssertEqual(harness.settings.subtitleAppearance.fontSize, .xxlarge)
         XCTAssertEqual(harness.settings.subtitleAppearance, harness.settings.effectiveSubtitleAppearance)
@@ -108,15 +115,9 @@ final class SubtitleDisplayScopeTests: XCTestCase {
     }
 
     func testTurningTheDeviceOverrideOnKeepsTheAppearanceOnScreen() async throws {
-        let harness = try PlayerSettingsHarness()
-        var stale = SubtitleAppearance.default
-        stale.fontSize = .small
-        harness.defaults.set(stale.jsonString, forKey: "player.subtitleAppearance")
-        harness.transport.effective = [appearanceRow(["fontSize": "xlarge"], at: .profile)]
-        await harness.settings.refreshFromServer()
-        harness.transport.reset()
+        let harness = try await settingsWithStaleDeviceCopy(profileSize: .xlarge)
 
-        await harness.settings.setSubtitleDeviceOverrideEnabled(true)
+        await harness.settings.setUnifiedSubtitleDeviceOverrideEnabled(true)
 
         XCTAssertTrue(harness.settings.subtitleUsesDeviceAppearanceOverride)
         XCTAssertEqual(harness.settings.effectiveSubtitleAppearance.fontSize, .xlarge)
@@ -138,10 +139,10 @@ final class SubtitleDisplayScopeTests: XCTestCase {
         var appearance = harness.settings.subtitleAppearance
         appearance.fontSize = .xlarge
         await harness.settings.setSubtitleAppearance(appearance)
-        await harness.settings.setSubtitleDeviceOverrideEnabled(true)
+        await harness.settings.setUnifiedSubtitleDeviceOverrideEnabled(true)
 
         let expected = try SettingJSONValue.encoding(appearance.sanitized())
-        let writes = harness.transport.writes()
+        let writes = harness.transport.writes().filter { $0.key == .playbackSubtitleAppearance }
         XCTAssertEqual(writes.last { $0.scope == .profile }?.value, expected, "the profile still gets the edit")
         XCTAssertEqual(writes.last?.scope, .profileDevice)
         XCTAssertEqual(writes.last?.value, expected)
@@ -161,12 +162,13 @@ final class SubtitleDisplayScopeTests: XCTestCase {
             syncRow(-250, at: .profile),
         ]
 
-        await harness.settings.setSubtitleDeviceOverrideEnabled(false)
+        await harness.settings.setUnifiedSubtitleDeviceOverrideEnabled(false)
 
         XCTAssertEqual(
             Set(harness.transport.scopedDeletes().map { "\($0.key.rawValue)@\($0.scope.rawValue)" }),
             [
                 "playback.subtitle_appearance@profile_device",
+                "playback.subtitle_brightness@profile_device",
                 "player.subtitle_sync_ms@profile_device",
             ]
         )
@@ -185,9 +187,9 @@ final class SubtitleDisplayScopeTests: XCTestCase {
         XCTAssertFalse(harness.settings.deviceOverriddenKeys.contains(.playerSubtitleSyncMs))
         harness.transport.reset()
 
-        await harness.settings.setSubtitleDeviceOverrideEnabled(false)
+        await harness.settings.setUnifiedSubtitleDeviceOverrideEnabled(false)
 
-        XCTAssertEqual(Set(harness.transport.deletes()), [.playbackSubtitleAppearance, .playerSubtitleSyncMs])
+        XCTAssertEqual(Set(harness.transport.deletes()), [.playbackSubtitleAppearance, .playbackSubtitleBrightness, .playerSubtitleSyncMs])
     }
 
     /// While the clear is still owed the server answers with the device value
@@ -200,7 +202,7 @@ final class SubtitleDisplayScopeTests: XCTestCase {
         harness.transport.reset()
         harness.transport.failNextDeletes(100, with: .transport(description: "offline"))
 
-        await harness.settings.setSubtitleDeviceOverrideEnabled(false)
+        await harness.settings.setUnifiedSubtitleDeviceOverrideEnabled(false)
         XCTAssertFalse(harness.settings.subtitleUsesDeviceAppearanceOverride)
 
         var next = harness.settings.subtitleAppearance
@@ -219,7 +221,7 @@ final class SubtitleDisplayScopeTests: XCTestCase {
         await harness.settings.refreshFromServer()
         harness.transport.reset()
 
-        await harness.settings.setSubtitleDeviceOverrideEnabled(false)
+        await harness.settings.setUnifiedSubtitleDeviceOverrideEnabled(false)
 
         XCTAssertEqual(harness.transport.deletes(), [.playbackSubtitleAppearance])
     }
@@ -230,24 +232,21 @@ final class SubtitleDisplayScopeTests: XCTestCase {
     func testTurningTheOverrideOffBeforeTheRevisionIsKnownClearsTheOffsetOnACurrentServer() async throws {
         let (settings, transport) = try await offlineLaunchWithDeviceOffset()
 
-        await settings.setSubtitleDeviceOverrideEnabled(false)
+        await settings.setUnifiedSubtitleDeviceOverrideEnabled(false)
         XCTAssertEqual(transport.deletes(), [.playbackSubtitleAppearance])
 
         transport.effectiveError = nil
         await settings.refreshFromServer()
-        XCTAssertEqual(
-            transport.scopedDeletes(),
-            [
-                .init(key: .playbackSubtitleAppearance, scope: .profileDevice),
-                .init(key: .playerSubtitleSyncMs, scope: .profileDevice),
-            ]
-        )
+        XCTAssertEqual(Set(transport.deletes()), [
+            .playbackSubtitleAppearance, .playbackSubtitleBrightness, .playerSubtitleSyncMs,
+        ])
+        XCTAssertTrue(transport.scopedDeletes().allSatisfy { $0.scope == .profileDevice })
     }
 
     func testTurningTheOverrideOffBeforeTheRevisionIsKnownKeepsTheOffsetOnAnOlderServer() async throws {
         let (settings, transport) = try await offlineLaunchWithDeviceOffset()
 
-        await settings.setSubtitleDeviceOverrideEnabled(false)
+        await settings.setUnifiedSubtitleDeviceOverrideEnabled(false)
 
         transport.effectiveError = nil
         transport.revision = SettingKey.subtitleSyncProfileScopeRevision - 1
@@ -271,7 +270,7 @@ final class SubtitleDisplayScopeTests: XCTestCase {
         transport.failNextWrites(100, with: .transport(description: "offline"))
         transport.failNextDeletes(100, with: .transport(description: "offline"))
         settings.setSubtitleSyncMs(-700)
-        await settings.setSubtitleDeviceOverrideEnabled(false)
+        await settings.setUnifiedSubtitleDeviceOverrideEnabled(false)
 
         transport.succeedFromNowOn()
         transport.reset()

@@ -32,7 +32,6 @@ struct TVRequestsPage: View {
     @State private var mine = MyRequestsViewModel()
     @State private var marquee = TVFocusMarqueeModel()
     @State private var hasLoaded = false
-    @FocusState private var focusedKey: String?
     /// Last focused card, restored when the page returns from a detail push.
     @State private var lastFocusedKey: String?
     @State private var pendingEntryRequest: Int?
@@ -42,13 +41,24 @@ struct TVRequestsPage: View {
     @Environment(AppRouter.self) private var router
 
     var body: some View {
-        // Built once per body pass: `focusedKey` re-runs body on every move.
+        RequestsAccessGate(onBack: onTopMenuFocusRequest) { authorizedContent }
+    }
+
+    @ViewBuilder private var authorizedContent: some View {
+        // The layout and the focus observer share one snapshot of the rows.
         let rows = self.rows
         Group {
             if rows.isEmpty {
                 placeholder
             } else {
-                feed(rows)
+                FocusedFeed(
+                    rows: rows,
+                    context: FeedContext(router: ObjectIdentifier(router), locale: locale),
+                    lastFocusedKey: $lastFocusedKey,
+                    onFocus: { preview($0, in: rows) }
+                ) { focus in
+                    feed(rows, focus: focus)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -99,7 +109,7 @@ struct TVRequestsPage: View {
     @ViewBuilder
     private var placeholder: some View {
         if !hasLoaded {
-            TVRequestsLoadingView()
+            TVFeedLoadingView.requests
                 .tvPageFocusOwner(
                     focusRequest: focusRequest,
                     isTopMenuFocused: isTopMenuFocused,
@@ -201,11 +211,11 @@ struct TVRequestsPage: View {
 
     // MARK: - Feed
 
-    private func feed(_ rows: [TVRequestRow]) -> some View {
+    private func feed(_ rows: [TVRequestRow], focus: CardFocus) -> some View {
         ZStack(alignment: .top) {
             TVSkylineBackdrop(model: marquee)
 
-            rowBand(rows)
+            rowBand(rows, focus: focus)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .ignoresSafeArea(edges: .bottom)
 
@@ -216,29 +226,56 @@ struct TVRequestsPage: View {
             marquee.resume()
             seedMarquee()
             requestEntryFocus(focusRequest)
-            restoreLastFocus()
+            restoreLastFocus(focus)
         }
         .onDisappear { marquee.suspend() }
-        .onChange(of: focusedKey) { _, key in
-            guard let key else { return }
-            lastFocusedKey = key
-            preview(key)
-        }
-        .preference(key: TVPageFocusBelowFirstRowKey.self, value: isFocusBelowFirstRow(rows))
     }
 
-    /// The last focused card sits on a row below the first, read against the
-    /// current rows. Up that reaches the bar from there is handed back to the
-    /// first row (#1152), as on Home.
-    private func isFocusBelowFirstRow(_ rows: [TVRequestRow]) -> Bool {
-        guard let lastFocusedKey,
-              let index = rows.firstIndex(where: { $0.contains(key: lastFocusedKey) }) else { return false }
-        return index > 0
+    private typealias CardFocus = FocusState<String?>.Binding
+
+    private struct FeedContext: Equatable {
+        let router: ObjectIdentifier
+        let locale: Locale
+    }
+
+    /// Keep focus local to the feed. A move updates the marquee and the
+    /// shell's Up handoff without projecting the catalog or rebuilding
+    /// its cards. A change to the rows supplies a new content closure.
+    private struct FocusedFeed<Content: View>: View {
+        let rows: [TVRequestRow]
+        let context: FeedContext
+        @Binding var lastFocusedKey: String?
+        let onFocus: (String) -> Void
+        @ViewBuilder let content: (CardFocus) -> Content
+
+        @FocusState private var key: String?
+        private let inputs = TVFocusInputs()
+
+        var body: some View {
+            TVFocusContent(inputs: inputs, context: context) {
+                content($key)
+            }
+            .equatable()
+            .onChange(of: key) { _, key in
+                guard let key else { return }
+                lastFocusedKey = key
+                onFocus(key)
+            }
+            .preference(key: TVPageFocusBelowFirstRowKey.self, value: isBelowFirstRow)
+        }
+
+        // Recheck the key against the current rows in case a request moved
+        // or disappeared while the shell had focus (#1152).
+        private var isBelowFirstRow: Bool {
+            guard let lastFocusedKey,
+                  let index = rows.firstIndex(where: { $0.contains(key: lastFocusedKey) }) else { return false }
+            return index > 0
+        }
     }
 
     /// The Skyline row band: native vertical scrolling clipped to the lower
     /// half, so rows appear from the same bottom area as Home.
-    private func rowBand(_ rows: [TVRequestRow]) -> some View {
+    private func rowBand(_ rows: [TVRequestRow], focus: CardFocus) -> some View {
         GeometryReader { proxy in
             let bandHeight = proxy.size.height * SiloTheme.Skyline.rowBandHeightFraction
             let bandTop = min(
@@ -250,7 +287,7 @@ struct TVRequestsPage: View {
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(alignment: .leading, spacing: SiloTheme.Skyline.rowBandPreviewSpacing) {
                     ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                        rowView(row, isFirstRow: index == 0)
+                        rowView(row, isFirstRow: index == 0, focus: focus)
                             .fixedSize(horizontal: false, vertical: true)
                             .id(row.id)
                     }
@@ -262,7 +299,7 @@ struct TVRequestsPage: View {
             // Initial resolution lands on the first card; `.automatic`
             // keeps row-to-row movement geometric once inside.
             .defaultFocus(
-                $focusedKey,
+                focus,
                 rows.first.flatMap { row in row.items.first.map { row.key(for: $0) } },
                 priority: isTopMenuFocused || onTopMenuFocusRequest == nil ? .userInitiated : .automatic
             )
@@ -272,7 +309,7 @@ struct TVRequestsPage: View {
             .modifier(TVMenuEntryScroll(
                 request: appliedEntryRequest,
                 isTopMenuFocused: isTopMenuFocused,
-                onReady: claimEntryFocus
+                onReady: { claimEntryFocus($0, focus: focus) }
             ))
             .frame(width: proxy.size.width, height: visibleBandHeight, alignment: .topLeading)
             .clipped()
@@ -281,7 +318,7 @@ struct TVRequestsPage: View {
         }
     }
 
-    private func rowView(_ row: TVRequestRow, isFirstRow: Bool) -> some View {
+    private func rowView(_ row: TVRequestRow, isFirstRow: Bool, focus: CardFocus) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             RequestsSectionHeader(label: row.label, title: row.title)
                 .padding(.horizontal, SiloTheme.Skyline.safeAreaX)
@@ -289,7 +326,7 @@ struct TVRequestsPage: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 40) {
                     ForEach(row.items) { item in
-                        card(item, key: row.key(for: item))
+                        card(item, key: row.key(for: item), focus: focus)
                     }
                 }
                 .padding(.horizontal, SiloTheme.Skyline.safeAreaX)
@@ -307,32 +344,36 @@ struct TVRequestsPage: View {
     }
 
     @ViewBuilder
-    private func card(_ item: TVRequestItem, key: String) -> some View {
+    private func card(_ item: TVRequestItem, key: String, focus: CardFocus) -> some View {
         switch item {
         case .record(let record):
             RequestMediaCard(record: record, onTap: { router.openRequestRecord(record) })
                 .cardWidth(SiloTheme.Skyline.densePosterCardWidth)
-                .focused($focusedKey, id: key)
-                .contextMenu {
+                .focused(focus, id: key)
+                .tvCardMenu {
+                    var actions: [TVCardMenuAction] = []
                     if mine.canCancel(record) {
-                        Button(role: .destructive) {
+                        actions.append(TVCardMenuAction(
+                            title: AppLanguage.string(.requestsActionCancel, locale: locale),
+                            systemImage: "xmark.circle", isDestructive: true
+                        ) {
                             Task { await mine.cancel(record, refresh: actionRefresh) }
-                        } label: {
-                            Label(.requestsActionCancel, systemImage: "xmark.circle")
-                        }
+                        })
                     }
                     if mine.canRemove(record) {
-                        Button(role: .destructive) {
+                        actions.append(TVCardMenuAction(
+                            title: AppLanguage.string(.requestsRowRemoveRequest, locale: locale),
+                            systemImage: "trash", isDestructive: true
+                        ) {
                             pendingRemoval = record
-                        } label: {
-                            Label(.requestsRowRemoveRequest, systemImage: "trash")
-                        }
+                        })
                     }
+                    return actions
                 }
         case .result(let result):
             RequestMediaCard(result: result, onTap: { router.openRequestResult(result) })
                 .cardWidth(SiloTheme.Skyline.densePosterCardWidth)
-                .focused($focusedKey, id: key)
+                .focused(focus, id: key)
         }
     }
 
@@ -359,29 +400,29 @@ struct TVRequestsPage: View {
         appliedEntryRequest = request
     }
 
-    private func claimEntryFocus(_ request: Int) {
+    private func claimEntryFocus(_ request: Int, focus: CardFocus) {
         guard !isTopMenuFocused,
               appliedEntryRequest == request,
               let row = rows.first,
               let item = row.items.first else { return }
-        focusedKey = row.key(for: item)
+        focus.wrappedValue = row.key(for: item)
     }
 
     /// Returning from a pushed detail: put focus back on the launching card
     /// when the engine didn't already.
-    private func restoreLastFocus() {
-        guard let lastFocusedKey, focusedKey == nil, !isTopMenuFocused else { return }
+    private func restoreLastFocus(_ focus: CardFocus) {
+        guard let lastFocusedKey, focus.wrappedValue == nil, !isTopMenuFocused else { return }
         DispatchQueue.main.async {
-            if focusedKey == nil, rows.contains(where: { $0.contains(key: lastFocusedKey) }) {
-                focusedKey = lastFocusedKey
+            if focus.wrappedValue == nil, rows.contains(where: { $0.contains(key: lastFocusedKey) }) {
+                focus.wrappedValue = lastFocusedKey
             }
         }
     }
 
     // MARK: - Marquee
 
-    private func preview(_ key: String) {
-        guard let (row, item) = locate(key) else { return }
+    private func preview(_ key: String, in rows: [TVRequestRow]) {
+        guard let (row, item) = locate(key, in: rows) else { return }
         marquee.preview(Self.marqueeContent(item, row: row), neighborBackdropURLs: neighborBackdrops(of: item, in: row))
     }
 
@@ -390,9 +431,9 @@ struct TVRequestsPage: View {
         marquee.seed(Self.marqueeContent(item, row: row))
     }
 
-    private func locate(_ key: String) -> (TVRequestRow, TVRequestItem)? {
+    private func locate(_ key: String, in rows: [TVRequestRow]) -> (TVRequestRow, TVRequestItem)? {
         for row in rows {
-            if let item = row.items.first(where: { row.key(for: $0) == key }) {
+            if let item = row.item(for: key) {
                 return (row, item)
             }
         }
@@ -476,8 +517,13 @@ struct TVRequestRow: Identifiable {
     /// Page-unique focus key: the same title can sit in two rows.
     func key(for item: TVRequestItem) -> String { "\(id)|\(item.id)" }
 
+    func item(for key: String) -> TVRequestItem? {
+        guard key.hasPrefix("\(id)|") else { return nil }
+        return items.first { self.key(for: $0) == key }
+    }
+
     func contains(key: String) -> Bool {
-        items.contains { self.key(for: $0) == key }
+        item(for: key) != nil
     }
 }
 
@@ -531,71 +577,6 @@ enum TVRequestItem: Identifiable {
         switch self {
         case .record(let r): r.backdropPath
         case .result(let r): r.backdropPath
-        }
-    }
-}
-
-// MARK: - Loading
-
-/// First frame of the Requests page while rows load: the same passive
-/// marquee-and-row geometry as `TVLibraryBrowseLoadingView`, so the real
-/// feed replaces it in place instead of the page building itself from a
-/// black canvas. The caller makes it the page's focus owner.
-struct TVRequestsLoadingView: View {
-    var body: some View {
-        ZStack(alignment: .topLeading) {
-            Color.siloBackground
-
-            LinearGradient(
-                colors: [
-                    Color.siloSurfaceElevated.opacity(0.72),
-                    Color.siloBackground.opacity(0.88),
-                    Color.siloBackground,
-                ],
-                startPoint: .topTrailing,
-                endPoint: .bottomLeading
-            )
-
-            VStack(alignment: .leading, spacing: 0) {
-                marqueePlaceholder
-                Spacer(minLength: 24)
-                RequestRailSkeleton(cardCount: 8, cardWidth: SiloTheme.Skyline.densePosterCardWidth)
-            }
-            .padding(.horizontal, SiloTheme.Skyline.safeAreaX)
-            .padding(.top, 188)
-            .padding(.bottom, 34)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipped()
-        .accessibilityElement(children: .ignore)
-    }
-
-    private var marqueePlaceholder: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.white.opacity(0.14))
-                .frame(width: 520, height: 72)
-
-            HStack(spacing: 14) {
-                RequestsSkeleton.bar(width: 118, height: 22)
-                RequestsSkeleton.bar(width: 82, height: 22)
-                RequestsSkeleton.bar(width: 150, height: 22)
-            }
-
-            VStack(alignment: .leading, spacing: 13) {
-                RequestsSkeleton.bar(width: 720, height: 18)
-                RequestsSkeleton.bar(width: 610, height: 18)
-            }
-
-            HStack(spacing: 14) {
-                ProgressView()
-                    .controlSize(.regular)
-                    .tint(.white)
-                Text(.requestsLoading)
-                    .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(Color.siloOnSurface.opacity(0.72))
-            }
-            .padding(.top, 4)
         }
     }
 }

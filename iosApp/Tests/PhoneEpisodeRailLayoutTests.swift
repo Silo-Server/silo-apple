@@ -6,6 +6,16 @@ import XCTest
 
 @MainActor
 final class PhoneEpisodeRailLayoutTests: XCTestCase {
+    func testSwitchingSeasonsDuringAFoldSelectsTheNewCurrentEpisode() {
+        let stack = "gap-run:s2e1"
+        XCTAssertEqual(PhoneEpisodeRailLayout.replacement(
+            in: ["s3e1", "s3e2"], visible: stack, current: "s3e2", foldingTo: stack
+        ), .replace("s3e2"))
+        XCTAssertEqual(PhoneEpisodeRailLayout.replacement(
+            in: ["s3e1", "s3e2"], visible: stack, current: "s2e5", foldingTo: stack
+        ), .replace("s3e1"))
+    }
+
     func testTrailingMarginLetsLastCardReachLeadingEdge() {
         // 390pt iPhone rail, 16pt leading margin, 240pt cards.
         XCTAssertEqual(
@@ -29,13 +39,23 @@ final class PhoneEpisodeRailLayoutTests: XCTestCase {
     /// where the first one starts, or swiping can never select it.
     func testSelectingRailScrollsLastEpisodeIntoTheLeadingSlot() async throws {
         guard HorizontalMediaRailLayout.isPhone else {
-            throw XCTSkip("The leading-snap rail is iPhone-only")
+            throw XCTSkip("The phone test requires an iPhone")
         }
+        try await assertLastEpisodeReachable(railWidth: 390, isPadVideo: false)
+    }
+
+    func testWidePadRailScrollsLastEpisodeIntoTheLeadingSlot() async throws {
+        try await assertLastEpisodeReachable(railWidth: 1194, isPadVideo: true)
+    }
+
+    private func assertLastEpisodeReachable(railWidth: CGFloat, isPadVideo: Bool) async throws {
         let episodes = (1...5).map(episode)
         let rail = PhoneEpisodeRail(episodes: episodes, onSelect: { _ in }, selectsCenteredEpisode: true)
+            .frame(width: railWidth)
+            .environment(\.detailIsPadVideo, isPadVideo)
             .environment(AppRouter())
             .environmentObject(OverlayPrefsStore())
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: railWidth, height: 844))
         window.windowScene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         window.rootViewController = UIHostingController(rootView: rail)
         window.isHidden = false

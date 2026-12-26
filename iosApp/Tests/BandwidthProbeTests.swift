@@ -10,6 +10,47 @@ final class BandwidthProbeMeterTests: XCTestCase {
         return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
     }
 
+    /// A leg of a Test speed that also measures the direct path: the
+    /// accurate test on half the bytes, so both legs of one tap stay under
+    /// the account's byte limit, and short enough to end before the bundle
+    /// revokes the direct probe's URL, 10 s after handing it out.
+    func testACompareLegIsTheAccurateTestOnHalfTheBytesForLessTime() {
+        let accurate = BandwidthProbeMeter(mode: .accurate), compare = BandwidthProbeMeter(mode: .compare)
+        XCTAssertEqual(compare.requestedBytes, 500_000_000)
+        XCTAssertEqual(compare.requestedBytes * 2, accurate.requestedBytes)
+        XCTAssertEqual(compare.maxMs, 8_000)
+        XCTAssertLessThan(compare.maxMs, accurate.maxMs)
+    }
+
+    /// A link that delivers the leg's bytes before its time is up is faster
+    /// than the leg could show (silo-direct contract v1, step 10).
+    func testACompareLegThatRunsOutOfBytesIsALowerBound() {
+        /// `megabytes` arrive in each of `windows` windows; then the
+        /// transfer ends, or the leg's time does.
+        func settled(_ mode: BandwidthProbeMeter.Mode, windows: Int, megabytes: Int,
+                     transferEnds: Bool) -> BandwidthProbeMeter.Measurement? {
+            var meter = BandwidthProbeMeter(mode: mode)
+            for window in 0..<windows { meter.receive(megabytes * 1_000_000, at: window * 500 + 10) }
+            if transferEnds { meter.transferEnded(at: windows * 500 + 10) } else { meter.advance(to: meter.maxMs) }
+            return meter.result
+        }
+        // 800 Mbps: the leg's 500 MB are gone in 5 s.
+        let fast = settled(.compare, windows: 10, megabytes: 50, transferEnds: true)
+        XCTAssertEqual(fast?.kbps, 800_000)
+        XCTAssertEqual(fast?.lowerBound, true)
+        XCTAssertEqual(settled(.accurate, windows: 10, megabytes: 50, transferEnds: true)?.lowerBound, false,
+                       "the accurate test is unchanged")
+        // 320 Mbps: the leg's time ends first, so it measured the link.
+        let slow = settled(.compare, windows: 16, megabytes: 20, transferEnds: false)
+        XCTAssertEqual(slow?.kbps, 320_000)
+        XCTAssertEqual(slow?.lowerBound, false)
+        // The automatic test's legs, on 100 MB: 400 Mbps, then 160 Mbps.
+        XCTAssertEqual(settled(.quickCompare, windows: 4, megabytes: 25, transferEnds: true)?.lowerBound, true)
+        XCTAssertEqual(settled(.quickCompare, windows: 6, megabytes: 10, transferEnds: false)?.lowerBound, false)
+        // A transfer that ended short of its bytes proved no such thing.
+        XCTAssertEqual(settled(.compare, windows: 6, megabytes: 50, transferEnds: true)?.lowerBound, false)
+    }
+
     func testEveryProbeCase() throws {
         let cases = try XCTUnwrap(try probeVectors()["probe_cases"] as? [[String: Any]])
         XCTAssertFalse(cases.isEmpty)
@@ -213,6 +254,55 @@ final class BandwidthProbeDownloadTests: XCTestCase {
         XCTAssertEqual(result, .tooLittleData)
     }
 
+    /// The host that serves the bytes names the connection it measured in
+    /// `Silo-Connection-Receipt`, and the result carries what it said.
+    func testAMeasuredResultCarriesTheReceiptItsBytesCameWith() async throws {
+        // The first bytes are stamped at 0 and counted at 600 ms, in window
+        // 1; every later read is past that window's end, where its rate
+        // reaches the target and the test stops.
+        final class Clock: @unchecked Sendable {
+            private let lock = NSLock()
+            private var reads = 0
+            func read() -> Int {
+                lock.withLock {
+                    reads += 1
+                    return reads == 1 ? 0 : reads == 2 ? 600 : 1_001
+                }
+            }
+        }
+        let clock = Clock()
+        stub.route(StubURLProtocol.any) { _ in
+            .init(status: 200, headers: [BandwidthProbeDownload.receiptHeader: "receipt-1"],
+                  body: Data(count: 2_000_000), finishes: false)
+        }
+        let configuration = BandwidthProbeDownload.defaultConfiguration()
+        stub.install(into: configuration)
+        let probe = BandwidthProbeDownload(
+            mode: .quick(targetKbps: 100), configuration: configuration
+        ) { clock.read() }
+        guard case .measured(let measured, let receipt, _) = try await probe.measure(request()) else {
+            XCTFail("the window that reached the target is a result")
+            return
+        }
+        XCTAssertEqual(measured.kbps, 100)
+        XCTAssertEqual(receipt, "receipt-1")
+    }
+
+    /// A response with no receipt, an empty one, or one longer than the
+    /// report takes has none to return.
+    func testOnlyAReceiptTheReportCanCarryIsKept() throws {
+        func response(_ headers: [String: String]) throws -> URLResponse {
+            try XCTUnwrap(HTTPURLResponse(url: probeURL, statusCode: 200, httpVersion: nil, headerFields: headers))
+        }
+        let header = BandwidthProbeDownload.receiptHeader
+        XCTAssertEqual(BandwidthProbeDownload.receipt(in: try response([header: " receipt-1 "])), "receipt-1")
+        XCTAssertNil(BandwidthProbeDownload.receipt(in: try response([:])))
+        XCTAssertNil(BandwidthProbeDownload.receipt(in: try response([header: " "])))
+        let longest = String(repeating: "r", count: BandwidthProbeDownload.maxReceiptLength)
+        XCTAssertEqual(BandwidthProbeDownload.receipt(in: try response([header: longest])), longest)
+        XCTAssertNil(BandwidthProbeDownload.receipt(in: try response([header: longest + "r"])))
+    }
+
     func testCancellingTheCallerCancelsTheProbe() async throws {
         stub.route(StubURLProtocol.any) { _ in .init(status: 200, finishes: false) }
         let probe = download()
@@ -224,6 +314,46 @@ final class BandwidthProbeDownloadTests: XCTestCase {
             _ = try await task.value
             XCTFail("a cancelled probe has no result")
         } catch is CancellationError {}
+    }
+
+    func testRegularSampleCompletionBeforeRegistrationReturnsWithoutStartingARead() async {
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let task = session.dataTask(with: probeURL)
+        let reader = DirectConnectionsSample.Reader(maxBytes: 1_024)
+        // Deliver the completion first, as when cancellation wins the startup race.
+        reader.urlSession(session, task: task, didCompleteWithError: URLError(.cancelled))
+        let completed = expectation(description: "Reader returns the cancellation")
+        Task {
+            let outcome = await reader.run(task)
+            XCTAssertFalse(outcome.isMedia)
+            XCTAssertEqual(outcome.bytes, 0)
+            XCTAssertEqual(task.state, .suspended)
+            completed.fulfill()
+        }
+        await fulfillment(of: [completed], timeout: 2)
+    }
+
+    /// The regular sample carries the account's credentials, so a redirect
+    /// must not take them to another host.
+    func testRegularSampleDoesNotFollowARedirect() async throws {
+        let media = Data(count: Int(DirectConnectionsSample.minimumBytes))
+        let elsewhere = try LoopbackHTTPListener(status: 200, body: media)
+        let elsewherePort = try await elsewhere.start()
+        defer { elsewhere.stop() }
+        let server = try LoopbackHTTPListener(
+            status: 302, headers: ["Location": "http://127.0.0.1:\(elsewherePort)/media"])
+        let serverPort = try await server.start()
+        defer { server.stop() }
+
+        var request = URLRequest(url: try XCTUnwrap(URL(string: "http://127.0.0.1:\(serverPort)/media")))
+        request.setValue("synthetic", forHTTPHeaderField: "X-Profile-Token")
+        let sample = await DirectConnectionsSample.take(
+            request, maxBytes: DirectConnectionsSample.minimumBytes, maxMilliseconds: 5_000)
+
+        XCTAssertNil(sample)
+        XCTAssertEqual(server.requestLines().count, 1)
+        XCTAssertTrue(elsewhere.requestLines().isEmpty)
     }
 }
 
@@ -249,6 +379,7 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
         clock = ManualBufferingQualityClock()
         server = FakeProbeServer()
         scheduler = BandwidthProbeScheduler(server: server, clock: clock)
+        scheduler.planSummariesSent = {}
         scheduler.setForeground(true)
     }
 
@@ -406,6 +537,452 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
         await signIn()
         _ = await scheduler.runNow()
         XCTAssertEqual(server.modes, [.accurate])
+        XCTAssertEqual(server.directModes, [], "an account with no direct path measures one")
+    }
+
+    // MARK: The direct path
+
+    /// Where the account has a direct path, Test speed measures the regular
+    /// path and then the direct one, each on half the bytes. The direct
+    /// result goes to the server with its receipt, which is what files it
+    /// under the direct connection.
+    func testTestSpeedMeasuresTheRegularPathThenTheDirectOne() async {
+        server.automatic = false
+        server.offersDirect = true
+        server.result = .measured(
+            .init(kbps: 115_000, lowerBound: true, bytes: 7_187_500, durationMs: 500),
+            receipt: "regular-receipt", networkProtocol: "h2")
+        await signIn()
+        let outcome = await scheduler.runNow()
+
+        XCTAssertEqual(server.modes, [.compare])
+        XCTAssertEqual(server.directModes, [.compare])
+        XCTAssertEqual(server.receipts, ["regular-receipt", "direct-receipt"])
+        XCTAssertEqual(server.reports.map(\.kbps), [115_000, 80_000])
+        XCTAssertEqual(server.reports.map(\.manual), [true, true])
+        // The test's outcome is the regular path's, as without a direct one.
+        guard case .measured(let measurement) = outcome else { return XCTFail("\(outcome)") }
+        XCTAssertEqual(measurement.kbps, 115_000)
+        XCTAssertEqual(scheduler.probeReading?.kbps, 115_000, "rereading the regular connection keeps its result")
+        XCTAssertEqual(server.storedDirectProbe?.kbps, 80_000)
+        XCTAssertFalse(scheduler.directSpeedUnavailable)
+        XCTAssertEqual(scheduler.directReading?.kbps, 80_000)
+        XCTAssertEqual(scheduler.directReading?.source, .probe(transport: "wifi"))
+        // The Direct connections client is told of both.
+        XCTAssertEqual(server.recorded.map(\.path), [.regular, .direct])
+        XCTAssertEqual(server.recorded.map(\.networkProtocol), ["h2", "http/1.1"])
+        XCTAssertEqual(server.recorded.map(\.manual), [true, true])
+        XCTAssertEqual(server.recorded.last?.kbps, 80_000)
+        XCTAssertEqual(server.comparisons.map(\.comparison.regularKbps), [115_000])
+        // Another network has its own direct path, not yet measured.
+        scheduler.networkChanged(Self.otherWifi)
+        XCTAssertNil(scheduler.directReading)
+    }
+
+    func testATestSpeedWithNoDirectPathSaysSoAndFilesNothingForIt() async {
+        server.automatic = false
+        server.offersDirect = true
+        server.directResult = .unavailable(status: 0)
+        await signIn()
+        let outcome = await scheduler.runNow()
+
+        if case .measured = outcome {} else { XCTFail("the regular path was measured, not \(outcome)") }
+        XCTAssertTrue(scheduler.directSpeedUnavailable)
+        XCTAssertNil(scheduler.directReading)
+        XCTAssertEqual(server.reports.count, 1, "nothing is filed for the direct path")
+        XCTAssertEqual(server.recorded.map(\.path), [.regular])
+
+        // The next test that finds the path clears the note.
+        server.directResult = .measured(
+            .init(kbps: 80_000, lowerBound: false, bytes: 30_000_000, durationMs: 3_000), receipt: "direct-receipt")
+        _ = await scheduler.runNow()
+        XCTAssertFalse(scheduler.directSpeedUnavailable)
+    }
+
+    /// A download the server refused over a path that is there is a failed
+    /// test, not a missing path.
+    func testARefusedDirectDownloadIsNotCalledAMissingPath() async {
+        server.automatic = false
+        server.offersDirect = true
+        server.directResult = .unavailable(status: 503)
+        await signIn()
+        _ = await scheduler.runNow()
+        XCTAssertFalse(scheduler.directSpeedUnavailable)
+        XCTAssertNil(scheduler.directReading)
+        XCTAssertEqual(server.reports.count, 1)
+    }
+
+    /// Hold the scheduler's final read after the refusal. Settings can
+    /// display only the part of Retry-After left when the read finishes.
+    private func settingsAfterDirectRefusal(readDelay: TimeInterval) async -> SettingsViewModel {
+        server.automatic = false
+        server.offersDirect = true
+        server.directResult = .rateLimited(retryAfterSeconds: 10)
+        await signIn()
+        let settings = SettingsViewModel()
+        let reads = server.storedCount
+        server.holdsReads = true
+        let test = Task { await settings.testConnectionSpeed(using: scheduler) {} }
+        await expectEventually("the post-test connection read") { self.server.storedCount > reads }
+        await advance(seconds: readDelay)
+        server.releaseReads()
+        await test.value
+        return settings
+    }
+
+    func testSettingsShowsOnlyTheRemainingDirectWait() async {
+        let settings = await settingsAfterDirectRefusal(readDelay: 3.25)
+        XCTAssertEqual(scheduler.directRetryAfterSeconds, 6.75)
+        XCTAssertEqual(settings.connectionSpeedMessage.map { AppLanguage.string($0) },
+                       AppLanguage.string(SettingsViewModel.tryAgainMessage(seconds: 7)))
+    }
+
+    func testSettingsOmitsADirectWaitThatExpiredDuringTheRead() async {
+        let settings = await settingsAfterDirectRefusal(readDelay: 10)
+        XCTAssertNil(scheduler.directRetryAfterSeconds)
+        XCTAssertNil(settings.connectionSpeedMessage)
+    }
+
+    func testSettingsKeepsTheDirectWaitOnlyOnTheSameConnection() async {
+        server.automatic = false
+        server.offersDirect = true
+        server.directResult = .rateLimited(retryAfterSeconds: 10)
+        await signIn()
+        let settings = SettingsViewModel()
+        await settings.testConnectionSpeed(using: scheduler) {
+            settings.clearStaleDirectRetry(for: scheduler.connectionRevision)
+        }
+        XCTAssertEqual(settings.connectionSpeedMessage.map { AppLanguage.string($0) },
+                       AppLanguage.string(SettingsViewModel.tryAgainMessage(seconds: 10)))
+
+        scheduler.networkChanged(Self.otherWifi)
+        settings.clearStaleDirectRetry(for: scheduler.connectionRevision)
+        XCTAssertNil(settings.connectionSpeedMessage)
+
+        // The existing whole-test limit applies across networks.
+        server.result = .rateLimited(retryAfterSeconds: 30)
+        await settings.testConnectionSpeed(using: scheduler) {}
+        scheduler.networkChanged(Self.wifi)
+        settings.clearStaleDirectRetry(for: scheduler.connectionRevision)
+        XCTAssertEqual(settings.connectionSpeedMessage.map { AppLanguage.string($0) },
+                       AppLanguage.string(SettingsViewModel.tryAgainMessage(seconds: 30)))
+    }
+
+    /// A direct leg the server's rate limit refused says nothing about the
+    /// path. The earlier reading stays, nothing is filed or recorded for the
+    /// leg, and the scheduler keeps the wait for Settings to show.
+    func testARateLimitedDirectLegKeepsTheEarlierReadingAndFilesNothingForIt() async {
+        server.automatic = false
+        server.offersDirect = true
+        await signIn()
+        _ = await scheduler.runNow()
+        let earlier = scheduler.directReading
+        XCTAssertEqual(earlier?.kbps, 80_000)
+        XCTAssertNil(scheduler.directRetryAfterSeconds)
+
+        await advance(seconds: 60)
+        server.directResult = .rateLimited(retryAfterSeconds: 288)
+        let outcome = await scheduler.runNow()
+
+        if case .measured = outcome {} else { XCTFail("the regular path was measured, not \(outcome)") }
+        XCTAssertEqual(scheduler.directRetryAfterSeconds, 288)
+        XCTAssertFalse(scheduler.directSpeedUnavailable, "a refused test is not a missing path")
+        XCTAssertEqual(scheduler.directReading, earlier, "the earlier reading and its time")
+        XCTAssertEqual(server.reports.map(\.kbps), [115_000, 80_000, 115_000], "nothing is sent for the refused leg")
+        XCTAssertEqual(server.recorded.map(\.path), [.regular, .direct, .regular])
+
+        // The wait belongs to the test that was refused: one that never
+        // reaches its direct leg has none.
+        let regular = server.result
+        server.result = .rateLimited(retryAfterSeconds: 30)
+        let refused = await scheduler.runNow()
+        XCTAssertEqual(refused, .rateLimited(retryAfterSeconds: 30))
+        XCTAssertNil(scheduler.directRetryAfterSeconds)
+        XCTAssertEqual(scheduler.directReading, earlier)
+
+        server.result = regular
+        server.directResult = .measured(
+            .init(kbps: 60_000, lowerBound: false, bytes: 30_000_000, durationMs: 4_000), receipt: "direct-receipt")
+        _ = await scheduler.runNow()
+        XCTAssertNil(scheduler.directRetryAfterSeconds)
+        XCTAssertEqual(scheduler.directReading?.kbps, 60_000)
+    }
+
+    /// A leg the rate limit refused did not run: the line stays as the last
+    /// leg that ran left it. After a missing path that is "Direct
+    /// unavailable", and not the reading from before the path went missing.
+    func testARefusedDirectLegAfterAMissingPathLeavesTheLineAsItWas() async {
+        server.automatic = false
+        server.offersDirect = true
+        await signIn()
+        _ = await scheduler.runNow()
+        XCTAssertEqual(scheduler.directReading?.kbps, 80_000)
+
+        server.directResult = .unavailable(status: 0)
+        _ = await scheduler.runNow()
+        XCTAssertTrue(scheduler.directSpeedUnavailable)
+        XCTAssertNil(scheduler.directReading)
+
+        server.directResult = .rateLimited(retryAfterSeconds: 288)
+        _ = await scheduler.runNow()
+        XCTAssertTrue(scheduler.directSpeedUnavailable, "still what the last leg that ran found")
+        XCTAssertNil(scheduler.directReading)
+        XCTAssertEqual(scheduler.directRetryAfterSeconds, 288)
+
+        // Another network has no such finding.
+        scheduler.networkChanged(Self.otherWifi)
+        XCTAssertFalse(scheduler.directSpeedUnavailable)
+        XCTAssertNil(scheduler.directReading)
+        XCTAssertNil(scheduler.directRetryAfterSeconds, "the earlier network's retry message must not carry over")
+    }
+
+    /// A leg that could not be asked for (no token just then, the client
+    /// replaced, a fault in the bundle) never had or lacked a path. The line
+    /// stays as it was, whichever way that was, and nothing is filed.
+    func testADirectLegThatCouldNotBeAskedForLeavesTheLineAsItWas() async {
+        server.automatic = false
+        server.offersDirect = true
+        await signIn()
+        _ = await scheduler.runNow()
+        let earlier = scheduler.directReading
+        XCTAssertEqual(earlier?.kbps, 80_000)
+
+        await advance(seconds: 60)
+        server.directError = DirectSpeedTestNotStarted()
+        let outcome = await scheduler.runNow()
+        if case .measured = outcome {} else { XCTFail("the regular path was measured, not \(outcome)") }
+        XCTAssertEqual(scheduler.directReading, earlier, "the earlier reading and its time")
+        XCTAssertFalse(scheduler.directSpeedUnavailable)
+        XCTAssertNil(scheduler.directRetryAfterSeconds, "nothing was refused by the server")
+        XCTAssertEqual(server.reports.map(\.kbps), [115_000, 80_000, 115_000])
+        XCTAssertEqual(server.recorded.map(\.path), [.regular, .direct, .regular])
+
+        // And where the last leg that ran found no path, it still says so.
+        server.directError = nil
+        server.directResult = .unavailable(status: 0)
+        _ = await scheduler.runNow()
+        XCTAssertTrue(scheduler.directSpeedUnavailable)
+        server.directError = DirectSpeedTestNotStarted()
+        _ = await scheduler.runNow()
+        XCTAssertTrue(scheduler.directSpeedUnavailable)
+        XCTAssertNil(scheduler.directReading)
+    }
+
+    /// A leg that playback cut short did not run either. The line stays as
+    /// the last leg that ran left it, and takes nothing from the one cut.
+    func testADirectLegCutShortByPlaybackLeavesTheLineAsItWas() async {
+        server.automatic = false
+        server.offersDirect = true
+        server.directResult = .unavailable(status: 0)
+        await signIn()
+        _ = await scheduler.runNow()
+        XCTAssertTrue(scheduler.directSpeedUnavailable)
+
+        let player = NSObject()
+        server.directResult = .measured(
+            .init(kbps: 80_000, lowerBound: false, bytes: 30_000_000, durationMs: 3_000), receipt: "direct-receipt")
+        server.duringDirect = { [unowned self] in self.scheduler.playbackStarting(by: player) }
+        _ = await scheduler.runNow()
+        XCTAssertTrue(scheduler.directSpeedUnavailable)
+        XCTAssertNil(scheduler.directReading)
+        XCTAssertEqual(server.recorded.map(\.path), [.regular, .regular], "nothing is recorded for the leg cut short")
+        scheduler.playbackEnded(by: player)
+    }
+
+    /// With no earlier reading there is still none, and no missing path.
+    func testARateLimitedFirstDirectLegLeavesNoReading() async {
+        server.automatic = false
+        server.offersDirect = true
+        server.directResult = .rateLimited(retryAfterSeconds: 288)
+        await signIn()
+        _ = await scheduler.runNow()
+        XCTAssertNil(scheduler.directReading)
+        XCTAssertFalse(scheduler.directSpeedUnavailable)
+        XCTAssertEqual(scheduler.directRetryAfterSeconds, 288)
+        XCTAssertEqual(server.reports.count, 1)
+        XCTAssertEqual(server.recorded.map(\.path), [.regular])
+    }
+
+    /// Over the Local route the direct path carries nothing and its probe is
+    /// refused, so Test speed stays the one accurate test.
+    func testOverTheLocalRouteTestSpeedMeasuresOnePath() async {
+        server.automatic = false
+        server.offersDirect = true
+        scheduler.localRouteServerId = { "server" }
+        await signIn()
+        _ = await scheduler.runNow()
+        XCTAssertEqual(server.modes, [.accurate])
+        XCTAssertEqual(server.directModes, [])
+        XCTAssertFalse(scheduler.directSpeedUnavailable)
+    }
+
+    /// Without a receipt the server would file the result under the regular
+    /// path, so it is not sent. The client is still told what was measured.
+    func testADirectResultWithoutAReceiptIsNotSentToTheServer() async {
+        server.automatic = false
+        server.offersDirect = true
+        server.directResult = .measured(
+            .init(kbps: 80_000, lowerBound: false, bytes: 30_000_000, durationMs: 3_000), networkProtocol: "http/1.1")
+        await signIn()
+        _ = await scheduler.runNow()
+        XCTAssertEqual(server.reports.map(\.kbps), [115_000])
+        XCTAssertEqual(server.recorded.map(\.path), [.regular, .direct])
+    }
+
+    /// An automatic test with nothing to compare measures the regular path
+    /// only, and the client is told of it as a quick reading.
+    func testAnAutomaticTestWithNothingToCompareMeasuresTheRegularPath() async {
+        server.offersDirect = true
+        await signIn()
+        XCTAssertEqual(server.modes, [.quick(targetKbps: 115_000)])
+        XCTAssertEqual(server.directModes, [])
+        XCTAssertEqual(server.recorded.map(\.path), [.regular])
+        XCTAssertEqual(server.recorded.map(\.manual), [false])
+    }
+
+    /// Where nothing compared the paths lately, an automatic test measures
+    /// both even with a current reading, neither stopping at the target.
+    func testAnAutomaticTestComparesThePathsWhereNothingDidLately() async {
+        server.needsComparison = true
+        server.stored.probe = probe(kbps: 300_000, ageDays: 1)
+        server.result = .measured(
+            .init(kbps: 484_000, lowerBound: false, bytes: 60_500_000, durationMs: 1_000),
+            receipt: "regular-receipt", networkProtocol: "h2")
+        await signIn()
+        XCTAssertEqual(server.modes, [.quickCompare])
+        XCTAssertEqual(server.directModes, [.quickCompare])
+        XCTAssertEqual(server.reports.map(\.manual), [false, false])
+        XCTAssertEqual(server.recorded.map(\.manual), [false, false])
+        XCTAssertEqual(server.comparisons.map(\.network), [Self.wifi.key])
+        XCTAssertEqual(server.comparisons.first?.comparison.regularKbps, 484_000)
+        XCTAssertEqual(server.comparisons.first?.comparison.directKbps, 80_000)
+        XCTAssertEqual(server.comparisons.first?.comparison.prefersRegular, true)
+    }
+
+    /// A path that is still coming up holds no ordinary test back.
+    func testTheOrdinaryTestRunsBeforeTheWaitForADirectPath() async {
+        server.needsComparison = true
+        server.directPathIsUp = false
+        await signIn()
+        XCTAssertEqual(server.modes, [.quick(targetKbps: 115_000), .quickCompare])
+        XCTAssertEqual(server.directModes, [.quickCompare])
+    }
+
+    /// A direct leg that measured nothing leaves nothing to go by. The next
+    /// return to the app does not spend the data again, a later one does.
+    func testAComparisonThatFailedIsNotRepeatedAtOnce() async {
+        server.needsComparison = true
+        server.stored.probe = probe(kbps: 300_000, ageDays: 1)
+        server.directResult = .tooLittleData
+        await signIn()
+        XCTAssertEqual(server.directModes.count, 1)
+        XCTAssertEqual(server.comparisons.count, 0)
+
+        await returnToTheApp()
+        XCTAssertEqual(server.directModes.count, 1)
+        await advance(seconds: BandwidthProbeScheduler.comparisonRetryInterval)
+        await returnToTheApp()
+        XCTAssertEqual(server.directModes.count, 2)
+
+        scheduler.networkChanged(Self.otherWifi)
+        await advance(seconds: BandwidthProbeScheduler.startDelay)
+        XCTAssertEqual(server.directModes.count, 3, "another network")
+    }
+
+    private func returnToTheApp() async {
+        scheduler.setForeground(false)
+        scheduler.setForeground(true)
+        await advance(seconds: BandwidthProbeScheduler.startDelay)
+    }
+
+    /// The test starts seconds after the app opens, when a viewer often
+    /// presses Play. A comparison that Play cut short runs again after it.
+    func testAComparisonCutShortByPlaybackRunsAgainAfterIt() async {
+        server.needsComparison = true
+        server.stored.probe = probe(kbps: 300_000, ageDays: 1)
+        let player = NSObject()
+        server.duringDirect = { [unowned self] in self.scheduler.playbackStarting(by: player) }
+        await signIn()
+        XCTAssertEqual(server.directModes.count, 1)
+        XCTAssertEqual(server.comparisons.count, 0)
+
+        server.duringDirect = nil
+        scheduler.playbackEnded(by: player)
+        await advance(seconds: 0)
+        await advance(seconds: BandwidthProbeScheduler.playbackQuietPeriod)
+        await advance(seconds: BandwidthProbeScheduler.startDelay)
+        XCTAssertEqual(server.comparisons.count, 1)
+    }
+
+    /// Playback the server limited is checked as it ends, inside the quiet
+    /// period. The comparison still runs after it.
+    func testAComparisonRunsAfterConstrainedPlayback() async {
+        server.needsComparison = true
+        server.stored.probe = probe(kbps: 300_000, ageDays: 1)
+        let player = NSObject()
+        server.duringDirect = { [unowned self] in self.scheduler.playbackStarting(by: player) }
+        await signIn()
+        server.duringDirect = nil
+        scheduler.noteConstrainedPlayback()
+        scheduler.playbackEnded(by: player)
+        await advance(seconds: BandwidthProbeScheduler.startDelay)
+        XCTAssertEqual(server.comparisons.count, 0, "the quiet period holds it")
+        await advance(seconds: BandwidthProbeScheduler.playbackQuietPeriod)
+        await advance(seconds: BandwidthProbeScheduler.startDelay)
+        XCTAssertEqual(server.comparisons.count, 1)
+    }
+
+    /// The server holds tests after it learned a limit, which the result of
+    /// one could lift.
+    func testTheServersHoldOnTestsAppliesToAComparison() async {
+        server.needsComparison = true
+        server.stored.retestAfter = clock.now.addingTimeInterval(600)
+        await signIn()
+        XCTAssertEqual(server.modes, [])
+        XCTAssertEqual(server.directModes, [])
+        await advance(seconds: 600)
+        await advance(seconds: BandwidthProbeScheduler.startDelay)
+        XCTAssertEqual(server.directModes, [.quickCompare])
+    }
+
+    /// A result the server refused is kept nowhere, so no start goes by it.
+    func testAComparisonTheServerRefusedIsNotKept() async {
+        server.needsComparison = true
+        server.reportResult = .refused
+        await signIn()
+        XCTAssertEqual(server.directModes, [.quickCompare])
+        XCTAssertEqual(server.comparisons.count, 0)
+    }
+
+    /// The setting is read again just before a test, whose data is spent
+    /// without the viewer asking.
+    func testAnAutomaticTestDoesNotRunOnceTheAdminTurnedThemOff() async {
+        server.needsComparison = true
+        server.duringNeedsComparison = { [unowned self] in
+            // The look has read the setting; only the test itself reads it again.
+            self.server.turnsAutomaticOffAfterReads = 1
+        }
+        await signIn()
+        XCTAssertEqual(server.modes, [])
+        XCTAssertEqual(server.directModes, [])
+    }
+
+    func testNoAutomaticComparisonWhereTheAdminTurnedAutomaticTestsOff() async {
+        server.automatic = false
+        server.needsComparison = true
+        await signIn()
+        XCTAssertEqual(server.modes, [])
+        XCTAssertEqual(server.directModes, [])
+    }
+
+    func testANetworkChangeDuringTheDirectLegFilesNothingForIt() async {
+        server.automatic = false
+        server.offersDirect = true
+        await signIn()
+        server.duringDirect = { [unowned self] in self.scheduler.networkChanged(Self.otherWifi) }
+        _ = await scheduler.runNow()
+        XCTAssertEqual(server.reports.map(\.kbps), [115_000])
+        XCTAssertEqual(server.recorded.map(\.path), [.regular])
     }
 
     /// A start in the first seconds sends the server's reading.
@@ -688,6 +1265,36 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
         XCTAssertEqual(scheduler.probeReading?.kbps, 115_000, "but it still describes this connection")
     }
 
+    /// The receipt a download came with goes back with its result, so the
+    /// server files the result under the connection that carried the bytes.
+    /// A device that holds a Direct connections enrollment is refused
+    /// without it.
+    func testAResultIsReportedWithTheReceiptItsDownloadCameWith() async {
+        server.automatic = false
+        await signIn()
+        let measured = BandwidthProbeMeter.Measurement(kbps: 48_000, lowerBound: false, bytes: 6_000_000, durationMs: 1_000)
+        server.result = .measured(measured, receipt: "receipt-1")
+        _ = await scheduler.runNow()
+        server.result = .measured(measured)
+        _ = await scheduler.runNow()
+        XCTAssertEqual(server.receipts, ["receipt-1", nil])
+    }
+
+    /// The member is sent only with a receipt: a server that issues none may
+    /// not know it, and would refuse a body that names it.
+    func testTheReportNamesAReceiptOnlyWhenItHasOne() throws {
+        func body(receipt: String?) throws -> [String: Any] {
+            let result = APIv2PlaybackBandwidthProbeResult(
+                kbps: 48_000, bytes: 6_000_000, durationMs: 1_000, transport: "wifi", lowerBound: false,
+                connectionReceipt: receipt)
+            let data = try APIv2Client.snakeCaseEncoder.encode(result)
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        }
+        XCTAssertEqual(try body(receipt: "receipt-1")["connection_receipt"] as? String, "receipt-1")
+        XCTAssertNil(try body(receipt: nil)["connection_receipt"])
+        XCTAssertEqual(Set(try body(receipt: nil).keys), ["kbps", "bytes", "duration_ms", "transport"])
+    }
+
     /// A report still waiting when the network changes keeps nothing for the
     /// network it measured: the new network's readings stay as they are.
     func testAReportThatOutlivesItsNetworkKeepsNothing() async {
@@ -829,6 +1436,282 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
         scheduler.setActiveServer(nil)
         XCTAssertNil(scheduler.freshEstimateKbps(), "they belonged to that server")
     }
+
+    func testRetestAfterDefersEarlyProbingAndWakesUpWhenDue() async {
+        server.targetKbps = 50_000
+        let deadline = clock.now.addingTimeInterval(15 * 60)
+        server.stored = BandwidthStoredReadings(
+            probe: BandwidthReading(
+                kbps: 10_000,
+                lowerBound: false,
+                measuredAt: clock.now.addingTimeInterval(-15 * 60),
+                source: .probe(transport: "wifi")
+            ),
+            playbackSample: nil,
+            learnedLimitPresent: false,
+            retestAfter: deadline
+        )
+        scheduler.networkChanged(Self.wifi)
+        scheduler.setActiveServer("server")
+        await advance(seconds: 60)
+        XCTAssertEqual(server.modes, [], "must not probe before retest_after")
+
+        // Advance past retest_after + start delay: wakeup fires and probes.
+        await advance(seconds: 15 * 60 + 6)
+        XCTAssertEqual(server.modes, [.quick(targetKbps: 50_000)])
+    }
+
+    /// Clean playback that outgrew the cached settled probe replaces it with
+    /// its headroom, a lower bound measured now, so the next start sends the
+    /// headroom rather than the stale slow rate. A later read that returns the
+    /// server's older copy keeps it; the server's own replacement, once the
+    /// summary reaches it, is newer and is adopted.
+    func testPlaybackRecoveryReplacesAnOutgrownProbeWithItsHeadroom() async {
+        server.targetKbps = 50_000
+        server.stored = BandwidthStoredReadings(
+            probe: probe(kbps: 10_000, ageDays: 10.0 / (24 * 60)),
+            playbackSample: nil,
+            learnedLimitPresent: true,
+            retestAfter: clock.now.addingTimeInterval(20 * 60)
+        )
+        scheduler.networkChanged(Self.wifi)
+        scheduler.setActiveServer("server")
+        await advance(seconds: 1)
+        XCTAssertEqual(scheduler.freshEstimateKbps(), 10_000)
+
+        scheduler.notePlaybackRecovery(headroomKbps: 40_000, cleanPlayedMs: 180_000)
+        XCTAssertEqual(scheduler.probeReading, BandwidthReading(
+            kbps: 40_000, lowerBound: true, measuredAt: clock.now, source: .probe(transport: "wifi")
+        ))
+        XCTAssertEqual(scheduler.freshEstimateKbps(), 40_000)
+
+        // Playback exits while constrained: the check's read returns the
+        // server's stale copy, which is older than the replacement.
+        let player = NSObject()
+        scheduler.playbackStarting(by: player)
+        await advance(seconds: 120)
+        let readsBefore = server.storedCount
+        scheduler.playbackEnded(by: player)
+        await advance(seconds: 1)
+        XCTAssertGreaterThan(server.storedCount, readsBefore)
+        XCTAssertEqual(scheduler.freshEstimateKbps(), 40_000)
+
+        server.stored.probe = probe(kbps: 40_000, lowerBound: true, ageDays: 0)
+        scheduler.setForeground(false)
+        scheduler.setForeground(true)
+        await advance(seconds: 1)
+        XCTAssertEqual(scheduler.probeReading, server.stored.probe, "the server's replacement, as it stored it")
+    }
+
+    /// Only an outgrown settled probe is replaced: one measured before the
+    /// clean window began, below the target, with headroom of at least
+    /// ceil(1.25 x) its rate, after 2 minutes of clean playback.
+    func testPlaybackRecoveryReplacesOnlyAnOutgrownSettledProbe() async {
+        func recovered(
+            probe stale: BandwidthReading, target: Int? = 50_000, headroom: Int, cleanPlayedMs: Int = 180_000
+        ) async -> BandwidthReading? {
+            let server = FakeProbeServer()
+            server.targetKbps = target
+            server.stored = BandwidthStoredReadings(probe: stale)
+            let scheduler = BandwidthProbeScheduler(server: server, clock: clock)
+            scheduler.planSummariesSent = {}
+            scheduler.setForeground(true)
+            scheduler.networkChanged(Self.wifi)
+            scheduler.setActiveServer("server")
+            for _ in 0..<50 { await Task.yield() }
+            scheduler.notePlaybackRecovery(headroomKbps: headroom, cleanPlayedMs: cleanPlayedMs)
+            return scheduler.probeReading
+        }
+        let stale = probe(kbps: 10_000, ageDays: 10.0 / (24 * 60))
+        let replaced = await recovered(probe: stale, headroom: 12_500)
+        XCTAssertEqual(replaced?.kbps, 12_500, "ceil(1.25 x 10000) is enough")
+        XCTAssertEqual(replaced?.lowerBound, true)
+        let unknownTarget = await recovered(probe: stale, target: nil, headroom: 12_500)
+        XCTAssertEqual(unknownTarget?.kbps, 12_500, "with no target there is none to reach")
+
+        let short = await recovered(probe: stale, headroom: 12_499)
+        XCTAssertEqual(short, stale, "headroom under 1.25 x")
+        let early = await recovered(probe: stale, headroom: 40_000, cleanPlayedMs: 119_999)
+        XCTAssertEqual(early, stale, "under 2 minutes of clean playback")
+        let inWindow = await recovered(probe: stale, headroom: 40_000, cleanPlayedMs: 11 * 60_000)
+        XCTAssertEqual(inWindow, stale, "measured inside the clean window")
+        let atTarget = probe(kbps: 50_000, ageDays: 10.0 / (24 * 60))
+        let reached = await recovered(probe: atTarget, headroom: 80_000)
+        XCTAssertEqual(reached, atTarget, "a probe at the target is not outgrown")
+        let bound = probe(kbps: 10_000, lowerBound: true, ageDays: 10.0 / (24 * 60))
+        let lowerBound = await recovered(probe: bound, headroom: 40_000)
+        XCTAssertEqual(lowerBound, bound, "a lower bound is not a settled rate")
+    }
+
+    /// A connection read waits for the plan summaries on their way: one can
+    /// carry headroom that changes what the server answers.
+    func testAConnectionReadWaitsForThePlanSummariesOnTheirWay() async {
+        final class Gate {
+            var waiting: CheckedContinuation<Void, Never>?
+            var passed = false
+        }
+        let gate = Gate()
+        scheduler.planSummariesSent = {
+            await withCheckedContinuation { gate.waiting = $0 }
+            gate.passed = true
+        }
+        scheduler.networkChanged(Self.wifi)
+        scheduler.setActiveServer("server")
+        await advance(seconds: 1)
+        XCTAssertNotNil(gate.waiting)
+        XCTAssertEqual(server.storedCount, 0, "the read waits for the summaries")
+
+        gate.waiting?.resume()
+        await advance(seconds: 1)
+        XCTAssertTrue(gate.passed)
+        XCTAssertEqual(server.storedCount, 1)
+        XCTAssertEqual(scheduler.freshEstimateKbps(), nil, "nothing stored yet")
+    }
+
+    func testPlaybackRecoveryIgnoresStaleScopeAfterLocalRouteChange() async {
+        var local: String? = nil
+        scheduler.localRouteServerId = { local }
+        server.targetKbps = 50_000
+        server.stored = BandwidthStoredReadings(
+            probe: BandwidthReading(
+                kbps: 10_000,
+                lowerBound: false,
+                measuredAt: clock.now.addingTimeInterval(-10 * 60),
+                source: .probe(transport: "wifi")
+            ),
+            playbackSample: nil,
+            learnedLimitPresent: true,
+            retestAfter: clock.now.addingTimeInterval(20 * 60)
+        )
+        scheduler.networkChanged(Self.wifi)
+        scheduler.setActiveServer("server")
+        await advance(seconds: 1)
+        let remoteScope = scheduler.recoveryScope()
+        XCTAssertNotNil(remoteScope)
+
+        // Local route comes up mid-playback and loads its own cached probe.
+        server.stored.probe = BandwidthReading(
+            kbps: 12_000,
+            lowerBound: false,
+            measuredAt: clock.now.addingTimeInterval(-10 * 60),
+            source: .probe(transport: "wifi")
+        )
+        local = "server"
+        scheduler.localRouteChanged()
+        await advance(seconds: 1)
+        XCTAssertEqual(scheduler.freshEstimateKbps(), 12_000)
+
+        // Recovery from the outgoing remote plan must not clear the local route's probe.
+        scheduler.notePlaybackRecovery(headroomKbps: 40_000, cleanPlayedMs: 180_000, scope: remoteScope)
+        XCTAssertEqual(scheduler.freshEstimateKbps(), 12_000)
+    }
+
+    func testDueRetestBlockedByQuietPeriodWakesWhenQuietPeriodEnds() async {
+        server.targetKbps = 50_000
+        server.stored = BandwidthStoredReadings(
+            probe: BandwidthReading(
+                kbps: 10_000,
+                lowerBound: false,
+                measuredAt: clock.now.addingTimeInterval(-35 * 60),
+                source: .probe(transport: "wifi")
+            ),
+            playbackSample: nil,
+            learnedLimitPresent: true,
+            retestAfter: clock.now.addingTimeInterval(-60)
+        )
+        let player = NSObject()
+        scheduler.networkChanged(Self.wifi)
+        scheduler.setActiveServer("server")
+        scheduler.playbackStarting(by: player)
+        await advance(seconds: 10)
+        XCTAssertEqual(server.modes, [], "active playback holds probes off")
+
+        // Playback ends at t=10s while still inside the 60s quiet period (ends at t=60s).
+        scheduler.playbackEnded(by: player)
+        await advance(seconds: 10) // t=20s: look() runs and is rejected by playbackQuietPeriod
+        XCTAssertEqual(server.modes, [], "must stay quiet during playbackQuietPeriod")
+        await advance(seconds: 39) // t=59s
+        XCTAssertEqual(server.modes, [], "must stay quiet until playbackQuietPeriod expires")
+
+        // Advance past t=60s + startDelay (5s): quiet-period wakeup fires and probes.
+        await advance(seconds: 7) // t=66s
+        XCTAssertEqual(server.modes, [.quick(targetKbps: 50_000)])
+    }
+
+    func testFutureRetestInsideQuietPeriodWakesWhenQuietPeriodEnds() async {
+        server.targetKbps = 50_000
+        server.stored = BandwidthStoredReadings(
+            probe: BandwidthReading(
+                kbps: 10_000,
+                lowerBound: false,
+                measuredAt: clock.now.addingTimeInterval(-30 * 60),
+                source: .probe(transport: "wifi")
+            ),
+            playbackSample: nil,
+            learnedLimitPresent: true,
+            retestAfter: clock.now.addingTimeInterval(12)
+        )
+        let player = NSObject()
+        scheduler.networkChanged(Self.wifi)
+        scheduler.setActiveServer("server")
+        scheduler.playbackStarting(by: player)
+        await advance(seconds: 10)
+        scheduler.playbackEnded(by: player)
+
+        // Deadline passes at t=12s during the 60s quiet period; must not probe early.
+        await advance(seconds: 10) // t=20s
+        XCTAssertEqual(server.modes, [])
+        await advance(seconds: 39) // t=59s
+        XCTAssertEqual(server.modes, [])
+
+        // Quiet period expires at t=60s; wakeup runs check() and probes after startDelay.
+        await advance(seconds: 7) // t=66s
+        XCTAssertEqual(server.modes, [.quick(targetKbps: 50_000)])
+    }
+
+    func testConstrainedAutomaticProbeRearmsRetestTimer() async {
+        server.targetKbps = 50_000
+        server.stored = BandwidthStoredReadings(
+            probe: BandwidthReading(
+                kbps: 10_000,
+                lowerBound: false,
+                measuredAt: clock.now.addingTimeInterval(-20 * 60),
+                source: .probe(transport: "wifi")
+            ),
+            playbackSample: nil,
+            learnedLimitPresent: true,
+            retestAfter: clock.now.addingTimeInterval(10 * 60)
+        )
+        // First automatic probe still measures below target, so the server advances retest_after by 30m.
+        server.result = .measured(.init(kbps: 12_000, lowerBound: false, bytes: 4_500_000, durationMs: 3_000))
+        let clock = self.clock!
+        let server = self.server!
+        server.duringReport = {
+            server.stored.retestAfter = clock.now.addingTimeInterval(30 * 60)
+        }
+
+        scheduler.networkChanged(Self.wifi)
+        scheduler.setActiveServer("server")
+        await advance(seconds: 10 * 60 + 6)
+        XCTAssertEqual(server.modes, [.quick(targetKbps: 50_000)])
+
+        // Must stay quiet until the server's updated 30-minute retest_after.
+        await advance(seconds: 29 * 60)
+        XCTAssertEqual(server.modes.count, 1, "must not probe before the updated retest_after")
+
+        // Next probe succeeds at target and clears retest_after on the server.
+        server.result = .measured(.init(kbps: 50_000, lowerBound: true, bytes: 6_250_000, durationMs: 1_000))
+        server.duringReport = {
+            server.stored.retestAfter = nil
+            server.stored.learnedLimitPresent = false
+        }
+        await advance(seconds: 60 + 6)
+        XCTAssertEqual(server.modes.count, 2, "re-armed retestTimer must fire at the new retest_after")
+
+        // Once recovered and retest_after is cleared, no further periodic probes run.
+        await advance(seconds: 40 * 60)
+        XCTAssertEqual(server.modes.count, 2)
+    }
 }
 
 /// A probe server whose answers the test sets. Main-actor isolated, so a
@@ -836,7 +1719,7 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
 /// the real one, it keeps the latest result it is sent, and a Test speed
 /// result clears its playback sample.
 @MainActor
-private final class FakeProbeServer: BandwidthProbeServer {
+final class FakeProbeServer: BandwidthProbeServer {
     var result: BandwidthProbeResult = .measured(.init(kbps: 115_000, lowerBound: true, bytes: 7_187_500, durationMs: 500))
     /// The download never ends until cancelled.
     var hangs = false
@@ -847,10 +1730,12 @@ private final class FakeProbeServer: BandwidthProbeServer {
     /// The server the speed test belongs to.
     var serverId = "server"
     var stored = BandwidthStoredReadings.none
+    private(set) var storedDirectProbe: BandwidthReading?
     private(set) var storedCount = 0
     private(set) var targetCount = 0
     private(set) var modes: [BandwidthProbeMeter.Mode] = []
     private(set) var reports: [BandwidthMeasurement] = []
+    private(set) var receipts: [String?] = []
 
     struct ReadFailed: Error {}
     /// The capability read throws.
@@ -862,6 +1747,10 @@ private final class FakeProbeServer: BandwidthProbeServer {
         targetCount += 1
         if targetFails { throw ReadFailed() }
         guard hasTarget else { return nil }
+        if let left = turnsAutomaticOffAfterReads {
+            if left == 0 { automatic = false }
+            turnsAutomaticOffAfterReads = left == 0 ? nil : left - 1
+        }
         return BandwidthProbeTarget(
             url: URL(string: "https://silo.example/api/v2/playback/bandwidth-probe")!,
             targetKbps: targetKbps,
@@ -910,14 +1799,64 @@ private final class FakeProbeServer: BandwidthProbeServer {
         return result
     }
 
+    /// Whether the account has a direct path to measure after the regular one.
+    var offersDirect = false
+    var directResult: BandwidthProbeResult = .measured(
+        .init(kbps: 80_000, lowerBound: false, bytes: 30_000_000, durationMs: 3_000),
+        receipt: "direct-receipt", networkProtocol: "http/1.1")
+    private(set) var directModes: [BandwidthProbeMeter.Mode] = []
+    private(set) var recorded: [DirectSpeedTestReading] = []
+    /// Runs while the direct download waits for its answer.
+    var duringDirect: (@MainActor () -> Void)?
+
+    func measuresDirect(_ target: BandwidthProbeTarget) async -> Bool { offersDirect }
+
+    /// Nothing compared the two paths on this network lately.
+    var needsComparison = false
+    private(set) var comparisons: [(comparison: DirectRouteComparison, network: String)] = []
+
+    var duringNeedsComparison: (@MainActor () -> Void)?
+    /// Automatic tests go off once the settings were read this often again.
+    var turnsAutomaticOffAfterReads: Int?
+    /// Otherwise it comes up only for a caller that waits.
+    var directPathIsUp = true
+
+    func needsRouteComparison(_ target: BandwidthProbeTarget, network: String, waitsForPath: Bool) async -> Bool {
+        duringNeedsComparison?()
+        duringNeedsComparison = nil
+        return needsComparison && (directPathIsUp || waitsForPath)
+    }
+
+    func record(_ comparison: DirectRouteComparison, network: String, for target: BandwidthProbeTarget) async {
+        comparisons.append((comparison, network))
+    }
+
+    /// What the direct leg throws in place of a result.
+    var directError: Error?
+
+    func measureDirect(_ target: BandwidthProbeTarget, mode: BandwidthProbeMeter.Mode) async throws -> BandwidthProbeResult {
+        directModes.append(mode)
+        duringDirect?()
+        if let directError { throw directError }
+        return directResult
+    }
+
+    func record(_ reading: DirectSpeedTestReading, for target: BandwidthProbeTarget) async {
+        recorded.append(reading)
+    }
+
     var reportResult = BandwidthReportResult.stored
     /// Runs while the report waits for its answer.
     var duringReport: (@MainActor () -> Void)?
 
-    func report(_ measurement: BandwidthMeasurement, to target: BandwidthProbeTarget) async -> BandwidthReportResult {
+    func report(_ measurement: BandwidthMeasurement, receipt: String?,
+                to target: BandwidthProbeTarget) async -> BandwidthReportResult {
         reports.append(measurement)
-        if let duringReport { await duringReport() }
-        if reportResult == .stored {
+        receipts.append(receipt)
+        duringReport?()
+        if reportResult == .stored, receipt == "direct-receipt" {
+            storedDirectProbe = measurement.reading
+        } else if reportResult == .stored {
             stored.probe = measurement.reading
             if measurement.manual { stored.playbackSample = nil }
         }
@@ -956,6 +1895,17 @@ final class ConnectionSpeedTextTests: XCTestCase {
             VM.playbackSampleText(kbps: 51_200, measuredAt: measured, now: measured.addingTimeInterval(2 * 3_600)),
             "Faster than 51 Mbps · seen during playback 2 hours ago"
         )
+    }
+
+    /// The direct path's line: its speed worded as the regular path's, or
+    /// that the last test found no direct path. Nothing before a test.
+    func testTheDirectSpeedLine() {
+        let now = measured.addingTimeInterval(180)
+        let reading = BandwidthReading(kbps: 80_000, lowerBound: true, measuredAt: measured, source: .probe(transport: "wifi"))
+        XCTAssertNil(VM.directSpeedText(reading: nil, unavailable: false, now: now))
+        XCTAssertEqual(VM.directSpeedText(reading: reading, unavailable: false, now: now),
+                       "Faster than 80 Mbps · measured 3 minutes ago on Wi-Fi")
+        XCTAssertEqual(VM.directSpeedText(reading: reading, unavailable: true, now: now), "Direct unavailable")
     }
 
     /// Rounded down, so a lower bound or the budget never overstates the
@@ -1008,5 +1958,174 @@ final class ConnectionSpeedTextTests: XCTestCase {
         )
         XCTAssertNil(VM.connectionSpeedSkippedText(network: home, cellularQualityApplies: true))
         XCTAssertNil(VM.connectionSpeedSkippedText(network: .offline, cellularQualityApplies: true))
+    }
+}
+
+/// The download of the Direct gateway's speed test URL: a loopback URL with
+/// its token in its path, which the gateway ends ten seconds after handing
+/// it out. The listeners are real, because where a request goes (to its
+/// host or to a proxy) and what a connection that closes under a body looks
+/// like are both decided below `URLProtocol`.
+final class BandwidthProbeGatewayDownloadTests: XCTestCase {
+    private let token = String(repeating: "7", count: 32)
+
+    private func gatewayRequest(port: Int) -> URLRequest {
+        URLRequest(url: URL(string: "http://127.0.0.1:\(port)/d/\(token)/api/v2/playback/bandwidth-probe?size=500000000")!)
+    }
+
+    /// A gateway that promises a whole test's bytes, sends for `seconds`,
+    /// then closes the connection.
+    private func cuttingGateway(after seconds: TimeInterval) throws -> LoopbackHTTPListener {
+        try LoopbackHTTPListener(
+            sending: Data(count: 65_536), for: seconds, of: BandwidthProbe.compareBytes,
+            headers: [BandwidthProbeDownload.receiptHeader: "receipt-1"])
+    }
+
+    /// The device's own proxy, as a session finds it in its configuration.
+    private func configuration(withProxyOn port: Int) -> URLSessionConfiguration {
+        let configuration = BandwidthProbeDownload.defaultConfiguration()
+        configuration.connectionProxyDictionary = ["HTTPEnable": 1, "HTTPProxy": "127.0.0.1", "HTTPPort": port]
+        return configuration
+    }
+
+    private func target() -> BandwidthProbeTarget {
+        BandwidthProbeTarget(
+            url: URL(string: "https://silo.example/api/v2/playback/bandwidth-probe")!,
+            targetKbps: nil, automatic: true, maxAge: 3_600,
+            auth: CapturedOrdinaryRequestAuth(
+                account: RefreshAccountIdentity(serverId: "server-1", serverURL: "https://silo.example",
+                                                credentialGenerationID: UUID()),
+                credentialOwner: .persistentServer(serverId: "server-1"),
+                accessToken: "token", profileId: "p-1", profileToken: nil))
+    }
+
+    // MARK: A transfer the gateway cuts
+
+    /// Windows 1 to 3 count: the first is the ramp, and the one the cut
+    /// came in is not complete.
+    func testACutTransferReportsItsCompleteWindowsAsALowerBound() {
+        var meter = BandwidthProbeMeter(mode: .compare)
+        for window in 0..<4 { meter.receive(1_000_000, at: window * 500 + 10) }
+        meter.receive(500_000, at: 2_050)
+        meter.transferCut(at: 2_100)
+        XCTAssertEqual(meter.result, .init(kbps: 16_000, lowerBound: true, bytes: 3_000_000, durationMs: 1_500))
+    }
+
+    /// Two complete windows after the first are the least a rate is taken
+    /// from: what the quick test settles on.
+    func testACutTransferThatFilledTooFewWindowsReportsNothing() {
+        XCTAssertEqual(BandwidthProbeMeter.cutFloorWindows, BandwidthProbe.quickSettleWindows)
+        func cut(at t: Int) -> BandwidthProbeMeter.Measurement? {
+            var meter = BandwidthProbeMeter(mode: .compare)
+            for window in 0..<3 { meter.receive(1_000_000, at: window * 500 + 10) }
+            meter.transferCut(at: t)
+            return meter.result
+        }
+        XCTAssertNil(cut(at: 1_499), "one complete window after the first")
+        XCTAssertEqual(cut(at: 1_500), .init(kbps: 16_000, lowerBound: true, bytes: 2_000_000, durationMs: 1_000))
+    }
+
+    /// A test that stopped at its own limit has its rate. What becomes of
+    /// the connection after that changes nothing.
+    func testACutAfterTheTestStoppedChangesNothing() {
+        var meter = BandwidthProbeMeter(mode: .compare)
+        for window in 0..<16 { meter.receive(1_000_000, at: window * 500 + 10) }
+        meter.advance(to: BandwidthProbe.compareMaxMs)
+        let settled = meter.result
+        XCTAssertEqual(settled?.lowerBound, false)
+        meter.transferCut(at: 9_000)
+        XCTAssertEqual(meter.result, settled)
+    }
+
+    /// Cut after one complete window past the first: under the floor.
+    func testAGatewayDownloadCutTooEarlyMeasuredNothing() async throws {
+        let gateway = try cuttingGateway(after: 1.15)
+        let port = try await gateway.start()
+        defer { gateway.stop() }
+        let result = try await BandwidthProbeDownload.overGateway(mode: .compare).measure(gatewayRequest(port: port))
+        if case .measured = result { XCTFail("one complete window after the first is no rate, got \(result)") }
+    }
+
+    /// The caller's configuration keeps its proxy: the regular leg, which
+    /// may share it, still goes the device's way.
+    func testTheGatewaysDownloadLeavesTheCallersConfigurationAlone() {
+        let shared = configuration(withProxyOn: 8_080)
+        _ = BandwidthProbeDownload.overGateway(mode: .compare, base: shared)
+        XCTAssertEqual(shared.connectionProxyDictionary?["HTTPPort"] as? Int, 8_080)
+    }
+
+    /// On the regular path a connection that drops is a failed test, as
+    /// before: nothing there ends a download on purpose.
+    func testADownloadOnTheRegularPathCutMidTransferStillFails() async throws {
+        let origin = try cuttingGateway(after: 2.3)
+        let port = try await origin.start()
+        defer { origin.stop() }
+        let result = try await BandwidthProbeDownload(mode: .compare).measure(gatewayRequest(port: port))
+        guard case .networkError = result else {
+            XCTFail("a dropped connection is a failed test, got \(result)")
+            return
+        }
+    }
+
+    // MARK: A device proxy
+
+    /// A configured HTTP proxy is sent every URL it carries, loopback ones
+    /// too. The gateway's URL holds its token in its path, so its download
+    /// uses no proxy.
+    func testAGatewayDownloadGoesPastAConfiguredProxy() async throws {
+        let gateway = try LoopbackHTTPListener(status: 200, body: Data(count: 1_024))
+        let proxy = try LoopbackHTTPListener(status: 502)
+        let gatewayPort = try await gateway.start()
+        let proxyPort = try await proxy.start()
+        defer {
+            gateway.stop()
+            proxy.stop()
+        }
+        let request = gatewayRequest(port: gatewayPort)
+
+        // What any other download does: the proxy is handed the URL, token
+        // and all, and the gateway never hears of it.
+        _ = try await BandwidthProbeDownload(mode: .compare, configuration: configuration(withProxyOn: proxyPort)).measure(request)
+        XCTAssertEqual(proxy.requestLines().count, 1)
+        XCTAssertTrue(proxy.requestLines().first?.contains(token) == true)
+        XCTAssertEqual(gateway.requestLines(), [])
+
+        _ = try await BandwidthProbeDownload.overGateway(mode: .compare, base: configuration(withProxyOn: proxyPort))
+            .measure(request)
+        XCTAssertEqual(proxy.requestLines().count, 1, "nothing more reached the proxy")
+        XCTAssertEqual(gateway.requestLines().count, 1)
+        XCTAssertTrue(gateway.requestLines().first?.hasPrefix("GET /d/\(token)/") == true)
+    }
+
+    // MARK: Test speed's direct leg
+
+    /// The direct leg of **Test speed** is such a download. On a device
+    /// with a proxy, with a first byte so late that the gateway ends the
+    /// URL under the leg, it reaches the gateway and reports what it read.
+    func testTheDirectLegGoesPastAProxyAndKeepsWhatACutTransferMeasured() async throws {
+        let gateway = try cuttingGateway(after: 2.3)
+        let proxy = try LoopbackHTTPListener(status: 502)
+        let gatewayPort = try await gateway.start()
+        let proxyPort = try await proxy.start()
+        defer {
+            gateway.stop()
+            proxy.stop()
+        }
+        let url = try XCTUnwrap(gatewayRequest(port: gatewayPort).url)
+        var server = LiveBandwidthProbeServer()
+        server.openDirectProbe = { _, _ in url }
+        server.directDownloadConfiguration = { [self] in configuration(withProxyOn: proxyPort) }
+
+        let result = try await server.measureDirect(target(), mode: .compare)
+        guard case .measured(let measured, let receipt, _) = result else {
+            XCTFail("more than two complete windows are a rate, got \(result)")
+            return
+        }
+        XCTAssertTrue(measured.lowerBound, "the path carried this much; the test never saw it settle")
+        XCTAssertGreaterThanOrEqual(measured.durationMs, BandwidthProbeMeter.cutFloorWindows * BandwidthProbe.windowMs)
+        XCTAssertGreaterThanOrEqual(measured.kbps, BandwidthProbe.minKbps)
+        XCTAssertEqual(receipt, "receipt-1", "the receipt names the direct connection, so the result is filed under it")
+        XCTAssertEqual(proxy.requestLines(), [], "the proxy never saw the URL")
+        XCTAssertEqual(gateway.requestLines().count, 1)
     }
 }

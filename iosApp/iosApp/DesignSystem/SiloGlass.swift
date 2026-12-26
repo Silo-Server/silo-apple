@@ -5,7 +5,10 @@ extension View {
     /// material fallback used by iOS 18. This is the single place glass styling
     /// is configured so call sites keep the same tint and shape conventions.
     @ViewBuilder
-    func siloGlass(in shape: some Shape, tint: Color? = nil, interactive: Bool = false) -> some View {
+    func siloGlass(
+        in shape: some Shape, tint: Color? = nil, interactive: Bool = false,
+        fallback: Material = .ultraThinMaterial
+    ) -> some View {
         #if os(iOS)
         if #available(iOS 26.0, *) {
             self.glassEffect(
@@ -13,7 +16,12 @@ extension View {
                 in: shape
             )
         } else {
-            self.background(.ultraThinMaterial, in: shape)
+            self.background {
+                ZStack {
+                    shape.fill(fallback)
+                    if let tint { shape.fill(tint) }
+                }
+            }
         }
         #else
         self.glassEffect(
@@ -49,7 +57,12 @@ extension View {
         }
         #else
         if DevicePower.isLowPowerAppleTV {
-            self.background(shape.fill(Color(white: 0.10).opacity(0.88)))
+            self.background {
+                ZStack {
+                    shape.fill(Color(white: 0.10).opacity(0.88))
+                    if let tint { shape.fill(tint) }
+                }
+            }
         } else {
             self.siloGlass(in: shape, tint: tint, interactive: interactive)
         }

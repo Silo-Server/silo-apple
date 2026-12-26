@@ -1,11 +1,11 @@
 #if os(tvOS)
+import CoreGraphics
 import XCTest
 @testable import Silo
 
 /// Left or Right with the tvOS controls hidden skips without the controls and
-/// holds where the skips land for the passive timeline's preview card. The
-/// skip's seek commits 200 ms after the last tap and ends the scrub, so the
-/// card's landing time has to outlive it.
+/// holds where the skips land for the passive timeline's preview card. The card
+/// outlives both the immediate first seek and a burst's trailing seek.
 @MainActor
 final class QuickSkipPreviewTests: XCTestCase {
     func testRepeatedQuickSkipsHoldTheSummedLandingTimeWithoutTheControls() {
@@ -22,9 +22,40 @@ final class QuickSkipPreviewTests: XCTestCase {
         XCTAssertFalse(player.showControls)
     }
 
+    func testAnImmediateSkipHoldsTheCardAndABurstRejectsTheOldStill() async throws {
+        let player = makePlayer(at: 100)
+        defer { player.cleanup() }
+        let image = try XCTUnwrap(CGContext(
+            data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )?.makeImage())
+
+        XCTAssertTrue(player.quickSkip(forward: true))
+        let first = try XCTUnwrap(player.quickSkipLandingTime)
+        XCTAssertFalse(player.isScrubbing)
+        XCTAssertEqual(first, 100 + Double(player.skipIntervals.forward))
+        XCTAssertEqual(player.currentTime, first)
+        player.scrubPreview = .init(image: image, sourceTime: first)
+        XCTAssertTrue(player.quickSkipPreviewImage === image)
+
+        XCTAssertTrue(player.quickSkip(forward: true))
+        let second = try XCTUnwrap(player.quickSkipLandingTime)
+        XCTAssertTrue(player.isScrubbing)
+        XCTAssertNil(player.quickSkipPreviewImage)
+        try await Task.sleep(for: .milliseconds(400))
+        player.currentTime = second + 1
+        XCTAssertTrue(player.scrubPreviewImage === image)
+        XCTAssertNil(player.quickSkipPreviewImage)
+        player.scrubPreview = .init(image: image, sourceTime: second - 0.5)
+        XCTAssertNil(player.quickSkipPreviewImage)
+        player.scrubPreview = .init(image: image, sourceTime: second - 0.1)
+        XCTAssertTrue(player.quickSkipPreviewImage === image)
+    }
+
     func testTheLandingTimeOutlivesTheSkipsSeek() async throws {
         let player = makePlayer(at: 100)
         defer { player.cleanup() }
+        player.quickSkip(forward: true)
         player.quickSkip(forward: true)
         let landing = try XCTUnwrap(player.quickSkipLandingTime)
 

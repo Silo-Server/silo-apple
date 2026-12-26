@@ -2,8 +2,28 @@ import SwiftUI
 
 extension Notification.Name {
     static let homeSectionsShouldRefresh = Notification.Name("homeSectionsShouldRefresh")
-    static let homeCustomizeRequested = Notification.Name("homeCustomizeRequested")
-    static let libraryCustomizeRequested = Notification.Name("libraryCustomizeRequested")
+}
+
+/// The catalog and Live TV load independently. A catalog failure can arrive
+/// before or after the first TV row, and clearing that row can reveal it again.
+enum HomePresentation: Equatable {
+    case feed(catalogError: ErrorState?)
+    case failure(ErrorState)
+    case loading
+    case empty
+
+    @MainActor
+    init(_ model: HomeViewModel, hasTVRows: Bool) {
+        if !model.sections.isEmpty {
+            self = .feed(catalogError: nil)
+        } else if hasTVRows {
+            self = .feed(catalogError: model.error)
+        } else if let error = model.error {
+            self = .failure(error)
+        } else {
+            self = model.isLoading ? .loading : .empty
+        }
+    }
 }
 
 /// Main home screen. iOS/macOS render resume-first section rows on a flat
@@ -19,8 +39,12 @@ struct HomeView: View {
     /// loads never yank focus.
     var isTopMenuFocused: Bool = false
     var onTopMenuFocusRequest: (() -> Void)? = nil
+    var tvService = LiveTVService.live
 
     @State private var viewModel = HomeViewModel()
+    @State private var liveRails: [LiveTVHomeRail] = []
+    @State private var loadedTVScope: LiveTVHomeScope?
+    @State private var tvRefresh = 0
     #if !os(tvOS)
     @State private var isCustomizingHome = false
     @State private var homeEditor = HomeSectionsEditorModel(scope: .home)
@@ -31,24 +55,29 @@ struct HomeView: View {
     #if os(macOS)
     @State private var watchStateWindowVisible = false
     #endif
-    #if !os(tvOS)
-    /// Feeds the glass strip behind the floating header as rows scroll under it.
-    @State private var chromeScrollState = PageChromeScrollState()
-    #if os(iOS)
-    /// Breathing room between the status-bar safe area and the floating
-    /// header. Uses the same value as the Libraries and For You top chrome so
-    /// the shared action cluster sits at one height on every root page.
-    /// Beside the iPhone Duo's status column there is no action cluster, and
-    /// the extra room keeps the logo's glass pill off the screen's corner.
-    private var headerTopInset: CGFloat {
-        SiloTheme.smallPadding + (statusColumn == nil ? 0 : 6)
-    }
-    @Environment(\.statusColumn) private var statusColumn
-    #endif
-    #endif
     @Environment(AppRouter.self) private var router
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.locale) private var locale
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
+
+    private struct TVRead: Equatable {
+        let scope: LiveTVHomeScope?
+        let refresh: Int
+    }
+
+    /// The rows read last stay while the server is out of reach, as the
+    /// other rows of Home do.
+    private var visibleTVRails: [LiveTVHomeRail] {
+        guard let loadedTVScope, loadedTVScope == tvService.homeScope() else { return [] }
+        return liveRails
+    }
+
+    private var tvRead: TVRead {
+        let active = observesWatchState && !ConnectionMonitor.shared.isOffline
+        return TVRead(scope: active ? tvService.homeScope() : nil, refresh: tvRefresh)
+    }
 
     private var observesWatchState: Bool {
         guard scenePhase == .active, router.path.isEmpty, router.presentedPlayer == nil else { return false }
@@ -83,59 +112,13 @@ struct HomeView: View {
             // utility actions; Home renders the focus marquee over rows, with
             // the backdrop tracking whichever card holds focus (§5.4).
         #if os(tvOS)
-        // The shared Skyline feed uses the same layout component as the
-        // library Browse tabs; Home supplies only the server-resolved Home rows.
-        Group {
-            if !viewModel.sections.isEmpty {
-                TVSkylineSectionFeed(
-                    sections: viewModel.sections,
-                    focusRequest: homeFocusRequest,
-                    detailReturnFocusRequest: detailReturnFocusRequest,
-                    isTopMenuFocused: isTopMenuFocused,
-                    onTopMenuFocusRequest: onTopMenuFocusRequest,
-                    onItemTap: navigateToDetail,
-                    onExploreAll: { section in
-                        router.navigate(to: .sectionCatalog(SectionCatalogTarget(section, scope: .home)))
-                    },
-                    onRemoveFromContinueWatching: dismissContinueWatching,
-                    onSetWatched: setWatched
-                )
-            } else if let error = viewModel.error {
-                ErrorView(
-                    state: error,
-                    onRetry: { Task { await viewModel.loadSections() } },
-                    onManageServers: { router.navigate(to: .serverList) }
-                )
-            } else if viewModel.isLoading {
-                Color.clear
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .tvPageFocusOwner(
-                        focusRequest: homeFocusRequest,
-                        isTopMenuFocused: isTopMenuFocused,
-                        accessibilityLabel: AppLanguage.string(.homeLoading, locale: locale),
-                        onMoveUp: onTopMenuFocusRequest
-                    )
-            } else {
-                EmptyStateView(
-                    icon: "play.rectangle.on.rectangle",
-                    title: AppLanguage.string(.homeEmpty, locale: locale),
-                    subtitle: AppLanguage.string(.homeEmptyBody, locale: locale)
-                )
-                .tvPageFocusOwner(
-                    focusRequest: homeFocusRequest,
-                    isTopMenuFocused: isTopMenuFocused,
-                    accessibilityLabel: AppLanguage.string(.homeEmpty, locale: locale),
-                    onMoveUp: onTopMenuFocusRequest
-                )
+        homeContent
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Returning from the player refreshes Continue Watching.
+            .task {
+                viewModel.isInBackground = scenePhase == .background
+                await viewModel.loadSections()
             }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // Runs on every appear, so returning from the player refreshes
-        // Continue Watching.
-        .task {
-            viewModel.isInBackground = scenePhase == .background
-            await viewModel.loadSections()
-        }
         #else
         ZStack(alignment: .top) {
             SiloPageBackdrop()
@@ -155,92 +138,45 @@ struct HomeView: View {
                         }
                     )
                     .transition(.opacity)
-                } else if !viewModel.sections.isEmpty {
-                    scrollContent
-                        .transition(.opacity)
-                } else if let error = viewModel.error {
-                    ErrorView(
-                        state: error,
-                        onRetry: { Task { await viewModel.loadSections() } },
-                        onManageServers: { router.navigate(to: .serverList) }
-                    )
-                } else if viewModel.isLoading {
-                    PosterRowsSkeleton()
-                        .padding(.top, topRunwaySpacing(topSafeAreaInset: 0))
                 } else {
-                    EmptyStateView(
-                        icon: "play.rectangle.on.rectangle",
-                        title: AppLanguage.string(.homeEmpty, locale: locale),
-                        subtitle: AppLanguage.string(.homeEmptyBody, locale: locale)
-                    )
+                    homeContent
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .animation(.easeInOut(duration: 0.2), value: isCustomizingHome)
 
-            HStack(alignment: .center, spacing: 12) {
-                SidebarToggleButton(chromeScrollState: chromeScrollState)
-                // The wordmark is pinned with the utilities so it stays put
-                // over the glass strip instead of scrolling away with the feed.
-                // It occupies the same 44pt row as the icon buttons so its
-                // centre lines up with theirs.
-                #if !os(macOS)
-                SiloWordmarkView(width: 72)
-                    .frame(height: SiloTheme.topBarIconHitSize)
-                    .pageChromeBacking(
-                        scrollState: chromeScrollState,
-                        outset: EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)
-                    )
-                    #if os(iOS)
-                    .padding(.leading, statusColumn == nil ? 0 : 8)
-                    #endif
-                #endif
-                Spacer(minLength: 8)
-
-                // Trailing action cluster shared by every root page.
-                TabTopBarActions(
-                    onSearch: { router.navigate(to: .search) },
-                    onOpenSettings: { router.navigate(to: .settings) },
-                    onOpenRequests: { router.navigate(to: .requestsHub) },
-                    onSwitchProfile: {
-                        router.switchProfile()
-                    },
-                    onSignOut: { router.signOutAndReset() },
-                    customizePageTitle: isCustomizingHome ? nil : AppLanguage.string(.homeCustomizeTitleHome, locale: locale),
-                    onCustomizePage: isCustomizingHome ? nil : {
-                        withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
-                            isCustomizingHome = true
-                        }
-                    },
-                    chromeScrollState: chromeScrollState
-                )
-            }
-            .clearsWindowControls()
-            .padding(.horizontal, SiloTheme.padding)
-            #if os(iOS)
-            .padding(.top, headerTopInset)
-            #endif
-            .padding(.bottom, SiloTheme.smallPadding)
-            // Same scroll-driven glass as the Detail page chrome so the
-            // utilities stay legible over bright artwork once rows scroll
-            // underneath.
-            .background {
-                PageChromeGlass(scrollState: chromeScrollState)
-            }
-
             if ConnectionMonitor.shared.isOffline, !viewModel.sections.isEmpty {
                 // Cached sections are painted but the server can't be
                 // reached — say so instead of silently showing stale data.
                 ServerUnreachablePill()
-                    .padding(.top, 64)
+                    .padding(.top, 12)
                     .transition(.move(edge: .top).combined(with: .opacity))
                     .zIndex(2)
             }
 
         }
         .animation(.easeInOut(duration: 0.18), value: ConnectionMonitor.shared.isOffline)
-        #if !os(macOS)
-        .toolbar(.hidden, for: .navigationBar)
+        #if os(iOS)
+        .navigationTitle(Text(.tabHome))
+        .navigationBarTitleDisplayMode(.inline)
+        .siloToolbarColorSchemeDark()
+        .siloRootToolbar()
+        .toolbar {
+            // The sidebar owns the wordmark on regular-width iPad.
+            if UIDevice.current.userInterfaceIdiom != .pad || horizontalSizeClass == .compact {
+                ToolbarItem(placement: .topBarLeading) {
+                    SiloWordmarkView(width: 72)
+                        .padding(.leading, 4)
+                }
+                .siloHorizontalOnlyAxis()
+                .siloHiddenToolbarBackground()
+            }
+            ToolbarItem(placement: .principal) {
+                Color.clear.frame(width: 1, height: 1)
+                    .accessibilityHidden(true)
+            }
+            .siloHorizontalOnlyAxis()
+        }
         #endif
         .task {
             viewModel.isInBackground = scenePhase == .background
@@ -252,16 +188,10 @@ struct HomeView: View {
         #endif
         }
         .onReceive(NotificationCenter.default.publisher(for: .homeSectionsShouldRefresh)) { _ in
+            tvRefresh &+= 1
             scheduleWatchStateRefresh()
         }
-        #if !os(tvOS)
-        .onReceive(NotificationCenter.default.publisher(for: .homeCustomizeRequested)) { _ in
-            guard !isCustomizingHome else { return }
-            withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
-                isCustomizingHome = true
-            }
-        }
-        #endif
+        .task(id: tvRead) { await observeTVRows(tvRead) }
         .onReceive(NotificationCenter.default.publisher(for: .titleMarkedNotInterested)) { note in
             guard let contentId = note.userInfo?[NotInterestedSync.contentIdKey] as? String else { return }
             viewModel.removeNotInterested(contentId: contentId)
@@ -302,6 +232,41 @@ struct HomeView: View {
         .personalStateNoticeAlert($viewModel.personalStateNotice)
     }
 
+    /// The TV read is independent of cached sections. A slow guide cannot
+    /// delay Home, and a profile switch drops both cards and pending answers.
+    private func observeTVRows(_ read: TVRead) async {
+        guard let scope = read.scope else {
+            if tvService.homeScope() == nil {
+                liveRails = []
+                loadedTVScope = nil
+            }
+            return
+        }
+        // Home can open before the guide has read the profile's time zone.
+        let settings = (try? await tvService.readSettings()) ?? LiveTVStore.shared.settings
+        while !Task.isCancelled && tvRead == read {
+            let answer = await LiveTVHomeRail.load(
+                rows: tvService.homeRows, previous: loadedTVScope == scope ? liveRails : [],
+                supportsLive: scope.supportsLive, timeZoneIsSet: settings.timeZoneIsSet,
+                isCurrent: { tvRead == read }, read: tvService.onNowPage
+            )
+            guard !Task.isCancelled, tvRead == read else { return }
+            loadedTVScope = scope
+            liveRails = answer.rails
+            let delay = answer.failed ? LiveTVOnNowRefresh.floor
+                : answer.rails.map(\.refreshAt).min()?.timeIntervalSinceNow ?? LiveTVOnNowRefresh.idle
+            do {
+                try await Task.sleep(for: .seconds(min(LiveTVOnNowRefresh.idle, max(LiveTVOnNowRefresh.floor, delay))))
+            } catch { return }
+        }
+    }
+
+    private func openLiveTV(_ destination: LiveTVHomeDestination) {
+        guard let loadedTVScope, loadedTVScope == tvService.homeScope() else { return }
+        LiveTVStore.shared.requestHomeDestination(destination)
+        router.switchTab(to: .liveTV)
+    }
+
     private func scheduleWatchStateRefresh() {
         guard observesWatchState else { return }
         watchStateRefreshPending = true
@@ -327,22 +292,122 @@ struct HomeView: View {
 
     // MARK: - Content
 
+    @ViewBuilder
+    private var homeContent: some View {
+        let rails = visibleTVRails
+        switch HomePresentation(viewModel, hasTVRows: !rails.isEmpty) {
+        case .feed(let catalogError):
+            #if os(tvOS)
+            VStack(spacing: 0) {
+                TVSkylineSectionFeed(
+                    sections: viewModel.sections,
+                    tvRails: rails,
+                    onOpenTV: openLiveTV,
+                    focusRequest: homeFocusRequest,
+                    detailReturnFocusRequest: detailReturnFocusRequest,
+                    isTopMenuFocused: isTopMenuFocused,
+                    onTopMenuFocusRequest: onTopMenuFocusRequest,
+                    onItemTap: navigateToDetail,
+                    onExploreAll: { section in
+                        router.navigate(to: .sectionCatalog(SectionCatalogTarget(section, scope: .home)))
+                    },
+                    onRemoveFromContinueWatching: dismissContinueWatching,
+                    onSetWatched: setWatched
+                )
+                if let catalogError {
+                    catalogRecovery(catalogError)
+                        .focusSection()
+                }
+            }
+            #else
+            scrollContent(catalogError: catalogError)
+                .transition(.opacity)
+            #endif
+        case .failure(let error):
+            ErrorView(
+                state: error,
+                onRetry: retryCatalog,
+                onManageServers: { router.navigate(to: .serverList) }
+            )
+        case .loading:
+            #if os(tvOS)
+            Color.clear
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .tvPageFocusOwner(
+                    focusRequest: homeFocusRequest,
+                    isTopMenuFocused: isTopMenuFocused,
+                    accessibilityLabel: AppLanguage.string(.homeLoading, locale: locale),
+                    onMoveUp: onTopMenuFocusRequest
+                )
+            #else
+            PosterRowsSkeleton()
+                .padding(.top, topRunwaySpacing(topSafeAreaInset: 0))
+            #endif
+        case .empty:
+            #if os(tvOS)
+            EmptyStateView(
+                icon: "play.rectangle.on.rectangle",
+                title: AppLanguage.string(.homeEmpty, locale: locale),
+                subtitle: AppLanguage.string(.homeEmptyBody, locale: locale)
+            )
+            .tvPageFocusOwner(
+                focusRequest: homeFocusRequest,
+                isTopMenuFocused: isTopMenuFocused,
+                accessibilityLabel: AppLanguage.string(.homeEmpty, locale: locale),
+                onMoveUp: onTopMenuFocusRequest
+            )
+            #else
+            EmptyStateView(
+                icon: "play.rectangle.on.rectangle",
+                title: AppLanguage.string(.homeEmpty, locale: locale),
+                subtitle: AppLanguage.string(.homeEmptyBody, locale: locale)
+            ) {
+                customizeHomeButton
+                    .padding(.top, 4)
+            }
+            #endif
+        }
+    }
+
+    private func retryCatalog() {
+        Task { await viewModel.loadSections() }
+    }
+
+    private func catalogRecovery(_ error: ErrorState) -> some View {
+        HStack(spacing: SiloTheme.padding) {
+            Text(error.message)
+                .font(.siloBody)
+                .foregroundStyle(Color.siloSecondaryText)
+                #if os(tvOS)
+                .lineLimit(2)
+                #endif
+                .fixedSize(horizontal: false, vertical: true)
+            Button(.commonRetry, action: retryCatalog)
+                .buttonStyle(.bordered)
+                .fixedSize()
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, SiloTheme.safePadding)
+        .padding(.vertical, SiloTheme.smallPadding)
+    }
+
     #if os(iOS)
-    private var scrollContent: some View {
-        feedScrollView(topSafeAreaInset: 0)
+    private func scrollContent(catalogError: ErrorState?) -> some View {
+        feedScrollView(topSafeAreaInset: 0, catalogError: catalogError)
     }
     #elseif os(macOS)
-    private var scrollContent: some View {
+    private func scrollContent(catalogError: ErrorState?) -> some View {
         GeometryReader { geometry in
-            feedScrollView(topSafeAreaInset: geometry.safeAreaInsets.top)
+            feedScrollView(topSafeAreaInset: geometry.safeAreaInsets.top, catalogError: catalogError)
                 .siloScrollEdgeEffect()
         }
     }
     #endif
 
     #if !os(tvOS)
-    private func feedScrollView(topSafeAreaInset: CGFloat) -> some View {
+    private func feedScrollView(topSafeAreaInset: CGFloat, catalogError: ErrorState?) -> some View {
         let sections = feedSections
+        let slots = HomeFeedSlot.layout(sections, with: visibleTVRails)
         return ScrollView(.vertical, showsIndicators: false) {
             LazyVStack(alignment: .leading, spacing: HomeFeedMetrics.sectionSpacing) {
                 #if os(macOS)
@@ -351,36 +416,23 @@ struct HomeView: View {
                 Color.clear.frame(height: 0)
                 #endif
 
-                ForEach(sections) { section in
-                    feedSection(section, leadsPage: section.id == sections.first?.id)
-                        .onAppear { warmRows(after: section) }
+                if let catalogError { catalogRecovery(catalogError) }
+
+                ForEach(slots) { slot in
+                    switch slot {
+                    case .section(let section):
+                        feedSection(section, leadsPage: section.id == slots.first?.id)
+                            .onAppear { warmRows(after: section) }
+                    case .tv(let rail):
+                        LiveTVHomeRowView(rail: rail, open: openLiveTV)
+                    }
                 }
 
                 // Quiet bottom-of-feed entry point (like Apple Today View / Safari Start Page)
                 // so customizing Home stays discoverable without cluttering the top bar.
                 HStack {
                     Spacer(minLength: 0)
-                    Button {
-                        withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
-                            isCustomizingHome = true
-                        }
-                    } label: {
-                        Label(.homeCustomizeTitleHome, systemImage: "slider.horizontal.3")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Color.siloSecondaryText)
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, 10)
-                            .background(
-                                Capsule()
-                                    .fill(Color.white.opacity(0.07))
-                                    .overlay(
-                                        Capsule()
-                                            .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.75)
-                                    )
-                            )
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
+                    customizeHomeButton
                     Spacer(minLength: 0)
                 }
                 .padding(.top, 8)
@@ -390,7 +442,33 @@ struct HomeView: View {
             .padding(.top, topRunwaySpacing(topSafeAreaInset: topSafeAreaInset))
             .padding(.bottom, HomeFeedMetrics.bottomRunway)
         }
-        .reportsPageChromeScroll(to: chromeScrollState)
+        #if os(iOS)
+        .siloScrollEdgeEffect()
+        #endif
+    }
+
+    private var customizeHomeButton: some View {
+        Button {
+            withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
+                isCustomizingHome = true
+            }
+        } label: {
+            Label(.homeCustomizeTitleHome, systemImage: "slider.horizontal.3")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color.siloSecondaryText)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
+                .background(
+                    Capsule()
+                        .fill(Color.white.opacity(0.07))
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.75)
+                        )
+                )
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     /// The displayed rows in feed order. The Mac draws the first featured
@@ -458,6 +536,9 @@ struct HomeView: View {
                 }
             }
         )
+        // A row filtered to one library opens its cards there, as that
+        // library's page does. Its full page stays Home's.
+        .environment(\.browseLibraryId, section.libraryId)
     }
 
     /// Decode the leading cards of the rows below one that appeared, so
@@ -477,6 +558,7 @@ struct HomeView: View {
 
     #if !os(tvOS)
     private func refreshHome() async {
+        tvRefresh &+= 1
         async let homeRefresh: Void = viewModel.loadSections()
         async let libraryRefresh: LibrariesResponse? = try? await StartupContentPrefetcher
             .fetchUserLibraries(reusingRecent: false)
@@ -487,11 +569,12 @@ struct HomeView: View {
 
     // MARK: - Navigation
 
-    private func navigateToDetail(_ destinationContentId: String, _ item: SectionItem) {
+    private func navigateToDetail(_ destinationContentId: String, _ item: SectionItem, libraryId: Int?) {
         router.navigate(
             to: .itemDetail(
                 destinationContentId: destinationContentId,
-                sectionItem: item
+                sectionItem: item,
+                libraryId: libraryId
             )
         )
     }
@@ -508,22 +591,11 @@ struct HomeView: View {
 
     #if !os(tvOS)
     private func topRunwaySpacing(topSafeAreaInset: CGFloat) -> CGFloat {
-        // Mirror the floating header's vertical footprint (top inset +
-        // icon-frame height + bottom padding) so the first row starts right
-        // below it, as it does under the Libraries and For You headers.
         #if os(macOS)
-        // The Mac sidebar carries the logo and utilities, so Home has no
-        // floating header to clear, and the feed already starts below the
-        // title bar. The stack's section spacing is the only top gap.
         return 0
-        #else
-        var runway = topSafeAreaInset + SiloTheme.topBarIconHitSize + SiloTheme.smallPadding
-        #if os(iOS)
-        runway += headerTopInset
-        #else
-        runway += SiloTheme.largePadding + SiloTheme.smallPadding
-        #endif
-        return runway
+        #elseif os(iOS)
+        // Native navigation bar owns the top inset; add a light breathing gap.
+        return SiloTheme.smallPadding
         #endif
     }
     #endif

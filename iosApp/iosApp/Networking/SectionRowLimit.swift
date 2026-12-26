@@ -27,7 +27,8 @@ enum SectionRowLimit {
                 titleArgs: section.titleArgs,
                 // `item_limit` does not apply to a row of collections: it
                 // shows every collection it lists.
-                collections: section.collections
+                collections: section.collections,
+                libraryId: section.libraryId
             )
         })
     }

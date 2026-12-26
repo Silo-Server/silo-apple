@@ -14,8 +14,8 @@ import Foundation
 extension APIv2Client {
     // MARK: getRequestStatus
 
-    func requestsStatus() async throws -> RequestsFeatureStatus {
-        try await requestsCall("GET", path: "/api/v2/requests/status", status: 200)
+    func requestsStatus(expectedIdentity: HTTPRequestIdentity? = nil) async throws -> RequestsFeatureStatus {
+        try await requestsCall("GET", path: "/api/v2/requests/status", status: 200, expectedIdentity: expectedIdentity)
     }
 
     // MARK: searchRequestMedia
@@ -61,7 +61,15 @@ extension APIv2Client {
 
     func createRequest(_ input: CreateRequestInput) async throws -> MediaRequest {
         _ = try Self.requestableMediaType(input.mediaType)
-        return try await requestsCall("POST", path: "/api/v2/requests", body: try Self.encode(input), status: 201)
+        return try await requestsCall("POST", path: "/api/v2/requests", body: try Self.sortedSnakeCaseEncoder.encode(input), status: 201)
+    }
+
+    /// Sends the request only for `owner`, the owner of the read that
+    /// offered it; nothing is sent once another owner acts.
+    func createRequest(_ input: CreateRequestInput, owner: CapturedOrdinaryRequestAuth) async throws -> MediaRequest {
+        _ = try Self.requestableMediaType(input.mediaType)
+        return try await requestsCall("POST", path: "/api/v2/requests", body: try Self.sortedSnakeCaseEncoder.encode(input), status: 201,
+                                      owner: owner)
     }
 
     // MARK: listMyRequests
@@ -75,7 +83,7 @@ extension APIv2Client {
 
     func cancelRequest(id: String, reason: String?) async throws -> MediaRequest {
         let path = "/api/v2/requests/\(try catalogPathSegment(id))/cancel"
-        return try await requestsCall("POST", path: path, body: try Self.encode(CancelRequestBody(reason: reason)), status: 200)
+        return try await requestsCall("POST", path: path, body: try Self.sortedSnakeCaseEncoder.encode(CancelRequestBody(reason: reason)), status: 200)
     }
 
     // MARK: removeFailedRequest (non_retryable)
@@ -92,17 +100,28 @@ extension APIv2Client {
 
     /// `PUT /api/v2/requests/follows/{media_type}/{tmdb_id}`: hear when a
     /// title someone else requested becomes available. Answers the title's
-    /// request state for the viewer.
-    func followRequestMedia(mediaType: RequestMediaType, tmdbId: Int) async throws -> RequestState {
+    /// request state for the viewer. With `owner`, it is sent only for the
+    /// owner of the read that offered it.
+    func followRequestMedia(
+        mediaType: RequestMediaType, tmdbId: Int, catalogSeasonId: String? = nil,
+        owner: CapturedOrdinaryRequestAuth? = nil
+    ) async throws -> RequestState {
         let type = try Self.requestableMediaType(mediaType)
-        return try await requestsCall("PUT", path: "/api/v2/requests/follows/\(type)/\(tmdbId)", status: 200)
+        let query = catalogSeasonId.map { ["catalog_season_id": $0] } ?? [:]
+        return try await requestsCall("PUT", path: "/api/v2/requests/follows/\(type)/\(tmdbId)",
+                                      query: query, status: 200, owner: owner)
     }
 
     /// `DELETE /api/v2/requests/follows/{media_type}/{tmdb_id}`. Answers 204
-    /// with no body.
-    func unfollowRequestMedia(mediaType: RequestMediaType, tmdbId: Int) async throws {
+    /// with no body. With `owner`, as for `followRequestMedia`.
+    func unfollowRequestMedia(
+        mediaType: RequestMediaType, tmdbId: Int, catalogSeasonId: String? = nil,
+        owner: CapturedOrdinaryRequestAuth? = nil
+    ) async throws {
         let type = try Self.requestableMediaType(mediaType)
-        _ = try await requestsSend("DELETE", path: "/api/v2/requests/follows/\(type)/\(tmdbId)", status: 204)
+        let query = catalogSeasonId.map { ["catalog_season_id": $0] } ?? [:]
+        _ = try await requestsSend("DELETE", path: "/api/v2/requests/follows/\(type)/\(tmdbId)",
+                                   query: query, status: 204, owner: owner)
     }
 
     /// Follows `page.next_cursor` under one owner captured at the start. A
@@ -117,6 +136,7 @@ extension APIv2Client {
         var seen: Set<String> = []
         for _ in 0..<maxPages {
             try await gate()
+            try await requireRequestsAccess(identity)
             var query = ["limit": "50"]
             if let cursor { query["cursor"] = cursor }
             let requestQuery = query
@@ -141,20 +161,45 @@ extension APIv2Client {
     // MARK: Transport
 
     private func requestsCall<T: Decodable>(_ method: String, path: String, query: [String: String] = [:],
-                                            body: Data? = nil, status: Int) async throws -> T {
-        let response = try await requestsSend(method, path: path, query: query, body: body, status: status)
+                                            body: Data? = nil, status: Int,
+                                            owner: CapturedOrdinaryRequestAuth? = nil,
+                                            expectedIdentity: HTTPRequestIdentity? = nil) async throws -> T {
+        let response = try await requestsSend(method, path: path, query: query, body: body, status: status,
+                                              owner: owner, expectedIdentity: expectedIdentity)
         return try HTTPClient.makeJSONDecoder(artworkServerURL: response.url).decode(T.self, from: response.data)
     }
 
-    /// Sends one profile-scoped call and requires `status`; the caller reads
-    /// the body, if there is one.
-    private func requestsSend(_ method: String, path: String, query: [String: String] = [:],
-                              body: Data? = nil, status: Int) async throws -> HTTPRawResponse {
-        try await gate()
-        guard let auth = await tokenStore.captureOrdinaryRequestAuth(), let profile = auth.profileId else {
+    /// A view task can survive a dismissal or wait behind a profile switch.
+    /// Recheck the live grant after the dispatch gate, including each page.
+    private func requireRequestsAccess(_ identity: HTTPRequestIdentity) async throws {
+        guard tokenStore === TokenStore.shared else { return }
+        guard await RequestsFeatureStore.shared.permits(identity) else {
             throw HTTPError.requestIdentityChanged
         }
+    }
+
+    /// Sends one profile-scoped call and requires `status`; the caller reads
+    /// the body, if there is one. With `owner`, it is sent only while that
+    /// owner still acts.
+    private func requestsSend(_ method: String, path: String, query: [String: String] = [:],
+                              body: Data? = nil, status: Int,
+                              owner: CapturedOrdinaryRequestAuth? = nil,
+                              expectedIdentity: HTTPRequestIdentity? = nil) async throws -> HTTPRawResponse {
+        let origin = tokenStore.ownerSnapshot
+        try await gate()
+        guard var auth = await tokenStore.captureOrdinaryRequestAuth(), let profile = auth.profileId else {
+            throw HTTPError.requestIdentityChanged
+        }
+        if let owner {
+            guard owner.sameCredentialIdentity(as: auth) else { throw APIv2OwnerChangedBeforeDispatch() }
+            auth = owner
+        }
         let identity = Self.requestIdentity(auth, profile: profile)
+        try Self.requireSettingsIdentity(expectedIdentity, matches: identity)
+        if path != "/api/v2/requests/status" {
+            guard origin.matches(auth) else { throw HTTPError.requestIdentityChanged }
+            try await requireRequestsAccess(identity)
+        }
         let response: HTTPRawResponse
         do {
             response = try await tokenStore.withOwnerFence(auth) {
@@ -179,12 +224,5 @@ extension APIv2Client {
         case .movie, .series: return type.rawValue
         case .all, .unknown: throw APIv2RequestsError.unsupportedMediaType
         }
-    }
-
-    private static func encode<Body: Encodable>(_ body: Body) throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
-        encoder.outputFormatting = [.sortedKeys]
-        return try encoder.encode(body)
     }
 }

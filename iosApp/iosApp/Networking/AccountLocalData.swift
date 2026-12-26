@@ -1,3 +1,4 @@
+import AetherEngine
 import Foundation
 import OSLog
 
@@ -77,6 +78,35 @@ enum AccountLocalData {
         return prefixes
     }
 
+    // Several async removal paths can overlap. Keep the fence until the
+    // last operation commits or rolls back, including the push unregister wait.
+    @MainActor private static var removing: [AccountScope: Int] = [:]
+
+    @MainActor
+    static func beginRemoval(serverId: String, localAccountId: String) -> AccountScope {
+        let key = AccountScope(serverId: serverId, localAccountId: localAccountId, profileId: nil)
+        removing[key, default: 0] += 1
+        return key
+    }
+
+    @MainActor
+    static func endRemoval(_ key: AccountScope, committed: Bool = false) {
+        guard let count = removing[key] else { return }
+        if committed {
+            // Older preference writers can finish during push retirement.
+            // The identity transition has now stopped them. Legacy keys were
+            // handled by the first purge while their owner was still known.
+            purge(localAccountId: key.localAccountId, serverId: key.serverId, ownedLegacyData: false)
+        }
+        removing[key] = count > 1 ? count - 1 : nil
+    }
+
+    @MainActor
+    static func permitsWrite(_ identity: HTTPRequestIdentity) -> Bool {
+        guard let account = identity.localAccountId else { return true }
+        return removing[AccountScope(serverId: identity.serverId, localAccountId: account, profileId: nil)] == nil
+    }
+
     /// Deletes every preference, cache entry, and snapshot this device keeps
     /// for `localAccountId` on `serverId`. When the account owned the
     /// server's data from before accounts (`ownedLegacyData`; nil asks
@@ -104,6 +134,8 @@ enum AccountLocalData {
         }
         PlayerSettings.purgeLocalData(localAccountId: localAccountId, serverId: serverId, includingLegacy: includingLegacy)
         ResponseSnapshotStore.removeAll(ofAccount: localAccountId, onServer: serverId, includingLegacy: includingLegacy)
+        // Kept per file, not per account: headers and seek indexes of films played.
+        AetherEngine.discardSourceIndexes()
         UnrenderableOnboardingTourSuppression.purge(
             localAccountId: localAccountId,
             serverId: serverId,

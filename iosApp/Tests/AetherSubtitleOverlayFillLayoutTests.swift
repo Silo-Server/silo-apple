@@ -81,8 +81,7 @@ final class AetherSubtitleOverlayFillLayoutTests: XCTestCase {
         let engine = controller.engine
         let liveCues = LiveCues()
 
-        let window = UIWindow(frame: CGRect(origin: .zero, size: surface))
-        window.windowScene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let window = try makeTestWindow(frame: CGRect(origin: .zero, size: surface))
         window.rootViewController = UIHostingController(
             rootView: SurfaceWithSubtitles(controller: controller, liveCues: liveCues).ignoresSafeArea()
         )

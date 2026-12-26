@@ -7,8 +7,8 @@ import XCTest
 /// events, and refreshing saved offline subtitles.
 @MainActor
 final class SubtitleSyncTests: XCTestCase {
-    private static let sidecarKey = "external-" + String(repeating: "ab", count: 32)
-    private static let createdAt = "2026-01-02T03:04:05.678Z"
+    nonisolated private static let sidecarKey = "external-" + String(repeating: "ab", count: 32)
+    nonisolated private static let createdAt = "2026-01-02T03:04:05.678Z"
 
     nonisolated private static func job(
         _ id: String = "1",

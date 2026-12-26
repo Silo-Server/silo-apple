@@ -13,6 +13,9 @@ struct ItemDetailView: View {
 
     @State private var resolvedSeries: SeriesDetailContext?
     @State private var resolvedSourceID: String?
+    #if os(iOS)
+    @Environment(AppRouter.self) private var router: AppRouter?
+    #endif
 
     private var seriesContext: SeriesDetailContext? {
         resolvedSourceID == contentId ? resolvedSeries : nil
@@ -42,6 +45,15 @@ struct ItemDetailView: View {
         )
         .id(CacheKey.itemDetail(destinationID, libraryId: libraryId))
         .environment(\.browseLibraryId, libraryId)
+        #if os(iOS)
+        .onReceive(NotificationCenter.default.publisher(for: .metadataItemDidChange)) { note in
+            // A deep link can still be recorded as a leaf while displaying its series.
+            guard let context = seriesContext, let change = note.object as? MetadataItemChangeEvent,
+                  let newID = change.replacement(for: context.seriesContentId, library: libraryId) else { return }
+            router?.applyMetadataChange(.init(contentId: contentId, replacedByContentId: newID,
+                                               seriesId: context.seriesContentId, libraryId: change.libraryId))
+        }
+        #endif
         #endif
     }
 }
@@ -60,14 +72,12 @@ private struct ControlRequestBox: Identifiable {
 enum DetailRemoteControlAction: Equatable {
     /// Cast the page's item to a TV.
     case playOnTV
-    /// Open the remote for the TV already playing.
-    case showRemote
-    /// Pick a TV to control.
+    /// Show what plays and the TVs to control.
     case pickTV
 
     /// An engaged TV already takes the page's Play button, which asks
     /// before replacing what the TV has on. Its Remote button therefore
-    /// opens the remote and never sends the page's item.
+    /// shows what plays and never sends the page's item.
     ///
     /// With no TV engaged, a fetched movie or episode leaf casts itself; its
     /// primary item maps to a single playback request. Series, season and
@@ -75,7 +85,7 @@ enum DetailRemoteControlAction: Equatable {
     /// files or tracks, so until the fetched detail replaces it the page
     /// acts as if it had none.
     static func forTap(detail: ItemDetail?, isProvisional: Bool, remotePlaybackEngaged: Bool) -> Self {
-        if remotePlaybackEngaged { return .showRemote }
+        if remotePlaybackEngaged { return .pickTV }
         if let detail, !isProvisional,
            !detail.isAudiobook, detail.type != "season", detail.type != "series" {
             return .playOnTV
@@ -108,6 +118,13 @@ struct PhoneDetailScrollGlassTiming: Equatable {
         title: 250...330
     )
 
+    /// Centred-column hero on Duo and iPad: shorter artwork than
+    /// the compact hero, with the title on its lower edge.
+    static let centered = PhoneDetailScrollGlassTiming(
+        strip: 200...300,
+        title: 300...370
+    )
+
     static func forHero(isExpanded: Bool) -> Self {
         isExpanded ? .expanded : .compact
     }
@@ -126,12 +143,22 @@ struct PhoneDetailTopChrome: View {
     let onLeadingTap: () -> Void
     let trailingSystemName: String?
     let onTrailingTap: (() -> Void)?
-    /// Set while a TV is engaged: the trailing button turns into a solid
-    /// disc that opens this menu instead of running `onTrailingTap`.
-    var trailingEngagedMenu: SiloControlEngagedMenuItems? = nil
+    /// The trailing button is a solid disc while a TV is engaged.
+    var control: SiloControlClient? = nil
     /// Replaces the buttons' usual inset (18pt from the sides, 9pt from the
     /// top) with one distance from both, to sit them in a split page's sidebar.
     var cornerInset: CGFloat? = nil
+    /// On a split detail page (Open iPhone Duo landscape / wide iPad), keeps
+    /// Close and Remote paired inside the top of the leading glass sidebar
+    /// instead of stranding Remote across the backdrop on the far trailing edge.
+    var pairsTrailingInSplitSidebar: Bool = false
+    /// Leaves Remote out of the native toolbar because the page's open Duo
+    /// landscape rail (`DetailDuoToolbarRail`) carries it, grouped with Rate
+    /// and More.
+    var omitsTrailingToolbarItem: Bool = false
+    /// Resolved split sidebar width (accounting for active book-posture vertical
+    /// folds). When nil, falls back to `PhoneDetailHeroLayout.splitSidebarWidth`.
+    var splitSidebarWidth: CGFloat? = nil
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -141,14 +168,26 @@ struct PhoneDetailTopChrome: View {
     /// The status bar's height, which the soft edge covers above the buttons.
     @State private var topSafeAreaInset: CGFloat = 0
     @Environment(\.detailPageWidthHint) private var pageWidthHint
+    @Environment(\.detailIsPadVideo) private var isPadVideo
+    @Environment(\.detailUsesDuoPortraitArtwork) private var usesDuoPortraitArtwork
+    @Environment(\.layoutDirection) private var layoutDirection
     #if os(iOS)
     @State private var statusColumn: StatusColumnLayout?
+    @Environment(\.siloVerticalToolbarEdge) private var verticalToolbarEdge
     #endif
 
     /// Follows the hero's own compact/expanded choice, so the soft edge and
     /// the title arrive as that hero's title scrolls away.
     private var scrollGlass: PhoneDetailScrollGlassTiming? {
         guard isScrollGlassEnabled, !isBesideStatusColumn else { return nil }
+        if !pairsTrailingInSplitSidebar, PhoneDetailHeroLayout.usesCenteredColumn(
+            isPhoneIdiom: PhoneDetailHeroLayout.isPhoneIdiom,
+            isPadVideo: isPadVideo,
+            horizontalSizeClass: horizontalSizeClass,
+            verticalSizeClass: verticalSizeClass
+        ) {
+            return usesDuoPortraitArtwork ? .compact : .centered
+        }
         return .forHero(isExpanded: PhoneDetailHeroLayout.usesExpandedLayout(
             availableWidth: layoutWidth,
             horizontalSizeClass: horizontalSizeClass,
@@ -172,36 +211,48 @@ struct PhoneDetailTopChrome: View {
             PhoneDetailScrollTitle(
                 title: title,
                 timing: scrollGlass,
-                scrollState: scrollState
+                scrollState: scrollState,
+                topInset: cornerInset == nil ? buttonsTopInset : 9,
+                horizontalInset: 96
             )
 
-            HStack {
-                if let leadingSystemName, !usesStatusColumnNavigation {
-                    Button(action: onLeadingTap) {
-                        controlIcon(
-                            systemName: leadingSystemName,
-                            size: leadingSystemName == "chevron.backward" ? 17 : 16
-                        )
+            if pairsTrailingInSplitSidebar {
+                HStack(spacing: 0) {
+                    HStack {
+                        if let leadingSystemName {
+                            Button(action: onLeadingTap) {
+                                controlIcon(
+                                    systemName: leadingSystemName,
+                                    size: leadingSystemName == "chevron.backward" ? 17 : 16
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(leadingAccessibilityLabel ?? AppLanguage.string(.commonBack, locale: locale))
+                        }
+
+                        Spacer(minLength: 12)
+
+                        trailingButton
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(leadingAccessibilityLabel ?? AppLanguage.string(.commonBack, locale: locale))
-                }
+                    .padding(.horizontal, PhoneDetailHeroLayout.splitSidebarButtonInset)
+                    .frame(width: splitSidebarWidth ?? PhoneDetailHeroLayout.splitSidebarWidth(forPageWidth: layoutWidth))
+                    .padding(.leading, PhoneDetailHeroLayout.splitSidebarMargin)
+                    .padding(.top, cornerInset ?? PhoneDetailHeroLayout.splitCloseButtonInset)
 
-                Spacer(minLength: 20)
-
-                if !isBesideStatusColumn {
-                    trailingButton
+                    Spacer(minLength: 0)
                 }
             }
-            .padding(.horizontal, cornerInset ?? 18)
-            .padding(.top, cornerInset ?? 9)
         }
+        // Span the page even when there is nothing to draw. Beside the status
+        // column the edge and title are hidden. An empty stack would not reach
+        // the column, so they would show again, and the layout never settles.
+        .frame(maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.width
         } action: { width in
             // As in `PhoneDetailHero`: a width matching the hint the first
             // layout used changes nothing.
-            guard abs(width - layoutWidth) > 1 else { return }
+            guard width.isFinite, abs(width - layoutWidth) > 1 else { return }
             pageWidth = width
         }
         .onGeometryChange(for: CGFloat.self) { proxy in
@@ -215,17 +266,29 @@ struct PhoneDetailTopChrome: View {
         } action: { column in
             statusColumn = column
         }
-        // The page hides the navigation bar so its artwork reaches the top.
-        // On the folded iPhone Duo the bar runs down the status column
-        // beside the artwork and carries Close or Back.
-        .toolbar(usesStatusColumnNavigation ? .visible : .hidden, for: .navigationBar)
+        // Use the native transparent navigation bar on every non-split detail
+        // presentation (compact iPhone, iPhone Duo, iPad Portrait) so Close,
+        // nested Back, Remote, and edge-swipe-back all run natively through
+        // SwiftUI/UIKit. Split pages keep Close + Remote inside their leading
+        // glass sidebar card.
+        .toolbar(usesNativeBarNavigation ? .visible : .hidden, for: .navigationBar)
         .toolbar {
-            if usesStatusColumnNavigation, leadingSystemName == "xmark" {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(action: onLeadingTap) {
-                        Image(systemName: "xmark")
+            if usesNativeBarNavigation {
+                if leadingSystemName == "xmark" {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(action: onLeadingTap) {
+                            Label(
+                                leadingAccessibilityLabel ?? AppLanguage.string(.rowPageClose, locale: locale),
+                                systemImage: "xmark"
+                            )
+                        }
+                        .accessibilityLabel(leadingAccessibilityLabel ?? AppLanguage.string(.rowPageClose, locale: locale))
                     }
-                    .accessibilityLabel(leadingAccessibilityLabel ?? AppLanguage.string(.rowPageClose, locale: locale))
+                }
+                if trailingSystemName != nil, !omitsTrailingToolbarItem {
+                    ToolbarItem(placement: .primaryAction) {
+                        statusColumnToolbarTrailingButton
+                    }
                 }
             }
         }
@@ -233,20 +296,23 @@ struct PhoneDetailTopChrome: View {
         .zIndex(20)
     }
 
-    /// On the folded iPhone Duo, Close and Back go at the top of the status
-    /// column as system bar buttons, where Apple places a page's primary
-    /// navigation and where row pages and pushed pages already show theirs.
-    /// The system keeps them clear of the time and any Live Activity. The
-    /// open Duo's split page keeps its own button in the sidebar.
-    private var usesStatusColumnNavigation: Bool {
-        isBesideStatusColumn && horizontalSizeClass == .compact
+    private var buttonsTopInset: CGFloat {
+        cornerInset ?? 9
     }
 
-    /// Beside the iPhone Duo's status column no soft edge runs across the
+    private var usesNativeBarNavigation: Bool {
+        #if os(iOS)
+        !pairsTrailingInSplitSidebar
+        #else
+        false
+        #endif
+    }
+
+    /// Beside the iPhone Duo's vertical bar edge no soft edge runs across the
     /// top: it would end at the column in a hard edge.
     private var isBesideStatusColumn: Bool {
         #if os(iOS)
-        statusColumn != nil
+        verticalToolbarEdge != nil || statusColumn != nil
         #else
         false
         #endif
@@ -254,22 +320,25 @@ struct PhoneDetailTopChrome: View {
 
     @ViewBuilder
     private var trailingButton: some View {
-        if let trailingSystemName, let trailingEngagedMenu {
-            Menu {
-                trailingEngagedMenu
-            } label: {
-                controlIcon(systemName: trailingSystemName, size: 16, isActive: true)
-            }
-            .menuStyle(.borderlessButton)
-            .siloControlEngagedAccessibility(trailingEngagedMenu.controller)
-        } else if let trailingSystemName, let onTrailingTap {
+        if let trailingSystemName, let control, let onTrailingTap {
             Button(action: onTrailingTap) {
-                controlIcon(systemName: trailingSystemName, size: 16)
+                controlIcon(systemName: trailingSystemName, size: 16, isActive: control.remotePlaybackEngaged)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(Text(.detailRemoteControl))
+            .siloControlAccessibility(control)
         }
     }
+
+    #if os(iOS)
+    @ViewBuilder
+    private var statusColumnToolbarTrailingButton: some View {
+        if let trailingSystemName, let control, let onTrailingTap {
+            DetailRemoteToolbarButton(control: DetailRemoteControl(
+                systemName: trailingSystemName, controller: control, onTap: onTrailingTap
+            ))
+        }
+    }
+    #endif
 
     /// `isActive` swaps the glass for a solid disc with a dark glyph, the
     /// same inverted look the top bar's Remote button takes while a TV is
@@ -367,6 +436,9 @@ private struct PhoneDetailScrollTitle: View {
     let title: String
     let timing: PhoneDetailScrollGlassTiming?
     let scrollState: PhoneDetailScrollState
+    /// Level with the floating buttons.
+    let topInset: CGFloat
+    let horizontalInset: CGFloat
 
     @ViewBuilder
     var body: some View {
@@ -377,13 +449,13 @@ private struct PhoneDetailScrollTitle: View {
                 .foregroundStyle(.white)
                 .lineLimit(1)
                 .minimumScaleFactor(0.82)
-                .padding(.horizontal, 96)
+                .padding(.horizontal, horizontalInset)
                 .frame(
                     maxWidth: .infinity,
                     minHeight: SiloTheme.topBarIconHitSize,
                     alignment: .center
                 )
-                .padding(.top, 9)
+                .padding(.top, topInset)
                 .opacity(progress)
                 .allowsHitTesting(false)
                 .accessibilityHidden(progress < 0.5)
@@ -409,6 +481,33 @@ private func phoneDetailSmoothProgress(
     let progress = min(max((value - range.lowerBound) / (range.upperBound - range.lowerBound), 0), 1)
     return progress * progress * (3 - (2 * progress))
 }
+
+/// The detail page's Remote control in a native toolbar.
+struct DetailRemoteControl {
+    let systemName: String
+    let controller: SiloControlClient
+    let onTap: () -> Void
+
+    @MainActor var isEngaged: Bool { controller.remotePlaybackEngaged }
+}
+
+extension EnvironmentValues {
+    /// Set on the open Duo landscape canvas, so the page's toolbar rail
+    /// carries Remote next to Rate and More.
+    @Entry var detailDuoRemoteControl: DetailRemoteControl? = nil
+}
+
+/// Remote as a native toolbar item.
+struct DetailRemoteToolbarButton: View {
+    let control: DetailRemoteControl
+
+    var body: some View {
+        Button(action: control.onTap) {
+            Label(.detailRemoteControl, systemImage: control.systemName)
+        }
+        .siloControlAccessibility(control.controller)
+    }
+}
 #endif
 
 #if !os(tvOS)
@@ -416,34 +515,21 @@ private func phoneDetailSmoothProgress(
 /// the target item has a playable offline copy; carries the original
 /// streaming parameters so "Stream" resumes exactly the tap that was
 /// interrupted.
-private struct OfflinePlayChoice: Identifiable {
+private struct OfflinePlayChoice {
     let downloadId: String
     /// Leaf id (episode id / movie content id) offline progress is keyed by.
     let leafContentId: String
     /// e.g. "Play Downloaded (10 Mbps · 2.1 GB)"
     let downloadedLabel: String
-    let contentId: String
-    let fileId: Int?
-    let pinsVersion: Bool
-    let audioTrackIndex: Int?
-    let subtitleTrackIndex: Int?
-    let startFromBeginning: Bool
-    let resumePosition: Double?
-    var id: String { downloadId }
+    let request: DetailPlayRequest
 }
 
-/// A streaming play attempt intercepted because the server is unreachable and
-/// no local copy exists. Held so the confirmation alert's "Try Anyway" can
-/// replay the exact request.
-private struct UnreachablePlayRequest: Identifiable {
+/// Retain the chosen file, tracks and position through source selection and retry alerts.
+private struct DetailPlayRequest {
     let contentId: String
-    let fileId: Int?
+    let start: DetailVersionSelection.PageStart
     let pinsVersion: Bool
-    let audioTrackIndex: Int?
-    let subtitleTrackIndex: Int?
     let startFromBeginning: Bool
-    let resumePosition: Double?
-    var id: String { contentId }
 }
 
 private struct ItemDetailPhoneContent: View {
@@ -491,7 +577,7 @@ private struct ItemDetailPhoneContent: View {
     ) -> Bool {
         guard viewModel.detail?.type == "series" else { return false }
         let episodes = viewModel.episodes
-        let episode = episodeContentId.flatMap { id in episodes.first { $0.contentId == id } }
+        let episode = episodeContentId.flatMap { episodes.row(for: $0) }
             ?? episodes.preferredResumeEpisode()
         guard let episode else { return false }
         let cached: WatchDetail? = ResponseCache.shared.get(
@@ -504,26 +590,15 @@ private struct ItemDetailPhoneContent: View {
     /// Season and episode routes resolve to their series, so this is the
     /// page theme music looks up the selected season's own set on.
     private var isSeriesPage: Bool { viewModel.detail.map { SiloMediaType.isSeries($0.type) } ?? false }
-    @State private var preferredVersionFileId: Int?
-    /// The edition picked on this visit. Nil opens on the last-played one.
-    @State private var preferredEditionId: String?
-    @State private var preferredAudioTrackIndex: Int?
-    @State private var preferredSubtitleTrackIndex: Int?
-    @State private var preferredSubtitleTrackWasManuallySelected = false
+    /// The title's selector picks; the edition is nil until one is picked,
+    /// so the page opens on the last-played cut.
+    @State private var selection = DetailPlaybackSelection()
+    /// The selected episode's selector picks on a series page.
+    @State private var nextUpSelection = DetailPlaybackSelection()
     /// Set when the viewer picks Auto on this visit; the next load reads the
     /// cleared preference from the server.
     @State private var didClearSubtitleOverride = false
-    /// The file a manual subtitle track pick was made on; its index means
-    /// nothing on another version. Nil once a Version or Edition pick has
-    /// moved the track to another file.
-    @State private var preferredSubtitleTrackFileId: Int?
-    @State private var preferredNextUpFileId: Int?
-    @State private var preferredNextUpEditionId: String?
-    @State private var preferredNextUpAudioTrackIndex: Int?
-    @State private var preferredNextUpSubtitleTrackIndex: Int?
-    /// Whether the viewer picked the selected episode's subtitle, as opposed
-    /// to the saved preference seeding it.
-    @State private var preferredNextUpSubtitleTrackWasManuallySelected = false
+
     @State private var nextUpWatchDetail: WatchDetail?
     /// Set when the viewer picks Auto for the selected episode, until the
     /// next episode load.
@@ -544,12 +619,42 @@ private struct ItemDetailPhoneContent: View {
     /// so the reload after it closes waits for that player's final write.
     @State private var playerCleanupGeneration: Int?
     @State private var offlinePlayChoice: OfflinePlayChoice?
-    @State private var unreachablePlayRequest: UnreachablePlayRequest?
+    @State private var unreachablePlayRequest: DetailPlayRequest?
     @State private var detailScrollState = PhoneDetailScrollState()
     /// The movie or series rating control's open row, draft and Undo toast.
     @State private var ratingController = PhoneRatingController()
-    /// Whether a movie or series page lays out as a split; see `supportsScrollGlassChrome`.
-    @State private var isSplitPage = false
+    #if os(iOS)
+    /// The layout reports when the native toolbar should carry the page actions.
+    @State private var isDuoLandscapeCanvas = false
+    /// Resolved sidebar width for split chrome (accounts for active book folds).
+    @State private var splitSidebarWidth: CGFloat?
+
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    private var usesDuoPortraitArtwork: Bool {
+        guard supportsScrollGlassChrome, viewModel.detail?.isAudiobook == false else { return false }
+        return PhoneDetailHeroLayout.usesCenteredColumn(
+            isPhoneIdiom: PhoneDetailHeroLayout.isPhoneIdiom,
+            horizontalSizeClass: horizontalSizeClass,
+            verticalSizeClass: verticalSizeClass
+        )
+    }
+
+    private var isPadVideo: Bool {
+        guard let detail = viewModel.detail, !detail.isAudiobook else { return false }
+        return PhoneDetailHeroLayout.isPadVideo(
+            itemType: detail.type,
+            idiom: UIDevice.current.userInterfaceIdiom,
+            isiOSAppOnMac: ProcessInfo.processInfo.isiOSAppOnMac
+        )
+    }
+
+    /// Keep the iPad navigation bar visible as the window resizes, including
+    /// the frame before the landscape canvas reports its preference.
+    private var usesSplitSidebar: Bool {
+        splitSidebarWidth != nil && !isPadVideo && !isDuoLandscapeCanvas
+    }
+    #endif
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.locale) private var locale
     #if os(iOS)
@@ -562,13 +667,17 @@ private struct ItemDetailPhoneContent: View {
     /// The cast button's in-flight watch-state read. A second tap replaces it.
     @State private var controlResumeLookupTask: Task<Void, Never>?
     @State private var isShowingControlPicker = false
+    /// Set when the user picks a TV from the play picker so the remote sheet
+    /// opens immediately after the picker sheet finishes dismissing while
+    /// connect + handoff are already running in parallel.
+    @State private var shouldOpenRemoteAfterPickerDismiss = false
 
     private var seriesSelection: SeriesDetailContext? {
         guard viewModel.detail?.type == "series" else { return nil }
         return SeriesDetailContext(
             seriesContentId: contentId,
             episodeContentId: selectedSeriesEpisodeId,
-            seasonNumber: viewModel.selectedSeason?.seasonNumber
+            seasonNumber: viewModel.reloadSeasonNumber
         )
     }
 
@@ -576,6 +685,7 @@ private struct ItemDetailPhoneContent: View {
     /// view, whichever is on top (`ItemDetailRemotePlaybackPresentation`).
     private var isShowingControl: Bool {
         controlRequestBox != nil || isShowingControlPicker || siloControl.isShowingRemoteControl
+            || SiloRemoteDevices.shared.showsPicker
     }
     #endif
     @Environment(AppRouter.self) private var router
@@ -588,6 +698,10 @@ private struct ItemDetailPhoneContent: View {
                 ErrorView(state: error, onRetry: { Task { await viewModel.loadDetail(contentId: contentId) } })
             } else if let detail = viewModel.detail {
                 content(for: detail)
+                    #if os(iOS)
+                    .environment(\.detailUsesDuoLandscapeCanvas, isDuoLandscapeCanvas)
+                    .environment(\.detailDuoRemoteControl, isDuoLandscapeCanvas ? remoteControl : nil)
+                    #endif
                     #if DEBUG
                     .onAppear { DetailLoadTrace.mark(.contentAppear) }
                     #endif
@@ -595,6 +709,14 @@ private struct ItemDetailPhoneContent: View {
                 Color.clear
             }
         }
+        #if os(iOS)
+        // Read on the Group, so the error and loading states, which have no
+        // page layout, put it back to false.
+        .onPreferenceChange(DetailUsesDuoLandscapeCanvasKey.self) { isDuoLandscapeCanvas = $0 }
+        // A rating draft opened in one layout's control is settled before the
+        // other layout's control replaces it.
+        .onChange(of: isDuoLandscapeCanvas) { _, _ in ratingController.commit() }
+        #endif
         #if os(macOS)
         // The Mac's pages share one charcoal canvas, so a loading detail
         // page must not flash black. The page shows its own title, and the
@@ -621,7 +743,7 @@ private struct ItemDetailPhoneContent: View {
         }
         .themeMusic(
             viewModel.detail?.themes,
-            seasonContentId: isSeriesPage ? viewModel.selectedSeason?.contentId : nil,
+            seasonContentId: isSeriesPage ? viewModel.themeSeasonContentId : nil,
             // A series page waits for its seasons, so a season that owns a
             // theme never opens on a burst of the series' one.
             isLoading: viewModel.detail == nil || viewModel.isDetailProvisional
@@ -631,23 +753,26 @@ private struct ItemDetailPhoneContent: View {
         .onChange(of: PlaybackConnection.shared.tier) { previousTier, _ in
             reconcileTracksAfterConnectionChange(previousTier: previousTier)
         }
+        #if !os(tvOS)
+        .task(id: contentId) { await DownloadManager.shared.ensureCapability() }
+        #endif
         .task(id: contentId) {
             // Returning from the player restarts this task. Keep the episode
             // and season the page was showing instead of the entry context.
             let isReturning = hasStartedDetailLoad
             hasStartedDetailLoad = true
             didClearSubtitleOverride = false
-            preferredVersionFileId = nil
-            preferredEditionId = nil
-            preferredAudioTrackIndex = nil
+            selection.versionFileId = nil
+            selection.editionId = nil
+            selection.audioTrackIndex = nil
             // A subtitle picked in the selector on this visit, Off included,
             // stays when the viewer returns from the player, as on tvOS.
             // `reseedSubtitleOverride` drops it only if the reloaded version
             // no longer has that track.
-            if !isReturning || !preferredSubtitleTrackWasManuallySelected {
-                preferredSubtitleTrackIndex = nil
-                preferredSubtitleTrackWasManuallySelected = false
-                preferredSubtitleTrackFileId = nil
+            if !isReturning || !selection.subtitleWasManuallySelected {
+                selection.subtitleTrackIndex = nil
+                selection.subtitleWasManuallySelected = false
+                selection.subtitleFileId = nil
             }
             if isReturning {
                 if let playback = takePlaybackReturn() {
@@ -674,10 +799,14 @@ private struct ItemDetailPhoneContent: View {
             if isReturning {
                 // Read after the wait, so a Series return that arrived during
                 // it keeps the season it chose.
-                viewModel.initialResumeSeasonNumber = viewModel.selectedSeason?.seasonNumber
+                viewModel.initialResumeSeasonNumber = viewModel.reloadSeasonNumber
                     ?? viewModel.initialResumeSeasonNumber
             }
             await viewModel.loadDetail(contentId: contentId)
+            // A video this page plays comes from the server, so a direct
+            // path can be ready by the time Play is pressed. Audiobooks play
+            // on the regular path and wake nothing.
+            if viewModel.detail?.isAudiobook == false { DirectConnections.shared.noteDetailOpened() }
             reseedSubtitleOverride()
         }
         .onAppear {
@@ -712,7 +841,7 @@ private struct ItemDetailPhoneContent: View {
             playerCleanupGeneration = nil
             Task {
                 await PlayerCleanupBarrier.waitForCleanup(of: cleanupGeneration)
-                viewModel.initialResumeSeasonNumber = viewModel.selectedSeason?.seasonNumber
+                viewModel.initialResumeSeasonNumber = viewModel.reloadSeasonNumber
                     ?? viewModel.initialResumeSeasonNumber
                 await viewModel.loadDetail(contentId: contentId)
                 // A track picked inside the player persisted server-side and
@@ -731,6 +860,14 @@ private struct ItemDetailPhoneContent: View {
             guard hasStartedDetailLoad else { return }
             viewModel.reloadItemCollections()
         }
+        #if os(iOS)
+        .onReceive(NotificationCenter.default.publisher(for: .metadataItemDidChange)) { note in
+            guard hasStartedDetailLoad, let change = note.object as? MetadataItemChangeEvent,
+                  change.contentId == contentId || change.seriesId == contentId || change.replacedByContentId == contentId,
+                  change.replacement(for: contentId, library: libraryId) == nil else { return }
+            Task { await viewModel.reloadAfterCuration(contentId: contentId) }
+        }
+        #endif
         .alert(
             Text(.detailOfflineChoiceTitle),
             isPresented: Binding(
@@ -744,20 +881,12 @@ private struct ItemDetailPhoneContent: View {
                 router.presentOfflinePlayer(
                     downloadId: choice.downloadId,
                     contentId: choice.leafContentId,
-                    startFromBeginning: choice.startFromBeginning,
-                    resumePosition: choice.resumePosition
+                    startFromBeginning: choice.request.startFromBeginning,
+                    resumePosition: choice.request.start.resumePosition
                 )
             }
             Button(.detailOfflineChoiceStream) {
-                presentStreamingPlayer(
-                    contentId: choice.contentId,
-                    fileId: choice.fileId,
-                    pinsVersion: choice.pinsVersion,
-                    audioTrackIndex: choice.audioTrackIndex,
-                    subtitleTrackIndex: choice.subtitleTrackIndex,
-                    startFromBeginning: choice.startFromBeginning,
-                    resumePosition: choice.resumePosition
-                )
+                presentStreamingPlayer(choice.request)
             }
             Button(.commonCancel, role: .cancel) {}
         } message: { _ in
@@ -776,15 +905,7 @@ private struct ItemDetailPhoneContent: View {
             // back), so always leave an escape hatch to attempt the stream.
             Button(.detailUnreachableTryAnyway) {
                 Task { await ConnectionMonitor.shared.probeServer() }
-                presentStreamingPlayer(
-                    contentId: request.contentId,
-                    fileId: request.fileId,
-                    pinsVersion: request.pinsVersion,
-                    audioTrackIndex: request.audioTrackIndex,
-                    subtitleTrackIndex: request.subtitleTrackIndex,
-                    startFromBeginning: request.startFromBeginning,
-                    resumePosition: request.resumePosition
-                )
+                presentStreamingPlayer(request)
             }
             Button(.commonCancel, role: .cancel) {}
         } message: { _ in
@@ -798,23 +919,37 @@ private struct ItemDetailPhoneContent: View {
         .overlay(alignment: .top) {
             detailTopControls
         }
-        .onGeometryChange(for: Bool.self) { proxy in
-            PhoneDetailHeroLayout.usesSplitLayout(pageSize: proxy.size, verticalSizeClass: verticalSizeClass)
-        } action: { isSplit in
-            isSplitPage = isSplit
+        .environment(\.detailIsPadVideo, isPadVideo)
+        .environment(\.detailUsesDuoPortraitArtwork, usesDuoPortraitArtwork)
+        .onGeometryChange(for: PhoneDetailSplitChromeMetrics.self) { proxy in
+            PhoneDetailSplitChromeMetrics.resolve(in: proxy, verticalSizeClass: verticalSizeClass)
+        } action: { metrics in
+            splitSidebarWidth = metrics.isSplitSidebar ? metrics.sidebarWidth : nil
         }
         .onGeometryChange(for: StatusColumnLayout?.self) { proxy in
             StatusColumnLayout(safeArea: proxy.safeAreaInsets)
         } action: { column in
             statusColumn = column
         }
-        .overlay {
-            if let statusColumn {
-                statusColumnRemoteButton(statusColumn)
+        .sheet(item: $controlRequestBox, onDismiss: {
+            router.refitItemDetail()
+            if shouldOpenRemoteAfterPickerDismiss {
+                shouldOpenRemoteAfterPickerDismiss = false
+                if siloControl.errorMessage != nil {
+                    siloControl.isShowingRemoteControl = true
+                } else {
+                    siloControl.showRemoteControl()
+                }
             }
-        }
-        .sheet(item: $controlRequestBox, onDismiss: { router.refitItemDetail() }) { box in
-            SiloControlTargetPickerView(request: box.request, controller: siloControl)
+        }) { box in
+            SiloControlTargetPickerView(
+                request: box.request,
+                controller: siloControl,
+                onStartPlay: { target, request in
+                    shouldOpenRemoteAfterPickerDismiss = true
+                    siloControl.startPlay(on: target, request: request, presentRemote: false)
+                }
+            )
         }
         .sheet(isPresented: $isShowingControlPicker, onDismiss: { router.refitItemDetail() }) {
             SiloControlTargetPickerView(request: nil, controller: siloControl)
@@ -822,6 +957,9 @@ private struct ItemDetailPhoneContent: View {
         // Refitting the detail would discard these, so it waits for them.
         .onChange(of: isShowingControl) { _, showing in
             router.itemDetailShowsControl = showing
+        }
+        .onChange(of: SiloRemoteDevices.shared.showsPicker) { _, showing in
+            if !showing { Task { router.refitItemDetail() } }
         }
         .onChange(of: seriesSelection) { _, selection in
             if let selection { onSeriesSelection?(selection) }
@@ -853,19 +991,21 @@ private struct ItemDetailPhoneContent: View {
                 ? "appletvremote.gen4.fill"
                 : "appletvremote.gen4",
             onTrailingTap: handleRemoteControlTap,
-            trailingEngagedMenu: engagedRemoteMenu,
-            cornerInset: isSplitPage ? PhoneDetailHeroLayout.splitCloseButtonInset : nil
+            control: siloControl,
+            cornerInset: usesSplitSidebar ? PhoneDetailHeroLayout.splitCloseButtonInset : nil,
+            pairsTrailingInSplitSidebar: usesSplitSidebar,
+            omitsTrailingToolbarItem: isDuoLandscapeCanvas,
+            splitSidebarWidth: splitSidebarWidth
         )
     }
 
-    /// The Remote button's menu while a TV is engaged; nil otherwise, and
-    /// the button then casts the page's item or opens the TV picker.
-    private var engagedRemoteMenu: SiloControlEngagedMenuItems? {
-        guard siloControl.remotePlaybackEngaged else { return nil }
-        return SiloControlEngagedMenuItems(
+    private var remoteControl: DetailRemoteControl {
+        DetailRemoteControl(
+            systemName: siloControl.remotePlaybackEngaged
+                ? "appletvremote.gen4.fill"
+                : "appletvremote.gen4",
             controller: siloControl,
-            onShowRemote: { siloControl.showRemoteControl() },
-            onChooseTarget: { isShowingControlPicker = true }
+            onTap: handleRemoteControlTap
         )
     }
 
@@ -884,46 +1024,9 @@ private struct ItemDetailPhoneContent: View {
     private var supportsScrollGlassChrome: Bool {
         guard let detail = viewModel.detail else { return false }
         if SiloMediaType.isMovieLibrary(detail.type) || SiloMediaType.isSeries(detail.type) {
-            return !isSplitPage
+            return !usesSplitSidebar && !isDuoLandscapeCanvas
         }
-        return detail.isAudiobook
-    }
-
-    /// The Remote button in the status column, at the bottom where the tab
-    /// pages keep their actions. The top of the column belongs to the system
-    /// and grows when the Dynamic Island shows an activity.
-    private func statusColumnRemoteButton(_ layout: StatusColumnLayout) -> some View {
-        Group {
-            if let engagedRemoteMenu {
-                Menu {
-                    engagedRemoteMenu
-                } label: {
-                    Image(systemName: "appletvremote.gen4.fill")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.black)
-                        .frame(width: SiloTheme.topBarIconHitSize, height: SiloTheme.topBarIconHitSize)
-                        .background(Circle().fill(Color.white))
-                        .contentShape(Circle())
-                }
-                .menuStyle(.borderlessButton)
-                .siloControlEngagedAccessibility(siloControl)
-            } else {
-                Button(action: handleRemoteControlTap) {
-                    Image(systemName: "appletvremote.gen4")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: SiloTheme.topBarIconHitSize, height: SiloTheme.topBarIconHitSize)
-                        .siloGlass(in: Circle())
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text(.detailRemoteControl))
-            }
-        }
-        .statusColumnCentered(layout)
-        .padding(.bottom, StatusColumnBar.bottomMargin)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: layout.edge == .leading ? .bottomLeading : .bottomTrailing)
-        .ignoresSafeArea(edges: [layout.edgeSet, .bottom])
+        return detail.isAudiobook && !isDuoLandscapeCanvas
     }
 
     /// With no TV engaged, movie and episode leaves cast the visible item,
@@ -960,11 +1063,9 @@ private struct ItemDetailPhoneContent: View {
                     subtitleTrackIndex: start.subtitleTrackIndex,
                     startFromBeginning: false,
                     resumePosition: start.resumePosition,
-                    pinsVersion: preferredVersionFileId != nil
+                    pinsVersion: selection.versionFileId != nil
                 ))
             }
-        case .showRemote:
-            siloControl.showRemoteControl()
         case .pickTV:
             isShowingControlPicker = true
         }
@@ -1008,7 +1109,7 @@ private struct ItemDetailPhoneContent: View {
                 scrollState: detailScrollState,
                 isProvisional: viewModel.isDetailProvisional,
                 seedArtwork: viewModel.seedArtwork,
-                belowOverview: { translationView(for: detail) }
+                belowOverview: { DescriptionTranslationView(viewModel: viewModel) }
             )
         } else if detail.type == "season" || detail.type == "episode" {
             SeriesDetailResolutionView(detail: detail, onResolve: onResolveSeries) {
@@ -1017,22 +1118,24 @@ private struct ItemDetailPhoneContent: View {
         } else if detail.type == "series" {
             SeriesDetailContent(
                 detail: detail,
+                libraryId: viewModel.libraryId,
                 isFavorite: viewModel.isFavorite,
                 inWatchlist: viewModel.inWatchlist,
                 isWatched: viewModel.isWatched,
                 itemCollections: viewModel.itemCollections,
                 seasons: viewModel.seasons,
                 selectedSeason: viewModel.selectedSeason,
+                openingSeasonNumber: viewModel.openingSeasonNumber,
                 episodes: viewModel.episodes,
                 episodeFavoriteStates: viewModel.episodeFavoriteStates,
                 episodeWatchlistStates: viewModel.episodeWatchlistStates,
                 isLoadingEpisodes: viewModel.isLoadingSeriesHierarchy,
                 hierarchyError: viewModel.seriesLoadErrorMessage,
                 onRetryHierarchy: { await viewModel.retrySeriesHierarchy() },
-                selectedNextUpFileId: preferredNextUpFileId,
-                selectedNextUpEditionId: preferredNextUpEditionId,
-                selectedNextUpAudioTrackIndex: preferredNextUpAudioTrackIndex,
-                selectedNextUpSubtitleTrackIndex: preferredNextUpSubtitleTrackIndex,
+                selectedNextUpFileId: nextUpSelection.versionFileId,
+                selectedNextUpEditionId: nextUpSelection.editionId,
+                selectedNextUpAudioTrackIndex: nextUpSelection.audioTrackIndex,
+                selectedNextUpSubtitleTrackIndex: nextUpSelection.subtitleTrackIndex,
                 nextUpWatchDetail: nextUpWatchDetail,
                 nextUpSubtitleOverrideCleared: didClearNextUpSubtitleOverride,
                 isLoadingSelectedEpisodePlayback: isLoadingNextUpWatchDetail,
@@ -1053,16 +1156,13 @@ private struct ItemDetailPhoneContent: View {
                             startFromBeginning: startFromBeginning,
                             resumePosition: resumePosition,
                             watchState: watchState
-                        ) : nil
+                        ) : .unresolved(resumePosition: resumePosition)
                     presentPlayerFromDetail(
                         contentId: id,
-                        fileId: start?.fileId,
-                        // `fileId` is set only by a version picked for this episode.
+                        start: start,
+                        // Only an explicit version pick on this episode pins a file.
                         pinsVersion: usesSelectedEpisodeControls && fileId != nil,
-                        audioTrackIndex: start?.audioTrackIndex,
-                        subtitleTrackIndex: start?.subtitleTrackIndex,
-                        startFromBeginning: startFromBeginning,
-                        resumePosition: start.map(\.resumePosition) ?? resumePosition
+                        startFromBeginning: startFromBeginning
                     )
                 },
                 refreshResumeState: { id in await refreshedResumeState(contentId: id) },
@@ -1076,31 +1176,31 @@ private struct ItemDetailPhoneContent: View {
                 onSelectNextUpVersion: { selectNextUpVersion($0) },
                 onSelectNextUpEdition: { selectNextUpEdition($0) },
                 onSelectNextUpAudioTrack: { index in
-                    preferredNextUpAudioTrackIndex = sanitizedAudioTrackIndex(
+                    nextUpSelection.audioTrackIndex = sanitizedAudioTrackIndex(
                         for: nextUpWatchDetail,
-                        versionFileId: preferredNextUpFileId,
+                        versionFileId: nextUpSelection.versionFileId,
                         candidate: index
                     )
-                    persistAudioSelection(
-                        prefKey: prefKey(for: nextUpWatchDetail),
-                        version: effectiveVersion(for: nextUpWatchDetail, versionFileId: preferredNextUpFileId),
+                    DetailPlaybackSelection.persistAudio(
+                        prefKey: DetailPlaybackSelection.prefKey(for: nextUpWatchDetail),
+                        version: effectiveVersion(for: nextUpWatchDetail, versionFileId: nextUpSelection.versionFileId),
                         requested: index,
-                        sanitized: preferredNextUpAudioTrackIndex
+                        sanitized: nextUpSelection.audioTrackIndex
                     )
                 },
                 onSelectNextUpSubtitleTrack: { index in
                     didClearNextUpSubtitleOverride = (index == nil)
-                    preferredNextUpSubtitleTrackWasManuallySelected = true
-                    preferredNextUpSubtitleTrackIndex = sanitizedSubtitleTrackIndex(
+                    nextUpSelection.subtitleWasManuallySelected = true
+                    nextUpSelection.subtitleTrackIndex = sanitizedSubtitleTrackIndex(
                         for: nextUpWatchDetail,
-                        versionFileId: preferredNextUpFileId,
+                        versionFileId: nextUpSelection.versionFileId,
                         candidate: index
                     )
-                    persistSubtitleSelection(
-                        prefKey: prefKey(for: nextUpWatchDetail),
-                        version: effectiveVersion(for: nextUpWatchDetail, versionFileId: preferredNextUpFileId),
+                    DetailPlaybackSelection.persistSubtitle(
+                        prefKey: DetailPlaybackSelection.prefKey(for: nextUpWatchDetail),
+                        version: effectiveVersion(for: nextUpWatchDetail, versionFileId: nextUpSelection.versionFileId),
                         requested: index,
-                        sanitized: preferredNextUpSubtitleTrackIndex
+                        sanitized: nextUpSelection.subtitleTrackIndex
                     )
                 },
                 onToggleFavorite: { Task { await viewModel.toggleFavorite() } },
@@ -1135,7 +1235,7 @@ private struct ItemDetailPhoneContent: View {
                 isProvisional: viewModel.isDetailProvisional,
                 seedArtwork: viewModel.seedArtwork,
                 ratingSlot: ratingSlot,
-                belowOverview: { translationView(for: detail) }
+                belowOverview: { DescriptionTranslationView(viewModel: viewModel) }
             )
             .task(id: playbackEpisode(for: detail)?.contentId) {
                 await loadNextUpWatchDetail(for: detail)
@@ -1148,10 +1248,10 @@ private struct ItemDetailPhoneContent: View {
                 isWatched: viewModel.isWatched,
                 boxSet: viewModel.boxSet,
                 itemCollections: viewModel.itemCollections,
-                selectedVersionFileId: preferredVersionFileId,
-                selectedEditionId: preferredEditionId,
-                selectedAudioTrackIndex: preferredAudioTrackIndex,
-                selectedSubtitleTrackIndex: preferredSubtitleTrackIndex,
+                selectedVersionFileId: selection.versionFileId,
+                selectedEditionId: selection.editionId,
+                selectedAudioTrackIndex: selection.audioTrackIndex,
+                selectedSubtitleTrackIndex: selection.subtitleTrackIndex,
                 subtitleOverrideCleared: didClearSubtitleOverride,
                 onPlay: { startFromBeginning, resumePosition, watchState in
                     // Track picks only travel with the file they were made on.
@@ -1163,47 +1263,44 @@ private struct ItemDetailPhoneContent: View {
                     )
                     presentPlayerFromDetail(
                         contentId: contentId,
-                        fileId: start.fileId,
-                        pinsVersion: preferredVersionFileId != nil,
-                        audioTrackIndex: start.audioTrackIndex,
-                        subtitleTrackIndex: start.subtitleTrackIndex,
-                        startFromBeginning: startFromBeginning,
-                        resumePosition: start.resumePosition
+                        start: start,
+                        pinsVersion: selection.versionFileId != nil,
+                        startFromBeginning: startFromBeginning
                     )
                 },
                 refreshResumeState: { await refreshedResumeState(contentId: contentId) },
                 onSelectVersion: { selectVersion($0, in: detail) },
                 onSelectEdition: { selectEdition($0, in: detail) },
                 onSelectAudioTrack: { index in
-                    preferredAudioTrackIndex = sanitizedAudioTrackIndex(
+                    selection.audioTrackIndex = sanitizedAudioTrackIndex(
                         for: detail,
-                        versionFileId: preferredVersionFileId,
+                        versionFileId: selection.versionFileId,
                         candidate: index
                     )
-                    persistAudioSelection(
-                        prefKey: prefKey(for: detail),
-                        version: effectiveVersion(for: detail, versionFileId: preferredVersionFileId),
+                    DetailPlaybackSelection.persistAudio(
+                        prefKey: DetailPlaybackSelection.prefKey(for: detail),
+                        version: effectiveVersion(for: detail, versionFileId: selection.versionFileId),
                         requested: index,
-                        sanitized: preferredAudioTrackIndex
+                        sanitized: selection.audioTrackIndex
                     )
                 },
                 onSelectSubtitleTrack: { index in
                     didClearSubtitleOverride = (index == nil)
-                    preferredSubtitleTrackWasManuallySelected = true
-                    preferredSubtitleTrackIndex = sanitizedSubtitleTrackIndex(
+                    selection.subtitleWasManuallySelected = true
+                    selection.subtitleTrackIndex = sanitizedSubtitleTrackIndex(
                         for: detail,
-                        versionFileId: preferredVersionFileId,
+                        versionFileId: selection.versionFileId,
                         candidate: index
                     )
-                    preferredSubtitleTrackFileId = effectiveVersion(
+                    selection.subtitleFileId = effectiveVersion(
                         for: detail,
-                        versionFileId: preferredVersionFileId
+                        versionFileId: selection.versionFileId
                     )?.fileId
-                    persistSubtitleSelection(
-                        prefKey: prefKey(for: detail),
-                        version: effectiveVersion(for: detail, versionFileId: preferredVersionFileId),
+                    DetailPlaybackSelection.persistSubtitle(
+                        prefKey: DetailPlaybackSelection.prefKey(for: detail),
+                        version: effectiveVersion(for: detail, versionFileId: selection.versionFileId),
                         requested: index,
-                        sanitized: preferredSubtitleTrackIndex
+                        sanitized: selection.subtitleTrackIndex
                     )
                 },
                 onToggleFavorite: { Task { await viewModel.toggleFavorite() } },
@@ -1222,38 +1319,29 @@ private struct ItemDetailPhoneContent: View {
                 isProvisional: viewModel.isDetailProvisional,
                 seedArtwork: viewModel.seedArtwork,
                 ratingSlot: ratingSlot,
-                belowOverview: { translationView(for: detail) }
+                belowOverview: { DescriptionTranslationView(viewModel: viewModel) }
             )
         }
     }
 
     /// Plays a local extra from the start (extras can't be downloaded).
     private func playExtra(contentId: String) {
-        presentPlayerFromDetail(contentId: contentId, startFromBeginning: true, resumePosition: nil)
+        presentPlayerFromDetail(contentId: contentId, startFromBeginning: true)
     }
 
-    /// The file and track picks Play sends: the file the page shows, for
-    /// the watch state the resume position came from (`watchState`). Only a
-    /// Version pick pins it (`pinsVersion`); otherwise the server may fall
-    /// back to another file of the same edition.
+    /// The file and track picks Play sends (`DetailPlaybackSelection.pageStart`).
     private func playbackStart(
         for detail: ItemDetail,
         startFromBeginning: Bool,
         resumePosition: Double?,
         watchState: LeafItemUserData?
     ) -> DetailVersionSelection.PageStart {
-        DetailVersionSelection.pageStart(
-            versions: detail.versions ?? [],
-            pinnedFileId: preferredVersionFileId,
-            editionId: preferredEditionId,
-            shownWith: detail.userData,
-            startsWith: watchState,
-            resumePosition: resumePosition,
-            preferredQualityId: detailQuality(for: nil),
+        selection.pageStart(
+            in: detail,
             startFromBeginning: startFromBeginning,
-            audioTrackIndex: preferredAudioTrackIndex,
-            subtitleTrackIndex: preferredSubtitleTrackIndex,
-            variants: detail.playbackVariants
+            resumePosition: resumePosition,
+            watchState: watchState,
+            quality: detailQuality(for: nil)
         )
     }
 
@@ -1270,154 +1358,70 @@ private struct ItemDetailPhoneContent: View {
         guard let nextUpWatchDetail, nextUpWatchDetail.contentId == contentId else {
             return .unresolved(resumePosition: resumePosition)
         }
-        return DetailVersionSelection.pageStart(
-            versions: nextUpWatchDetail.versions,
-            pinnedFileId: pinnedFileId ?? preferredNextUpFileId,
-            editionId: preferredNextUpEditionId,
-            shownWith: nextUpWatchDetail.userData,
-            startsWith: watchState,
-            resumePosition: resumePosition,
-            preferredQualityId: detailQuality(for: nil),
+        return nextUpSelection.pageStart(
+            in: nextUpWatchDetail,
+            pinnedFileId: pinnedFileId,
             startFromBeginning: startFromBeginning,
-            audioTrackIndex: preferredNextUpAudioTrackIndex,
-            subtitleTrackIndex: preferredNextUpSubtitleTrackIndex,
-            variants: nextUpWatchDetail.playbackVariants
+            resumePosition: resumePosition,
+            watchState: watchState,
+            quality: detailQuality(for: nil)
         )
     }
 
     private func selectVersion(_ fileId: Int?, in detail: ItemDetail) {
-        let previous = effectiveVersion(for: detail, versionFileId: preferredVersionFileId)
-        // A pin records its cut, so Auto stays there once the pin is cleared.
-        if let fileId {
-            preferredEditionId = PlaybackEditions.edition(forFileId: fileId, in: detail.versions ?? [])?.id
-        }
-        preferredVersionFileId = fileId
-        preferredAudioTrackIndex = sanitizedAudioTrackIndex(
-            for: detail,
-            versionFileId: fileId,
-            candidate: preferredAudioTrackIndex
-        )
-        carrySubtitle(in: detail, from: previous)
+        selection.selectVersion(fileId, in: detail, quality: detailQuality(for: nil))
     }
 
-    /// An Edition pick: Version returns to Auto in that edition. When that
-    /// changes the file, the audio pick named a stream of the old file, so it
-    /// goes, and the subtitle moves to the new file's matching track.
     private func selectEdition(_ id: String, in detail: ItemDetail) {
-        let previous = effectiveVersion(for: detail, versionFileId: preferredVersionFileId)
-        preferredEditionId = id
-        preferredVersionFileId = nil
-        guard effectiveVersion(for: detail, versionFileId: nil)?.fileId != previous?.fileId else { return }
-        preferredAudioTrackIndex = nil
-        carrySubtitle(in: detail, from: previous)
+        selection.selectEdition(id, in: detail, quality: detailQuality(for: nil))
     }
 
-    /// After a Version or Edition pick moved the page off `previous`: a
-    /// subtitle index names a stream of that file, so it becomes the shown
-    /// file's matching track. The moved track no longer belongs to the file
-    /// it was picked on, so a reload reseeds it from the saved preference.
-    private func carrySubtitle(in detail: ItemDetail, from previous: FileVersion?) {
-        preferredSubtitleTrackFileId = DetailPlaybackFormatting.subtitlePickFileAfterVersionPick(
-            preferredSubtitleTrackFileId,
-            index: preferredSubtitleTrackIndex,
-            movingFrom: previous,
-            to: effectiveVersion(for: detail, versionFileId: preferredVersionFileId)
-        )
-        preferredSubtitleTrackIndex = sanitizedSubtitleTrackIndex(
-            for: detail,
-            versionFileId: preferredVersionFileId,
-            candidate: DetailPlaybackFormatting.subtitleIndexAfterVersionPick(
-                preferredSubtitleTrackIndex,
-                movingFrom: previous,
-                to: effectiveVersion(for: detail, versionFileId: preferredVersionFileId),
-                isManualPick: preferredSubtitleTrackWasManuallySelected,
-                signature: detail.effectiveSubtitleTrackSignature,
-                mode: detail.effectiveSubtitleMode,
-                showForced: detail.showsForcedSubtitles,
-                usesDeviceSettings: PlayerSettings.shared.subtitleMatchesSystemAppearance
-            )
-        )
-    }
-
-    /// `selectEdition` for the selected episode.
     private func selectNextUpEdition(_ id: String) {
-        let previous = effectiveVersion(for: nextUpWatchDetail, versionFileId: preferredNextUpFileId)
-        preferredNextUpEditionId = id
-        preferredNextUpFileId = nil
-        guard nextUpWatchDetail != nil,
-              effectiveVersion(for: nextUpWatchDetail, versionFileId: nil)?.fileId != previous?.fileId else { return }
-        preferredNextUpAudioTrackIndex = nil
-        carryNextUpSubtitle(from: previous)
+        guard let nextUpWatchDetail else {
+            nextUpSelection.editionId = id
+            nextUpSelection.versionFileId = nil
+            return
+        }
+        nextUpSelection.selectEdition(id, in: nextUpWatchDetail, quality: detailQuality(for: nil))
     }
 
     private func selectNextUpVersion(_ fileId: Int?) {
-        let previous = effectiveVersion(for: nextUpWatchDetail, versionFileId: preferredNextUpFileId)
-        if let fileId {
-            preferredNextUpEditionId = PlaybackEditions.edition(forFileId: fileId, in: nextUpWatchDetail?.versions ?? [])?.id
+        guard let nextUpWatchDetail else {
+            nextUpSelection.versionFileId = fileId
+            return
         }
-        preferredNextUpFileId = fileId
-        preferredNextUpAudioTrackIndex = sanitizedAudioTrackIndex(
-            for: nextUpWatchDetail,
-            versionFileId: fileId,
-            candidate: preferredNextUpAudioTrackIndex
-        )
-        carryNextUpSubtitle(from: previous)
+        nextUpSelection.selectVersion(fileId, in: nextUpWatchDetail, quality: detailQuality(for: nil))
     }
 
-    /// `carrySubtitle` for the selected episode.
-    private func carryNextUpSubtitle(from previous: FileVersion?) {
-        preferredNextUpSubtitleTrackIndex = sanitizedSubtitleTrackIndex(
-            for: nextUpWatchDetail,
-            versionFileId: preferredNextUpFileId,
-            candidate: DetailPlaybackFormatting.subtitleIndexAfterVersionPick(
-                preferredNextUpSubtitleTrackIndex,
-                movingFrom: previous,
-                to: effectiveVersion(for: nextUpWatchDetail, versionFileId: preferredNextUpFileId),
-                isManualPick: preferredNextUpSubtitleTrackWasManuallySelected,
-                signature: nextUpWatchDetail?.effectiveSubtitleTrackSignature,
-                mode: nextUpWatchDetail?.effectiveSubtitleMode,
-                showForced: nextUpWatchDetail?.showsForcedSubtitles ?? true,
-                usesDeviceSettings: PlayerSettings.shared.subtitleMatchesSystemAppearance
-            )
-        )
-    }
-
-    /// The server's current watch state for a Play tap. Skipped when the
-    /// server is known unreachable, so a downloaded copy still plays at once
-    /// from the page's snapshot.
     private func refreshedResumeState(contentId: String) async -> DetailResumeState {
-        guard ConnectionMonitor.shared.isServerReachable else { return .unavailable }
-        let libraryId = libraryId
-        return await DetailResumeState.load {
-            try await SiloAPI.shared.watchDetail(contentId: contentId, libraryId: libraryId).userData
-        }
+        await DetailResumeState.current(contentId: contentId, libraryId: libraryId)
     }
 
     /// The connection changed tier, which can change Auto's file under the
     /// open page. Track picks made on the old file name streams of that file,
     /// so they're dropped and reseeded as on a reload.
     private func reconcileTracksAfterConnectionChange(previousTier: PlaybackNetworkTier) {
-        if preferredVersionFileId == nil, let detail = viewModel.detail,
+        if selection.versionFileId == nil, let detail = viewModel.detail,
            let before = effectiveVersion(for: detail, versionFileId: nil, networkTier: previousTier) {
             // The connection never changes the cut: keep the one shown.
-            if preferredEditionId == nil {
-                preferredEditionId = PlaybackEditions.edition(forFileId: before.fileId, in: detail.versions ?? [])?.id
+            if selection.editionId == nil {
+                selection.editionId = PlaybackEditions.edition(forFileId: before.fileId, in: detail.versions ?? [])?.id
             }
             if before.fileId != effectiveVersion(for: detail, versionFileId: nil)?.fileId {
-                preferredAudioTrackIndex = nil
+                selection.audioTrackIndex = nil
                 reseedSubtitleOverride()
             }
         }
-        if preferredNextUpFileId == nil, let nextUpWatchDetail,
+        if nextUpSelection.versionFileId == nil, let nextUpWatchDetail,
            let before = effectiveVersion(for: nextUpWatchDetail, versionFileId: nil, networkTier: previousTier) {
-            if preferredNextUpEditionId == nil {
-                preferredNextUpEditionId = PlaybackEditions.edition(forFileId: before.fileId, in: nextUpWatchDetail.versions)?.id
+            if nextUpSelection.editionId == nil {
+                nextUpSelection.editionId = PlaybackEditions.edition(forFileId: before.fileId, in: nextUpWatchDetail.versions)?.id
             }
             if before.fileId != effectiveVersion(for: nextUpWatchDetail, versionFileId: nil)?.fileId {
-                preferredNextUpAudioTrackIndex = nil
-                preferredNextUpSubtitleTrackWasManuallySelected = false
-                preferredNextUpSubtitleTrackIndex = DetailPlaybackFormatting.subtitleIndexAfterFileChange(
-                    preferredNextUpSubtitleTrackIndex
+                nextUpSelection.audioTrackIndex = nil
+                nextUpSelection.subtitleWasManuallySelected = false
+                nextUpSelection.subtitleTrackIndex = DetailPlaybackFormatting.subtitleIndexAfterFileChange(
+                    nextUpSelection.subtitleTrackIndex
                 ) { launchSubtitleIndex(for: nextUpWatchDetail) }
             }
         }
@@ -1430,22 +1434,13 @@ private struct ItemDetailPhoneContent: View {
             ?? PlayerSettings.shared.connectionPreferredQuality
     }
 
-    /// The movie's file, in the edition picked on this visit.
+    /// The title's file, in the edition picked on this visit.
     private func effectiveVersion(
         for detail: ItemDetail,
         versionFileId: Int?,
         networkTier: PlaybackNetworkTier? = nil
     ) -> FileVersion? {
-        DetailVersionSelection.displayVersion(
-            versions: detail.versions ?? [],
-            selectedFileId: versionFileId,
-            lastFileId: detail.userData?.lastFileId,
-            lastFileInProgress: detail.userData?.hasResumePoint ?? false,
-            preferredQualityId: detailQuality(for: networkTier),
-            editionId: preferredEditionId,
-            lastEditionKey: detail.userData?.lastEditionKey,
-            variants: detail.playbackVariants
-        )
+        selection.displayVersion(in: detail, versionFileId: versionFileId, quality: detailQuality(for: networkTier))
     }
 
     /// The selected episode's file, in the edition picked for it.
@@ -1455,173 +1450,62 @@ private struct ItemDetailPhoneContent: View {
         networkTier: PlaybackNetworkTier? = nil
     ) -> FileVersion? {
         guard let detail else { return nil }
-        return DetailVersionSelection.displayVersion(
-            versions: detail.versions,
-            selectedFileId: versionFileId,
-            lastFileId: detail.userData?.lastFileId,
-            lastFileInProgress: detail.userData?.hasResumePoint ?? false,
-            preferredQualityId: detailQuality(for: networkTier),
-            editionId: preferredNextUpEditionId,
-            lastEditionKey: detail.userData?.lastEditionKey,
-            variants: detail.playbackVariants
+        return nextUpSelection.displayVersion(
+            in: detail,
+            versionFileId: versionFileId,
+            quality: detailQuality(for: networkTier)
         )
     }
 
-    private func sanitizedAudioTrackIndex(
-        for detail: ItemDetail,
-        versionFileId: Int?,
-        candidate: Int?
-    ) -> Int? {
-        guard let candidate else { return nil }
-        guard let version = effectiveVersion(for: detail, versionFileId: versionFileId) else {
-            return nil
-        }
-        let tracks = version.audioTracks ?? []
-        return tracks.indices.contains(candidate) ? candidate : nil
+    private func sanitizedAudioTrackIndex(for detail: ItemDetail, versionFileId: Int?, candidate: Int?) -> Int? {
+        selection.sanitizedAudioTrackIndex(candidate, in: detail, versionFileId: versionFileId, quality: detailQuality(for: nil))
     }
 
-    private func sanitizedAudioTrackIndex(
-        for detail: WatchDetail?,
-        versionFileId: Int?,
-        candidate: Int?
-    ) -> Int? {
-        guard let candidate else { return nil }
-        guard let version = effectiveVersion(for: detail, versionFileId: versionFileId) else {
-            return nil
-        }
-        let tracks = version.audioTracks ?? []
-        return tracks.indices.contains(candidate) ? candidate : nil
+    private func sanitizedAudioTrackIndex(for detail: WatchDetail?, versionFileId: Int?, candidate: Int?) -> Int? {
+        guard let detail else { return nil }
+        return nextUpSelection.sanitizedAudioTrackIndex(
+            candidate, in: detail, versionFileId: versionFileId, quality: detailQuality(for: nil)
+        )
     }
 
-    private func sanitizedSubtitleTrackIndex(
-        for detail: ItemDetail,
-        versionFileId: Int?,
-        candidate: Int?
-    ) -> Int? {
-        guard let candidate else { return nil }
-        if candidate < 0 { return candidate }
-        guard let version = effectiveVersion(for: detail, versionFileId: versionFileId) else {
-            return nil
-        }
-        // A remembered pick of a track the server can't deliver falls back
-        // to Auto: starting on it would be refused.
-        let available = version.subtitleTracks?.filter { !$0.hasUnsupportedFormat }.compactMap(\.selectionIndex) ?? []
-        return available.contains(candidate) ? candidate : nil
+    private func sanitizedSubtitleTrackIndex(for detail: ItemDetail, versionFileId: Int?, candidate: Int?) -> Int? {
+        selection.sanitizedSubtitleTrackIndex(candidate, in: detail, versionFileId: versionFileId, quality: detailQuality(for: nil))
     }
 
-    private func sanitizedSubtitleTrackIndex(
-        for detail: WatchDetail?,
-        versionFileId: Int?,
-        candidate: Int?
-    ) -> Int? {
-        guard let candidate else { return nil }
-        if candidate < 0 { return candidate }
-        guard let version = effectiveVersion(for: detail, versionFileId: versionFileId) else {
-            return nil
-        }
-        // A remembered pick of a track the server can't deliver falls back
-        // to Auto: starting on it would be refused.
-        let available = version.subtitleTracks?.filter { !$0.hasUnsupportedFormat }.compactMap(\.selectionIndex) ?? []
-        return available.contains(candidate) ? candidate : nil
+    private func sanitizedSubtitleTrackIndex(for detail: WatchDetail?, versionFileId: Int?, candidate: Int?) -> Int? {
+        guard let detail else { return candidate.flatMap { $0 < 0 ? $0 : nil } }
+        return nextUpSelection.sanitizedSubtitleTrackIndex(
+            candidate, in: detail, versionFileId: versionFileId, quality: detailQuality(for: nil)
+        )
     }
 
-    // MARK: - Track-choice persistence
-    //
-    // Selector picks are remembered server-side (web-app parity):
-    // episodes key by series id so one choice covers the series, movies
-    // by their own content id. "Auto" (nil) clears the override so the
-    // library/profile cascade applies again.
-
-    /// Reflect a server-remembered subtitle override in the selector on
-    /// entry. `preferredSubtitleTrackIndex` is per-visit state, so
-    /// without this the selector always reopens on "Auto" even though
-    /// the pick was persisted; audio doesn't need an equivalent because
-    /// `resolvedAudioOrdinal` falls back to `effectiveAudioTrackIndex`.
     private func seedSubtitleOverrideIfNeeded() {
-        if PlayerSettings.shared.subtitleMatchesSystemAppearance {
-            if !preferredSubtitleTrackWasManuallySelected {
-                preferredSubtitleTrackIndex = nil
-            }
-            return
-        }
-        guard !preferredSubtitleTrackWasManuallySelected,
-              preferredSubtitleTrackIndex == nil,
-              let detail = viewModel.detail else { return }
-        preferredSubtitleTrackIndex = DetailPlaybackFormatting.launchPreferredSubtitleIndex(
-            version: effectiveVersion(for: detail, versionFileId: preferredVersionFileId),
-            signature: detail.effectiveSubtitleTrackSignature,
-            mode: detail.effectiveSubtitleMode,
-            showForced: detail.showsForcedSubtitles,
-            usesDeviceSettings: PlayerSettings.shared.subtitleMatchesSystemAppearance
-        )
+        selection.seedSubtitleIfNeeded(in: viewModel.detail, quality: detailQuality(for: nil))
     }
 
     /// Re-derive the seeded subtitle from the current detail unless the user
     /// picked one on this visit and the reloaded page still shows it: the
     /// same file, which still offers that track.
     private func reseedSubtitleOverride() {
-        if preferredSubtitleTrackWasManuallySelected {
+        if selection.subtitleWasManuallySelected {
             guard let detail = viewModel.detail else { return }
             let keepsPick = DetailPlaybackFormatting.keepsManualSubtitlePick(
-                preferredSubtitleTrackIndex,
-                pickedFileId: preferredSubtitleTrackFileId,
-                reloadedFileId: effectiveVersion(for: detail, versionFileId: preferredVersionFileId)?.fileId
+                selection.subtitleTrackIndex,
+                pickedFileId: selection.subtitleFileId,
+                reloadedFileId: effectiveVersion(for: detail, versionFileId: selection.versionFileId)?.fileId
             ) { index in
                 sanitizedSubtitleTrackIndex(
                     for: detail,
-                    versionFileId: preferredVersionFileId,
+                    versionFileId: selection.versionFileId,
                     candidate: index
                 ) != nil
             }
             if keepsPick { return }
-            preferredSubtitleTrackWasManuallySelected = false
-            preferredSubtitleTrackFileId = nil
+            selection.subtitleWasManuallySelected = false
+            selection.subtitleFileId = nil
         }
-        preferredSubtitleTrackIndex = nil
+        selection.subtitleTrackIndex = nil
         seedSubtitleOverrideIfNeeded()
-    }
-
-    private func prefKey(for detail: ItemDetail) -> String? {
-        TrackSelectionPersistence.prefKey(seriesId: detail.seriesId, contentId: detail.contentId)
-    }
-
-    private func prefKey(for detail: WatchDetail?) -> String? {
-        TrackSelectionPersistence.prefKey(seriesId: detail?.seriesId, contentId: detail?.contentId)
-    }
-
-    private func persistAudioSelection(
-        prefKey: String?,
-        version: FileVersion?,
-        requested: Int?,
-        sanitized: Int?
-    ) {
-        guard let prefKey else { return }
-        guard let requested else {
-            TrackSelectionPersistence.clearAudio(prefKey: prefKey)
-            return
-        }
-        guard requested == sanitized,
-              let version,
-              let request = TrackSelectionPersistence.audioRequest(version: version, ordinal: requested)
-        else { return }
-        TrackSelectionPersistence.saveAudio(prefKey: prefKey, request: request)
-    }
-
-    private func persistSubtitleSelection(
-        prefKey: String?,
-        version: FileVersion?,
-        requested: Int?,
-        sanitized: Int?
-    ) {
-        guard let prefKey else { return }
-        guard let requested else {
-            TrackSelectionPersistence.clearSubtitle(prefKey: prefKey)
-            return
-        }
-        guard requested == sanitized, let version,
-              let request = TrackSelectionPersistence.subtitleRequest(version: version, ffIndex: requested)
-        else { return }
-        TrackSelectionPersistence.saveSubtitle(prefKey: prefKey, request: request)
     }
 
     private func nextUpEpisode(for detail: ItemDetail) -> EpisodeListItem? {
@@ -1645,13 +1529,13 @@ private struct ItemDetailPhoneContent: View {
     }
 
     /// The Series page's active episode: the user's card selection, else the
-    /// in-progress episode, else the first unwatched one.
+    /// in-progress episode, else the first unwatched one. A route to an
+    /// episode a multi-episode video plays (E16 of E15–E16) selects that
+    /// video's row, since the season list has no row of its own for it.
     private func playbackEpisode(for detail: ItemDetail) -> EpisodeListItem? {
         if detail.type == "series",
            let selectedSeriesEpisodeId,
-           let selected = viewModel.episodes.first(where: {
-               $0.contentId == selectedSeriesEpisodeId
-           }) {
+           let selected = viewModel.episodes.row(for: selectedSeriesEpisodeId) {
             return selected
         }
         return nextUpEpisode(for: detail)
@@ -1659,29 +1543,29 @@ private struct ItemDetailPhoneContent: View {
 
     private func loadNextUpWatchDetail(for detail: ItemDetail) async {
         didClearNextUpSubtitleOverride = false
-        preferredNextUpSubtitleTrackWasManuallySelected = false
+        nextUpSelection.subtitleWasManuallySelected = false
         guard let nextUp = playbackEpisode(for: detail) else {
             nextUpWatchDetail = nil
             isLoadingNextUpWatchDetail = false
-            preferredNextUpFileId = nil
-            preferredNextUpEditionId = nil
-            preferredNextUpAudioTrackIndex = nil
-            preferredNextUpSubtitleTrackIndex = nil
+            nextUpSelection.versionFileId = nil
+            nextUpSelection.editionId = nil
+            nextUpSelection.audioTrackIndex = nil
+            nextUpSelection.subtitleTrackIndex = nil
             return
         }
 
         let requestedContentId = nextUp.contentId
         let cacheKey = CacheKey.itemWatchDetail(requestedContentId, libraryId: libraryId)
         let cached: WatchDetail? = ResponseCache.shared.get(cacheKey)
-        preferredNextUpFileId = nil
-        preferredNextUpEditionId = nil
-        preferredNextUpAudioTrackIndex = nil
+        nextUpSelection.versionFileId = nil
+        nextUpSelection.editionId = nil
+        nextUpSelection.audioTrackIndex = nil
         // A cached episode paints its selectors at once; only a miss shows
         // the skeleton while the request runs.
         nextUpWatchDetail = cached
-        preferredNextUpSubtitleTrackIndex = cached.flatMap { launchSubtitleIndex(for: $0) }
+        nextUpSelection.subtitleTrackIndex = cached.flatMap { launchSubtitleIndex(for: $0) }
         isLoadingNextUpWatchDetail = cached == nil
-        let seededSubtitleIndex = preferredNextUpSubtitleTrackIndex
+        let seededSubtitleIndex = nextUpSelection.subtitleTrackIndex
 
         defer {
             // A cancelled request may finish after the user has already
@@ -1703,14 +1587,14 @@ private struct ItemDetailPhoneContent: View {
                   playbackEpisode(for: detail)?.contentId == requestedContentId else { return }
             ResponseCache.shared.set(watchDetail, for: cacheKey, fetchedAt: writeToken)
             // Keep any pick made on the cached selectors while this ran.
-            let isUntouched = preferredNextUpFileId == nil
-                && preferredNextUpEditionId == nil
-                && preferredNextUpAudioTrackIndex == nil
-                && preferredNextUpSubtitleTrackIndex == seededSubtitleIndex
-                && !preferredNextUpSubtitleTrackWasManuallySelected
+            let isUntouched = nextUpSelection.versionFileId == nil
+                && nextUpSelection.editionId == nil
+                && nextUpSelection.audioTrackIndex == nil
+                && nextUpSelection.subtitleTrackIndex == seededSubtitleIndex
+                && !nextUpSelection.subtitleWasManuallySelected
             nextUpWatchDetail = watchDetail
             if isUntouched {
-                preferredNextUpSubtitleTrackIndex = launchSubtitleIndex(for: watchDetail)
+                nextUpSelection.subtitleTrackIndex = launchSubtitleIndex(for: watchDetail)
             }
         } catch {
             guard !Task.isCancelled,
@@ -1721,13 +1605,7 @@ private struct ItemDetailPhoneContent: View {
     }
 
     private func launchSubtitleIndex(for watchDetail: WatchDetail) -> Int? {
-        DetailPlaybackFormatting.launchPreferredSubtitleIndex(
-            version: effectiveVersion(for: watchDetail, versionFileId: nil),
-            signature: watchDetail.effectiveSubtitleTrackSignature,
-            mode: watchDetail.effectiveSubtitleMode,
-            showForced: watchDetail.showsForcedSubtitles,
-            usesDeviceSettings: PlayerSettings.shared.subtitleMatchesSystemAppearance
-        )
+        nextUpSelection.launchSubtitleIndex(in: watchDetail, quality: detailQuality(for: nil))
     }
 
     private func openPerson(_ personId: String) {
@@ -1736,19 +1614,18 @@ private struct ItemDetailPhoneContent: View {
         }
     }
 
-    private func translationView(for detail: ItemDetail) -> DescriptionTranslationView {
-        DescriptionTranslationView(viewModel: viewModel)
-    }
-
     private func presentPlayerFromDetail(
         contentId: String,
-        fileId: Int? = nil,
+        start: DetailVersionSelection.PageStart = .unresolved(resumePosition: nil),
         pinsVersion: Bool = false,
-        audioTrackIndex: Int? = nil,
-        subtitleTrackIndex: Int? = nil,
-        startFromBeginning: Bool,
-        resumePosition: Double?
+        startFromBeginning: Bool
     ) {
+        let request = DetailPlayRequest(
+            contentId: contentId,
+            start: start,
+            pinsVersion: pinsVersion,
+            startFromBeginning: startFromBeginning
+        )
         // Starting playback saves an open rating row, as Done does.
         ratingController.commit()
         #if os(iOS)
@@ -1757,15 +1634,7 @@ private struct ItemDetailPhoneContent: View {
         // the reachability alert is deliberate: a TV can't read the phone's
         // download, and the TV reaches the server on its own link.
         if siloControl.remotePlaybackEngaged {
-            presentStreamingPlayer(
-                contentId: contentId,
-                fileId: fileId,
-                pinsVersion: pinsVersion,
-                audioTrackIndex: audioTrackIndex,
-                subtitleTrackIndex: subtitleTrackIndex,
-                startFromBeginning: startFromBeginning,
-                resumePosition: resumePosition
-            )
+            presentStreamingPlayer(request)
             return
         }
         #endif
@@ -1784,7 +1653,7 @@ private struct ItemDetailPhoneContent: View {
                     downloadId: record.id,
                     contentId: record.leafMediaItemId,
                     startFromBeginning: startFromBeginning,
-                    resumePosition: resumePosition
+                    resumePosition: start.resumePosition
                 )
                 return
             }
@@ -1792,13 +1661,7 @@ private struct ItemDetailPhoneContent: View {
                 downloadId: record.id,
                 leafContentId: record.leafMediaItemId,
                 downloadedLabel: Self.downloadedOptionLabel(for: record, locale: locale),
-                contentId: contentId,
-                fileId: fileId,
-                pinsVersion: pinsVersion,
-                audioTrackIndex: audioTrackIndex,
-                subtitleTrackIndex: subtitleTrackIndex,
-                startFromBeginning: startFromBeginning,
-                resumePosition: resumePosition
+                request: request
             )
             return
         }
@@ -1806,54 +1669,30 @@ private struct ItemDetailPhoneContent: View {
         // No local copy and the server is known unreachable: surface that
         // here instead of presenting a player that will spin and fail.
         guard ConnectionMonitor.shared.isServerReachable else {
-            unreachablePlayRequest = UnreachablePlayRequest(
-                contentId: contentId,
-                fileId: fileId,
-                pinsVersion: pinsVersion,
-                audioTrackIndex: audioTrackIndex,
-                subtitleTrackIndex: subtitleTrackIndex,
-                startFromBeginning: startFromBeginning,
-                resumePosition: resumePosition
-            )
+            unreachablePlayRequest = request
             return
         }
 
-        presentStreamingPlayer(
-            contentId: contentId,
-            fileId: fileId,
-            pinsVersion: pinsVersion,
-            audioTrackIndex: audioTrackIndex,
-            subtitleTrackIndex: subtitleTrackIndex,
-            startFromBeginning: startFromBeginning,
-            resumePosition: resumePosition
-        )
+        presentStreamingPlayer(request)
     }
 
-    private func presentStreamingPlayer(
-        contentId: String,
-        fileId: Int?,
-        pinsVersion: Bool,
-        audioTrackIndex: Int?,
-        subtitleTrackIndex: Int?,
-        startFromBeginning: Bool,
-        resumePosition: Double?
-    ) {
+    private func presentStreamingPlayer(_ request: DetailPlayRequest) {
         playerCleanupGeneration = PlayerCleanupBarrier.beginPlayback()
         // Pass the artwork URLs we already loaded into the detail view so
         // PlayerViewModel.pushNowPlayingArtwork can publish lock-screen art
         // without re-fetching the catalog item. The hints are best-effort —
         // when the play target differs from the visible detail (e.g. a
         // related episode tap), the player falls back to its own fetch.
-        let isOwnDetail = viewModel.detail?.contentId == contentId
+        let isOwnDetail = viewModel.detail?.contentId == request.contentId
         router.presentPlayer(
-            contentId: contentId,
+            contentId: request.contentId,
             libraryId: libraryId,
-            fileId: fileId,
-            pinsVersion: pinsVersion,
-            audioTrackIndex: audioTrackIndex,
-            subtitleTrackIndex: subtitleTrackIndex,
-            startFromBeginning: startFromBeginning,
-            resumePosition: resumePosition,
+            fileId: request.start.fileId,
+            pinsVersion: request.pinsVersion,
+            audioTrackIndex: request.start.audioTrackIndex,
+            subtitleTrackIndex: request.start.subtitleTrackIndex,
+            startFromBeginning: request.startFromBeginning,
+            resumePosition: request.start.resumePosition,
             posterURL: isOwnDetail ? viewModel.detail?.posterUrl : nil,
             backdropURL: isOwnDetail ? viewModel.detail?.backdropUrl : nil
         )

@@ -4,12 +4,13 @@ import UIKit
 
 // MARK: - Primary pill
 
-/// VidHub-style primary play button. Solid white, large, dominant —
+/// VidHub-style primary play button. White, large, dominant —
 /// this is the one element the eye should land on first in the hero.
 struct TVPrimaryPillButton: View {
     let icon: String
     let title: String
     var subtitle: String? = nil
+    var progress: Double? = nil
     var stabilizesFocusMotion = false
     var fixedWidth: CGFloat? = nil
     let action: () -> Void
@@ -35,7 +36,8 @@ struct TVPrimaryPillButton: View {
                 kind: .primary,
                 focusTreatment: .compact,
                 stabilizesFocusMotion: stabilizesFocusMotion,
-                fixedWidth: fixedWidth
+                fixedWidth: fixedWidth,
+                progress: progress
             )
         )
         .applyOptionalFocus(focused)
@@ -134,13 +136,13 @@ struct TVSecondaryPillButton: View {
 
 // MARK: - Circle menu button
 
-/// Circle-shaped button that opens an app-owned `TVActionPopoverMenu`
-/// anchored below it. Same visual footprint as `TVCircleActionButton`.
+/// Circle-shaped button that opens a `TVActionPopoverMenu` beside it. Same
+/// visual footprint as `TVCircleActionButton`.
 ///
 /// This deliberately does not use the system `Menu`: on tvOS that is a
 /// context-menu interaction with ~1 s present and ~1.2 s dismiss springs,
-/// and it swallows d-pad input until the dismiss completes. The popover
-/// closes synchronously and hands focus straight back to this button.
+/// and it swallows d-pad input until the dismiss completes.
+/// `TVActionMenuPresenter` gets focus back to this button in a frame.
 struct TVCircleMenuButton: View {
     let icon: String
     /// Short label revealed while focused ("Version", "More"). Nil keeps the
@@ -148,25 +150,25 @@ struct TVCircleMenuButton: View {
     let title: String?
     let accessibilityLabel: String
     let stabilizesFocusMotion: Bool
-    /// Header shown inside the popover. Defaults to `title`.
-    let menuTitle: String?
     let items: () -> [TVActionPopoverItem]
     let onOpen: (() -> Void)?
     let onSelect: (TVActionPopoverItem) -> Void
 
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.locale) private var locale
+    @Environment(\.layoutDirection) private var layoutDirection
     @FocusState private var isFocused: Bool
+    /// True until focus is back on this button, so the pill stays lit and
+    /// expanded from the press that opens the menu to the end of the close.
     @State private var isPresented = false
     @State private var presentationId = UUID()
     @State private var isPressed = false
-    @State private var focusReturn: Task<Void, Never>?
 
     init(
         icon: String = "ellipsis",
         title: String? = nil,
         accessibilityLabel: String,
         stabilizesFocusMotion: Bool = false,
-        menuTitle: String? = nil,
         items: @escaping () -> [TVActionPopoverItem],
         onOpen: (() -> Void)? = nil,
         onSelect: @escaping (TVActionPopoverItem) -> Void
@@ -175,7 +177,6 @@ struct TVCircleMenuButton: View {
         self.title = title
         self.accessibilityLabel = accessibilityLabel
         self.stabilizesFocusMotion = stabilizesFocusMotion
-        self.menuTitle = menuTitle
         self.items = items
         self.onOpen = onOpen
         self.onSelect = onSelect
@@ -201,27 +202,14 @@ struct TVCircleMenuButton: View {
             .focused($isFocused)
             .accessibilityLabel(accessibilityLabel)
         }
-        // The popover itself is drawn by the page-level `tvActionPopoverHost()`
-        // so it escapes the hero clip and paints above the rest of the page.
-        // Only the request travels up; focus returns here via `isFocused`.
-        .anchorPreference(key: TVActionPopoverPreferenceKey.self, value: .bounds) { anchor in
-            guard isPresented else { return [] }
-            return [
-                TVActionPopoverRequest(
-                    id: presentationId,
-                    anchor: anchor,
-                    title: menuTitle ?? title ?? accessibilityLabel,
-                    items: items(),
-                    onSelect: { item in
-                        close()
-                        onSelect(item)
-                    },
-                    onClose: close
-                )
-            ]
+        // Rows can change while the menu is up (collections finish loading).
+        // Built only then: a closed menu's rows are never formatted.
+        .onChange(of: isPresented ? items() : []) { _, items in
+            guard isPresented else { return }
+            TVActionMenuPresenter.shared.update(presentationId, items: items)
         }
         .onDisappear {
-            focusReturn?.cancel()
+            TVActionMenuPresenter.shared.close(presentationId)
             isPresented = false
         }
     }
@@ -229,32 +217,16 @@ struct TVCircleMenuButton: View {
     private func open() {
         guard isEnabled, !isPresented else { return }
         onOpen?()
-        presentationId = UUID()
-        isPresented = true
-    }
-
-    private func close() {
-        guard isPresented else { return }
-        isPresented = false
-        returnFocus()
-    }
-
-    /// The page is disabled while the popover is open and re-enables one
-    /// render after the request clears, so a synchronous focus write here
-    /// is dropped. Re-assert across a few turns until it sticks.
-    private func returnFocus() {
-        focusReturn?.cancel()
-        focusReturn = Task { @MainActor in
-            for attempt in 0..<8 {
-                if attempt == 0 {
-                    await Task.yield()
-                } else {
-                    try? await Task.sleep(for: .milliseconds(32))
-                }
-                if Task.isCancelled || isFocused || isPresented { return }
-                isFocused = true
-            }
-        }
+        let id = UUID()
+        presentationId = id
+        isPresented = TVActionMenuPresenter.shared.present(
+            id: id,
+            items: items(),
+            locale: locale,
+            layoutDirection: layoutDirection,
+            onSelect: onSelect,
+            onFocusReturned: { isPresented = false }
+        )
     }
 }
 
@@ -456,6 +428,26 @@ struct TVDisabledDetailActionsKey: PreferenceKey {
     }
 }
 
+/// The action row's focus, handed to each of its controls, including the
+/// playback selectors the page builds.
+struct TVDetailActionFocus {
+    let focusedAction: FocusState<TVDetailAction?>.Binding
+    /// The control focus lands on when it enters the page's focus scope.
+    let entryAction: TVDetailAction
+    /// The page's focus scope.
+    let namespace: Namespace.ID
+}
+
+extension View {
+    /// Binds this control to `action` in the action row's focus, and makes
+    /// it the page's default focus while it is the row's entry action.
+    func tvDetailActionFocus(_ action: TVDetailAction, _ focus: TVDetailActionFocus) -> some View {
+        focused(focus.focusedAction, equals: action)
+            .prefersDefaultFocus(focus.entryAction == action, in: focus.namespace)
+            .accessibilityIdentifier("detail.\(action)")
+    }
+}
+
 /// Shared native focus row for movie, episode, season and series detail pages.
 /// The only imperative focus work is a bounded page-entry retry for Play;
 /// directional movement remains owned by the tvOS focus engine.
@@ -467,6 +459,7 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
 
     let playTitle: String?
     let playSubtitle: String?
+    var playProgress: Double? = nil
     let onPlay: () -> Void
     let onStartOver: (() -> Void)?
     let inWatchlist: Bool
@@ -477,12 +470,6 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
     let focusResetKey: String
     let initialFocusScope: InitialFocusScope
     let focusNamespace: Namespace.ID
-    let focusedAction: FocusState<TVDetailAction?>.Binding
-    /// Mirrors `entryAction` up to the page's outer `focusScope` so re-enabling
-    /// the page after a popover closes lands directly on the button that opened
-    /// it instead of flashing Play for a frame.
-    @Binding var preferredAction: TVDetailAction
-    let rowFocused: FocusState<Bool>.Binding
     /// Opt-in treatment used by the redesigned Movie and Series pages. Play
     /// stays a labeled pill and no control scales on focus; secondary circles
     /// still widen to reveal their title, reflowing the row horizontally only.
@@ -490,6 +477,19 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
     /// Series reserves one compact width across Play/Resume episode labels.
     /// Movies leave this nil so short labels use their natural pill width.
     var primaryButtonWidth: CGFloat? = nil
+    /// The Series hero turns the main button into Request Season (or an air
+    /// date) while an upcoming or missing episode card has focus, and hides
+    /// it when that card offers nothing. A disabled one is drawn dimmed.
+    var showsPlayButton = true
+    var playIcon = "play.fill"
+    /// The gap card's request state while the main button acts for it, so
+    /// VoiceOver reads it as the card does (Notify me as a toggle).
+    var playGapRequest: (state: EpisodeGapRequestState, season: Int)? = nil
+    var isPlayDisabled = false
+    /// Off when the main button does something other than play (the
+    /// Series hero's Request Season), so the remote's Play/Pause never
+    /// triggers it.
+    var handlesPlayPauseCommand = true
     var isPlaybackLoading = false
     var allowsInitialPlayFocus = true
     var tracksInitialFocusNavigation = false
@@ -499,13 +499,24 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
     /// Mirrors "the star button is editing" out to the page, which disables
     /// everything below the row meanwhile.
     var isRatingEditing: Binding<Bool>? = nil
-    /// Receives the row's focus binding; bind each selector to its
-    /// `TVDetailAction` so the row can restore it.
-    @ViewBuilder let playbackSelectors: (FocusState<TVDetailAction?>.Binding) -> PlaybackSelectors
+
+    /// Reports focus entering and leaving the row.
+    var onFocusChange: ((Bool) -> Void)? = nil
+    /// The item Play starts. What its start needs is read while Play has
+    /// focus (`PlaybackStartWarmup`); nil where Play starts nothing.
+    var playTarget: PlayTarget? = nil
+    /// Receives the row's focus; apply `tvDetailActionFocus(_:_:)` to each
+    /// selector so the row can restore it.
+    @ViewBuilder let playbackSelectors: (TVDetailActionFocus) -> PlaybackSelectors
     @ViewBuilder let moreMenu: () -> MoreMenu
 
     @Environment(\.resetFocus) private var resetFocus
     @Environment(\.locale) private var locale
+    /// Held here, not by the page, because it changes on every Left and
+    /// Right in the row. Held above the row, each press re-evaluated or
+    /// re-resolved the whole page (hero text, every rail), which made the
+    /// row slow to move on older Apple TVs.
+    @FocusState private var focusedAction: TVDetailAction?
     @State private var didResetInitialPlayFocus = false
     @State private var initialFocusSeasonKey: String?
     @State private var initialPlayFocusTask: Task<Void, Never>?
@@ -514,30 +525,50 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
     @State private var ratingEditor = TVRatingEditor()
     @Environment(\.layoutDirection) private var layoutDirection
 
+    struct PlayTarget: Hashable {
+        let contentId: String
+        let libraryId: Int?
+    }
+
+    private func warmPlayStart(focused: Bool) {
+        if focused, let playTarget {
+            PlaybackStartWarmup.shared.playFocused(contentId: playTarget.contentId, libraryId: playTarget.libraryId)
+        } else {
+            PlaybackStartWarmup.shared.playLostFocus()
+        }
+    }
+
     var body: some View {
         HStack(spacing: stabilizesFocusMotion ? 18 : 36) {
             if playTitle != nil || stabilizesFocusMotion {
-                TVPrimaryPillButton(
-                    icon: "play.fill",
-                    title: playTitle ?? AppLanguage.string(
-                        isPlaybackLoading ? .detailEpisodesLoading : .commonPlay,
-                        locale: locale
-                    ),
-                    subtitle: playSubtitle,
-                    stabilizesFocusMotion: stabilizesFocusMotion,
-                    fixedWidth: primaryButtonWidth,
-                    action: onPlay
-                )
-                .disabled(playTitle == nil || isEditingRating)
-                .focused(focusedAction, equals: .play)
-                .onGeometryChange(for: Bool.self) { proxy in
-                    proxy.size.width > 0 && proxy.size.height > 0
-                } action: { isLaidOut in
-                    // Series mounts a disabled placeholder while its first
-                    // playable episode is still loading. Do not consume
-                    // the page's one-shot focus claim until Play is live.
-                    guard isLaidOut, playTitle != nil else { return }
-                    resetInitialPlayFocus()
+                if showsPlayButton {
+                    TVPrimaryPillButton(
+                        icon: playIcon,
+                        title: playTitle ?? AppLanguage.string(
+                            isPlaybackLoading ? .detailEpisodesLoading : .commonPlay,
+                            locale: locale
+                        ),
+                        subtitle: playSubtitle,
+                        progress: playProgress,
+                        stabilizesFocusMotion: stabilizesFocusMotion,
+                        fixedWidth: primaryButtonWidth,
+                        action: onPlay
+                    )
+                    .accessibilityEpisodeGapAction(
+                        playGapRequest?.state ?? .none, season: playGapRequest?.season ?? 0, locale: locale
+                    )
+                    .disabled(playTitle == nil || isPlayDisabled || isEditingRating)
+                    .tvDetailActionFocus(.play, actionFocus)
+                    .onGeometryChange(for: Bool.self) { proxy in
+                        proxy.size.width > 0 && proxy.size.height > 0
+                    } action: { isLaidOut in
+                        // Series mounts a disabled placeholder while its first
+                        // playable episode is still loading. Do not consume
+                        // the page's one-shot focus claim until Play is live.
+                        guard isLaidOut, playTitle != nil else { return }
+                        resetInitialPlayFocus()
+                    }
+                    .opacity(isPlayDisabled ? 0.45 : 1)
                 }
 
                 if let onStartOver {
@@ -549,10 +580,10 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
                         action: onStartOver
                     )
                     .disabled(isEditingRating)
-                    .focused(focusedAction, equals: .startOver)
+                    .tvDetailActionFocus(.startOver, actionFocus)
                 }
 
-                playbackSelectors(focusedAction)
+                playbackSelectors(actionFocus)
                     .disabled(isEditingRating)
             }
 
@@ -572,7 +603,7 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
                 action: onToggleWatchlist
             )
             .disabled(isEditingRating)
-            .focused(focusedAction, equals: .watchlist)
+            .tvDetailActionFocus(.watchlist, actionFocus)
 
             if let rating {
                 // While editing, this is the only enabled control on the
@@ -586,14 +617,13 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
                     onCancel: { ratingEditor.cancel() },
                     onAdjust: { ratingEditor.step($0) }
                 )
-                .focused(focusedAction, equals: .rating)
+                .tvDetailActionFocus(.rating, actionFocus)
             }
 
             moreMenu()
                 .disabled(isEditingRating)
-                .focused(focusedAction, equals: .more)
+                .tvDetailActionFocus(.more, actionFocus)
         }
-        .focused(rowFocused)
         .frame(maxWidth: .infinity, alignment: .leading)
         // The hint hangs below the row without taking layout space, so the
         // hero and everything under it stay where they are.
@@ -607,10 +637,17 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
         // Entering the row from below lands on the last focused action,
         // else Play, instead of whichever control sits above the season
         // pill or card the focus came from.
-        .defaultFocus(focusedAction, entryAction, priority: .userInitiated)
-        .onChange(of: focusedAction.wrappedValue) { _, action in
+        .defaultFocus($focusedAction, entryAction, priority: .userInitiated)
+        .onChange(of: focusedAction) { _, action in
+            if action == .play { TVFrameHitchMonitor.mark("play focused") }
+            warmPlayStart(focused: action == .play)
             if let action { lastFocusedAction = action }
             if action != .rating { ratingEditor.focusLost() }
+        }
+        .onChange(of: playTarget) { warmPlayStart(focused: focusedAction == .play) }
+        .onDisappear { PlaybackStartWarmup.shared.playLostFocus() }
+        .onChange(of: focusedAction != nil) { _, focused in
+            onFocusChange?(focused)
         }
         .onChange(of: ratingEditor.isEditing) { _, editing in
             isRatingEditing?.wrappedValue = editing
@@ -625,16 +662,12 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
             guard !Task.isCancelled else { return }
             ratingEditor.expireMessage(generation: generation)
         }
-        .onChange(of: entryAction, initial: true) { _, action in
-            if preferredAction != action { preferredAction = action }
-        }
         .onPreferenceChange(TVDisabledDetailActionsKey.self) { actions in
             disabledActions = actions
         }
-        // Attaching the handler consumes Up at this hard top boundary of a
-        // pushed detail page, keeping focus on the action row; Up must never
-        // behave like Back/Menu or pop the page to the root. While the star
-        // button edits, it is also where Left and Right change the draft.
+        // Native Up reaches the description or episode tabs when available.
+        // Consume unhandled moves at the page boundary. While the star button
+        // edits, Left and Right change the draft.
         .onMoveCommand { direction in
             guard ratingEditor.isEditing else { return }
             switch direction {
@@ -644,7 +677,8 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
             }
         }
         .onPlayPauseCommand {
-            if playTitle != nil, !ratingEditor.isEditing { onPlay() }
+            if handlesPlayPauseCommand, playTitle != nil, showsPlayButton, !isPlayDisabled,
+               !ratingEditor.isEditing { onPlay() }
         }
         .onChange(of: allowsInitialPlayFocus) { _, allowed in
             if !allowed {
@@ -684,6 +718,10 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
     private static var ratingMessageDuration: Duration { .seconds(3) }
 
     private var isEditingRating: Bool { ratingEditor.isEditing }
+
+    private var actionFocus: TVDetailActionFocus {
+        TVDetailActionFocus(focusedAction: $focusedAction, entryAction: entryAction, namespace: focusNamespace)
+    }
 
     private func selectRating(_ rating: TVDetailRating) {
         let current = RatingScore(server: rating.score)
@@ -726,13 +764,15 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
     /// Play stands in for an action that cannot take focus: Start Over once
     /// the episode is no longer in progress, or a selector disabled while a
     /// newly focused episode's versions load. Watchlist, always enabled,
-    /// stands in for Play while Series episodes are still loading.
+    /// stands in for Play while Series episodes are still loading, and while
+    /// Play is hidden or disabled (the Series hero's air date or Requested
+    /// for a gap card).
     private var entryAction: TVDetailAction {
         var action = lastFocusedAction
         if action == .startOver, onStartOver == nil { action = .play }
         if action == .rating, rating == nil { action = .play }
         if disabledActions.contains(action) { action = .play }
-        if action == .play, playTitle == nil { return .watchlist }
+        if action == .play, playTitle == nil || !showsPlayButton || isPlayDisabled { return .watchlist }
         return action
     }
 
@@ -747,21 +787,21 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
         }
         didResetInitialPlayFocus = true
 
-        let actionFocus = focusedAction
+        let focusBinding = $focusedAction
         initialPlayFocusTask = Task { @MainActor in
             for attempt in 0..<3 {
                 if Task.isCancelled { return }
-                if actionFocus.wrappedValue == .play { return }
+                if focusBinding.wrappedValue == .play { return }
 
                 if attempt > 0 {
-                    if !tracksInitialFocusNavigation, let focusedNow = actionFocus.wrappedValue,
+                    if !tracksInitialFocusNavigation, let focusedNow = focusBinding.wrappedValue,
                        focusedNow != .play {
                         return
                     }
                     try? await Task.sleep(for: .milliseconds(50))
                     if Task.isCancelled { return }
-                    if actionFocus.wrappedValue == .play { return }
-                    if !tracksInitialFocusNavigation, let focusedNow = actionFocus.wrappedValue,
+                    if focusBinding.wrappedValue == .play { return }
+                    if !tracksInitialFocusNavigation, let focusedNow = focusBinding.wrappedValue,
                        focusedNow != .play {
                         return
                     }
@@ -769,11 +809,11 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
                 resetFocus(in: focusNamespace)
                 await Task.yield()
                 if attempt > 0, !tracksInitialFocusNavigation,
-                   let focusedNow = actionFocus.wrappedValue,
+                   let focusedNow = focusBinding.wrappedValue,
                    focusedNow != .play {
                     return
                 }
-                actionFocus.wrappedValue = .play
+                focusBinding.wrappedValue = .play
             }
         }
     }
@@ -802,19 +842,22 @@ struct TVPillButtonStyle: ButtonStyle {
     /// Drawn focused without holding focus: the player's press capture owns
     /// the remote and sends Select here.
     let isSelectTarget: Bool
+    let progress: Double?
 
     init(
         kind: Kind,
         focusTreatment: FocusTreatment = .hero,
         stabilizesFocusMotion: Bool = false,
         fixedWidth: CGFloat? = nil,
-        isSelectTarget: Bool = false
+        isSelectTarget: Bool = false,
+        progress: Double? = nil
     ) {
         self.kind = kind
         self.focusTreatment = focusTreatment
         self.stabilizesFocusMotion = stabilizesFocusMotion
         self.fixedWidth = fixedWidth
         self.isSelectTarget = isSelectTarget
+        self.progress = progress
     }
 
     func makeBody(configuration: Configuration) -> some View {
@@ -824,7 +867,8 @@ struct TVPillButtonStyle: ButtonStyle {
             focusTreatment: focusTreatment,
             stabilizesFocusMotion: stabilizesFocusMotion,
             fixedWidth: fixedWidth,
-            isSelectTarget: isSelectTarget
+            isSelectTarget: isSelectTarget,
+            progress: progress
         )
     }
 }
@@ -836,6 +880,7 @@ private struct TVPillButtonBody: View {
     let stabilizesFocusMotion: Bool
     let fixedWidth: CGFloat?
     let isSelectTarget: Bool
+    let progress: Double?
 
     @Environment(\.isFocused) private var hasFocus
 
@@ -846,9 +891,13 @@ private struct TVPillButtonBody: View {
             .foregroundColor(foreground)
             .padding(.horizontal, horizontalPadding)
             .frame(width: fixedWidth, height: 76)
-            .background(
-                Capsule().fill(background)
-            )
+            .background {
+                PlaybackButtonBackground(
+                    progress: progress, base: background,
+                    shade: isFocused ? .black.opacity(0.23) : .white.opacity(0.20)
+                )
+                .clipShape(Capsule())
+            }
             .scaleEffect(scale)
             .shadow(
                 color: .black.opacity(shadowOpacity),

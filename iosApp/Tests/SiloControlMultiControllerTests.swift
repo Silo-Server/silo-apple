@@ -91,19 +91,139 @@ final class SiloControlMultiControllerTests: XCTestCase {
 
     func testReplacementKeepsOnlyThePlayerThatOwnsTheActiveHandoff() {
         let current = UUID()
-        func canReplace(_ player: UUID?, _ active: UUID?, disposed: Bool = false, party: Bool = false) -> Bool {
+        func canReplace(
+            _ player: UUID?,
+            _ active: UUID?,
+            disposed: Bool = false,
+            party: Bool = false,
+            channel: Bool = false,
+            ownIdentity: Bool = false
+        ) -> Bool {
             Policy.canReplaceInPlayer(
                 playerGeneration: player, activeGeneration: active,
-                playerIsDisposed: disposed, playerIsWatchParty: party
+                playerIsDisposed: disposed, playerIsWatchParty: party, playerIsChannel: channel,
+                launchUsesOwnIdentity: ownIdentity
             )
         }
         XCTAssertTrue(canReplace(current, current))
+        XCTAssertTrue(canReplace(nil, nil, ownIdentity: true), "own-identity launch replaces TV's own player in place")
         XCTAssertFalse(canReplace(current, UUID()), "another profile requires a fresh player")
         XCTAssertFalse(canReplace(nil, current), "a local player does not own the phone's profile")
+        XCTAssertFalse(canReplace(current, nil, ownIdentity: true), "a borrowed player must not be replaced by own identity")
         XCTAssertFalse(canReplace(current, nil))
         XCTAssertFalse(canReplace(nil, nil))
         XCTAssertFalse(canReplace(current, current, disposed: true))
+        XCTAssertFalse(canReplace(nil, nil, disposed: true, ownIdentity: true))
+        XCTAssertFalse(canReplace(current, current, channel: true))
+        XCTAssertFalse(canReplace(nil, nil, channel: true, ownIdentity: true))
         XCTAssertFalse(canReplace(current, current, party: true))
+        XCTAssertFalse(canReplace(nil, nil, party: true, ownIdentity: true))
+    }
+
+    func testOwnIdentityFastPathAdmitsMatchingServerAndProfileWithoutTemporaryIdentity() {
+        let srv = ServerRegistry.serverId(for: "https://media.example")
+        let otherSrv = ServerRegistry.serverId(for: "https://other.example")
+        XCTAssertTrue(Policy.canUseOwnIdentity(
+            authorizedAtHello: true, holdsTemporaryIdentity: false, signedIn: true,
+            ownServerId: srv, ownServerIdentity: "dep-1", ownProfileId: "p1",
+            offerServerId: srv, offerServerIdentity: "dep-1", offerProfileId: "p1"
+        ))
+        // Different URL of the same deployment still matches via verified identity.
+        XCTAssertTrue(Policy.canUseOwnIdentity(
+            authorizedAtHello: true, holdsTemporaryIdentity: false, signedIn: true,
+            ownServerId: srv, ownServerIdentity: "dep-1", ownProfileId: "p1",
+            offerServerId: otherSrv, offerServerIdentity: "dep-1", offerProfileId: "p1"
+        ))
+        // Negative guards: borrowed identity active, different profile, unsigned, unauthorized.
+        XCTAssertFalse(Policy.canUseOwnIdentity(
+            authorizedAtHello: true, holdsTemporaryIdentity: true, signedIn: true,
+            ownServerId: srv, ownServerIdentity: "dep-1", ownProfileId: "p1",
+            offerServerId: srv, offerServerIdentity: "dep-1", offerProfileId: "p1"
+        ))
+        XCTAssertFalse(Policy.canUseOwnIdentity(
+            authorizedAtHello: true, holdsTemporaryIdentity: false, signedIn: true,
+            ownServerId: srv, ownServerIdentity: "dep-1", ownProfileId: "p1",
+            offerServerId: srv, offerServerIdentity: "dep-1", offerProfileId: "p2"
+        ))
+        XCTAssertFalse(Policy.canUseOwnIdentity(
+            authorizedAtHello: true, holdsTemporaryIdentity: false, signedIn: false,
+            ownServerId: srv, ownServerIdentity: "dep-1", ownProfileId: "p1",
+            offerServerId: srv, offerServerIdentity: "dep-1", offerProfileId: "p1"
+        ))
+        XCTAssertFalse(Policy.canUseOwnIdentity(
+            authorizedAtHello: false, holdsTemporaryIdentity: false, signedIn: true,
+            ownServerId: srv, ownServerIdentity: "dep-1", ownProfileId: "p1",
+            offerServerId: srv, offerServerIdentity: "dep-1", offerProfileId: "p1"
+        ))
+    }
+
+    func testCanLaunchAdmitsOwnIdentityOnlyWhileServerAndProfileAreUnchangedAndNoTemporaryIdentityIsActive() {
+        let gen = UUID()
+        let srvA = ServerRegistry.serverId(for: "https://a.example")
+        let srvAAlt = ServerRegistry.serverId(for: "https://a-lan.example")
+        let srvB = ServerRegistry.serverId(for: "https://b.example")
+        let approval = Policy.OwnIdentityApproval(
+            serverId: srvA,
+            serverIdentity: "dep-a",
+            profileId: "p1"
+        )
+        XCTAssertTrue(Policy.canLaunch(
+            readyGeneration: nil, activeGeneration: nil,
+            ownIdentityApproval: approval,
+            currentOwnServerId: srvA, currentOwnServerIdentity: "dep-a", currentOwnProfileId: "p1"
+        ))
+        // Same deployment reached via another URL still matches on verified server identity.
+        XCTAssertTrue(Policy.canLaunch(
+            readyGeneration: nil, activeGeneration: nil,
+            ownIdentityApproval: approval,
+            currentOwnServerId: srvAAlt, currentOwnServerIdentity: "dep-a", currentOwnProfileId: "p1"
+        ))
+        // Switching servers must invalidate own-identity readiness even when the profile ID collides.
+        XCTAssertFalse(Policy.canLaunch(
+            readyGeneration: nil, activeGeneration: nil,
+            ownIdentityApproval: approval,
+            currentOwnServerId: srvB, currentOwnServerIdentity: "dep-b", currentOwnProfileId: "p1"
+        ))
+        XCTAssertFalse(Policy.canLaunch(
+            readyGeneration: nil, activeGeneration: nil,
+            ownIdentityApproval: approval,
+            currentOwnServerId: srvA, currentOwnServerIdentity: "dep-a", currentOwnProfileId: "p2"
+        ))
+        XCTAssertFalse(Policy.canLaunch(
+            readyGeneration: nil, activeGeneration: gen,
+            ownIdentityApproval: approval,
+            currentOwnServerId: srvA, currentOwnServerIdentity: "dep-a", currentOwnProfileId: "p1"
+        ))
+        XCTAssertTrue(Policy.canLaunch(
+            readyGeneration: gen, activeGeneration: gen,
+            ownIdentityApproval: nil,
+            currentOwnServerId: srvB, currentOwnServerIdentity: "dep-b", currentOwnProfileId: "p2"
+        ))
+    }
+
+    @MainActor
+    func testHandoffApprovalSignalWakesWaitImmediatelyAndConsumesEdgeOnce() async throws {
+        let signal = SiloControlHandoffApprovalSignal()
+        let start = ContinuousClock.now
+        let waker = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(40))
+            signal.signalApproved()
+        }
+        try await signal.wait(upTo: .seconds(5))
+        let elapsed = ContinuousClock.now - start
+        await waker.value
+        XCTAssertLessThan(elapsed, .seconds(1), "handoff_approved must wake the poll wait immediately")
+
+        // Signal already arriving before wait returns immediately once.
+        signal.signalApproved()
+        let immediateStart = ContinuousClock.now
+        try await signal.wait(upTo: .seconds(5))
+        XCTAssertLessThan(ContinuousClock.now - immediateStart, .milliseconds(250))
+
+        // Edge was consumed, so a subsequent wait actually waits its timeout.
+        let consumedStart = ContinuousClock.now
+        try await signal.wait(upTo: .milliseconds(80))
+        XCTAssertGreaterThanOrEqual(ContinuousClock.now - consumedStart, .milliseconds(60))
     }
 
     /// A launch that lands while the previous title's cover is closing
@@ -384,5 +504,223 @@ final class SiloControlMultiControllerTests: XCTestCase {
     private func jsonObject(_ message: SiloControlMessage) throws -> [String: Any] {
         let data = try JSONEncoder().encode(message)
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+}
+
+extension SiloControlMultiControllerTests {
+    func testContextActionsSurviveTimerUpdatesButCannotBeReplayed() throws {
+        var roster = SiloControlActionRoster()
+        func publish(_ session: String, _ seconds: Int) -> [SiloControlContextAction] {
+            roster.publish([.init(name: "skip_intro", occurrence: "10-60", remainingSeconds: seconds)],
+                           session: session, content: "same-title")
+        }
+        let id = try XCTUnwrap(publish("a", 9).first?.id)
+        let tick = try XCTUnwrap(publish("a", 8).first)
+        XCTAssertEqual(tick.id, id)
+        XCTAssertEqual(tick.remainingSeconds, 8)
+        XCTAssertEqual(roster.take(id), "skip_intro")
+        XCTAssertNil(roster.take(id))
+        XCTAssertTrue(publish("a", 7).isEmpty)
+        let replacement = try XCTUnwrap(publish("b", 9).first?.id)
+        XCTAssertNotEqual(id, replacement)
+        _ = roster.publish([], session: "b", content: "same-title")
+        XCTAssertNotEqual(publish("b", 8).first?.id, replacement)
+        XCTAssertNil(roster.take(replacement))
+    }
+
+    func testLateStopCannotFollowTheNextPlayerAndReceiptReplaysFirstOutcome() {
+        var stop = SiloControlCommand.stop
+        XCTAssertTrue(stop.targets(session: "old"))
+        stop.sessionId = "old"
+        XCTAssertTrue(stop.targets(session: "old"))
+        XCTAssertFalse(stop.targets(session: nil))
+        XCTAssertFalse(stop.targets(session: "new"))
+        var receipts = SiloControlReceiptLog()
+        receipts.record(.init(commandId: "stop", accepted: true))
+        receipts.record(.init(commandId: "stop", accepted: false))
+        XCTAssertEqual(receipts["stop"]?.accepted, true)
+        for n in 0..<64 { receipts.record(.init(commandId: String(n), accepted: true)) }
+        XCTAssertNil(receipts["stop"])
+        XCTAssertEqual(receipts["63"]?.accepted, true)
+        receipts.resetIfChanged(session: "replacement")
+        XCTAssertNil(receipts["63"])
+    }
+
+    func testDuplicateReplaysOnlyForTheSameSessionAndNeverHearsSomethingElse() {
+        var receipts = SiloControlReceiptLog()
+        var budget = Policy.CommandBudget()
+        let now = Date()
+        var pause = SiloControlCommand.pause
+        pause.sessionId = "first"
+        receipts.resetIfChanged(session: "first")
+        let receipt = SiloControlCommandReceipt(commandId: "known", accepted: true)
+        receipts.record(receipt)
+        for _ in 0..<Int(Policy.CommandBudget.burst) { _ = budget.allow(at: now) }
+        XCTAssertEqual(receipts.admit(pause, receiptId: "known", session: "first", budget: &budget, at: now), .replay(receipt))
+        XCTAssertEqual(receipts.admit(pause, receiptId: "known", session: "first", budget: &budget, at: now), .ignored)
+        let later = now.addingTimeInterval(5)
+        XCTAssertEqual(receipts.admit(pause, receiptId: "known", session: "first", budget: &budget, at: later), .replay(receipt))
+        XCTAssertNotEqual(receipts.admit(pause, receiptId: "known", session: "next", budget: &budget, at: later), .replay(receipt))
+    }
+
+    /// Whatever a phone sends, and however fast, the TV answers and stores
+    /// little. Every command in here gets there within ten seconds.
+    func testAFloodOfCommandsGetsFewAnswersAndLeavesLittleBehind() {
+        enum Flood: CaseIterable { case newIds, oneId, longIds, noIds }
+        let long = String(repeating: "x", count: 10_000)
+        for flood in Flood.allCases {
+            var receipts = SiloControlReceiptLog(), budget = Policy.CommandBudget()
+            var answers = 0, performed = 0, refusals = 0
+            let start = Date()
+            for n in 0..<10_000 {
+                let id: String? = switch flood {
+                case .newIds: UUID().uuidString
+                case .oneId: "same"
+                case .longIds: long + String(n)
+                case .noIds: nil
+                }
+                switch receipts.admit(.pause, receiptId: id, session: nil, budget: &budget,
+                                      at: start.addingTimeInterval(Double(n) / 1_000)) {
+                case .ignored: continue
+                case .perform:
+                    performed += 1
+                    if let id { receipts.record(.init(commandId: id, accepted: true)) }
+                case .rateLimited: refusals += 1
+                default: break
+                }
+                answers += 1
+            }
+            let within = Int(Policy.CommandBudget.burst + 10 * Policy.CommandBudget.perSecond)
+            XCTAssertLessThanOrEqual(answers, within + 10, "\(flood)")
+            XCTAssertLessThanOrEqual(refusals, 10, "\(flood)")
+            XCTAssertLessThanOrEqual(receipts.recent.count, 64, "\(flood)")
+            XCTAssertTrue(receipts.recent.allSatisfy { $0.commandId.utf8.count <= 64 }, "\(flood)")
+            switch flood {
+            case .newIds, .noIds: XCTAssertGreaterThanOrEqual(performed, within - 1, "\(flood)")
+            case .oneId: XCTAssertEqual(performed, 1)
+            case .longIds: XCTAssertEqual(performed, 0)
+            }
+        }
+    }
+
+    func testTaggedCommandAndReceiptKeepLANWireSpelling() throws {
+        let command = Data(#"{"v":2,"type":"control","control":{"name":"context_action","commandId":"tap","sessionId":"old","value":"offer"}}"#.utf8)
+        guard case let .control(payload) = try JSONDecoder().decode(SiloControlMessage.self, from: command) else {
+            return XCTFail("expected context action")
+        }
+        XCTAssertEqual(payload.sessionId, "old")
+        XCTAssertEqual(payload.name, .contextAction)
+        XCTAssertEqual(payload.value, "offer")
+        let receipt = SiloControlCommandReceipt(commandId: try XCTUnwrap(payload.commandId), accepted: false, code: "command_failed")
+        let data = try JSONEncoder().encode(SiloControlMessage.commandReceipt(receipt))
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(json["type"] as? String, "command_receipt")
+        XCTAssertEqual((json["commandReceipt"] as? [String: Any])?["commandId"] as? String, "tap")
+    }
+
+    func testPanelFollowsOnlyTheSelectedPlaybackAcrossRosterChanges() {
+        func device(_ id: String, _ session: String?, content: String = "movie", file: String = "42",
+                    group: String? = nil, leader: Bool = false) -> SiloRemoteDevice {
+            SiloRemoteDevice(id: id, name: id, platform: "tvos", sessionId: session,
+                             contentId: session == nil ? nil : content, fileId: session == nil ? nil : file,
+                             position: nil, paused: nil, groupId: group, leader: leader)
+        }
+        func roster(_ devices: SiloRemoteDevice...) -> SiloRemoteSnapshot {
+            SiloRemoteSnapshot(selfId: "phone", revision: 2, serverMs: 1, devices: devices,
+                               groups: [], commands: [], operations: [])
+        }
+        let a = device("a", "old")
+        let idle = device("a", nil)
+        let other = device("b", "other", content: "documentary", file: "99")
+        let stopped = roster(idle, other)
+        let previous = roster(a, other).selection(for: a)
+        XCTAssertNil(stopped.selectedDevice(previous, preferredSession: "old"))
+        XCTAssertNil(stopped.selectedDevice(nil, preferredSession: "old"))
+        XCTAssertEqual(stopped.selectedDevice(nil, preferredSession: nil)?.id, "b")
+        XCTAssertEqual(roster(device("a", "next", content: "episode", file: "7"), other)
+            .selectedDevice(previous, preferredSession: "old")?.id, "a")
+
+        let ready = roster(a, device("b", nil), device("c", nil))
+        let move = SiloRemoteOperation(action: "move", sourceId: "a", sessionId: "old", targetIds: ["b"])
+        let moving = ready.selection(for: a, pending: move)
+        let moved = device("b", "new")
+        XCTAssertNil(roster(idle, device("b", nil)).selectedDevice(moving, preferredSession: nil))
+        XCTAssertEqual(roster(idle, moved).selectedDevice(moving, preferredSession: nil)?.id, "b")
+        XCTAssertEqual(roster(moved).selectedDevice(ready.selection(for: a), preferredSession: nil)?.id, "b")
+        let stop = SiloRemoteOperation(action: "stop_all", sourceId: "a", sessionId: "old")
+        XCTAssertNil(roster(moved).selectedDevice(ready.selection(for: a, pending: stop), preferredSession: nil))
+        XCTAssertNil(roster(device("c", "new")).selectedDevice(moving, preferredSession: nil))
+        XCTAssertNil(roster(device("b", "new", file: "43")).selectedDevice(moving, preferredSession: nil))
+        // Another TV plays something else, or the same title for itself.
+        for busy in [other, device("c", "second")] {
+            let c = SiloRemoteDevice(id: "c", name: "c", platform: "tvos", sessionId: "c", contentId: busy.contentId,
+                                     fileId: busy.fileId, position: nil, paused: nil, groupId: nil, leader: nil)
+            XCTAssertEqual(roster(idle, moved, c).selectedDevice(moving, preferredSession: nil)?.id, "b")
+            XCTAssertNil(roster(idle, device("b", nil), c).selectedDevice(moving, preferredSession: nil), "still on its way")
+            XCTAssertNil(roster(idle, moved, c).selectedDevice(nil, preferredSession: nil), "the viewer chooses")
+        }
+        // An existing independent session is not a move, even on the exact same file.
+        XCTAssertNil(roster(moved).selectedDevice(roster(a, moved).selection(for: a), preferredSession: nil))
+
+        let group = roster(device("a", "old", group: "g"), device("b", "new", group: "g", leader: true))
+        XCTAssertEqual(group.selectedDevice(previous, preferredSession: nil)?.id, "a")
+        let member = group.selection(for: group.devices[0])
+        XCTAssertEqual(roster(idle, moved).selectedDevice(member, preferredSession: nil)?.id, "b")
+    }
+
+    /// The command does not say which group it is for.
+    func testAStartJoinsTheScreensItWasWrittenFor() throws {
+        func device(_ id: String, _ position: Double, paused: Bool = false, group: String? = nil, leader: Bool? = nil,
+                    file: String = "42") -> SiloRemoteDevice {
+            SiloRemoteDevice(id: id, name: id, platform: "tvos", sessionId: id, contentId: "movie", fileId: file,
+                             position: position, paused: paused, groupId: group, leader: leader)
+        }
+        func joined(_ devices: SiloRemoteDevice..., source: String? = nil) throws -> String? {
+            let command = try HTTPClient.makeJSONDecoder().decode(SiloRemoteCommand.self, from: Data("""
+            {"id":"c","operation_id":"o","operation_action":"add","action":"start","content_id":"movie","file_id":"42",
+             "position":100\(source.map { #","source_name":"\#($0)""# } ?? "")}
+            """.utf8))
+            return SiloRemoteSnapshot(selfId: "a", revision: 1, serverMs: 1, devices: devices, groups: [], commands: [], operations: [])
+                .joined(by: command, at: 103)?.id
+        }
+        let group = [device("b", 103, group: "g", leader: true), device("c", 103, group: "g", leader: false)]
+        // Where the command was, but paused and no part of it.
+        XCTAssertEqual(try joined(device("d", 100, paused: true), group[0], group[1]), "b")
+        XCTAssertEqual(try joined(device("d", 103), group[0], group[1], source: "c"), "b", "the name breaks a tie")
+        XCTAssertEqual(try joined(device("d", 900), device("e", 104), source: "d"), "e", "and does nothing else")
+        XCTAssertNil(try joined(device("d", 900), device("e", 200)))
+        // The start took long to get here, and only one screen plays this file.
+        XCTAssertEqual(try joined(device("d", 103, file: "43"), device("e", 160)), "e")
+        // The source has left, and someone else happens to watch the same.
+        XCTAssertNil(try joined(device("e", 103, paused: true)))
+        XCTAssertNil(try joined(device("e", 703)))
+    }
+
+    func testMovePinsAttemptPositionAndTracksToOneFile() throws {
+        let wire = """
+        {"self_id":"phone","revision":2,"server_ms":123,"groups":[],"operations":[],
+         "devices":[{"id":"phone","name":"This device","platform":"ios"},
+                    {"id":"tv","name":"Living room","platform":"tvos","session_id":"active","file_id":"42"}],
+         "commands":[{"id":"cmd","action":"start","operation_id":"op","content_id":"episode","file_id":"42",
+                      "playback_attempt_id":"e0bbe0ae-4d00-4e40-9f20-3eee628a7ee6","position":0,"paused":true,
+                      "audio_track_id":"file:42:audio:1","subtitles_off":true}]}
+        """
+        func decode(_ json: String) throws -> SiloRemoteSnapshot {
+            try HTTPClient.makeJSONDecoder().decode(SiloRemoteSnapshot.self, from: Data(json.utf8))
+        }
+        let snapshot = try decode(wire)
+        XCTAssertEqual(snapshot.sources.map(\.id), ["tv"])
+        XCTAssertEqual(snapshot.local?.isIdle, true)
+        let command = try XCTUnwrap(snapshot.commands.first)
+        let selection = UUID()
+        let launch = try XCTUnwrap(command.launch(selection: selection))
+        XCTAssertEqual(launch.selection, selection)
+        XCTAssertEqual(launch.attemptId, command.playbackAttemptId)
+        XCTAssertTrue(launch.paused)
+        XCTAssertEqual(launch.subtitleIndex, -1)
+        XCTAssertEqual(command.position, 0)
+        XCTAssertEqual(command.track(command.audioTrackId, kind: "audio"), 1)
+        let wrong = try decode(wire.replacingOccurrences(of: "file:42:", with: "file:43:"))
+        XCTAssertNil(wrong.commands.first?.launch(selection: selection))
     }
 }

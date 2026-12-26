@@ -85,6 +85,23 @@ final class LibraryDetailScopeTests: XCTestCase {
         XCTAssertEqual(stub.requests[1].query["library_id"], "7")
     }
 
+    /// A season read for the series detail, which wants the posters, does
+    /// not join one that skipped them (Apple TV's Next Up lookup).
+    func testASeasonReadWithPostersDoesNotJoinOneWithout() async throws {
+        let stub = APIv2TestStub()
+        let (api, tokens) = try await client(stub: stub)
+        let pool = MetadataRequestPool(api: api, tokenStore: tokens)
+        stub.reply(200, #"{"items":[]}"#)
+        stub.hold()
+        let bare = Task { try await pool.seasons(seriesId: "series") }
+        await stub.waitUntilHeld()
+        // This must finish while the read without posters is still parked.
+        _ = try await pool.seasons(seriesId: "series", posters: true)
+        stub.release()
+        _ = try await bare.value
+        XCTAssertEqual(stub.requests.count, 2)
+    }
+
     @MainActor
     func testAudioPreparationReadsTheSelectedLibraryAndGlobalEntryClearsIt() async throws {
         let stub = APIv2TestStub()
@@ -177,6 +194,22 @@ final class LibraryDetailScopeTests: XCTestCase {
     }
 
     @MainActor
+    func testUpNextFromAFoldedEpisodeFollowsItsRow() async throws {
+        let stub = APIv2TestStub()
+        let (api, _) = try await client(stub: stub)
+        stub.reply(path: "/api/v2/catalog/series/series/seasons", 200,
+            #"{"items":[{"content_id":"season-1","season_number":1,"title":"One","episode_count":3}]}"#)
+        stub.reply(path: "/api/v2/catalog/series/series/seasons/1/episodes", 200,
+            #"{"items":[{"content_id":"ep-1","season_number":1,"episode_number":1,"episode_number_end":2,"spanned_episodes":[{"content_id":"ep-2","episode_number":2,"title":"Two"}],"title":"One","runtime":40},{"content_id":"ep-3","season_number":1,"episode_number":3,"title":"Three","runtime":40}]}"#)
+        let model = PlayerViewModel(libraryId: 7)
+        defer { model.cleanup() }
+        // Playback that started on E2, which plays the E1–E2 file.
+        let next = try await model.resolveNextUpEpisode(contentId: "ep-2", seriesId: "series",
+            seriesTitle: "Series", seasonNumber: 1, episodeNumber: 2, api: api)
+        XCTAssertEqual(next?.contentId, "ep-3")
+    }
+
+    @MainActor
     func testAutoplayAndRecoveryRetainScopeButGlobalOnDeckClearsIt() throws {
         let model = PlayerViewModel(libraryId: 7)
         defer { model.cleanup() }
@@ -200,18 +233,6 @@ final class LibraryDetailScopeTests: XCTestCase {
         let recovery = scopedRequest.copyForRecovery(preferredFileId: 72, preferredAudioTrackIndex: nil,
             preferredSubtitleTrackIndex: nil, preferredSidecarSubtitleTrackId: nil, offlineDownloadId: nil)
         XCTAssertEqual(recovery.libraryId, 7)
-    }
-
-    @MainActor
-    func testPlayingAnOnDeckPickClearsScope() throws {
-        let model = PlayerViewModel(libraryId: 7)
-        defer { model.cleanup() }
-        model.loadAndPlay(contentId: "finale", startFromBeginning: false)
-        let global = try JSONDecoder().decode(SectionItem.self, from: Data(
-            #"{"contentId":"other-library-movie","type":"movie","title":"Other movie"}"#.utf8))
-        model.nextUpEpisode = PlayerNextUpEpisode(onDeckItem: PlayerOnDeckItem(item: global))
-        model.playNextEpisodeNow()
-        XCTAssertNil(model.libraryId)
     }
 
     #if os(iOS)
@@ -254,7 +275,10 @@ final class LibraryDetailScopeTests: XCTestCase {
         for libraryId: Int? in [nil, 7, 8, nil, 7] {
             let label = libraryId.map(String.init) ?? "global"
             let model = TVFocusMarqueeModel(libraryId: libraryId)
-            model.seed(TVMarqueeContent(item: item, rowTitle: "Movies"))
+            // The feed gives each card the library it opens in.
+            var content = TVMarqueeContent(item: item, rowTitle: "Movies")
+            content.libraryId = libraryId
+            model.seed(content)
             XCTAssertEqual(model.enrichment?.contentRatingBadge, label.uppercased())
             model.suspend()
             let saved = await store.load(item: item, libraryId: libraryId)

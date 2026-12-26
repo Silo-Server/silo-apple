@@ -79,7 +79,7 @@ jobs:
       tag: ${{ steps.rel.outputs.tag }}
       build_number: ${{ steps.rel.outputs.build_number }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - id: rel
@@ -137,7 +137,7 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJson(needs.setup.outputs.matrix) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0            # tags + history for version resolution
           persist-credentials: false  # don't leave GITHUB_TOKEN in git config for xcodegen/SPM
@@ -154,7 +154,7 @@ jobs:
       - name: Install XcodeGen (pinned, checksum-verified)
         uses: ./.github/actions/install-xcodegen
 
-      - uses: ruby/setup-ruby@v1
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with:
           bundler-cache: true
 
@@ -169,7 +169,7 @@ jobs:
           namespace: ${{ env.SILO_CACHE_NAMESPACE }}
           toolchain-key: ${{ steps.metadata.outputs.toolchain_key }}
           lock-key: ${{ steps.metadata.outputs.lock_sha256 }}
-          project-key: ${{ steps.metadata.outputs.build_config_sha256 }}-xcodegen2.43.0
+          project-key: ${{ steps.metadata.outputs.build_config_sha256 }}-xcodegen2.49.1
           source-sha: ${{ steps.metadata.outputs.source_sha }}
           scheme: ${{ matrix.cache_scheme }}
 
@@ -201,7 +201,7 @@ jobs:
           SILO_RELEASE_SOURCE_URL: ${{ needs.source.outputs.source_url }}
 
       - name: Upload ${{ matrix.platform }} IPA artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.ipa_path }}
@@ -225,7 +225,7 @@ jobs:
           namespace: ${{ env.SILO_CACHE_NAMESPACE }}
           toolchain-key: ${{ steps.metadata.outputs.toolchain_key }}
           lock-key: ${{ steps.metadata.outputs.lock_sha256 }}
-          project-key: ${{ steps.metadata.outputs.build_config_sha256 }}-xcodegen2.43.0
+          project-key: ${{ steps.metadata.outputs.build_config_sha256 }}-xcodegen2.49.1
           source-sha: ${{ steps.metadata.outputs.source_sha }}
           scheme: ${{ matrix.cache_scheme }}
           save-cache: 'true'

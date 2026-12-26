@@ -95,22 +95,19 @@ final class DisplayRatingTests: XCTestCase {
         XCTAssertEqual(DisplayRating.phoneRowCandidates([]), [])
     }
 
-    func testTVRowTriesEveryPrefixLongestFirst() {
-        let four = ["imdb", "tmdb", "rt_critic", "mdblist"].map {
-            DisplayRating(source: $0, name: $0, score: 80, display: "8.0")
-        }
-        XCTAssertEqual(
-            DisplayRating.rowCandidates(four).map { $0.map(\.source) },
-            [
-                ["imdb", "tmdb", "rt_critic", "mdblist"],
-                ["imdb", "tmdb", "rt_critic"],
-                ["imdb", "tmdb"],
-                ["imdb"],
-            ],
-            "no limit: the whole list first, then whole entries drop from the end"
-        )
-        XCTAssertEqual(DisplayRating.rowCandidates([]), [])
+    #if os(tvOS)
+    func testTVRowFitsWholeRatingsInOrderAndKeepsTheFirstScore() {
+        let layout = TVHeroRatingsLayout(spacing: 14)
+        let first = CGSize(width: 86, height: 25)
+        let scores = [first, CGSize(width: 120, height: 28), CGSize(width: 45, height: 22)]
+        XCTAssertEqual(layout.fittingSize([], width: 100), .zero)
+        XCTAssertEqual(layout.fittingSize(scores, width: 0), first)
+        // The short third score must not displace the second.
+        XCTAssertEqual(layout.fittingSize(scores, width: 219), first)
+        XCTAssertEqual(layout.fittingSize(scores, width: 220), CGSize(width: 220, height: 28))
+        XCTAssertEqual(layout.fittingSize(scores, width: .infinity), CGSize(width: 279, height: 28))
     }
+    #endif
 
     // MARK: Card summary
 

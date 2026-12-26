@@ -36,9 +36,21 @@ final class DetailDismissalNavigationTests: XCTestCase {
         XCTAssertEqual(party.fileId, 25)
         router.dismissPlayerPresentation(id: previous.id)
         XCTAssertEqual(router.presentedPlayer?.id, party.id)
+        // The room's next selection replaces the player inside the same cover;
+        // a new cover would mount the next player in the outgoing one (#1358).
+        let next = WatchPartyPlaybackContext(roomId: "room", selectionRevision: 2,
+            contentId: "party-episode", fileId: 26, libraryId: 4, startPosition: 0)
+        router.presentWatchParty(next)
+        let switched = try XCTUnwrap(router.presentedPlayer)
+        XCTAssertNotEqual(switched.id, party.id)
+        XCTAssertEqual(switched.coverID, previous.coverID)
+        // A Picture in Picture restore presents its cover again.
+        XCTAssertNotEqual(switched.reopened().coverID, switched.coverID)
         router.presentWatchParty(nil)
         XCTAssertNil(router.presentedPlayer)
         XCTAssertNotNil(router.presentedItemDetail)
+        router.presentPlayer(contentId: "later")
+        XCTAssertNotEqual(try XCTUnwrap(router.presentedPlayer).coverID, previous.coverID)
     }
 
     func testUnfoldingRefitsTheDetailOnlyOnceNothingCoversIt() throws {
@@ -314,6 +326,52 @@ final class DetailDismissalNavigationTests: XCTestCase {
         ResponseCache.shared.removeAll(withPrefix: "item:resume-speed-series")
     }
 
+    func testCurationRefreshReplacesVisibleEpisodesAndDropsOtherPagesDespiteLateReads() async throws {
+        let (detail, seasons, fresh) = try resumeLoadFixture()
+        defer { clearResumeLoadFixture() }
+        let id = detail.contentId
+        let model = ItemDetailViewModel()
+        ResponseCache.shared.set(detail, for: CacheKey.itemDetail(id))
+        ResponseCache.shared.set(seasons, for: CacheKey.itemSeasons(id))
+        model.hydrateFromCache(contentId: id)
+        model.selectedSeason = seasons.seasons[0]
+        model.episodesBySeason = [1: [], 3: []]
+        let gate = ContinueWatchingResponseGate()
+        let started = expectation(description: "Read started before the change")
+        let earlier = Task {
+            await model.loadEpisodes(seriesId: id, seasonNumber: 3, refreshFavoriteStates: false) { _, _ in
+                started.fulfill()
+                await gate.wait()
+                return EpisodesResponse(episodes: [])
+            }
+        }
+        await fulfillment(of: [started], timeout: 2)
+        ResponseCache.shared.removeItemMetadata(contentId: id)
+        await model.reloadAfterCuration(contentId: id, fetchDetail: { _ in detail },
+            fetchSeasons: { _ in seasons }, fetchEpisodes: { _, _ in fresh })
+        await gate.open()
+        await earlier.value
+        XCTAssertEqual(model.selectedSeason?.seasonNumber, 3)
+        XCTAssertEqual(model.episodes.map(\.episodeNumber), [1, 2])
+        XCTAssertNil(model.episodesBySeason[1])
+        XCTAssertEqual(model.episodesBySeason[3], model.episodes)
+
+        let remaining = try JSONDecoder().decode(Season.self, from: Data(#"{"contentId":"remaining","seasonNumber":1,"episodeCount":1}"#.utf8))
+        ResponseCache.shared.removeItemMetadata(contentId: id)
+        await model.reloadAfterCuration(contentId: id, fetchDetail: { _ in detail },
+            fetchSeasons: { _ in SeasonsResponse(seasons: [remaining]) },
+            fetchEpisodes: { _, number in
+                XCTAssertNotEqual(number, 3, "A season that left the library has no episodes to read")
+                return EpisodesResponse(episodes: [])
+            })
+        // The season stays selected without episodes. The season picker
+        // returns a selection no list holds to a library season.
+        XCTAssertEqual(model.selectedSeason?.seasonNumber, 3)
+        XCTAssertTrue(EpisodeGapRules.selectsUnavailableSeason(library: model.seasons, selected: model.selectedSeason))
+        XCTAssertNil(model.episodesBySeason[3])
+        XCTAssertTrue(model.episodes.isEmpty)
+    }
+
     func testContinueWatchingCachedSeasonAndEpisodesPaintWithoutAwaitingNetwork() throws {
         let (detail, seasons, episodes) = try resumeLoadFixture()
         defer { clearResumeLoadFixture() }
@@ -362,7 +420,7 @@ final class DetailDismissalNavigationTests: XCTestCase {
         }
         await fulfillment(of: [seasonStarted, episodesStarted], timeout: 2)
         await gate.open()
-        await load.value
+        _ = await load.value
         XCTAssertEqual(model.selectedSeason?.seasonNumber, 3)
         XCTAssertEqual(model.episodes.map(\.episodeNumber), [1, 2])
     }
@@ -464,7 +522,7 @@ final class DetailDismissalNavigationTests: XCTestCase {
         await fulfillment(of: [started], timeout: 2)
         await model.selectSeason(manualSeason)
         await gate.open()
-        await load.value
+        _ = await load.value
         XCTAssertEqual(model.selectedSeason?.seasonNumber, 1)
         XCTAssertTrue(model.episodes.isEmpty)
         XCTAssertNil(model.initialResumeSeasonNumber)
@@ -503,7 +561,7 @@ final class DetailDismissalNavigationTests: XCTestCase {
         await fulfillment(of: [started], timeout: 2)
         load.cancel()
         await gate.open()
-        await load.value
+        _ = await load.value
         XCTAssertTrue(cancelledModel.seasons.isEmpty)
         XCTAssertTrue(cancelledModel.episodes.isEmpty)
         XCTAssertNil(cancelledModel.selectedSeason)
@@ -518,11 +576,11 @@ final class DetailDismissalNavigationTests: XCTestCase {
             state.toggleLock(at: orientation)
             XCTAssertTrue(state.isLocked)
             XCTAssertEqual(PlayerOrientationCoordinator.orientationMask(
-                isPlayerActive: state.isPlayerActive, lockedOrientation: state.lockedOrientation
+                isPlayerActive: state.isPlayerActive, lockedOrientation: state.lockedOrientation, browsingOrientations: .portrait
             ), orientation)
             XCTAssertEqual(PlayerOrientationCoordinator.geometryMask(
                 isPlayerActive: state.isPlayerActive, preferredOrientation: .allButUpsideDown,
-                lockedOrientation: state.lockedOrientation
+                lockedOrientation: state.lockedOrientation, browsingOrientations: .portrait
             ), orientation)
         }
     }
@@ -536,7 +594,7 @@ final class DetailDismissalNavigationTests: XCTestCase {
             XCTAssertTrue(state.isLocked)
             XCTAssertEqual(PlayerOrientationCoordinator.geometryMask(
                 isPlayerActive: state.isPlayerActive, preferredOrientation: target,
-                lockedOrientation: state.lockedOrientation
+                lockedOrientation: state.lockedOrientation, browsingOrientations: .portrait
             ), target)
         }
     }
@@ -548,7 +606,7 @@ final class DetailDismissalNavigationTests: XCTestCase {
         state.toggleLock(at: .landscapeRight)
         XCTAssertFalse(state.isLocked)
         XCTAssertEqual(PlayerOrientationCoordinator.orientationMask(
-            isPlayerActive: state.isPlayerActive, lockedOrientation: state.lockedOrientation
+            isPlayerActive: state.isPlayerActive, lockedOrientation: state.lockedOrientation, browsingOrientations: .portrait
         ), .allButUpsideDown)
         state.toggleLock(at: .landscapeLeft)
         state.deactivate()
@@ -587,7 +645,7 @@ final class DetailDismissalNavigationTests: XCTestCase {
             XCTAssertEqual(state.lockedOrientation, lock)
             state.setPlayerCovered(false)
             XCTAssertEqual(PlayerOrientationCoordinator.orientationMask(
-                isPlayerActive: state.isPlayerActive, lockedOrientation: state.lockedOrientation
+                isPlayerActive: state.isPlayerActive, lockedOrientation: state.lockedOrientation, browsingOrientations: .portrait
             ), lock ?? .allButUpsideDown)
         }
     }
@@ -606,8 +664,8 @@ final class DetailDismissalNavigationTests: XCTestCase {
     }
 
     func testBrowsingStaysPortraitOnPhoneAndRotatesOnPad() {
-        XCTAssertEqual(PlayerOrientationCoordinator.browsingOrientations(isPad: false), .portrait)
-        XCTAssertEqual(PlayerOrientationCoordinator.browsingOrientations(isPad: true), .allButUpsideDown)
+        XCTAssertEqual(PlayerOrientationCoordinator.browsingOrientations(isPad: false, hasHinge: false), .portrait)
+        XCTAssertEqual(PlayerOrientationCoordinator.browsingOrientations(isPad: true, hasHinge: false), .allButUpsideDown)
         XCTAssertEqual(PlayerOrientationCoordinator.geometryMask(
             isPlayerActive: false, preferredOrientation: .landscape, browsingOrientations: .allButUpsideDown
         ), .landscape)
@@ -635,9 +693,9 @@ final class DetailDismissalNavigationTests: XCTestCase {
     func testManualRotationRequestsDoNotLockSubsequentPhoneRotation() {
         for orientation in [PlayerScreenOrientation.portrait, .landscape] {
             XCTAssertEqual(PlayerOrientationCoordinator.geometryMask(
-                isPlayerActive: true, preferredOrientation: orientation.mask
+                isPlayerActive: true, preferredOrientation: orientation.mask, browsingOrientations: .portrait
             ), orientation.mask)
-            XCTAssertEqual(PlayerOrientationCoordinator.orientationMask(isPlayerActive: true), .allButUpsideDown)
+            XCTAssertEqual(PlayerOrientationCoordinator.orientationMask(isPlayerActive: true, browsingOrientations: .portrait), .allButUpsideDown)
         }
     }
 
@@ -650,7 +708,7 @@ final class DetailDismissalNavigationTests: XCTestCase {
     }
 
     func testVideoAllowsPortraitAndBothLandscapeDirections() {
-        let playback = PlayerOrientationCoordinator.orientationMask(isPlayerActive: true)
+        let playback = PlayerOrientationCoordinator.orientationMask(isPlayerActive: true, browsingOrientations: .portrait)
         XCTAssertTrue(playback.contains(.portrait))
         XCTAssertTrue(playback.contains(.landscapeLeft))
         XCTAssertTrue(playback.contains(.landscapeRight))
@@ -742,7 +800,7 @@ final class DetailDismissalNavigationTests: XCTestCase {
         XCTAssertEqual(router.itemDetailPath.count, 1)
     }
 
-    func testActorPullGoesBackOnePageWithoutClosingTheSheet() throws {
+    func testBackFromAPersonPopsOnePageAndKeepsTheDetailOpen() throws {
         let router = AppRouter()
         router.presentItemDetail(contentId: "series")
         let detail = try XCTUnwrap(router.presentedItemDetail)
@@ -779,7 +837,7 @@ final class DetailDismissalNavigationTests: XCTestCase {
         XCTAssertTrue(router.itemDetailPath.isEmpty)
     }
 
-    func testTopHandoffIncludesBounceWithoutWaitingForAnIdlePhase() {
+    func testRemotePullDownIncludesBounceAtTheTop() {
         for offset in [-95.0, -60.0, -59.0] {
             XCTAssertTrue(DetailDismissalPolicy.isAtTop(offset: offset, topInset: 60))
         }
@@ -787,19 +845,11 @@ final class DetailDismissalNavigationTests: XCTestCase {
         XCTAssertFalse(DetailDismissalPolicy.isAtTop(offset: 400, topInset: 60))
     }
 
-    func testBackGestureDoesNotStealHorizontalUpwardOrMidPageScrolling() {
+    func testRemotePullDownLeavesOtherScrollGesturesAlone() {
         XCTAssertTrue(DetailDismissalPolicy.canBeginBack(isAtTop: true, velocity: .init(x: 10, y: 200)))
         XCTAssertFalse(DetailDismissalPolicy.canBeginBack(isAtTop: false, velocity: .init(x: 0, y: 500)))
         XCTAssertFalse(DetailDismissalPolicy.canBeginBack(isAtTop: true, velocity: .init(x: 500, y: 20)))
         XCTAssertFalse(DetailDismissalPolicy.canBeginBack(isAtTop: true, velocity: .init(x: 0, y: -500)))
-    }
-
-    func testBackRequiresADecisivePullAndAllowsCancel() {
-        XCTAssertTrue(DetailDismissalPolicy.shouldCompleteBack(translation: .init(x: 0, y: 110), velocity: .zero))
-        XCTAssertTrue(DetailDismissalPolicy.shouldCompleteBack(translation: .init(x: 5, y: 40), velocity: .init(x: 0, y: 950)))
-        XCTAssertFalse(DetailDismissalPolicy.shouldCompleteBack(translation: .init(x: 0, y: 20), velocity: .zero))
-        XCTAssertFalse(DetailDismissalPolicy.shouldCompleteBack(translation: .init(x: 0, y: -10), velocity: .zero))
-        XCTAssertFalse(DetailDismissalPolicy.shouldCompleteBack(translation: .init(x: 120, y: 110), velocity: .zero))
     }
 
     #if os(iOS)
@@ -816,6 +866,75 @@ final class DetailDismissalNavigationTests: XCTestCase {
         XCTAssertTrue(DetailSwipeBackPolicy.shouldComplete(translation: 45, velocity: 900, width: 466))
         XCTAssertFalse(DetailSwipeBackPolicy.shouldComplete(translation: 120, velocity: 100, width: 466))
         XCTAssertFalse(DetailSwipeBackPolicy.shouldComplete(translation: 20, velocity: 1200, width: 466))
+    }
+
+    func testCatalogCoverAcceptsPullDownWithoutCompetingWithNativeDismissalOrRefresh() {
+        let id = UUID()
+        let title = AppRouter.ItemDetailPresentation(contentId: "movie", zoomSourceID: id)
+        let boxSet = AppRouter.ItemDetailPresentation(boxSet: .init(id: "set", libraryId: 7))
+        let section = AppRouter.ItemDetailPresentation(section: .init(
+            scope: .library(7), sectionId: "recent", title: "Recently Added"
+        ))
+        let request = AppRouter.ItemDetailPresentation(request: .init(mediaType: .movie, tmdbId: 603))
+        let mode = DetailSwipeBackMode.detail(title, usesSystemZoom: false)
+        XCTAssertEqual(mode, .catalog(sourceID: id))
+        XCTAssertTrue(DetailSwipeBackMode.detail(boxSet, usesSystemZoom: false).allowsVerticalPull)
+        XCTAssertEqual(DetailSwipeBackMode.detail(title, usesSystemZoom: true), .systemZoom)
+        XCTAssertEqual(DetailSwipeBackMode.detail(section, usesSystemZoom: false), .sideways)
+        XCTAssertEqual(DetailSwipeBackMode.detail(request, usesSystemZoom: false), .sideways)
+        XCTAssertEqual(
+            DetailSwipeBackPolicy.beginAxis(velocity: .init(x: 20, y: 400), direction: 1,
+                                            allowsVerticalPull: mode.allowsVerticalPull),
+            .vertical
+        )
+    }
+
+    func testCatalogPullKeepsArtworkAndLowerTouchPointsUnderTheFinger() {
+        let bounds = CGRect(x: 0, y: 0, width: 466, height: 678)
+        let drag = CGPoint(x: 18, y: 90)
+        for origin in [CGPoint(x: 80, y: 70), CGPoint(x: 320, y: 560)] {
+            let transform = DetailSwipeBackPolicy.catalogTransform(
+                translation: drag, origin: origin, bounds: bounds, progress: 0.3
+            )
+            let point = CGPoint(x: origin.x - bounds.midX, y: origin.y - bounds.midY)
+            let moved = point.applying(transform)
+            XCTAssertEqual(moved.x, point.x + drag.x, accuracy: 0.01)
+            XCTAssertEqual(moved.y, point.y + drag.y, accuracy: 0.01)
+            XCTAssertLessThan(transform.a, 1)
+            XCTAssertEqual(transform.a, transform.d)
+        }
+    }
+
+    func testLowPullNeedsLessTravelAndAnUpwardReversalCancels() {
+        func finishes(from y: CGFloat, distance: CGFloat, speed: CGFloat = 0) -> Bool {
+            DetailSwipeBackPolicy.shouldFinish(
+                mode: .catalog(sourceID: nil), axis: .vertical, distance: distance, speed: speed,
+                origin: CGPoint(x: 180, y: y), bounds: CGRect(x: 0, y: 0, width: 466, height: 678)
+            )
+        }
+        XCTAssertTrue(finishes(from: 540, distance: 85))
+        XCTAssertFalse(finishes(from: 610, distance: 35))
+        XCTAssertFalse(finishes(from: 100, distance: 85))
+        XCTAssertTrue(finishes(from: 100, distance: 205))
+        XCTAssertFalse(finishes(from: 100, distance: 205, speed: -700))
+    }
+
+    func testFullScreenRemoteAcceptsSidewaysSwipeAndPullDownFromTheTop() {
+        XCTAssertEqual(
+            DetailSwipeBackPolicy.beginAxis(velocity: .init(x: 400, y: 40), direction: 1, allowsVerticalPull: true),
+            .horizontal
+        )
+        XCTAssertEqual(
+            DetailSwipeBackPolicy.beginAxis(velocity: .init(x: 20, y: 400), direction: 1, allowsVerticalPull: true),
+            .vertical
+        )
+        XCTAssertNil(
+            DetailSwipeBackPolicy.beginAxis(velocity: .init(x: 0, y: -400), direction: 1, allowsVerticalPull: true)
+        )
+        XCTAssertTrue(DetailSwipeBackPolicy.shouldCompleteVertical(translation: 165, velocity: 0, height: 951))
+        XCTAssertTrue(DetailSwipeBackPolicy.shouldCompleteVertical(translation: 40, velocity: 900, height: 951))
+        XCTAssertFalse(DetailSwipeBackPolicy.shouldCompleteVertical(translation: 90, velocity: 100, height: 951))
+        XCTAssertFalse(DetailSwipeBackPolicy.shouldCompleteVertical(translation: 20, velocity: 1200, height: 951))
     }
     #endif
 }

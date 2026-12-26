@@ -119,6 +119,19 @@ final class ServerTrickplaySheetsTests: XCTestCase {
         XCTAssertEqual(requests(forSheet: 0).count, 1)
     }
 
+    #if os(tvOS)
+    func testChapterShowsLateSheetWithoutASecondRequest() async throws {
+        stub.route(StubURLProtocol.any) { _ in
+            try await Task.sleep(for: .milliseconds(1250))
+            return .init(status: 200, headers: ["Content-Type": "image/png"], body: Self.sheet)
+        }
+        let sheets = ServerTrickplaySheets(manifest(signature: "late")) { nil }
+        let image = await sheets.chapterThumbnail(at: 25)
+        XCTAssertEqual(image?.width, 20)
+        XCTAssertEqual(requests(forSheet: 1).count, 1)
+    }
+    #endif
+
     func testAFailingSheetIsNotRequestedForEveryScrub() async {
         stub.route(StubURLProtocol.any) { _ in .status(500) }
         let sheets = ServerTrickplaySheets(manifest(signature: "a")) { nil }

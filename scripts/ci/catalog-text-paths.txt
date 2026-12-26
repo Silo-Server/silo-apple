@@ -15,6 +15,7 @@ iosApp/iosApp/Control
 iosApp/iosApp/DesignSystem
 iosApp/iosApp/Downloads
 iosApp/iosApp/iOS
+iosApp/iosApp/LiveTV
 iosApp/iosApp/macOS/MacAppCommands.swift
 iosApp/iosApp/macOS/OnboardingTourMacLayout.swift  mappings
 # Navigation/UICustomizationPreferences.swift still returns English status messages (follow-up).
@@ -40,6 +41,8 @@ iosApp/iosApp/Screens/Calendar  mappings
 iosApp/iosApp/Screens/Collections  mappings
 iosApp/iosApp/Screens/Detail  mappings
 iosApp/iosApp/Screens/Home  mappings
+iosApp/iosApp/Screens/LiveTV  mappings
+iosApp/iosApp/Screens/Metadata  mappings
 iosApp/iosApp/Screens/Onboarding
 iosApp/iosApp/Screens/People  mappings
 iosApp/iosApp/Screens/Personal  mappings
@@ -66,6 +69,7 @@ iosApp/iosApp/tvOS/Screens/Components
 iosApp/iosApp/tvOS/Screens/Components/TVCollectionPosterCard.swift  mappings
 iosApp/iosApp/tvOS/Screens/Detail  mappings
 iosApp/iosApp/tvOS/Screens/Libraries  mappings
+iosApp/iosApp/tvOS/Screens/LiveTV  mappings
 iosApp/iosApp/tvOS/Screens/Requests
 iosApp/iosApp/tvOS/Screens/Settings
 iosApp/iosApp/WatchParty

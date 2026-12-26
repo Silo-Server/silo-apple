@@ -12,6 +12,11 @@ struct AccountSignInRequest: Equatable {
     var returnsToChangeAccount = false
 }
 
+enum AccountAlertScene: Equatable {
+    case main
+    case settings(UUID)
+}
+
 /// A destructive account action waiting for confirmation: signing out of
 /// an account, removing a server, or replacing an account that signed in
 /// again as someone else. The copy names the account and server and the
@@ -32,6 +37,7 @@ struct AccountRemovalRequest: Identifiable, Equatable {
     let message: String?
     let confirmTitle: String
     let cancelTitle: String
+    var originScene: AccountAlertScene = .main
 
     var id: String {
         switch action {
@@ -67,6 +73,8 @@ struct AddProfileRequest: Identifiable, Equatable {
     /// The server, account and profile the row was chosen under. What
     /// follows a create belongs to that session only.
     let session: AccountScope?
+    /// The account's profiles when Add Profile was chosen.
+    var profileIDs: Set<String> = []
 
     /// What choosing Add Profile does.
     enum Start: Equatable {
@@ -84,18 +92,24 @@ struct AddProfileRequest: Identifiable, Equatable {
     /// - Parameters:
     ///   - profiles: the account's profiles, fresh when the server answered.
     ///   - openProfileID: the profile that is open.
-    static func start(profiles: [UserProfile], openProfileID: String?) -> Start {
-        guard profiles.count <= 1 else { return .picker }
+    ///   - allowsSeveral: Add was chosen beside the account's profiles, so
+    ///     having several is expected: the form opens when the primary one
+    ///     is open. Any other has to borrow it, which the picker does.
+    static func start(profiles: [UserProfile], openProfileID: String?, allowsSeveral: Bool = false) -> Start {
+        if profiles.count > 1 {
+            guard allowsSeveral, let primary = profiles.first(where: \.isPrimary),
+                  primary.id == openProfileID else { return .picker }
+            return .form(primary: primary)
+        }
         guard let only = profiles.first, only.id == openProfileID else { return .unavailable }
         return .form(primary: only)
     }
 
     /// Whether the picker shows once the form has closed after a create that
-    /// succeeded or whose answer never arrived. Only a fresh list that holds
-    /// one profile shows nothing was added; a list that couldn't be read
-    /// doesn't.
-    static func showsPicker(afterCreateWith freshProfileCount: Int?) -> Bool {
-        freshProfileCount != 1
+    /// succeeded or whose answer never arrived. Only a fresh list of the same
+    /// profiles shows nothing was added; one that couldn't be read doesn't.
+    static func showsPicker(afterCreateWith fresh: Set<String>?, previous: Set<String>) -> Bool {
+        fresh != previous
     }
 
     /// Whether a step that waited on the server may go on. The session it
@@ -114,6 +128,14 @@ struct AddProfileRequest: Identifiable, Equatable {
     }
 }
 
+/// What the picker does as soon as it opens, chosen in the switcher.
+enum PickerStart: Equatable {
+    /// Opens a profile, with the PIN the person already entered.
+    case open(profileID: String, pin: String?)
+    case manage
+    case add
+}
+
 /// Where the app goes when the active server has no signed-in account.
 enum SignedOutDestination: Equatable {
     /// Other saved accounts can be chosen: Change Account, as the root of
@@ -122,6 +144,12 @@ enum SignedOutDestination: Equatable {
     /// Nothing else to choose: sign-in, for the account signing in again
     /// when there is one.
     case signIn(renewing: SavedAccountSummary?)
+
+    var renewalRequest: AccountSignInRequest? {
+        guard case .signIn(let account?) = self else { return nil }
+        return AccountSignInRequest(serverId: account.serverId, username: account.username,
+                                    renewingAccountId: account.localAccountId)
+    }
 }
 
 extension AppRouter {
@@ -217,7 +245,10 @@ extension AppRouter {
     /// Opens profile creation from the profile menu by the picker's rules:
     /// the account's primary profile manages its profiles, and its PIN is
     /// asked first when it has one.
-    func beginAddProfile() {
+    ///
+    /// `allowsSeveral` is for the switcher, which lists the profiles beside
+    /// Add (`AddProfileRequest.start`).
+    func beginAddProfile(allowsSeveral: Bool = false) {
         guard addProfileRequest == nil, authState == .authenticated else { return }
         let session = AccountScope.current
         Task { @MainActor in
@@ -233,11 +264,15 @@ extension AppRouter {
                   AddProfileRequest.mayProceed(
                       startedIn: session, now: AccountScope.current, onScreen: addProfileRequest
                   ) else { return }
-            switch AddProfileRequest.start(profiles: profiles, openProfileID: session?.profileId) {
+            switch AddProfileRequest.start(
+                profiles: profiles, openProfileID: session?.profileId, allowsSeveral: allowsSeveral
+            ) {
             case .form(let primary):
-                addProfileRequest = AddProfileRequest(primary: primary, session: session)
+                addProfileRequest = AddProfileRequest(
+                    primary: primary, session: session, profileIDs: Set(profiles.map(\.id))
+                )
             case .picker:
-                switchProfile()
+                showPicker(starting: allowsSeveral ? .add : nil)
             case .unavailable:
                 accountActionError = AppLanguage.string(.profilesErrorNoPrimaryCreate)
             }
@@ -273,12 +308,14 @@ extension AppRouter {
     func finishAddProfile(_ request: AddProfileRequest) {
         closeAddProfile(request)
         Task { @MainActor in
-            let freshCount = (try? await StartupContentPrefetcher.fetchProfiles())?.count
+            let fresh = (try? await StartupContentPrefetcher.fetchProfiles()).map { Set($0.map(\.id)) }
             guard authState == .authenticated,
                   AddProfileRequest.mayProceed(
                       startedIn: request.session, now: AccountScope.current, onScreen: addProfileRequest
                   ),
-                  AddProfileRequest.showsPicker(afterCreateWith: freshCount) else { return }
+                  AddProfileRequest.showsPicker(
+                      afterCreateWith: fresh, previous: request.profileIDs
+                  ) else { return }
             switchProfile()
         }
     }
@@ -380,25 +417,76 @@ extension AppRouter {
 
     /// Makes another saved account the active one on its server (switching
     /// server first when needed) and shows its picker, which waits for a
-    /// choice; a single profile without a PIN opens directly.
+    /// choice; a single profile without a PIN opens directly. An account
+    /// whose login the server refuses goes to its sign-in instead.
+    ///
+    /// The switch closes the open profile, so the main screens never stay up
+    /// after it, whichever way it ends. They stay only when it fails before
+    /// anything changed.
     func openAccount(_ localAccountId: String, onServer serverId: String) async throws {
         guard !isSigningOut else { throw CancellationError() }
         isSigningOut = true
+        isOpeningAccount = true
         accountActionError = nil
-        defer { isSigningOut = false }
-        try await AccountSessions.switchTo(account: localAccountId, onServer: serverId)
+        defer {
+            isSigningOut = false
+            isOpeningAccount = false
+        }
+        let previousScope = accountStores.auth.scope
+        let hadOpenAccount = accountStores.auth.openAccount != nil
+        do {
+            try await AccountSessions.switchTo(account: localAccountId, onServer: serverId, using: accountStores)
+        } catch AccountSwitchError.signInRequired {
+            showExpiredSignIn(account: localAccountId, onServer: serverId)
+            return
+        } catch {
+            if hadOpenAccount, accountStores.auth.openAccount == nil {
+                routeWithoutSignedInAccount()
+            } else if accountStores.auth.scope != previousScope {
+                choosesAccountFirst = true
+                withoutStackCrossfade { resetAfterServerResolution(to: .needsProfile) }
+            }
+            throw error
+        }
         MarqueeScene.shared.showActiveServer()
         recordScreenBreadcrumb(target: "profileSelection", action: "changeAccount")
         choosesAccountFirst = false
         skipsSingleProfilePicker = true
         pickerRequestedByPerson = false
-        // The server can refuse the account's session during the switch.
-        // It then waits to sign in again, and routes as an expiry does.
-        guard AuthService.shared.openAccount != nil else {
+        guard accountStores.auth.openAccount != nil else {
             routeWithoutSignedInAccount()
             return
         }
         withoutStackCrossfade { resetAfterServerResolution(to: .needsProfile) }
+        // The picker's first request can be the one the server refuses.
+        justOpenedAccount = AccountSelection(serverId: serverId, localAccountId: localAccountId)
+    }
+
+    /// Whether a profile chosen on `picker` (`profileFlowRevision`) may open
+    /// Home. A profile without a PIN opens without asking the server, so the
+    /// first request after it can be the one that finds the login refused.
+    /// The expiry may have routed already, and Home must not replace that;
+    /// when it hasn't, it routes here.
+    func canOpenHome(fromPicker picker: Int) -> Bool {
+        guard authState == .needsProfile, profileFlowRevision == picker else { return false }
+        guard accountStores.auth.openAccount != nil else {
+            expiredSession()
+            return false
+        }
+        return true
+    }
+
+    /// Sign-in for an account the person chose whose login the server
+    /// refused, saying so. Back returns to Change Account.
+    func showExpiredSignIn(account localAccountId: String, onServer serverId: String) {
+        recordScreenBreadcrumb(target: "login", action: "sessionExpired")
+        let account = try? accountStores.accounts.account(localAccountId, onServer: serverId)
+        withoutStackCrossfade {
+            resetAfterServerResolution(to: .needsLogin)
+            accountSignIn = AccountSignInRequest(serverId: serverId, username: account?.username,
+                                                 renewingAccountId: localAccountId, returnsToChangeAccount: true)
+            loginNotice = .sessionExpired
+        }
     }
 
     // MARK: - Sign-in
@@ -520,7 +608,7 @@ extension AppRouter {
 
     /// Sign Out in the profile menu: the account requests use now, or the
     /// selected account waiting to sign in again.
-    func confirmSignOutOfCurrentAccount() {
+    func signOutAndReset(originScene: AccountAlertScene = .main) {
         Task {
             guard let serverId = ServerRegistry.shared.activeServerId,
                   let localAccountId = await TokenStore.shared.requestAccountId(onServer: serverId) else {
@@ -528,7 +616,7 @@ extension AppRouter {
                 routeWithoutSignedInAccount()
                 return
             }
-            await confirmSignOut(account: localAccountId, onServer: serverId)
+            await confirmSignOut(account: localAccountId, onServer: serverId, originScene: originScene)
         }
     }
 
@@ -536,7 +624,11 @@ extension AppRouter {
     /// downloads that go with it (spec §4.4). Signing out of the server's
     /// only account removes the server too: a server with no account isn't
     /// kept.
-    func confirmSignOut(account localAccountId: String, onServer serverId: String) async {
+    func confirmSignOut(
+        account localAccountId: String,
+        onServer serverId: String,
+        originScene: AccountAlertScene = .main
+    ) async {
         let directory = AccountDirectory.shared
         directory.reload()
         let account = directory.account(localAccountId)
@@ -557,7 +649,8 @@ extension AppRouter {
                 }
             ),
             confirmTitle: AppLanguage.string(.shellSignOutConfirm),
-            cancelTitle: AppLanguage.string(.commonCancel)
+            cancelTitle: AppLanguage.string(.commonCancel),
+            originScene: originScene
         )
     }
 
@@ -578,7 +671,7 @@ extension AppRouter {
     }
 
     /// Asks before removing a server, which signs out of every account on it.
-    func confirmRemoveServer(_ serverId: String) async {
+    func confirmRemoveServer(_ serverId: String, originScene: AccountAlertScene = .main) async {
         let accounts = AccountDirectory.shared.accounts(onServer: serverId)
         let serverName = ServerRegistry.shared.entry(with: serverId)?.displayName
             ?? AppLanguage.string(.accountFallbackThisServer)
@@ -604,7 +697,8 @@ extension AppRouter {
             message: [signsOut, AccountRemovalRequest.downloadsSentence(count: count, bytes: bytes)]
                 .compactMap { $0 }.joined(separator: " "),
             confirmTitle: AppLanguage.string(.serversRemoveConfirm),
-            cancelTitle: AppLanguage.string(.commonCancel)
+            cancelTitle: AppLanguage.string(.commonCancel),
+            originScene: originScene
         )
     }
 
@@ -613,9 +707,9 @@ extension AppRouter {
         pendingRemoval = nil
         switch request.action {
         case .signOut(let id), .replace(let id):
-            signOut(account: id, onServer: request.serverId)
+            signOut(account: id, onServer: request.serverId, originScene: request.originScene)
         case .removeServer:
-            removeServer(request.serverId)
+            removeServer(request.serverId, originScene: request.originScene)
         }
     }
 
@@ -634,12 +728,12 @@ extension AppRouter {
     /// The server's last account takes the server with it, decided now
     /// rather than when the confirmation was asked, so an account added
     /// meanwhile stays.
-    private func signOut(account localAccountId: String, onServer serverId: String) {
+    private func signOut(account localAccountId: String, onServer serverId: String, originScene: AccountAlertScene) {
         guard !isSigningOut else { return }
         let directory = AccountDirectory.shared
         directory.reload()
         if Self.isLastAccount(localAccountId, onServer: serverId, in: directory) {
-            removeServer(serverId, signingOut: localAccountId)
+            removeServer(serverId, signingOut: localAccountId, originScene: originScene)
             return
         }
         isSigningOut = true
@@ -652,12 +746,12 @@ extension AppRouter {
             let outcome = await AccountSessions.signOut(account: localAccountId, onServer: serverId)
             switch outcome {
             case .refused:
-                accountActionError = AppLanguage.string(.accountErrorSignOutRefused)
+                setAccountActionError(AppLanguage.string(.accountErrorSignOutRefused), originScene: originScene)
                 return
             case .localOnly:
-                accountActionError = AppLanguage.string(.tvSignInSignOutLocalFailed)
+                setAccountActionError(AppLanguage.string(.tvSignInSignOutLocalFailed), originScene: originScene)
             case .diagnosticsCleanupFailed:
-                accountActionError = AppLanguage.string(.accountErrorDiagnosticsCleanupFailed)
+                setAccountActionError(AppLanguage.string(.accountErrorDiagnosticsCleanupFailed), originScene: originScene)
             case .completed:
                 break
             }
@@ -687,7 +781,7 @@ extension AppRouter {
 
     /// Removes a server and every account on it. `signingOut` is the last
     /// account when a sign-out removes the server.
-    private func removeServer(_ serverId: String, signingOut localAccountId: String? = nil) {
+    private func removeServer(_ serverId: String, signingOut localAccountId: String? = nil, originScene: AccountAlertScene) {
         guard !isSigningOut else { return }
         isSigningOut = true
         accountActionError = nil
@@ -702,7 +796,7 @@ extension AppRouter {
                 signsOutAccountInUse = false
             }
             guard await AccountSessions.removeServer(serverId) else {
-                accountActionError = AppLanguage.string(.accountErrorRemoveServerFailed)
+                setAccountActionError(AppLanguage.string(.accountErrorRemoveServerFailed), originScene: originScene)
                 return
             }
             #if !os(tvOS)
@@ -725,17 +819,16 @@ extension AppRouter {
     /// The active server's account is gone: Change Account when another
     /// account can be chosen, sign-in when it was the last account (spec §4.4).
     func routeWithoutSignedInAccount() {
+        routeSignedOut(to: ServerRegistry.shared.hasActiveServer ? signedOutDestination() : nil)
+    }
+
+    func routeSignedOut(to destination: SignedOutDestination?) {
+        accountSignIn = destination?.renewalRequest
         let state: AuthState
-        if !ServerRegistry.shared.hasActiveServer {
-            state = .needsServerSetup
-        } else {
-            switch signedOutDestination() {
-            case .changeAccount:
-                // With no account open, the profile flow's root is Change Account.
-                state = .needsProfile
-            case .signIn:
-                state = .needsLogin
-            }
+        switch destination {
+        case nil: state = .needsServerSetup
+        case .changeAccount: state = .needsProfile
+        case .signIn: state = .needsLogin
         }
         // Signing out from Settings or a pushed Change Account replaces that stack.
         withoutStackCrossfade { resetAfterServerResolution(to: state) }

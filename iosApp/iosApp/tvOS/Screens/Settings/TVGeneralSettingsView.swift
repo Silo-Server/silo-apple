@@ -1,276 +1,177 @@
 #if os(tvOS)
 import SwiftUI
 
-/// Family-synced tvOS interface preferences. Every control is a native focus
-/// target and never intercepts directional movement, preserving the stable
-/// focus graph described in `docs/tvos-focus.md`.
+/// Unified tvOS General settings pane: Startup (Profile selection, Apple TV
+/// user pairing), Languages (App language, localization-gated Metadata
+/// language), and Features (Audiobooks & Watch Party, default On).
+///
+/// Every control is a single native focus target so Left returns cleanly to
+/// the selected category in the rail (`docs/tvos-focus.md`). Everyday row
+/// captions live in the fixed 1-line bottom contextual caption bar.
 struct TVGeneralSettingsPane: View {
-    @State private var preferences = UICustomizationPreferences.shared
-    @State private var titleArt = TitleArtPreferences.shared
-    @State private var themeMusic = ThemeMusicPreferences.shared
+    let viewModel: SettingsViewModel
+    let detailFocus: FocusState<TVSettingsDetailFocus?>.Binding
+    let presentPicker: (TVSettingsPickerRequest) -> Void
+    let changePairedProfile: () -> Void
+    let openNotInterested: () -> Void
+    let onRequestDisableWatchParty: () -> Void
+
     @State private var appLanguage = AppLanguagePreferences.shared
     @State private var launchPreferences = ProfileLaunchPreferences.shared
     @State private var navPrefs = AppNavPreferences.shared
-    @State private var activePicker: PickerKind?
-    /// The page whose rows the Customize editor is open for, if any.
-    @State private var customizingPage: TVCustomizablePage?
-    /// Libraries offered for row customization, from the profile's visible list.
-    @State private var customizableLibraries: [Library] = []
+    @State private var experimental = ExperimentalFeatures.shared
     @State private var registry = ServerRegistry.shared
-    @StateObject private var advisoryAgePreference = AdvisoryAgePreferenceStore.shared
-    let activeProfile: UserProfile?
-    let detailFocus: FocusState<TVSettingsDetailFocus?>.Binding
-    let changePairedProfile: () -> Void
-    private let appleTVUserContext = AppleTVUserContext.current
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.locale) private var locale
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TVSettingsSectionHeader(.settingsGeneralAppleTvUserHeaderTv)
+            startupSection
 
-            TVSettingsPickerRow(
-                title: .settingsGeneralPairedProfile,
-                value: pairedProfileName,
-                action: changePairedProfile
-            )
-            .focused(detailFocus, equals: .generalAppleTVUser)
-
-            TVSettingsFooter(pairingDescription)
-
-            TVSettingsSectionHeader(.settingsGeneralProfileAtLaunchHeaderTv)
-
-            TVSettingsPickerRow(
-                title: .settingsControlProfileSelection,
-                value: launchPreferences.behavior.title
-            ) { activePicker = .profileLaunch }
-            .focused(detailFocus, equals: .generalProfileLaunch)
-            .accessibilityHint(Text(launchPreferences.behavior.tvDescription))
-
-            TVSettingsFooter(launchPreferences.behavior.tvDescription)
-
-            if appLanguage.currentChoice != nil {
-                languageGroup
+            if showsAppLanguage || showsMetadataLanguage {
+                languagesSection
             }
 
-            if titleArt.isOffered {
-                titleArtGroup
-            }
-
-            if themeMusic.isOffered {
-                themeMusicGroup
-            }
-
-            if let message = preferences.capabilityMessage {
-                TVSettingsSectionHeader(.settingsGeneralServerSupportHeaderTv)
-                TVSettingsFooter(.verbatim(message))
-            }
-
-            if preferences.hasDeviceOverrides {
-                TVSettingsSectionHeader(.settingsGeneralSyncSourceHeaderTv)
-                if preferences.cardPresentationUsesDeviceOverride {
-                    familySettingsButton
-                        .focused(detailFocus, equals: .generalPosterSize)
-                } else {
-                    familySettingsButton
-                }
-                TVSettingsFooter(.settingsGeneralDeviceOverrideFooterTv)
-            }
-
-            TVSettingsSectionHeader(.settingsGeneralCardsHeaderTv)
-
-            if advisoryAgePreference.isSupported {
-                TVSettingsToggleRow(
-                    title: .settingsGeneralShowAdvisoryAge,
-                    isOn: advisoryAgePreference.showsAdvisoryAge
-                ) {
-                    Task {
-                        await advisoryAgePreference.setShowsAdvisoryAge(
-                            !advisoryAgePreference.showsAdvisoryAge
-                        )
-                    }
-                }
-                .focused(detailFocus, equals: .generalAdvisoryAge)
-                .disabled(advisoryAgePreference.isSaving)
-
-                TVSettingsFooter(.settingsGeneralShowAdvisoryAgeFooter)
-                if let writeError = advisoryAgePreference.writeError {
-                    TVSettingsFooter(.verbatim(writeError))
-                }
-            }
-
-            posterSizeRow
-
-            if preferences.cardPresentationUsesFamilyOverride {
-                Button(.settingsCardsUseProfileDefault) {
-                    preferences.resetCardPresentationToInherited()
-                }
-                .buttonStyle(TVSettingsPaneRowStyle())
-                .disabled(preferences.isSaving || !preferences.allowsEditing)
-            }
-
-            TVSettingsFooter(.settingsGeneralPosterSizeSyncsTv)
-
-            if let message = preferences.syncErrorMessage,
-               message != preferences.capabilityMessage,
-               message != HeldSettingChange.message {
-                TVSettingsFooter(.verbatim(message))
-            }
-            if preferences.hasHeldChanges {
+            if viewModel.prefs.hasHeldChanges {
                 TVHeldSettingChangesRows(
-                    retry: { preferences.retryHeldChanges() },
-                    discard: { await preferences.discardHeldChanges() }
+                    retry: { await viewModel.prefs.retryHeldChanges() },
+                    discard: { await viewModel.prefs.discardHeldChanges() }
                 )
             }
 
-            TVSettingsSectionHeader(.homeCustomizeTvSettingsHeader)
-
-            TVSettingsPickerRow(
-                title: .tabHome,
-                value: .homeCustomizeRowsButton
-            ) {
-                customizingPage = TVCustomizablePage(scope: .home, name: nil)
-            }
-
-            ForEach(customizableLibraries) { library in
-                TVSettingsPickerRow(
-                    title: .verbatim(library.name),
-                    value: .homeCustomizeRowsButton
-                ) {
-                    customizingPage = TVCustomizablePage(scope: .library(library.id), name: library.name)
-                }
-            }
-
-            TVSettingsFooter(.homeCustomizeSettingsDescription)
-
-            TVSettingsSectionHeader(.settingsGeneralTopMenuHeaderTv)
-
-            TVSettingsToggleRow(
-                title: .settingsExperimentalShowAudiobooks,
-                isOn: navPrefs.showAudiobooks
-            ) {
-                navPrefs.setShowAudiobooks(!navPrefs.showAudiobooks)
-            }
-            .focused(detailFocus, equals: .generalTopMenu)
-
-            TVSettingsFooter(.settingsGeneralTopMenuFooterTv)
-        }
-        .fullScreenCover(item: $activePicker) { picker in
-            pickerSheet(for: picker)
-        }
-        .fullScreenCover(item: $customizingPage) { page in
-            TVHomeSectionsSettingsSheet(scope: page.scope, pageName: page.name) {
-                customizingPage = nil
-            }
+            featuresSection
         }
         .task {
-            customizableLibraries = (try? await StartupContentPrefetcher.fetchUserLibraries())?.libraries ?? []
+            navPrefs.refresh()
+            await appLanguage.refresh()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .userLibrariesDidRefresh)) { note in
-            if let response = note.object as? LibrariesResponse {
-                customizableLibraries = response.libraries
-            }
-        }
-        .task {
-            async let preferencesRefresh: Void = preferences.refresh()
-            async let titleArtRefresh: Void = titleArt.refresh()
-            async let advisoryRefresh: Void = advisoryAgePreference.refresh()
-            async let themeMusicRefresh: Void = themeMusic.refresh()
-            async let languageRefresh: Void = appLanguage.refresh()
-            _ = await (preferencesRefresh, titleArtRefresh, advisoryRefresh, themeMusicRefresh, languageRefresh)
-        }
+        .task { await viewModel.loadNotInterestedOffer() }
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else { return }
-            Task {
-                async let preferencesRefresh: Void = preferences.refresh()
-                async let titleArtRefresh: Void = titleArt.refresh()
-                async let themeMusicRefresh: Void = themeMusic.refresh()
-                async let languageRefresh: Void = appLanguage.refresh()
-                _ = await (preferencesRefresh, titleArtRefresh, themeMusicRefresh, languageRefresh)
+            Task { await appLanguage.refresh() }
+        }
+    }
+
+    // MARK: - Startup
+
+    @ViewBuilder
+    private var startupSection: some View {
+        TVSettingsSectionHeader(.settingsSectionStartup)
+
+        TVSettingsPickerRow(
+            title: .settingsControlProfileSelection,
+            value: launchPreferences.behavior.title
+        ) {
+            presentPicker(TVSettingsPickerRequest(
+                title: .settingsControlProfileSelection,
+                options: TVSettingsOptions.profileLaunch,
+                selection: $launchPreferences.behaviorID
+            ))
+        }
+        .focused(detailFocus, equals: .generalProfileLaunch)
+
+        TVSettingsPickerRow(
+            title: .settingsGeneralPairedProfile,
+            value: pairedProfileName,
+            action: changePairedProfile
+        )
+        .focused(detailFocus, equals: .generalAppleTVUser)
+    }
+
+    // MARK: - Languages
+
+    private var showsAppLanguage: Bool {
+        appLanguage.currentChoice != nil
+    }
+
+    /// Metadata language is gated on localization availability (canonical
+    /// settings contract support), NOT AI-only.
+    private var showsMetadataLanguage: Bool {
+        !viewModel.prefs.serverUpgradeRequired
+    }
+
+    @ViewBuilder
+    private var languagesSection: some View {
+        TVSettingsSectionHeader(.settingsSectionLanguages)
+
+        if showsAppLanguage {
+            TVSettingsPickerRow(
+                title: .settingsControlAppLanguage,
+                value: appLanguage.selectedLabel
+            ) {
+                guard !appLanguage.isBusy else { return }
+                presentPicker(TVSettingsPickerRequest(
+                    title: .settingsControlAppLanguage,
+                    options: appLanguage.options.map { TVSettingsOption(id: $0.id, label: $0.label) },
+                    selection: Binding(
+                        get: { appLanguage.currentChoice?.tag ?? "" },
+                        set: { id in Task { await appLanguage.select(id.isEmpty ? nil : id) } }
+                    )
+                ))
+            }
+            .focused(detailFocus, equals: .generalAppLanguage)
+            .disabledWhileBusy(appLanguage.isBusy)
+
+            if let message = appLanguage.errorMessage {
+                TVSettingsWarningFooter(message)
+            }
+        }
+
+        if showsMetadataLanguage {
+            let options = TVSettingsOptions.metadataLanguage(
+                viewModel.metadataLanguageOptions,
+                language: AppLanguage.language(of: locale)
+            )
+            TVSettingsPickerRow(
+                title: .settingsControlMetadataLanguage,
+                value: TVSettingsOptions.label(for: viewModel.prefs.preferredMetadataLanguage, in: options)
+            ) {
+                presentPicker(TVSettingsPickerRequest(
+                    title: .settingsControlMetadataLanguage,
+                    options: options,
+                    selection: Binding(
+                        get: { viewModel.prefs.preferredMetadataLanguage },
+                        set: { value in Task { await viewModel.prefs.setPreferredMetadataLanguage(value) } }
+                    )
+                ))
+            }
+            .focused(detailFocus, equals: .generalMetadataLanguage)
+            if let message = viewModel.prefs.metadataError {
+                TVSettingsWarningFooter(message)
             }
         }
     }
 
-    /// Title art (`ui.title_art`) and its "Apply to All Devices" companion.
-    /// See `TitleArtPreferences` for the scopes each row writes.
+    // MARK: - Features
+
     @ViewBuilder
-    private var titleArtGroup: some View {
-        TVSettingsSectionHeader(.settingsGeneralTitlePagesHeaderTv)
+    private var featuresSection: some View {
+        TVSettingsSectionHeader(.settingsSectionFeatures)
 
         TVSettingsToggleRow(
-            title: .settingsControlTitleArt,
-            isOn: titleArt.showsTitleArt
+            title: .settingsGeneralAudiobooksTitle,
+            isOn: navPrefs.showAudiobooks
         ) {
-            titleArt.setShowTitleArt(!titleArt.showsTitleArt)
+            navPrefs.setShowAudiobooks(!navPrefs.showAudiobooks)
         }
-        .accessibilityHint(Text(.settingsTitleArtFooter))
-        .disabled(!titleArt.allowsEditing)
+        .focused(detailFocus, equals: .generalAudiobooks)
 
         TVSettingsToggleRow(
-            title: .settingsInterfaceApplyToAllDevices,
-            isOn: titleArt.appliesToAllDevices
+            title: .settingsGeneralWatchPartyTitle,
+            isOn: experimental.isEnabled(.watchParty)
         ) {
-            titleArt.setAppliesToAllDevices(!titleArt.appliesToAllDevices)
+            let turningOff = experimental.isEnabled(.watchParty)
+            if turningOff && WatchPartySession.shared.isEngaged {
+                onRequestDisableWatchParty()
+            } else {
+                ExperimentalFeature.watchParty.setEnabled(!turningOff)
+            }
         }
-        .accessibilityHint(Text(.settingsInterfaceApplyToAllDevicesSubtitle))
-        .disabled(!titleArt.allowsEditing)
+        .focused(detailFocus, equals: .generalWatchParty)
 
-        if titleArt.appliesToAllDevices {
-            TVSettingsFooter(
-                titleArt.showsTitleArt
-                    ? .settingsGeneralTitleArtAllOnTv
-                    : .settingsGeneralTitleArtAllOffTv
-            )
-        } else {
-            TVSettingsFooter(.settingsGeneralTitleArtThisAppleTv)
-        }
-        if let message = titleArt.errorMessage ?? titleArt.readErrorMessage {
-            TVSettingsFooter(.verbatim(message))
-        }
-    }
-
-    /// The profile's app language. See `AppLanguagePreferences`.
-    @ViewBuilder
-    private var languageGroup: some View {
-        TVSettingsSectionHeader(.settingsAppLanguageHeaderTv)
-
-        TVSettingsPickerRow(
-            title: .settingsAppLanguageTitle,
-            value: appLanguage.selectedLabel
-        ) { activePicker = .appLanguage }
-
-        TVSettingsFooter(appLanguage.footer)
-        if let message = appLanguage.errorMessage {
-            TVSettingsFooter(message)
-        }
-    }
-
-    /// Theme music on title pages, written as this Apple TV's choice. See
-    /// `ThemeMusicPreferences`.
-    @ViewBuilder
-    private var themeMusicGroup: some View {
-        TVSettingsSectionHeader(.settingsGeneralThemeMusicHeaderTv)
-
-        TVSettingsToggleRow(
-            title: .settingsControlThemeMusic,
-            isOn: themeMusic.playsThemeMusic
-        ) {
-            themeMusic.setEnabled(!themeMusic.playsThemeMusic)
-        }
-        .accessibilityHint(Text(.settingsInterfacePlayThemeMusicSubtitle))
-        .disabled(!themeMusic.allowsEditing)
-
-        TVSettingsToggleRow(
-            title: .settingsControlThemeMusicLoop,
-            isOn: themeMusic.loops
-        ) {
-            themeMusic.setLoop(!themeMusic.loops)
-        }
-        .accessibilityHint(Text(.settingsInterfaceLoopThemeMusicSubtitle))
-        .disabled(!themeMusic.allowsEditing || !themeMusic.playsThemeMusic)
-
-        TVSettingsFooter(.settingsGeneralThemeMusicFooterTv)
-        if let message = themeMusic.errorMessage {
-            TVSettingsFooter(.verbatim(message))
+        if viewModel.offersNotInterested {
+            TVSettingsPickerRow(title: .settingsNotInterestedTitle, action: openNotInterested)
+                .focused(detailFocus, equals: .generalNotInterested)
         }
     }
 
@@ -281,89 +182,11 @@ struct TVGeneralSettingsPane: View {
               ) else {
             return .settingsGeneralNotPaired
         }
-        guard let activeProfile,
+        guard let activeProfile = viewModel.activeProfile,
               activeProfile.id == remembered.profileID else {
             return .settingsGeneralSavedProfile
         }
         return .verbatim(activeProfile.name)
-    }
-
-    /// How profile pairing works for this Apple TV user, with the Ask Every
-    /// Time note, as one whole sentence each.
-    private var pairingDescription: LocalizedStringResource {
-        let asksEveryLaunch = launchPreferences.behavior == .askEveryLaunch
-        if appleTVUserContext.shouldStorePreferencesForCurrentUser {
-            return asksEveryLaunch ? .settingsGeneralPairingSeparateAskEveryTime : .settingsGeneralPairingSeparate
-        }
-        return asksEveryLaunch ? .settingsGeneralPairingSharedAskEveryTime : .settingsGeneralPairingShared
-    }
-
-    @ViewBuilder
-    private var posterSizeRow: some View {
-        let row = TVSettingsPickerRow(
-            title: .settingsCardsPosterSize,
-            value: preferences.cardPresentation.posterSize.title
-        ) { activePicker = .posterSize }
-
-        if preferences.cardPresentationUsesDeviceOverride || !preferences.allowsEditing {
-            row.disabled(true)
-        } else {
-            row.focused(detailFocus, equals: .generalPosterSize)
-        }
-    }
-
-    private var familySettingsButton: some View {
-        Button(.settingsGeneralUseSyncedTvSettings) {
-            preferences.useFamilySettings()
-        }
-        .buttonStyle(TVSettingsPaneRowStyle())
-        .disabled(preferences.isSaving || !preferences.allowsEditing)
-    }
-
-    @ViewBuilder
-    private func pickerSheet(for picker: PickerKind) -> some View {
-        switch picker {
-        case .profileLaunch:
-            TVSettingsPickerSheet(
-                title: .settingsControlProfileSelection,
-                options: TVSettingsOptions.profileLaunch,
-                selection: $launchPreferences.behaviorID
-            )
-        case .appLanguage:
-            TVSettingsPickerSheet(
-                title: .settingsAppLanguageTitle,
-                options: appLanguage.options.map { TVSettingsOption(id: $0.id, label: $0.label) },
-                selection: Binding(
-                    get: { appLanguage.currentChoice?.tag ?? "" },
-                    set: { id in Task { await appLanguage.select(id.isEmpty ? nil : id) } }
-                ),
-                allowsSelection: !appLanguage.isBusy,
-                disabledMessage: appLanguage.isBusy ? .settingsAppLanguageSaving : nil
-            )
-        case .posterSize:
-            TVSettingsPickerSheet(
-                title: .settingsCardsPosterSize,
-                options: CardPosterSize.allCases.map {
-                    TVSettingsOption(id: $0.rawValue, label: $0.title)
-                },
-                selection: Binding(
-                    get: { preferences.cardPresentation.posterSize.rawValue },
-                    set: { value in
-                        guard let size = CardPosterSize(rawValue: value) else { return }
-                        preferences.setPosterSize(size)
-                    }
-                ),
-                allowsSelection: preferences.allowsEditing,
-                disabledMessage: preferences.capabilityMessage.map { .verbatim($0) }
-            )
-        }
-    }
-
-    private enum PickerKind: String, Identifiable {
-        case profileLaunch
-        case appLanguage
-        case posterSize
-        var id: String { rawValue }
     }
 }
 #endif

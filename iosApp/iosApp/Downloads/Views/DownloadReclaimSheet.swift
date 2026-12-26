@@ -152,7 +152,7 @@ struct DownloadReclaimSheet: View {
         .padding(.horizontal, 16)
         .padding(.top, 10)
         .padding(.bottom, 8)
-        .background(.ultraThinMaterial)
+        .background(.bar)
     }
 
     private func label(_ record: DownloadRecord) -> String {

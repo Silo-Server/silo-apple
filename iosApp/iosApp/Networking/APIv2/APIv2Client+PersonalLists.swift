@@ -1,9 +1,10 @@
 import Foundation
 
 extension APIv2Client {
-    /// Every item on the acting profile's favorites or watchlist, newest
-    /// first. All pages keep the first page's owner; a list longer than the
-    /// page budget throws rather than showing a truncated list as complete.
+    /// Every item on the acting profile's favorites, watchlist or Not
+    /// interested list, newest first. All pages keep the first page's owner;
+    /// a list longer than the page budget throws rather than showing a
+    /// truncated list as complete.
     func personalListItems(kind: APIv2PersonalListKind, artwork: [String: String],
                            auth: CapturedOrdinaryRequestAuth) async throws -> CatalogResponse {
         var items: [BrowseItem] = []
@@ -25,28 +26,26 @@ extension APIv2Client {
         throw APIv2Error.incompletePersonalList
     }
 
+    /// Whether `GET /api/v2/capabilities/not-interested` reports the feature
+    /// available. A server without the route throws.
+    func offersNotInterested(auth: CapturedOrdinaryRequestAuth) async throws -> Bool {
+        let raw = try await collectionRequest("GET", path: "/api/v2/capabilities/not-interested", status: 200, auth: auth)
+        let capability = try HTTPClient.makeJSONDecoder().decode(APIv2NotInterestedCapability.self, from: raw.data)
+        return capability.state == "available" && capability.allowed != false
+    }
+
     private func personalListPage(kind: APIv2PersonalListKind, artwork: [String: String], cursor: String?,
                                   auth: CapturedOrdinaryRequestAuth) async throws -> APIv2PersonalListPage {
-        try await gate()
-        guard let profile = auth.profileId, !profile.isEmpty,
-              await tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: auth) != nil else {
-            throw HTTPError.requestIdentityChanged
-        }
-        try Task.checkCancellation()
-        let identity = Self.requestIdentity(auth, profile: profile)
         var query = artwork
         query["limit"] = "200"
         if let cursor { query["cursor"] = cursor }
         let path = "/api/v2/\(kind.rawValue)"
-        let requestQuery = query
-        let response = try await tokenStore.withOwnerFence(auth) {
-            try await mapErrors {
-                try await http.requestData(method: "GET", path: path, query: requestQuery, requestIdentity: identity,
-                    expectedAccount: auth.account, expectedAuth: auth)
-            }
-        }
-        try Task.checkCancellation()
-        guard response.statusCode == 200 else { throw APIv2Error.httpStatus(response.statusCode) }
+        let response = try await profileCatalogRead(path: path, query: query, auth: auth)
         return try HTTPClient.makeJSONDecoder(artworkServerURL: response.url).decode(APIv2PersonalListPage.self, from: response.data)
     }
+}
+
+private struct APIv2NotInterestedCapability: Decodable {
+    let state: String
+    let allowed: Bool?
 }

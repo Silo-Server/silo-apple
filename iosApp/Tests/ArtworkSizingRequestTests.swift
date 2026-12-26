@@ -17,7 +17,7 @@ final class ArtworkSizingRequestTests: XCTestCase {
             ImageSizeCapabilityResponse.self, named: Self.fixture, bundleClass: Self.self
         )
         if !slotWidths { response.slotWidthParams = nil }
-        let capability = ImageSizeCapability(platformPrefersLargeImages: true, display: { display }) { response }
+        let capability = ImageSizeCapability(platformPrefersLargeImages: true, display: { display }) { [response] in response }
         await capability.refresh()
         return capability
     }

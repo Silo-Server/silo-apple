@@ -2,9 +2,11 @@
 import SwiftUI
 
 /// Which browse panel is open over the grid.
-enum TVBrowsePanel: Hashable {
+enum TVBrowsePanel: Hashable, Identifiable {
     case sort
     case filter
+
+    var id: Self { self }
 }
 
 // MARK: - Control row
@@ -13,7 +15,8 @@ enum TVBrowsePanel: Hashable {
 /// below it is reachable with d-pad Down and the top bar with Up.
 struct TVBrowseControlRow: View {
     let sortLabel: LocalizedStringResource
-    let sortDirection: LocalizedStringResource
+    /// Nil for a list's own order, which has no direction.
+    let sortDirection: LocalizedStringResource?
     let filterCount: Int
     var focusRequest: Int = 0
     var onMoveUp: (() -> Void)? = nil
@@ -25,6 +28,8 @@ struct TVBrowseControlRow: View {
     var isShuffleStarting = false
 
     @FocusState private var focusedControl: TVBrowseControlFocus?
+    /// Up from the grid returns to the pill the viewer left.
+    @State private var lastControl: TVBrowseControlFocus = .sort
     @State private var lastAppliedFocusRequest = 0
     @Environment(\.locale) private var locale
 
@@ -34,8 +39,11 @@ struct TVBrowseControlRow: View {
                 HStack(spacing: 10) {
                     Image(systemName: "arrow.up.arrow.down")
                     Text(.librarySortPill(AppLanguage.string(sortLabel, locale: locale)))
-                    Text(sortDirection)
-                        .foregroundColor(.siloSecondaryText)
+                    if let sortDirection {
+                        // Faded, not grey: grey vanishes on the focused pill.
+                        Text(sortDirection)
+                            .opacity(0.68)
+                    }
                 }
             }
             .buttonStyle(TVBrowseControlPillStyle())
@@ -78,6 +86,10 @@ struct TVBrowseControlRow: View {
         }
         .font(.system(size: 24, weight: .medium))
         .focusSection()
+        .defaultFocus($focusedControl, lastControl, priority: .userInitiated)
+        .onChange(of: focusedControl) { _, control in
+            if let control { lastControl = control }
+        }
         .onAppear { applyFocusRequest(focusRequest) }
         .onChange(of: focusRequest) { _, request in applyFocusRequest(request) }
     }
@@ -93,7 +105,11 @@ struct TVBrowseControlRow: View {
         case .up:
             onMoveUp?()
         case .down:
-            onMoveDown?()
+            // The engine moves to the card below first. Claim the grid only
+            // when it found none, or focus lands twice for one press.
+            DispatchQueue.main.async {
+                if focusedControl != nil { onMoveDown?() }
+            }
         default:
             break
         }
@@ -109,16 +125,18 @@ private enum TVBrowseControlFocus: Hashable {
 // MARK: - Sort panel
 
 struct TVBrowseSortPanel: View {
-    let mediaType: BrowseMediaType
-    let current: CatalogSortKey
+    /// The sorts to list. Nil is the list's own order, which has no direction.
+    let options: [CatalogSortKey?]
+    let current: CatalogSortKey?
     let order: CatalogSortOrder
-    let onSelect: (CatalogSortKey) -> Void
+    let onSelect: (CatalogSortKey?) -> Void
     let onClose: () -> Void
 
-    @Environment(\.resetFocus) private var resetFocus
     @Environment(\.locale) private var locale
     @Namespace private var sortFocusScope
-    @FocusState private var focusedSort: CatalogSortKey?
+    /// The outer optional is "no row focused"; the inner one is a row's key.
+    @FocusState private var focusedSort: CatalogSortKey??
+    @State private var listHeight: CGFloat?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -129,16 +147,16 @@ struct TVBrowseSortPanel: View {
                 .padding(.horizontal, 18)
                 .padding(.bottom, 8)
 
-            // A series library lists up to 17 sorts, more than the screen
-            // holds: a long list scrolls as focus moves through it, and a
-            // short one keeps its own height.
-            ViewThatFits(in: .vertical) {
-                rows
+            // Keep a single set of buttons bound to focusedSort. Scroll the
+            // current key into reach even when it starts below the fold.
+            ScrollViewReader { proxy in
                 ScrollView(.vertical, showsIndicators: false) {
                     rows
-                        // Room for the focused row's lift so it is not clipped.
                         .padding(.vertical, 8)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
                 }
+                .frame(maxHeight: listHeight)
+                .onAppear { proxy.scrollTo(current, anchor: .center) }
             }
         }
         .padding(14)
@@ -147,52 +165,33 @@ struct TVBrowseSortPanel: View {
         .frame(maxHeight: 720)
         .modifier(TVSkylinePanelChrome())
         .focusScope(sortFocusScope)
+        .defaultFocus($focusedSort, .some(current), priority: .userInitiated)
         .focusSection()
         .onExitCommand(perform: onClose)
-        .onAppear { claimFocus() }
-        .onChange(of: current) { _, _ in claimFocus() }
     }
 
     private var rows: some View {
-        let keys = CatalogSortKey.available(
-            for: mediaType,
-            shownRatingSources: RatingSourcesStore.shared.shown,
-            current: current
-        )
-        return VStack(alignment: .leading, spacing: 4) {
-            ForEach(keys, id: \.self) { key in
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(options, id: \.self) { key in
                 Button { onSelect(key) } label: {
                     HStack(spacing: 14) {
                         Image(systemName: "checkmark")
                             .opacity(key == current ? 1 : 0)
-                        Text(key.label)
+                        Text(key?.label ?? .catalogSortRecentlySaved)
                         Spacer(minLength: 0)
-                        if key == current {
+                        if let key, key == current {
                             Text(key.directionLabel(for: order))
-                                .foregroundColor(.siloSecondaryText)
+                                .opacity(0.68)
                             Image(systemName: order == .asc ? "arrow.up" : "arrow.down")
                         }
                     }
                     .font(.system(size: 26))
                 }
                 .buttonStyle(TVBrowsePanelRowStyle())
-                .focused($focusedSort, equals: key)
+                .focused($focusedSort, equals: .some(key))
+                .prefersDefaultFocus(key == current, in: sortFocusScope)
+                .id(key)
             }
-        }
-        // `claimFocus()` pulls focus into the panel as it opens, and this
-        // puts it on the current sort. Once the rows can sit in a scroll
-        // view, `prefersDefaultFocus` no longer does: focus went to the top
-        // bar instead.
-        .defaultFocus($focusedSort, current, priority: .userInitiated)
-    }
-
-    /// The current sort is always listed, so entry focus lands on it.
-    private func claimFocus() {
-        focusedSort = current
-        Task { @MainActor in
-            await Task.yield()
-            resetFocus(in: sortFocusScope)
-            focusedSort = current
         }
     }
 }
@@ -275,6 +274,7 @@ struct TVBrowseFilterPanel: View {
                     }
                 }
                 .padding(.vertical, 4)
+                .defaultFocus($focusedTarget, defaultFocusTarget, priority: .userInitiated)
             }
         }
         .padding(22)
@@ -289,7 +289,6 @@ struct TVBrowseFilterPanel: View {
             }
         }
         .onChange(of: screen) { _, _ in claimFocus(defaultFocusTarget) }
-        .onAppear { claimFocus(defaultFocusTarget) }
     }
 
     // MARK: Header
@@ -493,8 +492,9 @@ struct TVBrowseFilterPanel: View {
     private func valueRow(for facet: CatalogFacet, option: (value: String, label: String)) -> some View {
         let isSelected = draft.isSelected(facet, value: option.value)
         return Button {
+            // The row stays mounted. Resetting the scope on every toggle
+            // moves focus back to All Filters on the HD.
             draft.toggle(facet, value: option.value)
-            claimFocus(.value(facet, option.value))
         } label: {
             HStack(spacing: 14) {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
@@ -589,6 +589,33 @@ struct TVBrowseFilterPanel: View {
             await Task.yield()
             resetFocus(in: panelFocusScope)
             focusedTarget = target
+        }
+    }
+}
+
+// MARK: - No matches
+
+/// Filters that hide every title, with a button that clears them.
+struct TVNoFilterMatchesView: View {
+    let onClear: () -> Void
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        VStack(spacing: 32) {
+            EmptyStateView(
+                icon: "line.3.horizontal.decrease.circle",
+                title: AppLanguage.string(.libraryNoMatches, locale: locale)
+            )
+            .fixedSize(horizontal: false, vertical: true)
+
+            Button(action: onClear) {
+                HStack(spacing: 10) {
+                    Image(systemName: "xmark.circle")
+                    Text(.libraryClearFilters)
+                }
+                .font(.system(size: 24, weight: .medium))
+            }
+            .buttonStyle(TVBrowseControlPillStyle())
         }
     }
 }

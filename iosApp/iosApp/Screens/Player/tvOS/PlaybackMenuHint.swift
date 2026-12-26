@@ -28,7 +28,9 @@ final class PlaybackMenuHint {
         /// A hold seek draws its indicator where the hint sits.
         var isHoldSeeking = false
         /// A notice holds the top-centre slot the hint uses.
-        var isSlotTaken = false
+        var hasNotice = false
+        var showsBufferingPill = false
+        var isSlotTaken: Bool { hasNotice || showsBufferingPill }
     }
 
     private enum Phase {

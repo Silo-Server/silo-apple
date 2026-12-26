@@ -109,12 +109,16 @@ struct BoxSetDetailView: View {
     // MARK: - iOS / macOS
 
     #if !os(tvOS)
+    /// A shorter hero than a title's, so the movies start on the first screen.
+    private static let compactArtworkHeightFactor: CGFloat = 0.62
+
     private func phoneContent(_ detail: CatalogBoxSetDetail) -> some View {
         PhoneDetailPageSurface(
             backdropURL: detail.boxSet.backdropUrl,
             backdropThumbhash: detail.boxSet.backdropThumbhash,
             enablesArtworkGlass: true,
-            keepsSideSafeArea: true
+            keepsSideSafeArea: true,
+            compactArtworkHeightFactor: Self.compactArtworkHeightFactor
         ) {
             PhoneDetailPageLayout(scrollState: scrollState) {
                 VStack(alignment: .leading, spacing: 32) {
@@ -151,13 +155,11 @@ struct BoxSetDetailView: View {
             sourceTokens: [],
             ratingChip: AppLanguage.string(.boxSetsLabel, locale: locale),
             overview: detail.boxSet.overview,
-            factsLine: factTokens(detail).map { PhoneHeroFactToken.text($0) },
+            factsLine: factTokens(detail).map { DetailHeroFactToken.text($0) },
             overlayData: nil,
             enablesArtworkParallax: true,
             pane: pane,
-            // A shorter hero than a title's, so the movies start on the
-            // first screen.
-            compactArtworkHeightFactor: 0.62,
+            compactArtworkHeightFactor: Self.compactArtworkHeightFactor,
             fitsRegularHeroToContent: true,
             actions: {
                 if let movie = detail.nextMovie {
@@ -224,7 +226,7 @@ struct BoxSetDetailView: View {
                         sourceTokens: [],
                         ratingChip: nil,
                         overview: detail.boxSet.overview,
-                        factsLine: factTokens(detail).map { TVHeroFactToken.text($0) },
+                        factsLine: factTokens(detail).map { DetailHeroFactToken.text($0) },
                         starringText: nil,
                         playbackSummary: TVPlaybackSelectionSummary(version: nil, audio: nil, subtitles: nil),
                         showsPlaybackSummary: false,

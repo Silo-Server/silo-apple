@@ -53,6 +53,33 @@ final class DetailResumeStateTests: XCTestCase {
         XCTAssertNil(DetailResumeState.unavailable.resumePosition(cached: nil))
     }
 
+    #if os(tvOS)
+    @MainActor
+    func testTVPlayUsesFreshProgressButNeverAnotherEpisodesVersionOrTracks() throws {
+        let source = try JSONDecoder().decode(ItemDetail.self, from: Data("""
+        {"contentId":"first","type":"episode","title":"Test","versions":[{"fileId":42,"resolution":"1080p"}]}
+        """.utf8))
+        let cached = try userData(position: 300)
+        let fresh = try userData(position: 950)
+        func press(_ id: String, fromStart: Bool = false) -> TVDetailPlayback {
+            TVDetailPlayback(
+                contentId: id, libraryId: 4, source: source,
+                selection: DetailPlaybackSelection(versionFileId: 42, audioTrackIndex: 1, subtitleTrackIndex: -1),
+                pinnedFileId: 42, startFromBeginning: fromStart, cached: cached, quality: "auto"
+            )
+        }
+        let resumed = press("first").start(using: .refreshed(fresh))
+        XCTAssertEqual(resumed.fileId, 42)
+        XCTAssertEqual(resumed.audioTrackIndex, 1)
+        XCTAssertEqual(resumed.subtitleTrackIndex, -1)
+        XCTAssertEqual(resumed.resumePosition, 950)
+        XCTAssertNil(press("first").start(using: .refreshed(nil)).resumePosition)
+        XCTAssertEqual(press("first").start(using: .unavailable).resumePosition, 300)
+        XCTAssertNil(press("first", fromStart: true).start(using: .refreshed(fresh)).resumePosition)
+        XCTAssertEqual(press("second").start(using: .refreshed(fresh)), .unresolved(resumePosition: 950))
+    }
+    #endif
+
     // MARK: - load
 
     func testLoadReturnsFetchedWatchState() async throws {

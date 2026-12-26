@@ -26,6 +26,7 @@ enum StartupContentPrefetcher {
     private static let profiles = SharedFetch<[UserProfile]>()
     private static let homeSections = SharedFetch<APIv2HomeSectionsRead>()
     private static let recommendations = SharedFetch<SectionsResponse>()
+    private static var recommendationsOwner: CredentialOwnerSnapshot?
     /// Most screens read the library list as they appear; reuse a result this
     /// fresh instead of repeating the request at launch.
     private static let userLibraries = SharedFetch<LibrariesResponse>(reuseWindow: .seconds(15))
@@ -41,9 +42,37 @@ enum StartupContentPrefetcher {
     private static var homeSectionsGeneration = 0
     private static var librarySectionsGeneration: [Int: Int] = [:]
     private static var profilesGeneration = 0
+    private static var librariesRevision: UInt64 = 0
+    private static var librariesOwner: CredentialOwnerSnapshot?
+
+    struct LibraryUpdate {
+        let scope: AccountScope?
+        let revision: UInt64
+        let response: LibrariesResponse
+
+        @MainActor
+        var current: LibrariesResponse? {
+            scope == AccountScope.current && revision == librariesRevision ? response : nil
+        }
+    }
+
+    static func invalidateLibraries(keepSnapshot: Bool = false) {
+        librariesRevision &+= 1
+        userLibraries.reset()
+        if !keepSnapshot { ResponseCache.shared.remove(CacheKey.userLibraries) }
+    }
+
+    static func invalidateProfiles() {
+        profilesGeneration += 1
+        profiles.reset()
+        CurrentProfileStore.shared.invalidateRead()
+        ProfilePrefsStore.shared.invalidateRead()
+    }
+
 
     static func resetProfileScopedPrefetches() {
         profileScopedGeneration += 1
+        librariesRevision &+= 1
         homeSections.reset()
         recommendations.reset()
         userLibraries.reset()
@@ -64,6 +93,50 @@ enum StartupContentPrefetcher {
         resetProfileScopedPrefetches()
     }
 
+    /// One return to the app owns this read. Only the foreground UI and
+    /// diagnostics status refresh receive it. Consent and upload decisions
+    /// always perform their own verification.
+    @MainActor
+    final class ForegroundProfiles {
+        private let owner = TokenStore.shared.ownerSnapshot
+        private let scope = AccountScope.current
+        private let revision = profilesGeneration
+        private let started = ContinuousClock.now
+        private let task: Task<[UserProfile], Error>
+
+        init(fetch: @escaping @MainActor () async throws -> [UserProfile] = { try await fetchProfiles() }) {
+            task = Task { [scope, owner, revision] in
+                try Self.validate(scope: scope, owner: owner, revision: revision)
+                return try await fetch()
+            }
+        }
+
+        func values() async throws -> [UserProfile] {
+            let result = try await task.value
+            try Self.validate(scope: scope, owner: owner, revision: revision)
+            return result
+        }
+
+        private static func validate(scope: AccountScope?, owner: CredentialOwnerSnapshot, revision: Int) throws {
+            try Task.checkCancellation()
+            try validateProfilesGeneration(revision)
+            guard scope == AccountScope.current, owner == TokenStore.shared.ownerSnapshot,
+                  TokenStore.shared.temporaryOwnerSnapshot == nil else { throw CancellationError() }
+        }
+
+        /// A slow status exchange must recheck the profile independently.
+        func verifiedChildFlag() async -> Bool? {
+            guard let profiles = try? await values(), let id = scope?.profileId,
+                  id == owner.profileId, id == AuthService.shared.profileId else { return nil }
+            return Self.childFlag(in: profiles, profileID: id, elapsed: ContinuousClock.now - started)
+        }
+
+        static func childFlag(in profiles: [UserProfile], profileID: String, elapsed: Duration) -> Bool? {
+            guard elapsed < .seconds(2) else { return nil }
+            return profiles.first { $0.id == profileID }?.isChild
+        }
+    }
+
     static func prefetchProfiles() {
         Task {
             _ = try? await fetchProfiles()
@@ -72,33 +145,18 @@ enum StartupContentPrefetcher {
 
     static func fetchProfiles() async throws -> [UserProfile] {
         let generation = profilesGeneration
-        #if os(iOS) || os(tvOS)
-        let probe = PrefetchProbe.begin("profiles", isOriginator: !profiles.isInFlight)
-        #endif
-        let task = profiles.join { try await AuthService.shared.getProfiles() }
+        let prefetch = Prefetch("profiles", sharing: profiles) { try await AuthService.shared.getProfiles() }
         do {
-            let result = try await task.value
+            let result = try await prefetch.task.value
             try validateProfilesGeneration(generation)
-            profiles.finish(task, value: nil)
-            #if os(iOS) || os(tvOS)
-            probe.finish(error: nil)
-            #endif
+            prefetch.finish()
             ResponseCache.shared.set(result, for: CacheKey.profiles)
             await AuthService.shared.reconcileAvailableProfiles(result)
             prefetchProfileArtwork(for: result)
             return result
         } catch {
-            profiles.finish(task, value: nil)
-            #if os(iOS) || os(tvOS)
-            probe.finish(error: error)
-            #endif
+            prefetch.finish(error: error)
             throw error
-        }
-    }
-
-    static func prefetchHomeSections() {
-        Task {
-            _ = try? await fetchHomeSections()
         }
     }
 
@@ -164,34 +222,24 @@ enum StartupContentPrefetcher {
 
     private static func fetchHomeSections(profileGeneration: Int, homeGeneration: Int) async throws -> SectionsResponse {
         let requestProfileID = AuthService.shared.profileId
-        #if os(iOS) || os(tvOS)
-        let probe = PrefetchProbe.begin("home_sections", isOriginator: !homeSections.isInFlight)
-        #endif
-        let task = homeSections.join { try await SiloAPI.shared.homeSections() }
-        let writeToken = homeSections.writeToken
+        let prefetch = Prefetch("home_sections", sharing: homeSections) { try await SiloAPI.shared.homeSections() }
         do {
-            let read = try await task.value
+            let read = try await prefetch.task.value
             // The rows belong to the profile they were fetched for. Never
             // cache or show them once the session acts as someone else.
             let isCurrentOwner = await SiloAPI.shared.isCurrentOwner(read.auth)
             try validateProfileScopedGeneration(profileGeneration)
             try validateHomeSectionsGeneration(homeGeneration)
             guard isCurrentOwner else { throw HTTPError.requestIdentityChanged }
-            homeSections.finish(task, value: nil)
-            #if os(iOS) || os(tvOS)
-            probe.finish(error: nil)
-            #endif
-            ResponseCache.shared.set(read.response, for: CacheKey.homeSections, fetchedAt: writeToken)
+            prefetch.finish()
+            ResponseCache.shared.set(read.response, for: CacheKey.homeSections, fetchedAt: prefetch.writeToken)
             prefetchHomeArtwork(for: read.response)
             return read.response
         } catch {
-            homeSections.finish(task, value: nil)
             // Emitted before the recovery call: `recoverFromInvalidProfile`
             // tears the session down to profile selection, and the breadcrumb
             // explaining why must precede the transition it causes.
-            #if os(iOS) || os(tvOS)
-            probe.finish(error: error)
-            #endif
+            prefetch.finish(error: error)
             try validateProfileScopedGeneration(profileGeneration)
             try validateHomeSectionsGeneration(homeGeneration)
             if let requestProfileID,
@@ -229,7 +277,7 @@ enum StartupContentPrefetcher {
     /// Stable, coarse reason token for the breadcrumb `reason`; anything
     /// unrecognized is `other`, so no server text leaks. `invalid_profile` is
     /// separate because it triggers profile recovery. Nonisolated: pure, and
-    /// called from `PrefetchProbe.finish`.
+    /// called from `Prefetch.finish`.
     nonisolated static func prefetchFailureReason(_ error: Error) -> String {
         if indicatesCancellation(error) { return "cancelled" }
         if let apiError = error as? APIv2Error {
@@ -263,7 +311,7 @@ enum StartupContentPrefetcher {
             return "no_server"
         case .requestIdentityChanged, .authorityChanged:
             return "identity_changed"
-        case .network(let underlying):
+        case .network(let underlying, _):
             // HTTPClient wraps every transport error, cancellation included,
             // in `.network`; cancellation is not a connectivity failure.
             return indicatesCancellation(underlying) ? "cancelled" : "network"
@@ -292,34 +340,42 @@ enum StartupContentPrefetcher {
         let nsError = error as NSError
         return nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled
     }
+    #endif
 
-    /// One breadcrumb per prefetch outcome, reported only by the caller that
-    /// started the shared request, never by waiters that joined it. Records
-    /// the outcome, never response contents.
-    struct PrefetchProbe {
-        let phase: String
-        let verbosity: DiagnosticsVerbosity
-        let isOriginator: Bool
-        let mark: DispatchTime
+    /// Keep each caller's task and write token together. Only the caller
+    /// starting the shared request records its outcome. Callers still check
+    /// the relevant owner and generation before finishing the read.
+    @MainActor
+    private struct Prefetch<Value> {
+        private let flight: SharedFetch<Value>
+        let task: Task<Value, Error>
+        let writeToken: UInt64
+        #if os(iOS) || os(tvOS)
+        private let phase: String
+        private let verbosity: DiagnosticsVerbosity
+        private let mark: DispatchTime?
+        #endif
 
-        static func begin(
-            _ phase: String,
-            verbosity: DiagnosticsVerbosity = .essential,
-            isOriginator: Bool
-        ) -> PrefetchProbe {
-            PrefetchProbe(
-                phase: phase,
-                verbosity: verbosity,
-                isOriginator: isOriginator,
-                mark: LaunchTimeline.mark()
-            )
+        init(
+            _ phase: String, sharing flight: SharedFetch<Value>, verbose: Bool = false,
+            start: @escaping @MainActor () async throws -> Value
+        ) {
+            #if os(iOS) || os(tvOS)
+            self.phase = phase
+            verbosity = verbose ? .verbose : .essential
+            mark = flight.isInFlight ? nil : LaunchTimeline.mark()
+            #endif
+            self.flight = flight
+            task = flight.join(start)
+            writeToken = flight.writeToken
         }
 
-        /// A cancellation is a generation bump (profile switch, sign-out,
-        /// server change), not a failure, so it stays at info level: seeing it
-        /// is useful, but it must not read as an error in a report.
-        func finish(error: Error?) {
-            guard isOriginator else { return }
+        @discardableResult
+        func finish(value: Value? = nil, error: Error? = nil) -> Bool {
+            let first = flight.finish(task, value: value)
+            #if os(iOS) || os(tvOS)
+            guard let mark else { return first }
+            // Generation bumps cancel requests and stay at info level.
             let reason = error.map(StartupContentPrefetcher.prefetchFailureReason(_:))
             let cancelled = reason == "cancelled"
             var attrs: [String: DiagLogAttributeValue] = [
@@ -338,81 +394,123 @@ enum StartupContentPrefetcher {
                 message: "prefetch finished",
                 attrs: attrs
             )
+            #endif
+            return first
         }
     }
-    #endif
 
     static func prefetchRecommendations() {
         Task {
-            _ = try? await fetchRecommendations()
+            try? await fetchRecommendations(using: { try await SiloAPI.shared.recommendationsDiscover() })
         }
     }
 
-    static func fetchRecommendations() async throws -> SectionsResponse {
+    static func fetchRecommendations(
+        using read: @escaping @MainActor () async throws -> SectionsResponse,
+        currentOwner: () -> CredentialOwnerSnapshot = { SiloAPI.shared.ownerSnapshot },
+        publish: (SectionsResponse) -> Void = { _ in }
+    ) async throws {
         let generation = profileScopedGeneration
-        #if os(iOS) || os(tvOS)
-        let probe = PrefetchProbe.begin("recommendations", isOriginator: !recommendations.isInFlight)
-        #endif
-        let task = recommendations.join { try await SiloAPI.shared.recommendationsDiscover() }
-        let writeToken = recommendations.writeToken
-        do {
-            let response = try await task.value
+        let owner = currentOwner()
+        func validateOwner() throws {
             try validateProfileScopedGeneration(generation)
-            recommendations.finish(task, value: nil)
-            #if os(iOS) || os(tvOS)
-            probe.finish(error: nil)
-            #endif
-            ResponseCache.shared.set(response, for: CacheKey.recommendations, fetchedAt: writeToken)
-            prefetchSectionArtwork(for: response, maxCount: maxSectionArtworkURLs)
-            #if os(tvOS)
-            prefetchRecommendationLogos(for: response)
-            #endif
-            return response
-        } catch {
-            recommendations.finish(task, value: nil)
-            #if os(iOS) || os(tvOS)
-            probe.finish(error: error)
-            #endif
-            throw error
+            guard currentOwner() == owner else { throw CancellationError() }
         }
+        let cache = ResponseCache.shared
+        let key = CacheKey.recommendations
+        for _ in 0..<2 {
+            try Task.checkCancellation()
+            try validateOwner()
+            // Credentials can change before the profile reset reaches the
+            // main actor. Never join the previous account's in-flight read.
+            if recommendationsOwner != owner {
+                recommendations.reset()
+                recommendationsOwner = owner
+            }
+            let prefetch = Prefetch("recommendations", sharing: recommendations, start: read)
+            do {
+                let response = try await prefetch.task.value
+                try validateOwner()
+                guard !prefetch.task.isCancelled, !cache.wasInvalidated(key, after: prefetch.writeToken) else {
+                    throw CancellationError()
+                }
+                if prefetch.finish() {
+                    cache.set(response, for: key, fetchedAt: prefetch.writeToken)
+                    prefetchSectionArtwork(for: response, maxCount: maxSectionArtworkURLs)
+                    #if os(tvOS)
+                    prefetchRecommendationLogos(for: response)
+                    #endif
+                }
+                if !Task.isCancelled { publish(response) }
+                return
+            } catch {
+                prefetch.finish(error: error)
+                try validateOwner()
+                // A personal-state change can cancel the fetch or race a completed
+                // response. Use the newer rows if available, otherwise rejoin once.
+                guard cache.wasInvalidated(key, after: prefetch.writeToken) else { throw error }
+                try Task.checkCancellation()
+                if let fresh: SectionsResponse = cache.get(key) {
+                    publish(fresh)
+                    return
+                }
+            }
+        }
+        throw CancellationError()
     }
 
     /// The libraries the active profile browses: every library it can open,
     /// less the ones it hid from navigation (`ui.disabled_library_ids`).
     /// `reusingRecent: false` is for an explicit refresh by the user.
     static func fetchUserLibraries(reusingRecent: Bool = true) async throws -> LibrariesResponse {
+        let snapshot = TokenStore.shared.ownerSnapshot
+        if librariesOwner != snapshot {
+            librariesOwner = snapshot
+            librariesRevision &+= 1
+            userLibraries.reset()
+        }
+        let revision = librariesRevision
+        let scope = AccountScope.current
+        let identity = TokenStore.shared.temporaryOwnerSnapshot == nil ? HTTPRequestIdentity.activeProfile() : nil
         if reusingRecent, let recent = userLibraries.recentValue() { return recent }
         let generation = profileScopedGeneration
-        #if os(iOS) || os(tvOS)
-        let probe = PrefetchProbe.begin("user_libraries", isOriginator: !userLibraries.isInFlight)
-        #endif
-        let task = userLibraries.join {
-            async let hidden = HiddenLibraryPreference.hiddenLibraryIds()
-            let response = try await SiloAPI.shared.libraries()
+        let prefetch = Prefetch("user_libraries", sharing: userLibraries) {
+            async let hidden = HiddenLibraryPreference.hiddenLibraryIds(
+                requestIdentity: { identity },
+                isCurrent: {
+                    revision == librariesRevision && snapshot == TokenStore.shared.ownerSnapshot
+                        && scope == AccountScope.current && identity != nil
+                        && identity == HTTPRequestIdentity.activeProfile()
+                        && TokenStore.shared.temporaryOwnerSnapshot == nil
+                }
+            )
+            let response = try await SiloAPI.shared.libraries(requestIdentity: identity)
             return LibrariesResponse(
                 libraries: HiddenLibraryPreference.visibleLibraries(response.libraries, hiding: await hidden)
             )
         }
-        let writeToken = userLibraries.writeToken
         do {
-            let response = try await task.value
+            let response = try await prefetch.task.value
             try validateProfileScopedGeneration(generation)
+            guard revision == librariesRevision, scope == AccountScope.current,
+                  snapshot == TokenStore.shared.ownerSnapshot,
+                  !ResponseCache.shared.wasInvalidated(CacheKey.userLibraries, after: prefetch.writeToken) else {
+                throw CancellationError()
+            }
             // Only the first caller to resume announces the refresh; waiters
             // that joined the same request would repeat it.
-            let isFirstToLand = userLibraries.finish(task, value: response)
-            #if os(iOS) || os(tvOS)
-            probe.finish(error: nil)
-            #endif
-            ResponseCache.shared.set(response, for: CacheKey.userLibraries, fetchedAt: writeToken)
+            let isFirstToLand = prefetch.finish(value: response)
+            ResponseCache.shared.set(response, for: CacheKey.userLibraries, fetchedAt: prefetch.writeToken)
             if isFirstToLand {
-                NotificationCenter.default.post(name: .userLibrariesDidRefresh, object: response)
+                let update = LibraryUpdate(scope: scope, revision: revision, response: response)
+                NotificationCenter.default.post(name: .userLibrariesDidRefresh, object: update)
             }
             return response
         } catch {
-            userLibraries.finish(task, value: nil)
-            #if os(iOS) || os(tvOS)
-            probe.finish(error: error)
-            #endif
+            prefetch.finish(error: error)
+            // A cancelled transport can throw URLError instead of CancellationError.
+            guard revision == librariesRevision, scope == AccountScope.current,
+                  snapshot == TokenStore.shared.ownerSnapshot else { throw CancellationError() }
             throw error
         }
     }
@@ -549,35 +647,23 @@ enum StartupContentPrefetcher {
         // Verbose: this runs on the landing prefetch and again on every browse
         // navigation. The library id is not recorded; it identifies the
         // user's own content.
-        #if os(iOS) || os(tvOS)
-        let probe = PrefetchProbe.begin(
-            "library_sections",
-            verbosity: .verbose,
-            isOriginator: !flight.isInFlight
-        )
-        #endif
-        let task = flight.join { try await SiloAPI.shared.librarySections(libraryId: libraryId) }
-        let writeToken = flight.writeToken
+        let prefetch = Prefetch("library_sections", sharing: flight, verbose: true) {
+            try await SiloAPI.shared.librarySections(libraryId: libraryId)
+        }
         do {
-            let read = try await task.value
+            let read = try await prefetch.task.value
             // Sections belong to the profile they were fetched for. Never
             // cache or show them once the session acts as someone else.
             let isCurrentOwner = await SiloAPI.shared.isCurrentOwner(read.auth)
             try validateProfileScopedGeneration(profileGeneration)
             try validateLibrarySectionsGeneration(libraryGeneration, libraryId: libraryId)
             guard isCurrentOwner else { throw HTTPError.requestIdentityChanged }
-            flight.finish(task, value: nil)
-            #if os(iOS) || os(tvOS)
-            probe.finish(error: nil)
-            #endif
-            ResponseCache.shared.set(read.response, for: CacheKey.librarySections(libraryId), fetchedAt: writeToken)
+            prefetch.finish()
+            ResponseCache.shared.set(read.response, for: CacheKey.librarySections(libraryId), fetchedAt: prefetch.writeToken)
             prefetchSectionArtwork(for: read.response, maxCount: maxSectionArtworkURLs)
             return read
         } catch {
-            flight.finish(task, value: nil)
-            #if os(iOS) || os(tvOS)
-            probe.finish(error: error)
-            #endif
+            prefetch.finish(error: error)
             throw error
         }
     }
@@ -604,14 +690,7 @@ enum StartupContentPrefetcher {
         }()
         // Verbose for the same reason as `library_sections`; the cache key
         // (library id plus the user's filter selections) is never logged.
-        #if os(iOS) || os(tvOS)
-        let probe = PrefetchProbe.begin(
-            "browse_first_page",
-            verbosity: .verbose,
-            isOriginator: !flight.isInFlight
-        )
-        #endif
-        let task = flight.join {
+        let prefetch = Prefetch("browse_first_page", sharing: flight, verbose: true) {
             // iOS omits `type` (library_id already scopes the page), except a
             // mixed library's Movies/Series navigation scope, which is
             // independent of optional filter groups. Later pages follow this
@@ -626,34 +705,32 @@ enum StartupContentPrefetcher {
             )
             return try await SiloAPI.shared.catalogPage(query)
         }
-        let writeToken = flight.writeToken
         do {
-            let page = try await task.value
+            let page = try await prefetch.task.value
             try validateProfileScopedGeneration(generation)
-            flight.finish(task, value: nil)
-            #if os(iOS) || os(tvOS)
-            probe.finish(error: nil)
-            #endif
-            ResponseCache.shared.set(page.response, for: key, fetchedAt: writeToken)
+            prefetch.finish()
+            ResponseCache.shared.set(page.response, for: key, fetchedAt: prefetch.writeToken)
             prefetchBrowseArtwork(for: page.response)
             return page
         } catch {
-            flight.finish(task, value: nil)
-            #if os(iOS) || os(tvOS)
-            probe.finish(error: error)
-            #endif
+            prefetch.finish(error: error)
             throw error
         }
     }
 
-    static func prefetchAuthenticatedContent() {
+    /// The returned task ends when the server has answered, or failed to, for
+    /// what the first screen draws: Home's rows and the badges on its cards.
+    @discardableResult
+    static func prefetchAuthenticatedContent() -> Task<Void, Never> {
         ResponseCache.shared.seedFromSnapshots()
-        prefetchHomeSections()
+        let firstScreen = Task {
+            async let rows = try? fetchHomeSections()
+            async let badges = OverlayPrefsStore.shared.hydrateIfNeeded()
+            _ = await (rows, badges)
+        }
         prefetchRecommendations()
         prefetchLibraryTabLandings()
-        Task {
-            await OverlayPrefsStore.shared.hydrateIfNeeded()
-        }
+        return firstScreen
     }
 
     /// Opens the startup prefetch block. The individual fetches below report
@@ -745,9 +822,13 @@ enum StartupContentPrefetcher {
     /// screen; otherwise the budget would go to the first row's far end.
     static func homeArtworkURLs(for sections: [ResolvedSection]) -> [URL] {
         let cards = sections.lazy.flatMap { section in
-            section.items.prefix(ArtworkLookahead.cardsAhead).lazy.map {
-                rowCardArtwork(for: $0, in: section, onHome: true)?.url
-            }
+            let items = section.items.prefix(ArtworkLookahead.cardsAhead)
+            #if os(tvOS)
+            let layout = SectionRow.layout(for: section)
+            return items.lazy.map { rowCardArtwork(for: $0, in: section, layout: layout)?.url }
+            #else
+            return items.lazy.map { HomeFeedRow.cardArtwork(for: $0, in: section)?.url }
+            #endif
         }
         return uniqueURLs(cards, limit: maxHomeArtworkURLs)
     }
@@ -757,36 +838,36 @@ enum StartupContentPrefetcher {
     /// as bytes.
     private static func prefetchSectionArtwork(for response: SectionsResponse, maxCount: Int) {
         var posters: [CardArtwork] = []
-        var stills: [String?] = []
+        var seenPosters = Set<String>()
+        var stills: [URL] = []
+        var seenStills = Set<URL>()
         for section in response.sections where !section.isFeatured && !section.items.isEmpty {
-            let showsStills = SectionRow.layout(for: section) == .thumbnail
+            if posters.count == maxCount && stills.count == maxCount { break }
+            let layout = SectionRow.layout(for: section)
             for item in section.items {
-                guard let card = rowCardArtwork(for: item, in: section, onHome: false) else { continue }
-                if showsStills {
-                    stills.append(card.url)
-                } else {
+                if (layout == .thumbnail ? stills.count : posters.count) == maxCount { break }
+                guard let card = rowCardArtwork(for: item, in: section, layout: layout) else { continue }
+                if layout == .thumbnail {
+                    if let url = normalizedURL(from: card.url), seenStills.insert(url).inserted { stills.append(url) }
+                } else if !card.url.isEmpty, seenPosters.insert(card.url).inserted {
                     posters.append(card)
                 }
             }
         }
-        var seen = Set<String>()
-        PosterImageCache.prefetchArtwork(Array(posters.filter { !$0.url.isEmpty && seen.insert($0.url).inserted }.prefix(maxCount)))
-        PosterImageCache.prefetchArtworkData(uniqueURLs(stills, limit: maxCount))
+        PosterImageCache.prefetchArtwork(posters)
+        PosterImageCache.prefetchArtworkData(stills)
     }
 
-    /// The artwork a card in `section`'s row draws, by the rules that row
-    /// uses: Skyline rows on tvOS, Home's rows or `SectionRow` elsewhere.
-    private static func rowCardArtwork(for item: SectionItem, in section: ResolvedSection, onHome: Bool) -> CardArtwork? {
+    private static func rowCardArtwork(for item: SectionItem, in section: ResolvedSection, layout: MediaRowLayout) -> CardArtwork? {
         #if os(tvOS)
-        let layout = SectionRow.layout(for: section)
         return MediaRow.cardArtwork(for: item, layout: layout, cardWidth: SiloTheme.Skyline.denseCardWidth(for: layout))
         #else
-        if onHome || section.isContinueWatchingSection {
+        if section.isContinueWatchingSection {
             return HomeFeedRow.cardArtwork(for: item, in: section)
         }
         return MediaRow.cardArtwork(
             for: item,
-            layout: SectionRow.layout(for: section),
+            layout: layout,
             cardWidth: nil,
             thumbnailCardWidth: SectionRow.thumbnailCardWidth
         )
@@ -810,14 +891,16 @@ enum StartupContentPrefetcher {
     /// `CatalogGrid` draws audiobook covers square.
     private static func prefetchBrowseArtwork(for response: CatalogResponse) {
         var seen = Set<String>()
-        let cards = response.items.compactMap { item -> CardArtwork? in
-            guard let url = item.posterUrl, !url.isEmpty, seen.insert(url).inserted else { return nil }
-            return CardArtwork(
+        var cards: [CardArtwork] = []
+        for item in response.items {
+            guard let url = item.posterUrl, !url.isEmpty, seen.insert(url).inserted else { continue }
+            cards.append(CardArtwork(
                 url: url,
                 pointSize: MediaCard.artworkSize(cardWidthOverride: nil, aspect: item.isAudiobook ? .square : .poster)
-            )
+            ))
+            if cards.count == maxBrowseArtworkURLs { break }
         }
-        PosterImageCache.prefetchArtwork(Array(cards.prefix(maxBrowseArtworkURLs)))
+        PosterImageCache.prefetchArtwork(cards)
     }
 
     private static func prefetchProfileArtwork(for profiles: [UserProfile]) {

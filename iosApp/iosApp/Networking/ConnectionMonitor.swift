@@ -11,10 +11,12 @@ import Synchronization
 ///
 /// Server status is optimistic: `.unknown` counts as reachable so the app
 /// never blocks a request it hasn't seen fail. Any completed HTTP response —
-/// including a 4xx/5xx — proves the server is up; only transport-level
-/// failures (connection refused, timeout, DNS) mark it unreachable. While
-/// unreachable, a background loop probes the server's health endpoint so the
-/// state self-heals as soon as the server comes back.
+/// including a 4xx/5xx — proves the server is up. A transport-level failure
+/// (connection refused, timeout, DNS) only raises the question, and the
+/// server's health endpoint answers it: one kind of request can keep failing
+/// while the server answers every other. While unreachable, a background loop
+/// probes that endpoint so the state self-heals as soon as the server comes
+/// back.
 @MainActor
 @Observable
 final class ConnectionMonitor {
@@ -64,6 +66,12 @@ final class ConnectionMonitor {
     /// Where "the active server" is read from at record and read time.
     /// Overridable so tests can drive it without touching the real registry.
     var activeServerIdProvider: () -> String? = { ServerRegistry.shared.activeServerId }
+
+    /// What asks the active server for its health after a failed request.
+    /// Overridable for the same reason.
+    var healthClientProvider: () -> HTTPClient = { .shared }
+    /// How long the server may take to answer in all, over whatever route.
+    var healthDeadline: Duration = .seconds(5)
 
     /// Invoked when an `.updateRequired` verdict deserves a fresh probe: the
     /// server just came back from `.unreachable`, which is what an in-place
@@ -155,7 +163,7 @@ final class ConnectionMonitor {
                 Self.logger.warning("Server answered the v2 probe as v1-only; update required")
             }
             contractStatus = .updateRequired
-        case .failure:
+        case .jellyfinCompatEndpoint, .failure:
             break
         }
     }
@@ -186,6 +194,10 @@ final class ConnectionMonitor {
     private let pathMonitor = NWPathMonitor()
     private var hasInitialPath = false
     private var reprobeTask: Task<Void, Never>?
+    /// Asks the health endpoint of one server after a failed request.
+    private var confirmation: (serverId: String?, task: Task<Bool, Never>)?
+    /// Counts the responses, to notice one that arrives while it asks.
+    private var responses: UInt64 = 0
     /// Seconds between health probes while the server is unreachable.
     private let reprobeInterval: TimeInterval = 15
 
@@ -206,6 +218,7 @@ final class ConnectionMonitor {
     /// Any HTTP response arrived — the server is alive regardless of status
     /// code.
     func noteServerResponded() {
+        responses &+= 1
         // Only the edge is evidence; the steady state is implied by the
         // absence of a later transition. This also keeps the hot path out of
         // the diagnostics ring.
@@ -236,7 +249,23 @@ final class ConnectionMonitor {
     }
 
     /// A request failed at the transport layer (no HTTP response). Callers
-    /// must not report cancellations here.
+    /// must not report cancellations here. Returns once the server's state is
+    /// known, so whoever handles the failure can go by it.
+    func noteRequestFailed() async {
+        guard serverStatus != .unreachable else { return }
+        let serverId = activeServerIdProvider()
+        if let confirmation, confirmation.serverId == serverId {
+            _ = await confirmation.task.value
+            return
+        }
+        let before = responses
+        let task = Task { await askServer(serverId, using: healthClientProvider(), since: before) }
+        confirmation = (serverId, task)
+        _ = await task.value
+        if confirmation?.task == task { confirmation = nil }
+    }
+
+    /// The health endpoint gave no answer either.
     func noteServerUnreachable() {
         guard serverStatus != .unreachable else { return }
         Self.logger.info("Server marked unreachable")
@@ -265,17 +294,52 @@ final class ConnectionMonitor {
     /// the v2 contract and the v1 tombstone.
     nonisolated static let healthPath = "/api/v1/health"
 
-    /// One-shot health check of the active server. It goes out without
-    /// credentials, so an expired or revoked session can neither fail the
-    /// probe nor start a token refresh. `HTTPClient` reports the outcome, which
-    /// updates `serverStatus` as a side effect.
+    private enum Health: Sendable {
+        case answered
+        /// No HTTP response.
+        case silent
+        /// The probe was cancelled or never sent, as during a server switch.
+        case unknown
+    }
+
+    /// One-shot health check of the active server, which updates
+    /// `serverStatus`. True when the server answered.
     @discardableResult
     func probeServer(using httpClient: HTTPClient = .shared) async -> Bool {
+        await askServer(activeServerIdProvider(), using: httpClient, since: responses)
+    }
+
+    /// Silence counts only if no other response came in since `before`, and
+    /// nothing counts once another server is active.
+    private func askServer(_ serverId: String?, using httpClient: HTTPClient, since before: UInt64) async -> Bool {
+        let deadline = healthDeadline
+        let health = await withTaskGroup(of: Health.self) { group in
+            group.addTask { await Self.askHealth(using: httpClient) }
+            group.addTask { (try? await Task.sleep(for: deadline)) == nil ? .unknown : .silent }
+            defer { group.cancelAll() }
+            return await group.next() ?? .unknown
+        }
+        guard activeServerIdProvider() == serverId else { return false }
+        switch health {
+        case .answered: noteServerResponded()
+        case .silent where responses == before: noteServerUnreachable()
+        case .silent, .unknown: break
+        }
+        return health == .answered
+    }
+
+    /// The probe goes out without credentials, so an expired or revoked
+    /// session can neither fail it nor start a token refresh.
+    private nonisolated static func askHealth(using httpClient: HTTPClient) async -> Health {
         do {
-            let _: HealthStatus = try await httpClient.getUnauthenticatedFromActiveServer(Self.healthPath)
-            return true
+            let _: HealthStatus = try await httpClient.getUnauthenticatedFromActiveServer(healthPath)
+            return .answered
+        } catch HTTPError.http, HTTPError.decodingFailed, HTTPError.invalidResponse {
+            return .answered
+        } catch HTTPError.network(let error as URLError, _) where error.code != .cancelled {
+            return .silent
         } catch {
-            return false
+            return .unknown
         }
     }
 

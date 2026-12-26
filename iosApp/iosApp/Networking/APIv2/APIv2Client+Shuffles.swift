@@ -16,7 +16,7 @@ extension APIv2Client {
     /// `201` with the new shuffle; `404` when the scope isn't visible and
     /// `409` when nothing in it can play.
     func createShuffle(scope: ShuffleScopeRequest, artwork: [String: String], auth: CapturedOrdinaryRequestAuth) async throws -> APIv2Shuffle {
-        let body = try Self.shuffleEncoder.encode(CreateShuffleBody(scope: scope))
+        let body = try Self.sortedSnakeCaseEncoder.encode(CreateShuffleBody(scope: scope))
         return try await shuffleCall("POST", path: "/api/v2/shuffles", body: body, status: 201, artwork: artwork, auth: auth)
     }
 
@@ -28,14 +28,14 @@ extension APIv2Client {
 
     /// Moves past `fromContentId`: `next` becomes `current`.
     func advanceShuffle(id: String, fromContentId: String, artwork: [String: String], auth: CapturedOrdinaryRequestAuth) async throws -> APIv2Shuffle {
-        let body = try Self.shuffleEncoder.encode(AdvanceShuffleBody(fromContentId: fromContentId))
+        let body = try Self.sortedSnakeCaseEncoder.encode(AdvanceShuffleBody(fromContentId: fromContentId))
         return try await shuffleCall("POST", path: try shufflePath(id) + "/advance", body: body, status: 200,
                                      artwork: artwork, auth: auth)
     }
 
     /// Pick Another: replaces `nextContentId` with another pick.
     func skipShuffleItem(id: String, nextContentId: String, artwork: [String: String], auth: CapturedOrdinaryRequestAuth) async throws -> APIv2Shuffle {
-        let body = try Self.shuffleEncoder.encode(SkipShuffleBody(nextContentId: nextContentId))
+        let body = try Self.sortedSnakeCaseEncoder.encode(SkipShuffleBody(nextContentId: nextContentId))
         return try await shuffleCall("POST", path: try shufflePath(id) + "/skip", body: body, status: 200,
                                      artwork: artwork, auth: auth)
     }
@@ -54,13 +54,6 @@ extension APIv2Client {
 
     private func shufflePath(_ id: String) throws -> String {
         "/api/v2/shuffles/\(try catalogPathSegment(id))"
-    }
-
-    private static var shuffleEncoder: JSONEncoder {
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
-        encoder.outputFormatting = [.sortedKeys]
-        return encoder
     }
 }
 

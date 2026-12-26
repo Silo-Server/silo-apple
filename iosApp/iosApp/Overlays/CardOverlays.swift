@@ -7,7 +7,7 @@ import UIKit
 /// Renders the enabled overlay badges for an item where the profile's prefs
 /// place them: the top-left corner, the two bottom corners, and a rail
 /// centred on each side edge. Designed to layer over a card's artwork, under
-/// any focus chrome. Adds nothing when no badge is visible.
+/// any focus chrome. Watch status also appears when profile badges are off.
 ///
 /// The layout rules are the web's (`web/src/components/overlays/CardOverlays.tsx`
 /// and `docs/architecture/card-overlays.md` in silo-server), so a card looks
@@ -16,18 +16,10 @@ import UIKit
 /// - A corner draws at most three badges and a rail four; the rest are
 ///   dropped rather than overlapping.
 /// - The top-right corner belongs to `CardWatchStatus`. No badge is drawn
-///   there, and the top row stops short of it on poster cards.
+///   there, and the top row leaves room for it.
 /// - A filled badge on a rail is a tab, flush against the card edge.
 /// - The bottom corners share the bottom edge row by row.
 /// - The `band` preset draws each edge's badges as one strip over a scrim.
-///
-/// Usage:
-/// ```
-/// ZStack {
-///     posterImage
-///     CardOverlays(data: .from(item), prefs: prefs, variant: .poster)
-/// }
-/// ```
 struct CardOverlays: View {
     /// The measured poster overlay layer on the web Home carousel. Every
     /// length below is in points at this card width and scales with the card.
@@ -40,7 +32,10 @@ struct CardOverlays: View {
     /// The share of the card's width a rail's badges may take.
     private static let railMaxWidth: CGFloat = 0.6
 
-    let data: OverlayData
+    /// Nil when the card has no metadata or the viewer turned badges off.
+    let data: OverlayData?
+    let played: Bool
+    var episodesLeft: Int?
     let prefs: CardOverlayPrefs
     var variant: Variant = .poster
     /// The server's uploaded badge images by ref (`OverlayPrefsStore.images`).
@@ -59,6 +54,27 @@ struct CardOverlays: View {
     }
 
     var body: some View {
+        if !isEmpty {
+            #if os(tvOS)
+            if prefs.drawsUploadedImages(from: images) {
+                // These load after the card appears.
+                layers.drawingGroup()
+            } else {
+                GeometryReader { proxy in
+                    TVCardBadgeLayer(overlays: self, size: proxy.size)
+                }
+            }
+            #else
+            layers
+            #endif
+        }
+    }
+
+    var isEmpty: Bool { data == nil && !played && episodesLeft == nil }
+
+    /// The badges as views. On tvOS a card shows an image of them instead,
+    /// once `TVCardBadges` has drawn it.
+    var layers: some View {
         let preset = OverlayPresets.preset(prefs.preset).applying(prefs.style)
         let topLeft = resolve(.topLeft, preset: preset, limit: Self.maxBadgesPerCorner)
         let bottomLeft = resolve(.bottomLeft, preset: preset, limit: Self.maxBadgesPerCorner)
@@ -66,7 +82,7 @@ struct CardOverlays: View {
         let leftRail = resolve(.leftEdge, preset: preset, limit: Self.maxBadgesPerRail)
         let rightRail = resolve(.rightEdge, preset: preset, limit: Self.maxBadgesPerRail)
 
-        GeometryReader { proxy in
+        return GeometryReader { proxy in
             let scale = OverlayScale.value(
                 cardWidth: proxy.size.width,
                 variant: variant,
@@ -75,11 +91,6 @@ struct CardOverlays: View {
             )
             let context = BadgeContext(preset: preset, scale: scale)
             let inset = Self.edgeInset * scale
-            // Poster cards keep the top-right corner clear for the
-            // watch-status indicator; wide cards never draw it.
-            let topTrailing = variant == .poster
-                ? inset + (CardWatchStatus.size + Self.edgeGap) * scale
-                : inset
             let bottomPadding = bottomInset(inset: inset)
             let band = preset.layout == .band
             // A filled badge on a rail sits flush against the edge as a tab;
@@ -89,19 +100,8 @@ struct CardOverlays: View {
             let railWidth = proxy.size.width * Self.railMaxWidth
 
             ZStack {
-                if !topLeft.isEmpty {
-                    if band {
-                        BandMarks(badges: topLeft, context: context)
-                            .padding(EdgeInsets(top: inset, leading: inset, bottom: inset * 3, trailing: topTrailing))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Self.bandScrim(from: .top))
-                            .frame(maxHeight: .infinity, alignment: .top)
-                    } else {
-                        BadgeStack(badges: topLeft, alignment: .leading, context: context)
-                            .padding(EdgeInsets(top: inset, leading: inset, bottom: 0, trailing: topTrailing))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    }
-                }
+                topRow(topLeft, context: context, artwork: proxy.size)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                 if !leftRail.isEmpty {
                     BadgeStack(badges: leftRail, alignment: .leading, context: context, rail: flushRails ? .left : nil)
                         .frame(maxWidth: railWidth, alignment: .leading)
@@ -137,7 +137,48 @@ struct CardOverlays: View {
         .allowsHitTesting(false)
     }
 
+    @ViewBuilder
+    private func topRow(_ badges: [ResolvedBadge], context: BadgeContext, artwork: CGSize) -> some View {
+        let inset = context.length(Self.edgeInset)
+        let gap = context.length(Self.edgeGap)
+        let hasStatus = played || episodesLeft != nil
+        let metrics = WatchStatusMetrics(artwork: artwork, variant: variant, dynamicTypeSize: dynamicTypeSize)
+        let status = CardWatchStatus(played: played, episodesLeft: episodesLeft, metrics: metrics)
+
+        if badges.isEmpty {
+            if hasStatus { status }
+        } else if context.preset.layout == .band {
+            // Let the band drop trailing marks to fit the remaining width.
+            HStack(alignment: .top, spacing: gap) {
+                BandMarks(badges: badges, context: context)
+                    .padding(.top, inset)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if hasStatus { status }
+            }
+            .padding(.leading, inset)
+            .padding(.trailing, hasStatus ? 0 : inset)
+            .padding(.bottom, inset * 3)
+            .background(Self.bandScrim(from: .top))
+        } else {
+            // Reserve the actual localized count first. Each badge can use
+            // the remaining width without moving either corner down.
+            HStack(alignment: .top, spacing: 3) {
+                BadgeStack(
+                    badges: badges, alignment: .leading, context: context,
+                    statusRoom: hasStatus
+                        ? artwork.width - inset - 3 - metrics.maxWidth(played: played, episodesLeft: episodesLeft)
+                        : nil
+                )
+                    .padding([.top, .leading], inset)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                if hasStatus { status.layoutPriority(1) }
+            }
+            .padding(.trailing, hasStatus ? 0 : inset)
+        }
+    }
+
     private func resolve(_ position: OverlayPosition, preset: OverlayPreset, limit: Int) -> [ResolvedBadge] {
+        guard let data else { return [] }
         let badges = OverlayRegistry.enabled(at: position, in: prefs).compactMap {
             ResolvedBadge(def: $0, data: data, config: prefs.items[$0.id], preset: preset, images: images)
         }
@@ -171,11 +212,8 @@ struct CardOverlays: View {
 
 // MARK: - Scale
 
-/// How large a card's overlay layer draws: every badge length and the
-/// watch-status corner are their reference points times this.
-///
-/// It is the card's scale times the viewer's text size, so badges grow with
-/// the card and with Larger Text the way the card's title does.
+/// Metadata badges follow the card and the viewer's text size.
+/// Watch status shares the text factor and has its own size limits.
 enum OverlayScale {
     /// Badges grow with text size up to this much; past it they would cover
     /// a small poster. Smaller-than-default text never shrinks them.
@@ -189,17 +227,6 @@ enum OverlayScale {
     ) -> CGFloat {
         cardScale(cardWidth: cardWidth, variant: variant, posterSize: posterSize)
             * textFactor(dynamicTypeSize)
-    }
-
-    /// A poster card's scale, which the card's width already sizes.
-    static func poster(cardWidth: CGFloat, dynamicTypeSize: DynamicTypeSize) -> CGFloat {
-        value(cardWidth: cardWidth, variant: .poster, posterSize: .standard, dynamicTypeSize: dynamicTypeSize)
-    }
-
-    /// A wide card's scale, which does not depend on its width. Used by the
-    /// wide cards' own watched checks so they match the badges beside them.
-    static func wide(posterSize: CardPosterSize, dynamicTypeSize: DynamicTypeSize) -> CGFloat {
-        posterSize.scale * textFactor(dynamicTypeSize)
     }
 
     /// A poster's lengths are measured on the web's 185-point card and scale
@@ -231,6 +258,7 @@ enum OverlayScale {
 private struct ResolvedBadge: Identifiable {
     let id: OverlayId
     let label: String
+    let formatLines: [String]
     let iconId: OverlayIconId?
     let accent: OverlayColor?
     /// Uploaded images: one in the icon's place, or one for the whole badge.
@@ -253,6 +281,7 @@ private struct ResolvedBadge: Identifiable {
         let score = def.getScore?(data)
         id = def.id
         self.label = label
+        formatLines = OverlayRegistry.formatLines(for: def.id, data: data)
         iconId = showIcon ? candidateIcon : nil
         accent = (config?.accentColor ?? def.defaultAccent).flatMap(OverlayColor.init(hex:))
         image = config?.image.flatMap { images[$0] }
@@ -293,11 +322,13 @@ private struct BadgeStack: View {
     let alignment: HorizontalAlignment
     let context: BadgeContext
     var rail: Rail? = nil
+    /// The width beside the watch status, for badges that share its row.
+    var statusRoom: CGFloat? = nil
 
     var body: some View {
         VStack(alignment: alignment, spacing: context.stackGap) {
             ForEach(badges) { badge in
-                OverlayBadgeView(badge: badge, context: context, rail: rail)
+                OverlayBadgeView(badge: badge, context: context, rail: rail, statusRoom: statusRoom)
             }
         }
     }
@@ -335,19 +366,10 @@ private struct BottomRows: View {
     private func row(left: ResolvedBadge?, right: ResolvedBadge?) -> some View {
         switch (left, right) {
         case let (left?, right?):
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .bottom, spacing: 0) {
-                    OverlayBadgeView(badge: left, context: context)
-                    Spacer(minLength: gap)
-                    OverlayBadgeView(badge: right, context: context)
-                }
-                VStack(alignment: .trailing, spacing: context.stackGap) {
-                    OverlayBadgeView(badge: left, context: context)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    OverlayBadgeView(badge: right, context: context)
-                }
+            BadgePairLayout(gap: gap, wrappedGap: context.stackGap) {
+                OverlayBadgeView(badge: left, context: context)
+                OverlayBadgeView(badge: right, context: context)
             }
-            .frame(maxWidth: .infinity)
         case let (left?, nil):
             OverlayBadgeView(badge: left, context: context)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -357,6 +379,37 @@ private struct BottomRows: View {
         case (nil, nil):
             EmptyView()
         }
+    }
+}
+
+/// Two badges at opposite ends of a line, or the second on a line of its own
+/// when they don't fit side by side. `ViewThatFits` would build both
+/// arrangements, and so every badge twice, for each card a row brings in.
+private struct BadgePairLayout: Layout {
+    let gap: CGFloat
+    let wrappedGap: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let ideal = subviews.map { $0.sizeThatFits(.unspecified) }
+        let line = ideal[0].width + gap + ideal[1].width
+        let width = proposal.width ?? line
+        if line <= width {
+            return CGSize(width: width, height: max(ideal[0].height, ideal[1].height))
+        }
+        let wrapped = subviews.map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)) }
+        return CGSize(width: width, height: wrapped[0].height + wrappedGap + wrapped[1].height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let ideal = subviews.map { $0.sizeThatFits(.unspecified) }
+        let fits = ideal[0].width + gap + ideal[1].width <= bounds.width
+        let size = fits ? ProposedViewSize.unspecified : ProposedViewSize(width: bounds.width, height: nil)
+        subviews[0].place(
+            at: CGPoint(x: bounds.minX, y: fits ? bounds.maxY : bounds.minY),
+            anchor: fits ? .bottomLeading : .topLeading,
+            proposal: size
+        )
+        subviews[1].place(at: CGPoint(x: bounds.maxX, y: bounds.maxY), anchor: .bottomTrailing, proposal: size)
     }
 }
 
@@ -408,6 +461,8 @@ private struct OverlayBadgeView: View {
     let badge: ResolvedBadge
     let context: BadgeContext
     var rail: Rail? = nil
+    /// The width beside the watch status, for a badge that shares its row.
+    var statusRoom: CGFloat? = nil
 
     /// Uploaded images that did not load (an administrator deleted one); the
     /// badge falls back to what it draws without them.
@@ -419,60 +474,114 @@ private struct OverlayBadgeView: View {
         if let valueImage = usable(badge.valueImage) {
             let height = context.length((preset.fontSize + preset.paddingBlock * 2) * Self.valueImageScale)
             uploadedImage(valueImage, height: height)
+        } else if let statusRoom, !clearlyFits(in: statusRoom) {
+            ViewThatFits(in: .horizontal) {
+                widths(for: badge.label)
+                if badge.formatLines.count > 1 {
+                    VStack(alignment: .leading, spacing: context.stackGap) {
+                        ForEach(badge.formatLines.indices, id: \.self) { index in
+                            ViewThatFits(in: .horizontal) {
+                                widths(for: badge.formatLines[index], showIcon: index == 0)
+                            }
+                        }
+                    }
+                } else if badge.score != nil {
+                    // A source and its score can both be fixed width. Keep
+                    // them together and readable even on the narrowest cards.
+                    textBadge(badge.label, compact: true, stackRating: true).fontWidth(.condensed)
+                }
+            }
         } else {
-            textBadge
+            textBadge(badge.label)
         }
     }
 
+    /// True when the badge fits in `room` even if every character is as wide
+    /// as it is tall, so there's no need to build the narrower versions too.
+    private func clearlyFits(in room: CGFloat) -> Bool {
+        guard badge.image == nil, badge.sourceMark == nil else { return false }
+        // The widest icon is a six-letter wordmark.
+        let icon = badge.iconId == nil ? 0 : preset.iconSize * 5 + preset.iconGap
+        let text = CGFloat(badge.label.count) * preset.fontSize * (1 + preset.trackingEm)
+        let edges = max(preset.borderWidth ?? 0, preset.accentBarWidth ?? 0) * 2
+        return context.length(preset.paddingInline * 2 + edges + icon + text) < room
+    }
+
+    /// Try the preset at its normal width before tightening the spacing,
+    /// then the glyphs. The point size follows the viewer's text setting.
+    @ViewBuilder
+    private func widths(for title: String, showIcon: Bool = true) -> some View {
+        textBadge(title, showIcon: showIcon)
+        textBadge(title, compact: true, showIcon: showIcon)
+        textBadge(title, compact: true, showIcon: showIcon).fontWidth(.condensed)
+    }
+
     private func usable(_ asset: OverlayImageAsset?) -> OverlayImageAsset? {
-        guard let asset, !failedImages.contains(asset.url) else { return nil }
+        guard let asset else { return nil }
+        if let url = asset.url, failedImages.contains(url) { return nil }
         return asset
     }
 
-    private var textBadge: some View {
+    private func textBadge(
+        _ title: String, compact: Bool = false, showIcon: Bool = true, stackRating: Bool = false
+    ) -> some View {
         let paint = preset.paint(badge.accent)
         let foreground = paint.foreground.color
-        let iconImage = usable(badge.image)
+        let iconImage = showIcon ? usable(badge.image) : nil
         // An uploaded image beside a rating stands for its source, so the
         // label drops the mark; the plate preset draws the mark as a chip.
-        let sourceChip = iconImage == nil && preset.sourceChips ? badge.sourceMark : nil
+        let sourceChip = iconImage == nil && (preset.sourceChips || stackRating) ? badge.sourceMark : nil
         let scoreOnly = (iconImage != nil || sourceChip != nil) && badge.score != nil
-        let text = scoreOnly ? badge.score : (badge.labelRepeatsIcon ? nil : badge.label)
+        let text = scoreOnly ? badge.score : (badge.labelRepeatsIcon ? nil : title)
         let borderWidth = context.length(max(preset.borderWidth ?? 0, 0))
         let barWidth = rail == .left ? nil : accentBarWidth(paint)
         let shape = OverlayBadgeShape(cornerStyle: preset.cornerStyle, scale: context.scale, flushEdge: rail)
 
-        return HStack(spacing: context.length(preset.iconGap)) {
+        let inline = context.length(compact ? min(3, preset.paddingInline) : preset.paddingInline)
+        let block = context.length(preset.paddingBlock) + borderWidth
+        let gap = context.length(compact ? min(2, preset.iconGap) : preset.iconGap)
+        let layout = stackRating ? AnyLayout(VStackLayout(spacing: gap)) : AnyLayout(HStackLayout(spacing: gap))
+        return layout {
             if let iconImage {
                 uploadedImage(iconImage, height: context.length(preset.iconSize))
             } else if let sourceChip {
-                sourceChipView(sourceChip, color: badge.accent ?? .white)
-            } else if let iconId = badge.iconId {
-                OverlayIcon(iconId: iconId, size: context.length(preset.iconSize), tint: foreground)
+                if preset.sourceChips {
+                    sourceChipView(sourceChip, color: badge.accent ?? .white, fit: stackRating)
+                } else {
+                    label(sourceChip, color: foreground).minimumScaleFactor(0.5)
+                }
+            } else if showIcon, let iconId = badge.iconId {
+                OverlayIcon(
+                    iconId: iconId, size: context.length(preset.iconSize), tint: foreground,
+                    fitWordmark: statusRoom != nil && compact
+                )
             }
             if let text {
                 // A cut score ("6.") misleads, so a bare score never truncates.
                 label(text, color: foreground)
-                    .fixedSize(horizontal: scoreOnly, vertical: false)
+                    .fixedSize(horizontal: scoreOnly && !stackRating, vertical: false)
+                    .minimumScaleFactor(stackRating ? 0.5 : 1)
                     .modifier(BadgeShadow(shadow: preset.textShadow, scale: context.scale))
             }
         }
-        .padding(.horizontal, context.length(preset.paddingInline))
-        .padding(.vertical, context.length(preset.paddingBlock))
         // A border sits outside the padding, as CSS draws it. A rail tab has
         // none on the side against the card edge.
-        .padding(.vertical, borderWidth)
-        .padding(.leading, rail == .left ? 0 : max(borderWidth, barWidth ?? 0))
-        .padding(.trailing, rail == .right ? 0 : borderWidth)
+        .padding(EdgeInsets(
+            top: block, leading: inline + (rail == .left ? 0 : max(borderWidth, barWidth ?? 0)),
+            bottom: block, trailing: inline + (rail == .right ? 0 : borderWidth)
+        ))
         .background {
-            ZStack(alignment: .leading) {
-                shape.fill(paint.background.color)
-                if let barWidth, let bar = paint.accentBar {
+            if let barWidth, let bar = paint.accentBar {
+                ZStack(alignment: .leading) {
+                    shape.fill(paint.background.color)
                     Rectangle().fill(bar.color).frame(width: barWidth)
                 }
+                .clipShape(shape)
+                .modifier(BadgeShadow(shadow: preset.boxShadow, scale: context.scale))
+            } else {
+                shape.fill(paint.background.color)
+                    .modifier(BadgeShadow(shadow: preset.boxShadow, scale: context.scale))
             }
-            .clipShape(shape)
-            .modifier(BadgeShadow(shadow: preset.boxShadow, scale: context.scale))
         }
         .overlay {
             if borderWidth > 0 {
@@ -507,25 +616,32 @@ private struct OverlayBadgeView: View {
     }
 
     /// A rating's source mark as an accent-coloured chip ahead of the score.
-    private func sourceChipView(_ mark: String, color: OverlayColor) -> some View {
+    private func sourceChipView(_ mark: String, color: OverlayColor, fit: Bool) -> some View {
         let fontSize = context.fontSize
         return label(mark, color: color.readableText.color)
-            .fixedSize()
+            .fixedSize(horizontal: !fit, vertical: true)
+            .minimumScaleFactor(fit ? 0.5 : 1)
             .padding(.horizontal, fontSize * 0.35)
             .padding(.vertical, fontSize * 0.15)
             .background(RoundedRectangle(cornerRadius: fontSize * 0.2).fill(color.color))
     }
 
     private func uploadedImage(_ asset: OverlayImageAsset, height: CGFloat) -> some View {
-        LazyImage(url: asset.url) { state in
-            if let image = state.image {
-                image.resizable().aspectRatio(contentMode: .fit)
+        Group {
+            if let url = asset.url {
+                LazyImage(url: url) { state in
+                    if let image = state.image {
+                        image.resizable().aspectRatio(contentMode: .fit)
+                    } else {
+                        Color.clear
+                    }
+                }
+                .onCompletion { result in
+                    if case .failure = result { failedImages.insert(url) }
+                }
             } else {
                 Color.clear
             }
-        }
-        .onCompletion { result in
-            if case .failure = result { failedImages.insert(asset.url) }
         }
         .aspectRatio(asset.aspectRatio, contentMode: .fit)
         .frame(height: height)

@@ -92,6 +92,7 @@ struct PhoneLabeledMenu<MenuContent: View>: View {
         .menuIndicator(.hidden)
         #endif
         .accessibilityLabel(label)
+        .accessibilityIdentifier("detail.more")
     }
 }
 
@@ -103,11 +104,26 @@ struct PhoneLabeledMenu<MenuContent: View>: View {
 /// wide for its share of the row, the actions wrap onto balanced lines
 /// instead of breaking the caption inside a word.
 struct PhoneLabeledActionRow<Content: View>: View {
+    var toggles: [DetailActionToggle] = []
     @ViewBuilder let content: () -> Content
+
+    @Environment(\.locale) private var locale
 
     var body: some View {
         VStack(spacing: 12) {
             PhoneLabeledActionLayout {
+                ForEach(toggles, id: \.systemImage) { toggle in
+                    PhoneLabeledAction(
+                        icon: toggle.systemImage,
+                        iconActive: "\(toggle.systemImage).fill",
+                        isActive: toggle.isOn,
+                        label: AppLanguage.string(toggle.title, locale: locale),
+                        accessibilityLabelOverride: AppLanguage.string(toggle.spokenAction, locale: locale),
+                        action: toggle.action
+                    )
+                    .disabled(toggle.isDisabled)
+                    .accessibilityIdentifier(toggle.title.key)
+                }
                 content()
             }
             .frame(maxWidth: .infinity)

@@ -44,7 +44,7 @@ struct TVLibraryBrowseView: View {
     var body: some View {
         Group {
             if isLoadingSections && sections.isEmpty {
-                TVLibraryBrowseLoadingView(libraryName: library.name)
+                TVFeedLoadingView.library(library.name, usesSquareCovers: library.isAudiobookLibrary)
                     .tvPageFocusOwner(
                         focusRequest: focusRequest,
                         isTopMenuFocused: isTopMenuFocused,
@@ -63,7 +63,7 @@ struct TVLibraryBrowseView: View {
                     focusRequest: focusRequest,
                     isTopMenuFocused: isTopMenuFocused,
                     onTopMenuFocusRequest: onMoveUp,
-                    onItemTap: { destinationContentId, item in
+                    onItemTap: { destinationContentId, item, _ in
                         router.navigate(
                             to: .itemDetail(
                                 destinationContentId: destinationContentId,
@@ -85,7 +85,12 @@ struct TVLibraryBrowseView: View {
         .overlay(alignment: .bottom) {
             if scopeIncomplete {
                 Text(.libraryErrorSomeShelvesOpenBrowse)
-                    .font(.caption).padding().background(.ultraThinMaterial)
+                    .font(.siloCaption)
+                    .foregroundStyle(Color.siloOnSurface)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 14)
+                    .siloGlass(in: Capsule())
+                    .padding(.bottom, 24)
             }
         }
         .environment(\.browseLibraryId, library.id)
@@ -104,7 +109,7 @@ struct TVLibraryBrowseView: View {
 
     private var emptyHint: some View {
         EmptyStateView(
-            icon: emptyLibraryIcon,
+            icon: library.navigationIcon,
             title: AppLanguage.string(
                 scopeIncomplete ? .libraryErrorSomeShelvesTitle
                     : mediaScope != nil ? .libraryNoTitlesForTab : .libraryEmptyNamed(library.name),
@@ -119,12 +124,6 @@ struct TVLibraryBrowseView: View {
             accessibilityLabel: AppLanguage.string(.libraryEmptyNamed(library.name), locale: locale),
             onMoveUp: onMoveUp
         )
-    }
-
-    private var emptyLibraryIcon: String {
-        if library.isSeriesLibrary { return "tv" }
-        if library.isAudiobookLibrary { return "book.closed" }
-        return "film.stack"
     }
 
     // MARK: - Data
@@ -192,11 +191,25 @@ struct TVLibraryBrowseView: View {
     }
 }
 
-/// Passive first frame for a cold library tab. The caller makes it the page's
-/// focus owner; its geometry mirrors the Skyline marquee and first row so the
-/// real feed replaces it in place.
-private struct TVLibraryBrowseLoadingView: View {
-    let libraryName: String
+/// First frame of a Skyline feed. The loading label and row match the page
+/// that will replace the placeholder, which owns focus until content arrives.
+/// An audiobook library's rows hold square covers, and the marquee frames
+/// the focused cover in the top-right corner.
+enum TVFeedLoadingView: View {
+    case library(String, usesSquareCovers: Bool)
+    case requests
+
+    private var usesSquareCovers: Bool {
+        if case .library(_, usesSquareCovers: true) = self { return true }
+        return false
+    }
+
+    private var loadingLabel: LocalizedStringResource {
+        switch self {
+        case .library(let name, _): .libraryLoadingNamed(name)
+        case .requests: .requestsLoading
+        }
+    }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -214,12 +227,22 @@ private struct TVLibraryBrowseLoadingView: View {
 
             VStack(alignment: .leading, spacing: 0) {
                 marqueePlaceholder
+                    .padding(.horizontal, SiloTheme.Skyline.safeAreaX)
                 Spacer(minLength: 24)
-                rowPlaceholder
+                // The feed's rows start at the safe padding, a little left
+                // of the marquee text.
+                rowsPlaceholder
+                    .padding(.horizontal, SiloTheme.safePadding)
             }
-            .padding(.horizontal, SiloTheme.Skyline.safeAreaX)
             .padding(.top, 188)
             .padding(.bottom, 34)
+            // A row wider than the screen runs off the trailing edge, as the
+            // feed's rows do; without the zero minimum it widens the page,
+            // which then centers everything off the leading edge.
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        }
+        .overlay(alignment: .topTrailing) {
+            if usesSquareCovers { marqueeCoverPlaceholder }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
@@ -236,14 +259,14 @@ private struct TVLibraryBrowseLoadingView: View {
                 .frame(width: 520, height: 72)
 
             HStack(spacing: 14) {
-                loadingBar(width: 118, height: 22)
-                loadingBar(width: 82, height: 22)
-                loadingBar(width: 150, height: 22)
+                RequestsSkeleton.bar(width: 118, height: 22)
+                RequestsSkeleton.bar(width: 82, height: 22)
+                RequestsSkeleton.bar(width: 150, height: 22)
             }
 
             VStack(alignment: .leading, spacing: 13) {
-                loadingBar(width: 720, height: 18)
-                loadingBar(width: 610, height: 18)
+                RequestsSkeleton.bar(width: 720, height: 18)
+                RequestsSkeleton.bar(width: 610, height: 18)
             }
 
             HStack(spacing: 14) {
@@ -251,7 +274,7 @@ private struct TVLibraryBrowseLoadingView: View {
                     .controlSize(.regular)
                     .tint(.white)
 
-                Text(.libraryLoadingNamed(libraryName))
+                Text(loadingLabel)
                     .font(.system(size: 20, weight: .medium))
                     .foregroundStyle(Color.siloOnSurface.opacity(0.72))
             }
@@ -261,7 +284,7 @@ private struct TVLibraryBrowseLoadingView: View {
 
     private var rowPlaceholder: some View {
         VStack(alignment: .leading, spacing: 20) {
-            loadingBar(width: 300, height: 28)
+            RequestsSkeleton.bar(width: 300, height: 28)
 
             HStack(spacing: 40) {
                 ForEach(0..<5, id: \.self) { _ in
@@ -270,17 +293,57 @@ private struct TVLibraryBrowseLoadingView: View {
                             .fill(Color.white.opacity(0.11))
                             .frame(width: 330, height: 186)
 
-                        loadingBar(width: 210, height: 16)
+                        RequestsSkeleton.bar(width: 210, height: 16)
                     }
                 }
             }
         }
     }
 
-    private func loadingBar(width: CGFloat, height: CGFloat) -> some View {
-        RoundedRectangle(cornerRadius: height / 2, style: .continuous)
-            .fill(Color.white.opacity(0.12))
-            .frame(width: width, height: height)
+    @ViewBuilder
+    private var rowsPlaceholder: some View {
+        switch self {
+        case .library:
+            if usesSquareCovers { coverRowPlaceholder } else { rowPlaceholder }
+        case .requests:
+            RequestRailSkeleton(cardCount: 8, cardWidth: SiloTheme.Skyline.densePosterCardWidth)
+        }
     }
+
+    /// A row of square covers at the size the feed gives audiobook rows.
+    private var coverRowPlaceholder: some View {
+        let side = MediaCard.artworkSize(
+            cardWidthOverride: SiloTheme.Skyline.denseCardWidth(for: .square),
+            aspect: .square
+        ).width
+        return VStack(alignment: .leading, spacing: 20) {
+            RequestsSkeleton.bar(width: 300, height: 28)
+
+            HStack(spacing: 40) {
+                ForEach(0..<6, id: \.self) { _ in
+                    VStack(alignment: .leading, spacing: 12) {
+                        RequestsSkeleton.block(width: side, height: side, cornerRadius: SiloTheme.cornerRadius, opacity: 0.11)
+                        RequestsSkeleton.bar(width: side * 0.76, height: 16)
+                        RequestsSkeleton.bar(width: side * 0.45, height: 14, opacity: 0.09)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Where the marquee frames the focused audiobook's cover.
+    private var marqueeCoverPlaceholder: some View {
+        let size = TVRootHeroBackdrop.coverSize(for: .square)
+        return RequestsSkeleton.block(
+            width: size.width,
+            height: size.height,
+            cornerRadius: TVRootHeroBackdrop.coverCornerRadius,
+            opacity: 0.08
+        )
+        .padding(.top, TVRootHeroBackdrop.coverTopInset)
+        .padding(.trailing, TVRootHeroBackdrop.coverTrailingInset)
+        .ignoresSafeArea()
+    }
+
 }
 #endif

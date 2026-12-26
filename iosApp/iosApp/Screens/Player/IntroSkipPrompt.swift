@@ -137,6 +137,7 @@ final class IntroSkipPrompt {
 
     /// The pill on screen, or nil.
     private(set) var pill: Pill?
+    @ObservationIgnored private(set) var presentationGeneration: UInt64 = 0
 
     var isVisible: Bool { pill != nil }
 
@@ -440,6 +441,9 @@ final class IntroSkipPrompt {
         cancelTimers()
         remainingAtStall = nil
         active = nil
-        if pill != nil { pill = nil }
+        if pill != nil {
+            presentationGeneration &+= 1
+            pill = nil
+        }
     }
 }

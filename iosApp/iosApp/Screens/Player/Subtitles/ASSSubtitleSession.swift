@@ -137,9 +137,11 @@ final class ASSSubtitleSession {
 
     func registerFontRequest(_ request: URLRequest, trackID: Int, authorization: HTTPRequestAuthorization? = nil) {
         let resource = FontRequest(request: request, authorization: authorization)
-        guard fontRequests[trackID] != resource else { return }
+        let isFirst = fontRequests[trackID] == nil
         fontRequests[trackID] = resource
-        if fontSelection == trackID { clearSelection(showing: engine.activeSubtitleTrackIndex) }
+        // A showing track that already asked for its fonts keeps its cues up:
+        // a later registration only renews the request a retry would use.
+        if isFirst, fontSelection == trackID { clearSelection(showing: engine.activeSubtitleTrackIndex) }
     }
 
     private func clearSelection(showing trackID: Int?) {
@@ -180,7 +182,12 @@ final class ASSSubtitleSession {
 
     /// Called repeatedly by the visible overlay. Each call renders the frames
     /// due shortly on the presenter's actor and queues them on the video clock.
-    func step(size: CGSize, scale: CGFloat, delaySeconds: Double) async {
+    func step(
+        size: CGSize,
+        scale: CGFloat,
+        delaySeconds: Double,
+        brightnessPercent: Int = SubtitleBrightness.maxPercent
+    ) async {
         guard enabled, let track = activeASSTrack else {
             if loadedHeader != nil {
                 advanceGeneration()
@@ -214,7 +221,8 @@ final class ASSSubtitleSession {
             cueOffset: Self.cueOffset(timelineOffset: timelineOffset, isExternal: track.isExternal,
                                       delaySeconds: delaySeconds),
             axis: clockAxis,
-            frameInterval: Self.frameInterval(fps: engine.sourceVideoFrameRate))
+            frameInterval: Self.frameInterval(fps: engine.sourceVideoFrameRate),
+            brightnessScale: SubtitleBrightness.byteScale(forPercent: brightnessPercent))
         do {
             let report = try await presenter.step(timing, generation: epoch)
             guard epoch == generation, enabled else { return }
@@ -227,14 +235,24 @@ final class ASSSubtitleSession {
 
     /// Renders the subtitles at a cue time without queuing them, for tests and
     /// diagnostics.
-    func snapshot(cueTime: Double, size: CGSize, scale: CGFloat) async throws -> CVPixelBuffer? {
+    func snapshot(
+        cueTime: Double,
+        size: CGSize,
+        scale: CGFloat,
+        brightnessPercent: Int = SubtitleBrightness.maxPercent
+    ) async throws -> CVPixelBuffer? {
         guard let track = activeASSTrack, let canvas = Self.canvas(for: size, scale: scale) else { return nil }
         if fontSelection != track.id { prepareFonts(trackID: track.id) }
         guard let header = header(of: track) else { return nil }
         let update = presenterUpdate(header: header)
         let epoch = generation
         guard await send(update, epoch: epoch) else { return nil }
-        let buffer = try await presenter.snapshot(cueTime: cueTime, canvas: canvas, generation: epoch)
+        let buffer = try await presenter.snapshot(
+            cueTime: cueTime,
+            canvas: canvas,
+            generation: epoch,
+            brightnessScale: SubtitleBrightness.byteScale(forPercent: brightnessPercent)
+        )
         return epoch == generation ? buffer : nil
     }
 

@@ -177,17 +177,40 @@ enum PlaybackMediaAuthorization {
     }
 
     #if canImport(AetherEngine)
+    /// The authorization of the subtitle and font requests of `source`. Its
+    /// credentials belong to the saved address, and its scope admits only the
+    /// address the requests are on: the Local route's when they take it
+    /// (``StreamRequest/SubtitleSource``).
     static func makeSubtitleAuthorization(
-        serverURL: String, sessionID: String,
+        source: StreamRequest.SubtitleSource, sessionID: String,
         expectedAuth: CapturedOrdinaryRequestAuth,
         baseHeaders: [String: String], http: HTTPClient
     ) throws -> HTTPRequestAuthorization {
+        HTTPRequestAuthorization(resolver: try makeSubtitleResolver(
+            source: source, sessionID: sessionID,
+            expectedAuth: expectedAuth, baseHeaders: baseHeaders, http: http))
+    }
+
+    /// The closure behind ``makeSubtitleAuthorization``.
+    static func makeSubtitleResolver(
+        source: StreamRequest.SubtitleSource, sessionID: String,
+        expectedAuth: CapturedOrdinaryRequestAuth,
+        baseHeaders: [String: String], http: HTTPClient
+    ) throws -> HTTPRequestAuthorization.Resolver {
         guard ServerRegistry.normalize(url: expectedAuth.account.serverURL)
-                == ServerRegistry.normalize(url: serverURL) else {
+                == ServerRegistry.normalize(url: source.serverURL) else {
             throw ValidationError.credentialOwnerMismatch
         }
-        let scope = try SubtitleScope(serverURL: serverURL, sessionID: sessionID)
-        return HTTPRequestAuthorization { url, rejectedHeaders in
+        // The scope below admits the route's address. It must be the route of
+        // the owner's own server and saved address, whoever made the source.
+        if let route = source.route {
+            guard route.serverID == expectedAuth.account.serverId,
+                  LocalRoute.origin(of: source.serverURL) == route.savedOrigin else {
+                throw ValidationError.credentialOwnerMismatch
+            }
+        }
+        let scope = try SubtitleScope(serverURL: source.origin, sessionID: sessionID)
+        return { url, rejectedHeaders in
             guard scope.allows(url) else { throw ValidationError.outsideSessionScope }
             return try await http.mediaRequestHeaders(
                 expectedAuth: expectedAuth, baseHeaders: baseHeaders, rejectedHeaders: rejectedHeaders

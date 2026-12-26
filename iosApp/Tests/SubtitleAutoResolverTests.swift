@@ -10,9 +10,10 @@ final class SubtitleAutoResolverTests: XCTestCase {
         title: String? = nil,
         codec: String = "subrip",
         external: Bool = false,
-        downloaded: Bool = false
+        downloaded: Bool = false,
+        unsupported: Bool = false
     ) -> PlayerTrack {
-        PlayerTrack(
+        var result = PlayerTrack(
             trackId: id,
             kind: .sub,
             title: title,
@@ -29,6 +30,8 @@ final class SubtitleAutoResolverTests: XCTestCase {
             srcId: external || downloaded ? Int(id) : nil,
             isDownloaded: downloaded
         )
+        result.hasUnsupportedFormat = unsupported
+        return result
     }
 
     private func inputs(
@@ -395,6 +398,48 @@ final class SubtitleAutoResolverTests: XCTestCase {
         XCTAssertEqual(englishPick([external, pgs], sourceContainer: "mp4"), .select(external))
     }
 
+    /// A commentary subtitle transcribes the commentary, not the film, so the
+    /// SDH track wins over it; it still wins as the only track in the language.
+    func testCommentaryTrackLosesToSDHInTheSameLanguage() {
+        let sdh = track(id: 4, lang: "eng", hearingImpaired: true, title: "SDH", codec: "hdmv_pgs_subtitle")
+        let commentary = track(id: 20, lang: "eng", title: "Commentary with the director", codec: "hdmv_pgs_subtitle")
+        let french = track(id: 24, lang: "fra", title: "Commentary", codec: "hdmv_pgs_subtitle")
+        XCTAssertEqual(englishPick([sdh, commentary, french]), .select(sdh))
+        XCTAssertEqual(englishPick([commentary, french]), .select(commentary))
+    }
+
+    /// The viewer picked the plain English track earlier; this episode has
+    /// only SDH and a commentary. The commentary shares more traits with the
+    /// plain pick, but transcribes something else.
+    func testSeriesWatchedWithTheFilmsSubtitlesNeverMovesToACommentary() {
+        let sdh = track(id: 4, lang: "eng", hearingImpaired: true, title: "SDH", codec: "hdmv_pgs_subtitle")
+        let commentary = track(id: 20, lang: "eng", title: "Commentary with the director", codec: "hdmv_pgs_subtitle")
+        func pick(_ label: String) -> SubtitleAutoSelection {
+            SubtitleAutoResolver.resolve(inputs(
+                preferredLanguage: "en", mode: .always, showForced: false,
+                tracks: [sdh, commentary], audioLanguage: "ja",
+                signature: SubtitleTrackSignature(
+                    source: "embedded", language: "eng", codec: "hdmv_pgs_subtitle", label: label
+                )
+            ))
+        }
+        XCTAssertEqual(pick("English"), .select(sdh))
+        XCTAssertEqual(pick("Director commentary"), .select(commentary))
+    }
+
+    /// A sidecar's title is often its file name, and the French "comment"
+    /// ("how") starts many titles. Only the real commentary loses.
+    func testFrenchWordCommentIsNotACommentary() {
+        let sidecar = track(id: 0, lang: "fra", title: "Comment tuer son boss.fr", codec: "srt", external: true)
+        let forced = track(id: 3, lang: "fra", forced: true, title: "Forced")
+        let commentary = track(id: 4, lang: "fra", title: "Commentaire du réalisateur")
+        let result = SubtitleAutoResolver.resolve(inputs(
+            preferredLanguage: "fr", mode: .always, showForced: false,
+            tracks: [sidecar, forced, commentary], audioLanguage: "ja"
+        ))
+        XCTAssertEqual(result, .select(sidecar))
+    }
+
     func testBurnInTrackStillWinsWhenItIsTheOnlyMatch() {
         let externalPGS = track(id: 0, lang: "eng", codec: "pgs", external: true)
         let french = track(id: 3, lang: "fra")
@@ -520,5 +565,152 @@ final class SubtitleAutoResolverTests: XCTestCase {
             signature: SubtitleTrackSignature(language: "en", forced: false, hearingImpaired: false)
         ))
         XCTAssertEqual(result, .select(tracks[1]))
+    }
+
+    /// Conformance suite mirroring `contracts/playback/subtitle-selection-conformance.json`.
+    func testSharedSubtitleSelectionConformanceCases() {
+        struct Case {
+            let name: String
+            let mode: SubtitleMode
+            let preferredLanguage: String?
+            let showForced: Bool
+            let audioLanguage: String?
+            let signature: SubtitleTrackSignature?
+            let tracks: [PlayerTrack]
+            let expected: Expected
+        }
+
+        enum Expected: Equatable {
+            case select(Int64)
+            case disable
+            case noChange
+        }
+
+        let cases: [Case] = [
+            Case(
+                name: "off_without_forced_disables",
+                mode: .off, preferredLanguage: "en", showForced: false, audioLanguage: "en", signature: nil,
+                tracks: [track(id: 0, lang: "en", forced: true), track(id: 1, lang: "en")],
+                expected: .disable
+            ),
+            Case(
+                name: "off_with_show_forced_selects_forced_matching_audio",
+                mode: .off, preferredLanguage: "fr", showForced: true, audioLanguage: "en", signature: nil,
+                tracks: [
+                    track(id: 0, lang: "fr", forced: true),
+                    track(id: 1, lang: "en"),
+                    track(id: 2, lang: "en", forced: true),
+                ],
+                expected: .select(2)
+            ),
+            Case(
+                name: "off_with_show_forced_and_unknown_audio_disables",
+                mode: .off, preferredLanguage: "en", showForced: true, audioLanguage: "und", signature: nil,
+                tracks: [track(id: 0, lang: "en", forced: true)],
+                expected: .disable
+            ),
+            Case(
+                name: "auto_same_language_without_forced_disables",
+                mode: .auto, preferredLanguage: "en", showForced: false, audioLanguage: "en", signature: nil,
+                tracks: [track(id: 0, lang: "en"), track(id: 1, lang: "en", forced: true)],
+                expected: .disable
+            ),
+            Case(
+                name: "auto_same_language_with_show_forced_selects_forced_not_full",
+                mode: .auto, preferredLanguage: "en", showForced: true, audioLanguage: "en", signature: nil,
+                tracks: [track(id: 0, lang: "en"), track(id: 1, lang: "en", forced: true)],
+                expected: .select(1)
+            ),
+            Case(
+                name: "auto_foreign_audio_selects_full_over_forced_and_sdh",
+                mode: .auto, preferredLanguage: "en", showForced: true, audioLanguage: "ja", signature: nil,
+                tracks: [
+                    track(id: 0, lang: "en", forced: true),
+                    track(id: 1, lang: "en", hearingImpaired: true),
+                    track(id: 2, lang: "en", external: true),
+                    track(id: 3, lang: "en"),
+                ],
+                expected: .select(3)
+            ),
+            Case(
+                name: "auto_prefers_non_burn_in_over_burn_in",
+                mode: .auto, preferredLanguage: "en", showForced: false, audioLanguage: "ja", signature: nil,
+                tracks: [
+                    // Apple renders embedded VobSub natively via Aether; xsub requires server burn-in.
+                    track(id: 0, lang: "en", codec: "xsub"),
+                    track(id: 1, lang: "en", codec: "srt", external: true),
+                ],
+                expected: .select(1)
+            ),
+            Case(
+                name: "auto_empty_preferred_language_disables",
+                mode: .auto, preferredLanguage: "", showForced: true, audioLanguage: "ja", signature: nil,
+                tracks: [track(id: 0, lang: "en", forced: true), track(id: 1, lang: "en")],
+                expected: .disable
+            ),
+            Case(
+                name: "always_with_show_forced_still_selects_full_dialogue",
+                mode: .always, preferredLanguage: "en", showForced: true, audioLanguage: "en", signature: nil,
+                tracks: [track(id: 0, lang: "en", forced: true), track(id: 1, lang: "en")],
+                expected: .select(1)
+            ),
+            Case(
+                name: "always_exact_track_signature_wins_even_for_forced_or_sdh",
+                mode: .always, preferredLanguage: "en", showForced: false, audioLanguage: "en",
+                signature: SubtitleTrackSignature(source: "embedded", language: "en", codec: "srt", label: "English (SDH)", forced: false, hearingImpaired: true),
+                tracks: [
+                    track(id: 0, lang: "en", title: "English", codec: "srt"),
+                    track(id: 1, lang: "en", hearingImpaired: true, title: "English (SDH)", codec: "srt"),
+                ],
+                expected: .select(1)
+            ),
+            Case(
+                name: "auto_exact_track_signature_wins_over_same_language_suppression",
+                mode: .auto, preferredLanguage: "en", showForced: false, audioLanguage: "en",
+                signature: SubtitleTrackSignature(source: "embedded", language: "en", codec: "srt", label: "English (SDH)", forced: false, hearingImpaired: true),
+                tracks: [
+                    track(id: 0, lang: "en", title: "English", codec: "srt"),
+                    track(id: 1, lang: "en", hearingImpaired: true, title: "English (SDH)", codec: "srt"),
+                ],
+                expected: .select(1)
+            ),
+            Case(
+                name: "source_priority_embedded_beats_external_beats_downloaded",
+                mode: .always, preferredLanguage: "en", showForced: false, audioLanguage: "ja", signature: nil,
+                tracks: [
+                    track(id: 0, lang: "en", downloaded: true),
+                    track(id: 1, lang: "en", external: true),
+                    track(id: 2, lang: "en"),
+                ],
+                expected: .select(2)
+            ),
+            Case(
+                name: "unplayable_tracks_are_never_selected",
+                mode: .always, preferredLanguage: "en", showForced: false, audioLanguage: "ja", signature: nil,
+                tracks: [
+                    track(id: 0, lang: "en", codec: "arib_caption", unsupported: true),
+                    track(id: 1, lang: "en", codec: "srt", external: true),
+                ],
+                expected: .select(1)
+            ),
+        ]
+
+        for tc in cases {
+            let result = SubtitleAutoResolver.resolve(inputs(
+                preferredLanguage: tc.preferredLanguage,
+                mode: tc.mode,
+                showForced: tc.showForced,
+                tracks: tc.tracks,
+                audioLanguage: tc.audioLanguage,
+                signature: tc.signature
+            ))
+            let got: Expected
+            switch result {
+            case .select(let selected): got = .select(selected.trackId)
+            case .disable: got = .disable
+            case .noChange: got = .noChange
+            }
+            XCTAssertEqual(got, tc.expected, "conformance case \(tc.name)")
+        }
     }
 }

@@ -32,31 +32,11 @@ struct IOSHomeCustomizeView: View {
     @State private var isShowingOptions = false
     @State private var isFinishingDone = false
     @State private var hapticCount = 0
-    @State private var dragStartHaptic = 0
     @State private var preferences = HomePreferencesModel()
-
-    private struct ShelfScrollMetrics: Equatable {
-        var offsetY: CGFloat = 0
-        var maxOffsetY: CGFloat = 0
-        var containerHeight: CGFloat = 0
-        var topContentInset: CGFloat = 0
-        var bottomContentInset: CGFloat = 0
-    }
-
-    // Pure SwiftUI live drag state — lifts the actual rounded card with zero
-    // UIKit List rectangular snapshot artifact, and auto-scrolls near edges.
-    @State private var draggingRowId: String?
-    @State private var dragAnchorContentY: CGFloat = 0
-    @State private var dragFingerViewportY: CGFloat = 0
-    @State private var dragOffsetY: CGFloat = 0
-    @State private var measuredCardHeight: CGFloat = 68
-    @State private var scrollPosition = ScrollPosition(edge: .top)
-    @State private var scrollMetrics = ShelfScrollMetrics()
-    @State private var autoScrollTask: Task<Void, Never>?
 
     @Environment(\.locale) private var locale
     #if os(iOS)
-    @Environment(PageDockHost.self) private var dockHost: PageDockHost?
+    @Environment(TabBarExpansionHost.self) private var dockHost: TabBarExpansionHost?
     #endif
 
     private let cardSpacing: CGFloat = 10
@@ -80,15 +60,11 @@ struct IOSHomeCustomizeView: View {
             #endif
         }
         .onDisappear {
-            stopAutoScrollLoop()
             #if os(iOS)
             dockHost?.releaseTabBarExpanded()
             #endif
         }
         .task(id: ObjectIdentifier(editor)) {
-            stopAutoScrollLoop()
-            draggingRowId = nil
-            dragOffsetY = 0
             isHiddenExpanded = false
             editor.seedPreviewRowsIfEmpty(from: loadedSections, locale: locale)
             async let layoutLoad = editor.load()
@@ -97,7 +73,6 @@ struct IOSHomeCustomizeView: View {
         }
         #if os(iOS)
         .sensoryFeedback(.selection, trigger: hapticCount)
-        .sensoryFeedback(.impact(weight: .medium), trigger: dragStartHaptic)
         #endif
         .sheet(isPresented: $isShowingAddRow) {
             IOSAddRowSheet(editor: editor, pageTitle: pageTitle)
@@ -162,383 +137,173 @@ struct IOSHomeCustomizeView: View {
         .scrollDisabled(true)
     }
 
+    private var canEditRows: Bool {
+        editor.phase == .loaded && !editor.isResetting && !isFinishingDone
+    }
+
+    #if os(iOS)
+    @State private var editMode: EditMode = .active
+    #endif
+
     private var shelfScrollView: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 0) {
-                customizeHeaderBanner
-                    .padding(.top, topInset + 4)
-                    .padding(.bottom, 12)
-
-                if let error = editor.saveError {
-                    HStack(spacing: 10) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.yellow)
-                        Text(verbatim: error)
-                            .font(.footnote)
-                            .foregroundStyle(Color.siloOnSurface)
-                        Spacer(minLength: 8)
-                        if editor.phase != .loaded {
-                            Button(.commonRetry) {
-                                Task { await editor.load() }
-                            }
-                            .font(.footnote.weight(.semibold))
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-                        }
-                    }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(Color.siloSurfaceVariant.opacity(0.9))
-                    )
-                    .padding(.bottom, 12)
-                }
-
-                let canEditRows = editor.phase == .loaded && !editor.isResetting && !isFinishingDone
-
-                // Visible shelves — pure SwiftUI live drag-to-reorder (zero black drag square)
-                if editor.visibleRows.isEmpty {
-                    emptyVisibleCard
-                        .padding(.bottom, 8)
-                } else {
-                    VStack(spacing: cardSpacing) {
-                        ForEach(editor.visibleRows) { row in
-                            let isDragging = draggingRowId == row.id
-                            ShelfStripCard(
-                                row: row,
-                                resolved: sectionLookup[row.id],
-                                isHidden: false,
-                                isDragging: isDragging,
-                                showsDragHandle: canEditRows && editor.visibleRows.count > 1,
-                                isInteractive: canEditRows,
-                                onToggleVisibility: {
-                                    guard canEditRows else { return }
-                                    hapticCount += 1
-                                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                                        editor.setHidden(true, id: row.id)
-                                    }
-                                },
-                                onDragChanged: { value in
-                                    handleDragChanged(value, for: row)
-                                },
-                                onDragEnded: {
-                                    handleDragEnded()
-                                },
-                                onDragCancelled: {
-                                    handleDragCancelled()
-                                }
-                            )
-                            .onGeometryChange(for: CGFloat.self) { proxy in
-                                proxy.size.height
-                            } action: { height in
-                                if height > 40, draggingRowId == nil {
-                                    measuredCardHeight = height
-                                }
-                            }
-                            .scaleEffect(isDragging ? 1.03 : 1.0)
-                            .offset(y: isDragging ? dragOffsetY : 0)
-                            .zIndex(isDragging ? 100 : 0)
-                            .shadow(
-                                color: Color.black.opacity(isDragging ? 0.55 : 0),
-                                radius: isDragging ? 22 : 0,
-                                y: isDragging ? 12 : 0
-                            )
-                            .animation(.spring(response: 0.24, dampingFraction: 0.84), value: isDragging)
-                            .contextMenu {
-                                if canEditRows {
-                                    Button {
-                                        hapticCount += 1
-                                        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                                            editor.moveToTop(id: row.id)
-                                        }
-                                    } label: {
-                                        Label(.homeCustomizeMoveToTop, systemImage: "arrow.up.to.line")
-                                    }
-
-                                    Button {
-                                        hapticCount += 1
-                                        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                                            editor.moveToBottom(id: row.id)
-                                        }
-                                    } label: {
-                                        Label(.homeCustomizeMoveToBottom, systemImage: "arrow.down.to.line")
-                                    }
-
-                                    Button {
-                                        hapticCount += 1
-                                        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                                            editor.setHidden(true, id: row.id)
-                                        }
-                                    } label: {
-                                        Label(.homeCustomizeHideRow, systemImage: "eye.slash")
-                                    }
-
-                                    if row.isCustom {
-                                        Divider()
-                                        Button(role: .destructive) {
-                                            hapticCount += 1
-                                            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                                                editor.removeCustomRow(id: row.id)
-                                            }
-                                        } label: {
-                                            Label(.homeCustomizeDeleteRow, systemImage: "trash")
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .animation(.spring(response: 0.26, dampingFraction: 0.84), value: editor.visibleRows.map(\.id))
-                }
-
-                // Collapsible dimmed Hidden Rows section
-                if !editor.hiddenRows.isEmpty {
-                    VStack(spacing: 8) {
-                        Button {
-                            hapticCount += 1
-                            withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
-                                isHiddenExpanded.toggle()
-                            }
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "eye.slash")
-                                    .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(Color.siloSecondaryText)
-                                Text(.homeCustomizeHiddenRows(LocaleFormat.integer(editor.hiddenRows.count, locale: locale)))
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(Color.siloSecondaryText)
-                                Spacer()
-                                Image(systemName: isHiddenExpanded ? "chevron.up" : "chevron.down")
-                                    .font(.caption.weight(.bold))
-                                    .foregroundStyle(Color.siloSecondaryText)
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 11)
-                            .background(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(Color.white.opacity(0.05))
-                            )
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-
-                        if isHiddenExpanded {
-                            ForEach(editor.hiddenRows) { row in
-                                ShelfStripCard(
-                                    row: row,
-                                    resolved: sectionLookup[row.id],
-                                    isHidden: true,
-                                    isDragging: false,
-                                    showsDragHandle: false,
-                                    isInteractive: canEditRows,
-                                    onToggleVisibility: {
-                                        guard canEditRows else { return }
-                                        hapticCount += 1
-                                        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                                            editor.setHidden(false, id: row.id)
-                                        }
-                                    }
-                                )
-                                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                                .onTapGesture {
-                                    guard canEditRows else { return }
-                                    hapticCount += 1
-                                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                                        editor.setHidden(false, id: row.id)
-                                    }
-                                }
-                                .contextMenu {
-                                    if canEditRows {
-                                        Button {
-                                            hapticCount += 1
-                                            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                                                editor.setHidden(false, id: row.id)
-                                            }
-                                        } label: {
-                                            Label(.homeCustomizeShowRow, systemImage: "eye")
-                                        }
-                                        if row.isCustom {
-                                            Divider()
-                                            Button(role: .destructive) {
-                                                hapticCount += 1
-                                                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                                                    editor.removeCustomRow(id: row.id)
-                                                }
-                                            } label: {
-                                                Label(.homeCustomizeDeleteRow, systemImage: "trash")
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .padding(.top, 18)
-                }
-
-                // Bottom breathing room for the floating glass pill bar + tab bar.
-                Color.clear
-                    .frame(height: isStandaloneScreen ? 110 : 172)
-            }
-            .padding(.horizontal, 16)
-        }
-        .scrollPosition($scrollPosition)
-        .onScrollGeometryChange(for: ShelfScrollMetrics.self) { geo in
-            let offsetY = max(0, geo.contentOffset.y + geo.contentInsets.top)
-            let maxOffsetY = max(
-                0,
-                geo.contentSize.height - geo.containerSize.height + geo.contentInsets.top + geo.contentInsets.bottom
-            )
-            return ShelfScrollMetrics(
-                offsetY: offsetY,
-                maxOffsetY: maxOffsetY,
-                containerHeight: geo.containerSize.height,
-                topContentInset: geo.contentInsets.top,
-                bottomContentInset: geo.contentInsets.bottom
-            )
-        } action: { _, next in
-            scrollMetrics = next
-            if draggingRowId != nil {
-                reconcileDraggedRowPosition()
-            }
-        }
-        .coordinateSpace(name: "shelfViewportSpace")
-    }
-
-    private func handleDragChanged(_ value: DragGesture.Value, for row: APIv2ProfileSectionSetting) {
-        guard editor.phase == .loaded else { return }
-        if draggingRowId != row.id {
-            draggingRowId = row.id
-            dragAnchorContentY = value.startLocation.y + scrollMetrics.offsetY
-            dragStartHaptic += 1
-        }
-        dragFingerViewportY = value.location.y
-        reconcileDraggedRowPosition()
-        startAutoScrollLoopIfNeeded()
-    }
-
-    private func reconcileDraggedRowPosition() {
-        guard let rowId = draggingRowId else { return }
-        let pitch = max(measuredCardHeight, 56) + cardSpacing
-        let fingerContentY = dragFingerViewportY + scrollMetrics.offsetY
-        var deltaY = fingerContentY - dragAnchorContentY
-
-        while deltaY > pitch * 0.55 {
-            var swapped = false
-            withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
-                swapped = editor.swapVisibleDuringDrag(id: rowId, by: 1)
-            }
-            guard swapped else { break }
-            dragAnchorContentY += pitch
-            deltaY = fingerContentY - dragAnchorContentY
-            hapticCount += 1
-        }
-
-        while deltaY < -pitch * 0.55 {
-            var swapped = false
-            withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
-                swapped = editor.swapVisibleDuringDrag(id: rowId, by: -1)
-            }
-            guard swapped else { break }
-            dragAnchorContentY -= pitch
-            deltaY = fingerContentY - dragAnchorContentY
-            hapticCount += 1
-        }
-
-        dragOffsetY = deltaY
-    }
-
-    private func startAutoScrollLoopIfNeeded() {
-        guard autoScrollTask == nil, draggingRowId != nil else { return }
-        autoScrollTask = Task { @MainActor in
-            let clock = ContinuousClock()
-            var lastTick = clock.now
-            while !Task.isCancelled, draggingRowId != nil {
-                try? await Task.sleep(for: .milliseconds(16))
-                guard !Task.isCancelled, draggingRowId != nil else { break }
-                let now = clock.now
-                let elapsed = lastTick.duration(to: now)
-                lastTick = now
-                let dt = min(
-                    max(Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18, 0.004),
-                    0.05
-                )
-
-                let velocity = autoScrollVelocity()
-                guard velocity != 0 else { continue }
-
-                let currentY = scrollMetrics.offsetY
-                let nextY = min(max(currentY + velocity * dt, 0), scrollMetrics.maxOffsetY)
-                guard abs(nextY - currentY) > 0.25 else { continue }
-
-                scrollPosition.scrollTo(y: nextY)
-                scrollMetrics.offsetY = nextY
-                reconcileDraggedRowPosition()
-            }
-            autoScrollTask = nil
-        }
-    }
-
-    private func stopAutoScrollLoop() {
-        autoScrollTask?.cancel()
-        autoScrollTask = nil
-    }
-
-    /// Computes vertical auto-scroll velocity (pt/sec) when the dragged handle
-    /// enters the top or bottom edge zones of the viewport.
-    private func autoScrollVelocity() -> CGFloat {
-        guard let rowId = draggingRowId,
-              scrollMetrics.containerHeight > 0,
-              scrollMetrics.maxOffsetY > 0 else {
-            return 0
-        }
-
         let visible = editor.visibleRows
-        guard let index = visible.firstIndex(where: { $0.id == rowId }) else { return 0 }
+        let hidden = editor.hiddenRows
+        let sections = sectionLookup
+        return List {
+            customizeHeaderBanner
+                .padding(.top, topInset + 4)
+                .modifier(ShelfListRow())
 
-        let topTrigger = scrollMetrics.topContentInset + topInset + 88
-        let bottomClearance: CGFloat = scrollMetrics.bottomContentInset + (isStandaloneScreen ? 110 : 145)
-        let bottomTrigger = max(topTrigger + 40, scrollMetrics.containerHeight - bottomClearance)
-        let minSpeed: CGFloat = 140
-        let maxSpeed: CGFloat = 680
+            if let error = editor.saveError {
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.yellow)
+                    Text(verbatim: error)
+                        .font(.footnote)
+                        .foregroundStyle(Color.siloOnSurface)
+                    Spacer(minLength: 8)
+                    if editor.phase != .loaded {
+                        Button(.commonRetry) {
+                            Task { await editor.load() }
+                        }
+                        .font(.footnote.weight(.semibold))
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    }
+                }
+                .padding(12)
+                .background(Color.siloSurfaceVariant.opacity(0.9), in: RoundedRectangle(cornerRadius: 12))
+                .modifier(ShelfListRow())
+            }
 
-        if dragFingerViewportY < topTrigger, scrollMetrics.offsetY > 0 {
-            // Stop scrolling up once the row is already first and well above its slot.
-            if index == 0 && dragOffsetY < -24 { return 0 }
-            let depth = min(max((topTrigger - dragFingerViewportY) / max(topTrigger, 1), 0), 1)
-            let eased = depth * depth
-            return -(minSpeed + (maxSpeed - minSpeed) * eased)
+            if visible.isEmpty {
+                emptyVisibleCard(hasHiddenRows: !hidden.isEmpty)
+                    .modifier(ShelfListRow())
+            } else {
+                ForEach(visible) { row in
+                    shelfRow(row, resolved: sections[row.id], isHidden: false)
+                        .moveDisabled(!canEditRows || visible.count < 2)
+                }
+                .onMove { source, destination in
+                    guard canEditRows else { return }
+                    hapticCount += 1
+                    editor.moveVisible(fromOffsets: source, toOffset: destination)
+                }
+            }
+
+            if !hidden.isEmpty {
+                hiddenRowsButton(count: hidden.count)
+                    .padding(.top, 8)
+                    .modifier(ShelfListRow())
+
+                if isHiddenExpanded {
+                    ForEach(hidden) { row in
+                        shelfRow(row, resolved: sections[row.id], isHidden: true)
+                    }
+                }
+            }
         }
-
-        if dragFingerViewportY > bottomTrigger, scrollMetrics.offsetY < scrollMetrics.maxOffsetY {
-            // Stop scrolling down once the row is already last and well past its slot.
-            if index == visible.count - 1 && dragOffsetY > 24 { return 0 }
-            let zoneHeight = max(scrollMetrics.containerHeight - bottomTrigger, 1)
-            let depth = min(max((dragFingerViewportY - bottomTrigger) / zoneHeight, 0), 1)
-            let eased = depth * depth
-            return minSpeed + (maxSpeed - minSpeed) * eased
-        }
-
-        return 0
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .scrollIndicators(.hidden)
+        .contentMargins(.bottom, isStandaloneScreen ? 110 : 172, for: .scrollContent)
+        #if os(iOS)
+        .environment(\.editMode, $editMode)
+        #endif
     }
 
-    private func handleDragEnded() {
-        stopAutoScrollLoop()
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-            draggingRowId = nil
-            dragOffsetY = 0
+    private func hiddenRowsButton(count: Int) -> some View {
+        Button {
+            hapticCount += 1
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
+                isHiddenExpanded.toggle()
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "eye.slash")
+                    .font(.footnote.weight(.semibold))
+                Text(.homeCustomizeHiddenRows(LocaleFormat.integer(count, locale: locale)))
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Image(systemName: isHiddenExpanded ? "chevron.up" : "chevron.down")
+                    .font(.caption.weight(.bold))
+            }
+            .foregroundStyle(Color.siloSecondaryText)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
+            .contentShape(Rectangle())
         }
-        editor.commitDraggedOrder()
+        .buttonStyle(.plain)
     }
 
-    private func handleDragCancelled() {
-        stopAutoScrollLoop()
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-            draggingRowId = nil
-            dragOffsetY = 0
+    private func shelfRow(
+        _ row: APIv2ProfileSectionSetting, resolved: ResolvedSection?, isHidden: Bool
+    ) -> some View {
+        let toggleVisibility = {
+            guard canEditRows else { return }
+            hapticCount += 1
+            _ = withAnimation {
+                editor.setHidden(!isHidden, id: row.id)
+            }
         }
-        editor.cancelDraggedOrder()
+        return ShelfStripCard(
+            row: row,
+            resolved: resolved,
+            isHidden: isHidden,
+            isInteractive: canEditRows,
+            onToggleVisibility: toggleVisibility
+        )
+        .onTapGesture {
+            if isHidden { toggleVisibility() }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            deleteButton(for: row)
+        }
+        .accessibilityActions { deleteButton(for: row) }
+        .contextMenu {
+            if canEditRows {
+                if !isHidden {
+                    Button {
+                        hapticCount += 1
+                        _ = withAnimation { editor.moveToTop(id: row.id) }
+                    } label: {
+                        Label(.homeCustomizeMoveToTop, systemImage: "arrow.up.to.line")
+                    }
+                    Button {
+                        hapticCount += 1
+                        _ = withAnimation { editor.moveToBottom(id: row.id) }
+                    } label: {
+                        Label(.homeCustomizeMoveToBottom, systemImage: "arrow.down.to.line")
+                    }
+                }
+
+                Button(action: toggleVisibility) {
+                    Label(
+                        isHidden ? .homeCustomizeShowRow : .homeCustomizeHideRow,
+                        systemImage: isHidden ? "eye" : "eye.slash"
+                    )
+                }
+
+                if row.isCustom {
+                    Divider()
+                    deleteButton(for: row)
+                }
+            }
+        }
+        .modifier(ShelfListRow())
+    }
+
+    @ViewBuilder
+    private func deleteButton(for row: APIv2ProfileSectionSetting) -> some View {
+        if canEditRows, row.isCustom {
+            Button(role: .destructive) {
+                hapticCount += 1
+                _ = withAnimation { editor.removeCustomRow(id: row.id) }
+            } label: {
+                Label(.homeCustomizeDeleteRow, systemImage: "trash")
+            }
+        }
     }
 
     private var customizeHeaderBanner: some View {
@@ -568,15 +333,15 @@ struct IOSHomeCustomizeView: View {
         return AppLanguage.string(editor.scope == .home ? .homeCustomizeTitleHome : .homeCustomizeTitleLibrary, locale: locale)
     }
 
-    private var emptyVisibleCard: some View {
+    private func emptyVisibleCard(hasHiddenRows: Bool) -> some View {
         VStack(spacing: 8) {
             Image(systemName: "rectangle.stack.badge.plus")
                 .font(.title2)
                 .foregroundStyle(Color.siloSecondaryText)
-            Text(editor.hiddenRows.isEmpty ? .homeCustomizeEmptyNoRowsTitle : .homeCustomizeEmptyAllHiddenTitle)
+            Text(hasHiddenRows ? .homeCustomizeEmptyAllHiddenTitle : .homeCustomizeEmptyNoRowsTitle)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Color.siloOnSurface)
-            Text(editor.hiddenRows.isEmpty ? .homeCustomizeEmptyNoRowsBody : .homeCustomizeEmptyAllHiddenBody)
+            Text(hasHiddenRows ? .homeCustomizeEmptyAllHiddenBody : .homeCustomizeEmptyNoRowsBody)
                 .font(.caption)
                 .foregroundStyle(Color.siloSecondaryText)
         }
@@ -674,84 +439,28 @@ struct IOSHomeCustomizeView: View {
     }
 }
 
+private struct ShelfListRow: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+    }
+}
+
 // MARK: - Live Mini-Poster Filmstrip Card
 
 private struct ShelfStripCard: View {
-    private struct PreviewArtwork {
-        let url: String
-        let thumbhash: String?
-        let hidesSpoiler: Bool
-    }
-
     let row: APIv2ProfileSectionSetting
     let resolved: ResolvedSection?
     let isHidden: Bool
-    let isDragging: Bool
-    let showsDragHandle: Bool
     var isInteractive: Bool = true
     let onToggleVisibility: () -> Void
-    var onDragChanged: ((DragGesture.Value) -> Void)? = nil
-    var onDragEnded: (() -> Void)? = nil
-    var onDragCancelled: (() -> Void)? = nil
 
-    @GestureState private var isDragGestureActive = false
-    @State private var dragEndedNormally = false
     @Environment(\.locale) private var locale
 
-    private var effectiveTitle: String {
-        if let resolved {
-            let resolvedTitle = resolved.displayTitle(in: locale).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !resolvedTitle.isEmpty {
-                return resolvedTitle
-            }
-        }
-        return row.displayTitle
-    }
-
-    private var previewArtworks: [PreviewArtwork] {
-        guard let resolved else { return [] }
-        if resolved.holdsCollections {
-            return Array(resolved.collections.prefix(3)).compactMap { col in
-                guard let url = col.posterUrl, !url.isEmpty else { return nil }
-                return PreviewArtwork(url: url, thumbhash: col.posterThumbhash, hidesSpoiler: false)
-            }
-        }
-        let spoilers = EpisodeSpoilerPreferences.shared.settings
-        return Array(resolved.items.prefix(3)).compactMap { item in
-            let watchState = EpisodeWatchState(sectionItem: item)
-            if let poster = item.posterUrl, !poster.isEmpty {
-                let hides = item.isEpisodeItem && spoilers.hidesImage(for: watchState, isEpisodeStill: item.posterIsEpisodeStill)
-                return PreviewArtwork(
-                    url: poster,
-                    thumbhash: hides ? nil : item.posterThumbhash,
-                    hidesSpoiler: hides
-                )
-            }
-            if let backdrop = item.backdropUrl, !backdrop.isEmpty {
-                let hides = item.isEpisodeItem && spoilers.hidesImage(for: watchState, isEpisodeStill: item.backdropIsEpisodeStill)
-                return PreviewArtwork(
-                    url: backdrop,
-                    thumbhash: hides ? nil : item.backdropThumbhash,
-                    hidesSpoiler: hides
-                )
-            }
-            return nil
-        }
-    }
-
-    private var itemCountText: String? {
-        guard let resolved else { return nil }
-        let count = resolved.holdsCollections
-            ? resolved.collections.count
-            : (resolved.totalCount ?? resolved.items.count)
-        guard count > 0 else { return nil }
-        return AppLanguage.string(
-            .collectionsItemCount(count: count, LocaleFormat.groupedCount(count, locale: locale)),
-            locale: locale
-        )
-    }
-
     var body: some View {
+        let effectiveTitle = row.previewTitle(resolved: resolved, locale: locale)
         HStack(spacing: 12) {
             filmstripPreview
 
@@ -775,7 +484,7 @@ private struct ShelfStripCard: View {
                             )
                         )
 
-                    if let count = itemCountText {
+                    if let count = resolved?.previewItemCountText(locale: locale) {
                         Text(verbatim: count)
                             .font(.caption2)
                             .foregroundStyle(Color.siloSecondaryText)
@@ -801,60 +510,23 @@ private struct ShelfStripCard: View {
             .disabled(!isInteractive)
             .accessibilityLabel(isHidden ? .homeCustomizeA11YShowRow(effectiveTitle) : .homeCustomizeA11YHideRow(effectiveTitle))
 
-            if showsDragHandle, let onDragChanged, let onDragEnded {
-                Image(systemName: "line.3.horizontal")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(isDragging ? Color.white : Color.white.opacity(0.45))
-                    .frame(width: 34, height: 44)
-                    .contentShape(Rectangle())
-                    .highPriorityGesture(
-                        DragGesture(minimumDistance: 2, coordinateSpace: .named("shelfViewportSpace"))
-                            .updating($isDragGestureActive) { _, state, _ in
-                                state = true
-                            }
-                            .onChanged { value in
-                                dragEndedNormally = false
-                                onDragChanged(value)
-                            }
-                            .onEnded { _ in
-                                dragEndedNormally = true
-                                onDragEnded()
-                            }
-                    )
-                    .onChange(of: isDragGestureActive) { wasActive, active in
-                        if wasActive && !active && !dragEndedNormally {
-                            onDragCancelled?()
-                        }
-                    }
-                    .accessibilityLabel(.homeCustomizeA11YReorderRow(effectiveTitle))
-            }
         }
-        .padding(.leading, 12)
-        .padding(.trailing, showsDragHandle ? 8 : 12)
+        .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(
-                    isDragging
-                        ? Color.siloSurfaceVariant
-                        : Color.white.opacity(isHidden ? 0.035 : 0.075)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(
-                            isDragging
-                                ? Color.white.opacity(0.34)
-                                : Color.white.opacity(isHidden ? 0.06 : 0.12),
-                            lineWidth: isDragging ? 1.25 : 0.75
-                        )
-                )
-        )
+        .background {
+            RoundedRectangle(cornerRadius: 16)
+                .fill(Color.white.opacity(isHidden ? 0.035 : 0.075))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 16)
+                        .strokeBorder(Color.white.opacity(isHidden ? 0.06 : 0.12), lineWidth: 0.75)
+                }
+        }
         .opacity(isHidden ? 0.62 : 1.0)
     }
 
     @ViewBuilder
     private var filmstripPreview: some View {
-        let art = previewArtworks
+        let art = resolved?.previewArtworks(limit: 3) ?? []
         if art.isEmpty {
             ZStack {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -1216,7 +888,7 @@ struct IOSHomeSectionsSettingsView: View {
     private func loadLibrariesAndCurrentArtwork() async {
         librariesLoadGeneration += 1
         let myGen = librariesLoadGeneration
-        let startIdentity = SeekIntervalPreferences.activeRequestIdentity()
+        let startIdentity = HTTPRequestIdentity.activeProfile()
         librariesError = nil
         async let homeArtwork: Void = loadArtwork(for: .home)
         for attempt in 0..<3 {
@@ -1225,7 +897,7 @@ struct IOSHomeSectionsSettingsView: View {
                 let response = try await StartupContentPrefetcher.fetchUserLibraries(reusingRecent: false)
                 guard !Task.isCancelled,
                       librariesLoadGeneration == myGen,
-                      SeekIntervalPreferences.activeRequestIdentity() == startIdentity else { break }
+                      HTTPRequestIdentity.activeProfile() == startIdentity else { break }
                 if ResponseCache.shared.wasInvalidated(CacheKey.userLibraries, after: startToken) {
                     if attempt < 2 { continue }
                     if libraries.isEmpty {
@@ -1240,7 +912,7 @@ struct IOSHomeSectionsSettingsView: View {
                 guard !(error is CancellationError),
                       !Task.isCancelled,
                       librariesLoadGeneration == myGen,
-                      SeekIntervalPreferences.activeRequestIdentity() == startIdentity else { break }
+                      HTTPRequestIdentity.activeProfile() == startIdentity else { break }
                 if ResponseCache.shared.wasInvalidated(CacheKey.userLibraries, after: startToken) {
                     if attempt < 2 { continue }
                     if libraries.isEmpty {
@@ -1259,7 +931,7 @@ struct IOSHomeSectionsSettingsView: View {
         if loadedSectionsByScope[scope] != nil { return }
         let myGen = (artworkLoadGeneration[scope] ?? 0) + 1
         artworkLoadGeneration[scope] = myGen
-        let startIdentity = SeekIntervalPreferences.activeRequestIdentity()
+        let startIdentity = HTTPRequestIdentity.activeProfile()
         let cacheKey: String = switch scope {
         case .home: CacheKey.homeSections
         case .library(let libraryId): CacheKey.librarySections(libraryId)
@@ -1283,7 +955,7 @@ struct IOSHomeSectionsSettingsView: View {
             }
             guard !Task.isCancelled,
                   artworkLoadGeneration[scope] == myGen,
-                  SeekIntervalPreferences.activeRequestIdentity() == startIdentity else { return }
+                  HTTPRequestIdentity.activeProfile() == startIdentity else { return }
             guard let sections else { return }
             if !ResponseCache.shared.wasInvalidated(cacheKey, after: startToken) {
                 loadedSectionsByScope[scope] = sections

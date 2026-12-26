@@ -27,12 +27,17 @@ enum PlayerStallPresentation {
     /// start). It set the loading state itself and owns it until the
     /// replacement load reports its own phase, so buffered playback from the
     /// outgoing load does not clear it.
+    ///
+    /// `isOpening` is true until the load is open. The app plays only then,
+    /// so the engine counts as paused as soon as it could play, while the load
+    /// still waits for the TV to change its display mode.
     static func isLoading(
         phase: PlaybackPhase,
         isPlaying: Bool,
         playheadMovedAt: ContinuousClock.Instant?,
         bufferEmptySince: ContinuousClock.Instant? = nil,
         preparingReplacement: Bool = false,
+        isOpening: Bool = false,
         now: ContinuousClock.Instant
     ) -> Bool {
         switch phase {
@@ -45,7 +50,9 @@ enum PlayerStallPresentation {
             if playheadMovedAt.duration(to: now) >= frozenPlayheadThreshold { return true }
             guard let bufferEmptySince else { return false }
             return bufferEmptySince.duration(to: now) >= frozenPlayheadThreshold
-        case .idle, .playing, .paused, .seeking, .ended, .error:
+        case .paused:
+            return isOpening
+        case .idle, .playing, .seeking, .ended, .error:
             return false
         }
     }

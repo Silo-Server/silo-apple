@@ -8,6 +8,9 @@ import Foundation
 actor SiloAPI {
     static let shared = SiloAPI()
 
+    // The setting stores each have a different transport, but share this facade.
+    var contractFlights: [SettingsContractRead] = []
+
     /// Non-private so playback can build media requests on the same transport.
     let http: HTTPClient
     private let tokenStore: TokenStore
@@ -176,12 +179,8 @@ actor SiloAPI {
         do {
             let capabilities = try await apiV2Client.homeCapabilities(auth: auth)
             return (auth.account.serverId, capabilities.sectionItemLimitMax)
-        } catch let error as APIv2Error {
-            switch error {
-            case .serverUpdateRequired, .httpStatus(404): return (auth.account.serverId, nil)
-            case .problem(let problem) where problem.status == 404: return (auth.account.serverId, nil)
-            default: throw error
-            }
+        } catch let error as APIv2Error where error.indicatesMissingEndpoint {
+            return (auth.account.serverId, nil)
         }
     }
 
@@ -296,8 +295,18 @@ actor SiloAPI {
         return letters
     }
 
-    func itemDetail(contentId: String, libraryId: Int? = nil) async throws -> ItemDetail {
-        let auth = try await detailReadAuth()
+    func itemDetail(
+        contentId: String,
+        libraryId: Int? = nil,
+        owner: CapturedOrdinaryRequestAuth? = nil
+    ) async throws -> ItemDetail {
+        let auth: CapturedOrdinaryRequestAuth
+        if let owner {
+            guard await isCurrentOwner(owner) else { throw HTTPError.requestIdentityChanged }
+            auth = owner
+        } else {
+            auth = try await detailReadAuth()
+        }
         let item = try await apiV2Client.catalogItem(
             id: contentId, libraryId: libraryId.map(String.init),
             artwork: await artworkQuery(.detail), auth: auth
@@ -307,13 +316,29 @@ actor SiloAPI {
         return detail
     }
 
+    /// Synchronous snapshot of the active credential owner on this API client's token store.
+    nonisolated var ownerSnapshot: CredentialOwnerSnapshot {
+        tokenStore.ownerSnapshot
+    }
+
+    /// Synchronous snapshot of the active temporary handoff owner on this API client's token store, if any.
+    nonisolated var temporaryOwnerSnapshot: CredentialOwnerSnapshot? {
+        tokenStore.temporaryOwnerSnapshot
+    }
+
+    /// Captures the current request auth snapshot from this API client's token store.
+    func captureOrdinaryRequestAuth() async -> CapturedOrdinaryRequestAuth? {
+        await tokenStore.captureOrdinaryRequestAuth()
+    }
+
     /// The owner a write is sent for. Without one nothing is sent, which the
     /// error says, so the write reads as a definite failure.
     func captureMutationAuth() async throws -> CapturedOrdinaryRequestAuth {
         try await mutationAuth()
     }
 
-    private func mutationAuth() async throws -> CapturedOrdinaryRequestAuth {
+    private func mutationAuth(_ supplied: CapturedOrdinaryRequestAuth? = nil) async throws -> CapturedOrdinaryRequestAuth {
+        if let supplied { return supplied }
         guard let auth = await tokenStore.captureOrdinaryRequestAuth() else {
             throw APIv2OwnerChangedBeforeDispatch()
         }
@@ -339,29 +364,61 @@ actor SiloAPI {
     /// `includeTechnical` the server skips the file-derived resolution /
     /// audio / subtitle facets. Facets follow the profile's library access,
     /// so the read is refused if the owner changed while it was in flight.
-    func catalogFilters(libraryId: Int?, includeTechnical: Bool = true) async throws -> APIv2CatalogFilters {
+    func catalogFilters(
+        libraryId: Int?, source: String? = nil, includeTechnical: Bool = true
+    ) async throws -> APIv2CatalogFilters {
         let auth = try await detailReadAuth()
         let filters = try await apiV2Client.catalogFilters(
-            libraryId: libraryId.map(String.init), includeTechnical: includeTechnical, auth: auth
+            libraryId: libraryId.map(String.init), source: source, includeTechnical: includeTechnical, auth: auth
         )
         try await requireCurrentOwner(auth)
         return filters
     }
 
-    func seasons(seriesId: String, libraryId: Int? = nil) async throws -> SeasonsResponse {
+    /// The series' seasons. Apple TV's season row shows labels only, so
+    /// there the posters are read only with `posters`: for the series
+    /// detail, whose missing and upcoming cards fall back to them. Other
+    /// platforms always read them.
+    func seasons(seriesId: String, libraryId: Int? = nil, posters: Bool = false) async throws -> SeasonsResponse {
         let auth = try await detailReadAuth()
         #if os(tvOS)
-        let includeArtwork: Bool? = false
+        let includeArtwork: Bool? = posters ? nil : false
         #else
         let includeArtwork: Bool? = nil
         #endif
         let seasons = try await apiV2Client.catalogSeasons(
             seriesId: seriesId, libraryId: libraryId.map(String.init),
-            artwork: await artworkQuery(.seasons), includeArtwork: includeArtwork, auth: auth
+            artwork: await artworkQuery(posters ? .seriesSeasons : .seasons), includeArtwork: includeArtwork,
+            auth: auth
         )
         let response = SeasonsResponse(seasons: try seasons.map { try Season(catalog: $0) })
         try await requireCurrentOwner(auth)
         return response
+    }
+
+    /// Whether the server lists a season's fileless episodes, and a
+    /// series' fileless seasons.
+    func unavailableEpisodesSupport() async throws -> UnavailableEpisodesSupport {
+        try await apiV2Client.unavailableEpisodesSupport()
+    }
+
+    /// The series' fileless seasons, missing or upcoming as of `today`.
+    func unavailableSeasons(seriesId: String, libraryId: Int? = nil, today: String) async throws -> [UnavailableSeason] {
+        try await apiV2Client.catalogUnavailableSeasons(
+            seriesId: seriesId, libraryId: libraryId.map(String.init), today: today,
+            artwork: await artworkQuery(.seasons))
+    }
+
+    /// The season's fileless episodes, upcoming and missing.
+    func unavailableEpisodes(seasonId: String, libraryId: Int? = nil) async throws -> [EpisodeListItem] {
+        let episodes = try await apiV2Client.catalogUnavailableEpisodes(
+            seasonId: seasonId, libraryId: libraryId.map(String.init), artwork: await artworkQuery(.episodes))
+        return try episodes.map { try EpisodeListItem(catalog: $0) }
+    }
+
+    /// What the season's missing cards offer to request.
+    func seasonRequestState(seasonId: String, libraryId: Int? = nil) async throws -> EpisodeGapSeasonRead {
+        try await apiV2Client.catalogRequestState(seasonId: seasonId, libraryId: libraryId.map(String.init))
     }
 
     func episodes(seriesId: String, seasonNumber: Int, libraryId: Int? = nil) async throws -> EpisodesResponse {
@@ -420,12 +477,8 @@ actor SiloAPI {
     private func catalogSearchFeatures(auth: CapturedOrdinaryRequestAuth) async throws -> CatalogSearchFeatures {
         do {
             return CatalogSearchFeatures(try await apiV2Client.catalogSearchCapabilities(auth: auth))
-        } catch let error as APIv2Error {
-            switch error {
-            case .serverUpdateRequired, .httpStatus(404): return CatalogSearchFeatures()
-            case .problem(let problem) where problem.status == 404: return CatalogSearchFeatures()
-            default: throw error
-            }
+        } catch let error as APIv2Error where error.indicatesMissingEndpoint {
+            return CatalogSearchFeatures()
         }
     }
 
@@ -461,13 +514,8 @@ actor SiloAPI {
                 id: contentId, libraryId: libraryId.map(String.init),
                 artwork: await artworkQuery(.detail), auth: auth
             )
-        } catch let error as APIv2Error {
-            // A server with box sets from before this read.
-            switch error {
-            case .serverUpdateRequired, .httpStatus(404): detail = nil
-            case .problem(let problem) where problem.status == 404: detail = nil
-            default: throw error
-            }
+        } catch let error as APIv2Error where error.indicatesMissingEndpoint {
+            detail = nil
         }
         try await requireCurrentOwner(auth)
         return detail
@@ -550,8 +598,8 @@ actor SiloAPI {
     /// `GET /api/v2/user/libraries`. The rows keep their numeric app IDs; a
     /// row whose ID is not a canonical positive integer fails the whole read
     /// rather than disappearing from the list.
-    func libraries() async throws -> LibrariesResponse {
-        let rows = try await apiV2Client.userLibraries()
+    func libraries(requestIdentity: HTTPRequestIdentity? = nil) async throws -> LibrariesResponse {
+        let rows = try await apiV2Client.userLibraries(expectedIdentity: requestIdentity)
         return LibrariesResponse(libraries: try rows.map(Library.init(v2:)))
     }
 
@@ -568,22 +616,21 @@ actor SiloAPI {
 
     // --- Personal data ---
 
-    /// The acting profile's whole favorites list, read page by page from
-    /// `/api/v2/favorites`. The screens filter it locally by media type.
-    func favorites() async throws -> CatalogResponse {
+    /// Whether the server lists Not interested titles. Throws on a server
+    /// that predates the feature, as on any failed read.
+    func offersNotInterested() async throws -> Bool {
         let auth = try await detailReadAuth()
-        let list = try await apiV2Client.personalListItems(
-            kind: .favorites, artwork: await artworkQuery(.lists), auth: auth
-        )
+        let offered = try await apiV2Client.offersNotInterested(auth: auth)
         try await requireCurrentOwner(auth)
-        return list
+        return offered
     }
 
-    /// The acting profile's whole watchlist from `/api/v2/watchlist`.
-    func watchlist() async throws -> CatalogResponse {
+    /// The acting profile's whole favorites, watchlist or Not interested
+    /// list, read page by page. The screens filter it locally by media type.
+    func personalList(_ kind: APIv2PersonalListKind) async throws -> CatalogResponse {
         let auth = try await detailReadAuth()
         let list = try await apiV2Client.personalListItems(
-            kind: .watchlist, artwork: await artworkQuery(.lists), auth: auth
+            kind: kind, artwork: await artworkQuery(.lists), auth: auth
         )
         try await requireCurrentOwner(auth)
         return list
@@ -614,23 +661,9 @@ actor SiloAPI {
     func collectionCapabilitiesIfSupported() async throws -> APIv2CollectionCapabilities? {
         do {
             return try await collectionCapabilities()
-        } catch let error as APIv2Error {
-            switch error {
-            case .serverUpdateRequired, .httpStatus(404): return nil
-            case .problem(let problem) where problem.status == 404: return nil
-            default: throw error
-            }
+        } catch let error as APIv2Error where error.indicatesMissingEndpoint {
+            return nil
         }
-    }
-
-    /// Every display card in a personal collection, read as catalog pages.
-    func collectionItems(collectionId: String) async throws -> CatalogResponse {
-        let auth = try await detailReadAuth()
-        let cards = try await apiV2Client.personalCollectionCards(
-            id: collectionId, artwork: await artworkQuery(.cards), auth: auth
-        )
-        try await requireCurrentOwner(auth)
-        return cards
     }
 
     /// `non_retryable`: dispatched once. A lost answer may still have created
@@ -639,13 +672,7 @@ actor SiloAPI {
         name: String,
         auth: CapturedOrdinaryRequestAuth? = nil
     ) async throws -> UserCollection {
-        let resolvedAuth: CapturedOrdinaryRequestAuth
-        if let auth {
-            resolvedAuth = auth
-        } else {
-            resolvedAuth = try await mutationAuth()
-        }
-        return try await apiV2Client.createCollection(name: name, auth: resolvedAuth)
+        return try await apiV2Client.createCollection(name: name, auth: try await mutationAuth(auth))
     }
 
     /// The canonical collection and the version an edit of it must send.
@@ -672,17 +699,11 @@ actor SiloAPI {
         position: Int = 0,
         auth: CapturedOrdinaryRequestAuth? = nil
     ) async throws {
-        let resolvedAuth: CapturedOrdinaryRequestAuth
-        if let auth {
-            resolvedAuth = auth
-        } else {
-            resolvedAuth = try await mutationAuth()
-        }
         try await apiV2Client.addItemToCollection(
             collectionId: collectionId,
             itemId: itemId,
             position: position,
-            auth: resolvedAuth
+            auth: try await mutationAuth(auth)
         )
     }
 
@@ -691,16 +712,10 @@ actor SiloAPI {
         itemId: String,
         auth: CapturedOrdinaryRequestAuth? = nil
     ) async throws {
-        let resolvedAuth: CapturedOrdinaryRequestAuth
-        if let auth {
-            resolvedAuth = auth
-        } else {
-            resolvedAuth = try await mutationAuth()
-        }
         try await apiV2Client.removeItemFromCollection(
             collectionId: collectionId,
             itemId: itemId,
-            auth: resolvedAuth
+            auth: try await mutationAuth(auth)
         )
     }
 
@@ -867,6 +882,13 @@ actor SiloAPI {
 
     // --- Profiles ---
 
+    func profileAvatarCatalog(locale: String) async -> [ProfileAvatarCatalog.Category] {
+        guard let catalog = try? await apiV2Client.profileAvatarCatalog(locale: locale), catalog.isValid else {
+            return ProfileAvatarCatalog.legacyCategories
+        }
+        return catalog.categories
+    }
+
     func listProfiles() async throws -> [UserProfile] {
         try await apiV2Client.householdProfiles()
     }
@@ -943,6 +965,17 @@ enum APIError: LocalizedError {
             return AppLanguage.string(.errorsAppleHttpStatus("\(code)"))
         case .unsupportedMedia(let message):
             return message
+        }
+    }
+}
+
+extension APIv2Error {
+    /// A legacy server or an absent optional route, never a transient failure.
+    var indicatesMissingEndpoint: Bool {
+        switch self {
+        case .serverUpdateRequired, .httpStatus(404): true
+        case .problem(let problem): problem.status == 404
+        default: false
         }
     }
 }

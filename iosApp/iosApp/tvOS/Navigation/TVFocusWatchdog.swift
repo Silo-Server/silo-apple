@@ -38,7 +38,7 @@ import UIKit
 /// watchdog exists to catch. `UIFocusSystem` is the only source of truth.
 enum TVFocusSystemProbe {
     @MainActor
-    private static var keyWindow: UIWindow? {
+    static var keyWindow: UIWindow? {
         UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .filter { $0.activationState == .foregroundActive }
@@ -58,6 +58,23 @@ enum TVFocusSystemProbe {
     static func focusedItem() -> UIFocusItem? {
         guard let window = keyWindow else { return nil }
         return UIFocusSystem.focusSystem(for: window)?.focusedItem
+    }
+
+    /// The focused item's frame in the key window.
+    @MainActor
+    static func focusedItemFrame() -> CGRect? {
+        guard let window = keyWindow, let item = focusedItem() else { return nil }
+        if let view = item as? UIView { return view.convert(view.bounds, to: window) }
+        guard let space = item.parentFocusEnvironment?.focusItemContainer?.coordinateSpace else { return nil }
+        return space.convert(item.frame, to: window)
+    }
+
+    /// The controller on top of the key window, which can present another.
+    @MainActor
+    static func topViewController() -> UIViewController? {
+        var top = keyWindow?.rootViewController
+        while let presented = top?.presentedViewController { top = presented }
+        return top
     }
 
     @MainActor

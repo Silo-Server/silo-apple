@@ -38,55 +38,64 @@ extension RequestState {
     }
 }
 
-extension RequestMediaResult {
-    /// Copy of this result with the request state implied by `record`,
-    /// when the record refers to the same title. Availability is
-    /// deliberately untouched — a mutation never changes what's in the
-    /// library.
-    func applying(_ record: MediaRequest) -> RequestMediaResult {
-        guard record.mediaType == mediaType, record.tmdbId == tmdbId else { return self }
-        return RequestMediaResult(
-            mediaType: mediaType,
-            tmdbId: tmdbId,
-            title: title,
-            year: year,
-            overview: overview,
-            posterPath: posterPath,
-            backdropPath: backdropPath,
-            releaseDate: releaseDate,
-            voteAverage: voteAverage,
-            availability: availability,
-            libraryContentId: libraryContentId,
-            request: RequestState(from: record)
-        )
-    }
-}
-
 extension Array where Element == RequestMediaResult {
-    /// Patch every element that matches the mutated request.
+    /// A mutation changes only the matching titles' request state, never
+    /// their library availability or artwork.
     mutating func applyRequestUpdate(_ record: MediaRequest) {
-        for index in indices {
-            self[index] = self[index].applying(record)
-        }
+        patchRequest(RequestState(from: record), mediaType: record.mediaType, tmdbId: record.tmdbId)
     }
 
     /// Patch every element for the title whose request state changed
     /// without a record of the user's own (a follow toggle).
     mutating func applyTitleState(_ update: RequestTitleStateUpdate) {
         for index in indices where self[index].mediaType == update.mediaType && self[index].tmdbId == update.tmdbId {
-            self[index].request = update.request
+            self[index].request = update.applying(to: self[index].request)
+        }
+    }
+
+    private mutating func patchRequest(_ state: RequestState, mediaType: RequestMediaType, tmdbId: Int) {
+        for index in indices where self[index].mediaType == mediaType && self[index].tmdbId == tmdbId {
+            self[index].request = state
         }
     }
 }
 
 /// A title's request state for the viewer changed without a request record
 /// of their own changing: they followed or unfollowed someone else's
-/// request. Carries the whole new state, so consumers replace, not merge.
+/// request. Only the server's full response can replace a card's state.
 struct RequestTitleStateUpdate: Equatable {
     /// Makes every publication distinct, so `.onChange` observers hear a
     /// toggle that lands on the same state as the previous one.
     private let publicationId = UUID()
     let mediaType: RequestMediaType
     let tmdbId: Int
-    let request: RequestState
+    /// DELETE returns no request. It clears the follow for the whole title,
+    /// even when the receiving page knows a different request for it.
+    let request: RequestState?
+    var followingOnly = false
+    /// A slow reply can arrive after a newer action on another screen.
+    var startedAt = ContinuousClock.now
+    let receivedAt = ContinuousClock.now
+
+    static func unfollowed(
+        mediaType: RequestMediaType, tmdbId: Int, startedAt: ContinuousClock.Instant = .now
+    ) -> Self {
+        Self(mediaType: mediaType, tmdbId: tmdbId, request: nil, startedAt: startedAt)
+    }
+
+    var following: Bool? {
+        if let request { return request.following }
+        return false
+    }
+
+    func applying(to current: RequestState) -> RequestState {
+        if let request {
+            guard followingOnly else { return request }
+            guard current.requestId == request.requestId else { return current }
+        }
+        guard current.requestedByViewer != true else { return current }
+        var updated = current
+        updated.following = following
+        return updated
+    }
 }

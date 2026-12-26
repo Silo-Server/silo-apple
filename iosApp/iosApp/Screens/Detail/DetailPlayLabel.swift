@@ -19,6 +19,16 @@ enum DetailPlayLabel {
         return PlaybackResumePoint.position(userData?.positionSeconds, duration: userData?.durationSeconds)
     }
 
+    static func resumeFraction(
+        _ userData: LeafItemUserData?,
+        shown: FileVersion? = nil,
+        in versions: [FileVersion] = []
+    ) -> Double? {
+        guard let position = resumePosition(userData, shown: shown, in: versions),
+              let duration = userData?.durationSeconds, duration.isFinite, duration > 0 else { return nil }
+        return position / duration
+    }
+
     /// "Resume" or "Play" for a movie or a single episode's own page.
     static func item(
         _ userData: LeafItemUserData?,
@@ -36,9 +46,10 @@ enum DetailPlayLabel {
         shown: FileVersion? = nil,
         in versions: [FileVersion] = []
     ) -> String {
+        // "Play S1·E4–E5" for a video that holds several episodes.
         let code = EpisodeLabel.text(
-            season: episode.seasonNumber, episode: episode.episodeNumber, style: .dotted,
-            labels: episodeLabels, airDate: episode.airDate
+            season: episode.seasonNumber, episode: episode.episodeNumber, end: episode.episodeNumberEnd,
+            style: .dotted, labels: episodeLabels, airDate: episode.airDate
         )
         return AppLanguage.string(resumePosition(episode.userData, shown: shown, in: versions) == nil
             ? .detailPlayEpisodeCode(code)

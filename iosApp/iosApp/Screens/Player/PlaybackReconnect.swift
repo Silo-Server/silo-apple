@@ -103,7 +103,7 @@ enum PlaybackReconnectPolicy {
             return status >= 500 || status == 408 || status == 429
         }
         var transport = error
-        if case HTTPError.network(let underlying) = error { transport = underlying }
+        if case HTTPError.network(let underlying, _) = error { transport = underlying }
         if let urlError = transport as? URLError { return urlError.code != .cancelled }
         if case HTTPError.network = error { return true }
         return false
@@ -232,6 +232,29 @@ enum PlaybackReconnectPolicy {
         return false
     }
 }
+
+#if os(tvOS)
+/// Time spent trying to play a stalled source without advancing. A source
+/// can be reconnecting for minutes while its buffered video plays normally.
+/// A pause or a pending seek starts a new grace period.
+struct PlaybackSourceStallTimer {
+    private var waitingSince: ContinuousClock.Instant?
+
+    mutating func expired(
+        waitingToPlay: Bool,
+        lastMovement: ContinuousClock.Instant?,
+        now: ContinuousClock.Instant
+    ) -> Bool {
+        guard waitingToPlay else {
+            waitingSince = nil
+            return false
+        }
+        let start = waitingSince ?? now
+        waitingSince = start
+        return max(start, lastMovement ?? start).duration(to: now) >= .seconds(15)
+    }
+}
+#endif
 
 /// What the player knows about the current transport's source: whether its
 /// reader stopped delivering, and a seek target the stream has not played
@@ -375,6 +398,13 @@ struct PlaybackReconnectCycle: Equatable {
         guard isActive || handoff != nil, position.isFinite else { return }
         self.position = max(0, position)
         handoff?.position = self.position
+    }
+
+    /// The last Play or Pause while reconnecting, or while a plan is being
+    /// handed over, decides whether the new transport plays.
+    mutating func updateResume(_ resume: Bool) {
+        guard isActive || handoff != nil else { return }
+        self.resume = resume
     }
 
     /// How far the viewer may have moved from what an attempt asked for

@@ -4,11 +4,14 @@ import Foundation
 enum AccountSwitchError: LocalizedError {
     case serverSwitchFailed
     case accountUnavailable
+    /// The server refused the account's saved login, before or during the
+    /// switch. The account stays saved, waiting to sign in again.
+    case signInRequired
 
     var errorDescription: String? {
         switch self {
         case .serverSwitchFailed: AppLanguage.string(.accountErrorSwitchServerFailed)
-        case .accountUnavailable: AppLanguage.string(.accountErrorNeedsSignIn)
+        case .accountUnavailable, .signInRequired: AppLanguage.string(.accountErrorNeedsSignIn)
         }
     }
 }
@@ -23,40 +26,83 @@ enum AccountSwitchError: LocalizedError {
 /// account's sign-out through `AuthService.signOut()`.
 @MainActor
 enum AccountSessions {
+    /// What an account switch reads and changes. Tests supply their own.
+    struct Stores {
+        var registry: ServerRegistry
+        var tokenStore: TokenStore
+        var httpClient: HTTPClient
+        var auth: AuthService
+        var accounts: AccountStore
+
+        static var live: Stores {
+            Stores(registry: .shared, tokenStore: .shared, httpClient: .shared, auth: .shared, accounts: .shared)
+        }
+
+        func needsSignIn(_ localAccountId: String, onServer serverId: String) -> Bool {
+            (try? accounts.account(localAccountId, onServer: serverId))?.isSignedIn == false
+        }
+    }
+
     /// Makes `localAccountId` on `serverId` the account requests use,
     /// switching server first when needed. No profile is selected after it.
     /// The server's push installation follows the account
     /// (`TokenStore.switchActiveAccount`).
-    static func switchTo(account localAccountId: String, onServer serverId: String) async throws {
-        guard !(await TokenStore.shared.hasTemporaryScope()) else {
+    ///
+    /// Requests go out as the destination account as soon as its server is
+    /// active, so the server can refuse its login at any point in here. Every
+    /// such refusal throws `AccountSwitchError.signInRequired`: the switch
+    /// can cancel the refresh that was refused before it reports the expiry
+    /// (`.siloSessionExpired`), so callers can't rely on that report. The
+    /// destination server can be active when this throws.
+    static func switchTo(account localAccountId: String, onServer serverId: String,
+                         using stores: Stores = .live) async throws {
+        guard !(await stores.tokenStore.hasTemporaryScope()) else {
             throw ProfileTransitionError.temporaryIdentityActive
         }
-        let registry = ServerRegistry.shared
+        let session = SessionConfiguration.shared
+        guard !session.switchingAccounts else { throw CancellationError() }
+        session.beginAccountSwitch()
+        defer { session.finishAccountSwitch() }
+        let registry = stores.registry
         if registry.activeServerId != serverId {
             guard await registry.switchTo(serverId: serverId) else { throw AccountSwitchError.serverSwitchFailed }
         }
         defer { AccountDirectory.shared.reload() }
         // Already the account requests send: nothing to switch. A server
         // whose account was just signed out loads none until one is chosen.
-        guard await TokenStore.shared.refreshAccountIdentity()?.localAccountId != localAccountId else { return }
-        guard let lease = await HTTPClient.shared.beginIdentityTransition() else { throw CancellationError() }
+        if await stores.tokenStore.refreshAccountIdentity()?.localAccountId != localAccountId,
+           !stores.needsSignIn(localAccountId, onServer: serverId) {
+            try await LiveTVStore.retiringStream(of: stores.tokenStore) {
+                try await select(account: localAccountId, onServer: serverId, using: stores)
+            }
+        }
+        guard !stores.needsSignIn(localAccountId, onServer: serverId) else { throw AccountSwitchError.signInRequired }
+    }
+
+    /// Selects another account on the active server under the HTTP identity gate.
+    private static func select(account localAccountId: String, onServer serverId: String,
+                               using stores: Stores) async throws {
+        guard let lease = await stores.httpClient.beginIdentityTransition() else { throw CancellationError() }
         #if os(iOS) || os(tvOS)
         DiagnosticsCoordinator.activeProfileWillChange()
         #endif
-        await HTTPClient.shared.cancelInFlightRequests()
-        let switched = await TokenStore.shared.switchActiveAccount(localAccountId: localAccountId)
+        await stores.httpClient.cancelInFlightRequests()
+        let switched = await stores.tokenStore.switchActiveAccount(localAccountId: localAccountId)
         if switched {
             // An account boundary is as hard as a server one: nothing cached
             // in memory for the previous account may show for this one. Its
             // saved snapshots stay, keyed by account.
-            AuthService.shared.clearCachesForAccountChange()
+            stores.auth.clearCachesForAccountChange()
         }
-        await HTTPClient.shared.endIdentityTransition(lease)
+        await stores.httpClient.endIdentityTransition(lease)
         #if os(iOS) || os(tvOS)
         DiagnosticsCoordinator.activeProfileDidChange()
         #endif
-        guard switched else { throw AccountSwitchError.accountUnavailable }
-        await registry.refreshFeaturesAfterGatedServerSwitch()
+        if switched {
+            await stores.registry.refreshFeaturesAfterGatedServerSwitch()
+        } else if !stores.needsSignIn(localAccountId, onServer: serverId) {
+            throw AccountSwitchError.accountUnavailable
+        }
     }
 
     /// Signs out of one saved account (spec §4.4): deletes its downloads and
@@ -71,6 +117,9 @@ enum AccountSessions {
         let tokenStore = TokenStore.shared
         guard !(await tokenStore.hasTemporaryScope()),
               let account = try? AccountStore.shared.account(localAccountId, onServer: serverId) else { return .refused }
+        let fence = AccountLocalData.beginRemoval(serverId: serverId, localAccountId: localAccountId)
+        var removed = false
+        defer { finishRemoval(fence, committed: removed) }
         await deleteLocalData(of: account)
 
         defer { AccountDirectory.shared.reload() }
@@ -79,7 +128,9 @@ enum AccountSessions {
         // Only a loaded session signs out through AuthService; a selected
         // account that needs to sign in again has none and signs out below.
         if await tokenStore.loadedAccountId(onServer: serverId) == localAccountId {
-            return await AuthService.shared.signOut(expecting: localAccountId).outcome
+            let outcome = await AuthService.shared.signOut(expecting: account).outcome
+            removed = outcome != .refused
+            return outcome
         }
 
         #if os(iOS)
@@ -91,13 +142,14 @@ enum AccountSessions {
             await ApplePushRegistrationCoordinator.shared.unregister(serverID: serverId, signingOutActiveAccount: true)
         }
         #endif
-        let result = await tokenStore.signOutInactiveAccount(localAccountId, onServer: serverId)
+        let result = await tokenStore.signOutInactiveAccount(account)
         guard result.durable else {
             #if os(iOS)
             if holdsPush { await ApplePushRegistrationCoordinator.shared.restore(serverID: serverId) }
             #endif
             return .refused
         }
+        removed = true
         ProfileLaunchPreferences.shared.clearRememberedProfile(forAccount: localAccountId)
         revoke(account)
         return .completed
@@ -110,13 +162,22 @@ enum AccountSessions {
     static func removeServer(_ serverId: String, onlyIf stillRemovable: (@MainActor () -> Bool)? = nil) async -> Bool {
         guard !(await TokenStore.shared.hasTemporaryScope()) else { return false }
         let accounts = (try? AccountStore.shared.accounts(onServer: serverId)) ?? []
+        let fences = accounts.map { AccountLocalData.beginRemoval(serverId: serverId, localAccountId: $0.localAccountId) }
         for account in accounts { await deleteLocalData(of: account) }
         let wasActive = ServerRegistry.shared.activeServerId == serverId
         let removed = await ServerRegistry.shared.remove(serverId: serverId, resolveFallbackProfile: wasActive,
                                                          onlyIf: stillRemovable)
+        for fence in fences { finishRemoval(fence, committed: removed) }
         if removed { accounts.forEach(revoke) }
         AccountDirectory.shared.reload()
         return removed
+    }
+
+    private static func finishRemoval(_ account: AccountScope, committed: Bool) {
+        AccountLocalData.endRemoval(account, committed: committed)
+        if !committed {
+            Task { await RequestsFeatureStore.shared.recheckAfterRefusedRemoval(account) }
+        }
     }
 
     /// Whether no account, signed in or waiting to sign in again, is saved

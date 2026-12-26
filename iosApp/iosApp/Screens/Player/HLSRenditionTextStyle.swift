@@ -13,19 +13,33 @@ import Foundation
 enum HLSRenditionTextStyle {
     /// Nil keeps AVPlayer on the device's own caption style, which is what an
     /// appearance that matches the system means.
-    static func rules(appearance: SubtitleAppearance, matchesSystemAppearance: Bool) -> [AVTextStyleRule]? {
+    static func rules(
+        appearance: SubtitleAppearance,
+        matchesSystemAppearance: Bool,
+        brightnessPercent: Int = SubtitleBrightness.maxPercent
+    ) -> [AVTextStyleRule]? {
         guard !matchesSystemAppearance else { return nil }
         let style = AetherSubtitleRenderStyle(appearance: appearance)
-        return AVTextStyleRule(textMarkupAttributes: attributes(for: style)).map { [$0] }
+        return AVTextStyleRule(
+            textMarkupAttributes: attributes(for: style, brightnessPercent: brightnessPercent)
+        ).map { [$0] }
     }
 
     /// The `CMTextMarkup` attributes for `style`.
-    static func attributes(for style: AetherSubtitleRenderStyle) -> [String: Any] {
+    static func attributes(
+        for style: AetherSubtitleRenderStyle,
+        brightnessPercent: Int = SubtitleBrightness.maxPercent
+    ) -> [String: Any] {
+        let scale = SubtitleBrightness.scale(forPercent: brightnessPercent)
         var attributes: [String: Any] = [
-            kCMTextMarkupAttribute_ForegroundColorARGB as String: argb(style.foreground, opacity: style.foregroundOpacity),
+            kCMTextMarkupAttribute_ForegroundColorARGB as String: argb(
+                style.foreground,
+                opacity: style.foregroundOpacity,
+                scale: scale
+            ),
             // No box is a transparent one, not AVPlayer's default backdrop.
             kCMTextMarkupAttribute_CharacterBackgroundColorARGB as String:
-                style.drawsBox ? argb(style.boxColor, opacity: style.boxOpacity) : [0.0, 0.0, 0.0, 0.0],
+                style.drawsBox ? argb(style.boxColor, opacity: style.boxOpacity, scale: scale) : [0.0, 0.0, 0.0, 0.0],
             // Percent of AVPlayer's own size, which Silo's default matches.
             kCMTextMarkupAttribute_RelativeFontSize as String:
                 100 * style.fontSizeAt1080Lines / SubtitleAppearance.default.fontSize.pointSize,
@@ -44,8 +58,8 @@ enum HLSRenditionTextStyle {
         return attributes
     }
 
-    private static func argb(_ color: AetherSubtitleRenderStyle.RGB, opacity: Double) -> [Double] {
-        [opacity, color.red, color.green, color.blue]
+    private static func argb(_ color: AetherSubtitleRenderStyle.RGB, opacity: Double, scale: Double) -> [Double] {
+        [opacity, color.red * scale, color.green * scale, color.blue * scale]
     }
 
     private static func edgeStyle(_ style: AetherSubtitleRenderStyle) -> String {

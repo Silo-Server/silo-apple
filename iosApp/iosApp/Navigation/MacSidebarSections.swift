@@ -30,24 +30,18 @@ struct MacSidebarSection: Identifiable, Equatable {
 ///
 /// The Libraries group lists every library the profile can open, in server
 /// order. Discover holds Search, For You, Requests (while the server has it
-/// enabled, after For You as on the web) and Calendar.
+/// enabled, after For You as on the web), Calendar and Live TV (while the
+/// server has TV channels on for the profile).
 func macSidebarSections(
     destinations: [MainTabDestination],
     libraries: [Library],
     showAudiobooks: Bool,
-    requestsEnabled: Bool = false
+    requestsEnabled: Bool = false,
+    liveTVEnabled: Bool = false
 ) -> [MacSidebarSection] {
     let libraryItems = libraries
         .filter { showAudiobooks || !$0.isAudiobookLibrary }
-        .map { library in
-            let icon = macSidebarIcon(for: library)
-            return MainTabDestination.library(
-                id: library.id,
-                label: library.name,
-                icon: icon.icon,
-                selectedIcon: icon.selectedIcon
-            )
-        }
+        .map(MainTabDestination.library(_:))
     // With no libraries known (none cached and the fetch failed, or a
     // profile with none), keep one Libraries row: its page loads the list
     // itself and reports back, which is the only way the sidebar recovers
@@ -61,6 +55,10 @@ func macSidebarSections(
             .map { $0 + 1 } ?? 1
         discoverItems.insert(.app(.requests), at: afterForYou)
     }
+    // Live TV closes the group, after Calendar, as on the web.
+    if liveTVEnabled {
+        discoverItems.append(.app(.liveTV))
+    }
     let yourStuffItems = destinations.filter { $0.id == .app(.downloads) }
 
     return [
@@ -69,18 +67,6 @@ func macSidebarSections(
         MacSidebarSection(id: .discover, items: discoverItems),
         MacSidebarSection(id: .yourStuff, items: yourStuffItems),
     ].filter { !$0.items.isEmpty }
-}
-
-/// Media-type icon for a library row. Mixed libraries match both the movie
-/// and series categories, so they are checked first.
-func macSidebarIcon(for library: Library) -> (icon: String, selectedIcon: String) {
-    if library.isMixedLibrary {
-        return (library.navigationIcon, library.selectedNavigationIcon)
-    }
-    if let category = LibraryMediaCategory.allCases.first(where: { $0.matches(library) }) {
-        return (category.navigationIcon, category.navigationIcon)
-    }
-    return (library.navigationIcon, library.selectedNavigationIcon)
 }
 
 /// The sidebar row to highlight for the page in view.
@@ -100,6 +86,8 @@ func macSidebarHighlight(
             return .app(.requests)
         case .search:
             return .app(.search)
+        case .liveTV:
+            return .app(.liveTV)
         default:
             continue
         }

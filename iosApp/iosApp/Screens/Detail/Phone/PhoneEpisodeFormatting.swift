@@ -21,14 +21,10 @@ enum PhoneEpisodeFormatting {
         locale: Locale = AppLanguage.formattingLocale
     ) -> String {
         episodeRailAccessibilityLabel(
-            seasonNumber: episode.seasonNumber,
-            episodeNumber: episode.episodeNumber,
-            title: episode.title,
-            metadata: EpisodeCardCaption.railMetadata(for: episode),
+            for: episode,
             isCurrent: isCurrent,
             isPlayed: episode.userData?.played == true,
             episodeLabels: episodeLabels,
-            airDate: episode.airDate,
             locale: locale
         )
     }

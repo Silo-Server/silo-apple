@@ -202,3 +202,22 @@ enum RelativeSeek {
         return max(0, raw)
     }
 }
+
+/// When a skip seeks right away, and how exactly it has to land.
+enum SkipBurst {
+    /// Taps closer together than this are one burst.
+    static let window: Duration = .milliseconds(350)
+    /// Seconds a skip may land from its target. A picture that starts its own
+    /// group of frames within this shows at once; the exact one can need
+    /// seconds of 4K decoded first.
+    static let landingTolerance = 1.0
+    /// How long after a skip the Apple TV controls still give the timeline
+    /// focus, so the next Left or Right skips again.
+    static let timelineHold: Duration = .seconds(1)
+
+    /// Screens that play together get a skip as a request, so its burst stays one.
+    static func seeksAtOnce(sinceLastSkip: Duration?, isScrubbing: Bool, playsTogether: Bool) -> Bool {
+        guard !isScrubbing, !playsTogether else { return false }
+        return sinceLastSkip.map { $0 >= window } ?? true
+    }
+}

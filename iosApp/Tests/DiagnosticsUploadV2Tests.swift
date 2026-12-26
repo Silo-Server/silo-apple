@@ -75,6 +75,8 @@ final class DiagnosticsUploadV2Tests: XCTestCase {
             HTTPError.network(underlying: URLError(.cannotConnectToHost))), .retryable("cannot_connect_to_host"))
         XCTAssertEqual(DiagnosticsAPI.nonRetryableFailure(
             HTTPError.network(underlying: URLError(.notConnectedToInternet))), .retryable("not_connected_to_internet"))
+        XCTAssertEqual(DiagnosticsAPI.nonRetryableFailure(
+            HTTPError.network(underlying: URLError(.timedOut), duringRefresh: true)), .retryable("timed_out"))
     }
 
     // MARK: - Decoding
@@ -151,6 +153,7 @@ final class DiagnosticsUploadV2Tests: XCTestCase {
                 keychain.withAudience(.currentUser).delete(key)
             }
             UserDefaults().removePersistentDomain(forName: name)
+            await MainActor.run { ConnectionMonitor.shared.noteServerResponded() }
         }
         let tokens = TokenStore(keychain: keychain, defaults: SharedDefaults(suite: suite, standard: suite))
         await tokens.switchActiveServer(serverId: Self.serverID)
@@ -279,6 +282,44 @@ final class DiagnosticsUploadV2Tests: XCTestCase {
             XCTAssertEqual(error, .deliveryUncertain)
         }
         XCTAssertEqual(stub.handler.requests.count, 1)
+    }
+
+    func testUploadCancelledDuringFailingRefreshIsRetryableNotUncertain() async throws {
+        stub.reset(chunkBytes: 4)
+        let (api, _, _) = try await makeHarness()
+        let header = Data(#"{"alg":"none"}"#.utf8).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+        let exp = Int(Date().addingTimeInterval(-60).timeIntervalSince1970)
+        let payload = Data(#"{"exp":\#(exp)}"#.utf8).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+        let saved = await tokens.saveTokens(accessToken: "\(header).\(payload).sig", refreshToken: "refresh")
+        XCTAssertTrue(saved)
+        let owner = try await api.captureOwner()
+
+        let (startedStream, startedCont) = AsyncStream<Void>.makeStream()
+        let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
+        stub.handler.route(StubURLProtocol.method("POST", path: "/api/v2/auth/refresh")) { _ in
+            startedCont.yield()
+            startedCont.finish()
+            for await _ in releaseStream { break }
+            throw URLError(.cannotConnectToHost)
+        }
+
+        let uploadTask = Task {
+            try await api.upload(manifestData: Data("{}".utf8), bundleData: Data("b".utf8), auth: owner)
+        }
+        for await _ in startedStream { break }
+        uploadTask.cancel()
+        releaseCont.yield()
+        releaseCont.finish()
+
+        do {
+            _ = try await uploadTask.value
+            XCTFail("cancelled upload must not succeed")
+        } catch let error as DiagnosticsUploadError {
+            XCTAssertEqual(error, .retryable("cancelled"))
+        }
+        XCTAssertEqual(stub.handler.requests.map(\.path), ["/api/v2/auth/refresh"])
     }
 
     // MARK: - Chunked upload

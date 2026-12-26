@@ -1,6 +1,9 @@
 import Foundation
 import OSLog
 import Synchronization
+#if canImport(UIKit)
+import UIKit
+#endif
 
 @Observable
 final class ProfileLaunchPreferences {
@@ -28,7 +31,9 @@ final class ProfileLaunchPreferences {
     ) {
         self.defaults = defaults
         self.persistenceOverride = persistenceOverride
-        let state = ProfileLaunchState.load(from: defaults)
+        var state = ProfileLaunchState.load(from: defaults)
+        // A clock set back to before someone left cannot tell how long that was.
+        if let left = state.backgroundedAt, left > .now { state.backgroundedAt = .distantPast }
         self.storedState = Mutex(state)
         _ = persist(state)
     }
@@ -71,19 +76,14 @@ final class ProfileLaunchPreferences {
     /// automatically from now on (Automatic); otherwise the TV keeps asking.
     @discardableResult
     func answerRememberOffer(remember: Bool) -> Bool {
-        update { state in
-            guard state.rememberOfferPending == true else { return true }
-            let previousState = state
+        save { state in
+            guard state.rememberOfferPending == true else { return .unchanged }
             state.rememberOfferPending = nil
             if remember {
                 state.behavior = .automatic
                 state.backgroundedAt = nil
             }
-            guard persist(state) else {
-                state = previousState
-                return false
-            }
-            return true
+            return .save
         }
     }
 
@@ -112,6 +112,12 @@ final class ProfileLaunchPreferences {
         state.requiresSelectionAfterBackground(at: now)
     }
 
+    /// A profile is active, nothing is playing, and the configured away
+    /// interval has already expired.
+    func awayTimeoutExpired(hasProfile: Bool, isPlaying: Bool, at now: Date = .now) -> Bool {
+        hasProfile && !isPlaying && requiresSelectionAfterBackground(at: now)
+    }
+
     @discardableResult
     func remember(
         profileID: String,
@@ -119,8 +125,7 @@ final class ProfileLaunchPreferences {
         accountEpoch: String,
         forAccount localAccountID: String
     ) -> Bool {
-        update { state in
-            let previousState = state
+        save { state in
             state.rememberedByAccountID[localAccountID] = RememberedProfile(
                 profileID: profileID,
                 requiredPINAtSelection: requiresPIN,
@@ -128,59 +133,74 @@ final class ProfileLaunchPreferences {
             )
             state.selectionRequiredAccountIDs.remove(localAccountID)
             state.backgroundedAt = nil
-            guard persist(state) else {
-                state = previousState
-                return false
-            }
-            return true
+            return .save
         }
     }
 
     /// Persist the start of a real background interval. Inactive transitions
-    /// such as alerts and Control Center never call this path.
+    /// such as alerts and Control Center never call this path. An already-
+    /// expired interval is kept intact so a later disconnect cannot reset the
+    /// lock clock forward. With `stillInUse`, playback or CarPlay keeps the
+    /// profile open for as long as this process lives.
     @discardableResult
-    func markBackgrounded(at date: Date = .now) -> Bool {
+    func markBackgrounded(at date: Date = .now, stillInUse: Bool = false) -> Bool {
         guard behavior != .automatic else {
             return clearBackgroundedAt()
         }
-        return update { state in
-            let previousState = state
-            state.backgroundedAt = date
-            guard persist(state) else {
-                state = previousState
-                return false
+        return save { state in
+            if state.requiresSelectionAfterBackground(at: date) {
+                return .unchanged
             }
-            return true
+            state.backgroundedAt = date
+            state.isUsedWhileAway = stillInUse
+            return .save
         }
     }
 
-    /// End the current away interval after a non-expired foreground return or
-    /// when background playback means the profile is still actively in use.
+    /// Playback or CarPlay uses the profile while nobody is back yet, so the
+    /// away interval stops running without losing its start. An expired
+    /// interval stays expired, and without one there is nothing to hold.
+    @discardableResult
+    func holdAwayInterval(at now: Date = .now) -> Bool {
+        save { state in
+            guard state.backgroundedAt != nil,
+                  !state.isUsedWhileAway,
+                  !state.requiresSelectionAfterBackground(at: now) else { return .unchanged }
+            state.isUsedWhileAway = true
+            return .save
+        }
+    }
+
+    /// Whether Silo has a window on screen, also under Control Center or a
+    /// system prompt. A push, a background refresh or CarPlay can start it
+    /// without one.
+    @MainActor
+    static var isAppOnScreen: Bool {
+        #if canImport(UIKit)
+        UIApplication.shared.connectedScenes.contains {
+            $0 is UIWindowScene && [.foregroundActive, .foregroundInactive].contains($0.activationState)
+        }
+        #else
+        true
+        #endif
+    }
+
+    /// End the current away interval once someone is back before it expired.
     @discardableResult
     func clearBackgroundedAt() -> Bool {
-        update { state in
-            guard state.backgroundedAt != nil else { return true }
-            let previousState = state
+        save { state in
+            guard state.backgroundedAt != nil else { return .unchanged }
             state.backgroundedAt = nil
-            guard persist(state) else {
-                state = previousState
-                return false
-            }
-            return true
+            return .save
         }
     }
 
     @discardableResult
     func markSelectionRequired(forAccount localAccountID: String) -> Bool {
-        update { state in
-            guard !state.selectionRequiredAccountIDs.contains(localAccountID) else { return true }
-            let previousState = state
+        save { state in
+            guard !state.selectionRequiredAccountIDs.contains(localAccountID) else { return .unchanged }
             state.selectionRequiredAccountIDs.insert(localAccountID)
-            guard persist(state) else {
-                state = previousState
-                return false
-            }
-            return true
+            return .save
         }
     }
 
@@ -195,18 +215,14 @@ final class ProfileLaunchPreferences {
     /// or replaced by a new sign-in.
     @discardableResult
     func clearRememberedProfile(forAccounts localAccountIDs: [String]) -> Bool {
-        update { state in
+        save { state in
             let previousState = state
             for localAccountID in localAccountIDs {
                 state.rememberedByAccountID.removeValue(forKey: localAccountID)
                 state.selectionRequiredAccountIDs.remove(localAccountID)
             }
-            guard state != previousState else { return true }
-            guard persist(state) else {
-                state = previousState
-                return false
-            }
-            return true
+            guard state != previousState else { return .unchanged }
+            return .save
         }
     }
 
@@ -235,8 +251,7 @@ final class ProfileLaunchPreferences {
               !accountEpoch.isEmpty else {
             return false
         }
-        return update { state in
-            let previousState = state
+        return save { state in
             state.rememberedByServerID[serverID] = RememberedProfile(
                 profileID: profileID,
                 requiredPINAtSelection: requiresPIN,
@@ -251,11 +266,7 @@ final class ProfileLaunchPreferences {
                 state.behavior = .automatic
                 state.rememberOfferPending = nil
             }
-            guard persist(state) else {
-                state = previousState
-                return false
-            }
-            return true
+            return .save
         }
     }
 
@@ -266,9 +277,8 @@ final class ProfileLaunchPreferences {
     /// not be saved.
     @discardableResult
     func adoptLegacyServerMemory(owners: [String: String]) -> Bool {
-        update { state in
-            guard !state.rememberedByServerID.isEmpty || !state.selectionRequiredServerIDs.isEmpty else { return true }
-            let previousState = state
+        save { state in
+            guard !state.rememberedByServerID.isEmpty || !state.selectionRequiredServerIDs.isEmpty else { return .unchanged }
             for (serverID, remembered) in state.rememberedByServerID {
                 guard let owner = owners[serverID], state.rememberedByAccountID[owner] == nil else { continue }
                 state.rememberedByAccountID[owner] = remembered
@@ -278,10 +288,20 @@ final class ProfileLaunchPreferences {
             }
             state.rememberedByServerID = [:]
             state.selectionRequiredServerIDs = []
-            guard persist(state) else {
-                state = previousState
-                return false
-            }
+            return .save
+        }
+    }
+
+    private enum WriteDecision { case save, unchanged }
+
+    /// Apply a proposed change only after the write succeeds. A no-op
+    /// succeeds without touching storage.
+    private func save(_ change: (inout ProfileLaunchState) -> WriteDecision) -> Bool {
+        update { state in
+            var proposed = state
+            guard change(&proposed) == .save else { return true }
+            guard persist(proposed) else { return false }
+            state = proposed
             return true
         }
     }
@@ -315,3 +335,19 @@ final class ProfileLaunchPreferences {
         }
     }
 }
+
+#if os(iOS)
+extension ProfileLaunchPreferences {
+    /// A channel started or stopped, perhaps with the app in the background,
+    /// where views do not hear of it. Time spent playing is not time away.
+    @MainActor
+    func noteChannelPlayback(isPlaying: Bool) {
+        guard AuthService.shared.profileId != nil else { return }
+        if isPlaying {
+            holdAwayInterval()
+        } else if !SessionBootstrap.shared.isCarPlayAuthenticated, !Self.isAppOnScreen {
+            markBackgrounded(at: .now)
+        }
+    }
+}
+#endif

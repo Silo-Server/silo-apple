@@ -79,9 +79,7 @@ extension APIv2Client {
         guard request.isValid, cursor == nil || request.batchId != nil else {
             throw DownloadRegistryError.invalidRequest
         }
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
-        let body = try encoder.encode(request)
+        let body = try Self.snakeCaseEncoder.encode(request)
         var query: [String: String] = [:]
         if request.batchId != nil { query["limit"] = String(Self.downloadRegistryPageLimit) }
         if let cursor { query["cursor"] = cursor }
@@ -286,7 +284,9 @@ extension APIv2Client {
         case HTTPError.requestIdentityChanged, HTTPError.serverUrlNotConfigured,
              HTTPError.invalidURL, is EncodingError:
             return .notApplied
-        case HTTPError.network(let underlying as URLError) where neverConnected.contains(underlying.code):
+        case HTTPError.network(_, true):
+            return .notApplied
+        case HTTPError.network(let underlying as URLError, false) where neverConnected.contains(underlying.code):
             return .notApplied
         default:
             // Includes an owner change noticed on the way back and an answer

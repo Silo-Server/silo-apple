@@ -10,6 +10,8 @@ enum APIv2CatalogRead {
         let posterIsEpisodeStill: Bool?
         let backdropIsEpisodeStill: Bool?
         let airDate: String?
+        let airTime: String?
+        let airTimezone: String?
         let audiobook: AudiobookDetailExtension?
         let backdropThumbhash: String?
         @ArtworkURL var backdropUrl: String?
@@ -30,11 +32,13 @@ enum APIv2CatalogRead {
         let episodeLabels: String?
         let extras: [ItemExtraInfo]?
         let firstAirDate: String?
+        let folderPaths: [String]?
         let genres: [String]
         let imdbId: String?
         let intro: Marker?
         let isSpecials: Bool?
         let lastAirDate: String?
+        let lockedFields: [Int]?
         @ArtworkURL var logoUrl: String?
         /// Localized fields ("overview", "tagline") machine-translated by AI.
         let machineTranslatedFields: [String]?
@@ -109,6 +113,9 @@ enum APIv2CatalogRead {
         let airDate: String?
         let contentId: String
         let episodeNumber: Int64
+        /// The last episode this row's video plays (a multi-episode file);
+        /// absent for a single episode.
+        let episodeNumberEnd: Int64?
         let files: [EpisodeFile]?
         let imdbId: String?
         let machineTranslatedFields: [String]?
@@ -116,12 +123,23 @@ enum APIv2CatalogRead {
         let pendingTranslationLanguage: String?
         let runtime: Int64
         let seasonNumber: Int64
+        /// The later episodes the row's video also plays, in order. The
+        /// season list leaves them out as rows of their own.
+        let spannedEpisodes: [SpannedEpisode]?
         let stillThumbhash: String?
         @ArtworkURL var stillUrl: String?
         let title: String
         let tmdbId: String?
         let tvdbId: String?
         let userData: WatchRollup?
+    }
+
+    struct SpannedEpisode: Decodable {
+        let contentId: String
+        let episodeNumber: Int64
+        let machineTranslatedFields: [String]?
+        let overview: String?
+        let title: String
     }
 
     struct Person: Decodable {
@@ -479,6 +497,7 @@ enum APIv2CatalogRead {
         let frameRate: String?
         let hdr10Plus: Bool?
         let height: Int64?
+        let interlaced: Bool?
         let level: Int64?
         let profile: String?
         let title: String?

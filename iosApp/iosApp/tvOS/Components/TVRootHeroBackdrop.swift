@@ -19,6 +19,19 @@ enum TVBackdropArtworkLayout {
             height: viewportHeight * heightFraction
         )
     }
+
+    /// The largest display scale the artwork is decoded at. At 2× a 16:9
+    /// hero decoded to about 2820 × 1590 px (18 MB); at 1.6× it lands on the
+    /// 2048 px ladder step and decodes to 2240 × 1260 px (11 MB). The fade
+    /// mask leaves only the top-right corner at full strength, so the
+    /// difference is not visible from the couch, and a few hero backdrops no
+    /// longer push every poster out of the memory cache on 3 GB Apple TVs.
+    /// Apple TV HD (1×) is unaffected.
+    static let maxDecodeScale: CGFloat = 1.6
+
+    static func decodeScale(forDisplayScale displayScale: CGFloat) -> CGFloat {
+        min(displayScale, maxDecodeScale)
+    }
 }
 
 /// Shared corner falloff for the root marquee and movie/series details.
@@ -51,6 +64,9 @@ struct TVBackdropArtworkFadeMask: View {
                 endPoint: .bottom
             )
         }
+        // The fade never changes, so draw the two gradients into one image
+        // instead of blending them again in every frame of an artwork fade.
+        .drawingGroup()
     }
 }
 
@@ -146,10 +162,28 @@ struct TVRootHeroBackdrop: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// The cache identity of the first artwork this page showed.
+    @State private var firstArtworkID: String?
+
     /// False until the first artwork has painted. The very first backdrop
     /// (cold entry, seeded before focus settles) should be there on frame
     /// one — only artwork→artwork swaps get the ambient crossfade.
-    @State private var hasDisplayedArtwork = false
+    private var hasDisplayedArtwork: Bool { firstArtworkID != nil }
+
+    /// A card's smaller decode may stand in for every artwork but the page's
+    /// first. A swap shows the next picture at once and its crossfade hides
+    /// the softness; the first has nothing to fade from and looks pixelated,
+    /// so it keeps the ThumbHash until the full decode is ready.
+    private func allowsSmallerDecode(for url: String) -> Bool {
+        guard let firstArtworkID else { return false }
+        return Self.artworkID(url) != firstArtworkID
+    }
+
+    /// The same for every signature of one artwork, so a refresh that
+    /// re-signs the first artwork's URL still counts as the first.
+    private static func artworkID(_ url: String) -> String {
+        URL(string: url).map(ArtworkCacheKey.imageID(for:)) ?? url
+    }
 
     /// Height of the full-width top scrim that keeps the menu bar legible over
     /// bright artwork.
@@ -158,8 +192,8 @@ struct TVRootHeroBackdrop: View {
     /// A framed cover's height. It sits in the top-right corner between the
     /// top menu and the row band, so it never reaches the rows.
     private static let coverHeight: CGFloat = 380
-    private static let coverTopInset: CGFloat = 170
-    private static let coverTrailingInset: CGFloat = 150
+    static let coverTopInset: CGFloat = 170
+    static let coverTrailingInset: CGFloat = 150
     static let coverCornerRadius: CGFloat = 14
 
     /// Where a framed cover sits on a `canvas`-sized screen. The ambient wash
@@ -178,7 +212,13 @@ struct TVRootHeroBackdrop: View {
         ZStack(alignment: .top) {
             Color.siloBackground
 
-            tintBackground
+            if AppleDecodeCapabilities.isAppleTVHD {
+                // The HD can blend a single sampled color without rendering
+                // the full-screen gradient, glow and dithering shader each frame.
+                if isVisible { tints.base.opacity(0.42) }
+            } else {
+                tintBackground
+            }
 
             if isVisible {
                 backdropImage
@@ -189,7 +229,7 @@ struct TVRootHeroBackdrop: View {
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .onChange(of: artworkURL, initial: true) { _, url in
-            if url?.isEmpty == false { hasDisplayedArtwork = true }
+            if firstArtworkID == nil, let url, !url.isEmpty { firstArtworkID = Self.artworkID(url) }
         }
     }
 
@@ -217,8 +257,10 @@ struct TVRootHeroBackdrop: View {
     @ViewBuilder
     private var backdropImage: some View {
         GeometryReader { geometry in
+            // Not from the geometry: the first layout after launch can be
+            // about 200 pt wide, which would start a thumbnail-size decode.
             let artworkSize = TVBackdropArtworkLayout.artworkSize(
-                forViewportWidth: geometry.size.width
+                forViewportWidth: TVBackdropArtworkLayout.viewportWidth
             )
 
             // The mask wraps the crossfading pair rather than each image, so
@@ -230,7 +272,9 @@ struct TVRootHeroBackdrop: View {
                         url: artworkURL,
                         thumbhash: artworkThumbhash,
                         targetSize: artworkSize,
-                        contentMode: .fill
+                        contentMode: .fill,
+                        maxDecodeScale: TVBackdropArtworkLayout.maxDecodeScale,
+                        showsSmallerDecodeWhileLoading: allowsSmallerDecode(for: artworkURL)
                     )
                     .id(artworkURL)
                     .transition(artworkTransition)
@@ -256,7 +300,7 @@ struct TVRootHeroBackdrop: View {
     /// inserted with `.identity` kept it when it was removed, so the first
     /// swap on a page blinked the old art out before the new one faded in.
     private var artworkTransition: AnyTransition {
-        guard !reduceMotion else { return .identity }
+        guard !reduceMotion, !AppleDecodeCapabilities.isAppleTVHD else { return .identity }
         let fade = AnyTransition.opacity.animation(.easeInOut(duration: crossfadeDuration))
         return .asymmetric(insertion: hasDisplayedArtwork ? fade : .identity, removal: fade)
     }
@@ -285,7 +329,7 @@ struct TVRootHeroBackdrop: View {
             .clipShape(RoundedRectangle(cornerRadius: Self.coverCornerRadius, style: .continuous))
     }
 
-    private static func coverSize(for aspect: MediaCardAspect) -> CGSize {
+    static func coverSize(for aspect: MediaCardAspect) -> CGSize {
         switch aspect {
         case .square: CGSize(width: coverHeight, height: coverHeight)
         case .poster: CGSize(width: coverHeight * 2 / 3, height: coverHeight)

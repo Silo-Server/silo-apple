@@ -1,4 +1,3 @@
-#if os(iOS) || os(tvOS)
 import SwiftUI
 
 enum WatchPartyPickerPurpose {
@@ -70,10 +69,14 @@ private struct WatchPartyMediaChoice: Hashable {
         contentId = episode.contentId
         type = "episode"
         title = series.title
+        // A multi-episode row keeps its first episode's title beside the
+        // range code ("S1·E4–E5 · Title").
         subtitle = Self.sentEpisodeLine(season: episode.seasonNumber, episode: episode.episodeNumber,
-                                        labels: series.episodeLabels, airDate: episode.airDate, title: episode.title)
+                                        end: episode.episodeNumberEnd, labels: series.episodeLabels,
+                                        airDate: episode.airDate, title: episode.title)
         shownSubtitle = Self.episodeLine(season: episode.seasonNumber, episode: episode.episodeNumber,
-                                         labels: series.episodeLabels, airDate: episode.airDate, title: episode.title)
+                                         end: episode.episodeNumberEnd, labels: series.episodeLabels,
+                                         airDate: episode.airDate, title: episode.title)
         posterURL = series.posterUrl
         posterIsEpisodeStill = false
         posterThumbhash = series.posterThumbhash
@@ -85,7 +88,7 @@ private struct WatchPartyMediaChoice: Hashable {
         if let runtime = MediaTextFormatting.runtime(minutes: episode.runtime) { facts = [runtime] }
         lobbyTitle = episode.title ?? AppLanguage.string(.detailEpisode(LocaleFormat.integer(episode.episodeNumber)))
         lobbySubtitle = Self.lobbyLine(series: series.title, season: episode.seasonNumber, episode: episode.episodeNumber,
-                                       labels: series.episodeLabels, airDate: episode.airDate)
+                                       end: episode.episodeNumberEnd, labels: series.episodeLabels, airDate: episode.airDate)
         runtimeMinutes = episode.runtime
     }
 
@@ -160,23 +163,26 @@ private struct WatchPartyMediaChoice: Hashable {
 
     /// "S1 · E2 · Title" on this page, or "Nov 20, 2026 · Title" for a
     /// date-labeled series (sports).
-    private static func episodeLine(season: Int, episode: Int, labels: String?, airDate: String?, title: String?) -> String {
-        EpisodeLabel.text(season: season, episode: episode, style: .watchPartyLine, labels: labels, airDate: airDate)
+    private static func episodeLine(season: Int, episode: Int, end: Int? = nil, labels: String?, airDate: String?,
+                                    title: String?) -> String {
+        EpisodeLabel.text(season: season, episode: episode, end: end, style: .watchPartyLine, labels: labels, airDate: airDate)
             + (title.map { " · \(AppLanguage.isolated($0))" } ?? "")
     }
 
     /// `episodeLine` as the party is sent it: in English (D44).
-    private static func sentEpisodeLine(season: Int, episode: Int, labels: String?, airDate: String?, title: String?) -> String {
+    private static func sentEpisodeLine(season: Int, episode: Int, end: Int? = nil, labels: String?, airDate: String?,
+                                        title: String?) -> String {
         AppLanguage.inEnglish {
-            EpisodeLabel.text(season: season, episode: episode, style: .caption, labels: labels, airDate: airDate)
+            EpisodeLabel.text(season: season, episode: episode, end: end, style: .caption, labels: labels, airDate: airDate)
         } + (title.map { " · \($0)" } ?? "")
     }
 
     /// "Series · S1:E2" under the episode's title in the lobby, or
     /// "Series · Nov 20, 2026" for a date-labeled series.
-    private static func lobbyLine(series: String, season: Int, episode: Int, labels: String?, airDate: String?) -> String {
+    private static func lobbyLine(series: String, season: Int, episode: Int, end: Int? = nil, labels: String?,
+                                  airDate: String?) -> String {
         "\(AppLanguage.isolated(series)) · "
-            + EpisodeLabel.text(season: season, episode: episode, style: .watchParty, labels: labels, airDate: airDate)
+            + EpisodeLabel.text(season: season, episode: episode, end: end, style: .watchParty, labels: labels, airDate: airDate)
     }
 }
 
@@ -206,7 +212,7 @@ private extension BrowseItem {
 
 private enum WatchPartyPickerDestination: Hashable {
     case series(BrowseItem)
-    case choice(WatchPartyMediaChoice)
+    case choice(WatchPartyMediaChoice, personal: Bool? = nil)
     case search
 }
 
@@ -234,24 +240,27 @@ struct WatchPartyMediaPicker: View {
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var loadID = UUID()
+    /// Set when a full load lands, so the page keeps its shelves when a
+    /// pushed page pops and SwiftUI restarts `.task`.
+    @State private var hasLoadedShelves = false
     @State private var destination: WatchPartyPickerDestination?
     /// Watchlist fallback for servers without the picker capability.
     @State private var watchlistItems: [BrowseItem] = []
     /// Discovery rows borrowed from Home (trending, curated…), personal rows removed.
     @State private var homeSections: [ResolvedSection] = []
     @State private var recentSeries: [BrowseItem] = []
+    @State private var resumeItems: [SectionItem] = []
+    @State private var savingVisibility = false
+    @State private var failedChange: WatchPartyVisibilityChange?
+    @State private var undoItem: WatchPartyVisibilityChange?
     #if os(tvOS)
-    private enum ChromeFocus: Hashable { case search, close }
+    private enum ChromeFocus: Hashable { case search, close, undo }
     /// Chrome-icon geometry copied from the top bar so the strip reads as
     /// the same bar Home sits under.
     private static let chromeIconSize: CGFloat = 27
     @FocusState private var chromeFocus: ChromeFocus?
     @State private var feedFocusRequest = 0
     #else
-    /// The chooser's own Continue Watching row. The server's "together" row
-    /// needs two members with progress, so a party of one would otherwise
-    /// have nothing to resume.
-    @State private var resumeItems: [SectionItem] = []
     @State private var search = SearchViewModel()
     @State private var uiCustomization = UICustomizationPreferences.shared
     @State private var searchGridWidth: CGFloat = 0
@@ -266,8 +275,9 @@ struct WatchPartyMediaPicker: View {
                 switch destination {
                 case .series(let item):
                     WatchPartyEpisodePicker(session: session, purpose: purpose, series: item, onComplete: { dismiss() })
-                case .choice(let choice):
-                    WatchPartyMediaChoiceView(session: session, purpose: purpose, choice: choice, onComplete: { dismiss() })
+                case .choice(let choice, let personal):
+                    WatchPartyMediaChoiceView(session: session, purpose: purpose, choice: choice, onComplete: { dismiss() },
+                                              onHide: personal.flatMap { hideAction(choice.contentId, personal: $0) })
                 case .search:
                     #if os(tvOS)
                     WatchPartySearchPage(purpose: purpose) { open($0) }
@@ -278,17 +288,91 @@ struct WatchPartyMediaPicker: View {
             }
             // The shelves load once per open. A re-keyed task would cancel the
             // in-flight picker read and the session's single-flight guard
-            // would then drop the retry.
-            .task { await loadShelves(reset: true) }
+            // would then drop the retry. Popping a pushed page restarts this
+            // task; it reloads only when the shelves aren't current.
+            .task { if !shelvesAreCurrent { await loadShelves(reset: true) } }
+            .onChange(of: session.pickerScope) { _, _ in
+                failedChange = nil
+                undoItem = nil
+            }
+            .onChange(of: recoveredChange) { _, change in
+                if let change { finishVisibility(change) }
+            }
+            .alert(Text(.watchPartyTitle), isPresented: Binding(
+                get: { failedChange != nil }, set: { if !$0 { failedChange = nil } }
+            ), presenting: failedChange) { change in
+                Button(.shellErrorViewTryAgain) { applyVisibility(change) }
+                Button(.commonCancel, role: .cancel) { }
+            } message: { _ in Text(.shellErrorGeneric) }
+    }
+
+    /// The last load landed, and the group picks it read are still there:
+    /// a rejoin clears them, and capabilities can arrive after the load.
+    private var shelvesAreCurrent: Bool {
+        hasLoadedShelves && (session.capabilities?.picker != true || session.picker != nil)
     }
 
     @ViewBuilder
     private var content: some View {
         #if os(tvOS)
         tvBody
+            .environment(\.watchPartyCardRemoval, hideAction)
         #else
         phoneBody
         #endif
+    }
+
+    private func hideAction(_ contentId: String, personal: Bool) -> (() -> Void)? {
+        guard session.hasUpgrades, let picker = session.picker else { return nil }
+        if personal && !resumeItems.contains(where: { $0.contentId == contentId }) { return nil }
+        let visible = WatchPartyVisibilityChange(id: contentId, personal: personal, hidden: false)
+        guard visible.matches(picker) else { return nil }
+        return { applyVisibility(.init(id: contentId, personal: personal, hidden: true)) }
+    }
+
+    private func applyVisibility(_ change: WatchPartyVisibilityChange) {
+        guard !savingVisibility, let scope = session.pickerScope else { return }
+        savingVisibility = true
+        Task {
+            defer { savingVisibility = false }
+            guard scope == session.pickerScope else { return }
+            let saved = await session.setVisibility(change)
+            guard scope == session.pickerScope else { return }
+            guard saved else {
+                failedChange = change
+                return
+            }
+            finishVisibility(change)
+        }
+    }
+
+    private var recoveredChange: WatchPartyVisibilityChange? {
+        guard let failedChange, let picker = session.picker, failedChange.matches(picker) else { return nil }
+        return failedChange
+    }
+
+    private func finishVisibility(_ change: WatchPartyVisibilityChange) {
+        failedChange = nil
+        if change.hidden {
+            undoItem = .init(id: change.id, personal: change.personal, hidden: false)
+            destination = nil
+        } else {
+            undoItem = nil
+        }
+    }
+
+    @ViewBuilder
+    private var undoAction: some View {
+        if let undoItem {
+            Button { applyVisibility(undoItem) } label: {
+                Label(.watchPartyNextUndo, systemImage: "arrow.uturn.backward")
+            }
+            .accessibilityHint(.watchPartyNextHidden)
+            #if os(tvOS)
+            .buttonStyle(WatchPartyButtonStyle(kind: .secondary))
+            .focused($chromeFocus, equals: .undo)
+            #endif
+        }
     }
 
     // MARK: - Shelves
@@ -302,7 +386,7 @@ struct WatchPartyMediaPicker: View {
     /// covered by the together rows or would leak one member's history, and
     /// per-library recently-added rows are replaced by the shelf's own.
     private static let skippedHomeSectionTypes: Set<String> = [
-        "recently_added", "recently_released", "new_to_library", "continue_watching", "next_up",
+        "recently_added", "recently_released", "new_to_library", "continue_watching", "in_progress", "next_up",
         "next_in_series", "watchlist", "favorites", "profile_activity_feed", "because_you_watched",
         "recommended_for_you", "similar_users_liked", "taste_match", "forgotten_favorites",
     ]
@@ -314,20 +398,24 @@ struct WatchPartyMediaPicker: View {
     private var sections: [ResolvedSection] {
         var sections: [ResolvedSection] = []
         if session.capabilities?.picker == true, let picker = session.picker {
-            let together = picker.continueTogether.filter { isPlayable($0.item) }.map { entry in
+            let together = picker.together.filter { isPlayable($0.item) }.map { entry in
                 SectionItem(browseItem: entry.item,
-                            positionSeconds: entry.members.compactMap(\.positionSeconds).max(),
-                            durationSeconds: entry.members.compactMap(\.durationSeconds).max())
+                            positionSeconds: entry.resumePositionSeconds ?? entry.members.compactMap(\.positionSeconds).max(),
+                            durationSeconds: entry.item.durationSeconds ?? entry.members.compactMap(\.durationSeconds).max() ?? entry.item.runtime.map { Double($0) * 60 })
             }
             if !together.isEmpty {
                 sections.append(section(Self.togetherSectionID, type: "watch_party_together", title: AppLanguage.string(.watchPartyPickerContinueTogether), items: together))
             }
         }
-        #if !os(tvOS)
-        if !resumeItems.isEmpty {
-            sections.append(section(Self.resumeSectionID, type: "continue_watching", title: AppLanguage.string(.homeSectionContinueWatching), items: resumeItems))
+        let privatePicks = resumeItems.filter { item in
+            session.picker?.hiddenPersonal?.contains(item.contentId) != true &&
+            sections.first?.items.contains(where: {
+                $0.contentId == item.contentId && ($0.positionSeconds ?? 0) == (item.positionSeconds ?? 0)
+            }) != true
         }
-        #endif
+        if !privatePicks.isEmpty {
+            sections.append(section(Self.resumeSectionID, type: "continue_watching", title: AppLanguage.string(.homeSectionContinueWatching), items: privatePicks))
+        }
         if session.capabilities?.picker == true, let picker = session.picker {
             let watchlist = picker.watchlistUnion.filter { isPlayable($0.item) }.map { SectionItem(browseItem: $0.item) }
             if !watchlist.isEmpty {
@@ -356,23 +444,30 @@ struct WatchPartyMediaPicker: View {
     }
 
     private func isPlayable(_ item: BrowseItem) -> Bool {
-        SiloMediaType.isMovieLibrary(item.type) || SiloMediaType.isSeries(item.type) || item.type == "episode"
+        SiloMediaType.isSeries(item.type) || WatchPartyLobbyPolicy.canResume(item.type)
     }
 
     private func browseItem(for contentId: String) -> BrowseItem? {
         if let hit = items.first(where: { $0.contentId == contentId }) { return hit }
         if let hit = recentSeries.first(where: { $0.contentId == contentId }) { return hit }
         if let hit = watchlistItems.first(where: { $0.contentId == contentId }) { return hit }
-        return session.picker?.continueTogether.first { $0.item.contentId == contentId }?.item
+        return session.picker?.together.first { $0.item.contentId == contentId }?.item
             ?? session.picker?.watchlistUnion.first { $0.item.contentId == contentId }?.item
     }
 
     /// Home rows come as `SectionItem`; lift one into a `BrowseItem` with
     /// `BrowseItem(sectionItem:)` so the confirmation page has facts and art.
     /// A resume episode goes straight to its confirmation.
-    private func openSection(_ item: SectionItem) {
-        if item.type == "episode" {
-            destination = .choice(WatchPartyMediaChoice(episode: item))
+    private func openSection(_ item: SectionItem, in sectionId: String?) {
+        let personal: Bool? = switch sectionId {
+        case Self.resumeSectionID: true
+        case Self.togetherSectionID: false
+        default: nil
+        }
+        if SiloMediaType.isEpisode(item.type) {
+            destination = .choice(WatchPartyMediaChoice(episode: item), personal: personal)
+        } else if personal != nil, !SiloMediaType.isSeries(item.type) {
+            destination = .choice(WatchPartyMediaChoice(item: BrowseItem(sectionItem: item)), personal: personal)
         } else if let browse = browseItem(for: item.contentId) {
             open(browse)
         } else {
@@ -398,7 +493,12 @@ struct WatchPartyMediaPicker: View {
                     focusRequest: feedFocusRequest,
                     isTopMenuFocused: chromeHasFocus,
                     onTopMenuFocusRequest: { chromeFocus = .search },
-                    onItemTap: { _, item in openSection(item) }
+                    onItemTap: { _, item, _ in
+                        // A shared and a private pick may have the same ID.
+                        // The shared card wins only at the same position.
+                        let source = shelves.first { $0.items.contains(item) }
+                        openSection(item, in: source?.id)
+                    }
                 )
             }
             tvChrome
@@ -410,16 +510,14 @@ struct WatchPartyMediaPicker: View {
         .ignoresSafeArea(edges: [.top, .horizontal])
         .toolbar(.hidden, for: .navigationBar)
         .onExitCommand { dismiss() }
-        // First row, first card owns focus on open, as on Home. The token is
-        // bumped whenever the section set changes identity so a late shelf
-        // (picker rows arrive after the catalog) re-claims the first card
-        // instead of leaving focus on whichever row mounted first.
-        .onAppear { if chromeFocus == nil { feedFocusRequest += 1 } }
+        // Claim focus only on first entry. A late row must not move a viewer
+        // who has already started browsing.
+        .onAppear { if chromeFocus == nil, !shelvesAreCurrent { feedFocusRequest += 1 } }
         .onChange(of: chromeFocus) { _, focus in
             if focus == nil { feedFocusRequest += 1 }
         }
-        .onChange(of: shelves.map(\.id)) { _, ids in
-            if !ids.isEmpty, chromeFocus == nil { feedFocusRequest += 1 }
+        .onChange(of: shelves.map(\.id)) { previous, ids in
+            if previous.isEmpty, !ids.isEmpty, chromeFocus == nil { feedFocusRequest += 1 }
         }
     }
 
@@ -433,6 +531,7 @@ struct WatchPartyMediaPicker: View {
                 .font(.system(size: SiloTheme.Skyline.tabLabelSize, weight: .semibold))
                 .foregroundStyle(Color.white)
             Spacer()
+            undoAction
             chromeIcon("magnifyingglass", label: .watchPartyPickerSearch, id: .search) { destination = .search }
             chromeIcon("xmark", label: .watchPartyPickerClose, id: .close) { dismiss() }
         }
@@ -478,7 +577,7 @@ struct WatchPartyMediaPicker: View {
 
     // MARK: - iOS
 
-    #if os(iOS)
+    #if !os(tvOS)
     private var isSearching: Bool {
         !search.query.trimmingCharacters(in: .whitespaces).isEmpty
     }
@@ -495,6 +594,8 @@ struct WatchPartyMediaPicker: View {
                     } else {
                         ForEach(shelves) { section in
                             phoneRow(section)
+                                .environment(\.watchPartyCardRemoval,
+                                             section.id == Self.togetherSectionID || section.id == Self.resumeSectionID ? hideAction : nil)
                         }
                     }
                 }
@@ -505,11 +606,12 @@ struct WatchPartyMediaPicker: View {
         .scrollDismissesKeyboard(.immediately)
         .siloPageBackground()
         .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.large)
+        .siloNavigationTitleDisplayMode(.large)
         .siloSearchable(text: $search.query, prompt: AppLanguage.string(.watchPartyPickerSearchHint))
         .onChange(of: search.query) { _, _ in search.onQueryChanged() }
         .onAppear { search.audiobooksEnabled = false }
         .toolbar {
+            ToolbarItem(placement: .primaryAction) { undoAction }
             ToolbarItem(placement: .cancellationAction) {
                 Button { dismiss() } label: { Image(systemName: "xmark") }
                     .accessibilityLabel(.watchPartyPickerClose)
@@ -528,11 +630,11 @@ struct WatchPartyMediaPicker: View {
                         // Home's own cards, so art, overlays and captions match it.
                         if isResume {
                             HomeStillCard(item: item, width: HomeFeedMetrics.stillWidth * scale,
-                                          onTap: { openSection(item) })
+                                          onTap: { openSection(item, in: section.id) })
                         } else {
                             HomePosterCard(item: item, width: HomeFeedMetrics.posterWidth * scale,
                                            showsProgress: section.id == Self.togetherSectionID,
-                                           onTap: { openSection(item) },
+                                           onTap: { openSection(item, in: section.id) },
                                            secondLineOverride: caption(for: item, in: section))
                         }
                     }
@@ -629,18 +731,24 @@ struct WatchPartyMediaPicker: View {
     /// next episode; other series open the season browser.
     private func open(_ item: BrowseItem) {
         if SiloMediaType.isSeries(item.type) {
-            if let nextUp = entry(for: item.contentId)?.nextUp {
+            if let shared = session.picker?.sharedHistory?.first(where: {
+                $0.item.seriesId == item.contentId
+            }) {
+                destination = .choice(WatchPartyMediaChoice(episode: SectionItem(browseItem: shared.item)))
+            } else if let nextUp = entry(for: item.contentId)?.nextUp {
                 destination = .choice(WatchPartyMediaChoice(series: item, nextUp: nextUp))
             } else {
                 destination = .series(item)
             }
+        } else if SiloMediaType.isEpisode(item.type) {
+            destination = .choice(WatchPartyMediaChoice(episode: SectionItem(browseItem: item)))
         } else {
             destination = .choice(WatchPartyMediaChoice(item: item))
         }
     }
 
     private func entry(for contentId: String) -> WatchPartyPickerEntry? {
-        let entries = (session.picker?.continueTogether ?? []) + (session.picker?.watchlistUnion ?? [])
+        let entries = (session.picker?.together ?? []) + (session.picker?.watchlistUnion ?? [])
         return entries.first { $0.item.contentId == contentId }
     }
 
@@ -657,16 +765,19 @@ struct WatchPartyMediaPicker: View {
         loadID = requestID
         isLoading = true
         errorMessage = nil
-        if reset { continuation = nil; items = [] }
+        if reset { continuation = nil; items = []; hasLoadedShelves = false }
         defer { if loadID == requestID { isLoading = false } }
+        // A failed picker read keeps the previous picker, so the shelves count
+        // as loaded only when this read succeeded, never from `session.picker`.
+        var pickerLoaded = true
         if reset {
             let usesPicker = session.capabilities?.picker == true
             let needsWatchlist = !usesPicker && watchlistItems.isEmpty
-            async let picker: Void = usesPicker ? session.refreshPicker() : ()
+            async let picker: Bool = usesPicker ? session.refreshPicker() : true
             async let watchlist: Void = needsWatchlist ? loadWatchlistFallback(roomId: roomId) : ()
             async let home: Void = loadHomeShelves(roomId: roomId)
             async let series: Void = loadRecentSeries(roomId: roomId)
-            _ = await (picker, watchlist, home, series)
+            (pickerLoaded, _, _, _) = await (picker, watchlist, home, series)
             guard !Task.isCancelled, roomId == session.room?.roomId, loadID == requestID else { return }
         }
         do {
@@ -678,8 +789,10 @@ struct WatchPartyMediaPicker: View {
                 result = try await SiloAPI.shared.apiV2Client.catalogPage(query: await Self.recentQuery(type: "movie"), auth: auth)
             }
             guard !Task.isCancelled, roomId == session.room?.roomId, loadID == requestID else { return }
-            if reset { items = result.value.items }
-            else {
+            if reset {
+                items = result.value.items
+                hasLoadedShelves = pickerLoaded
+            } else {
                 let existing = Set(items.map(\.contentId))
                 items.append(contentsOf: result.value.items.filter { !existing.contains($0.contentId) })
             }
@@ -722,11 +835,11 @@ struct WatchPartyMediaPicker: View {
             response = try? await StartupContentPrefetcher.fetchHomeSections()
         }
         guard let response, !Task.isCancelled, roomId == session.room?.roomId else { return }
-        #if !os(tvOS)
+        var seen = Set<String>()
         resumeItems = response.sections
-            .first(where: HomeFeed.isResume)?
-            .items.filter { SiloMediaType.isMovieLibrary($0.type) || $0.type == "episode" } ?? []
-        #endif
+            .filter { ["continue_watching", "in_progress", "next_up"].contains($0.sectionType.lowercased()) }
+            .flatMap(\.items)
+            .filter { WatchPartyLobbyPolicy.canResume($0.type) && seen.insert($0.contentId).inserted }
         homeSections = response.sections
             .filter { !Self.skippedHomeSectionTypes.contains($0.sectionType.lowercased()) }
             .compactMap { section in
@@ -831,15 +944,22 @@ private struct WatchPartyEpisodePicker: View {
     let onComplete: () -> Void
     @State private var seasons: [Season] = []
     @State private var episodes: [EpisodeListItem] = []
+    @State private var seasonHistory = WatchPartyMemberHistory()
     @State private var seasonNumber: Int?
     @State private var isLoading = true
     @State private var errorMessage: String?
     @State private var chosen: WatchPartyMediaChoice?
+    @State private var loadedSeasonNumber: Int?
+    @State private var selectionError: String?
     /// The app language, so a switch re-renders the resolved labels.
     @Environment(\.locale) private var locale
     #if os(tvOS)
     @State private var focusedEpisodeId: String?
     @FocusState private var focusedSeasonNumber: Int?
+    /// The page opens on the resume episode, as the series page opens on
+    /// Play. One-shot: cleared once the viewer reaches the season row or
+    /// chooses an episode, never by the rail's own focus claim.
+    @State private var opensOnResumeEpisode = true
     #endif
 
     private var spoilers: EpisodeSpoilerSettings { EpisodeSpoilerPreferences.shared.settings }
@@ -849,8 +969,39 @@ private struct WatchPartyEpisodePicker: View {
             .navigationDestination(item: $chosen) { choice in
                 WatchPartyMediaChoiceView(session: session, purpose: purpose, choice: choice, onComplete: onComplete)
             }
-            .task { await loadSeasons() }
-            .task(id: seasonNumber) { await loadEpisodes() }
+            .task { if seasons.isEmpty { await loadSeasons() } }
+            .task(id: seasonNumber) {
+                if seasonNumber != loadedSeasonNumber { await loadEpisodes() }
+            }
+            .task(id: historyQuery) { [query = historyQuery] in
+                let id = seasonHistory.begin(query)
+                guard let query else { return }
+                let history = await session.readMemberState(query)
+                guard !Task.isCancelled else { return }
+                seasonHistory.finish(history, request: id, current: historyQuery)
+            }
+            .alert(Text(.watchPartyTitle), isPresented: Binding(
+                get: { selectionError != nil }, set: { if !$0 { selectionError = nil } }
+            )) { } message: { Text(selectionError ?? "") }
+    }
+
+    /// Selecting an episode in a lobby only stages it. Keep confirmation
+    /// for votes and any action that would replace live playback.
+    private func pick(_ episode: EpisodeListItem) {
+        let choice = WatchPartyMediaChoice(series: series, episode: episode)
+        guard purpose == .select, session.room?.phase == .lobby,
+              session.capabilities?.stagedSelection == true else {
+            chosen = choice
+            return
+        }
+        guard !session.isBusy else { return }
+        Task {
+            if await session.stageEpisode(WatchPartySelection(contentId: choice.contentId), preview: choice.lobbyPreview) {
+                onComplete()
+            } else {
+                selectionError = session.errorMessage
+            }
+        }
     }
 
     @ViewBuilder
@@ -862,10 +1013,24 @@ private struct WatchPartyEpisodePicker: View {
         #endif
     }
 
-    /// The episode the viewer came from, else their own next episode in this
-    /// season, as on the series page.
+    /// The episode the viewer came from (the row whose video plays it, when it
+    /// is folded into one), else their own next episode in this season, as on
+    /// the series page.
     private var resumeEpisode: EpisodeListItem? {
-        episodes.first { $0.contentId == initialEpisodeId } ?? episodes.preferredResumeEpisode()
+        initialEpisodeId.flatMap { episodes.row(for: $0) } ?? episodes.preferredResumeEpisode()
+    }
+
+    // Read once for the season. Moving focus never sends a request.
+    private var historyQuery: WatchPartyMemberHistory.Query? {
+        session.memberHistoryQuery([resumeEpisode?.contentId].compactMap { $0 } + episodes.map(\.contentId))
+    }
+
+    private func memberSummary(for episode: EpisodeListItem) -> String? {
+        guard let item = seasonHistory.value(for: historyQuery)?.items.first(where: { $0.contentId == episode.contentId }) else { return nil }
+        return (session.room?.members ?? []).map { member in
+            let state = item.members.first { $0.userId == member.userId && $0.profileId == member.profileId }
+            return AppLanguage.isolated(member.displayName) + " · " + AppLanguage.string(watchPartyHistoryLabel(state))
+        }.joined(separator: "    ")
     }
 
     #if os(tvOS)
@@ -902,6 +1067,12 @@ private struct WatchPartyEpisodePicker: View {
                     Text(focusedEpisode.map(episodeLine) ?? (series.year.map { LocaleFormat.integer($0, locale: locale) } ?? ""))
                         .font(.system(size: WatchPartyMetrics.body, weight: .medium))
                         .foregroundStyle(Color.siloSecondaryText)
+                    if let focusedEpisode, let summary = memberSummary(for: focusedEpisode) {
+                        Text(summary)
+                            .font(.system(size: WatchPartyMetrics.caption, weight: .medium))
+                            .foregroundStyle(Color.siloOnSurface)
+                            .lineLimit(1)
+                    }
                     Text(focusedOverview)
                         .font(.system(size: WatchPartyMetrics.body))
                         .foregroundStyle(Color.siloSecondaryText)
@@ -920,6 +1091,7 @@ private struct WatchPartyEpisodePicker: View {
                                     isSelected: seasonNumber == season.seasonNumber,
                                     rendersFocusedAppearance: focusedSeasonNumber == season.seasonNumber
                                 ) {
+                                    opensOnResumeEpisode = false
                                     seasonNumber = season.seasonNumber
                                 }
                                 .focused($focusedSeasonNumber, equals: season.seasonNumber)
@@ -930,13 +1102,23 @@ private struct WatchPartyEpisodePicker: View {
                     .scrollClipDisabled()
                     .padding(.horizontal, -8)
                     .focusSection()
-                    .defaultFocus($focusedSeasonNumber, seasonNumber, priority: .userInitiated)
+                    // Keep a cold season load from winning initial focus.
+                    // Up remains a native move once an episode has focus.
+                    .disabled(opensOnResumeEpisode && (isLoading || (!episodes.isEmpty && focusedEpisodeId == nil)))
+                    .defaultFocus($focusedSeasonNumber, seasonNumber, priority: .automatic)
+                    // Reaching the season row ends the opening claim for good,
+                    // so moving between pills cannot re-arm it.
+                    .onChange(of: focusedSeasonNumber) { _, number in
+                        if number != nil { opensOnResumeEpisode = false }
+                    }
                     .padding(.bottom, 24)
                 }
                 Group {
-                    if isLoading && episodes.isEmpty && seasons.isEmpty {
+                    if isLoading && episodes.isEmpty && (seasons.isEmpty || opensOnResumeEpisode) {
                         // Nothing else on the page can hold focus until the
                         // seasons arrive; without an owner Menu cannot leave.
+                        // It holds focus through the first episodes too, so
+                        // the rail can take it from here.
                         ProgressView().tint(Color.siloSecondaryText).frame(maxWidth: .infinity)
                             .tvPageFocusOwner(focusRequest: 0, isTopMenuFocused: false,
                                               accessibilityLabel: AppLanguage.string(.watchPartyEpisodesLoading), onMoveUp: nil)
@@ -954,13 +1136,19 @@ private struct WatchPartyEpisodePicker: View {
                             episodes: episodes,
                             onSelect: { id in
                                 guard let episode = episodes.first(where: { $0.contentId == id }) else { return }
-                                chosen = WatchPartyMediaChoice(series: series, episode: episode)
+                                opensOnResumeEpisode = false
+                                pick(episode)
                             },
+                            // Leaves the claim flag alone: the claim's own write
+                            // lands here, and clearing it would cancel the retries.
                             onFocusedEpisodeChange: { id in if let id { focusedEpisodeId = id } },
                             currentContentId: resumeEpisode?.contentId,
                             episodeLabels: series.episodeLabels,
                             baseCardWidth: 400,
-                            cardSpacing: 36
+                            cardSpacing: 36,
+                            // The season term cancels pending retries in the same
+                            // update that focus reaches a pill.
+                            claimsFocusOnAppear: opensOnResumeEpisode && focusedSeasonNumber == nil
                         )
                         .padding(.horizontal, -WatchPartyMetrics.pageInset)
                     }
@@ -977,7 +1165,8 @@ private struct WatchPartyEpisodePicker: View {
     }
 
     private func episodeLine(_ episode: EpisodeListItem) -> String {
-        var parts = [EpisodeLabel.text(season: episode.seasonNumber, episode: episode.episodeNumber, style: .watchPartyLine,
+        var parts = [EpisodeLabel.text(season: episode.seasonNumber, episode: episode.episodeNumber,
+                                       end: episode.episodeNumberEnd, style: .watchPartyLine,
                                        labels: series.episodeLabels, airDate: episode.airDate)]
         if let title = episode.title, !title.isEmpty { parts.append(title) }
         if let runtime = MediaTextFormatting.runtime(minutes: episode.runtime) { parts.append(runtime) }
@@ -985,7 +1174,7 @@ private struct WatchPartyEpisodePicker: View {
     }
     #endif
 
-    #if os(iOS)
+    #if !os(tvOS)
     private var phoneBody: some View {
         ScrollViewReader { proxy in
             phoneList
@@ -1025,9 +1214,14 @@ private struct WatchPartyEpisodePicker: View {
                         LazyVStack(alignment: .leading, spacing: 18) {
                             ForEach(episodes) { episode in
                                 Button {
-                                    chosen = WatchPartyMediaChoice(series: series, episode: episode)
+                                    pick(episode)
                                 } label: {
-                                    episodeRow(episode)
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        episodeRow(episode)
+                                        if let summary = memberSummary(for: episode) {
+                                            Text(summary).font(.caption).foregroundStyle(Color.siloSecondaryText).lineLimit(2)
+                                        }
+                                    }
                                 }
                                 .buttonStyle(.plain)
                                 .id(episode.contentId)
@@ -1042,7 +1236,7 @@ private struct WatchPartyEpisodePicker: View {
         }
         .siloPageBackground()
         .navigationTitle(series.title)
-        .navigationBarTitleDisplayMode(.large)
+        .siloNavigationTitleDisplayMode(.large)
     }
 
     private static let stillWidth: CGFloat = 136
@@ -1100,9 +1294,21 @@ private struct WatchPartyEpisodePicker: View {
         ))
     }
 
-    /// The runtime, after the air date for a date-labeled series.
+    /// The runtime, after the air date for a date-labeled series. A
+    /// multi-episode video leads with its range code and episode count
+    /// ("S1·E4–E5 · 2 episodes").
     private func phoneRowMetadata(_ episode: EpisodeListItem) -> String? {
         var parts: [String] = []
+        if let count = episode.rangeCountText() {
+            // A date-labeled series (sports) never shows its synthetic numbers.
+            if !EpisodeLabel.isNamedByDate(labels: series.episodeLabels, airDate: episode.airDate) {
+                parts.append(EpisodeLabel.code(
+                    season: episode.seasonNumber, episode: episode.episodeNumber, end: episode.episodeNumberEnd,
+                    style: .dotted
+                ))
+            }
+            parts.append(count)
+        }
         if let date = EpisodeLabel.airDate(labels: series.episodeLabels, airDate: episode.airDate) {
             parts.append(date)
         }
@@ -1142,6 +1348,7 @@ private struct WatchPartyEpisodePicker: View {
         let roomId = session.room?.roomId
         isLoading = true
         errorMessage = nil
+        loadedSeasonNumber = nil
         episodes = []
         do {
             let auth = try await session.catalogAuth()
@@ -1152,6 +1359,7 @@ private struct WatchPartyEpisodePicker: View {
             // the earliest unwatched one.
             episodes = try values.map { try EpisodeListItem(catalog: $0) }
                 .sorted { $0.episodeNumber < $1.episodeNumber }
+            loadedSeasonNumber = seasonNumber
         } catch {
             guard !Task.isCancelled, roomId == session.room?.roomId, self.seasonNumber == seasonNumber else { return }
             errorMessage = error.localizedDescription
@@ -1165,7 +1373,10 @@ private struct WatchPartyMediaChoiceView: View {
     let purpose: WatchPartyPickerPurpose
     let choice: WatchPartyMediaChoice
     let onComplete: () -> Void
+    var onHide: (() -> Void)? = nil
     @State private var browsedSeries: BrowseItem?
+    @State private var choiceHistory = WatchPartyMemberHistory()
+    private var historyQuery: WatchPartyMemberHistory.Query? { session.memberHistoryQuery([choice.contentId]) }
     /// The app language, so a switch re-renders the resolved labels.
     @Environment(\.locale) private var locale
     #if os(tvOS)
@@ -1243,20 +1454,24 @@ private struct WatchPartyMediaChoiceView: View {
                         .buttonStyle(WatchPartyButtonStyle(kind: .secondary))
                         .accessibilityIdentifier("watchParty.browseSeries")
                     }
+                    if let onHide {
+                        Button(action: onHide) { Label(.watchPartyNextHide, systemImage: "eye.slash") }
+                            .buttonStyle(WatchPartyButtonStyle(kind: .secondary))
+                    }
                     if session.capabilities?.memberState == true {
                         VStack(alignment: .leading, spacing: 10) {
                             WatchPartyEyebrow(text: .watchPartyWhoSeenTitle)
-                            if session.isLoadingMemberState {
+                            if choiceHistory.isLoading {
                                 Text(.watchPartyWhoSeenChecking)
                                     .font(.system(size: WatchPartyMetrics.caption))
                                     .foregroundStyle(Color.siloSecondaryText)
-                            } else if let item = session.memberState?.items.first(where: { $0.contentId == choice.contentId }) {
+                            } else if let item = choiceHistory.value(for: historyQuery)?.items.first(where: { $0.contentId == choice.contentId }) {
                                 ForEach(session.room?.members ?? []) { member in
                                     let state = item.members.first { $0.userId == member.userId && $0.profileId == member.profileId }
                                     HStack {
                                         Text(member.displayName).foregroundStyle(Color.siloOnSurface)
                                         Spacer()
-                                        Text(historyLabel(state)).foregroundStyle(Color.siloSecondaryText)
+                                        Text(watchPartyHistoryLabel(state)).foregroundStyle(Color.siloSecondaryText)
                                     }
                                     .font(.system(size: WatchPartyMetrics.body))
                                 }
@@ -1268,7 +1483,7 @@ private struct WatchPartyMediaChoiceView: View {
                     }
                 }
                 .padding(WatchPartyMetrics.pageInset)
-                #if os(iOS)
+                #if !os(tvOS)
                 // Let the backdrop show above the poster, as in the lobby.
                 .padding(.top, 150)
                 #else
@@ -1276,8 +1491,8 @@ private struct WatchPartyMediaChoiceView: View {
                 #endif
             }
         }
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
+        #if !os(tvOS)
+        .siloNavigationTitleDisplayMode(.inline)
         #endif
         #if os(tvOS)
         .toolbar(.hidden, for: .navigationBar)
@@ -1288,10 +1503,12 @@ private struct WatchPartyMediaChoiceView: View {
                                     initialSeasonNumber: choice.seasonNumber, initialEpisodeId: choice.contentId,
                                     onComplete: onComplete)
         }
-        .task(id: choice.contentId) {
-            if session.capabilities?.memberState == true {
-                await session.refreshMemberState(contentIds: [choice.contentId])
-            }
+        .task(id: historyQuery) { [query = historyQuery] in
+            let id = choiceHistory.begin(query)
+            guard let query else { return }
+            let history = await session.readMemberState(query)
+            guard !Task.isCancelled else { return }
+            choiceHistory.finish(history, request: id, current: historyQuery)
         }
     }
 
@@ -1312,16 +1529,15 @@ private struct WatchPartyMediaChoiceView: View {
         }
         if succeeded { onComplete() }
     }
-
-    private func historyLabel(_ state: WatchPartyMemberWatchState?) -> LocalizedStringResource {
-        guard let state else { return .watchPartyWhoSeenNoHistory }
-        let label: LocalizedStringResource
-        switch state.state {
-        case "watched", "completed", "played": label = .watchPartyWhoSeenWatched
-        case "in_progress", "inprogress": label = .watchPartyWhoSeenInProgress
-        default: label = .watchPartyWhoSeenNotWatched
-        }
-        return state.onWatchlist ? .watchPartyWhoSeenWatchlist(AppLanguage.string(label)) : label
-    }
 }
-#endif
+
+private func watchPartyHistoryLabel(_ state: WatchPartyMemberWatchState?) -> LocalizedStringResource {
+    guard let state else { return .watchPartyWhoSeenNoHistory }
+    let label: LocalizedStringResource
+    switch state.state {
+    case "watched", "completed", "played": label = .watchPartyWhoSeenWatched
+    case "in_progress", "inprogress": label = .watchPartyWhoSeenInProgress
+    default: label = .watchPartyWhoSeenNotWatched
+    }
+    return state.onWatchlist ? .watchPartyWhoSeenWatchlist(AppLanguage.string(label)) : label
+}

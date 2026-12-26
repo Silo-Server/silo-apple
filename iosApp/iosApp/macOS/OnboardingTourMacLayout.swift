@@ -91,7 +91,7 @@ struct OnboardingTourMacLayout: View {
                 Text(title)
                     .font(.system(size: 24, weight: .bold))
                     .tracking(-0.3)
-                    .foregroundStyle(Color.auroraInk)
+                    .foregroundStyle(Color.siloOnSurface)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
             }
@@ -99,7 +99,7 @@ struct OnboardingTourMacLayout: View {
                 Text(body)
                     .font(.system(size: 15))
                     .lineSpacing(4)
-                    .foregroundStyle(Color.auroraInk.opacity(0.7))
+                    .foregroundStyle(Color.siloOnSurface.opacity(0.7))
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 14)
             }
@@ -240,7 +240,7 @@ private struct OnboardingTourMacStage: View {
                 Color.siloBackground
 
                 RadialGradient(
-                    colors: [Color.auroraAccent.opacity(0.10), .clear],
+                    colors: [Color.siloBrandOrange.opacity(0.10), .clear],
                     center: UnitPoint(x: 0.5, y: 0.6),
                     startRadius: 0,
                     endRadius: geo.size.height * 0.6
@@ -250,7 +250,7 @@ private struct OnboardingTourMacStage: View {
                     Image(systemName: symbol)
                         .font(.system(size: 54, weight: .light))
                         .symbolRenderingMode(.hierarchical)
-                        .foregroundStyle(Color.auroraInk)
+                        .foregroundStyle(Color.siloOnSurface)
                         .contentTransition(.symbolEffect(.replace))
                         .frame(width: geo.size.width, height: geo.size.height * 0.5)
                         .padding(.top, geo.size.height * 0.06)
@@ -265,7 +265,7 @@ private struct OnboardingTourMacStage: View {
                         .trim(from: 0, to: curve.progress(at: currentIndex, of: stepCount))
                         .stroke(
                             LinearGradient(
-                                colors: [Color.auroraAccent.opacity(0.15), Color.auroraAccent],
+                                colors: [Color.siloBrandOrange.opacity(0.15), Color.siloBrandOrange],
                                 startPoint: .leading,
                                 endPoint: .trailing
                             ),
@@ -280,7 +280,7 @@ private struct OnboardingTourMacStage: View {
                     Text(.companionStepPosition(currentIndex + 1, stepCount))
                         .font(.system(size: 12, weight: .medium))
                         .monospacedDigit()
-                        .foregroundStyle(Color.auroraInk.opacity(0.5))
+                        .foregroundStyle(Color.siloOnSurface.opacity(0.5))
                         .contentTransition(.numericText())
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                         // Sits on the footer buttons' center line.
@@ -299,16 +299,16 @@ private struct OnboardingTourMacStage: View {
         if index == currentIndex {
             ZStack {
                 Circle()
-                    .fill(Color.auroraAccent.opacity(0.35))
+                    .fill(Color.siloBrandOrange.opacity(0.35))
                     .frame(width: 20, height: 20)
                     .blur(radius: 6)
                 Circle()
-                    .fill(Color.auroraAccent)
+                    .fill(Color.siloBrandOrange)
                     .frame(width: 8, height: 8)
             }
         } else {
             Circle()
-                .fill(index < currentIndex ? Color.auroraInk.opacity(0.55) : Color.white.opacity(0.18))
+                .fill(index < currentIndex ? Color.siloOnSurface.opacity(0.55) : Color.white.opacity(0.18))
                 .frame(width: 5, height: 5)
         }
     }
@@ -396,7 +396,7 @@ private struct MacTourButtonBody: View {
             .background {
                 switch role {
                 case .primary:
-                    Capsule().fill(Color.auroraInk.opacity(isHovered ? 1 : 0.92))
+                    Capsule().fill(Color.siloOnSurface.opacity(isHovered ? 1 : 0.92))
                 case .secondary:
                     Capsule()
                         .fill(Color.white.opacity(isHovered ? 0.14 : 0.08))
@@ -413,8 +413,8 @@ private struct MacTourButtonBody: View {
     private var foreground: Color {
         switch role {
         case .primary: Color.siloBackground
-        case .secondary: Color.auroraInk
-        case .quiet: Color.auroraInk.opacity(isHovered ? 0.9 : 0.55)
+        case .secondary: Color.siloOnSurface
+        case .quiet: Color.siloOnSurface.opacity(isHovered ? 0.9 : 0.55)
         }
     }
 }

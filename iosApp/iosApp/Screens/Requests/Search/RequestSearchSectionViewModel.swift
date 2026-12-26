@@ -1,5 +1,11 @@
 import Foundation
 
+struct RequestSearchInput: Equatable {
+    let query: String
+    let granted: Bool
+    let generation: Int
+}
+
 /// Backs the "Available to request" section embedded in the library
 /// `SearchView`. Driven by the same query string the catalog search owns
 /// (one text field, one debounce feel, two independent result sets and
@@ -9,7 +15,6 @@ import Foundation
 @MainActor
 final class RequestSearchSectionViewModel {
     private(set) var results: [RequestMediaResult] = []
-    private(set) var isLoading = false
 
     private var searchTask: Task<Void, Never>?
     private let api: SiloAPI
@@ -22,48 +27,63 @@ final class RequestSearchSectionViewModel {
         self.api = api
     }
 
-    func onQueryChanged(_ query: String) {
+    private var settled: RequestSearchInput?
+    private(set) var waitingForGrant = false
+
+    func cancelPendingSearch() {
         searchTask?.cancel()
+        searchTask = nil
+        waitingForGrant = false
+    }
+
+    func onQueryChanged(_ query: String) {
+        cancelPendingSearch()
         let trimmed = query.trimmingCharacters(in: .whitespaces)
-        guard RequestsFeatureStore.shared.isEnabled, trimmed.count > 1 else {
+        let access = RequestsFeatureStore.shared
+        guard access.isEnabled, trimmed.count > 1 else {
             results = []
-            isLoading = false
+            settled = nil
             return
         }
+        let input = RequestSearchInput(query: trimmed, granted: true, generation: access.generation)
+        guard input != settled else { return }
+        settled = nil
+        results = []
         searchTask = Task {
+            // A recheck can interrupt dispatch or discard a reply. Only resume
+            // unfinished work, never a settled result or a refused query.
+            defer {
+                if !Task.isCancelled, input.generation == access.generation, settled == nil {
+                    waitingForGrant = access.needsCheck
+                }
+            }
             // Same 300ms debounce as `SearchViewModel` for a single feel.
             try? await Task.sleep(for: .milliseconds(300))
-            guard !Task.isCancelled else { return }
-            await performSearch(trimmed)
+            guard !Task.isCancelled, input.generation == access.generation else { return }
+            if access.needsCheck { await access.ensureAccess() }
+            guard !Task.isCancelled, input.generation == access.generation, access.canSend else { return }
+            await performSearch(input)
         }
     }
 
-    private func performSearch(_ trimmed: String) async {
-        isLoading = true
-        // Cancellation paths must still clear the spinner: a replacement
-        // search re-raises `isLoading` after its own 300ms debounce, so a
-        // cancelled task's `false` can never stomp a successor's `true`.
+    private func performSearch(_ input: RequestSearchInput) async {
         do {
-            let page = try await api.requestsSearch(query: trimmed)
-            guard !Task.isCancelled else {
-                isLoading = false
-                return
-            }
+            let page = try await api.requestsSearch(query: input.query)
+            guard !Task.isCancelled, RequestsFeatureStore.shared.generation == input.generation,
+                  RequestsFeatureStore.shared.canSend else { return }
+            settled = input
             // Only titles the library can't already answer — in-library
             // matches are what the catalog grid above is for.
-            results = page.results
+            results = Array(page.results.lazy
                 .filter { $0.availability != .available && $0.mediaType != .unknown }
-                .prefix(maxResults)
-                .map { $0 }
+                .prefix(maxResults))
         } catch {
-            guard !Task.isCancelled else {
-                isLoading = false
-                return
-            }
-            // Silent: this is a supplementary strip, not the primary search.
+            guard !Task.isCancelled else { return }
+            // A refusal triggers a status recheck. Replaying this same
+            // query on every affirmative recheck would loop indefinitely.
+            if RequestsFeatureStore.shouldReprobe(after: error) { settled = input }
             results = []
         }
-        isLoading = false
     }
 
     /// Bus consumer: flip ribbons in place after a create elsewhere.

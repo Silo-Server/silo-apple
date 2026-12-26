@@ -32,6 +32,26 @@ final class SessionReturnNavigationTests: XCTestCase {
         return router
     }
 
+    func testSignedOutRoutePreservesOnlyTheCurrentRenewal() {
+        let router = AppRouter()
+        let expired = SavedAccountSummary(Account(
+            localAccountId: "old", serverId: "server-a", origin: "https://a.example",
+            username: "viewer", accessToken: nil, refreshToken: nil, epoch: nil, needsSignIn: true
+        ))
+        router.routeSignedOut(to: .signIn(renewing: expired))
+        XCTAssertEqual(router.authState, .needsLogin)
+        XCTAssertEqual(router.accountSignIn, AccountSignInRequest(
+            serverId: "server-a", username: "viewer", renewingAccountId: "old"
+        ))
+
+        router.routeSignedOut(to: .signIn(renewing: nil))
+        XCTAssertNil(router.accountSignIn)
+        router.routeSignedOut(to: .signIn(renewing: expired))
+        router.routeSignedOut(to: .changeAccount)
+        XCTAssertEqual(router.authState, .needsProfile)
+        XCTAssertNil(router.accountSignIn)
+    }
+
     func testSameProfileReturnsToTheScreensItWasOn() {
         let router = expireAndSignBackIn(as: owner)
 
@@ -82,6 +102,34 @@ final class SessionReturnNavigationTests: XCTestCase {
         router.resetToHome()
         assertStartsAtHome(router)
     }
+
+    #if os(iOS)
+    func testSameProfileRestoresInactiveTabStacksAfterSessionExpiry() {
+        let router = AppRouter()
+        router.sessionOwner = { self.owner }
+        router.resetToHome()
+
+        // Push a route in Libraries (inactive tab), then switch to Home root.
+        router.activeDestinationID = .app(.libraries)
+        router.navigate(to: .settings)
+        router.activeDestinationID = .app(.calendar)
+        router.navigate(to: .search)
+        router.activeDestinationID = .app(.home)
+
+        router.expiredSession()
+        XCTAssertTrue(router.visiblePushedRoutes(for: .app(.libraries)).isEmpty)
+        XCTAssertTrue(router.visiblePushedRoutes(for: .app(.calendar)).isEmpty)
+
+        router.showProfileSelection()
+        router.resetToHome()
+
+        XCTAssertEqual(router.activeDestinationID, .app(.home))
+        XCTAssertEqual(router.visiblePushedRoutes(for: .app(.libraries)), [.settings])
+        XCTAssertEqual(router.pathBinding(for: .app(.libraries)).wrappedValue.count, 1)
+        XCTAssertEqual(router.visiblePushedRoutes(for: .app(.calendar)), [.search])
+        XCTAssertEqual(router.pathBinding(for: .app(.calendar)).wrappedValue.count, 1)
+    }
+    #endif
 
     private func assertStartsAtHome(_ router: AppRouter, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertEqual(router.authState, .authenticated, file: file, line: line)

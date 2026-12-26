@@ -42,6 +42,7 @@ enum OpenSourceAcknowledgements {
             name: "AetherEngine-LGPL-3.0-App-Store-Exception"
         ),
         Resource(title: "GNU General Public License version 3", name: "GPL-3.0"), // i18n-ignore: license title, legal text
+        Resource(title: "Anime4K — MIT", name: "Anime4K-MIT"), // i18n-ignore: license title, legal text
         Resource(title: "FFmpegBuild and FFmpeg — LGPL 2.1", name: "FFmpegBuild-LGPL-2.1"), // i18n-ignore: license title, legal text
         Resource(title: "dav1d — BSD 2-Clause", name: "dav1d-BSD-2-Clause"), // i18n-ignore: license title, legal text
         Resource(title: "zimg — WTFPL version 2", name: "zimg-WTFPL"), // i18n-ignore: license title, legal text
@@ -49,11 +50,9 @@ enum OpenSourceAcknowledgements {
         Resource(title: "LibDovi packaging — MIT", name: "LibDovi-Packaging-MIT"), // i18n-ignore: license title, legal text
         Resource(title: "libdovi — MIT", name: "libdovi-MIT"), // i18n-ignore: license title, legal text
         Resource(title: "Nuke and NukeUI — MIT", name: "Nuke-MIT"), // i18n-ignore: license title, legal text
-        Resource(title: "SwiftAssRenderer — MIT", name: "SwiftAssRenderer-MIT"), // i18n-ignore: license title, legal text
+        Resource(title: "Silo Direct — BSD 3-Clause", name: "SiloDirect-BSD-3-Clause"), // i18n-ignore: license title, legal text
+        Resource(title: "Silo Direct's Go runtime and modules", name: "SiloDirect-Third-Party-Notices"), // i18n-ignore: license title, legal text
         Resource(title: "SwiftLibass — MIT", name: "SwiftLibass-MIT"), // i18n-ignore: license title, legal text
-        Resource(title: "Combine Schedulers — MIT", name: "combine-schedulers-MIT"), // i18n-ignore: license title, legal text
-        Resource(title: "Concurrency Extras — MIT", name: "swift-concurrency-extras-MIT"), // i18n-ignore: license title, legal text
-        Resource(title: "Issue Reporting — MIT", name: "swift-issue-reporting-MIT"), // i18n-ignore: license title, legal text
         Resource(title: "libass — ISC", name: "libass-ISC"), // i18n-ignore: license title, legal text
         Resource(title: "Fontconfig", name: "Fontconfig"), // i18n-ignore: license title, legal text
         Resource(title: "FreeType — FreeType License", name: "FreeType"), // i18n-ignore: license title, legal text
@@ -88,9 +87,25 @@ enum OpenSourceAcknowledgements {
         )
     }
 
-    #if os(tvOS)
-    static let text: String = entries.map(\.text).joined(separator: "\n\n\n")
-    #endif
+    struct Block: Identifiable, Sendable {
+        let license: String
+        let firstLine: Int
+        let text: String
+
+        // The lazy stack shares one set of IDs across all the licenses.
+        var id: String { "\(license):\(firstLine)" }
+    }
+
+    // A single Text for the Go notices can scroll through blank screens
+    // even with all 3,400 lines in the accessibility tree. Break only at
+    // line endings, retaining blank lines and indentation.
+    static let blocks: [Block] = entries.flatMap { entry in
+        let lines = entry.text.split(separator: "\n", omittingEmptySubsequences: false)
+        let linesPerBlock = 32
+        return stride(from: 0, to: lines.count, by: linesPerBlock).map { start in
+            Block(license: entry.id, firstLine: start, text: lines[start...].prefix(linesPerBlock).joined(separator: "\n"))
+        }
+    }
 
     static func resourceURL(for resource: Resource) -> URL? {
         Bundle.main.url(
@@ -101,23 +116,29 @@ enum OpenSourceAcknowledgements {
     }
 }
 
+private struct LicenseText: View {
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(OpenSourceAcknowledgements.blocks) { block in
+                let startsNewLicense = block.firstLine == 0 && block.license != OpenSourceAcknowledgements.entries.first?.id
+                Text(verbatim: block.text)
+                    .padding(.top, startsNewLicense ? 32 : 0)
+            }
+        }
+    }
+}
+
 struct OpenSourceAcknowledgementsView: View {
     var body: some View {
         ScrollView {
-            // One Text per license, laid out lazily: a single Text of every
-            // bundled license would lay out about 150 KB as the page opens.
-            LazyVStack(alignment: .leading, spacing: 32) {
-                ForEach(OpenSourceAcknowledgements.entries) { entry in
-                    Text(entry.text)
-                }
-            }
-            .font(.system(.footnote, design: .monospaced))
-            .foregroundStyle(Color.siloOnSurface)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding()
-            #if !os(tvOS)
-            .textSelection(.enabled)
-            #endif
+            LicenseText()
+                .font(.system(.footnote, design: .monospaced))
+                .foregroundStyle(Color.siloOnSurface)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding()
+                #if !os(tvOS)
+                .textSelection(.enabled)
+                #endif
         }
         #if os(macOS)
         .siloPageBackground()
@@ -179,7 +200,7 @@ struct TVOpenSourceAcknowledgementsOverlay: View {
                             .font(.system(size: 20))
                             .foregroundStyle(Color.siloSecondaryText)
 
-                        Text(OpenSourceAcknowledgements.text)
+                        LicenseText()
                             .font(.system(size: 20, design: .monospaced))
                             .foregroundStyle(Color.siloOnSurface)
                             .padding(.top, 12)

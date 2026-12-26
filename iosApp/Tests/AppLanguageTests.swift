@@ -89,7 +89,6 @@ final class AppLanguageMatchingTests: XCTestCase {
     }
 }
 
-#if !os(tvOS)
 final class ResolvedStringCacheTests: XCTestCase {
     /// Each resource resolves once; another argument or locale is another
     /// resource, never an earlier one's text.
@@ -135,7 +134,6 @@ final class ResolvedStringCacheTests: XCTestCase {
         XCTAssertEqual(resolutions, 4)
     }
 }
-#endif
 
 final class AppLanguageReconcilerTests: XCTestCase {
     private typealias R = AppLanguageReconciler
@@ -643,7 +641,7 @@ private final class FakeAppLanguageSystem: AppLanguageSystem {
 /// Stores values the way the server resolves them: this device's row, then
 /// the profile's, then the default `null`.
 @MainActor
-private final class FakeAppLanguageTransport: TitleArtTransport, @unchecked Sendable {
+private final class FakeAppLanguageTransport: ScopedSettingTransport, @unchecked Sendable {
     enum Call: Equatable {
         case put(SettingScope, String, SettingJSONValue)
         case delete(SettingScope, String)

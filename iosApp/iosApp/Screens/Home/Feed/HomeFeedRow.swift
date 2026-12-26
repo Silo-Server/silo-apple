@@ -20,6 +20,21 @@ struct HomeFeedRow: View {
     @Environment(\.browseLibraryId) private var browseLibraryId
     /// The app language, so a switch re-renders the title.
     @Environment(\.locale) private var locale
+    @Environment(\.homeFeedCardWidths) private var cardWidths
+
+    /// The widths this row's cards draw at: the page's, where it sets them,
+    /// after the Poster Size setting.
+    private var rowStillWidth: CGFloat {
+        cardWidths.map { $0.still * Self.posterScale } ?? Self.stillWidth
+    }
+
+    private var rowPosterWidth: CGFloat {
+        cardWidths.map { $0.poster * Self.posterScale } ?? Self.posterWidth
+    }
+
+    private static var posterScale: CGFloat {
+        UICustomizationPreferences.shared.cardPresentation.posterSize.scale
+    }
 
     /// Nil when the row already shows all its page would.
     private var exploreAll: (() -> Void)? {
@@ -39,7 +54,7 @@ struct HomeFeedRow: View {
     private static func usesStills(_ section: ResolvedSection) -> Bool {
         guard !isAudiobookRow(section) else { return false }
         if HomeFeed.isResume(section) { return true }
-        return section.sectionType.lowercased().contains("next")
+        return section.isNextUpSection
             && section.items.contains { $0.type.lowercased() == "episode" }
     }
 
@@ -59,7 +74,7 @@ struct HomeFeedRow: View {
     /// The artwork a card in `section`'s row draws, and its size.
     static func cardArtwork(for item: SectionItem, in section: ResolvedSection) -> CardArtwork? {
         if usesStills(section) {
-            return CardArtwork(url: HomeStillCard.art(for: item).url, pointSize: HomeStillCard.artworkSize(width: stillWidth))
+            return CardArtwork(url: EpisodeThumbCard.imageURL(for: item), pointSize: HomeStillCard.artworkSize(width: stillWidth))
         }
         guard let url = item.posterUrl else { return nil }
         return CardArtwork(
@@ -113,7 +128,9 @@ struct HomeFeedRow: View {
     /// that slid into its place, or the one before it when it was last, rather
     /// than sending the row back to its start.
     static func scrollAnchorId(keeping currentId: String?, from oldIds: [String], to newIds: [String]) -> String? {
-        guard let currentId else { return newIds.first }
+        // A refresh can prepend titles. A row still at its start should
+        // show them instead of following the old first card offscreen.
+        guard let currentId, currentId != oldIds.first else { return newIds.first }
         if newIds.contains(currentId) { return currentId }
         guard let oldIndex = oldIds.firstIndex(of: currentId) else { return newIds.first }
         let remaining = Set(newIds)
@@ -130,7 +147,7 @@ struct HomeFeedRow: View {
                         if usesStills {
                             HomeStillCard(
                                 item: item,
-                                width: Self.stillWidth,
+                                width: rowStillWidth,
                                 opensResumeContext: isResume,
                                 onRemoveFromContinueWatching: removalAction(for: item),
                                 onSetWatched: watchedAction(for: item)
@@ -138,7 +155,7 @@ struct HomeFeedRow: View {
                         } else {
                             HomePosterCard(
                                 item: item,
-                                width: Self.posterWidth,
+                                width: rowPosterWidth,
                                 showsProgress: isResume,
                                 opensResumeContext: isResume,
                                 aspect: isAudiobookRow ? .square : .poster,
@@ -158,8 +175,8 @@ struct HomeFeedRow: View {
                 if let exploreAll, !section.items.isEmpty {
                     SectionExploreAllCard(
                         size: usesStills
-                            ? HomeStillCard.artworkSize(width: Self.stillWidth)
-                            : HomePosterCard.artworkSize(width: Self.posterWidth, aspect: isAudiobookRow ? .square : .poster),
+                            ? HomeStillCard.artworkSize(width: rowStillWidth)
+                            : HomePosterCard.artworkSize(width: rowPosterWidth, aspect: isAudiobookRow ? .square : .poster),
                         cornerRadius: usesStills ? HomeFeedMetrics.stillRadius : HomeFeedMetrics.posterRadius,
                         rowTitle: section.displayTitle(in: locale),
                         action: exploreAll
@@ -167,7 +184,7 @@ struct HomeFeedRow: View {
                 }
             }
             .scrollTargetLayout()
-            .phoneMediaRailBounds()
+            .phoneMediaRailBounds(includePad: true)
             .mouseDragScrolling()
         }
         .contentMargins(.horizontal, HomeFeedMetrics.gutter, for: .scrollContent)
@@ -180,7 +197,7 @@ struct HomeFeedRow: View {
         ArtworkLookahead.warmCards(after: index, in: section.items) { Self.cardArtwork(for: $0, in: section) }
     }
 
-    /// The page this row's card opens, as `HomeCardTap` opens it.
+    /// The page this row's card opens, matching the card tap.
     private func prewarmTarget(for item: SectionItem) -> DetailPrewarmTarget? {
         .homeCard(item, opensResumeContext: isResume, libraryId: browseLibraryId)
     }

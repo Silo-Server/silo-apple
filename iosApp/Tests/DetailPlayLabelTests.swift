@@ -17,10 +17,25 @@ final class DetailPlayLabelTests: XCTestCase {
         XCTAssertEqual(DetailPlayLabel.episode(try episode(position: 31, duration: 3000)), "Resume S1·E2")
     }
 
+    /// A video that holds several episodes names its whole range.
+    func testAMultiEpisodeVideoReadsItsRange() throws {
+        var range = try episode(position: nil, duration: nil)
+        range.episodeNumberEnd = 3
+        range.spannedEpisodes = [SpannedEpisode(contentId: "episode-1-3", episodeNumber: 3, title: "Third", overview: nil)]
+        XCTAssertEqual(DetailPlayLabel.episode(range), "Play S1·E2–E3")
+    }
+
     func testMovieLabelFollowsTheSameRule() throws {
         XCTAssertEqual(DetailPlayLabel.item(try userData(position: 1200, duration: 7200)), "Resume")
         XCTAssertEqual(DetailPlayLabel.item(try userData(position: 10, duration: 7200)), "Play")
         XCTAssertEqual(DetailPlayLabel.item(nil), "Play")
+    }
+
+    func testResumeFillRequiresAnEligiblePositionAndKnownDuration() throws {
+        XCTAssertEqual(DetailPlayLabel.resumeFraction(try userData(position: 600, duration: 3000)), 0.2)
+        XCTAssertNil(DetailPlayLabel.resumeFraction(try userData(position: 600, duration: nil)))
+        XCTAssertNil(DetailPlayLabel.resumeFraction(try userData(position: 30, duration: 3000)))
+        XCTAssertNil(DetailPlayLabel.resumeFraction(try userData(position: 2995, duration: 3000)))
     }
 
     /// A position saved on another edition than the one shown reads Play:
@@ -39,6 +54,7 @@ final class DetailPlayLabelTests: XCTestCase {
         ))
         XCTAssertEqual(DetailPlayLabel.item(onTheatrical, shown: versions[0], in: versions), "Resume")
         XCTAssertEqual(DetailPlayLabel.item(onTheatrical, shown: versions[1], in: versions), "Play")
+        XCTAssertNil(DetailPlayLabel.resumeFraction(onTheatrical, shown: versions[1], in: versions))
     }
 
     /// Builds watch state the way the detail reads do: the server's

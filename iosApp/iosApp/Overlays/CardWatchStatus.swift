@@ -1,68 +1,87 @@
 import SwiftUI
 
-/// The poster's top-right corner: a check on a watched title, or the number
-/// of episodes a started series or season has left. Nothing on anything else,
-/// so a library of untouched shows is not covered in numbers.
-///
-/// No badge is ever placed in this corner (see `CardOverlays`), and it shows
-/// whether or not badges are on. It is sized from the card width and text size
-/// the same way the badges are (`OverlayScale`). Mirrors
-/// `web/src/components/overlays/CardWatchStatus.tsx`.
-/// Wide cards do not draw it.
+/// Sizes follow the final artwork frame, including the viewer's poster size
+/// and any grid fitting. Apply Larger Text after limiting the base sizes.
+struct WatchStatusMetrics {
+    let checkDiameter: CGFloat
+    let countHeight: CGFloat
+    let fontSize: CGFloat
+    let inset: CGFloat
+
+    init(artwork: CGSize, variant: CardOverlays.Variant, dynamicTypeSize: DynamicTypeSize) {
+        let textFactor = OverlayScale.textFactor(dynamicTypeSize)
+        func points(_ value: CGFloat, within limits: ClosedRange<CGFloat>) -> CGFloat {
+            min(max(value.rounded(), limits.lowerBound), limits.upperBound) * textFactor
+        }
+
+        // A wide still has room for a check in proportion to its height.
+        // The count needs more space than the check, especially in dense TV rows.
+        #if os(tvOS)
+        checkDiameter = variant == .wide
+            ? points(artwork.height * 0.125, within: 24...30)
+            : points(artwork.width * 0.10, within: 24...30)
+        countHeight = points(artwork.width * 0.14, within: 34...40)
+        fontSize = points(artwork.width * 0.09, within: 23...26)
+        inset = points(min(artwork.width, artwork.height) * 0.045, within: 8...12)
+        #else
+        checkDiameter = variant == .wide
+            ? points(artwork.height * 0.125, within: 18...24)
+            : points(artwork.width * 0.11, within: 16...20)
+        countHeight = points(artwork.width * 0.14, within: 20...24)
+        fontSize = points(artwork.width * 0.085, within: 11...13)
+        inset = points(min(artwork.width, artwork.height) * 0.045, within: 5...9)
+        #endif
+    }
+
+    /// At least the width `CardWatchStatus` takes, its inset included.
+    func maxWidth(played: Bool, episodesLeft: Int?) -> CGFloat {
+        if played { return checkDiameter + inset }
+        guard let episodesLeft else { return 0 }
+        // One more character than the digits, for a grouping separator.
+        let count = CGFloat(String(episodesLeft).count + 1) * fontSize * 0.75
+        return max(countHeight, count + fontSize * 0.8) + inset
+    }
+}
+
+/// The top right corner belongs to the watched check or the number of
+/// episodes left. The parent lays out other badges around its actual width.
 struct CardWatchStatus: View {
-    /// The indicator's diameter at the reference card width. The top badge
-    /// row stops short of it so a badge never runs under the indicator.
-    static let size: CGFloat = 22
-
-    /// Tailwind's `emerald-500`, the web check's fill.
-    private static let watchedFill = Color(.sRGB, red: 0, green: 0.737, blue: 0.49)
-
-    /// Whether the card shows the title as watched.
     let played: Bool
-    /// `MediaCardPersonalState.episodesLeft`, ignored on a watched title.
     let episodesLeft: Int?
-    /// The width of the artwork this sits on, in points.
-    let cardWidth: CGFloat
+    let metrics: WatchStatusMetrics
 
     @Environment(\.locale) private var locale
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        let scale = OverlayScale.poster(cardWidth: cardWidth, dynamicTypeSize: dynamicTypeSize)
-        let size = Self.size * scale
         Group {
             if played {
+                let diameter = metrics.checkDiameter
+                let markSize = diameter * 0.70
                 WatchedCheckMark()
                     .stroke(
-                        .white,
-                        style: StrokeStyle(lineWidth: size * 0.62 * 3.25 / 24, lineCap: .round, lineJoin: .round)
+                        .black,
+                        style: StrokeStyle(lineWidth: markSize * 3.25 / 24, lineCap: .round, lineJoin: .round)
                     )
-                    .frame(width: size * 0.62, height: size * 0.62)
-                    .frame(width: size, height: size)
-                    .background(Circle().fill(Self.watchedFill))
+                    .frame(width: markSize, height: markSize)
+                    .frame(width: diameter, height: diameter)
+                    .background(Circle().fill(Color.siloWatchedBadge))
                     .overlay(Circle().strokeBorder(.white.opacity(0.35), lineWidth: 1))
             } else if let episodesLeft {
-                let fontSize = 11 * scale
                 Text(verbatim: LocaleFormat.integer(episodesLeft, locale: locale))
-                    .font(.system(size: fontSize, weight: .bold))
+                    .font(.system(size: metrics.fontSize, weight: .bold))
                     .monospacedDigit()
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .fixedSize()
-                    .padding(.horizontal, fontSize * 0.4)
-                    .frame(minWidth: size)
-                    .frame(height: size)
+                    .padding(.horizontal, metrics.fontSize * 0.4)
+                    .frame(minWidth: metrics.countHeight)
+                    .frame(height: metrics.countHeight)
                     .background(Capsule().fill(.black.opacity(0.65)))
                     .overlay(Capsule().strokeBorder(.white.opacity(0.2), lineWidth: 1))
             }
         }
         .shadow(color: .black.opacity(0.15), radius: 1.5, y: 1)
-        .padding(CardOverlays.edgeInset * scale)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-        // The corner is a place on the artwork, which doesn't mirror.
-        .environment(\.layoutDirection, .leftToRight)
-        .allowsHitTesting(false)
-        // The host card's own accessibility label says "Watched".
+        .padding([.top, .trailing], metrics.inset)
         .accessibilityHidden(true)
     }
 }

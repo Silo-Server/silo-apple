@@ -37,18 +37,16 @@ struct TVDiagnosticsPromptScreen: View {
                 actionButtons
             }
             .padding(80)
-            .disabled(showAlwaysConfirmation || model.isWorking)
-
-            if showAlwaysConfirmation {
-                TVSettingsConfirmationOverlay(
-                    title: .diagnosticsAlwaysSendConfirmTitle,
-                    message: .diagnosticsAlwaysSendPromptMessageMany,
-                    confirmTitle: .diagnosticsAlwaysSendConfirm,
-                    cancel: cancelAlwaysConfirmation,
-                    confirm: confirmAlwaysSend
-                )
-                .zIndex(1)
-            }
+            .disabledWhileBusy(model.isWorking)
+        }
+        .tvFocusCover(isPresented: showAlwaysConfirmation) {
+            TVSettingsConfirmationOverlay(
+                title: .diagnosticsAlwaysSendConfirmTitle,
+                message: .diagnosticsAlwaysSendPromptMessageMany,
+                confirmTitle: .diagnosticsAlwaysSendConfirm,
+                cancel: { showAlwaysConfirmation = false },
+                confirm: confirmAlwaysSend
+            )
         }
         .focusSection()
         .defaultFocus($focusedAction, .dontSend, priority: .userInitiated)
@@ -70,7 +68,10 @@ struct TVDiagnosticsPromptScreen: View {
 
     private var actionButtons: some View {
         HStack(spacing: 18) {
-            Button(.diagnosticsPromptDontSendButton, action: model.declinePrompt)
+            Button(.diagnosticsPromptDontSendButton) {
+                guard !model.isWorking else { return }
+                model.declinePrompt()
+            }
                 .buttonStyle(TVSettingsPaneRowStyle())
                 .focused($focusedAction, equals: .dontSend)
 
@@ -89,6 +90,7 @@ struct TVDiagnosticsPromptScreen: View {
 
             if model.allowsAlwaysSend {
                 Button(.diagnosticsAlwaysSendConfirm) {
+                    guard !model.isWorking else { return }
                     showAlwaysConfirmation = true
                 }
                 .buttonStyle(TVSettingsPaneRowStyle())
@@ -103,14 +105,6 @@ struct TVDiagnosticsPromptScreen: View {
             focusedAction = .dontSend
         } else {
             model.declinePrompt()
-        }
-    }
-
-    private func cancelAlwaysConfirmation() {
-        showAlwaysConfirmation = false
-        Task { @MainActor in
-            await Task.yield()
-            focusedAction = .dontSend
         }
     }
 

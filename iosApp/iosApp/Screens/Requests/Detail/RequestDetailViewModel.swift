@@ -9,6 +9,8 @@ enum RequestPrimaryAction: Equatable {
     case loading
     /// The one-tap request CTA.
     case request
+    /// Verify the title again before allowing a request.
+    case retry
     /// Submit in flight — same button, relabeled and disabled.
     case submitting
     /// A request exists (or the title is blocked); non-interactive.
@@ -18,7 +20,7 @@ enum RequestPrimaryAction: Equatable {
 
     var isInteractive: Bool {
         switch self {
-        case .request, .openInLibrary: true
+        case .request, .retry, .openInLibrary: true
         case .loading, .submitting, .status: false
         }
     }
@@ -41,13 +43,15 @@ final class RequestDetailViewModel {
     /// A cancel was sent without a usable answer. Cancel is
     /// `non_retryable`, so it stays hidden until a successful read of the
     /// user's requests shows the result.
-    private(set) var isCancelUnconfirmed = false
+    var isCancelUnconfirmed: Bool { unconfirmedCancelText != nil }
     var isLoading = false
     var error: ErrorState?
     private(set) var isSubmitting = false
     /// Inline banner near the CTA for a failed create (already requested,
     /// quota, …) — informational, never a blocking alert.
-    private(set) var actionErrorMessage: String?
+    private var mutationError: String?
+    private var titleRefreshError: String?
+    var actionErrorMessage: String? { unconfirmedCancelText ?? titleRefreshError ?? mutationError }
     /// The unconfirmed-cancel notice as it was shown, cleared once a read
     /// settles the cancel.
     private var unconfirmedCancelText: String?
@@ -56,6 +60,16 @@ final class RequestDetailViewModel {
     /// A follow or unfollow is in flight. The button stays enabled and
     /// focusable (tvOS keeps focus on it); `toggleFollow` ignores presses.
     private(set) var isTogglingFollow = false
+    /// The intended state after a lost response. Until a fresh read settles
+    /// it, another press retries the read without sending another mutation.
+    private var unconfirmedFollow: Bool?
+    /// A change elsewhere left the current request in doubt. Check the
+    /// title before offering Request or changing notifications.
+    private var needsTitleRefresh = false
+    private var needsOwnRecordRefresh: Bool
+    // A later read can confirm the choice even after the initial retry failed.
+    private var followErrorIntent: Bool?
+    private var followStartedAt: ContinuousClock.Instant?
     /// Confirms the last follow toggle under the button; cleared by the next
     /// action.
     private(set) var followNotice: String?
@@ -67,11 +81,15 @@ final class RequestDetailViewModel {
     private(set) var isSubmissionUnconfirmed = false
 
     private let api: SiloAPI
+    private let owner: CredentialOwnerSnapshot
     private let cache: RequestDetailCache
     private let features: RequestsFeatureStore
     /// In-flight bus-triggered reload; cancelled and replaced on the next
     /// event so a slow earlier response can't overwrite a newer one.
     private var reloadTask: Task<Void, Never>?
+    /// A mutation can start a fresh load while the page is still reading
+    /// the previous list. Only the newest load can update the page or cache.
+    private var loadGeneration = 0
     /// Bumped when a follow toggle settles or another page's toggle arrives.
     /// A detail read that started before the bump may predate the change,
     /// so `load()` reads again instead of installing it.
@@ -87,6 +105,7 @@ final class RequestDetailViewModel {
         self.mediaType = mediaType
         self.tmdbId = tmdbId
         self.api = api
+        owner = api.ownerSnapshot
         let cache = cache ?? .shared
         self.cache = cache
         self.features = features ?? .shared
@@ -97,6 +116,8 @@ final class RequestDetailViewModel {
         let key = RequestDetailCache.Key(mediaType: mediaType, tmdbId: tmdbId)
         detail = cache.firstFrameDetail(key)
         record = cache.ownRecord(key)
+        needsTitleRefresh = cache.needsRefresh(key)
+        needsOwnRecordRefresh = cache.needsOwnRecordRefresh(key)
     }
 
     var primaryAction: RequestPrimaryAction {
@@ -105,17 +126,22 @@ final class RequestDetailViewModel {
         // it only when no active request says otherwise (missing seasons on
         // their way, a failure).
         let state = RequestDisplayState(availability: detail.availability, request: detail.request)
-        if let contentId = state?.libraryItemToOpen(contentId: detail.libraryContentId) {
+        // An invalidated request can hide a missing season on a partially
+        // available series. Keep Retry reachable until the title read settles.
+        if !needsTitleRefresh, let contentId = state?.libraryItemToOpen(contentId: detail.libraryContentId) {
             return .openInLibrary(contentId: contentId)
         }
         if isSubmitting { return .submitting }
         if isSubmissionUnconfirmed { return .status(.unavailable(reason: RequestErrorCopy.unconfirmedToken)) }
+        if needsTitleRefresh && !canFollow { return .retry }
+        // A pending title alone cannot tell us which request we may cancel.
+        if needsOwnRecordRefresh, !needsTitleRefresh, titleRefreshError != nil, state == .pending { return .retry }
         if let state { return .status(state) }
         // The title annotation drops a request whose download finished but
         // hasn't reached the library, and would offer a duplicate request;
         // the user's own record still knows it's on the way.
         if let recordState = activeRecordState { return .status(recordState) }
-        return .request
+        return needsOwnRecordRefresh ? .retry : .request
     }
 
     /// The user's own request for this title that ended without landing —
@@ -198,76 +224,94 @@ final class RequestDetailViewModel {
         }
     }
 
+    var needsFollowRetry: Bool { needsTitleRefresh || unconfirmedFollow != nil }
+
     var isFollowing: Bool { detail?.request.following == true }
 
     static var followedNotice: String { AppLanguage.string(.requestsNoticeFollowing) }
     static var unfollowedNotice: String { AppLanguage.string(.requestsNoticeUnfollowed) }
 
-    /// Follows or unfollows the title. Both are naturally idempotent, so a
-    /// failure leaves the button as it was for another try. An uncertain
-    /// outcome may have landed: the button stays held until a re-read shows
-    /// the server's state.
+    /// Recheck a rejected or uncertain toggle before offering another write.
+    /// If that read fails, Retry checks the current state again.
     func toggleFollow() async {
-        guard canFollow, let detail, !isTogglingFollow else { return }
+        guard api.ownerSnapshot == owner, canFollow, let detail, !isTogglingFollow else { return }
         let follow = !isFollowing
         isTogglingFollow = true
         defer { isTogglingFollow = false }
-        actionErrorMessage = nil
+        if needsFollowRetry {
+            await load()
+            return
+        }
+        let bus = RequestsEventBus.shared
+        let lookup = bus.beginTitleMutation(.init(mediaType: mediaType, tmdbId: tmdbId))
+        followStartedAt = lookup.startedAt
+        followErrorIntent = nil
+        defer { bus.finishTitleLookup(lookup) }
+        mutationError = nil
         followNotice = nil
         do {
-            let state: RequestState
+            let update: RequestTitleStateUpdate
             if follow {
-                state = try await api.followRequestMedia(mediaType: detail.mediaType, tmdbId: detail.tmdbId)
+                let state = try await api.followRequestMedia(mediaType: detail.mediaType, tmdbId: detail.tmdbId)
+                update = RequestTitleStateUpdate(mediaType: mediaType, tmdbId: tmdbId, request: state,
+                                                 startedAt: lookup.startedAt)
             } else {
-                // 204: nothing comes back but the change itself.
                 try await api.unfollowRequestMedia(mediaType: detail.mediaType, tmdbId: detail.tmdbId)
-                // From the page as it is now: a read may have refreshed it
-                // while the call ran.
-                var unfollowed = self.detail?.request ?? detail.request
-                unfollowed.following = false
-                state = unfollowed
+                update = .unfollowed(mediaType: mediaType, tmdbId: tmdbId, startedAt: lookup.startedAt)
             }
+            guard api.ownerSnapshot == owner else { return }
+            // The bus tracks competing writes even if SwiftUI coalesces
+            // them. A recovery read alone cannot supersede this receipt.
             titleStateRevision &+= 1
-            applyTitleState(state)
-            confirmFollowToggle(follow, state: state)
+            if !bus.isTitleLookupCurrent(lookup) {
+                unconfirmedFollow = follow
+                needsTitleRefresh = true
+                // Either write may have committed last. Invalidate the cached
+                // action even if this page cannot read the result.
+                bus.requestTitleRefresh(.init(mediaType: mediaType, tmdbId: tmdbId))
+                await load()
+                return
+            }
+            let current = self.detail?.request ?? detail.request
+            self.detail?.request = update.applying(to: current)
+            cache.applyTitleState(update)
+            confirmFollowToggle(follow, update: update)
         } catch {
+            guard api.ownerSnapshot == owner else { return }
             titleStateRevision &+= 1
             if RequestMutationFailure.isUncertain(error) {
                 // It may have landed. A read under a replaced owner says
                 // nothing about this toggle.
                 if !RequestMutationFailure.isOwnerChanged(error) {
+                    // A second read may confirm the choice while this one
+                    // is still fetching the viewer's own records.
+                    followErrorIntent = follow
+                    unconfirmedFollow = follow
                     await load()
-                    // It landed: confirm it like any other toggle rather
-                    // than showing an error under the new label.
-                    if let landed = self.detail?.request, landed.following == follow {
-                        confirmFollowToggle(follow, state: landed)
-                        return
-                    }
+                    guard api.ownerSnapshot == owner else { return }
+                    if followErrorIntent == nil { return }
                 }
-                actionErrorMessage = RequestErrorCopy.message(for: error)
+                mutationError = RequestErrorCopy.message(for: error)
                 return
             }
-            actionErrorMessage = RequestErrorCopy.message(for: error)
+            mutationError = RequestErrorCopy.message(for: error)
             if Self.isCapabilityProblem(error) {
                 // Requests or following went away: let entry points and this
                 // button follow the server.
                 await features.refresh()
-            } else if case APIv2Error.problem = error {
-                // The request may have landed or been cancelled meanwhile.
+            } else if APIv2MutationOutcome(error, dispatched: false) == .definite {
+                // A rejected write cannot supersede a queued change from another
+                // page. Recheck even if SwiftUI has not delivered that change yet.
+                followErrorIntent = follow
+                needsTitleRefresh = true
                 await load()
             }
         }
     }
 
-    private func applyTitleState(_ state: RequestState) {
-        detail?.request = state
-        if let detail { cache.store(detail) }
-    }
-
     /// Tells the user, and every card, about a toggle the server accepted.
-    private func confirmFollowToggle(_ follow: Bool, state: RequestState) {
-        RequestsEventBus.shared.publishTitleState(
-            RequestTitleStateUpdate(mediaType: mediaType, tmdbId: tmdbId, request: state))
+    private func confirmFollowToggle(_ follow: Bool, update: RequestTitleStateUpdate) {
+        RequestsEventBus.shared.publishTitleState(update)
         followNotice = follow ? Self.followedNotice : Self.unfollowedNotice
         followToggledCount += 1
     }
@@ -277,12 +321,63 @@ final class RequestDetailViewModel {
         return problem.identifier.hasPrefix("capability_")
     }
 
+    /// The season could not identify its request. A new load supersedes
+    /// any detail read started before the confirmation.
+    @discardableResult
+    func refreshTitle(_ key: RequestDetailCache.Key) -> Task<Void, Never>? {
+        guard api.ownerSnapshot == owner, key.mediaType == mediaType, key.tmdbId == tmdbId else { return nil }
+        // A detail read can omit a download that is still being imported.
+        // An empty cache cannot rule it out. Wait for a current /mine answer.
+        needsOwnRecordRefresh = true
+        record = nil
+        followNotice = nil
+        // Invalidate older reads now. A foreground read may also start
+        // before this task runs, in which case it owns the refresh.
+        needsTitleRefresh = true
+        loadGeneration &+= 1
+        let generation = loadGeneration
+        reloadTask?.cancel()
+        reloadTask = Task {
+            guard generation == loadGeneration else { return }
+            await load()
+        }
+        return reloadTask
+    }
+
     /// Bus consumer: the title was followed or unfollowed on another page.
     func applyTitleStateUpdate(_ update: RequestTitleStateUpdate) {
-        guard update.mediaType == mediaType, update.tmdbId == tmdbId,
-              !isTogglingFollow, detail?.request != update.request else { return }
+        guard api.ownerSnapshot == owner, update.mediaType == mediaType, update.tmdbId == tmdbId else { return }
+        // SwiftUI can deliver an older publication after a toggle times out.
+        // It cannot settle that toggle or supersede its recovery read.
+        if let followStartedAt, update.startedAt < followStartedAt {
+            // Overlapping writes can commit in either order. Only a fresh
+            // read can settle them. An older read or queued reply cannot.
+            if update.receivedAt >= followStartedAt {
+                needsTitleRefresh = true
+                titleStateRevision &+= 1
+                Task { await load() }
+            }
+            return
+        }
+        // Even when the page is still loading or shows another request,
+        // a read already in flight can carry the old follow state.
         titleStateRevision &+= 1
-        detail?.request = update.request
+        guard let current = detail?.request else { return }
+        // A delayed confirmation only settles the request it belongs to.
+        if update.followingOnly, update.request?.requestId != current.requestId { return }
+        if let following = update.following, current.requestedByViewer != true,
+           unconfirmedFollow != nil || following == followErrorIntent {
+            // The original recovery read may still be awaiting its response.
+            if following == unconfirmedFollow { followToggledCount += 1 }
+            followErrorIntent = nil
+            // The follow is settled, but only a detail read can confirm
+            // which request is current after a separate title refresh.
+            unconfirmedFollow = nil
+            mutationError = nil
+        }
+        let updated = update.applying(to: current)
+        if updated.following != current.following { followNotice = nil }
+        if updated != current { detail?.request = updated }
     }
 
     /// Recommendations, minus rows the card can't route (unknown types).
@@ -291,72 +386,113 @@ final class RequestDetailViewModel {
     }
 
     func load() async {
+        guard api.ownerSnapshot == owner else { return }
+        loadGeneration &+= 1
+        let generation = loadGeneration
         isLoading = detail == nil
+        defer { if generation == loadGeneration { isLoading = false } }
         error = nil
         do {
-            let fresh = try await readDetail()
+            let (fresh, startedAt) = try await readDetail(generation: generation)
+            guard api.ownerSnapshot == owner, generation == loadGeneration else { return }
             detail = fresh
             hasFreshDetail = true
             cache.store(fresh)
+            // A fresh /mine result can arrive before reopening, while the
+            // title refresh still hides it from the first frame.
+            if needsTitleRefresh, !needsOwnRecordRefresh, record == nil {
+                record = cache.ownRecord(.init(mediaType: mediaType, tmdbId: tmdbId))
+            }
+            needsTitleRefresh = false
+            titleRefreshError = nil
+            if let followErrorIntent, fresh.request.following == followErrorIntent {
+                self.followErrorIntent = nil
+                mutationError = nil
+            }
+            if let wanted = unconfirmedFollow {
+                unconfirmedFollow = nil
+                if fresh.request.following == wanted {
+                    mutationError = nil
+                    // Other screens may already show a different request
+                    // or a later status for the one this read confirmed.
+                    confirmFollowToggle(wanted, update: RequestTitleStateUpdate(
+                        mediaType: mediaType, tmdbId: tmdbId, request: fresh.request, followingOnly: true,
+                        startedAt: startedAt))
+                }
+            }
             // The user's records follow the title; a failed read keeps the
             // previous value, so a slow list never blocks the page.
-            record = await loadOwnRecord()
+            let mineStartedAt = ContinuousClock.now
+            do {
+                let mine = try await api.myRequests()
+                guard api.ownerSnapshot == owner, generation == loadGeneration else { return }
+                applyOwnRecords(mine, startedAt: mineStartedAt)
+            } catch {
+                guard api.ownerSnapshot == owner, generation == loadGeneration else { return }
+                if needsOwnRecordRefresh, primaryAction == .retry || primaryAction == .status(.pending) {
+                    titleRefreshError = RequestErrorCopy.message(for: error)
+                }
+            }
             // The server's answer now decides the CTA; release the hold.
             if isSubmissionUnconfirmed {
                 isSubmissionUnconfirmed = false
-                actionErrorMessage = nil
+                mutationError = nil
             }
         } catch {
+            guard api.ownerSnapshot == owner, generation == loadGeneration else { return }
             if detail == nil {
                 self.error = ErrorState(error)
+            } else if (needsTitleRefresh && canFollow) || primaryAction == .retry {
+                titleRefreshError = RequestErrorCopy.message(for: error)
             }
         }
-        isLoading = false
     }
 
     /// The title's detail, read again when a follow toggle settled while the
     /// read ran: that answer may predate the toggle.
-    private func readDetail() async throws -> RequestMediaDetail {
+    private func readDetail(generation: Int) async throws -> (RequestMediaDetail, ContinuousClock.Instant) {
+        let bus = RequestsEventBus.shared
+        let key = RequestDetailCache.Key(mediaType: mediaType, tmdbId: tmdbId)
         while true {
+            guard api.ownerSnapshot == owner, generation == loadGeneration else { throw CancellationError() }
             let revision = titleStateRevision
+            // The bus sees a reversal even if SwiftUI delivers only the next title.
+            let lookup = bus.beginTitleLookup(key)
+            defer { bus.finishTitleLookup(lookup) }
             let fresh = try await api.requestsDetail(mediaType: mediaType, tmdbId: tmdbId)
-            if revision == titleStateRevision { return fresh }
+            if revision == titleStateRevision, bus.isTitleLookupCurrent(lookup) {
+                return (fresh, lookup.startedAt)
+            }
             try Task.checkCancellation()
         }
     }
 
-    /// The user's current request for this title (see
-    /// `RequestDetailCache.currentRecord`). A failed read keeps what the
-    /// page has.
-    private func loadOwnRecord() async -> MediaRequest? {
-        guard let mine = try? await api.myRequests() else { return record }
-        cache.storeOwnRecords(mine)
+    private func applyOwnRecords(_ mine: [MediaRequest], startedAt: ContinuousClock.Instant) {
+        cache.storeOwnRecords(mine, startedAt: startedAt)
+        let key = RequestDetailCache.Key(mediaType: mediaType, tmdbId: tmdbId)
+        guard cache.hasCurrentOwnRecords(for: key) else { return }
+        needsOwnRecordRefresh = false
         // The list now shows what the held cancel did.
-        if isCancelUnconfirmed {
-            isCancelUnconfirmed = false
-            if let shown = unconfirmedCancelText, actionErrorMessage == shown { actionErrorMessage = nil }
-            unconfirmedCancelText = nil
-        }
-        return RequestDetailCache.currentRecord(among: mine.filter { $0.mediaType == mediaType && $0.tmdbId == tmdbId })
+        unconfirmedCancelText = nil
+        record = cache.ownRecord(key)
     }
 
     func cancel() async {
         guard let record, canCancel else { return }
         isCancelling = true
-        actionErrorMessage = nil
+        followErrorIntent = nil
+        mutationError = nil
         do {
             let updated = try await api.cancelRequest(id: record.id)
             RequestsEventBus.shared.publish(updated)
             await load()
         } catch where RequestMutationFailure.isUncertain(error) {
             // Never resend: hold Cancel until a fresh read shows the result.
-            isCancelUnconfirmed = true
-            // Kept as shown, so a language switch meanwhile still matches it.
+            // Follow confirmations cannot settle an unrelated cancellation.
             unconfirmedCancelText = RequestErrorCopy.unconfirmedCancelMessage
-            actionErrorMessage = unconfirmedCancelText
             if !RequestMutationFailure.isOwnerChanged(error) { await load() }
         } catch {
-            actionErrorMessage = RequestErrorCopy.message(for: error)
+            mutationError = RequestErrorCopy.message(for: error)
         }
         isCancelling = false
     }
@@ -365,19 +501,10 @@ final class RequestDetailViewModel {
     func submitRequest() async {
         guard let detail, !isSubmitting, primaryAction == .request else { return }
         isSubmitting = true
-        actionErrorMessage = nil
+        followErrorIntent = nil
+        mutationError = nil
         do {
-            let record = try await api.createRequest(CreateRequestInput(
-                mediaType: detail.mediaType,
-                tmdbId: detail.tmdbId,
-                tvdbId: detail.tvdbId,
-                imdbId: detail.imdbId,
-                title: detail.title,
-                year: detail.year,
-                overview: detail.overview,
-                posterPath: detail.posterPath,
-                backdropPath: detail.backdropPath
-            ))
+            let record = try await api.createRequest(CreateRequestInput(detail: detail))
             RequestsEventBus.shared.publish(record)
             submittedCount += 1
             // Re-fetch so `request` reflects authoritative server state
@@ -393,10 +520,10 @@ final class RequestDetailViewModel {
                 await load()
             }
             if isSubmissionUnconfirmed {
-                actionErrorMessage = RequestErrorCopy.unconfirmedSubmitMessage
+                mutationError = RequestErrorCopy.unconfirmedSubmitMessage
             }
         } catch {
-            actionErrorMessage = RequestErrorCopy.message(for: error)
+            mutationError = RequestErrorCopy.message(for: error)
         }
         isSubmitting = false
     }

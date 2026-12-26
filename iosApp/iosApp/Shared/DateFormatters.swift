@@ -3,18 +3,6 @@ import Foundation
 /// Process-wide reusable date/time formatters. `DateFormatter` construction
 /// is expensive — share instances instead of building them per render.
 enum DateFormatters {
-    /// "yyyy-MM-dd" in the device's current timezone. Used for calendar API
-    /// request params and for matching server `local_air_date` strings,
-    /// which the server computes in the same timezone the client sends.
-    static let isoDate: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = .autoupdatingCurrent
-        return formatter
-    }()
-
     /// Wall-clock time parser for the server's "HH:mm" / "HH:mm:ss" strings.
     static func parseWallClockTime(_ raw: String) -> DateComponents? {
         let parts = raw.split(separator: ":").compactMap { Int($0) }
@@ -48,9 +36,46 @@ enum DateFormatters {
         return date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: AppLanguage.formattingLocale))
     }
 
-    /// An RFC 3339 instant, with or without fractional seconds.
+    /// An RFC 3339 instant, with or without fractional seconds, cut to whole
+    /// milliseconds.
     static func parseRFC3339(_ raw: String) -> Date? {
-        rfc3339Fractional.date(from: raw) ?? rfc3339.date(from: raw)
+        parseServerInstant(raw) ?? rfc3339Fractional.date(from: raw) ?? rfc3339.date(from: raw)
+    }
+
+    /// Reads the one form the server writes, `2026-04-13T04:46:42.211Z`,
+    /// without the formatters: they cost about 0.05 ms a date, and a response
+    /// can hold hundreds. The result is the exact `Date` they return, which
+    /// stored dates are compared with. nil for every other form, which is
+    /// theirs to read or refuse.
+    private static func parseServerInstant(_ raw: String) -> Date? {
+        raw.utf8.withContiguousStorageIfAvailable { text -> Date? in
+            func has(_ mark: Unicode.Scalar, at index: Int) -> Bool { text[index] == UInt8(ascii: mark) }
+            func number(_ range: Range<Int>) -> Int? {
+                var value = 0
+                for byte in text[range] {
+                    guard (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte) else { return nil }
+                    value = value * 10 + Int(byte - UInt8(ascii: "0"))
+                }
+                return value
+            }
+            guard text.count == 24,
+                  has("-", at: 4), has("-", at: 7), has("T", at: 10), has(":", at: 13), has(":", at: 16),
+                  has(".", at: 19), has("Z", at: 23),
+                  let year = number(0..<4), year >= 1970,
+                  let month = number(5..<7), (1...12).contains(month),
+                  let day = number(8..<10), (1...31).contains(day),
+                  let hour = number(11..<13), hour < 24,
+                  let minute = number(14..<16), minute < 60,
+                  let second = number(17..<19), second < 60,
+                  let millisecond = number(20..<23) else { return nil }
+            // Days since 1970, counting years from March so a leap day is last.
+            let marchYear = month > 2 ? year : year - 1
+            let marchMonth = month > 2 ? month - 3 : month + 9
+            let days = marchYear * 365 + marchYear / 4 - marchYear / 100 + marchYear / 400
+                + (153 * marchMonth + 2) / 5 + day - 719_469
+            let seconds = ((days * 24 + hour) * 60 + minute) * 60 + second
+            return Date(timeIntervalSince1970: Double(seconds * 1000 + millisecond) / 1000)
+        } ?? nil
     }
 
     private static let rfc3339: ISO8601DateFormatter = {

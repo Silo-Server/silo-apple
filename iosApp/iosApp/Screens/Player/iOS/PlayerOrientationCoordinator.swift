@@ -1,5 +1,6 @@
 #if os(iOS)
 import Observation
+import SwiftUI
 import UIKit
 
 /// SwiftUI app delegate bridge used only so UIKit asks our shared coordinator
@@ -32,9 +33,26 @@ enum PlayerScreenOrientation: Equatable {
     var mask: UIInterfaceOrientationMask { self == .portrait ? .portrait : .landscape }
 }
 
-/// Locking captures an exact orientation (including the landscape side);
-/// explicit rotation moves that lock without unlocking it. The landscape lock
-/// is persisted through `player.orientation_mode`, so a new session starts
+/// Only drags that start on the video can change the Live TV layout.
+enum LiveTVPictureSwipe {
+    case expand, shrink, dock
+
+    init?(translation: CGSize, fullScreen: Bool) {
+        let dy = translation.height
+        guard abs(dy) >= 64, abs(dy) > 1.25 * abs(translation.width) else { return nil }
+        if dy < 0 {
+            guard !fullScreen else { return nil }
+            self = .expand
+        } else {
+            self = fullScreen ? .shrink : .dock
+        }
+    }
+}
+
+/// Locking captures an exact orientation (including the landscape side, except
+/// on iPhone Duo, see `PlayerOrientationCoordinator.lockMask`); explicit
+/// rotation moves that lock without unlocking it. The landscape lock is
+/// persisted through `player.orientation_mode`, so a new session starts
 /// locked when the last one was.
 struct PlayerRotationState {
     private var isPlayerPresented = false
@@ -77,6 +95,14 @@ struct PlayerRotationState {
         guard isPlayerActive, isLocked else { return }
         lockedOrientation = orientation
     }
+
+    /// A player can open before iOS reports the hinge. Its lock, held through
+    /// a covering panel too, then widens as one taken afterwards would.
+    mutating func hingeDetected() {
+        lockedOrientation = lockedOrientation.map {
+            PlayerOrientationCoordinator.lockMask(at: $0, hasHinge: true)
+        }
+    }
 }
 
 /// Centralized orientation policy for the iOS app and player shell. Playback code
@@ -87,68 +113,134 @@ struct PlayerRotationState {
 final class PlayerOrientationCoordinator {
     static let shared = PlayerOrientationCoordinator()
 
-    /// Browsing is portrait-only on iPhone. iPad keeps every orientation its
-    /// Info.plist advertises so the split view and detail deck can rotate.
-    static var appDefaultOrientations: UIInterfaceOrientationMask {
-        browsingOrientations(isPad: UIDevice.current.userInterfaceIdiom == .pad)
+    /// Browsing is portrait-only on iPhone. iPhone Duo rotates in every pose,
+    /// and iPad rotates so the split view and detail deck can. Neither turns
+    /// upside down.
+    static func browsingOrientations(isPad: Bool, hasHinge: Bool) -> UIInterfaceOrientationMask {
+        isPad || hasHinge ? .allButUpsideDown : .portrait
     }
 
-    static func browsingOrientations(isPad: Bool) -> UIInterfaceOrientationMask {
-        isPad ? .allButUpsideDown : .portrait
+    private var browsingOrientations: UIInterfaceOrientationMask {
+        Self.browsingOrientations(
+            isPad: UIDevice.current.userInterfaceIdiom == .pad,
+            hasHinge: hasHinge
+        )
     }
 
     private var rotationState = PlayerRotationState()
+    /// The player that holds the player orientation policy. A Watch Party
+    /// selection change replaces the player inside its cover, and the new
+    /// player can appear before the outgoing one disappears.
+    @ObservationIgnored private weak var activeOwner: AnyObject?
     private(set) var observedOrientation: PlayerScreenOrientation = .portrait
+    /// True once iOS has reported a hinge, which only iPhone Duo has. Never
+    /// goes back to false: the hinge reads nil whenever its observer is between
+    /// windows.
+    ///
+    /// Tent posture can't be told apart from a closed phone by status: the
+    /// cover display reports `.closed` at every hinge angle.
+    private(set) var hasHinge = false
     var isPlayerActive: Bool { rotationState.isPlayerActive }
     var isRotationLocked: Bool { rotationState.isLocked }
 
     var supportedOrientations: UIInterfaceOrientationMask {
-        Self.orientationMask(isPlayerActive: isPlayerActive,
-                             lockedOrientation: rotationState.lockedOrientation)
+        Self.orientationMask(
+            isPlayerActive: isPlayerActive,
+            lockedOrientation: rotationState.lockedOrientation,
+            browsingOrientations: browsingOrientations
+        )
     }
 
-    /// `browsingOrientations` defaults to `appDefaultOrientations`, resolved
-    /// in the body: a default argument is evaluated outside the main actor.
     static func orientationMask(
-        isPlayerActive: Bool, lockedOrientation: UIInterfaceOrientationMask? = nil,
-        browsingOrientations: UIInterfaceOrientationMask? = nil
+        isPlayerActive: Bool,
+        lockedOrientation: UIInterfaceOrientationMask? = nil,
+        browsingOrientations: UIInterfaceOrientationMask
     ) -> UIInterfaceOrientationMask {
-        // Info.plist must continue advertising landscape so video can use it.
-        // The delegate restricts iPhone non-player pages to portrait at runtime.
-        guard isPlayerActive else { return browsingOrientations ?? appDefaultOrientations }
+        // Info.plist must continue advertising landscape so video and iPhone
+        // Duo can use it. Other iPhones' non-player screens stay portrait.
         // Only the separate lock button restricts device-driven rotation.
-        return lockedOrientation ?? .allButUpsideDown
+        isPlayerActive ? lockedOrientation ?? .allButUpsideDown : browsingOrientations
     }
 
     static func geometryMask(
-        isPlayerActive: Bool, preferredOrientation: UIInterfaceOrientationMask?,
+        isPlayerActive: Bool,
+        preferredOrientation: UIInterfaceOrientationMask?,
         lockedOrientation: UIInterfaceOrientationMask? = nil,
-        browsingOrientations: UIInterfaceOrientationMask? = nil
+        browsingOrientations: UIInterfaceOrientationMask
     ) -> UIInterfaceOrientationMask {
-        let allowed = orientationMask(isPlayerActive: isPlayerActive, lockedOrientation: lockedOrientation,
-                                      browsingOrientations: browsingOrientations)
+        let allowed = orientationMask(
+            isPlayerActive: isPlayerActive,
+            lockedOrientation: lockedOrientation,
+            browsingOrientations: browsingOrientations
+        )
         let requested = preferredOrientation?.intersection(allowed) ?? allowed
         // A queued landscape request cannot rotate a page after video exits.
         return requested.isEmpty ? allowed : requested
     }
 
+    /// The orientations a lock taken at `orientation` allows. Standing iPhone
+    /// Duo up as a tent puts its hinge on top, which can be the opposite
+    /// landscape side from the one the video started on, so a landscape lock
+    /// there allows both sides.
+    nonisolated static func lockMask(
+        at orientation: UIInterfaceOrientationMask,
+        hasHinge: Bool
+    ) -> UIInterfaceOrientationMask {
+        hasHinge && orientation.isSubset(of: .landscape) ? .landscape : orientation
+    }
+
+    /// Preferred orientation when returning to browsing (video player dismissed
+    /// or covered). Phones that browse only in portrait go back to it. iPhone
+    /// Duo, and covered presentations (`preferPortrait == false`, e.g., Watch
+    /// Party on iPad), leave the choice to iOS.
+    static func nonPlayerPreferredOrientation(
+        hasHinge: Bool,
+        preferPortrait: Bool,
+        browsingOrientations: UIInterfaceOrientationMask
+    ) -> UIInterfaceOrientationMask {
+        preferPortrait && !hasHinge ? .portrait : browsingOrientations
+    }
+
     private init() {}
 
-    func activatePlayer() {
+    func activatePlayer(owner: AnyObject) {
+        activeOwner = owner
         refreshInterfaceOrientation()
         // `player.orientation_mode` is the remote-persisted lock. Landscape
         // locked means the session opens locked to the preferred landscape
         // side; rotate freely means the lock starts off.
-        let persistedLock: UIInterfaceOrientationMask? =
-            PlayerSettings.shared.playerOrientationMode.isLandscapeLocked ? preferredLandscapeMask() : nil
-        rotationState.activate(lockedOrientation: persistedLock)
-        updateOrientationPolicy(preferredOrientation: persistedLock ?? deviceOrientationMask())
+        // This app supports iPad multitasking. Leave the scene free to follow
+        // iPadOS without changing the viewer's saved phone preference.
+        let lockLandscape = UIDevice.current.userInterfaceIdiom == .phone
+            && PlayerSettings.shared.playerOrientationMode.isLandscapeLocked
+        let landscapeSide = lockLandscape ? preferredLandscapeMask() : nil
+        rotationState.activate(lockedOrientation: landscapeSide.map(lockMask))
+        updateOrientationPolicy(preferredOrientation: landscapeSide ?? deviceOrientationMask())
     }
 
-    func deactivatePlayer() {
+    /// Live channels have a portrait guide under the picture. Rotating this
+    /// surface must not change the viewer's lock for movies and episodes.
+    func activateLivePlayer(owner: AnyObject) {
+        activeOwner = owner
+        refreshInterfaceOrientation()
+        rotationState.activate()
+        updateOrientationPolicy(preferredOrientation: deviceOrientationMask())
+    }
+
+    func rotateLivePlayer() {
+        guard isPlayerActive else { return }
+        refreshInterfaceOrientation()
+        let target = nextPlayerOrientation
+        updateOrientationPolicy(preferredOrientation: target == .landscape ? preferredLandscapeMask() : .portrait)
+    }
+
+    /// An outgoing player that another has already replaced leaves the
+    /// policy to its successor.
+    func deactivatePlayer(owner: AnyObject) {
+        guard activeOwner == nil || activeOwner === owner else { return }
+        activeOwner = nil
         rotationState.deactivate()
-        updateOrientationPolicy(preferredOrientation: Self.appDefaultOrientations.contains(.portrait)
-            ? .portrait : Self.appDefaultOrientations)
+        updateOrientationPolicy(preferredOrientation: browsingPreferredOrientation(preferPortrait: true))
     }
 
     /// A browsing panel can cover a retained player without ending playback.
@@ -157,7 +249,30 @@ final class PlayerOrientationCoordinator {
         rotationState.setPlayerCovered(covered)
         updateOrientationPolicy(preferredOrientation: isPlayerActive
             ? rotationState.lockedOrientation ?? deviceOrientationMask()
-            : Self.appDefaultOrientations)
+            : browsingPreferredOrientation(preferPortrait: false))
+    }
+
+    private func browsingPreferredOrientation(preferPortrait: Bool) -> UIInterfaceOrientationMask {
+        Self.nonPlayerPreferredOrientation(
+            hasHinge: hasHinge,
+            preferPortrait: preferPortrait,
+            browsingOrientations: browsingOrientations
+        )
+    }
+
+    /// Unlocks landscape for the whole app. UIKit turns the interface to match
+    /// the device by itself once the controllers report the wider mask.
+    func hingeDetected() {
+        guard !hasHinge else { return }
+        hasHinge = true
+        rotationState.hingeDetected()
+        for scene in activeWindowScenes() {
+            notifyOrientationChange(in: scene)
+        }
+    }
+
+    private func lockMask(at orientation: UIInterfaceOrientationMask) -> UIInterfaceOrientationMask {
+        Self.lockMask(at: orientation, hasHinge: hasHinge)
     }
 
     /// Write the lock back to `player.orientation_mode` so it survives the
@@ -185,8 +300,9 @@ final class PlayerOrientationCoordinator {
         refreshInterfaceOrientation()
         let target = nextPlayerOrientation
         let mask: UIInterfaceOrientationMask = target == .landscape ? preferredLandscapeMask() : .portrait
-        rotationState.manuallyRotate(to: mask)
-        persistRotationLock()
+        // An explicit turn moves a session lock without writing a new
+        // preference. Only toggling the lock changes the saved mode.
+        rotationState.manuallyRotate(to: lockMask(at: mask))
         updateOrientationPolicy(preferredOrientation: mask)
     }
 
@@ -194,7 +310,7 @@ final class PlayerOrientationCoordinator {
         guard isPlayerActive else { return }
         refreshInterfaceOrientation()
         let currentMask = currentInterfaceOrientation().flatMap(Self.exactMask) ?? observedOrientation.mask
-        rotationState.toggleLock(at: currentMask)
+        rotationState.toggleLock(at: lockMask(at: currentMask))
         persistRotationLock()
         updateOrientationPolicy(preferredOrientation: rotationState.lockedOrientation ?? deviceOrientationMask())
     }
@@ -202,23 +318,27 @@ final class PlayerOrientationCoordinator {
     private func updateOrientationPolicy(preferredOrientation: UIInterfaceOrientationMask) {
         let scenes = activeWindowScenes()
         for scene in scenes {
-            for window in scene.windows {
-                guard let rootViewController = window.rootViewController else { continue }
-                notifyOrientationChange(for: rootViewController)
-            }
+            notifyOrientationChange(in: scene)
         }
 
-        let geometryMask = Self.geometryMask(isPlayerActive: isPlayerActive,
-                                             preferredOrientation: preferredOrientation,
-                                             lockedOrientation: rotationState.lockedOrientation)
+        let geometryMask = Self.geometryMask(
+            isPlayerActive: isPlayerActive,
+            preferredOrientation: preferredOrientation,
+            lockedOrientation: rotationState.lockedOrientation,
+            browsingOrientations: browsingOrientations
+        )
         guard let scene = scenes.first else { return }
         scene.requestGeometryUpdate(.iOS(interfaceOrientations: geometryMask)) { [weak self] _ in
             guard let self else { return }
             self.refreshInterfaceOrientation()
-            for window in scene.windows {
-                guard let rootViewController = window.rootViewController else { continue }
-                self.notifyOrientationChange(for: rootViewController)
-            }
+            self.notifyOrientationChange(in: scene)
+        }
+    }
+
+    private func notifyOrientationChange(in scene: UIWindowScene) {
+        for window in scene.windows {
+            guard let rootViewController = window.rootViewController else { continue }
+            notifyOrientationChange(for: rootViewController)
         }
     }
 
@@ -279,6 +399,9 @@ final class PlayerOrientationCoordinator {
     }
 
     private func deviceOrientationMask() -> UIInterfaceOrientationMask {
+        // iOS places iPhone Duo's interface by its hinge as well as by how it
+        // is held, so leave the choice to iOS.
+        if hasHinge { return .allButUpsideDown }
         switch UIDevice.current.orientation {
         case .portrait: return .portrait
         case .landscapeLeft: return .landscapeRight
@@ -292,5 +415,37 @@ final class PlayerOrientationCoordinator {
             .map(\.effectiveGeometry.interfaceOrientation)
             .first(where: { $0 != .unknown })
     }
+}
+
+// MARK: - iPhone Duo hinge detection
+
+extension View {
+    /// Attach at the app root. Reports iPhone Duo to
+    /// `PlayerOrientationCoordinator`, which unlocks landscape in every pose.
+    func unlocksLandscapeOnHingedPhone() -> some View {
+        background(HingeDetector())
+    }
+}
+
+private struct HingeDetector: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        #if canImport(SwiftUICore, _version: 8.0.85)
+        // The handler runs with the current hinge once the view is in a window.
+        if #available(iOS 27.1, *), UIDevice.current.userInterfaceIdiom == .phone {
+            view.addInteraction(UIHingeInteraction { _, update in
+                guard update.hinge != nil else { return }
+                // Off UIKit's own callback, which can arrive during a layout.
+                DispatchQueue.main.async {
+                    PlayerOrientationCoordinator.shared.hingeDetected()
+                }
+            })
+        }
+        #endif
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {}
 }
 #endif

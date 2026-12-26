@@ -57,6 +57,9 @@ struct ProfileTile: View {
     @Environment(\.locale) private var locale
     let profile: UserProfile
     var isRemembered: Bool = false
+    var isEditing = false
+    /// The open profile, ringed in the switcher.
+    var isCurrent = false
     /// Avatar diameter. The picker sizes avatars to the household; badges
     /// and text scale with it.
     var size: CGFloat = tileSize
@@ -66,6 +69,7 @@ struct ProfileTile: View {
     let action: () -> Void
 
     @FocusState private var isFocused: Bool
+    @State private var failedPictureURL: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var tint: Color {
@@ -79,8 +83,13 @@ struct ProfileTile: View {
             VStack(spacing: 0) {
                 avatar
                     .frame(width: size, height: size)
+                    .overlay {
+                        if isCurrent {
+                            Circle().strokeBorder(Color.siloOnSurface, lineWidth: 2).padding(-5)
+                        }
+                    }
                     .overlay(alignment: .bottomTrailing) {
-                        if profile.hasPin { lockBadge }
+                        if isEditing || profile.hasPin { lockBadge }
                     }
                     .overlay(alignment: .topTrailing) {
                         if profile.isChild { kidsBadge }
@@ -124,6 +133,7 @@ struct ProfileTile: View {
         #endif
         .accessibilityLabel(profile.name)
         .accessibilityValue(accessibilityValue)
+        .accessibilityAddTraits(isCurrent ? .isSelected : [])
     }
 
     private var nameOpacity: Double {
@@ -154,12 +164,10 @@ struct ProfileTile: View {
     private var avatarContent: some View {
         let avatar = profile.avatarEmoji?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if let serverURL = ProfileAvatarResolver.serverResolvedImageURL(profile.avatarImageUrl) {
-            AsyncImageView(url: serverURL, contentMode: .fill)
-                .frame(width: size, height: size)
+            picture(serverURL)
         } else if ProfileAvatarResolver.isImage(avatar) {
             if let url = ProfileAvatarResolver.imageURL(for: avatar) {
-                AsyncImageView(url: url, contentMode: .fill)
-                    .frame(width: size, height: size)
+                picture(url)
             } else {
                 initialFallback
             }
@@ -169,6 +177,21 @@ struct ProfileTile: View {
                 .font(.system(size: emojiSize * scale))
         } else {
             initialFallback
+        }
+    }
+
+    /// The initial stands in once the picture fails, until a retry loads it.
+    private func picture(_ url: String) -> some View {
+        ZStack {
+            if failedPictureURL == url { initialFallback }
+            AsyncImageView(
+                url: url,
+                contentMode: .fill,
+                placeholderStyle: .clear,
+                onImageLoaded: { failedPictureURL = nil },
+                onLoadFailed: { _ in failedPictureURL = url }
+            )
+            .frame(width: size, height: size)
         }
     }
 
@@ -186,11 +209,11 @@ struct ProfileTile: View {
 
     private var lockBadge: some View {
         let lockSize = lockSize * scale
-        return Image(systemName: "lock.fill")
+        return Image(systemName: isEditing ? "pencil" : "lock.fill")
             .font(.system(size: lockSize * 0.42, weight: .semibold))
             .foregroundStyle(Color.siloOnSurface.opacity(0.75))
             .frame(width: lockSize, height: lockSize)
-            .background(Circle().fill(Color(hex: "#1C1C1E")))
+            .background(Circle().fill(Color.siloGroupedCell))
             .overlay(Circle().strokeBorder(Color.black, lineWidth: lockSize * 0.07))
             .offset(x: lockSize * 0.08, y: lockSize * 0.08)
             .accessibilityHidden(true)
@@ -211,6 +234,7 @@ struct ProfileTile: View {
 
     private var accessibilityValue: String {
         var values: [String] = []
+        if isEditing { values.append(AppLanguage.string(.profilesEditTitle)) }
         if isRemembered { values.append(rememberedAccessibilityValue) }
         if profile.hasPin { values.append(AppLanguage.string(.profilesPinProtected)) }
         if profile.isChild { values.append(AppLanguage.string(.profilesKidsProfile)) }
@@ -320,10 +344,6 @@ struct AddProfileTile: View {
 
 /// Turns a profile's avatar ref or `avatar_url` into a loadable image URL.
 enum ProfileAvatarResolver {
-    /// Resolve the server-supplied `avatar_url`. Absolute URLs (presigned
-    /// upload URLs, DiceBear) are used verbatim; a server-relative path is
-    /// prefixed with the active server URL. Returns nil when absent or when
-    /// no active server is known for a relative path.
     static func serverResolvedImageURL(_ value: String?) -> String? {
         guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
               !trimmed.isEmpty else {
@@ -332,12 +352,9 @@ enum ProfileAvatarResolver {
 
         let lowercased = trimmed.lowercased()
 
-        // The Nuke pipeline registers no SVG decoder. Legacy presets use an
-        // `.svg` extension, while DiceBear uses an `/svg` format path.
-        // Decline both and let the caller's raw-ref fallback build a PNG URL.
-        // Uploaded avatars are WebP and continue through this path.
-        let pathOnly = lowercased.split(separator: "?", maxSplits: 1)[0]
-        if pathOnly.hasSuffix(".svg") || pathOnly.hasSuffix("/svg") { return nil }
+        // Older servers returned generated SVGs, which this client cannot decode.
+        let path = URL(string: trimmed)?.path.lowercased() ?? ""
+        if path.hasSuffix(".svg") || path.hasSuffix("/svg") { return nil }
 
         if lowercased.hasPrefix("http://")
             || lowercased.hasPrefix("https://")
@@ -356,7 +373,7 @@ enum ProfileAvatarResolver {
 
     static func isImage(_ value: String) -> Bool {
         let lowercased = value.lowercased()
-        return lowercased.hasPrefix("preset:dicebear:")
+        return lowercased.hasPrefix("preset:")
             || lowercased.contains("/")
             || lowercased.contains(".png")
             || lowercased.contains(".jpg")
@@ -368,7 +385,11 @@ enum ProfileAvatarResolver {
     }
 
     static func imageURL(for value: String) -> String? {
-        if let diceBear = diceBearURL(for: value) { return diceBear }
+        if value.hasPrefix("preset:") {
+            let id = String(value.dropFirst("preset:".count))
+            return serverResolvedImageURL(ProfileAvatarCatalog.imagePath(for: id))
+        }
+        if value.hasPrefix("upload:") { return nil }
 
         let lowercased = value.lowercased()
         if lowercased.hasPrefix("http://")
@@ -388,15 +409,5 @@ enum ProfileAvatarResolver {
             return serverURL + "/" + value.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         }
         return value
-    }
-
-    private static func diceBearURL(for value: String) -> String? {
-        guard value.lowercased().hasPrefix("preset:dicebear:") else { return nil }
-        let parts = value.split(separator: ":", maxSplits: 3, omittingEmptySubsequences: false)
-        guard parts.count == 4 else { return nil }
-        let style = String(parts[2]).trimmingCharacters(in: .whitespacesAndNewlines)
-        let seed = String(parts[3]).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !style.isEmpty, !seed.isEmpty else { return nil }
-        return ProfileAvatarPresets.imageURL(styleId: style, seed: seed)
     }
 }

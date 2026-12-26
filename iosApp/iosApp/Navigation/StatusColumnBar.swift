@@ -1,21 +1,17 @@
 #if os(iOS)
 import SwiftUI
 
-/// The iPhone Duo's folded screen shows the time and connection status in a
-/// column down one side instead of across the top. The window reports that
-/// column as a wide safe-area inset on one side only, which no other iPhone
-/// or iPad window does: portrait phones and iPads inset neither side, and
-/// landscape phones inset both. The top inset doesn't decide it: a page in
-/// the column's window gains one when it shows a navigation bar.
-///
-/// Builds against an SDK older than iOS 27.1 run letterboxed on that screen
-/// and never see the column, so they keep the bottom tab bar.
+/// Side safe-area inset geometry reported on iPhone Duo poses whose system
+/// status or vertical bar sits along one side of the window (folded cover
+/// screen and open landscape). Used by full-screen non-tab covers (audio
+/// player, detail hero artwork bleed, remote control sheet, and presented
+/// sheets that widen below the system status region).
 struct StatusColumnLayout: Equatable {
     let edge: HorizontalEdge
     let width: CGFloat
 
     /// A narrower side inset is a rounded corner or sensor housing, not a
-    /// column wide enough for navigation.
+    /// side status column.
     static let minimumWidth: CGFloat = 60
 
     init?(safeArea: EdgeInsets) {
@@ -30,147 +26,167 @@ struct StatusColumnLayout: Equatable {
         }
     }
 
-    /// The bottom bar's capacity: past five destinations, the fifth slot
-    /// becomes More, as it does in the system tab bar.
-    static let maximumSlots = 5
+    /// From the window's own insets. A player that hides the status bar gets
+    /// none in its safe area, yet the phone keeps the column's touches.
+    init?(window: UIEdgeInsets, direction: LayoutDirection) {
+        let rightToLeft = direction == .rightToLeft
+        self.init(safeArea: EdgeInsets(
+            top: window.top, leading: rightToLeft ? window.right : window.left,
+            bottom: window.bottom, trailing: rightToLeft ? window.left : window.right
+        ))
+    }
+
+    /// iOS measures a corner from the edge of the window, so the safe area is
+    /// part of it.
+    static func cornerBeyondSafeArea(_ corner: CGFloat, safeArea: CGFloat) -> CGFloat {
+        max(0, corner - safeArea)
+    }
 
     /// The page side the column sits on.
     var edgeSet: Edge.Set { edge == .leading ? .leading : .trailing }
 
+    /// Whether the cover display, turned to landscape, has its camera at the
+    /// bottom of this column. Its camera is top right when upright, so it ends
+    /// up bottom right with the hinge on top (Tent Mode) and top left the
+    /// other way round.
+    func hasCameraAtBottom(in layoutDirection: LayoutDirection) -> Bool {
+        (edge == .trailing) == (layoutDirection == .leftToRight)
+    }
+
     /// The system centers the time, connection status, and its own vertical
     /// bar this far from the column's page-side edge, under the front
-    /// camera rather than mid-column: 6pt toward the page in the folded
-    /// iPhone Duo's 84pt column. Measured from the page side, it holds in a
-    /// sheet inset from the screen edge too.
+    /// camera rather than mid-column.
     static let axisInset: CGFloat = 36
 
-    static func split<Item>(_ items: [Item]) -> (primary: [Item], overflow: [Item]) {
-        guard items.count > maximumSlots else { return (items, []) }
-        let primaryCount = maximumSlots - 1
-        return (Array(items.prefix(primaryCount)), Array(items.dropFirst(primaryCount)))
+    /// Top zone of the folded iPhone Duo status column reserved for the
+    /// Dynamic Island (including active or stacked Live Activities), silent/
+    /// focus indicators, clock, battery, Wi-Fi, and cellular status.
+    static let systemStatusClearanceTop: CGFloat = 290
+    static let bottomMargin: CGFloat = 26
+    static let pillWidth: CGFloat = 52
+
+    /// Whether a presented sheet positioned at `sheetTop` (in window
+    /// coordinates) sits completely below the folded status column's system
+    /// status and Live Activity zone and may widen across the column.
+    static func sheetClearsSystemStatus(windowTopInset: CGFloat, sheetTop: CGFloat) -> Bool {
+        windowTopInset < 1 && sheetTop >= systemStatusClearanceTop
     }
 }
 
 extension EnvironmentValues {
-    /// The status column beside the page, when there is one. Tab-root
-    /// headers leave out Search, Remote, and Profile, which the column
-    /// carries, and detail pages keep their controls clear of it.
+    /// Side safe-area layout published locally by `PhoneDetailPageLayout` so
+    /// the hero artwork bleeds behind the vertical bar edge while keeping text
+    /// centered over the content column.
     @Entry var statusColumn: StatusColumnLayout? = nil
+
+    /// The edge hosting a native iOS 27.1+ vertical navigation/tab bar, or
+    /// `nil` when bars are horizontal (or on SDKs/OS versions before 27.1).
+    var siloVerticalToolbarEdge: HorizontalEdge? {
+        #if canImport(SwiftUICore, _version: 8.0.85)
+        if #available(iOS 27.1, *) {
+            return toolbarVerticalEdge
+        }
+        #endif
+        return nil
+    }
 }
 
-/// Navigation for the status column: page actions in a pill stacked on the
-/// destinations pill, both along the bottom. The system's own vertical tab
-/// bar lists up to seven destinations and leaves no room for the page
-/// actions.
-///
-/// The top of the column belongs to the system, and its height varies: a
-/// Live Activity such as Now Playing sits above the time and pushes the time
-/// and connection status well past where they usually end. Anchoring both
-/// pills to the bottom keeps them clear of it.
-struct StatusColumnBar: View {
-    let layout: StatusColumnLayout
-    let destinations: [MainTabDestination]
-    @Binding var selection: MainTabDestinationID
-    let topBarActions: TabTopBarActions
+enum SiloToolbarVisibilityPriority: Equatable {
+    case low
+    case standard
+    case high
+}
 
-    @Namespace private var selectionNamespace
-
-    /// Clears the system time and connection indicators at the top of the
-    /// column when no Live Activity sits above them. iOS 27.1 starts its
-    /// vertical toolbar at the same height.
-    static let actionsTop: CGFloat = 168
-    static let bottomMargin: CGFloat = 26
-    static let pillSpacing: CGFloat = 12
-    private let pillWidth: CGFloat = 52
-    private let itemHeight: CGFloat = 50
-
-    var body: some View {
-        let (primary, overflow) = StatusColumnLayout.split(destinations)
-        VStack(spacing: 0) {
-            Spacer(minLength: 0)
-
-            topBarActions
-                .padding(.vertical, 4)
-                .frame(width: pillWidth)
-                .siloGlass(in: Capsule())
-
-            Spacer().frame(height: Self.pillSpacing)
-
-            VStack(spacing: 0) {
-                ForEach(primary) { destination in
-                    destinationButton(destination)
-                }
-                if !overflow.isEmpty {
-                    moreMenu(overflow)
-                }
-            }
-            .padding(.vertical, 4)
-            .frame(width: pillWidth)
-            .siloGlass(in: Capsule())
-            .animation(.snappy(duration: 0.25), value: selection)
+extension ToolbarContent {
+    /// Keeps a toolbar item (such as a wide brand wordmark) in horizontal
+    /// navigation bars only so it never enters a narrow vertical trailing bar.
+    @ToolbarContentBuilder
+    func siloHorizontalOnlyAxis() -> some ToolbarContent {
+        #if canImport(SwiftUICore, _version: 8.0.85)
+        if #available(iOS 27.1, *) {
+            self.axisBehavior(.horizontalOnly)
+        } else {
+            self
         }
-        .padding(.bottom, Self.bottomMargin)
-        .statusColumnCentered(layout)
-        .frame(maxHeight: .infinity)
+        #else
+        self
+        #endif
     }
 
-    private func destinationButton(_ destination: MainTabDestination) -> some View {
-        let isSelected = selection == destination.id
-        return Button {
-            selection = destination.id
-        } label: {
-            itemLabel(
-                systemImage: isSelected ? destination.selectedIcon : destination.icon,
-                isSelected: isSelected
-            )
+    /// Sets iOS 27.0+ toolbar overflow priority so constrained vertical edge
+    /// bars (such as Closed Duo while a Live Activity is active) overflow
+    /// lower-priority controls cleanly before hiding primary navigation.
+    @ToolbarContentBuilder
+    func siloVisibilityPriority(_ priority: SiloToolbarVisibilityPriority) -> some ToolbarContent {
+        #if canImport(SwiftUICore, _version: 8.0.85)
+        if #available(iOS 27.0, *) {
+            switch priority {
+            case .low:
+                self.visibilityPriority(.low)
+            case .standard:
+                self.visibilityPriority(.automatic)
+            case .high:
+                self.visibilityPriority(.high)
+            }
+        } else {
+            self
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(destination.title)
-        .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
+        #else
+        self
+        #endif
     }
 
-    private func moreMenu(_ overflow: [MainTabDestination]) -> some View {
-        let selectedOverflow = overflow.first { $0.id == selection }
-        return Menu {
-            Picker(.shellStatusColumnMore, selection: $selection) {
-                ForEach(overflow) { destination in
-                    Label(destination.title, systemImage: destination.icon)
-                        .tag(destination.id)
-                }
-            }
-            .pickerStyle(.inline)
-        } label: {
-            // An overflow destination takes over the More slot's glyph while
-            // it is open, so the column always shows where you are.
-            itemLabel(
-                systemImage: selectedOverflow?.selectedIcon ?? "ellipsis",
-                isSelected: selectedOverflow != nil
-            )
+    /// Hides the Liquid Glass capsule around a non-interactive brand wordmark
+    /// toolbar item on iOS 26+.
+    @ToolbarContentBuilder
+    func siloHiddenToolbarBackground() -> some ToolbarContent {
+        if #available(iOS 26.0, *) {
+            self.sharedBackgroundVisibility(.hidden)
+        } else {
+            self
         }
-        .menuStyle(.borderlessButton)
-        // Keep the bar's order instead of flipping it toward the button.
-        .menuOrder(.fixed)
-        .accessibilityLabel(.shellStatusColumnMore)
-        .accessibilityValue(selectedOverflow?.title ?? "")
     }
 
-    private func itemLabel(systemImage: String, isSelected: Bool) -> some View {
-        Image(systemName: systemImage)
-            .font(.system(size: 19, weight: .semibold))
-            .foregroundStyle(isSelected ? Color.siloOnSurface : Color.siloOnSurface.opacity(0.72))
-            .frame(width: pillWidth - 8, height: itemHeight - 6)
-            .background {
-                if isSelected {
-                    Capsule()
-                        .fill(Color.white.opacity(0.16))
-                        .matchedGeometryEffect(id: "selection", in: selectionNamespace)
-                }
-            }
-            .frame(height: itemHeight)
-            .contentShape(Rectangle())
+    /// Conditionally hides the Liquid Glass toolbar background (used when a
+    /// toolbar item shows its own custom capsule on horizontal bars but adopts
+    /// native vertical-bar glass on Duo sidebars).
+    @ToolbarContentBuilder
+    func siloHiddenToolbarBackgroundIfHorizontal(_ isHorizontal: Bool) -> some ToolbarContent {
+        if isHorizontal, #available(iOS 26.0, *) {
+            self.sharedBackgroundVisibility(.hidden)
+        } else {
+            self
+        }
     }
 }
+
 extension View {
+    /// On iOS 27.1+ vertical edge bars, compresses toolbar items into native
+    /// overflow before shrinking the tab bar when a Live Activity constrains
+    /// vertical space.
+    @ViewBuilder
+    func siloVerticalBarPrefersTabBar() -> some View {
+        #if canImport(SwiftUICore, _version: 8.0.85)
+        if #available(iOS 27.1, *) {
+            self.toolbarVerticalCompressionBehavior(.prefersTabBar)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+
+    /// Applies `.navigationSubtitle` on iOS 26+ when `subtitle` is non-nil.
+    @ViewBuilder
+    func siloNavigationSubtitle(_ subtitle: LocalizedStringResource?) -> some View {
+        if #available(iOS 26.0, *), let subtitle {
+            self.navigationSubtitle(Text(subtitle))
+        } else {
+            self
+        }
+    }
+
     /// Fills the status column, centered on the same axis as the system's
     /// time and connection status.
     func statusColumnCentered(_ layout: StatusColumnLayout) -> some View {
@@ -178,11 +194,115 @@ extension View {
             .frame(width: layout.width, alignment: layout.edge == .trailing ? .leading : .trailing)
     }
 
+    /// Reports the window's status column, also while the status bar is hidden.
+    func onWindowStatusColumnChange(_ action: @escaping (StatusColumnLayout?) -> Void) -> some View {
+        background(WindowStatusColumnReader(action: action).allowsHitTesting(false).accessibilityHidden(true))
+    }
+
+    /// Reports what iOS keeps free in the window's corners. Read it from a
+    /// view that fills the window: iOS relates a corner to the view that asks.
+    func onWindowCornersChange(_ action: @escaping (WindowCorners) -> Void) -> some View {
+        modifier(WindowCornersReader(action: action))
+    }
+
     /// Lets a sheet use the full width of the iPhone Duo's folded screen
-    /// while its top sits below the time and connection status. The window
-    /// keeps the whole column clear, though only its top holds anything.
+    /// while its top sits below the time and connection status.
     func statusColumnSheetWidth() -> some View {
         modifier(StatusColumnSheetWidthModifier())
+    }
+}
+
+private struct WindowStatusColumnReader: UIViewRepresentable {
+    let action: (StatusColumnLayout?) -> Void
+    @Environment(\.layoutDirection) private var direction
+
+    func makeUIView(context: Context) -> Reader { Reader() }
+
+    func updateUIView(_ view: Reader, context: Context) {
+        view.action = action
+        view.direction = direction
+        view.report()
+    }
+
+    final class Reader: UIView {
+        var action: (StatusColumnLayout?) -> Void = { _ in }
+        var direction = LayoutDirection.leftToRight
+        private var reported: StatusColumnLayout?
+        private let watcher = WindowInsetsWatcher()
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            watcher.removeFromSuperview()
+            if let window {
+                watcher.onChange = { [weak self] in self?.report() }
+                watcher.isHidden = true
+                watcher.frame = window.bounds
+                watcher.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                window.insertSubview(watcher, at: 0)
+            }
+            report()
+        }
+
+        func report() {
+            guard let window else { return }
+            let column = StatusColumnLayout(window: window.safeAreaInsets, direction: direction)
+            guard column != reported else { return }
+            reported = column
+            DispatchQueue.main.async { [action] in action(column) }
+        }
+    }
+}
+
+/// Hears of the window's own insets. After a turn they change last, and the
+/// player's views, which have none while the status is hidden, don't hear it.
+private final class WindowInsetsWatcher: UIView {
+    var onChange: () -> Void = {}
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        onChange()
+    }
+}
+
+/// The rounded corners of the window on their physical sides, or the status
+/// and the camera where an iPhone Duo has them. Widths count from the safe
+/// area, heights from the window's edge.
+struct WindowCorners: Equatable {
+    var upperLeft = CGSize.zero
+    var upperRight = CGSize.zero
+    var lowerLeft = CGSize.zero
+    var lowerRight = CGSize.zero
+}
+
+private struct WindowCornersReader: ViewModifier {
+    let action: (WindowCorners) -> Void
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.background {
+                Color.clear
+                    .onGeometryChange(for: WindowCorners.self) { proxy in
+                        let corners = proxy.containerCornerInsets, safeArea = proxy.safeAreaInsets
+                        func beyond(_ corner: CGSize, _ inset: CGFloat) -> CGSize {
+                            CGSize(width: StatusColumnLayout.cornerBeyondSafeArea(corner.width, safeArea: inset),
+                                   height: corner.height.rounded())
+                        }
+                        return WindowCorners(
+                            upperLeft: beyond(corners.topLeading, safeArea.leading),
+                            upperRight: beyond(corners.topTrailing, safeArea.trailing),
+                            lowerLeft: beyond(corners.bottomLeading, safeArea.leading),
+                            lowerRight: beyond(corners.bottomTrailing, safeArea.trailing)
+                        )
+                    } action: { action($0) }
+                    // Leading is then the physical left. Right to left, iOS
+                    // also reports no size for some of the corners.
+                    .environment(\.layoutDirection, .leftToRight)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        } else {
+            content
+        }
     }
 }
 
@@ -228,7 +348,10 @@ private struct StatusColumnSheetWidth: UIViewRepresentable {
             guard let window, let controllers = controllersUpToSheet, let sheet = controllers.last else { return }
             let windowInsets = window.safeAreaInsets
             let sheetTop = sheet.view.convert(sheet.view.bounds, to: window).minY
-            let clearsStatus = windowInsets.top < 1 && sheetTop >= StatusColumnBar.actionsTop
+            let clearsStatus = StatusColumnLayout.sheetClearsSystemStatus(
+                windowTopInset: windowInsets.top,
+                sheetTop: sheetTop
+            )
             let cancelsLeft = clearsStatus && windowInsets.left >= StatusColumnLayout.minimumWidth
             let cancelsRight = clearsStatus && windowInsets.right >= StatusColumnLayout.minimumWidth
             for controller in controllers.reversed() {

@@ -1,6 +1,103 @@
 #if os(tvOS)
 import SwiftUI
 
+/// The channel advances independently of the viewer, including while paused.
+struct TVChannelTimeline {
+    let position: Double
+
+    @MainActor
+    init?(_ player: PlayerViewModel, at now: Date) {
+        guard player.isLiveChannelPlayback else { return nil }
+        position = player.liveChannelPlay?.tune.livePosition(at: now) ?? 0
+    }
+
+    func fraction(of duration: Double) -> Double {
+        guard duration > 0 else { return 0 }
+        return min(max(position / duration, 0), 1)
+    }
+
+    func hasAired(_ seconds: Double) -> Bool {
+        seconds <= position
+    }
+}
+
+/// Keep the focus owners outside the clock. Only a scheduled file needs a tick.
+struct TVChannelClock<Content: View>: View {
+    let player: PlayerViewModel
+    @ViewBuilder let content: (TVChannelTimeline?) -> Content
+
+    var body: some View {
+        if player.isLiveChannelPlayback {
+            TimelineView(.periodic(from: .now, by: 1)) { clock in
+                content(TVChannelTimeline(player, at: clock.date))
+            }
+        } else {
+            content(nil)
+        }
+    }
+}
+
+/// The focused and passive timelines share the same live point. A player can
+/// have bytes from the rest of the file buffered, but they have yet to air.
+struct TVPlayerTimelineTrack: View {
+    let viewModel: PlayerViewModel
+    let progress: Double
+    let width: CGFloat
+    let height: CGFloat
+    let trackOpacity: Double
+    var playedOpacity: Double = 1
+    var markerOpacity: Double? = nil
+    var isScrubbing = false
+
+    var body: some View {
+        TVChannelClock(player: viewModel) { channel in
+            let limit = channel?.fraction(of: viewModel.duration) ?? 1
+            let played = min(progress, limit)
+            let buffered = max(0, min(viewModel.bufferedEndFraction, limit) - played)
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(channel == nil ? trackOpacity : 0.12))
+                    .frame(width: width, height: height)
+                if channel != nil {
+                    Capsule().fill(Color.white.opacity(trackOpacity))
+                        .frame(width: width * limit, height: height)
+                }
+                Capsule().fill(Color.white.opacity(playedOpacity))
+                    .frame(width: width * played, height: height)
+                if buffered > 0 {
+                    Capsule().fill(Color.white.opacity(0.28))
+                        .frame(width: width * buffered, height: height)
+                        .offset(x: width * played)
+                }
+                if let markerOpacity {
+                    PlayerMarkerBands(
+                        timeline: viewModel.markerTimeline, duration: viewModel.duration,
+                        width: width, height: height, opacity: markerOpacity
+                    )
+                }
+                if markerOpacity != nil, viewModel.duration > 0 {
+                    ForEach(viewModel.chapters) { chapter in
+                        let fraction = min(max(chapter.time / viewModel.duration, 0), 1)
+                        if fraction > 0.001 {
+                            Rectangle()
+                                .fill(Color.white.opacity(channel?.hasAired(chapter.time) == false ? 0.28 : 0.85))
+                                .frame(width: isScrubbing ? 4 : 3, height: height + 14)
+                                .offset(x: width * fraction - 1)
+                        }
+                    }
+                }
+                if channel != nil, viewModel.duration > 0 {
+                    // Extend past the focused puck even when it is at the edge.
+                    Capsule()
+                        .fill(.red)
+                        .frame(width: 5, height: markerOpacity == nil ? 20 : 54)
+                        .shadow(color: .black.opacity(0.6), radius: 2)
+                        .offset(x: width * limit - 2.5)
+                }
+            }
+        }
+    }
+}
+
 /// Glass-capsule scrubber inspired by Infuse / the Apple TV app. Left/right
 /// presses route through `PlayerViewModel.skipBackward` / `skipForward`,
 /// which own a trailing-edge debounce — rapid presses coalesce into one
@@ -12,7 +109,6 @@ import SwiftUI
 struct TVPlayerScrubber: View {
     let viewModel: PlayerViewModel
     @FocusState.Binding var isFocused: Bool
-    let onMoveToTransport: () -> Void
     let onExitWhenIdle: () -> Void
 
     /// Explicit timeline-scrub mode (Select on the puck). Owned by the shell
@@ -21,10 +117,8 @@ struct TVPlayerScrubber: View {
     /// natively, before `onMoveCommand` ever fires.
     @Binding var isTimelineScrubbing: Bool
 
-    /// Whether this explicit timeline session paused active playback and
-    /// should therefore resume it when committed. Kept by the shell so an
-    /// externally-requested session can carry its pre-pause state in.
-    @Binding var resumePlaybackAfterTimelineSelection: Bool
+    /// Resume on commit only if the viewer was playing or resuming on entry.
+    @State private var resumePlaybackAfterTimelineSelection = false
 
     /// When true, blurring the scrubber cancels the in-progress scrub rather
     /// than committing it. The shell flips this on before opening a sheet so
@@ -70,8 +164,9 @@ struct TVPlayerScrubber: View {
     // re-evaluate them each pass. Chapter ticks rely on `trackHeight` so the
     // track and ticks stay visually aligned.
     private static let barHeight: CGFloat = 7
-    private static let activeBarHeight: CGFloat = 12
-    private static let puckSize: CGFloat = 30
+    private static let focusedBarHeight: CGFloat = 12
+    private static let activeBarHeight: CGFloat = 16
+    private static let puckSize: CGFloat = 36
     private static let activePuckSize: CGFloat = 42
     /// Reserved vertical footprint for the largest focused puck/ticks so
     /// focus state cannot resize the transport stack.
@@ -109,7 +204,7 @@ struct TVPlayerScrubber: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.96)))
                 }
             }
-            .focusable(true)
+            .focusable(!viewModel.isHUDPresented)
             .focused($isFocused)
             .onTapGesture { commitScrub() }
             .background {
@@ -163,6 +258,7 @@ struct TVPlayerScrubber: View {
                     // resuming from outside the scrubber); a held Left/Right
                     // must not keep stepping a preview that is gone.
                     stopTimelineAutoSeek()
+                    resumePlaybackAfterTimelineSelection = false
                     holdPausedPendingResume = false
                 }
             }
@@ -189,44 +285,15 @@ struct TVPlayerScrubber: View {
         GeometryReader { geo in
             let width = geo.size.width
             ZStack(alignment: .leading) {
-                // Plain translucent track; glass adds nothing at this height.
-                // The played region is pure white on top; the unplayed region
-                // stays faint — enough contrast against video without pulling
-                // attention from the frame.
-                Capsule(style: .continuous)
-                    .fill(Color.white.opacity(isTimelineScrubbing ? 0.48 : isFocused ? 0.35 : 0.24))
-                    .frame(height: trackHeight)
-
-                // Played / scrub-preview fill.
-                Capsule(style: .continuous)
-                    .fill(Color.white)
-                    .frame(width: width * progressFraction, height: trackHeight)
-
-                // Buffered-ahead sliver: only the region *between* the
-                // playhead and the end of the loaded range. Rendering from
-                // x=0 would put it entirely under the played fill (invisible)
-                // and mis-represent the semantic — buffer is inherently a
-                // forward-looking indicator. Aether routes without comparable
-                // buffer telemetry leave `bufferedAheadSeconds` at zero.
-                let bufferedAhead = max(0, viewModel.bufferedEndFraction - progressFraction)
-                if bufferedAhead > 0 {
-                    Capsule(style: .continuous)
-                        .fill(Color.white.opacity(0.28))
-                        .frame(width: width * bufferedAhead, height: trackHeight)
-                        .offset(x: width * progressFraction)
-                }
-
-                PlayerMarkerBands(
-                    timeline: viewModel.markerTimeline,
-                    duration: viewModel.duration,
-                    width: width,
-                    height: trackHeight,
-                    opacity: isTimelineScrubbing || isFocused ? 0.45 : 0.34
+                // Full white only with focus, so the bar reads as lit or not
+                // from across a room.
+                TVPlayerTimelineTrack(
+                    viewModel: viewModel, progress: progressFraction, width: width,
+                    height: trackHeight, trackOpacity: isTimelineScrubbing ? 0.48 : isFocused ? 0.35 : 0.24,
+                    playedOpacity: isFocused ? 1 : 0.7,
+                    markerOpacity: isTimelineScrubbing || isFocused ? 0.45 : 0.34,
+                    isScrubbing: isTimelineScrubbing
                 )
-
-                // Chapter ticks float on top of the fill — white at full
-                // opacity so they read through the played region too.
-                chapterTicks(barWidth: width)
 
                 // Playhead puck — only while focused so the bar reads as a
                 // passive progress indicator when the user is elsewhere.
@@ -246,23 +313,6 @@ struct TVPlayerScrubber: View {
         // periodic observer's cadence) and seek commits snap cleanly.
     }
 
-    @ViewBuilder
-    private func chapterTicks(barWidth: CGFloat) -> some View {
-        if viewModel.duration > 0 && !viewModel.chapters.isEmpty {
-            ForEach(viewModel.chapters) { chapter in
-                let fraction = min(max(chapter.time / viewModel.duration, 0), 1)
-                // Skip the chapter-0 tick at x=0 — it sits under the capsule
-                // endcap and reads as an artifact.
-                if fraction > 0.001 {
-                    Rectangle()
-                        .fill(Color.white.opacity(0.85))
-                        .frame(width: isTimelineScrubbing ? 4 : 3, height: trackHeight + 14)
-                        .offset(x: barWidth * fraction - 1)
-                }
-            }
-        }
-    }
-
     private func puck(barWidth: CGFloat) -> some View {
         let size = isTimelineScrubbing ? Self.activePuckSize : Self.puckSize
         return Circle()
@@ -276,7 +326,8 @@ struct TVPlayerScrubber: View {
     }
 
     private var trackHeight: CGFloat {
-        isTimelineScrubbing ? Self.activeBarHeight : Self.barHeight
+        if isTimelineScrubbing { return Self.activeBarHeight }
+        return isFocused ? Self.focusedBarHeight : Self.barHeight
     }
 
     private var isTimelineAutoSeeking: Bool {
@@ -354,7 +405,9 @@ struct TVPlayerScrubber: View {
         // whole room and room commands don't reach this hold's bookkeeping.
         let resumePending = viewModel.isResumePending && viewModel.canRequestSeek
             && !viewModel.isWatchPartyPlayback
+        // A program that came up paused plays from the place chosen in it.
         resumePlaybackAfterTimelineSelection = viewModel.isPlaying || resumePending
+            || viewModel.liveChannelCameUpPaused
         if resumePending { viewModel.pauseForTimelineSelection() }
         holdPausedPendingResume = resumePending
         holdPausedAtCommandCount = viewModel.viewerTransportCommandCount
@@ -427,13 +480,8 @@ struct TVPlayerScrubber: View {
             holdPausedPendingResume = false
             viewModel.endScrub(resumePlayback: resumesPlayback, shouldSeek: shouldSeek)
         } else {
-            guard viewModel.duration > 0 else { return }
-            // A resume still landing its seek is held by this scrub and
-            // given back on its commit, not left to cancel the scrub.
-            resumePlaybackAfterTimelineSelection = viewModel.isPlaying || viewModel.isResumePending
-            viewModel.pauseForTimelineSelection()
-            let fraction = viewModel.currentTime / viewModel.duration
-            viewModel.beginScrub(fraction: fraction)
+            guard viewModel.duration > 0, let resumesPlayback = viewModel.openTimelineSelection() else { return }
+            resumePlaybackAfterTimelineSelection = resumesPlayback
             isTimelineScrubbing = true
         }
     }
@@ -478,14 +526,9 @@ struct TVPlayerScrubber: View {
             } else if isTimelineScrubbing, !panOwnsTimeline {
                 stepTimeline(by: scrubForwardStep)
             }
-        case .up:
+        case .up, .down:
+            // Native focus moves between the timeline and the transport row.
             break
-        case .down:
-            // While a scrub is in flight, a downward swipe is almost always
-            // drag spillover, not an intent to leave — trapping it keeps the
-            // preview alive until the user commits (Select) or cancels (Menu).
-            guard !isTimelineScrubbing, !viewModel.isScrubbing else { return }
-            onMoveToTransport()
         @unknown default:
             break
         }

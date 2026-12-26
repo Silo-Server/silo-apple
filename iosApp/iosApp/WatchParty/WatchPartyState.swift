@@ -12,6 +12,11 @@ struct WatchPartyRoomState {
         if let room {
             guard room.roomId == incoming.roomId, incoming.generation >= room.generation,
                   incoming.selectionRevision >= room.selectionRevision else { return false }
+            // A reconnect reads a compatibility lobby until party_features arrives.
+            // Keep the prepared player for this revision. A fresh join still needs
+            // the initial room identity to open its socket.
+            if incoming.preparationPending, incoming.phase == .lobby, room.isPlaying,
+               incoming.selectionRevision == room.selectionRevision { return false }
             if let requestReceipt, incoming.generation == room.generation, receipt > requestReceipt { return false }
         }
         room = incoming
@@ -21,6 +26,66 @@ struct WatchPartyRoomState {
     }
 
     mutating func end() { terminal = true }
+}
+
+/// There is no application acknowledgement for party_started. Suppress duplicate
+/// frame reports on one socket, but retry on the replacement socket after attach.
+struct WatchPartyStartNotice {
+    struct Attempt: Equatable {
+        let session: String
+        let connection: UUID
+    }
+
+    private var pending: Attempt?
+    private var sent: Attempt?
+
+    mutating func begin(session: String, connection: UUID) -> Attempt? {
+        let attempt = Attempt(session: session, connection: connection)
+        guard attempt != pending, attempt != sent else { return nil }
+        pending = attempt
+        return attempt
+    }
+
+    mutating func finish(_ attempt: Attempt, delivered: Bool) {
+        guard pending == attempt else { return }
+        pending = nil
+        if delivered { sent = attempt }
+    }
+}
+
+/// What a playback failure said in the room, until the player has another
+/// playback session ready: the viewer took the player's own way out, as
+/// Switch to Automatic on a Direct only device, or the room fell back to
+/// another file. The room would otherwise go on saying why a title that
+/// loaded cannot play. A room that is paused has the session ready and
+/// not playing, and that is enough.
+///
+/// A failure that leaves its own session ready, as a refused change of
+/// quality can, is not withdrawn: the same session ready is also what a
+/// failure looks like in the moment before the player stops.
+struct WatchPartyPlaybackFailureNotice {
+    private struct Failure {
+        let message: String
+        /// The playback session that failed, or nil when the play never
+        /// got one.
+        let session: String?
+    }
+
+    private var failure: Failure?
+
+    mutating func failed(_ message: String, session: String?) {
+        failure = Failure(message: message, session: session)
+    }
+
+    /// The player has `session` ready. Returns whether `shown`, what the
+    /// room says now, is the failure's own message and is to be withdrawn.
+    /// The session that failed withdraws nothing, and a message that came
+    /// since is not the failure's to withdraw.
+    mutating func ready(session: String, showing shown: String?) -> Bool {
+        guard let failure, failure.session != session else { return false }
+        self.failure = nil
+        return shown == failure.message
+    }
 }
 
 struct WatchPartyCommandState {

@@ -63,6 +63,32 @@ final class HomeSectionsAPITests: XCTestCase {
         }
     }
 
+    func testRowsKeepTheOneLibraryTheirCardsOpenIn() async throws {
+        let stub = APIv2TestStub()
+        let (api, _) = try await client(stub: stub)
+        let items = (1...21).map { #"{"content_id":"movie:\#($0)","type":"movie","title":"Movie \#($0)"}"# }
+            .joined(separator: ",")
+        stub.reply(path: "/api/v2/home/sections", 200, #"""
+        {"sections":[
+          {"id":"uhd","section_type":"recently_added","title":"Recently Added in Movies 4K","library_id":"4","items":[\#(items)]},
+          {"id":"odd","section_type":"recently_added","title":"Odd","library_id":true,"items":[\#(items)]},
+          {"id":"zero","section_type":"recently_added","title":"Zero","library_id":"0","items":[\#(items)]},
+          {"id":"all","section_type":"recently_added","title":"Recently Added Movies","items":[\#(items)]}
+        ]}
+        """#)
+
+        let read = try await api.homeSections()
+
+        // A malformed id opens the row without a library instead of failing Home,
+        // and cutting a row to 20 cards keeps its library.
+        XCTAssertEqual(read.sections.map(\.libraryId), [4, nil, nil, nil])
+        XCTAssertEqual(read.sections.first?.items.count, SectionRowLimit.cards)
+
+        // The cached copy of Home reads its library back.
+        let cached = try JSONDecoder().decode(SectionsResponse.self, from: JSONEncoder().encode(read.response))
+        XCTAssertEqual(cached.sections.map(\.libraryId), [4, nil, nil, nil])
+    }
+
     func testMalformedSectionsBodyIsReportedAsADecodeFailure() async throws {
         let stub = APIv2TestStub()
         let (api, _) = try await client(stub: stub)

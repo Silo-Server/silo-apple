@@ -60,12 +60,28 @@ final class PlaybackMenuHintTests: XCTestCase {
         XCTAssertFalse(hint.isVisible)
 
         var notice = playingWithControlsHidden
-        notice.isSlotTaken = true
+        notice.hasNotice = true
         hint.update(notice)
         XCTAssertFalse(hint.isVisible)
 
         hint.update(playingWithControlsHidden)
         XCTAssertTrue(hint.isVisible)
+    }
+
+    func testBufferingPillDelaysTheHintAndEndsAnActiveHint() {
+        let (hint, _) = makeHint()
+        var buffering = playingWithControlsHidden
+        buffering.showsBufferingPill = true
+
+        hint.update(buffering)
+        XCTAssertFalse(hint.isVisible)
+        hint.update(playingWithControlsHidden)
+        XCTAssertTrue(hint.isVisible)
+
+        hint.update(buffering)
+        XCTAssertFalse(hint.isVisible)
+        hint.update(playingWithControlsHidden)
+        XCTAssertFalse(hint.isVisible)
     }
 
     func testTheNextItemShowsItAgain() {

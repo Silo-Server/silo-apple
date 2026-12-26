@@ -2,6 +2,13 @@ import XCTest
 @testable import Silo
 
 final class HeroBackdropPaletteTests: XCTestCase {
+    func testDarkBlueAudioCoverProducesALegibleControlAccent() {
+        let blue = HeroBackdropPalette.RGB(r: 0, g: 0, b: 0.05)
+        let accent = blue.boostedForAudioAccent()
+        XCTAssertGreaterThanOrEqual(accent.luminance, 0.6)
+        XCTAssertGreaterThan(accent.b, accent.r)
+    }
+
     private typealias RGB = HeroBackdropPalette.RGB
 
     func testAccentPicksTheVividHueOverALargerMutedArea() throws {

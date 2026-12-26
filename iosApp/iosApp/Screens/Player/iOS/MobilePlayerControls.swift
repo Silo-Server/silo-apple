@@ -1,47 +1,110 @@
 #if os(iOS)
 import SwiftUI
 
-/// Touch-driven overlay used on iOS/iPadOS. Layout:
-/// - Top strip: close, title block (series eyebrow + episode title), PiP,
-///   AirPlay, rotate, rotation lock
-/// - Center: skip back, play/pause, skip forward (profile video intervals),
-///   pinned to the middle of the player rather than between the bars
-/// - Bottom stack: time row (elapsed / status chips / remaining), capsule
-///   scrubber with buffered range + intro tint + chapter ticks + scrub
-///   preview bubble, then a labeled action row (Quality menu, Audio &
-///   Subtitles sheet, Chapters menu, More → settings sheet)
-///
-/// The whole thing is wrapped in a tap-to-toggle gesture and the auto-hide.
-/// The view is stateful only for sheet presentation and the
-/// trailing-time display mode; the rest of the state lives on
-/// `PlayerViewModel`. Invisible gestures (double-tap skip, hold-2×, edge
-/// swipes) live in `MobilePlayerGestureLayer` underneath this overlay.
+/// Reserve enough room for the film next to a track or settings list. Compact
+/// height is expected on landscape phones, so use the actual available width.
+enum MobilePlayerInspectorLayout {
+    static let drawerWidth: CGFloat = 336
+    static let drawerInset: CGFloat = 12
+
+    static func usesTrailingDrawer(windowSize: CGSize, isTabletop: Bool) -> Bool {
+        !isTabletop && windowSize.width >= 560 && windowSize.width > windowSize.height
+    }
+}
+
+/// Space the controls take from the bottom of the picture. The default
+/// subtitle position can clear it without moving authored cues.
+struct MobilePlayerBottomInsetKey: PreferenceKey {
+    static var defaultValue: CGFloat { 0 }
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+/// The controls know which part of the picture a menu leaves visible.
+/// When they unmount, the player owns the whole picture again.
+enum MobileSpinnerPlacement: PreferenceKey {
+    case picture, playButton, besideDrawer, aboveSheet
+
+    static var defaultValue: Self { .picture }
+    static func reduce(value: inout Self, nextValue: () -> Self) {
+        let next = nextValue()
+        if next != .picture { value = next }
+    }
+}
+
+private enum PlayerSheet: Identifiable {
+    case audio, subtitles, playback
+    var id: Self { self }
+}
+
 struct MobilePlayerControls: View {
     let viewModel: PlayerViewModel
     /// The player's loading spinner is up; it takes the play/pause button's
     /// place while the controls show.
     let showsLoadingSpinner: Bool
+    @Binding var showsRemainingTime: Bool
+    @Binding var showsStats: Bool
     let onDismiss: () -> Void
+    let onLockTouches: () -> Void
 
     @State private var activeSheet: PlayerSheet?
     @State private var tracksDetent: PresentationDetent = .medium
     @State private var tracksNestedSheetCovers = false
-    /// Trailing time label mode: remaining ("−12:34") when true, total
-    /// duration otherwise. Tap the label to flip — the native player idiom.
-    @State private var showsRemainingTime = true
     @State private var pictureInPicture = PictureInPictureCoordinator.shared
     @State private var orientationCoordinator = PlayerOrientationCoordinator.shared
-    /// Floating stats card. Kept here rather than on the view model because
-    /// it is purely presentation, and kept outside the `showControls` gate
-    /// below so the auto-hide takes the transport away without it.
-    @State private var showsStats = false
     /// Height of the time row, scrubber and action row while the controls
     /// show, so the skip pill can sit clear of them; 0 until first measured.
     @State private var bottomStackHeight: CGFloat = 0
+    @State private var containerSize: CGSize = .zero
+    /// Bottom edge of the top strip in this view's space. The portrait strip
+    /// wraps onto a second row, so the stats overlay reads it rather than
+    /// assuming one row of buttons. Kept after the controls hide, so the
+    /// stats don't jump when the strip fades.
+    @State private var topStripBottom: CGFloat = 0
+    private static let coordinateSpace = "mobilePlayerControls"
     @Environment(\.playerTabletopLayout) private var tabletopLayout
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.locale) private var locale
+
+    /// Tabletop keeps the lower control deck permanently visible below the
+    /// fold crease instead of auto-hiding into a blank black bottom half.
+    private var controlsAreVisible: Bool {
+        viewModel.showControls || tabletopLayout != nil
+    }
+
+    private var usesTrailingInspectorDrawer: Bool {
+        MobilePlayerInspectorLayout.usesTrailingDrawer(
+            windowSize: containerSize,
+            isTabletop: tabletopLayout != nil
+        )
+    }
+
+    private var showsCenterControls: Bool {
+        controlsAreVisible && activeSheet == nil
+    }
+
+    private var spinnerPlacement: MobileSpinnerPlacement {
+        if showsCenterControls { return .playButton }
+        guard activeSheet != nil else { return .picture }
+        return usesTrailingInspectorDrawer ? .besideDrawer : .aboveSheet
+    }
+
+    /// Presents a system modal sheet only when not using the trailing glass
+    /// inspector drawer.
+    private var modalSheetBinding: Binding<PlayerSheet?> {
+        Binding(
+            get: { usesTrailingInspectorDrawer ? nil : activeSheet },
+            set: { newValue in
+                if !usesTrailingInspectorDrawer {
+                    activeSheet = newValue
+                }
+            }
+        )
+    }
 
     var body: some View {
         // NOTE: the .sheet modifier MUST live outside the `showControls` gate.
@@ -50,7 +113,7 @@ struct MobilePlayerControls: View {
         // the sheet mid-interaction — then re-presents it when controls come
         // back, because @State activeSheet survives the rebuild.
         ZStack {
-            if viewModel.showControls {
+            if showsCenterControls {
                 // GeometryReader pins the control stack to the player's own
                 // bounds. The bars are siblings of the shared player notice in
                 // `PlayerView`'s ZStack; inside the player's `.fullScreenCover`
@@ -63,34 +126,79 @@ struct MobilePlayerControls: View {
                     // below the fold, clear of the video above it.
                     let paneTop = tabletopControlsTop(in: proxy)
                     let pane = CGSize(width: proxy.size.width, height: proxy.size.height - paneTop)
+                    let statusColumn = StatusColumnLayout(safeArea: proxy.safeAreaInsets)
+                    // Set while the Duo stands as a tent: its camera is at the
+                    // bottom of this side and nothing is above it.
+                    let bottomCameraColumn = verticalSizeClass == .compact
+                        && statusColumn?.hasCameraAtBottom(in: layoutDirection) == true ? statusColumn : nil
+                    // The open display has no camera, and the player hides the
+                    // clock, so its status column is empty as well.
+                    let topCornerIsFree = horizontalSizeClass == .regular || bottomCameraColumn != nil
+                    let isTabletop = tabletopLayout != nil
+                    let shortDeck = isTabletop && pane.height < 280
                     ZStack {
-                        Color.black.opacity(viewModel.showsScrubPreview ? 0.55 : 0.4)
-                            .ignoresSafeArea()
-                            .onTapGesture { viewModel.toggleControls() }
+                        if isTabletop {
+                            UnevenRoundedRectangle(
+                                topLeadingRadius: 24,
+                                bottomLeadingRadius: 0,
+                                bottomTrailingRadius: 0,
+                                topTrailingRadius: 24,
+                                style: .continuous
+                            )
+                            .fill(Color(white: 0.08))
+                            .overlay(alignment: .top) {
+                                Rectangle()
+                                    .fill(Color.white.opacity(0.10))
+                                    .frame(height: 0.75)
+                                    .padding(.horizontal, 18)
+                            }
+                            .ignoresSafeArea(edges: .bottom)
+                        } else {
+                            Color.black.opacity(viewModel.showsScrubPreview ? 0.55 : 0.4)
+                                .ignoresSafeArea()
+                                .onTapGesture { viewModel.toggleControls() }
+                        }
 
-                        // Centred on the whole pane (the screen, where the
-                        // video is, unless the tabletop posture moved the
-                        // controls below the fold) rather than between the top
-                        // strip and the taller bottom stack, which would pull
-                        // it off-centre. Kept beneath the bars so the scrub
-                        // preview draws over it.
+                        // Stay centred as captions and time labels change. Only a
+                        // very short tabletop pane needs to clear the timeline
+                        // touch strip (two 48 pt rows plus the bottom padding).
                         centerCluster
                             .opacity(recedingOpacity)
+                            .offset(y: shortDeck ? min(0, pane.height / 2 - 100 - Self.playButtonSize / 2) : 0)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .ignoresSafeArea()
+                            .ignoresSafeArea(edges: isTabletop ? [] : .all)
 
                         VStack(spacing: 0) {
-                            topStrip(compact: pane.width < pane.height)
+                            topStrip(compact: pane.width < 360)
+                                .padding(.horizontal)
+                                .ignoresSafeArea(
+                                    .container, edges: topCornerIsFree ? statusColumn?.edgeSet ?? [] : []
+                                )
                                 .opacity(recedingOpacity)
-                            Spacer()
-                            bottomStack
+                                .onGeometryChange(for: CGFloat.self) { proxy in
+                                    proxy.frame(in: .named(Self.coordinateSpace)).maxY
+                                } action: { topStripBottom = $0 }
+                            Spacer(minLength: 0)
+                            MobilePlayerTimeline(
+                                viewModel: viewModel,
+                                showsRemainingTime: $showsRemainingTime,
+                                cameraColumn: bottomCameraColumn,
+                                open: { activeSheet = $0 },
+                                openRooms: roomsAction
+                            )
+                            // The Duo's status indicators occupy the top of one
+                            // side. The timeline and its buttons can use the
+                            // width below them, including the scrub touch area.
+                            .padding(.horizontal)
+                            .ignoresSafeArea(.container, edges: statusColumn?.edgeSet ?? [])
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bottomStackHeight = $0 }
+                            .preference(key: MobilePlayerBottomInsetKey.self, value: captionInset(in: proxy))
                         }
-                        .padding(.horizontal)
-                        .padding(.top)
+                        .padding(.top, shortDeck ? 4 : 16)
                         // Hug the bottom: the safe-area inset already keeps
                         // the action row clear of the home indicator, so only
                         // a hairline of extra breathing room is needed.
-                        .padding(.bottom, 2)
+                        .padding(.bottom, shortDeck ? 4 : (isTabletop ? 10 : 2))
                         .frame(width: pane.width, height: pane.height)
                     }
                     .padding(.top, paneTop)
@@ -98,53 +206,71 @@ struct MobilePlayerControls: View {
                 }
                 .transition(.opacity)
             }
-            skipPill
-            if showsStats {
-                MobilePlaybackStatsOverlay(stats: viewModel.playbackStats)
+            if activeSheet == nil {
+                skipPill
+            }
+            if showsStats, activeSheet == nil {
+                MobilePlaybackStatsOverlay(
+                    stats: viewModel.playbackStats,
+                    // The tabletop strip sits below the fold, clear of
+                    // the video the stats annotate.
+                    topInset: tabletopLayout == nil
+                        ? MobilePlaybackStatsOverlay.topInset(belowStripEndingAt: topStripBottom)
+                        : MobilePlaybackStatsOverlay.defaultTopInset
+                )
                     .transition(.opacity)
             }
+            if usesTrailingInspectorDrawer, let sheet = activeSheet {
+                // Fades in place. Sliding with the drawer would sweep its
+                // straight edge across the picture.
+                Color.black.opacity(0.18)
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture { activeSheet = nil }
+                    .transition(.opacity)
+                    .zIndex(19)
+                trailingInspectorDrawer(for: sheet)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                    .zIndex(20)
+            }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .preference(key: MobileSpinnerPlacement.self, value: spinnerPlacement)
+        .coordinateSpace(name: Self.coordinateSpace)
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { containerSize = $0 }
         // Tap-to-toggle and auto-hide flip `showControls` without an
         // animation of their own; fade every control in and out together.
-        .animation(.easeOut(duration: 0.18), value: viewModel.showControls)
+        .animation(.easeOut(duration: 0.18), value: controlsAreVisible)
         .animation(.easeOut(duration: 0.18), value: showsStats)
+        .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.88), value: activeSheet)
         // Fades in, and out when its timer runs out. Tap takes it down at once
         // (see `PlayerViewModel.activateIntroSkipPrompt` and `skipCurrentSegment`).
         .animation(.easeOut(duration: 0.2), value: viewModel.skipPill?.segment)
-        .sheet(item: $activeSheet) { sheet in
-            switch sheet {
-            case .tracks:
-                TrackSelectionSheet(viewModel: viewModel, nestedSheetCoversPlayer: $tracksNestedSheetCovers) {
-                    activeSheet = nil
-                }
-                    .presentationDetents([.medium, .large], selection: $tracksDetent)
-                    .presentationDragIndicator(.visible)
-            case .settings:
-                PlayerSettingsSheet(
-                    viewModel: viewModel,
-                    sleepTimer: viewModel.sleepTimer,
-                    statsOverlayVisible: Binding(
-                        get: { showsStats },
-                        set: { newValue in
-                            showsStats = newValue
-                            // Switching it on closes the sheet: the stats are
-                            // only useful over the picture they describe.
-                            if newValue { activeSheet = nil }
-                        }
-                    )
-                )
-                .presentationDetents([.large])
-            }
+        .sheet(item: modalSheetBinding) { sheet in
+            menuContent(for: sheet)
         }
         .onChange(of: activeSheet) { _, newValue in
-            // Keep controls pinned while a sheet is up, and restart the
-            // auto-hide timer once it closes.
+            // Keep controls pinned while a sheet or drawer is up, and restart
+            // auto-hide once it closes (unless tabletop keeps the deck pinned).
+            viewModel.keepsControlsPinned = newValue != nil || tabletopLayout != nil
             if newValue != nil {
+                // Opening a menu with a second finger removes the drag target.
+                if viewModel.showsScrubPreview { viewModel.cancelScrub() }
                 viewModel.pinControlsVisible()
             } else {
-                viewModel.resumeAutoHide()
+                if tabletopLayout == nil {
+                    viewModel.resumeAutoHide()
+                }
                 tracksDetent = .medium
                 tracksNestedSheetCovers = false
+            }
+        }
+        .onChange(of: tabletopLayout != nil, initial: true) { wasTabletop, isTabletop in
+            viewModel.keepsControlsPinned = isTabletop || activeSheet != nil
+            if isTabletop {
+                viewModel.pinControlsVisible()
+            } else if wasTabletop, activeSheet == nil {
+                viewModel.resumeAutoHide()
             }
         }
         // Initial too: controls that mount again say whether their sheet
@@ -152,6 +278,68 @@ struct MobilePlayerControls: View {
         .onChange(of: sheetCoversPlayer, initial: true) { _, covers in
             viewModel.playerSheetCoversPlayer(covers)
         }
+        .onDisappear {
+            // Unmounting controls (e.g. when Next Up replaces the overlay
+            // while an inspector is open) discards local sheet state; clear
+            // the view model pin so Keep Watching restores auto-hide.
+            viewModel.keepsControlsPinned = false
+            viewModel.playerSheetCoversPlayer(false)
+        }
+    }
+
+    @ViewBuilder
+    private func menuContent(for sheet: PlayerSheet) -> some View {
+        switch sheet {
+        case .audio, .subtitles:
+            TrackSelectionSheet(
+                viewModel: viewModel,
+                scope: sheet == .audio ? .audio : .subtitles,
+                nestedSheetCoversPlayer: $tracksNestedSheetCovers,
+                onDismiss: { activeSheet = nil }
+            )
+            .presentationDetents([.medium, .large], selection: $tracksDetent)
+            .presentationDragIndicator(.visible)
+        case .playback:
+            PlayerSettingsSheet(
+                viewModel: viewModel,
+                sleepTimer: viewModel.sleepTimer,
+                statsOverlayVisible: Binding(
+                    get: { showsStats },
+                    set: { enabled in
+                        showsStats = enabled
+                        if enabled { activeSheet = nil }
+                    }
+                ),
+                onDismiss: { activeSheet = nil },
+                onRotate: showsRotationControls ? rotatePlayer : nil,
+                onLockTouches: onLockTouches
+            )
+            .presentationDetents([.large])
+        }
+    }
+
+    private func rotatePlayer() {
+        activeSheet = nil
+        orientationCoordinator.togglePlayerOrientation()
+    }
+
+    private func trailingInspectorDrawer(for sheet: PlayerSheet) -> some View {
+        menuContent(for: sheet)
+            .scrollContentBackground(.hidden)
+            .preferredColorScheme(.dark)
+            .frame(width: MobilePlayerInspectorLayout.drawerWidth)
+            .frame(maxHeight: .infinity)
+            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .siloPlayerGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous), tint: .black.opacity(0.38))
+            .overlay(
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+                    .allowsHitTesting(false)
+            )
+            .shadow(color: .black.opacity(0.45), radius: 26, x: -8, y: 0)
+            .padding(.trailing, MobilePlayerInspectorLayout.drawerInset)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
     /// Top strip, center cluster and action row fade out of the way while
@@ -169,8 +357,8 @@ struct MobilePlayerControls: View {
                 closeButton
                 if !compact { titleBlock }
                 Spacer(minLength: 0)
+                if showsRotationControls { rotationLock }
                 if !compact { externalPlaybackControls }
-                if showsRotationControls { rotationControls }
             }
             if compact {
                 HStack(spacing: 12) {
@@ -179,6 +367,15 @@ struct MobilePlayerControls: View {
                     externalPlaybackControls
                 }
             }
+        }
+    }
+
+    /// Opens the rooms picker, for playback that other rooms can join.
+    private var roomsAction: (() -> Void)? {
+        guard viewModel.remoteSessionReady, SiloRemoteDevices.shared.isAvailable else { return nil }
+        return {
+            viewModel.pinControlsVisible()
+            SiloRemotePickerPresenter.present(session: viewModel.currentRemoteSessionId) { viewModel.resumeAutoHide() }
         }
     }
 
@@ -228,12 +425,11 @@ struct MobilePlayerControls: View {
         }
     }
 
-    /// The iPhone Duo's open display turns with the device and ignores the
-    /// app's rotation requests, so it gets no rotate or lock buttons. It is
-    /// the only phone window that is regular in both dimensions.
+    /// iPad multitasking and the open Duo display manage their own rotation.
     private var showsRotationControls: Bool {
-        !(UIDevice.current.userInterfaceIdiom == .phone
-            && horizontalSizeClass == .regular && verticalSizeClass == .regular)
+        UIDevice.current.userInterfaceIdiom == .phone
+            && (horizontalSizeClass == .compact || verticalSizeClass == .compact)
+            && tabletopLayout == nil
     }
 
     /// Where the controls start: the top of the player, or just below the
@@ -244,54 +440,49 @@ struct MobilePlayerControls: View {
         return min(max(top, 0), proxy.size.height)
     }
 
-    private var rotationControls: some View {
-        HStack(spacing: 12) {
-            controlButton(systemName: "rectangle.landscape.rotate") {
-                orientationCoordinator.togglePlayerOrientation()
-                viewModel.resumeAutoHide()
-            }
-            .accessibilityLabel(Text(orientationCoordinator.nextPlayerOrientation.rotateToLabel))
-            .accessibilityHint(Text(.playerOrientationRotateHint))
-            .accessibilityIdentifier("player.rotate")
-
-            // The open and closed glyphs differ only in the padlock's shackle,
-            // so the lock also takes the active tint the quality pill uses.
-            controlButton(
-                systemName: orientationCoordinator.isRotationLocked ? "lock.rotation" : "lock.rotation.open",
-                tint: orientationCoordinator.isRotationLocked ? Color.white.opacity(0.22) : nil
-            ) {
-                orientationCoordinator.toggleRotationLock()
-                viewModel.resumeAutoHide()
-            }
-            .accessibilityLabel(Text(orientationCoordinator.isRotationLocked
-                ? LocalizedStringResource.playerOrientationUnlock
-                : .playerOrientationLock))
-            .accessibilityValue(Text(orientationCoordinator.isRotationLocked
-                ? LocalizedStringResource.playerOrientationLocked
-                : .playerOrientationUnlocked))
-            .accessibilityHint(Text(orientationCoordinator.isRotationLocked
-                ? LocalizedStringResource.playerOrientationUnlockHint
-                : .playerOrientationLockHint))
-            .accessibilityIdentifier("player.rotation-lock")
+    private var rotationLock: some View {
+        let locked = orientationCoordinator.isRotationLocked
+        return controlButton(
+            systemName: locked ? "lock.rotation" : "lock.rotation.open",
+            tint: locked ? Color.white.opacity(0.22) : nil
+        ) {
+            orientationCoordinator.toggleRotationLock()
+            viewModel.resumeAutoHide()
         }
+        .overlay {
+            if locked {
+                Circle().strokeBorder(.white, lineWidth: 1.5).allowsHitTesting(false)
+            }
+        }
+        .accessibilityLabel(Text(locked
+            ? LocalizedStringResource.playerOrientationUnlock
+            : .playerOrientationLock))
+        .accessibilityValue(Text(locked
+            ? LocalizedStringResource.playerOrientationLocked
+            : .playerOrientationUnlocked))
+        .accessibilityHint(Text(locked
+            ? LocalizedStringResource.playerOrientationUnlockHint
+            : .playerOrientationLockHint))
+        .accessibilityIdentifier("player.rotation-lock")
     }
 
     private var titleBlock: some View {
         VStack(alignment: .leading, spacing: 1) {
             if let eyebrow = titleEyebrow {
                 Text(eyebrow)
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.caption2.weight(.semibold))
                     .tracking(0.8)
                     .foregroundStyle(.white.opacity(0.65))
                     .lineLimit(1)
             }
             Text(heroTitle)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.headline)
                 .foregroundStyle(.white)
                 .lineLimit(1)
                 .truncationMode(.tail)
         }
         .shadow(color: .black.opacity(0.5), radius: 6, y: 1)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .layoutPriority(-1)
     }
 
@@ -323,312 +514,22 @@ struct MobilePlayerControls: View {
 
     // MARK: - Center
 
-    /// Play/pause is the largest control, flanked by smaller skips — the
-    /// same 64/52pt hierarchy and 48pt spacing as the Android phone player.
     private var centerCluster: some View {
-        HStack(spacing: 48) {
-            Button {
-                viewModel.skipBackward()
-            } label: {
-                Image(systemName: SeekIntervalLabel.symbolName(.backward, seconds: viewModel.skipIntervals.backward))
-                    .font(.system(size: 24, weight: .medium))
-                    .foregroundStyle(.white)
-                    .frame(width: Self.skipButtonSize, height: Self.skipButtonSize)
-            }
-            .buttonStyle(MobilePlayerGlassButtonStyle(size: Self.skipButtonSize))
-            .accessibilityLabel(SeekIntervalLabel.accessibilityLabel(.backward, seconds: viewModel.skipIntervals.backward))
-            .disabled(!viewModel.canRequestSeek)
-
-            // Still play/pause while it shows the spinner.
-            Button {
-                viewModel.togglePlayPause()
-            } label: {
-                Group {
-                    if showsLoadingSpinner {
-                        ProgressView()
-                            .progressViewStyle(.circular)
-                            .tint(.black.opacity(0.85))
-                            .scaleEffect(1.4)
-                    } else {
-                        Image(systemName: viewModel.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 28, weight: .semibold))
-                            .foregroundStyle(.black.opacity(0.85))
-                            // play.fill reads left-heavy inside a circle;
-                            // nudge it toward the optical center.
-                            .offset(x: viewModel.isPlaying ? 0 : 2)
-                    }
-                }
-                .frame(width: Self.playButtonSize, height: Self.playButtonSize)
-            }
-            .buttonStyle(MobilePlayerGlassButtonStyle(tint: .white.opacity(0.9), size: Self.playButtonSize))
-            .accessibilityLabel(Text(viewModel.isPlaying
-                ? LocalizedStringResource.playerControlsPause
-                : .playerControlsPlay))
-            .accessibilityValue(showsLoadingSpinner ? Text(.commonLoading) : Text(verbatim: ""))
-            .disabled(!viewModel.canRequestPlayPause)
-
-            Button {
-                viewModel.skipForward()
-            } label: {
-                Image(systemName: SeekIntervalLabel.symbolName(.forward, seconds: viewModel.skipIntervals.forward))
-                    .font(.system(size: 24, weight: .medium))
-                    .foregroundStyle(.white)
-                    .frame(width: Self.skipButtonSize, height: Self.skipButtonSize)
-            }
-            .buttonStyle(MobilePlayerGlassButtonStyle(size: Self.skipButtonSize))
-            .accessibilityLabel(SeekIntervalLabel.accessibilityLabel(.forward, seconds: viewModel.skipIntervals.forward))
-            .disabled(!viewModel.canRequestSeek)
-        }
-        .mediaLayoutDirection()
+        MobilePlayerCenterCluster(
+            isPlaying: viewModel.isPlaying,
+            showsLoadingSpinner: showsLoadingSpinner,
+            skipIntervals: viewModel.skipIntervals,
+            canSkipBackward: viewModel.canRequestSeek,
+            canSkipForward: viewModel.canRequestSeek,
+            canPlayPause: viewModel.canRequestPlayPause,
+            skipBackward: { viewModel.skipBackward() },
+            togglePlayPause: { viewModel.togglePlayPause() },
+            skipForward: { viewModel.skipForward() }
+        )
     }
 
     static let playButtonSize: CGFloat = 64
     static let skipButtonSize: CGFloat = 52
-
-    /// A checkmark-sized blank for the unchecked menu rows. Menus redraw
-    /// template images in their own tint, so it is drawn clear as original.
-    private static let clearCheckmark: Image = {
-        let symbol = UIImage(systemName: "checkmark")?
-            .withTintColor(.clear, renderingMode: .alwaysOriginal) ?? UIImage()
-        return Image(uiImage: symbol).renderingMode(.original)
-    }()
-
-    // MARK: - Bottom stack
-
-    private var bottomStack: some View {
-        VStack(spacing: 10) {
-            MobilePlayerTimeline(viewModel: viewModel, showsRemainingTime: $showsRemainingTime)
-            actionRow
-                .opacity(recedingOpacity)
-        }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
-            bottomStackHeight = $0
-        }
-    }
-
-    // MARK: - Action row
-
-    private enum ActionRowStyle {
-        case full      // labeled pills, value on the Quality pill
-        case compact   // shorter labels
-        case icons     // icon controls; Quality remains a pill
-    }
-
-    /// Labeled pill row. `ViewThatFits` tries the full labels first, then
-    /// compact ones, then icon controls, so the row never truncates or wraps
-    /// — an iPhone in portrait with chapters present lands on `.icons`.
-    private var actionRow: some View {
-        ViewThatFits(in: .horizontal) {
-            actionRowContent(style: .full)
-            actionRowContent(style: .compact)
-            actionRowContent(style: .icons)
-        }
-        .frame(maxWidth: .infinity)
-        // A track-less file on a server last seen without a provider leaves
-        // the pill inert, so the sheet's own provider refresh cannot run.
-        // Ask again each time the controls show, so a provider added
-        // meanwhile makes search reachable.
-        .onAppear {
-            if trackPickerIsEmpty, viewModel.subtitleSearchVisible, !viewModel.subtitleSearchEnabled {
-                viewModel.refreshSubtitleProviders()
-            }
-        }
-    }
-
-    /// The Audio & Subtitles picker would have nothing in it apart from
-    /// subtitle search.
-    private var trackPickerIsEmpty: Bool {
-        viewModel.audioTracks.isEmpty
-            && viewModel.subtitleTracks.isEmpty
-            && !aiSubtitlesAvailable
-    }
-
-    private func actionRowContent(style: ActionRowStyle) -> some View {
-        // The Audio & Subtitles pill is only inert when the picker would have
-        // nothing at all in it. A track-less file can still offer subtitle
-        // search when the server has a provider, so that entry point keeps
-        // the sheet reachable.
-        let noTracks = trackPickerIsEmpty && !viewModel.subtitleSearchEnabled
-        return HStack(spacing: 8) {
-            if viewModel.hasQualityChoice {
-                qualityMenu(compact: style != .full)
-            }
-
-            trackSelectionButton(style: style)
-                .disabled(noTracks)
-                .opacity(noTracks ? 0.4 : 1)
-                .accessibilityLabel(Text(.playerTracksTitle))
-
-            if !viewModel.chapters.isEmpty {
-                chaptersMenu(style: style)
-                    .accessibilityLabel(Text(.optionsChapters))
-            }
-
-            controlButton(systemName: "ellipsis") {
-                activeSheet = .settings
-            }
-            .accessibilityLabel(Text(.playerSettingsSheetTitle))
-        }
-    }
-
-    private func qualityMenu(compact: Bool) -> some View {
-        let menu = Menu {
-            // The menu indents only rows that carry an icon, so every row
-            // gets a checkmark, invisible unless checked: the titles stay
-            // in one column instead of the checked one shifting right. The
-            // bitrate goes underneath so the indented titles still fit.
-            ForEach(viewModel.qualityOptions) { option in
-                Button {
-                    viewModel.switchQuality(option.id)
-                } label: {
-                    Text(option.label)
-                    if let bitrate = option.bitrateText {
-                        Text(bitrate)
-                    }
-                    if option.id == viewModel.highlightedQualityOptionId {
-                        Image(systemName: "checkmark")
-                    } else {
-                        Self.clearCheckmark
-                    }
-                }
-                .disabled(viewModel.isQualitySwitching)
-            }
-        } label: {
-            HStack(spacing: 5) {
-                if viewModel.isQualitySwitching {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .tint(.white)
-                } else {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 12, weight: .semibold))
-                }
-                if compact {
-                    Text(qualityValueText)
-                        .font(.system(size: 12, weight: .semibold))
-                } else {
-                    Text(.optionsQuality)
-                        .font(.system(size: 12, weight: .semibold))
-                    Text(qualityValueText)
-                        .font(.system(size: 11, weight: .medium))
-                        .opacity(0.7)
-                }
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 12)
-            .frame(height: SiloTheme.topBarIconHitSize)
-        }
-        .menuStyle(.button)
-        // Keep Auto at the top, reading down.
-        .menuOrder(.fixed)
-
-        return menu
-        .buttonStyle(MobilePlayerGlassButtonStyle(
-            tint: viewModel.activeQualityId == ApplePlaybackQuality.autoId ? nil : Color.white.opacity(0.22)
-        ))
-        .accessibilityLabel(Text(.playerControlsPlaybackQuality))
-        .accessibilityValue(qualityValueText)
-    }
-
-    /// Short value for the pill — the tier's resolution ("1080p") rather
-    /// than the full "Up to 1080p HD (High)" menu label. A fixed saved
-    /// resolution the menu has no row for still reads as that resolution.
-    private var qualityValueText: String {
-        if let active = viewModel.activeQualityOption {
-            return active.isAuto || active.resolution.isEmpty
-                ? AppLanguage.string(.optionsAuto, locale: locale)
-                : active.resolution
-        }
-        return SiloQualityPresets.resolutionLabel(AppleQualityAxes.split(viewModel.activeQualityId).resolution)
-    }
-
-    // MARK: - Audio & Subtitles sheet
-
-    /// Whether any AI subtitle action is available (translate or transcribe),
-    /// per the server's capability probes **and** the current track list.
-    /// Gates the "AI Subtitles…" row so it never opens an empty menu.
-    private var aiSubtitlesAvailable: Bool {
-        SubtitleTranslateMenu.hasActionableSource(viewModel)
-    }
-
-    /// Track inventories are unbounded, so they use a scrollable sheet rather
-    /// than a native `Menu`, whose landscape popover can clip later rows.
-    private func trackSelectionButton(style: ActionRowStyle) -> some View {
-        Group {
-            if style == .icons {
-                controlButton(systemName: "captions.bubble") {
-                    activeSheet = .tracks
-                }
-            } else {
-                actionPill(
-                    systemImage: "captions.bubble",
-                    title: style == .compact ? .playerTracksTitleShort : .playerTracksTitle
-                ) {
-                    activeSheet = .tracks
-                }
-            }
-        }
-    }
-
-    // MARK: - Chapters menu
-
-    /// Native chapter picker: one row per chapter with the timestamp as the
-    /// menu subtitle and a checkmark on the chapter currently playing.
-    private func chaptersMenu(style: ActionRowStyle) -> some View {
-        Menu {
-            MobileChapterMenuItems(viewModel: viewModel)
-        } label: {
-            menuPillLabel(
-                systemImage: "list.bullet",
-                title: style == .icons ? nil : LocalizedStringResource.optionsChapters
-            )
-        }
-        .menuStyle(.button)
-        // Keep Chapter 1 at the top, reading down.
-        .menuOrder(.fixed)
-        .buttonStyle(MobilePlayerGlassButtonStyle())
-    }
-
-    /// Menu label matching the `actionPill` (titled) / `controlButton`
-    /// (icon circle) appearance so menus and buttons read as one family.
-    @ViewBuilder
-    private func menuPillLabel(systemImage: String, title: LocalizedStringResource?) -> some View {
-        if let title {
-            HStack(spacing: 5) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 12, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 12, weight: .semibold))
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 12)
-            .frame(height: SiloTheme.topBarIconHitSize)
-        } else {
-            Image(systemName: systemImage)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: SiloTheme.topBarIconHitSize, height: SiloTheme.topBarIconHitSize)
-        }
-    }
-
-    private func actionPill(
-        systemImage: String,
-        title: LocalizedStringResource,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 12, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 12, weight: .semibold))
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 12)
-            .frame(height: SiloTheme.topBarIconHitSize)
-        }
-        .buttonStyle(MobilePlayerGlassButtonStyle())
-    }
 
     // MARK: - Skip pills
 
@@ -672,25 +573,37 @@ struct MobilePlayerControls: View {
                 }
                 .buttonStyle(MobilePlayerPillButtonStyle(pill: pill.countdown))
                 .accessibilityLabel(pill.accessibilityLabel)
+                .accessibilityIdentifier("player.skip-segment")
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.horizontal, 24)
-            // Clear the bottom stack, time row included, while the controls
-            // are up; hug the bottom edge when the pill is floating alone.
-            .padding(.bottom, viewModel.showControls ? skipPillBottomInsetWithControls : 24)
+            // Keep a timed action at the same location when the viewer taps
+            // to show the controls, even while its countdown is running.
+            .padding(.bottom, skipPillBottomInset)
             .opacity(hidesForScrub ? 0 : 1)
+            .allowsHitTesting(!hidesForScrub)
             .accessibilityHidden(hidesForScrub)
-            .animation(.easeOut(duration: 0.2), value: viewModel.showControls)
+            .animation(.easeOut(duration: 0.2), value: controlsAreVisible)
             .transition(.opacity)
         }
     }
 
-    /// Above the measured bottom stack, which sits 2 pt off the bottom edge
-    /// (see `body`), with a gap so the pill never touches the remaining-time
-    /// label at the right end of the time row. The old fixed inset stands in
-    /// until the stack has been measured.
-    private var skipPillBottomInsetWithControls: CGFloat {
-        bottomStackHeight > 0 ? bottomStackHeight + 2 + 12 : 88
+    private func captionInset(in proxy: GeometryProxy) -> CGFloat {
+        guard tabletopLayout == nil, bottomStackHeight > 0 else { return 0 }
+        let insets = proxy.safeAreaInsets
+        let height = proxy.size.height + insets.top + insets.bottom
+        let timeline = bottomStackHeight + insets.bottom + 2
+        // On short displays two lines of text between Play and the clocks
+        // would sit behind Play. Use the space above the transport instead.
+        let gap = (height - Self.playButtonSize) / 2 - timeline
+        return gap < 56 ? (height + Self.playButtonSize) / 2 : timeline
+    }
+
+    /// Keep the skip action clear of the full timeline touch target, even
+    /// before geometry reports the actual row heights.
+    private var skipPillBottomInset: CGFloat {
+        let baseBottomPadding: CGFloat = tabletopLayout != nil ? 10 : 2
+        return max(bottomStackHeight, 140) + baseBottomPadding + 8
     }
 
     // MARK: - Helpers
@@ -715,97 +628,280 @@ struct MobilePlayerControls: View {
     /// a compact height every sheet is full height, and a sheet the tracks
     /// sheet opens can cover the player on its own.
     private var sheetCoversPlayer: Bool {
-        switch activeSheet {
-        case .settings: true
-        case .tracks: tracksDetent == .large || verticalSizeClass == .compact || tracksNestedSheetCovers
+        if usesTrailingInspectorDrawer {
+            return tracksNestedSheetCovers
+        }
+        return switch activeSheet {
+        case .playback: true
+        case .audio, .subtitles: tracksDetent == .large || verticalSizeClass == .compact || tracksNestedSheetCovers
         case nil: false
         }
     }
+}
 
-    private enum PlayerSheet: Identifiable {
-        case tracks, settings
-        var id: Self { self }
+/// Play/pause is the largest control, flanked by smaller skips — the
+/// same 64/52pt hierarchy and 48pt spacing as the Android phone player.
+struct MobilePlayerCenterCluster: View {
+    let isPlaying: Bool
+    var showsLoadingSpinner = false
+    let skipIntervals: SeekIntervalPair
+    let canSkipBackward: Bool
+    let canSkipForward: Bool
+    let canPlayPause: Bool
+    let skipBackward: () -> Void
+    let togglePlayPause: () -> Void
+    let skipForward: () -> Void
+
+    var body: some View {
+        HStack(spacing: 48) {
+            skipButton(.backward, action: skipBackward)
+                .accessibilityIdentifier("player.skip-back")
+                .disabled(!canSkipBackward)
+
+            // Still play/pause while it shows the spinner.
+            Button(action: togglePlayPause) {
+                Group {
+                    if showsLoadingSpinner {
+                        ProgressView()
+                            .progressViewStyle(.circular)
+                            .tint(.black.opacity(0.85))
+                            .scaleEffect(1.4)
+                    } else {
+                        Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 28, weight: .semibold))
+                            .foregroundStyle(.black.opacity(0.85))
+                            // play.fill reads left-heavy inside a circle;
+                            // nudge it toward the optical center.
+                            .offset(x: isPlaying ? 0 : 2)
+                    }
+                }
+                .frame(width: MobilePlayerControls.playButtonSize, height: MobilePlayerControls.playButtonSize)
+            }
+            .buttonStyle(MobilePlayerGlassButtonStyle(tint: .white.opacity(0.9), size: MobilePlayerControls.playButtonSize))
+            .accessibilityLabel(Text(isPlaying
+                ? LocalizedStringResource.playerControlsPause
+                : .playerControlsPlay))
+            .accessibilityValue(showsLoadingSpinner ? Text(.commonLoading) : Text(verbatim: ""))
+            .accessibilityIdentifier("player.play-pause")
+            .disabled(!canPlayPause)
+
+            skipButton(.forward, action: skipForward)
+                .accessibilityIdentifier("player.skip-forward")
+                .disabled(!canSkipForward)
+        }
+        .mediaLayoutDirection()
+    }
+
+    private func skipButton(_ direction: SeekDirection, action: @escaping () -> Void) -> some View {
+        let seconds = skipIntervals[direction]
+        return Button(action: action) {
+            Image(systemName: SeekIntervalLabel.symbolName(direction, seconds: seconds))
+                .font(.system(size: 24, weight: .medium))
+                .foregroundStyle(.white)
+                .frame(width: MobilePlayerControls.skipButtonSize, height: MobilePlayerControls.skipButtonSize)
+        }
+        .buttonStyle(MobilePlayerGlassButtonStyle(size: MobilePlayerControls.skipButtonSize))
+        .accessibilityLabel(SeekIntervalLabel.accessibilityLabel(direction, seconds: seconds))
     }
 }
 
-/// Time row and scrubber. The only part of the controls that reads the
-/// playback clock, so clock ticks re-render this view alone.
-private struct MobilePlayerTimeline: View {
+/// The clocks stay above the ends of the track, independent of the menu widths.
+struct MobilePlayerTimeline: View {
     let viewModel: PlayerViewModel
     @Binding var showsRemainingTime: Bool
+    /// The side column with the camera beside the buttons, which stay out of
+    /// it. The track runs above the camera, across the column.
+    private let cameraColumn: StatusColumnLayout?
+    /// Opens a menu from the pills under the track. Nil without them, as in
+    /// the live player, which has pills of its own.
+    private let open: ((PlayerSheet) -> Void)?
+    private let openRooms: (() -> Void)?
     /// Set only while a finger drags the scrub bar. Skip buttons and
     /// hold-seek also set `isScrubbing`, but they shouldn't play chapter ticks
     /// or change scrub speed.
     @GestureState private var scrubDrag: MobileScrubDrag?
+    @State private var ownsTimelineScrub = false
     @Environment(\.locale) private var locale
 
-    /// Space between the scrub bubble's bottom edge and the top of the bar's
-    /// 20pt touch strip, 4pt above the visible bar while scrubbing. The
-    /// bubble grows upward from here when it adds a line.
+    init(viewModel: PlayerViewModel, showsRemainingTime: Binding<Bool>) {
+        self.init(viewModel: viewModel, showsRemainingTime: showsRemainingTime, cameraColumn: nil, open: nil, openRooms: nil)
+    }
+
+    fileprivate init(
+        viewModel: PlayerViewModel, showsRemainingTime: Binding<Bool>, cameraColumn: StatusColumnLayout?,
+        open: ((PlayerSheet) -> Void)?, openRooms: (() -> Void)?
+    ) {
+        self.viewModel = viewModel
+        _showsRemainingTime = showsRemainingTime
+        self.cameraColumn = cameraColumn
+        self.open = open
+        self.openRooms = openRooms
+    }
+
+    /// The bubble grows upward from the top of the bar's touch strip.
     private static let scrubBubbleGap: CGFloat = 16
     /// Taller than the bubble ever gets; the bubble sits at its bottom.
     private static let scrubBubbleBoxHeight: CGFloat = 240
 
     var body: some View {
-        VStack(spacing: 10) {
-            timeRow
+        VStack(spacing: 0) {
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                // Playback updates between ticks. Sample the current instant
+                // with the playhead to keep the finish clock stable.
+                let now = Date()
+                ViewThatFits(in: .horizontal) {
+                    timeRow(now: now, showsClock: true)
+                    timeRow(now: now, showsClock: false)
+                }
+            }
+            .opacity(viewModel.showsScrubPreview ? 0 : 1)
+            .allowsHitTesting(!viewModel.showsScrubPreview)
             progressSlider
+                .mediaLayoutDirection()
+                .disabled(!viewModel.canBeginScrub)
+                .opacity(viewModel.canBeginScrub ? 1 : 0.55)
+                .onChange(of: viewModel.canBeginScrub) { _, allowed in
+                    // Losing seek permission can cancel a drag without onEnded.
+                    if !allowed { cancelPreview() }
+                }
+            if open != nil {
+                ViewThatFits(in: .horizontal) {
+                    actions(labeled: true)
+                    actions(labeled: true, symbols: false)
+                    actions(labeled: false)
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .mediaLayoutDirection()
+                .padding(cameraColumn?.edgeSet ?? [], cameraColumn?.width)
+                .opacity(viewModel.showsScrubPreview ? 0.12 : 1)
+            }
         }
-        .mediaLayoutDirection()
+        .onChange(of: scrubDrag == nil) { _, ended in
+            if ended { cancelTimelineDrag() }
+        }
+        .onDisappear { cancelTimelineDrag() }
+        .onAppear {
+            // A provider may have been added since the last lookup. Even a
+            // file with no tracks must be able to acquire subtitles.
+            if open != nil, viewModel.subtitleTracks.isEmpty, viewModel.subtitleSearchVisible,
+               !viewModel.subtitleSearchEnabled {
+                viewModel.refreshSubtitleProviders()
+            }
+        }
     }
 
-    private var timeRow: some View {
-        HStack {
+    private func timeRow(now: Date, showsClock: Bool) -> some View {
+        let remaining = max(viewModel.duration - displayTime, 0)
+        let time = showsRemainingTime
+            ? "−" + PlayerTimeFormatter.formatHMS(remaining)
+            : PlayerTimeFormatter.formatHMS(viewModel.duration)
+        let text = showsClock ? PlayerEndTime.appending(
+            to: time,
+            now: now,
+            remaining: remaining,
+            speed: viewModel.nominalPlaybackSpeed,
+            locale: locale,
+            timeZone: playerClockZone(viewModel)
+        ) : time
+
+        return HStack(alignment: .bottom, spacing: 0) {
             Text(PlayerTimeFormatter.formatHMS(displayTime))
-                .font(.caption2)
-                .foregroundStyle(.white.opacity(0.85))
-                .monospacedDigit()
-
-            Spacer()
-
+            Spacer(minLength: 8)
             if viewModel.sleepTimer.isActive {
                 statusChip(
                     systemImage: "moon.zzz.fill",
                     text: PlayerTimeFormatter.formatCountdown(viewModel.sleepTimer.remainingSeconds)
                 )
+                Spacer(minLength: 8)
             }
-
-            Spacer()
-
-            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                // Date(), not the schedule date: the position redraws this
-                // between ticks, and a stale clock would flicker the minute.
-                let text = trailingTimeText(now: Date())
-                Button {
-                    showsRemainingTime.toggle()
-                } label: {
-                    Text(text)
-                        .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.6))
-                        .monospacedDigit()
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text(showsRemainingTime
-                    ? LocalizedStringResource.playerProgressTimeRemaining
-                    : .playerProgressDuration))
-                .accessibilityValue(text)
-                .accessibilityHint(Text(.playerProgressToggleTimeHint))
+            Button {
+                showsRemainingTime.toggle()
+                viewModel.resumeAutoHide()
+            } label: {
+                Text(text)
+                    .frame(minWidth: 44, minHeight: 44, alignment: .bottomTrailing)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(showsRemainingTime
+                ? LocalizedStringResource.playerProgressTimeRemaining
+                : .playerProgressDuration))
+            .accessibilityValue(text)
+            .accessibilityHint(Text(.playerProgressToggleTimeHint))
         }
+        .font(.footnote.weight(.semibold))
+        .foregroundStyle(.white)
+        .monospacedDigit()
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+        .mediaLayoutDirection()
     }
 
-    private func trailingTimeText(now: Date) -> String {
-        let remaining = max(viewModel.duration - displayTime, 0)
-        let time = showsRemainingTime
-            ? "−" + PlayerTimeFormatter.formatHMS(remaining)
-            : PlayerTimeFormatter.formatHMS(viewModel.duration)
-        return PlayerEndTime.appending(
-            to: time,
-            now: now,
-            remaining: remaining,
-            speed: viewModel.nominalPlaybackSpeed,
-            locale: locale
-        )
+    private func actions(labeled: Bool, symbols: Bool = true) -> some View {
+        HStack(spacing: 8) {
+            if let openRooms {
+                // It keeps its name when the others have only their symbols.
+                Button(action: openRooms) {
+                    HStack(spacing: 6) {
+                        if symbols {
+                            Image(systemName: SiloRemoteRoomsButton.symbol).font(.system(size: 15, weight: .medium))
+                        }
+                        Text(.remoteDevicesTitle).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                }
+                .buttonStyle(MobilePlayerGlassButtonStyle(size: 48))
+                .accessibilityIdentifier("player.remote-devices")
+            }
+            if viewModel.audioTracks.count > 1 {
+                pill(.audio, title: .playerTracksAudio, icon: "speaker.wave.2", labeled: labeled, symbols: symbols)
+            }
+            if !viewModel.subtitleTracks.isEmpty || viewModel.subtitleSearchEnabled
+                || SubtitleTranslateMenu.hasActionableSource(viewModel) {
+                pill(.subtitles, title: .playerTracksSubtitles, icon: "captions.bubble", labeled: labeled, symbols: symbols)
+            }
+            pill(.playback, title: .playerHudPlayback, icon: "slider.horizontal.3", labeled: labeled, symbols: symbols)
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func pill(
+        _ menu: PlayerSheet, title: LocalizedStringResource, icon: String, labeled: Bool, symbols: Bool
+    ) -> some View {
+        let selected = menu == .subtitles && viewModel.selectedSubtitleId != nil
+        return Button {
+            open?(menu)
+        } label: {
+            HStack(spacing: 6) {
+                if symbols { Image(systemName: icon).font(.system(size: 17, weight: .medium)) }
+                if labeled { Text(title).font(.subheadline.weight(.semibold)).lineLimit(1) }
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, labeled ? 14 : 0)
+        }
+        .buttonStyle(MobilePlayerGlassButtonStyle(tint: selected ? .white.opacity(0.2) : nil, size: 48))
+        .overlay {
+            if selected {
+                Capsule().strokeBorder(.white, lineWidth: 1.5).allowsHitTesting(false)
+            }
+        }
+        .accessibilityLabel(Text(title))
+        .accessibilityValue(Text(verbatim: currentTrackLabel(for: menu)))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("player.\(menu)")
+    }
+
+    private func currentTrackLabel(for menu: PlayerSheet) -> String {
+        switch menu {
+        case .audio:
+            viewModel.audioTracks.first { $0.trackId == viewModel.selectedAudioId }?.singleLineLabel ?? ""
+        case .subtitles:
+            viewModel.subtitleTracks.first { $0.trackId == viewModel.selectedSubtitleId }?.singleLineLabel
+                ?? AppLanguage.string(.playerTracksSubtitlesOff, locale: locale)
+        case .playback:
+            ""
+        }
     }
 
     private func statusChip(systemImage: String, text: String) -> some View {
@@ -867,7 +963,7 @@ private struct MobilePlayerTimeline: View {
                     }
                 }
 
-                // Played portion. Thumbless — the whole bar is the handle.
+                // Played portion. The whole strip is a touch target.
                 Capsule()
                     .fill(Color.white)
                     .frame(width: max(width * progress, barHeight), height: barHeight)
@@ -880,14 +976,31 @@ private struct MobilePlayerTimeline: View {
                     height: barHeight,
                     opacity: 0.45
                 )
+
+                // Where the channel is: the bar cannot be dragged past it.
+                if let live = viewModel.liveChannelPosition, viewModel.duration > 0 {
+                    Capsule()
+                        .fill(Color.red)
+                        .frame(width: 3, height: barHeight + 8)
+                        .offset(x: width * min(max(live / viewModel.duration, 0), 1) - 1.5)
+                        .accessibilityHidden(true)
+                }
+
+                if viewModel.canBeginScrub {
+                    Circle()
+                        .fill(.white)
+                        .frame(width: 12, height: 12)
+                        .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
+                        .offset(x: max(0, min(width - 12, width * progress - 6)))
+                }
             }
-            .frame(height: 20, alignment: .center)
+            .frame(height: 48, alignment: .center)
             .animation(.snappy(duration: 0.22), value: showsPreview)
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .updating($scrubDrag) { value, drag, _ in
-                        guard width > 0 else { return }
+                        guard width > 0, viewModel.canBeginScrub else { return }
                         let startsDrag = drag == nil
                         var next = drag ?? MobileScrubDrag(startX: value.startLocation.x, width: width)
                         next.move(toX: value.location.x, heightAboveBar: -value.translation.height, width: width)
@@ -897,12 +1010,19 @@ private struct MobilePlayerTimeline: View {
                         // seek so it can't land under the finger.
                         if startsDrag || !viewModel.isScrubbing {
                             viewModel.beginScrub(fraction: next.fraction)
+                            ownsTimelineScrub = true
                         } else {
                             viewModel.updateScrub(fraction: next.fraction)
                         }
                     }
                     .onEnded { _ in
-                        viewModel.endScrub()
+                        guard ownsTimelineScrub else { return }
+                        ownsTimelineScrub = false
+                        if viewModel.canBeginScrub {
+                            viewModel.endScrub()
+                        } else {
+                            cancelPreview()
+                        }
                     }
             )
             .scrubTickFeedback(
@@ -946,7 +1066,21 @@ private struct MobilePlayerTimeline: View {
                 }
             }
         }
-        .frame(height: 20)
+        .frame(height: 48)
+    }
+
+    /// A drag that ended without `onEnded`, or whose timeline went away.
+    private func cancelTimelineDrag() {
+        guard ownsTimelineScrub else { return }
+        ownsTimelineScrub = false
+        if viewModel.isScrubbing { viewModel.cancelScrub() }
+    }
+
+    private func cancelPreview() {
+        // A skip can have its own pending seek even without a scrub preview.
+        guard viewModel.showsScrubPreview else { return }
+        viewModel.cancelScrub()
+        viewModel.resumeAutoHide()
     }
 
     private var bufferedFraction: Double? {
@@ -994,38 +1128,52 @@ private struct MobilePlayerTimeline: View {
     }
 }
 
-/// Chapter menu rows. Reads the clock for the checkmark, so it is kept out of
-/// the controls' own body.
-private struct MobileChapterMenuItems: View {
-    let viewModel: PlayerViewModel
-    @Environment(\.locale) private var locale
+/// The locked player has only one action. A tap anywhere reveals the button,
+/// and an explicit second tap unlocks. Keep it available for assistive input.
+struct MobilePlayerTouchLock: View {
+    let unlock: () -> Void
+    @State private var showsUnlock = true
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
 
     var body: some View {
-        let currentChapterIndex = viewModel.chapters.lastIndex(where: { $0.time <= viewModel.currentTime })
-        ForEach(viewModel.chapters) { chapter in
-            Button {
-                viewModel.jumpToChapter(at: chapter.time)
-            } label: {
-                if currentChapterIndex == chapter.index {
-                    Label {
-                        Text(chapterMenuTitle(chapter))
-                        Text(PlayerTimeFormatter.formatHMS(chapter.time))
-                    } icon: {
-                        Image(systemName: "checkmark")
-                    }
-                } else {
-                    Text(chapterMenuTitle(chapter))
-                    Text(PlayerTimeFormatter.formatHMS(chapter.time))
+        let visible = showsUnlock || voiceOver || switchControl
+        ZStack(alignment: .bottom) {
+            Color.clear
+                .ignoresSafeArea()
+                .contentShape(Rectangle())
+                .onTapGesture { showsUnlock.toggle() }
+                // A touch only reveals the prompt. Voice Control and other
+                // assistive actions can unlock even after the prompt fades.
+                .accessibilityRepresentation {
+                    Button(.playerControlsUnlockTouches, action: unlock)
+                        .accessibilityAction(.escape, unlock)
                 }
-            }
-        }
-    }
+                .accessibilityHidden(visible)
 
-    private func chapterMenuTitle(_ chapter: PlayerChapterInfo) -> String {
-        let number = LocaleFormat.integer(chapter.index + 1, locale: locale)
-        let title = chapter.title.map { AppLanguage.isolated($0) }
-            ?? AppLanguage.string(.optionsChapterNumbered(number), locale: locale)
-        return "\(number).  \(title)"
+            Button(action: unlock) {
+                Label {
+                    Text(.playerControlsUnlockTouches)
+                } icon: {
+                    Image(systemName: "lock.open.fill")
+                }
+                .font(.headline)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 18)
+            }
+            .buttonStyle(MobilePlayerGlassButtonStyle(tint: .black.opacity(0.55), size: 48))
+            .keyboardShortcut(.cancelAction)
+            .accessibilityIdentifier("player.unlock-touches")
+            .accessibilityAction(.escape, unlock)
+            .modifier(MobilePlayerChromeVisibility(isVisible: visible))
+            .padding(24)
+        }
+        .task(id: showsUnlock) {
+            guard showsUnlock else { return }
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            showsUnlock = false
+        }
     }
 }
 
@@ -1082,9 +1230,6 @@ struct MobilePlayerGlassButtonStyle: ButtonStyle {
 /// errors — when the full controls aren't mounted — follows the same
 /// tap/auto-hide state as the controls.
 struct MobilePlayerChromeVisibility: ViewModifier {
-    /// Room the Next Up layout leaves above itself for the close button.
-    static let topClearance: CGFloat = SiloTheme.topBarIconHitSize + 32
-
     let isVisible: Bool
 
     func body(content: Content) -> some View {

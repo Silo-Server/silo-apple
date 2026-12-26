@@ -270,93 +270,58 @@ enum SiloMediaType {
         type.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
+    private static let movies: Set<String> = ["movie", "movies", "film"]
+    private static let series: Set<String> = ["series", "show", "shows", "tv", "tvshows"]
+    private static let episodes: Set<String> = ["episode", "episodes"]
+    private static let audiobookLibraries: Set<String> = ["audiobook", "audiobooks"]
+    // Accept book aliases for individual items only. A book library can contain ebooks.
+    private static let audiobooks = audiobookLibraries.union(["book", "books"])
+    private static let playable = movies.union(audiobooks).union(episodes)
+    private static let libraryTypes = movies.union(series).union(audiobookLibraries).union(["mixed"])
+    private static let sectionTypes = playable.union(series)
+
     static func isAudiobook(_ type: String) -> Bool {
-        switch normalized(type) {
-        case "audiobook", "audiobooks", "book", "books":
-            return true
-        default:
-            return false
-        }
+        audiobooks.contains(normalized(type))
     }
 
     static func isSeries(_ type: String) -> Bool {
-        switch normalized(type) {
-        case "series", "show", "shows", "tv", "tvshows":
-            return true
-        default:
-            return false
-        }
+        series.contains(normalized(type))
     }
 
     static func isMovieLibrary(_ type: String) -> Bool {
-        switch normalized(type) {
-        case "movie", "movies":
-            return true
-        default:
-            return false
-        }
+        movies.contains(normalized(type))
     }
 
     static func isEpisode(_ type: String) -> Bool {
-        switch normalized(type) {
-        case "episode", "episodes":
-            return true
-        default:
-            return false
-        }
+        episodes.contains(normalized(type))
     }
 
-    static func isSeason(_ type: String) -> Bool {
-        switch normalized(type) {
-        case "season", "seasons":
-            return true
-        default:
-            return false
-        }
+    /// A local trailer, featurette or other extra of a movie or series.
+    static func isExtra(_ type: String) -> Bool {
+        normalized(type) == "extra"
     }
 
-    /// Leaf media that can be handed directly to the player. Container
-    /// types such as series and seasons still open their detail screen.
+    /// Leaf media that can be handed directly to the player.
     static func isDirectlyPlayable(_ type: String) -> Bool {
-        isMovieLibrary(type)
-            || isAudiobook(type)
-            || isEpisode(type)
+        playable.contains(normalized(type))
     }
 
     static func isAudiobookLibrary(_ type: String) -> Bool {
-        switch normalized(type) {
-        case "audiobook", "audiobooks":
-            return true
-        default:
-            return false
-        }
+        audiobookLibraries.contains(normalized(type))
     }
 
-    /// A "mixed" library holds movies and series in one folder; each item
-    /// still carries its own concrete `type`, so it browses as one library.
+    /// A mixed library holds movies and series, each with its own concrete type.
     static func isMixedLibrary(_ type: String) -> Bool {
         normalized(type) == "mixed"
     }
 
     static func isSupportedLibrary(_ type: String) -> Bool {
-        isMovieLibrary(type) || isSeries(type) || isAudiobookLibrary(type) || isMixedLibrary(type)
+        libraryTypes.contains(normalized(type))
     }
 
-    /// Section items are kept only when their type maps to a library type
-    /// the Apple clients support (see ``isSupportedLibrary``). The server
-    /// builds Home sections for every library type, so items from hidden
-    /// libraries (ebook, manga, comics, music, …) must be stripped
-    /// client-side or those libraries leak rows into Home.
+    /// Home includes rows from unsupported libraries, so filter each item.
     static func isSupportedSectionItem(_ type: String) -> Bool {
-        if isMovieLibrary(type) || isSeries(type) || isAudiobook(type) {
-            return true
-        }
-        switch normalized(type) {
-        case "episode", "episodes":
-            return true
-        default:
-            return false
-        }
+        sectionTypes.contains(normalized(type))
     }
 }
 
@@ -647,6 +612,10 @@ struct ResolvedSection: Codable, Identifiable {
     /// A row of collections' cards, in the row's order. Such a row has no
     /// `items`; every other row has no collections.
     let collections: [SectionCollectionCard]
+    /// The one library the row's filter names, when the viewer can open it.
+    /// Its cards open in that library, as a library page's do, so
+    /// `catalog.scope_versions_to_library` applies to them.
+    let libraryId: Int?
 
     /// Whether this row's cards are collections. Rows like this have no
     /// titles, so they have no full page, are never the hero, and are left
@@ -679,7 +648,8 @@ struct ResolvedSection: Codable, Identifiable {
             items: items,
             titleKey: titleKey,
             titleArgs: titleArgs,
-            collections: collections
+            collections: collections,
+            libraryId: libraryId
         )
     }
 
@@ -705,7 +675,8 @@ struct ResolvedSection: Codable, Identifiable {
         items: [SectionItem],
         titleKey: String? = nil,
         titleArgs: [String: String]? = nil,
-        collections: [SectionCollectionCard] = []
+        collections: [SectionCollectionCard] = [],
+        libraryId: Int? = nil
     ) {
         self.id = id
         self.sectionType = sectionType
@@ -719,6 +690,7 @@ struct ResolvedSection: Codable, Identifiable {
         self.titleKey = titleKey
         self.titleArgs = titleArgs
         self.collections = collections
+        self.libraryId = libraryId
     }
 
     init(from decoder: Decoder) throws {
@@ -740,6 +712,11 @@ struct ResolvedSection: Codable, Identifiable {
         // collections the viewer can't see; the row keeps the others.
         collections = ((try? c.decodeIfPresent([LossyElement<SectionCollectionCard>].self, forKey: .collections)) ?? nil)?
             .compactMap(\.value) ?? []
+        // The API sends the id as a string; a cached row holds an Int. A
+        // malformed one opens the row's cards without a library.
+        let rawLibraryId = (try? c.decode(Int.self, forKey: .libraryId))
+            ?? (try? c.decode(String.self, forKey: .libraryId)).flatMap { Int($0) }
+        libraryId = rawLibraryId.flatMap { $0 > 0 ? $0 : nil }
     }
 }
 
@@ -833,6 +810,13 @@ struct ItemDetail: Codable {
     let episodeNumber: Int?
     let episodeCount: Int?
     let airDate: String?
+    /// Series broadcast time and IANA timezone from v2 detail reads.
+    var airTime: String? = nil
+    var airTimezone: String? = nil
+    /// Local folder paths on the server for a series (curators/admins).
+    var folderPaths: [String]? = nil
+    /// `MetadataField` enum values locked against automatic provider refreshes.
+    var lockedFields: [Int]? = nil
     /// The series' episode labels, on a series, season or episode detail:
     /// "air_date" when its numbers are synthetic (see `EpisodeLabel`).
     var episodeLabels: String? = nil
@@ -1214,7 +1198,24 @@ struct EpisodeListItem: Codable, Identifiable, Hashable {
     /// This profile's metadata language when the episode's description is
     /// not in it yet. The season's translation job covers it.
     var pendingTranslationLanguage: String? = nil
+    /// The last episode this row's video plays when it holds several
+    /// consecutive episodes (a multi-episode file); nil for a single episode.
+    /// See `EpisodeRange`.
+    var episodeNumberEnd: Int? = nil
+    /// The later episodes the row's video also plays, in order. The season
+    /// list leaves them out as rows of their own.
+    var spannedEpisodes: [SpannedEpisode]? = nil
     var id: String { contentId }
+}
+
+/// A later episode a multi-episode row's video plays.
+struct SpannedEpisode: Codable, Hashable {
+    let contentId: String
+    let episodeNumber: Int
+    let title: String?
+    let overview: String?
+    /// This episode's fields machine-translated by AI (`overview`).
+    var machineTranslatedFields: [String]? = nil
 }
 
 struct EpisodeFile: Codable, Hashable {
@@ -1363,6 +1364,7 @@ struct VideoTrack: Codable, Identifiable, Hashable {
     let codec: String?
     let width: Int?
     let height: Int?
+    let interlaced: Bool?
     /// Server emits this as a string (e.g. "23.976"), not a number.
     let frameRate: String?
     let bitrate: Int?
@@ -1647,6 +1649,11 @@ struct WatchDetail {
     /// The server's watch choices; their order breaks the last tie between
     /// cuts. Nil from servers that predate it.
     var playbackVariants: [PlaybackVariant]? = nil
+    /// Audio track ordinals folded in from unsettled local writes
+    /// (`TrackSelectionPersistence.Settlement`), keyed by `fileId`. Unlike a
+    /// server-resolved `effectiveAudioTrackIndex`, these are explicit viewer
+    /// choices not yet stored on the server and must be sent at playback start.
+    var unsettledAudioTrackIndexByFileId: [Int: Int] = [:]
 
     /// "Show forced subtitles" for this content. The server omits
     /// `effective_show_forced_subtitles` when no stored setting applies, and
@@ -1706,14 +1713,6 @@ struct Library: Codable, Identifiable, Hashable {
     var isSeriesLibrary: Bool { SiloMediaType.isSeries(type) }
     var isMixedLibrary: Bool { SiloMediaType.isMixedLibrary(type) }
     var isSupportedLibrary: Bool { SiloMediaType.isSupportedLibrary(type) }
-
-    var navigationIcon: String {
-        isMixedLibrary ? "square.stack.3d.up" : "rectangle.stack"
-    }
-
-    var selectedNavigationIcon: String {
-        isMixedLibrary ? "square.stack.3d.up.fill" : "rectangle.stack.fill"
-    }
 }
 
 /// The viewer's supported libraries, built from `GET /api/v2/user/libraries`

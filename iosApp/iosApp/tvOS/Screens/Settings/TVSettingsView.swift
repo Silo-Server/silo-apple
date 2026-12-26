@@ -1,33 +1,30 @@
 #if os(tvOS)
 import SwiftUI
 
-/// Skyline-styled tvOS settings: a two-pane layout instead of a stock
-/// full-width `Form`. The left rail holds the profile card, the category
-/// list, and Sign Out; the right pane renders the focused category's
-/// controls inline. The pane follows rail focus live (like the system
-/// Settings app's split screens), so there is no drill-in navigation.
-/// Option pickers mount as root overlays so their focus graph is fully
-/// isolated.
+/// Theatre Glass tvOS Settings: unified 6-category split layout with a left
+/// category rail, open translucent detail rows, green `#30D158` switches,
+/// single-button inline segmented cycle rows, docked right-hand subtitle
+/// preview, and a wrapping bottom contextual caption bar.
 ///
-/// Focus model: one native graph with one preferred owner. Each pane is a
-/// `.focusSection()`; vertical movement stays in-pane and Left/Right bridges
-/// panes natively. Both panes give their entry target user-initiated default
-/// priority: Right enters the top detail row and Left returns to the selected
-/// category, regardless of the detail row's vertical position. The outer scope
-/// chooses the active pane for entry and modal restoration (see docs/tvos-focus.md).
+/// Focus model (`docs/tvos-focus.md`): one native graph with one preferred
+/// owner. Each pane is a `.focusSection()`; vertical movement stays in-pane
+/// and Left/Right bridges panes natively. Both panes give their entry target
+/// user-initiated default priority: Right enters the top enabled detail row
+/// and Left returns to the selected category. Every modal is a
+/// `tvFocusCover`, so its focus graph is separate and closing it returns to
+/// the row that opened it.
 struct TVSettingsView: View {
     @State private var viewModel = SettingsViewModel()
     @State private var diagnosticsModel = DiagnosticsViewModel()
-    @State private var experimental = ExperimentalFeatures.shared
-    @State private var showPrivacyPolicy = false
-    @State private var showOpenSourceAcknowledgements = false
+    @State private var launchPreferences = ProfileLaunchPreferences.shared
     @State private var selectedCategory: TVSettingsCategory = .general
-    @State private var activePicker: TVSettingsPickerRequest?
-    @State private var pendingPickerFocus: TVSettingsDetailFocus?
-    @State private var isRestoringDetailFocus = false
+    @State private var subtitlePreviewRange: SubtitleDynamicRange = .sdr
+    @State private var modal: Modal?
+    /// Set when closing a modal removes the row that opened it.
+    @State private var focusAfterModal: TVSettingsDetailFocus?
     @State private var preferredFocusOwner: FocusOwner = .rail
     @State private var preferredRailFocus: RailItem = .category(.general)
-    @State private var preferredDetailFocus: TVSettingsDetailFocus = .top
+    @State private var preferredDetailFocus: TVSettingsDetailFocus = .generalProfileLaunch
     @FocusState private var railFocus: RailItem?
     @FocusState private var detailFocus: TVSettingsDetailFocus?
     @Environment(\.resetFocus) private var resetFocus
@@ -35,9 +32,11 @@ struct TVSettingsView: View {
     @Namespace private var railFocusScope
     @Namespace private var detailFocusScope
     @Environment(AppRouter.self) private var router
-    /// The rail shows view-model text resolved in the app language; reading
-    /// the locale re-renders it when it changes.
     @Environment(\.locale) private var locale
+    // The pane controls already observe their model and focus bindings.
+    // Moving the caption or preferred focus needn't rebuild every control.
+    private let paneInputs = TVFocusInputs()
+    private let appleTVUserContext = AppleTVUserContext.current
 
     var body: some View {
         let _ = locale
@@ -45,48 +44,29 @@ struct TVSettingsView: View {
             SettingsBackdrop()
 
             settingsContent
-
-            if let activePicker {
-                TVSettingsPickerSheet(
-                    title: activePicker.title,
-                    options: activePicker.options,
-                    selection: activePicker.selection,
-                    subtitlePreviewAppearance: activePicker.subtitlePreviewAppearance,
-                    onDismiss: dismissPicker
-                )
-                .onDisappear(perform: restorePickerFocus)
-                .zIndex(2)
-            }
-
-            if showPrivacyPolicy {
-                TVPrivacyPolicyOverlay(dismiss: dismissPrivacyPolicy)
-                    .transition(.opacity)
-                    .zIndex(3)
-            }
-
-            if showOpenSourceAcknowledgements {
-                TVOpenSourceAcknowledgementsOverlay(
-                    dismiss: dismissOpenSourceAcknowledgements
-                )
-                .transition(.opacity)
-                .zIndex(4)
-            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .tvFocusCover(item: modal, onDismiss: {
+            if let target = focusAfterModal {
+                focusAfterModal = nil
+                detailFocus = target
+            }
+        }, content: modalContent)
         .onAppear(perform: focusGeneralOnEntry)
+        #if DEBUG
+        .task { await openPageForAgent() }
+        #endif
         .task {
             await viewModel.loadSettings()
             await diagnosticsModel.load(profile: viewModel.activeProfile)
         }
         .onChange(of: railFocus) { _, focus in
-            if let focus,
-               !isModalPresented,
-               !isRestoringDetailFocus {
+            if let focus {
                 preferredFocusOwner = .rail
                 preferredRailFocus = focus
             }
 
-            // The pane previews whatever category the rail focus rests on.
+            // The pane previews whatever category rail focus rests on.
             // Profile / Sign Out keep the last category visible.
             if case .category(let category) = focus {
                 preferredDetailFocus = initialDetailFocus(for: category)
@@ -98,55 +78,151 @@ struct TVSettingsView: View {
             }
         }
         .onChange(of: detailFocus) { _, focus in
-            if let focus,
-               !isModalPresented,
-               !isRestoringDetailFocus {
+            if let focus {
                 preferredDetailFocus = focus
                 preferredFocusOwner = .detail
-            }
-        }
-        .onChange(of: diagnosticsModel.shouldShowSettings) { _, isVisible in
-            if !isVisible, selectedCategory == .diagnostics {
-                selectedCategory = .general
+                syncSubtitlePreviewRange(for: focus)
             }
         }
     }
 
-    /// A picker or full-screen overlay owns focus. The sign-out
-    /// confirmation (`AccountRemovalConfirmationModifier`) disables the
-    /// screen from the app's root instead; once it closes, focus returns to
-    /// Sign Out (the rail's remembered control).
-    private var isModalPresented: Bool {
-        activePicker != nil || showPrivacyPolicy || showOpenSourceAcknowledgements
+    private enum Modal: Identifiable {
+        case picker(TVSettingsPickerRequest)
+        case playbackAdvanced
+        case playbackReset
+        case subtitleReset
+        case leaveWatchParty
+        case privacyPolicy
+        case sourceCode
+        case acknowledgements
+
+        var id: String {
+            switch self {
+            case .picker: "picker"
+            default: String(describing: self)
+            }
+        }
     }
 
-    /// Settings always enters through General. Assign the concrete rail focus
-    /// before tvOS performs its first geometric resolution, then re-assert it
-    /// once the two focus scopes have mounted so the profile card cannot paint
-    /// a simultaneous entry highlight.
+    @ViewBuilder
+    private func modalContent(_ modal: Modal) -> some View {
+        switch modal {
+        case .picker(let request):
+            TVSettingsPickerSheet(
+                title: request.title,
+                options: request.options,
+                selection: request.selection,
+                subtitlePreviewAppearance: request.subtitlePreviewAppearance,
+                onDismiss: closeModal
+            )
+        case .playbackAdvanced:
+            TVPlaybackAdvancedOverlay(viewModel: viewModel, dismiss: closeModal)
+        case .playbackReset:
+            TVSettingsConfirmationOverlay(
+                title: .settingsPlaybackResetForDeviceConfirmTitle,
+                message: .settingsPlaybackResetForDeviceConfirmMessage,
+                confirmTitle: .settingsSubtitlesResetConfirm,
+                cancel: closeModal,
+                confirm: confirmPlaybackReset
+            )
+        case .subtitleReset:
+            TVSettingsConfirmationOverlay(
+                title: .settingsSubtitlesResetStyleTitle,
+                message: .settingsSubtitlesResetStyleMessage,
+                confirmTitle: .settingsSubtitlesResetConfirm,
+                cancel: closeModal,
+                confirm: {
+                    closeModal()
+                    Task { await viewModel.resetSubtitleStyle() }
+                }
+            )
+        case .leaveWatchParty:
+            TVSettingsConfirmationOverlay(
+                title: .watchPartyOptionsLeave,
+                message: .settingsGeneralWatchPartySubtitle,
+                confirmTitle: .watchPartyOptionsLeave,
+                cancel: closeModal,
+                confirm: {
+                    ExperimentalFeature.watchParty.setEnabled(false)
+                    closeModal()
+                }
+            )
+        case .privacyPolicy:
+            TVPrivacyPolicyOverlay(dismiss: closeModal)
+        case .sourceCode:
+            TVURLQROverlay(
+                title: .settingsAboutSourceCode,
+                systemImage: "chevron.left.forwardslash.chevron.right",
+                prompt: .settingsPrivacyPolicyScanPrompt,
+                url: SiloLegalLinks.sourceCode,
+                dismiss: closeModal
+            )
+        case .acknowledgements:
+            TVOpenSourceAcknowledgementsOverlay(dismiss: closeModal)
+        }
+    }
+
+    private func closeModal() {
+        modal = nil
+    }
+
+    private func confirmPlaybackReset() {
+        // The reset row goes away with the settings it resets.
+        focusAfterModal = .playbackAdvanced
+        closeModal()
+        Task { await viewModel.resetPlaybackDeviceSettings() }
+    }
+
+    private func syncSubtitlePreviewRange(for focus: TVSettingsDetailFocus) {
+        switch focus {
+        case .subtitleBrightnessSdr:
+            subtitlePreviewRange = .sdr
+        case .subtitleBrightnessHdr:
+            subtitlePreviewRange = .hdr
+        case .subtitleBrightnessDolbyVision:
+            subtitlePreviewRange = .dolbyVision
+        default:
+            break
+        }
+    }
+
+    /// Settings always enters through General. Assign concrete rail focus
+    /// before tvOS runs first geometric resolution, then re-assert once both
+    /// focus scopes mount.
     private func focusGeneralOnEntry() {
         selectedCategory = .general
         preferredFocusOwner = .rail
         preferredRailFocus = .category(.general)
-        preferredDetailFocus = .generalAppleTVUser
+        preferredDetailFocus = .generalProfileLaunch
         detailFocus = nil
         railFocus = .category(.general)
 
         Task { @MainActor in
             await Task.yield()
-            guard !isModalPresented else { return }
+            guard modal == nil else { return }
             resetFocus(in: settingsFocusScope)
             resetFocus(in: railFocusScope)
             railFocus = .category(.general)
         }
     }
 
+    #if DEBUG
+    /// Moves to the category `AgentAutomation` asked for, once the entry
+    /// focus on General has landed. The rail's focus then selects the page.
+    private func openPageForAgent() async {
+        guard let page = AgentAutomation.shared.settingsPage else { return }
+        AgentAutomation.shared.settingsPage = nil
+        guard let category = TVSettingsCategory(rawValue: page) else { return }
+        try? await Task.sleep(for: .milliseconds(300))
+        railFocus = .category(category)
+    }
+    #endif
+
     private var settingsContent: some View {
-        HStack(alignment: .top, spacing: 52) {
+        HStack(alignment: .top, spacing: 48) {
             rail
-                .padding(.vertical, 24)
-                .frame(width: 490)
-                .disabled(isModalPresented || isRestoringDetailFocus)
+                .padding(.vertical, 20)
+                .frame(width: 472)
                 .defaultFocus(
                     $railFocus,
                     preferredFocusOwner == .detail ? .category(selectedCategory) : preferredRailFocus,
@@ -158,8 +234,7 @@ struct TVSettingsView: View {
                 .onExitCommand(perform: exitSettingsToHome)
 
             detailPane
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-                .disabled(isModalPresented)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .defaultFocus(
                     $detailFocus,
                     preferredDetailFocus,
@@ -173,57 +248,51 @@ struct TVSettingsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .focusScope(settingsFocusScope)
         .safeAreaPadding(.horizontal, SiloTheme.Skyline.safeAreaX)
-        .safeAreaPadding(.top, 48)
-        .safeAreaPadding(.bottom, 44)
+        .safeAreaPadding(.top, 44)
+        .safeAreaPadding(.bottom, 34)
     }
 
-    // MARK: - Left rail
+    // MARK: - Left rail (6 unified categories)
 
     private var rail: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 5) {
             Text(.settingsTitle)
-                .font(.system(size: 48, weight: .bold))
-                .foregroundStyle(Color.siloOnSurface)
+                .font(.system(size: 46, weight: .bold))
+                .foregroundStyle(Color.siloSettingsTextPrimary)
                 .padding(.horizontal, 20)
-                .padding(.bottom, 20)
+                .padding(.bottom, 16)
 
             profileRow
-                .padding(.bottom, 22)
+                .padding(.bottom, 18)
 
-            ForEach(visibleCategories) { category in
+            ForEach(TVSettingsCategory.allCases) { category in
                 categoryRow(category)
             }
 
-            Spacer(minLength: 24)
+            Spacer(minLength: 16)
 
             signOutRow
-
-            Text(verbatim: "Silo \(Self.versionString)")
-                .font(.system(size: 18))
-                .foregroundColor(.siloSecondaryText.opacity(0.7))
-                .padding(.leading, 20)
-                .padding(.top, 10)
         }
         .frame(maxHeight: .infinity, alignment: .top)
-        .padding(.bottom, 24)
+        .padding(.bottom, 12)
     }
 
     private var profileRow: some View {
         Button(action: router.switchProfile) {
-            HStack(spacing: 18) {
+            HStack(spacing: 16) {
                 ProfileAvatarView(
                     avatar: viewModel.profileAvatar,
                     imageUrl: viewModel.profileAvatarImageUrl,
                     name: viewModel.displayName,
-                    size: 68
+                    size: 62
                 )
 
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(viewModel.displayName)
-                        .font(.system(size: 27, weight: .semibold))
+                        .font(.system(size: 26, weight: .semibold))
                         .lineLimit(1)
                     Text(viewModel.accountSubtitle)
-                        .font(.system(size: 19))
+                        .font(.system(size: 18))
                         .opacity(0.62)
                         .lineLimit(1)
                 }
@@ -237,23 +306,25 @@ struct TVSettingsView: View {
         }
         .buttonStyle(TVSettingsRailRowStyle())
         .focused($railFocus, equals: .profile)
+        .accessibilityIdentifier("settings.switchProfile")
     }
 
     private func categoryRow(_ category: TVSettingsCategory) -> some View {
         Button {
             enterDetailPane(for: category)
         } label: {
-            HStack(spacing: 16) {
+            HStack(spacing: 15) {
                 Image(systemName: category.icon)
-                    .font(.system(size: 22, weight: .medium))
-                    .frame(width: 34)
+                    .font(.system(size: 21, weight: .medium))
+                    .frame(width: 32)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(category.title)
-                        .font(.system(size: 25, weight: .medium))
+                        .font(.system(size: 24, weight: .medium))
+                        .lineLimit(1)
 
-                    Text(category.railDescription)
-                        .font(.system(size: 16))
+                    Text(category.subtitle)
+                        .font(.system(size: 15.5))
                         .opacity(0.62)
                         .lineLimit(1)
                 }
@@ -265,63 +336,66 @@ struct TVSettingsView: View {
             isSelected: category == selectedCategory && railFocus != .signOut
         ))
         .focused($railFocus, equals: .category(category))
+        .accessibilityIdentifier("settings.\(category.rawValue)")
     }
 
-    /// Signs out of the current account after the shared confirmation.
     private var signOutRow: some View {
         Button {
             router.signOutAndReset()
         } label: {
-            HStack(spacing: 16) {
-                Image(systemName: "rectangle.portrait.and.arrow.forward")
-                    .font(.system(size: 22, weight: .medium))
-                    .frame(width: 34)
+            HStack(spacing: 15) {
+                Image(systemName: "rectangle.portrait.and.arrow.right")
+                    .font(.system(size: 21, weight: .medium))
+                    .frame(width: 32)
                 Text(.settingsSignOut)
-                    .font(.system(size: 27, weight: .medium))
+                    .font(.system(size: 25, weight: .medium))
                 Spacer(minLength: 0)
             }
         }
         .buttonStyle(TVSettingsRailRowStyle(isDestructive: true))
         .focused($railFocus, equals: .signOut)
+        .accessibilityIdentifier("settings.signOut")
     }
+
+    // MARK: - Focus & Modal Transitions
 
     private func enterDetailPane(for category: TVSettingsCategory) {
         selectedCategory = category
         preferredFocusOwner = .detail
         let initialFocus = initialDetailFocus(for: category)
         preferredDetailFocus = initialFocus
-        restoreDetailFocus(to: initialFocus)
-        railFocus = nil
         detailFocus = initialFocus
     }
 
-    /// Re-asserts `target` once the pane or overlay change has committed,
-    /// holding `isRestoringDetailFocus` while the focus engine settles.
-    private func restoreDetailFocus(to target: TVSettingsDetailFocus) {
-        isRestoringDetailFocus = true
-        Task { @MainActor in
-            await Task.yield()
-            resetFocus(in: settingsFocusScope)
-            resetFocus(in: detailFocusScope)
-            detailFocus = target
-            try? await Task.sleep(for: .milliseconds(120))
-            isRestoringDetailFocus = false
-        }
-    }
-
+    /// Always returns an enabled focusable row for every category.
     private func initialDetailFocus(for category: TVSettingsCategory) -> TVSettingsDetailFocus {
-        if category == .general {
-            return .generalAppleTVUser
+        switch category {
+        case .general:
+            return .generalProfileLaunch
+        case .appearance:
+            return .appearanceHome
+        case .playback, .accountServer:
+            return .top
+        case .subtitles:
+            if viewModel.prefs.serverUpgradeRequired || viewModel.subtitleMatchesSystemAppearance {
+                return .subtitleUseDeviceSettings
+            }
+            return .top
+        case .supportAbout:
+            if diagnosticsModel.shouldShowSettings {
+                if diagnosticsModel.canManageDiagnostics {
+                    return .supportDiagnosticsDestination
+                }
+                if diagnosticsModel.featureState.isUploadAvailable && !diagnosticsModel.isWorking {
+                    return .supportDiagnosticsSend
+                }
+            }
+            return .supportPrivacyPolicy
         }
-        if category == .subtitles,
-           viewModel.prefs.serverUpgradeRequired || viewModel.subtitleMatchesSystemAppearance {
-            return .subtitleUseDeviceSettings
-        }
-        return .top
     }
 
     private func returnFocusToRail() {
-        guard !isModalPresented, !isRestoringDetailFocus else { return }
+        guard modal == nil else { return }
         preferredFocusOwner = .rail
         preferredRailFocus = .category(selectedCategory)
         detailFocus = nil
@@ -329,141 +403,114 @@ struct TVSettingsView: View {
         resetFocus(in: railFocusScope)
     }
 
-    private func presentPrivacyPolicy() {
-        preferredFocusOwner = .detail
-        preferredDetailFocus = .serverPrivacyPolicy
-        railFocus = nil
-        detailFocus = nil
-        withAnimation(.easeOut(duration: SiloTheme.fastDuration)) {
-            showPrivacyPolicy = true
-        }
-    }
-
-    private func dismissPrivacyPolicy() {
-        withAnimation(.easeOut(duration: SiloTheme.fastDuration)) {
-            showPrivacyPolicy = false
-        }
-        preferredFocusOwner = .detail
-        preferredDetailFocus = .serverPrivacyPolicy
-        restoreDetailFocus(to: .serverPrivacyPolicy)
-    }
-
-    private func presentOpenSourceAcknowledgements() {
-        preferredFocusOwner = .detail
-        preferredDetailFocus = .serverOpenSourceLicenses
-        railFocus = nil
-        detailFocus = nil
-        withAnimation(.easeOut(duration: SiloTheme.fastDuration)) {
-            showOpenSourceAcknowledgements = true
-        }
-    }
-
-    private func dismissOpenSourceAcknowledgements() {
-        withAnimation(.easeOut(duration: SiloTheme.fastDuration)) {
-            showOpenSourceAcknowledgements = false
-        }
-        preferredFocusOwner = .detail
-        preferredDetailFocus = .serverOpenSourceLicenses
-        restoreDetailFocus(to: .serverOpenSourceLicenses)
-    }
-
     private func presentPicker(_ request: TVSettingsPickerRequest) {
-        // Remove every underlying focus candidate in the same update that
-        // mounts the modal. The picker then becomes the sole focus owner.
-        preferredFocusOwner = .detail
-        preferredDetailFocus = request.returnFocus
-        railFocus = nil
-        detailFocus = nil
-        activePicker = request
+        modal = .picker(request)
     }
 
-    private func dismissPicker() {
-        guard let target = activePicker?.returnFocus else {
-            activePicker = nil
-            return
-        }
-
-        // Keep the rail out of the graph while SwiftUI removes the modal.
-        // The exact row is restored from the overlay's onDisappear callback,
-        // after its focus subtree has actually left the hierarchy.
-        preferredFocusOwner = .detail
-        preferredDetailFocus = target
-        pendingPickerFocus = target
-        isRestoringDetailFocus = true
-        activePicker = nil
-    }
-
-    private func restorePickerFocus() {
-        guard let target = pendingPickerFocus else { return }
-
-        preferredFocusOwner = .detail
-        preferredDetailFocus = target
-        railFocus = nil
-        detailFocus = nil
-        resetFocus(in: settingsFocusScope)
-        Task { @MainActor in
-            await Task.yield()
-            railFocus = nil
-            resetFocus(in: settingsFocusScope)
-            await Task.yield()
-            detailFocus = nil
-            await Task.yield()
-            detailFocus = target
-            try? await Task.sleep(for: .milliseconds(120))
-            pendingPickerFocus = nil
-            isRestoringDetailFocus = false
-        }
-    }
-
-    /// TVMainTabView routes `.home` through `selectRoot`, which already pops
-    /// to root; popping here as well would pop twice.
     private func exitSettingsToHome() {
         router.switchTab(to: .home)
     }
 
-    // MARK: - Detail pane
+    // MARK: - Detail pane + Fixed 1-line Contextual Caption Bar
 
     private var detailPane: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 8) {
-                paneHeader
-
-                paneContent
-                    .padding(.top, 18)
+        VStack(alignment: .leading, spacing: 14) {
+            if selectedCategory == .subtitles {
+                subtitlesSplitPane
+            } else {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        paneHeader
+                        paneContent
+                            .padding(.top, 10)
+                    }
+                    .frame(maxWidth: 1080, alignment: .leading)
+                    .padding(.bottom, 40)
+                }
+                .contentMargins(.horizontal, 24, for: .scrollContent)
+                .contentMargins(.vertical, 10, for: .scrollContent)
+                .clipped()
+                .id(selectedCategory)
+                .transition(.opacity)
             }
-            .frame(maxWidth: 1080, alignment: .leading)
-            .padding(.bottom, 64)
+
+            TVSettingsContextualCaptionBar(
+                text: activeCaptionText,
+                hint: activeCaptionHint
+            )
+            .padding(.horizontal, 18)
         }
-        // Keep focused row scaling and shadows inside a deliberate gutter
-        // instead of letting the scroll view trim their rounded edges.
-        .contentMargins(.horizontal, 18, for: .scrollContent)
-        .scrollClipDisabled()
-        // Rebuild the scroll view per category so it opens at the top.
-        // Safe: selection only changes while focus is in the rail.
-        .id(selectedCategory)
+    }
+
+    /// Two-column Subtitles pane: scrollable controls on the left, passive
+    /// docked cinema preview on the right so every change updates live.
+    private var subtitlesSplitPane: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            paneHeader
+                .padding(.horizontal, 18)
+
+            HStack(alignment: .top, spacing: 24) {
+                ScrollView(.vertical, showsIndicators: false) {
+                    TVFocusContent(inputs: paneInputs, context: locale) {
+                        TVSubtitleSettingsPane(
+                            viewModel: viewModel,
+                            previewRange: $subtitlePreviewRange,
+                            detailFocus: $detailFocus,
+                            presentPicker: presentPicker,
+                            presentResetConfirmation: { modal = .subtitleReset }
+                        )
+                    }
+                    .equatable()
+                    .padding(.bottom, 40)
+                }
+                .contentMargins(.horizontal, 24, for: .scrollContent)
+                .contentMargins(.vertical, 10, for: .scrollContent)
+                .clipped()
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+
+                TVDockedSubtitlePreviewCard(
+                    appearance: viewModel.effectiveSubtitleAppearance,
+                    offersBrightness: viewModel.offersSubtitleBrightness,
+                    brightnessPercent: viewModel.effectiveSubtitleBrightness(for: subtitlePreviewRange),
+                    previewRange: subtitlePreviewRange,
+                    isLowLegibility: viewModel.subtitleAppearance.isLowLegibilityRisk
+                        || (viewModel.offersSubtitleBrightness && viewModel.subtitleBrightness.isLowLegibilityRisk),
+                    usesSystemCaptions: viewModel.subtitleMatchesSystemAppearance
+                )
+                .frame(width: 390)
+                .padding(.top, 26)
+                .padding(.trailing, 18)
+            }
+            .frame(maxHeight: .infinity, alignment: .top)
+        }
+        .id(TVSettingsCategory.subtitles)
         .transition(.opacity)
     }
 
     private var paneHeader: some View {
-        HStack(alignment: .center, spacing: 20) {
+        HStack(alignment: .center, spacing: 18) {
             Image(systemName: selectedCategory.icon)
-                .font(.system(size: 34, weight: .medium))
+                .font(.system(size: 30, weight: .medium))
                 .foregroundStyle(.white)
-                .frame(width: 72, height: 72)
+                .frame(width: 62, height: 62)
                 .background(
-                    Color.siloIconTile,
-                    in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    Color.white.opacity(0.08),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
                 )
+                .overlay {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+                }
                 .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(selectedCategory.title)
-                    .font(.system(size: 42, weight: .bold))
-                    .foregroundStyle(Color.siloOnSurface)
+                    .font(.system(size: 38, weight: .bold))
+                    .foregroundStyle(Color.siloSettingsTextPrimary)
 
-                Text(selectedCategory.blurb)
-                    .font(.system(size: 20))
-                    .foregroundStyle(Color.siloSecondaryText)
+                Text(selectedCategory.subtitle)
+                    .font(.system(size: 19))
+                    .foregroundStyle(Color.siloSettingsTextSecondary)
             }
         }
         .padding(.horizontal, 24)
@@ -475,32 +522,44 @@ struct TVSettingsView: View {
         switch selectedCategory {
         case .general:
             TVGeneralSettingsPane(
-                activeProfile: viewModel.activeProfile,
+                viewModel: viewModel,
                 detailFocus: $detailFocus,
-                changePairedProfile: router.switchProfile
+                presentPicker: presentPicker,
+                changePairedProfile: router.switchProfile,
+                openNotInterested: { router.navigate(to: .notInterested) },
+                onRequestDisableWatchParty: { modal = .leaveWatchParty }
             )
+        case .appearance:
+            TVAppearanceSettingsPane(detailFocus: $detailFocus)
         case .playback:
-            TVPlaybackSettingsPane(
-                viewModel: viewModel,
-                detailFocus: $detailFocus,
-                presentPicker: presentPicker
-            )
+            TVFocusContent(inputs: paneInputs, context: locale) {
+                TVPlaybackSettingsPane(
+                    viewModel: viewModel,
+                    detailFocus: $detailFocus,
+                    presentPicker: presentPicker,
+                    presentAdvanced: { modal = .playbackAdvanced },
+                    presentResetConfirmation: { modal = .playbackReset }
+                )
+            }
+            .equatable()
         case .subtitles:
-            TVSubtitleSettingsPane(
-                viewModel: viewModel,
+            EmptyView()
+        case .accountServer:
+            accountServerPane
+        case .supportAbout:
+            TVSupportAboutSettingsPane(
+                diagnosticsModel: diagnosticsModel,
                 detailFocus: $detailFocus,
-                presentPicker: presentPicker
+                presentPrivacyPolicy: { modal = .privacyPolicy },
+                presentAcknowledgements: { modal = .acknowledgements },
+                presentSourceCode: { modal = .sourceCode }
             )
-        case .diagnostics:
-            TVDiagnosticsSettingsPane(model: diagnosticsModel, detailFocus: $detailFocus)
-        case .server:
-            serverPane
         }
     }
 
-    // MARK: - Server pane
+    // MARK: - Account & Server pane
 
-    private var serverPane: some View {
+    private var accountServerPane: some View {
         VStack(alignment: .leading, spacing: 8) {
             TVSettingsSectionHeader(.settingsActiveServerHeaderTv)
 
@@ -518,64 +577,134 @@ struct TVSettingsView: View {
 
             Button { router.navigate(to: .accounts) } label: {
                 HStack(spacing: 16) {
-                    Image(systemName: "person.2")
-                        .font(.system(size: 22, weight: .medium))
+                    Image(systemName: "person.2.fill")
+                        .font(.system(size: 21, weight: .medium))
                     Text(.accountsTitle)
-                        .font(.system(size: 26))
+                        .font(.system(size: 25, weight: .medium))
                     Spacer(minLength: 0)
                     Image(systemName: "chevron.forward")
-                        .font(.system(size: 18, weight: .semibold))
+                        .font(.system(size: 17, weight: .semibold))
                         .opacity(0.55)
                 }
             }
             .buttonStyle(TVSettingsPaneRowStyle())
             .focused($detailFocus, equals: .top)
+        }
+    }
 
-            TVSettingsSectionHeader(.settingsAboutHeaderTv)
+    // MARK: - Passive 1-line Contextual Caption Derivation
 
-            TVSettingsInfoRow(title: .settingsAboutAppVersion, value: .verbatim(Self.versionString))
+    private var activeCaptionText: String? {
+        if let focus = detailFocus {
+            return caption(for: focus)
+        }
+        return AppLanguage.string(selectedCategory.subtitle, locale: locale)
+    }
 
-            Button(action: presentPrivacyPolicy) {
-                HStack(spacing: 16) {
-                    Image(systemName: "hand.raised.fill")
-                        .font(.system(size: 22, weight: .medium))
-                    Text(.settingsAboutPrivacyPolicy)
-                        .font(.system(size: 26))
-                    Spacer(minLength: 0)
-                    Image(systemName: "qrcode")
-                        .font(.system(size: 18, weight: .semibold))
-                        .opacity(0.55)
-                }
+    private var activeCaptionHint: String? {
+        guard detailFocus != nil else { return nil }
+        return AppLanguage.string(.settingsPickerMenuToClose, locale: locale)
+    }
+
+    private func caption(for focus: TVSettingsDetailFocus) -> String {
+        switch focus {
+        case .top:
+            switch selectedCategory {
+            case .playback:
+                return AppLanguage.string(.settingsPlaybackVideoQualityCaption, locale: locale)
+            case .subtitles:
+                return AppLanguage.string(.settingsSubtitlesLanguageFooter, locale: locale)
+            case .accountServer:
+                return AppLanguage.string(.settingsCategoryAccountServerSubtitle, locale: locale)
+            default:
+                return AppLanguage.string(selectedCategory.subtitle, locale: locale)
             }
-            .buttonStyle(TVSettingsPaneRowStyle())
-            .focused($detailFocus, equals: .serverPrivacyPolicy)
-
-            Button(action: presentOpenSourceAcknowledgements) {
-                HStack(spacing: 16) {
-                    Image(systemName: "curlybraces")
-                        .font(.system(size: 22, weight: .medium))
-                    Text(.settingsAboutAcknowledgements)
-                        .font(.system(size: 26))
-                    Spacer(minLength: 0)
-                    Image(systemName: "doc.text.magnifyingglass")
-                        .font(.system(size: 18, weight: .semibold))
-                        .opacity(0.55)
-                }
-            }
-            .buttonStyle(TVSettingsPaneRowStyle())
-            .focused($detailFocus, equals: .serverOpenSourceLicenses)
-
-            TVSettingsSectionHeader(.settingsExperimentalExtraFeaturesHeaderTv)
-
-            ForEach(ExperimentalFeature.allCases) { feature in
-                TVSettingsToggleRow(
-                    title: feature.title,
-                    isOn: experimental.isEnabled(feature)
-                ) {
-                    feature.setEnabled(!experimental.isEnabled(feature))
-                }
-                .focused($detailFocus, equals: .serverExperimental(feature))
-            }
+        case .generalProfileLaunch:
+            return AppLanguage.string(launchPreferences.behavior.tvDescription, locale: locale)
+        case .generalAppleTVUser:
+            let resource: LocalizedStringResource = appleTVUserContext.shouldStorePreferencesForCurrentUser
+                ? .settingsGeneralPairingSeparateShort
+                : .settingsGeneralPairingSharedShort
+            return AppLanguage.string(resource, locale: locale)
+        case .generalAppLanguage:
+            return AppLanguage.string(.settingsGeneralAppLanguageFooter, locale: locale)
+        case .generalMetadataLanguage:
+            return AppLanguage.string(.settingsGeneralMetadataLanguageFooter, locale: locale)
+        case .generalAudiobooks:
+            return AppLanguage.string(.settingsGeneralAudiobooksSubtitle, locale: locale)
+        case .generalWatchParty:
+            return AppLanguage.string(.settingsGeneralWatchPartySubtitle, locale: locale)
+        case .generalNotInterested:
+            return AppLanguage.string(.settingsNotInterestedSummary, locale: locale)
+        case .appearanceHome, .appearanceLibrary:
+            return AppLanguage.string(.homeCustomizeSettingsDescription, locale: locale)
+        case .appearancePosterSize:
+            return AppLanguage.string(.settingsGeneralPosterSizeSyncsTv, locale: locale)
+        case .appearanceTitleArtScope:
+            return AppLanguage.string(.settingsInterfaceApplyToAllDevicesSubtitle, locale: locale)
+        case .appearanceTitleArt:
+            return AppLanguage.string(.settingsTitleArtFooter, locale: locale)
+        case .appearanceThemeMusic:
+            return AppLanguage.string(.settingsThemeMusicCaption, locale: locale)
+        case .appearanceAdvisoryAge:
+            return AppLanguage.string(.settingsGeneralShowAdvisoryAgeFooter, locale: locale)
+        case .appearanceBlurThumbnails, .appearanceHideDescriptions:
+            return AppLanguage.string(.settingsSpoilersFooter, locale: locale)
+        case .playbackMaxBitrate, .playbackLearnedLimitReset:
+            return AppLanguage.string(.settingsPlaybackVideoQualityCaption, locale: locale)
+        case .playbackBufferingQualityMode:
+            return AppLanguage.string(.settingsPlaybackBufferingAutoCaption, locale: locale)
+        case .playbackLiveBuffer:
+            return AppLanguage.string(.settingsLiveBufferHelp, locale: locale)
+        case .playbackConnectionSpeedTest:
+            return viewModel.autoBudgetText
+                ?? AppLanguage.string(.settingsPlaybackVideoQualityCaption, locale: locale)
+        case .playbackAudioLanguage:
+            return AppLanguage.string(.settingsManifestPlaybackAudioLanguageDescription, locale: locale)
+        case .playbackNextEpisode:
+            return AppLanguage.string(.settingsPlaybackNextEpisodeCaption, locale: locale)
+        case .playbackIntroSkipMode:
+            return AppLanguage.string(.settingsManifestPlaybackIntroSkipModeDescription, locale: locale)
+        case .playbackSkipRecaps:
+            return AppLanguage.string(.settingsManifestPlaybackAutoSkipRecapDescription, locale: locale)
+        case .playbackSkipCredits:
+            return AppLanguage.string(.settingsManifestPlaybackAutoSkipCreditsDescription, locale: locale)
+        case .playbackStillWatching:
+            return AppLanguage.string(.settingsManifestPlayerPassoutThresholdDescription, locale: locale)
+        case .playbackVideoSkipBack, .playbackVideoSkipForward:
+            return AppLanguage.string(.settingsSkipIntervalsFooterVideoAppleTv, locale: locale)
+        case .playbackAudiobookSkipBack, .playbackAudiobookSkipForward:
+            return AppLanguage.string(.settingsSkipIntervalsFooterAudiobook, locale: locale)
+        case .playbackAdvanced:
+            return AppLanguage.string(.settingsPlaybackAdvancedSubtitle, locale: locale)
+        case .playbackResetForDevice:
+            return AppLanguage.string(.settingsPlaybackResetForDeviceCaption, locale: locale)
+        case .subtitleBehavior, .subtitleForced:
+            return AppLanguage.string(.settingsSubtitlesLanguageFooter, locale: locale)
+        case .subtitleUseDeviceSettings:
+            return AppLanguage.string(.settingsSubtitlesFollowsSystemAppearanceAppleTv, locale: locale)
+        case .subtitleFontSize, .subtitleFontFamily, .subtitleFontColor, .subtitleTextOpacity,
+             .subtitleBackgroundStyle, .subtitleBackgroundOpacity, .subtitleBackgroundColor,
+             .subtitleTextOutline, .subtitleOutlineColor, .subtitlePosition:
+            return AppLanguage.string(.settingsSubtitlesAuthoredStyle, locale: locale)
+        case .subtitleBrightnessSdr, .subtitleBrightnessHdr, .subtitleBrightnessDolbyVision:
+            return AppLanguage.string(.settingsSubtitlesBrightnessFooter, locale: locale)
+        case .subtitleThisDeviceOnly:
+            let resource: LocalizedStringResource = viewModel.subtitleUsesDeviceOverride
+                ? .settingsSubtitlesThisDeviceOnlyOnCaption
+                : .settingsSubtitlesThisDeviceOnlyOffCaption
+            return AppLanguage.string(resource, locale: locale)
+        case .subtitleResetStyle:
+            return AppLanguage.string(.settingsSubtitlesResetStyleMessage, locale: locale)
+        case .supportDiagnosticsDestination, .supportDiagnosticsDebugLogging,
+             .supportDiagnosticsConsent, .supportDiagnosticsSend, .supportDiagnosticsPending:
+            return AppLanguage.string(diagnosticsModel.privacyDisclosure, locale: locale)
+        case .supportPrivacyPolicy:
+            return SiloLegalLinks.privacyPolicy.absoluteString
+        case .supportAcknowledgements:
+            return AppLanguage.string(.settingsOverviewAcknowledgementsSubtitle, locale: locale)
+        case .supportSourceCode:
+            return SiloLegalLinks.sourceCode.absoluteString
         }
     }
 
@@ -591,121 +720,114 @@ struct TVSettingsView: View {
         case rail
         case detail
     }
-
-    private var visibleCategories: [TVSettingsCategory] {
-        TVSettingsCategory.allCases.filter { category in
-            category != .diagnostics || diagnosticsModel.shouldShowSettings
-        }
-    }
-
-    private static let versionString: String = {
-        let info = Bundle.main.infoDictionary
-        let version = info?["CFBundleShortVersionString"] as? String ?? "1.0.0"
-        guard let build = info?["CFBundleVersion"] as? String,
-              !build.isEmpty,
-              build != version else {
-            return version
-        }
-        return "\(version) (\(build))"
-    }()
 }
 
 enum TVSettingsDetailFocus: Hashable {
     case top
-    case generalAppleTVUser
     case generalProfileLaunch
-    case generalAdvisoryAge
-    case generalPosterSize
-    case generalTopMenu
+    case generalAppleTVUser
+    case generalAppLanguage
+    case generalMetadataLanguage
+    case generalAudiobooks
+    case generalWatchParty
+    case generalNotInterested
+    case appearanceHome
+    case appearanceLibrary(Int)
+    case appearancePosterSize
+    case appearanceTitleArt
+    case appearanceTitleArtScope
+    case appearanceThemeMusic
+    case appearanceAdvisoryAge
+    case appearanceBlurThumbnails
+    case appearanceHideDescriptions
     case playbackMaxBitrate
     case playbackBufferingQualityMode
+    case playbackLiveBuffer
     case playbackLearnedLimitReset
     case playbackConnectionSpeedTest
     case playbackAudioLanguage
-    case playbackBufferAhead
-    case playbackDeinterlaceMode
-    case playbackDeinterlaceFieldRate
-    case playbackStillWatching
-    case playbackNextUpPrompt
+    case playbackNextEpisode
     case playbackIntroSkipMode
-    case playbackAutoPlayNext
+    case playbackSkipRecaps
     case playbackSkipCredits
+    case playbackStillWatching
     case playbackVideoSkipBack
     case playbackVideoSkipForward
     case playbackAudiobookSkipBack
     case playbackAudiobookSkipForward
+    case playbackAdvanced
+    case playbackResetForDevice
     case subtitleBehavior
+    case subtitleForced
     case subtitleUseDeviceSettings
-    case subtitleMetadataLanguage
     case subtitleFontSize
     case subtitleFontFamily
     case subtitleFontColor
     case subtitleTextOpacity
-    case subtitleOutlineColor
     case subtitleBackgroundStyle
     case subtitleBackgroundOpacity
     case subtitleBackgroundColor
+    case subtitleTextOutline
+    case subtitleOutlineColor
     case subtitlePosition
-    case serverPrivacyPolicy
-    case serverOpenSourceLicenses
-    case serverExperimental(ExperimentalFeature)
+    case subtitleBrightnessSdr
+    case subtitleBrightnessHdr
+    case subtitleBrightnessDolbyVision
+    case subtitleThisDeviceOnly
+    case subtitleResetStyle
+    case supportDiagnosticsDestination
+    case supportDiagnosticsDebugLogging
+    case supportDiagnosticsConsent
+    case supportDiagnosticsSend
+    case supportDiagnosticsPending(String)
+    case supportPrivacyPolicy
+    case supportAcknowledgements
+    case supportSourceCode
 }
 
-// MARK: - Categories
+// MARK: - Unified 6 TV Categories
 
 enum TVSettingsCategory: String, CaseIterable, Identifiable {
     case general
+    case appearance
     case playback
     case subtitles
-    case diagnostics
-    case server
+    case accountServer
+    case supportAbout
 
     var id: String { rawValue }
 
     var title: LocalizedStringResource {
         switch self {
-        case .general: return .settingsGeneral
-        case .playback: return .settingsPlayback
-        case .subtitles: return .settingsSubtitles
-        case .diagnostics: return .settingsDiagnostics
-        case .server: return .settingsCategoryServer
+        case .general:       return .settingsCategoryGeneral
+        case .appearance:    return .settingsCategoryAppearance
+        case .playback:      return .settingsCategoryPlayback
+        case .subtitles:     return .settingsCategorySubtitles
+        case .accountServer: return .settingsCategoryAccountServer
+        case .supportAbout:  return .settingsCategorySupportAbout
+        }
+    }
+
+    var subtitle: LocalizedStringResource {
+        switch self {
+        case .general:       return .settingsCategoryGeneralSubtitle
+        case .appearance:    return .settingsCategoryAppearanceSubtitle
+        case .playback:      return .settingsCategoryPlaybackSubtitle
+        case .subtitles:     return .settingsCategorySubtitlesSubtitle
+        case .accountServer: return .settingsCategoryAccountServerSubtitle
+        case .supportAbout:  return .settingsCategorySupportAboutSubtitle
         }
     }
 
     var icon: String {
         switch self {
-        case .general: return "gearshape"
-        case .playback: return "play.rectangle"
-        case .subtitles: return "captions.bubble"
-        case .diagnostics: return "stethoscope"
-        case .server: return "server.rack"
+        case .general:       return "gearshape.fill"
+        case .appearance:    return "rectangle.3.group.fill"
+        case .playback:      return "play.fill"
+        case .subtitles:     return "captions.bubble.fill"
+        case .accountServer: return "person.2.fill"
+        case .supportAbout:  return "info.circle.fill"
         }
     }
-
-    var blurb: LocalizedStringResource {
-        switch self {
-        case .general:
-            return .settingsBlurbGeneralAppleTv
-        case .playback:
-            return .settingsBlurbPlaybackAppleTv
-        case .subtitles:
-            return .settingsBlurbSubtitles
-        case .diagnostics:
-            return .settingsBlurbDiagnostics
-        case .server:
-            return .settingsBlurbServerAppleTv
-        }
-    }
-
-    var railDescription: LocalizedStringResource {
-        switch self {
-        case .general: return .settingsRailGeneral
-        case .playback: return .settingsRailDescriptionPlayback
-        case .subtitles: return .settingsRailSubtitles
-        case .diagnostics: return .settingsRailDiagnostics
-        case .server: return .settingsRailServer
-        }
-    }
-
 }
 #endif

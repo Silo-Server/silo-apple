@@ -48,21 +48,7 @@ struct IOSAddRowSheet: View {
                     recipeGroupSections
                 }
             }
-            #if os(macOS)
-            .settingsListChrome()
-            #else
-            .siloGroupedListStyle()
-            #endif
-            .scrollDismissesKeyboard(.interactively)
-            #if os(iOS)
-            .searchable(
-                text: $searchText,
-                placement: .navigationBarDrawer(displayMode: .always),
-                prompt: Text(.homeAddRowSearchPrompt)
-            )
-            #else
-            .searchable(text: $searchText, prompt: Text(.homeAddRowSearchPrompt))
-            #endif
+            .addRowSearch(text: $searchText, prompt: .homeAddRowSearchPrompt)
             .navigationTitle(Text(.homeCustomizeAddRow))
             .siloNavigationTitleDisplayMode(.inline)
             .toolbar {
@@ -96,11 +82,7 @@ struct IOSAddRowSheet: View {
             }
 
             NavigationLink {
-                IOSCollectionPostersBuilderView(
-                    editor: editor,
-                    pageLabel: pageLabel,
-                    onFinished: { dismiss() }
-                )
+                IOSCollectionPostersBuilderView(editor: editor, onFinished: { dismiss() })
             } label: {
                 AddRowCatalogCell(
                     symbol: "square.grid.2x2.fill",
@@ -152,15 +134,8 @@ struct IOSAddRowSheet: View {
     private var searchResultsSections: some View {
         let query = trimmedQuery
         let matchedRecipes = AddRowCatalog.search(groups: catalogGroups, query: query)
-        let matchedPersonal = editor.personalCollections.filter {
-            $0.name.localizedCaseInsensitiveContains(query)
-        }
-        let matchedServer = editor.serverCollections.filter {
-            $0.title.localizedCaseInsensitiveContains(query)
-                || $0.libraryName.localizedCaseInsensitiveContains(query)
-        }
-
-        if matchedRecipes.isEmpty && matchedPersonal.isEmpty && matchedServer.isEmpty {
+        let collections = AddRowCollections(editor: editor, query: query)
+        if matchedRecipes.isEmpty && collections.isEmpty {
             ContentUnavailableView.search(text: query)
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
@@ -192,55 +167,7 @@ struct IOSAddRowSheet: View {
                 }
             }
 
-            if !matchedPersonal.isEmpty {
-                Section(.homeAddRowSectionYourCollections) {
-                    ForEach(matchedPersonal) { collection in
-                        NavigationLink {
-                            IOSConfigureCollectionRowView(
-                                editor: editor,
-                                collection: .personal(collection),
-                                pageLabel: pageLabel,
-                                onFinished: { dismiss() }
-                            )
-                        } label: {
-                            CollectionListRowLabel(
-                                title: collection.name,
-                                subtitle: itemCountLabel(collection.itemCount, locale: locale),
-                                posterUrl: collection.posterUrl,
-                                posterThumbhash: collection.posterThumbhash,
-                                badge: editor.isCollectionPresent(collectionId: collection.id, isUserCollection: true)
-                                    ? AppLanguage.string(.homeAddRowOnPageBadge(pageLabel), locale: locale)
-                                    : nil
-                            )
-                        }
-                    }
-                }
-            }
-
-            if !matchedServer.isEmpty {
-                Section(.homeAddRowSectionServerCollections) {
-                    ForEach(matchedServer) { collection in
-                        NavigationLink {
-                            IOSConfigureCollectionRowView(
-                                editor: editor,
-                                collection: .server(collection),
-                                pageLabel: pageLabel,
-                                onFinished: { dismiss() }
-                            )
-                        } label: {
-                            CollectionListRowLabel(
-                                title: collection.title,
-                                subtitle: serverCollectionSubtitle(collection, locale: locale),
-                                posterUrl: collection.posterUrl,
-                                posterThumbhash: collection.posterThumbhash,
-                                badge: editor.isCollectionPresent(collectionId: collection.collectionId, isUserCollection: collection.isUserCollection)
-                                    ? AppLanguage.string(.homeAddRowOnPageBadge(pageLabel), locale: locale)
-                                    : nil
-                            )
-                        }
-                    }
-                }
-            }
+            collections.links(pageLabel: pageLabel, locale: locale, mode: .search) { dismiss() }
         }
     }
 }
@@ -445,7 +372,11 @@ private struct IOSConfigureRecipeRowView: View {
             variantPickerSection
             recipeOptionsSection
             rowNameSection
-            displayOptionsSection
+            RowDisplayOptions(
+                itemLimit: $itemLimit,
+                isHeroBanner: $isHeroBanner,
+                heroFooter: editor.scope == .home ? .homeAddRowHeroBannerRecipeFooter(pageLabel) : nil
+            )
         }
         #if os(macOS)
         .settingsListChrome()
@@ -833,8 +764,14 @@ private struct IOSConfigureRecipeRowView: View {
             }
         }
     }
+}
 
-    private var displayOptionsSection: some View {
+private struct RowDisplayOptions: View {
+    @Binding var itemLimit: Int
+    @Binding var isHeroBanner: Bool
+    let heroFooter: LocalizedStringResource?
+
+    var body: some View {
         Section {
             Stepper(value: $itemLimit, in: 5...50, step: 5) {
                 LabeledContent {
@@ -844,17 +781,29 @@ private struct IOSConfigureRecipeRowView: View {
                 }
             }
 
-            if editor.scope == .home {
+            if heroFooter != nil {
                 Toggle(.homeAddRowHeroBanner, isOn: $isHeroBanner)
                     .tint(Color.siloSwitchOn)
             }
         } header: {
             Text(.homeAddRowSectionDisplay)
         } footer: {
-            if editor.scope == .home {
-                Text(.homeAddRowHeroBannerRecipeFooter(pageLabel))
-            }
+            if let heroFooter { Text(heroFooter) }
         }
+    }
+}
+
+private extension View {
+    func addRowSearch(text: Binding<String>, prompt: LocalizedStringResource) -> some View {
+        #if os(macOS)
+        settingsListChrome()
+            .scrollDismissesKeyboard(.interactively)
+            .searchable(text: text, prompt: Text(prompt))
+        #else
+        siloGroupedListStyle()
+            .scrollDismissesKeyboard(.interactively)
+            .searchable(text: text, placement: .navigationBarDrawer(displayMode: .always), prompt: Text(prompt))
+        #endif
     }
 }
 
@@ -868,148 +817,130 @@ private struct IOSCollectionPickerView: View {
     @State private var searchText = ""
     @Environment(\.locale) private var locale
 
-    private var trimmedQuery: String {
-        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private var filteredPersonal: [UserCollection] {
-        guard !trimmedQuery.isEmpty else { return editor.personalCollections }
-        return editor.personalCollections.filter {
-            $0.name.localizedCaseInsensitiveContains(trimmedQuery)
-        }
-    }
-
-    private var filteredServer: [HomeSectionsEditorModel.ServerCollectionOption] {
-        guard !trimmedQuery.isEmpty else { return editor.serverCollections }
-        return editor.serverCollections.filter {
-            $0.title.localizedCaseInsensitiveContains(trimmedQuery)
-                || $0.libraryName.localizedCaseInsensitiveContains(trimmedQuery)
-        }
-    }
-
     var body: some View {
         List {
-            if editor.isLoadingPickerCatalog
-                && editor.personalCollections.isEmpty
-                && editor.serverCollections.isEmpty {
-                HStack {
-                    Spacer()
-                    ProgressView()
-                    Spacer()
+            let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+            AddRowCollections(editor: editor, query: query)
+                .links(pageLabel: pageLabel, locale: locale, mode: .single, onFinished: onFinished)
+        }
+        .addRowSearch(text: $searchText, prompt: .homeAddRowSearchCollectionsPrompt)
+        .navigationTitle(Text(.homeAddRowACollectionTitle))
+        .siloNavigationTitleDisplayMode(.inline)
+    }
+}
+
+/// The catalog search and both collection pickers share matching and row
+/// identity. Only the dedicated pickers present their own loading/errors.
+@MainActor
+private struct AddRowCollections {
+    enum Mode { case search, single, posters }
+
+    let editor: HomeSectionsEditorModel
+    let query: String
+    let personal: [UserCollection]
+    let server: [HomeSectionsEditorModel.ServerCollectionOption]
+
+    init(editor: HomeSectionsEditorModel, query: String) {
+        self.editor = editor
+        self.query = query
+        personal = query.isEmpty ? editor.personalCollections : editor.personalCollections.filter {
+            $0.name.localizedCaseInsensitiveContains(query)
+        }
+        server = query.isEmpty ? editor.serverCollections : editor.serverCollections.filter {
+            $0.title.localizedCaseInsensitiveContains(query) || $0.libraryName.localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    var isEmpty: Bool { personal.isEmpty && server.isEmpty }
+
+    func links(pageLabel: String, locale: Locale, mode: Mode, onFinished: @escaping () -> Void) -> some View {
+        sections(mode: mode) { collection in
+            NavigationLink {
+                IOSConfigureCollectionRowView(
+                    editor: editor,
+                    collection: collection,
+                    pageLabel: pageLabel,
+                    onFinished: onFinished
+                )
+            } label: {
+                CollectionListRowLabel(
+                    title: collection.defaultTitle,
+                    subtitle: collection.listSubtitle(locale: locale),
+                    posterUrl: collection.posterUrl,
+                    posterThumbhash: collection.posterThumbhash,
+                    badge: editor.isCollectionPresent(collectionId: collection.id, isUserCollection: collection.isUserCollection)
+                        ? AppLanguage.string(.homeAddRowOnPageBadge(pageLabel), locale: locale)
+                        : nil
+                )
+            }
+        }
+    }
+
+    @ViewBuilder
+    func sections<Row: View>(mode: Mode, @ViewBuilder row: @escaping (PickedCollectionTarget) -> Row) -> some View {
+        let catalogIsEmpty = editor.personalCollections.isEmpty && editor.serverCollections.isEmpty
+        let loadError = editor.personalCollectionsError ?? editor.serverCollectionsError
+        if mode != .search && editor.isLoadingPickerCatalog && catalogIsEmpty {
+            HStack {
+                Spacer()
+                ProgressView()
+                Spacer()
+            }
+            .padding(.vertical, 24)
+            .listRowBackground(Color.clear)
+        } else if mode != .search && isEmpty {
+            if let loadError, catalogIsEmpty {
+                ContentUnavailableView {
+                    Label(.homeAddRowLoadCollectionsFailed, systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(verbatim: loadError)
+                } actions: {
+                    Button(.commonRetry) {
+                        Task { await editor.loadPickerCatalogIfNeeded(force: true) }
+                    }
+                    .buttonStyle(.borderedProminent)
                 }
-                .padding(.vertical, 24)
                 .listRowBackground(Color.clear)
-            } else if filteredPersonal.isEmpty && filteredServer.isEmpty {
-                let loadError = editor.personalCollectionsError ?? editor.serverCollectionsError
-                if let loadError, editor.personalCollections.isEmpty && editor.serverCollections.isEmpty {
-                    ContentUnavailableView {
-                        Label(.homeAddRowLoadCollectionsFailed, systemImage: "exclamationmark.triangle")
-                    } description: {
-                        Text(verbatim: loadError)
-                    } actions: {
+                .listRowSeparator(.hidden)
+            } else if !query.isEmpty {
+                ContentUnavailableView.search(text: query)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            } else {
+                ContentUnavailableView(
+                    .homeAddRowNoCollectionsTitle,
+                    systemImage: mode == .posters ? "square.grid.2x2" : "square.stack",
+                    description: Text(mode == .posters ? .homeAddRowNoCollectionsPostersBody : .homeAddRowNoCollectionsBody)
+                )
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            }
+        } else {
+            if mode != .search, let error = loadError {
+                Section {
+                    HStack(spacing: 10) {
+                        Label(error, systemImage: "exclamationmark.triangle")
+                            .font(.footnote)
+                            .foregroundStyle(Color.siloSecondaryText)
+                        Spacer()
                         Button(.commonRetry) {
                             Task { await editor.loadPickerCatalogIfNeeded(force: true) }
                         }
-                        .buttonStyle(.borderedProminent)
-                    }
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                } else if !trimmedQuery.isEmpty {
-                    ContentUnavailableView.search(text: trimmedQuery)
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                } else {
-                    ContentUnavailableView(
-                        .homeAddRowNoCollectionsTitle,
-                        systemImage: "square.stack",
-                        description: Text(.homeAddRowNoCollectionsBody)
-                    )
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                }
-            } else {
-                if let error = editor.personalCollectionsError ?? editor.serverCollectionsError {
-                    Section {
-                        HStack(spacing: 10) {
-                            Label(error, systemImage: "exclamationmark.triangle")
-                                .font(.footnote)
-                                .foregroundStyle(Color.siloSecondaryText)
-                            Spacer()
-                            Button(.commonRetry) {
-                                Task { await editor.loadPickerCatalogIfNeeded(force: true) }
-                            }
-                            .font(.footnote.weight(.semibold))
-                        }
-                    }
-                }
-                if !filteredPersonal.isEmpty {
-                    Section(.homeAddRowSectionYourCollections) {
-                        ForEach(filteredPersonal) { collection in
-                            NavigationLink {
-                                IOSConfigureCollectionRowView(
-                                    editor: editor,
-                                    collection: .personal(collection),
-                                    pageLabel: pageLabel,
-                                    onFinished: onFinished
-                                )
-                            } label: {
-                                CollectionListRowLabel(
-                                    title: collection.name,
-                                    subtitle: itemCountLabel(collection.itemCount, locale: locale),
-                                    posterUrl: collection.posterUrl,
-                                    posterThumbhash: collection.posterThumbhash,
-                                    badge: editor.isCollectionPresent(collectionId: collection.id, isUserCollection: true)
-                                        ? AppLanguage.string(.homeAddRowOnPageBadge(pageLabel), locale: locale)
-                                        : nil
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if !filteredServer.isEmpty {
-                    Section(.homeAddRowSectionServerCollections) {
-                        ForEach(filteredServer) { collection in
-                            NavigationLink {
-                                IOSConfigureCollectionRowView(
-                                    editor: editor,
-                                    collection: .server(collection),
-                                    pageLabel: pageLabel,
-                                    onFinished: onFinished
-                                )
-                            } label: {
-                                CollectionListRowLabel(
-                                    title: collection.title,
-                                    subtitle: serverCollectionSubtitle(collection, locale: locale),
-                                    posterUrl: collection.posterUrl,
-                                    posterThumbhash: collection.posterThumbhash,
-                                    badge: editor.isCollectionPresent(collectionId: collection.collectionId, isUserCollection: collection.isUserCollection)
-                                        ? AppLanguage.string(.homeAddRowOnPageBadge(pageLabel), locale: locale)
-                                        : nil
-                                )
-                            }
-                        }
+                        .font(.footnote.weight(.semibold))
                     }
                 }
             }
+            if !personal.isEmpty {
+                Section(.homeAddRowSectionYourCollections) {
+                    ForEach(personal) { row(.personal($0)) }
+                }
+            }
+            if !server.isEmpty {
+                Section(.homeAddRowSectionServerCollections) {
+                    ForEach(server) { row(.server($0)) }
+                }
+            }
         }
-        #if os(macOS)
-        .settingsListChrome()
-        #else
-        .siloGroupedListStyle()
-        #endif
-        .scrollDismissesKeyboard(.interactively)
-        #if os(iOS)
-        .searchable(
-            text: $searchText,
-            placement: .navigationBarDrawer(displayMode: .always),
-            prompt: Text(.homeAddRowSearchCollectionsPrompt)
-        )
-        #else
-        .searchable(text: $searchText, prompt: Text(.homeAddRowSearchCollectionsPrompt))
-        #endif
-        .navigationTitle(Text(.homeAddRowACollectionTitle))
-        .siloNavigationTitleDisplayMode(.inline)
     }
 }
 
@@ -1037,6 +968,13 @@ private enum PickedCollectionTarget {
         switch self {
         case .personal(let c): return c.name
         case .server(let c): return c.title
+        }
+    }
+
+    func listSubtitle(locale: Locale) -> String? {
+        switch self {
+        case .personal(let c): return itemCountLabel(c.itemCount, locale: locale)
+        case .server(let c): return serverCollectionSubtitle(c, locale: locale)
         }
     }
 
@@ -1148,26 +1086,11 @@ private struct IOSConfigureCollectionRowView: View {
                 }
             }
 
-            Section {
-                Stepper(value: $itemLimit, in: 5...50, step: 5) {
-                    LabeledContent {
-                        Text(verbatim: LocaleFormat.integer(itemLimit))
-                    } label: {
-                        Text(.homeAddRowItemsToShow)
-                    }
-                }
-
-                if editor.scope == .home {
-                    Toggle(.homeAddRowHeroBanner, isOn: $isHeroBanner)
-                        .tint(Color.siloSwitchOn)
-                }
-            } header: {
-                Text(.homeAddRowSectionDisplay)
-            } footer: {
-                if editor.scope == .home {
-                    Text(.homeAddRowHeroBannerCollectionFooter(pageLabel))
-                }
-            }
+            RowDisplayOptions(
+                itemLimit: $itemLimit,
+                isHeroBanner: $isHeroBanner,
+                heroFooter: editor.scope == .home ? .homeAddRowHeroBannerCollectionFooter(pageLabel) : nil
+            )
         }
         #if os(macOS)
         .settingsListChrome()
@@ -1205,7 +1128,6 @@ private struct IOSConfigureCollectionRowView: View {
 
 private struct IOSCollectionPostersBuilderView: View {
     @Bindable var editor: HomeSectionsEditorModel
-    let pageLabel: String
     let onFinished: () -> Void
 
     private struct SelectedRef: Identifiable, Hashable {
@@ -1223,28 +1145,9 @@ private struct IOSCollectionPostersBuilderView: View {
     @State private var selectionHaptic = 0
     @State private var confirmHaptic = 0
 
-    private var selectedSet: Set<SelectedRef> { Set(selectedRefs) }
-
-    private var trimmedQuery: String {
-        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private var filteredPersonal: [UserCollection] {
-        guard !trimmedQuery.isEmpty else { return editor.personalCollections }
-        return editor.personalCollections.filter {
-            $0.name.localizedCaseInsensitiveContains(trimmedQuery)
-        }
-    }
-
-    private var filteredServer: [HomeSectionsEditorModel.ServerCollectionOption] {
-        guard !trimmedQuery.isEmpty else { return editor.serverCollections }
-        return editor.serverCollections.filter {
-            $0.title.localizedCaseInsensitiveContains(trimmedQuery)
-                || $0.libraryName.localizedCaseInsensitiveContains(trimmedQuery)
-        }
-    }
-
     var body: some View {
+        let selected = Set(selectedRefs)
+        let trimmedQuery = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         List {
             if trimmedQuery.isEmpty {
                 Section(.homeAddRowRowName) {
@@ -1287,113 +1190,22 @@ private struct IOSCollectionPostersBuilderView: View {
                 }
             }
 
-            if editor.isLoadingPickerCatalog
-                && editor.personalCollections.isEmpty
-                && editor.serverCollections.isEmpty {
-                HStack {
-                    Spacer()
-                    ProgressView()
-                    Spacer()
-                }
-                .padding(.vertical, 24)
-                .listRowBackground(Color.clear)
-            } else if filteredPersonal.isEmpty && filteredServer.isEmpty {
-                let loadError = editor.personalCollectionsError ?? editor.serverCollectionsError
-                if let loadError, editor.personalCollections.isEmpty && editor.serverCollections.isEmpty {
-                    ContentUnavailableView {
-                        Label(.homeAddRowLoadCollectionsFailed, systemImage: "exclamationmark.triangle")
-                    } description: {
-                        Text(verbatim: loadError)
-                    } actions: {
-                        Button(.commonRetry) {
-                            Task { await editor.loadPickerCatalogIfNeeded(force: true) }
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                } else if !trimmedQuery.isEmpty {
-                    ContentUnavailableView.search(text: trimmedQuery)
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                } else {
-                    ContentUnavailableView(
-                        .homeAddRowNoCollectionsTitle,
-                        systemImage: "square.grid.2x2",
-                        description: Text(.homeAddRowNoCollectionsPostersBody)
-                    )
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                }
-            } else {
-                if let error = editor.personalCollectionsError ?? editor.serverCollectionsError {
-                    Section {
-                        HStack(spacing: 10) {
-                            Label(error, systemImage: "exclamationmark.triangle")
-                                .font(.footnote)
-                                .foregroundStyle(Color.siloSecondaryText)
-                            Spacer()
-                            Button(.commonRetry) {
-                                Task { await editor.loadPickerCatalogIfNeeded(force: true) }
-                            }
-                            .font(.footnote.weight(.semibold))
-                        }
-                    }
-                }
-                if !filteredPersonal.isEmpty {
-                    Section(.homeAddRowSectionYourCollections) {
-                        ForEach(filteredPersonal) { collection in
-                            let ref = SelectedRef(isUserCollection: true, collectionId: collection.id)
-                            let isChosen = selectedSet.contains(ref)
-                            selectableCollectionButton(
-                                title: collection.name,
-                                subtitle: itemCountLabel(collection.itemCount, locale: locale),
-                                posterUrl: collection.posterUrl,
-                                posterThumbhash: collection.posterThumbhash,
-                                isChosen: isChosen,
-                                isDisabled: !isChosen && selectedRefs.count >= maxCollections
-                            ) {
-                                toggle(ref)
-                            }
-                        }
-                    }
-                }
-
-                if !filteredServer.isEmpty {
-                    Section(.homeAddRowSectionServerCollections) {
-                        ForEach(filteredServer) { collection in
-                            let ref = SelectedRef(isUserCollection: collection.isUserCollection, collectionId: collection.collectionId)
-                            let isChosen = selectedSet.contains(ref)
-                            selectableCollectionButton(
-                                title: collection.title,
-                                subtitle: serverCollectionSubtitle(collection, locale: locale),
-                                posterUrl: collection.posterUrl,
-                                posterThumbhash: collection.posterThumbhash,
-                                isChosen: isChosen,
-                                isDisabled: !isChosen && selectedRefs.count >= maxCollections
-                            ) {
-                                toggle(ref)
-                            }
-                        }
-                    }
+            AddRowCollections(editor: editor, query: trimmedQuery).sections(mode: .posters) { collection in
+                let ref = SelectedRef(isUserCollection: collection.isUserCollection, collectionId: collection.id)
+                let isChosen = selected.contains(ref)
+                selectableCollectionButton(
+                    title: collection.defaultTitle,
+                    subtitle: collection.listSubtitle(locale: locale),
+                    posterUrl: collection.posterUrl,
+                    posterThumbhash: collection.posterThumbhash,
+                    isChosen: isChosen,
+                    isDisabled: !isChosen && selected.count >= maxCollections
+                ) {
+                    toggle(ref)
                 }
             }
         }
-        #if os(macOS)
-        .settingsListChrome()
-        #else
-        .siloGroupedListStyle()
-        #endif
-        .scrollDismissesKeyboard(.interactively)
-        #if os(iOS)
-        .searchable(
-            text: $searchText,
-            placement: .navigationBarDrawer(displayMode: .always),
-            prompt: Text(.homeAddRowSearchCollectionsPrompt)
-        )
-        #else
-        .searchable(text: $searchText, prompt: Text(.homeAddRowSearchCollectionsPrompt))
-        #endif
+        .addRowSearch(text: $searchText, prompt: .homeAddRowSearchCollectionsPrompt)
         .navigationTitle(Text(.homeAddRowRowOfCollectionsTitle))
         .siloNavigationTitleDisplayMode(.inline)
         .toolbar {

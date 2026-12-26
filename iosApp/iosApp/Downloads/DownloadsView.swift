@@ -1,6 +1,41 @@
 #if !os(tvOS)
 import SwiftUI
 
+/// Prevent an incoming tab or Settings pane from rendering the departing
+/// account's files while the selected store is still being read.
+struct DownloadStoreGate<Content: View>: View {
+    var onBack: (() -> Void)? = nil
+    @ViewBuilder let content: () -> Content
+    private let manager = DownloadManager.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var retry = false
+
+    var body: some View {
+        if manager.selectedAccess == .usable {
+            content()
+                .id(AccountScope.current)
+                .task(id: AccountScope.current) { await manager.ensureCapability() }
+        } else {
+            VStack {
+                if manager.showsDownloads {
+                    if retry {
+                        Button(.commonRetry) { retry = false }
+                    } else {
+                        ProgressView()
+                            .task {
+                                await manager.ensureCapability()
+                                if !Task.isCancelled { retry = true }
+                            }
+                    }
+                }
+                Button(.commonBack) {
+                    if let onBack { onBack() } else { dismiss() }
+                }
+            }
+        }
+    }
+}
+
 /// The Downloads tab — a storage-forward "Manager": a storage hero, a
 /// one-tap "reclaim watched" suggestion, in-progress transfers, and a
 /// size-sortable list where each series collapses to one expandable card.
@@ -57,6 +92,7 @@ struct DownloadsView: View {
         .navigationTitle(isSelecting ? Text(.downloadsSelectCount(count: selectedCount, LocaleFormat.integer(selectedCount))) : Text(.tabDownloads))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.large)
+        .siloRootToolbar(isEnabled: !isSelecting)
         #endif
         .toolbar { toolbarContent }
         .safeAreaInset(edge: .bottom) { bottomBar }
@@ -358,12 +394,6 @@ struct DownloadsView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
-        #if os(iOS)
-        ToolbarItem(placement: .topBarLeading) {
-            SidebarToggleButton()
-        }
-        #endif
-
         if isSelecting {
             ToolbarItem(placement: .navigation) {
                 Button { toggleSelectAll() } label: {
@@ -375,7 +405,11 @@ struct DownloadsView: View {
             }
         } else if manager.hasRecord(where: { $0.isOnDevice || $0.localStatus.isActive }) {
             ToolbarItem(placement: .primaryAction) {
-                Button(.downloadsSelectStart) { isSelecting = true }
+                Button {
+                    isSelecting = true
+                } label: {
+                    Label(.downloadsSelectStart, systemImage: "checkmark.circle")
+                }
             }
         }
     }
@@ -407,7 +441,7 @@ struct DownloadsView: View {
             .padding(.horizontal, 16)
             .padding(.top, 8)
             .padding(.bottom, 6)
-            .background(.ultraThinMaterial)
+            .background(.bar)
         }
     }
 

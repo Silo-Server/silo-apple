@@ -182,6 +182,8 @@ struct RestoredSessionValidator: Sendable {
         // `APIv2Client` turns every non-2xx answer into `APIv2Error`;
         // transport, decoding and identity failures stay `HTTPError`.
         switch error {
+        case APIv2Error.jellyfinCompatEndpoint:
+            return .serverRecovery(.serverNotRecognized)
         case APIv2Error.problem(let problem):
             return Self.result(forStatus: problem.status, stage: stage)
         case APIv2Error.httpStatus(let statusCode):
@@ -241,7 +243,20 @@ enum RestoredSessionAuthResolver {
         return hasProfile ? .authenticated : .needsProfile
     }
 
+    /// The saved session, after applying the profile launch policy, which
+    /// may restore or clear the active profile.
     static func resolveLocal() async -> LocalResolution {
+        await resolveLocal { await AuthService.shared.resolveActiveProfileForSession() }
+    }
+
+    /// The session as it stands, without applying the launch policy again.
+    /// For a scene that connects after the launch already resolved it, such
+    /// as the phone opening while CarPlay plays.
+    static func currentLocal() async -> LocalResolution {
+        await resolveLocal { !(AuthService.shared.profileId ?? "").isEmpty }
+    }
+
+    private static func resolveLocal(hasProfile resolveProfile: () async -> Bool) async -> LocalResolution {
         let auth = AuthService.shared
         guard auth.hasServer,
               let activeServerID = ServerRegistry.shared.activeServerId,
@@ -261,7 +276,7 @@ enum RestoredSessionAuthResolver {
             return LocalResolution(state: .needsLogin, restoredAccount: nil)
         }
 
-        let hasProfile = await auth.resolveActiveProfileForSession()
+        let hasProfile = await resolveProfile()
         let account = await TokenStore.shared.refreshAccountIdentity()
         return LocalResolution(
             state: localState(

@@ -36,48 +36,42 @@ struct TVDiagnosticsPendingReportScreen: View {
                         .focused($focusedAction, equals: .cancel)
 
                     Button(.diagnosticsCrashConfirm) {
+                        guard !model.isWorking else { return }
                         Task {
                             await model.send(report)
                             dismiss()
                         }
                     }
                     .buttonStyle(TVSettingsPaneRowStyle())
-                    .disabled(!model.featureState.isUploadAvailable || model.isWorking)
+                    .disabled(!model.canSend(report))
+                    .disabledWhileBusy(model.isWorking)
                     .focused($focusedAction, equals: .send)
 
-                    Button(.diagnosticsReportDelete) { showDeleteConfirmation = true }
+                    Button(.diagnosticsReportDelete) {
+                        guard !model.isWorking else { return }
+                        showDeleteConfirmation = true
+                    }
                         .buttonStyle(TVSettingsPaneRowStyle(isDestructive: true))
-                        .disabled(model.isWorking)
+                        .disabledWhileBusy(model.isWorking)
                         .focused($focusedAction, equals: .delete)
                 }
             }
             .padding(80)
-            .disabled(showDeleteConfirmation)
-
-            if showDeleteConfirmation {
-                TVSettingsConfirmationOverlay(
-                    title: .diagnosticsReportDeleteConfirmTitle,
-                    message: .diagnosticsReportDeleteConfirmMessage,
-                    confirmTitle: .diagnosticsEraseConfirm,
-                    cancel: cancelDelete,
-                    confirm: deleteReport
-                )
-                .zIndex(1)
-            }
+        }
+        .tvFocusCover(isPresented: showDeleteConfirmation) {
+            TVSettingsConfirmationOverlay(
+                title: .diagnosticsReportDeleteConfirmTitle,
+                message: .diagnosticsReportDeleteConfirmMessage,
+                confirmTitle: .diagnosticsEraseConfirm,
+                cancel: { showDeleteConfirmation = false },
+                confirm: deleteReport
+            )
         }
         .focusSection()
         .defaultFocus($focusedAction, .cancel, priority: .userInitiated)
         .onAppear { focusedAction = .cancel }
         .onExitCommand(perform: dismiss.callAsFunction)
         .task { summary = await model.summary(for: report) }
-    }
-
-    private func cancelDelete() {
-        showDeleteConfirmation = false
-        Task { @MainActor in
-            await Task.yield()
-            focusedAction = .cancel
-        }
     }
 
     private func deleteReport() {

@@ -1,8 +1,9 @@
 import Foundation
 
-/// The profile row of the avatar menu on iPhone, iPad, Mac and Apple TV
-/// (spec §4.3). Which row shows depends on how many profiles the open
-/// account has and how many it may have.
+/// The profile row of the avatar menu on Apple TV (spec §4.3). The other
+/// devices open the switcher from the menu (`ProfileSwitcherModifier`).
+/// Which row shows depends on how many profiles the open account has and how
+/// many it may have.
 enum ProfileMenuRow: Equatable {
     /// Opens the open account's "Who's watching?".
     case switchProfile
@@ -44,19 +45,12 @@ enum ProfileMenuRow: Equatable {
         }
     }
 
-    /// SF Symbol name. Apple TV's menu draws filled glyphs.
+    /// SF Symbol name.
     var systemImage: String {
-        #if os(tvOS)
         switch self {
         case .switchProfile: "person.2.fill"
         case .addProfile: "person.fill.badge.plus"
         }
-        #else
-        switch self {
-        case .switchProfile: "person.2"
-        case .addProfile: "person.badge.plus"
-        }
-        #endif
     }
 }
 

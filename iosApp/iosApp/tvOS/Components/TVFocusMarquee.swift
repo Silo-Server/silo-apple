@@ -132,6 +132,9 @@ struct TVMarqueeContent: Equatable {
     /// `backdropUrl` is the episode's series backdrop from the card itself
     /// (`episode_parent_artwork`), so the hero needs no detail enrichment.
     var backdropIsSeriesArtwork = false
+    /// The library the previewed card opens in (the page's, else its row's),
+    /// so detail enrichment warms the detail Select opens.
+    var libraryId: Int? = nil
     /// Rebuilt from the current section watch state and profile preference.
     let protectsEpisodeImages: Bool
     /// Series hierarchy to warm while this card is resting under focus. A
@@ -679,14 +682,20 @@ struct TVMarqueeEnrichment: Equatable {
 /// Focused-card → marquee state shared by the tvOS Home and library
 /// Browse landings. Rows report card focus immediately; the marquee text
 /// and cached metadata follow on the same frame, while the backdrop swaps
-/// only after focus has rested 150 ms (§4.2), so scrubbing across a row
-/// never flashes intermediate backdrops. While focus is in chrome the last
+/// after focus rests (320 ms on Apple TV HD, 150 ms elsewhere).
+/// While focus is in chrome the last
 /// previewed item is retained — rows never report focus loss, only focus
 /// gain.
 @Observable
 @MainActor
 final class TVFocusMarqueeModel {
     let libraryId: Int?
+
+    /// Let the HD finish the visible scroll before fetching the next hero.
+    /// Text and cached metadata still follow the remote immediately.
+    static let artworkRestMilliseconds = AppleDecodeCapabilities.isAppleTVHD
+        ? SiloTheme.Skyline.marqueeBackdropHoldCapMilliseconds
+        : SiloTheme.Skyline.marqueeRestDebounceMilliseconds
 
     init(libraryId: Int? = nil) {
         self.libraryId = libraryId
@@ -767,7 +776,7 @@ final class TVFocusMarqueeModel {
     private var pendingNeighborBackdropURLs: [String] = []
     /// The content whose backdrop may be shown. `nil` while a previewed
     /// selection has not rested yet, so enrichment landing early cannot
-    /// swap the backdrop ahead of the 150 ms gate.
+    /// swap the backdrop before focus rests.
     private var backdropContentID: String?
     /// False while the feed is offscreen; every entry point is a no-op then.
     private var isActive = true
@@ -823,15 +832,18 @@ final class TVFocusMarqueeModel {
     func replaceContent(_ candidate: TVMarqueeContent) {
         guard let content, content.id == candidate.id, content != candidate else { return }
         self.content = candidate
+        // A refresh can name a different library for the same card; its
+        // detail is then another read, held to the same rest debounce as a
+        // focus move. A suspended marquee warms it in `resume`.
+        if isActive, candidate.libraryId != content.libraryId {
+            loadEnrichment(for: candidate, deferNetwork: true)
+        }
         updateBackdropIfReady()
     }
 
     /// Keep foreground information responsive while rapid focus movement
-    /// leaves the existing backdrop still. Only a rested selection (150 ms,
-    /// §4.2) replaces the large composited image and starts its palette
-    /// work — the same gate Android uses, so a roll across a row never
-    /// flashes intermediate backdrops while a single click still lands the
-    /// new art well under half a second.
+    /// leaves the existing backdrop still. A rested selection replaces
+    /// the large composited image and starts sampling its palette.
     ///
     /// `neighborBackdropURLs` are the backdrops of the cards on either side
     /// of the candidate in its row. Once the candidate rests their bytes are
@@ -857,7 +869,7 @@ final class TVFocusMarqueeModel {
         }
         loadEnrichment(for: candidate, deferNetwork: true)
         backdropTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(SiloTheme.Skyline.marqueeRestDebounceMilliseconds))
+            try? await Task.sleep(for: .milliseconds(Self.artworkRestMilliseconds))
             guard !Task.isCancelled, let self,
                   self.isActive, let content = self.content,
                   content.id == candidate.id else { return }
@@ -941,6 +953,9 @@ final class TVFocusMarqueeModel {
     /// Hold backdrop swaps while `deferred` is true; the latest pending swap
     /// applies as soon as the hold is released.
     func setBackdropDeferred(_ deferred: Bool) {
+        // On the HD both axes use the same rest timer. A row change must
+        // not bypass it and start a decode and hierarchy fetch mid-scroll.
+        guard !AppleDecodeCapabilities.isAppleTVHD else { return }
         guard isBackdropDeferred != deferred else { return }
         isBackdropDeferred = deferred
         if deferred {
@@ -1022,7 +1037,7 @@ final class TVFocusMarqueeModel {
 
     private static func waitForEnrichmentRest(_ deferred: Bool) async -> Bool {
         if deferred {
-            try? await Task.sleep(for: .milliseconds(SiloTheme.Skyline.marqueeRestDebounceMilliseconds))
+            try? await Task.sleep(for: .milliseconds(artworkRestMilliseconds))
         }
         return !Task.isCancelled
     }
@@ -1040,7 +1055,10 @@ final class TVFocusMarqueeModel {
             enrichmentState = .completed
             return
         }
-        if let cached = enrichmentCache[contentId] {
+        // The card opens in its row's library, so warm that detail.
+        let libraryId = candidate.libraryId
+        let cacheKey = CacheKey.itemDetail(contentId, libraryId: libraryId)
+        if let cached = enrichmentCache[cacheKey] {
             enrichment = cached
             enrichmentState = .completed
             updateBackdropIfReady()
@@ -1067,11 +1085,9 @@ final class TVFocusMarqueeModel {
         // cache synchronously so rating/runtime/logo-adjacent metadata paints
         // on the first focused frame instead of repeating the same request.
         if !candidate.prefersLastUsedPlaybackMetadata,
-           let cachedDetail: ItemDetail = ResponseCache.shared.get(
-               CacheKey.itemDetail(contentId, libraryId: libraryId)
-           ) {
+           let cachedDetail: ItemDetail = ResponseCache.shared.get(cacheKey) {
             let cached = TVMarqueeEnrichment(detail: cachedDetail)
-            enrichmentCache[contentId] = cached
+            enrichmentCache[cacheKey] = cached
             enrichment = cached
             enrichmentState = .completed
             updateBackdropIfReady()
@@ -1112,9 +1128,9 @@ final class TVFocusMarqueeModel {
                 // detail route needs. Keep the complete payload—not only the
                 // tiny marquee projection—so pressing Select after resting on
                 // a card opens the approved detail layout immediately.
-                ResponseCache.shared.set(detail, for: CacheKey.itemDetail(contentId, libraryId: libraryId))
+                ResponseCache.shared.set(detail, for: cacheKey)
                 let enrichment = TVMarqueeEnrichment(detail: detail)
-                self.enrichmentCache[contentId] = enrichment
+                self.enrichmentCache[cacheKey] = enrichment
                 if self.content?.contentId == contentId {
                     self.enrichment = enrichment
                     self.enrichmentState = .completed
@@ -1176,7 +1192,10 @@ final class TVFocusMarqueeModel {
         ) {
             seasonsResponse = cached
         } else {
-            guard let fetched = try? await MetadataRequestPool.shared.seasons(seriesId: seriesId, libraryId: libraryId),
+            // Warms the series detail's cache, so it reads the posters too.
+            guard let fetched = try? await MetadataRequestPool.shared.seasons(
+                seriesId: seriesId, libraryId: libraryId, posters: true
+            ),
                   !Task.isCancelled else { return }
             ResponseCache.shared.set(fetched, for: CacheKey.itemSeasons(seriesId, libraryId: libraryId))
             seasonsResponse = fetched
@@ -1242,7 +1261,6 @@ final class TVFocusMarqueeModel {
 /// description of the focused item.
 struct TVFocusMarquee: View {
     @Environment(\.locale) private var locale
-    @Environment(\.browseLibraryId) private var browseLibraryId
     enum Scale {
         /// Home — full-bleed scale (title 84), anchored bottom-left above
         /// the row band.
@@ -1350,7 +1368,7 @@ struct TVFocusMarquee: View {
         guard content.prefersLastUsedPlaybackMetadata,
               let presentation = TVContinueWatchingPlaybackMetadataStore.shared.presentation(
                   for: content.contentId,
-                  libraryId: browseLibraryId
+                  libraryId: content.libraryId
               ) else {
             return nil
         }
@@ -1654,6 +1672,10 @@ private struct TVMarqueeBlock: View {
               let logoUrl = content.logoUrl, !logoUrl.isEmpty,
               let url = URL(string: logoUrl) else {
             return
+        }
+        if AppleDecodeCapabilities.isAppleTVHD {
+            do { try await Task.sleep(for: .milliseconds(TVFocusMarqueeModel.artworkRestMilliseconds)) }
+            catch { return }
         }
         let request = PosterImageCache.titleLogoRequest(for: url)
         if let image = try? await ImagePipeline.shared.image(for: request) {
