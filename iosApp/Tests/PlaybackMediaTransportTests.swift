@@ -617,17 +617,34 @@ final class PlaybackMediaTransportTests: XCTestCase {
     }
 
     /// The device does not see a receiver's stream arrive, so it must not
-    /// lower the quality of one that plays well.
+    /// lower the quality of one that plays well, nor tell the server of
+    /// stalls that only this device's player had.
     @MainActor
-    func testTheQualityOfAReceiversStreamIsLeftAlone() throws {
+    func testAReceiversStreamIsNotJudgedByThisDevicesConnection() throws {
         let model = PlayerViewModel()
         defer { model.cleanup() }
+        let axes = model.settings.playbackQualityAxes(for: .metered)
         try playPlan(on: model, accountSetTo: .automatic)
-        XCTAssertEqual(model.bufferingQuality.mode, model.settings.bufferingQualityMode)
+        XCTAssertNotNil(model.bufferingQuality.runningSummary)
         try playPlan(on: model, accountSetTo: .automatic, forReceiver: true)
-        XCTAssertEqual(model.bufferingQuality.mode, .never)
-        model.playerSheetCoversPlayer(true)
-        XCTAssertEqual(model.bufferingQuality.mode, .never, "also after the player's inputs changed")
+        XCTAssertNil(model.bufferingQuality.runningSummary)
+        XCTAssertEqual(model.replanForConnectionChange(axes), .unavailable)
+    }
+
+    /// The TV's own remote moves a receiver's clock without a seek here.
+    @MainActor
+    func testGoingBackOnTheTVMovesThePositionAndAStrayTickDoesNot() throws {
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        try playPlan(on: model, accountSetTo: .automatic, forReceiver: true)
+        XCTAssertFalse(model.receiverWentBack(to: 100), "one tick may be stray")
+        XCTAssertTrue(model.receiverWentBack(to: 101))
+        XCTAssertFalse(model.receiverWentBack(to: 0), "a clock that starts over is not going on from there")
+        XCTAssertFalse(model.receiverWentBack(to: 0))
+
+        try playPlan(on: model, accountSetTo: .automatic)
+        XCTAssertFalse(model.receiverWentBack(to: 100))
+        XCTAssertFalse(model.receiverWentBack(to: 101), "here only a seek goes back")
     }
 
     /// The start for the other screen fails, here for want of a server. The

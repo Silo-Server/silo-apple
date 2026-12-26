@@ -2259,9 +2259,9 @@ class PlayerViewModel {
     private var explicitQualityPick: (contentId: String?, qualityId: String)?
 
     /// The connection tier playback uses right now. A Watch Party keeps
-    /// the main pair.
+    /// the main pair, and an AirPlay receiver has its own connection.
     private var activeNetworkTier: PlaybackNetworkTier {
-        isWatchPartyPlayback ? .unmetered : PlaybackNetworkMonitor.shared.tier
+        isWatchPartyPlayback || playsOnReceiver ? .unmetered : PlaybackNetworkMonitor.shared.tier
     }
 
     /// `bufferingQualityClock` drives the buffering controller's timers; tests
@@ -2504,7 +2504,8 @@ class PlayerViewModel {
     func replanForConnectionChange(
         _ axes: AppleQualityAxes
     ) -> PlaybackNetworkQualityController.ReplanOutcome {
-        guard !isDisposed, !isWatchPartyPlayback else { return .unavailable }
+        guard !isDisposed, !isWatchPartyPlayback,
+              activePreparedProtocolV3?.isForReceiver != true else { return .unavailable }
         // Checked before the session: a change that lands while the first
         // load is still starting waits and is checked again, not dropped.
         guard protocolV3ReplanTask == nil, !isLoading, !isQualitySwitching else { return .busy }
@@ -2722,10 +2723,11 @@ class PlayerViewModel {
                 movieTime,
                 currentTime: currentTime,
                 explicitSeekInFlight: seekTargetTime != nil
-            ) {
+            ), !receiverWentBack(to: movieTime) {
                 pushNowPlayingIfDue()
                 return
             }
+            receiverBackTime = nil
             if let origin = seekOriginTime, let target = seekTargetTime {
                 // A held room request is released by the room's seek to it,
                 // not by ticks: playback from an earlier room seek in the
@@ -7065,6 +7067,7 @@ class PlayerViewModel {
         currentSelectedVersion = nil
         activePreparedProtocolV3 = nil
         receiverStreamHereSince = nil
+        receiverBackTime = nil
         autoSkippedCreditsKeys = []
         didSkipCreditsToEnd = false
         selectedAudioId = nil
@@ -7603,7 +7606,8 @@ class PlayerViewModel {
                         return
                     }
                     #endif
-                    probeEstimateKbps = BandwidthProbeScheduler.shared.freshEstimateKbps(
+                    // It measured this device's connection, not a receiver's.
+                    probeEstimateKbps = self.playsOnReceiver ? nil : BandwidthProbeScheduler.shared.freshEstimateKbps(
                         forServer: startServerId,
                         overLocalRoute: !self.isRegularOnlyParty && startServerId != nil
                             && LocalRoute.active?.serverID == startServerId
@@ -7933,12 +7937,12 @@ class PlayerViewModel {
         if !keepsViewerPick {
             explicitQualityPick = nil
         }
-        if isWatchPartyPlayback {
+        let forReceiver = playsOnReceiver
+        if isWatchPartyPlayback || forReceiver {
             networkQuality?.stop()
         } else {
             networkQuality?.sessionStarted(tier: networkTier, keepsViewerPick: keepsViewerPick)
         }
-        let forReceiver = playsOnReceiver
         // This device does not see how the receiver's own stream arrives.
         let bufferingQualityMode = forReceiver ? .never : settings.bufferingQualityMode
         let preparation = watchPartyAdapter?.preparation
@@ -12067,6 +12071,19 @@ class PlayerViewModel {
         return !Self.speakerRouteIDs.contains(route)
     }
 
+    /// Where the clock first stood behind the position, on a receiver.
+    @ObservationIgnored private var receiverBackTime: Double?
+
+    /// Whether the viewer went back with the TV's own remote. Only the clock
+    /// tells: it stands behind the position and runs on from there, while a
+    /// stray tick has no successor. Internal for tests.
+    func receiverWentBack(to time: Double) -> Bool {
+        guard activePreparedProtocolV3?.isForReceiver == true else { return false }
+        if let first = receiverBackTime, time > first, time - first < 5 { return true }
+        receiverBackTime = time
+        return false
+    }
+
     /// Since when a stream meant for a receiver has played on this device's
     /// own screen.
     @ObservationIgnored private var receiverStreamHereSince: (route: String, since: ContinuousClock.Instant)?
@@ -14251,6 +14268,12 @@ extension PlayerViewModel {
         controllerInitiated: Bool = false
     ) {
         guard !isAudioOnlyAetherLoad else { return }
+        // This device does not see how a receiver's stream arrives, so it
+        // neither judges the plan nor reports on it.
+        guard !v3.isForReceiver else {
+            endBufferingPlan()
+            return
+        }
         bufferingPlanRevision &+= 1
         let id = "\(bufferingPlanRevision):\(v3.plan.planId)"
         let entry = BufferingPlanEntry(
@@ -14267,7 +14290,7 @@ extension PlayerViewModel {
         }
         bufferingAdoptedStreamLoadGeneration = streamLoadGeneration
         bufferingReloadEpoch = nil
-        bufferingQuality.mode = v3.isForReceiver ? .never : settings.bufferingQualityMode
+        bufferingQuality.mode = settings.bufferingQualityMode
         bufferingQuality.sendsBufferingQualityFields = v3.advertisesBufferingQuality
         var plan = Self.bufferingPlan(id: id, prepared: v3, activeQualityId: activeQualityId)
         plan.requestedBandwidthEstimateKbps = requestedEstimateKbps
@@ -14542,9 +14565,7 @@ extension PlayerViewModel {
         #else
         let competingPill = showIntroSkip || showSegmentSkip || showNextUpScreen
         #endif
-        // This device does not see how a receiver's own stream arrives.
-        let mode = activePreparedProtocolV3?.isForReceiver == true ? .never : settings.bufferingQualityMode
-        return (mode, isWatchPartyPlayback, competingPill || !canShowPlayerOverlays)
+        return (settings.bufferingQualityMode, isWatchPartyPlayback, competingPill || !canShowPlayerOverlays)
     }
 
     /// Whether anything drawn over the picture can be seen: not in the

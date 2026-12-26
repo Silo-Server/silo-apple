@@ -377,8 +377,13 @@ final class AetherPlaybackController {
     /// this controller outlives the edit. Audiobooks deliberately never route
     /// through here: their engine keeps Aether's default and always plays on
     /// in the background.
+    ///
+    /// A receiver's stream goes on whatever the choice, and paused too:
+    /// letting go of it here takes it off the TV.
     private func applyBackgroundPlaybackPreference() {
-        engine.backgroundPlaybackEnabled = PlayerSettings.shared.backgroundPlaybackEnabled
+        let isForReceiver = activeSpec?.isForReceiver == true
+        engine.backgroundPlaybackEnabled = isForReceiver || PlayerSettings.shared.backgroundPlaybackEnabled
+        engine.retainsVideoPipelineWhenBackgrounded = isForReceiver
     }
 
     /// Establishes load identity synchronously, before `AetherEngine.load` can
@@ -392,7 +397,7 @@ final class AetherPlaybackController {
         // audio. Taking the receiver's permission away between them, or going
         // on without a pause, leaves AVPlayer waiting for an item for good
         // while the receiver plays on.
-        if hasCommittedActiveLoad, activeSpec?.isForReceiver == true, spec.isForReceiver {
+        if activeSpec?.isForReceiver == true, spec.isForReceiver {
             prepareForReplacement()
         }
         generation &+= 1
@@ -401,13 +406,13 @@ final class AetherPlaybackController {
         transportRestoreTask = nil
         self.shouldPlayWhenReady = shouldPlayWhenReady
         let epoch = LoadEpoch(rawValue: generation)
-        applyBackgroundPlaybackPreference()
         activeLoadEpoch = epoch
         unlandedSeekID = nil
         itemClock = AetherItemClock()
         preparedStop = nil
         hasCommittedActiveLoad = false
         activeSpec = spec
+        applyBackgroundPlaybackPreference()
         appliedRequestHeaders = spec.options.httpHeaders
         assSubtitles.beginLoad(timelineOffset: spec.timeline.timelineOffsetSeconds)
         configureExternalPlaybackPolicy()
@@ -1804,21 +1809,26 @@ final class AetherPlaybackController {
         guard permitsExternalPlayback, !holdsGatewayPlan, hasCommittedActiveLoad, activeSpec != nil else { return false }
         switch engine.videoRoute {
         case .loopback:
-            #if os(iOS)
-            return Self.hasCabledDisplay(
-                screenCount: UIScreen.screens.count,
-                audioPorts: AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType)
-            )
-            #elseif os(macOS)
-            return false
-            #else
-            return true
-            #endif
+            return loopbackMayLeaveThisDevice
         case .remoteBypass:
             return activeSpec?.options.httpHeaders.isEmpty == true
         case .none, .software, .audio:
             return false
         }
+    }
+
+    /// Aether's own stream, which this device serves, goes to no receiver.
+    private var loopbackMayLeaveThisDevice: Bool {
+        #if os(iOS)
+        Self.hasCabledDisplay(
+            screenCount: UIScreen.screens.count,
+            audioPorts: AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType)
+        )
+        #elseif os(macOS)
+        false
+        #else
+        true
+        #endif
     }
 
     /// The outgoing player policy can survive only when the successor can use
@@ -1827,8 +1837,10 @@ final class AetherPlaybackController {
     /// `beginLoad` installs the successor spec, before Aether swaps the item on
     /// its retained AVPlayer.
     private var preservedReplacementPolicyIsReceiverSafe: Bool {
-        guard activeSpec?.options.nativeRemoteHLS == true else { return true }
-        return activeSpec?.options.httpHeaders.isEmpty == true
+        // Between two loads the outgoing item is still the one attached.
+        guard let activeSpec else { return true }
+        guard activeSpec.options.nativeRemoteHLS else { return loopbackMayLeaveThisDevice }
+        return activeSpec.options.httpHeaders.isEmpty
     }
 
     nonisolated static func externalPlaybackAllowed(
