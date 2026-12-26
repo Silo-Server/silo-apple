@@ -1,4 +1,3 @@
-#if os(macOS)
 import SwiftUI
 
 /// Layout and timing metrics owned by `MacFeaturedHero` (also read by
@@ -648,4 +647,3 @@ private struct MacHeroIconButton: View {
 private extension String {
     var nonEmpty: String? { isEmpty ? nil : self }
 }
-#endif

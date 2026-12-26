@@ -35,14 +35,3 @@ struct SettingsView: View {
     }
     #endif
 }
-
-#if os(iOS)
-struct SettingsRowChevron: View {
-    var body: some View {
-        Image(systemName: "chevron.forward")
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(Color.siloSecondaryText.opacity(0.6))
-            .accessibilityHidden(true)
-    }
-}
-#endif

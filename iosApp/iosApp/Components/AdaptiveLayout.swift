@@ -45,8 +45,7 @@ enum AdaptiveColumns {
     /// safe upper bound inside the standard 1,760-point content width.
     static func tvPosterCount(
         standardCount: Int,
-        posterSize: CardPosterSize,
-        minimumCount: Int = 3
+        posterSize: CardPosterSize
     ) -> Int {
         switch posterSize {
         case .compact:
@@ -54,7 +53,7 @@ enum AdaptiveColumns {
         case .standard:
             return standardCount
         case .large:
-            return max(minimumCount, standardCount - 1)
+            return max(3, standardCount - 1)
         }
     }
 

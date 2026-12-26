@@ -9,13 +9,10 @@ import Observation
 final class SignInServerModel {
     private(set) var branding: ServerBranding?
 
-    let serverURL: String
-    private let loader: ServerBrandingLoader
+    let serverURL = AuthService.shared.serverUrl
 
-    init(serverURL: String = AuthService.shared.serverUrl, loader: ServerBrandingLoader = ServerBrandingLoader()) {
-        self.serverURL = serverURL
-        self.loader = loader
-        self.branding = ServerBrandingCache.branding(for: serverURL)
+    init() {
+        branding = ServerBrandingCache.branding(for: serverURL)
     }
 
     var serverName: String { ServerBranding.displayName(branding, serverURL: serverURL) }
@@ -28,7 +25,7 @@ final class SignInServerModel {
     func load() async {
         MarqueeScene.shared.showServer(branding)
         // A screen already gone must not retint the next one.
-        guard let fresh = await loader.branding(serverURL: serverURL), !Task.isCancelled else { return }
+        guard let fresh = await ServerBrandingLoader().branding(serverURL: serverURL), !Task.isCancelled else { return }
         branding = fresh
         MarqueeScene.shared.showServer(fresh)
     }

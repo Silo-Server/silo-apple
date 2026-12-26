@@ -140,7 +140,7 @@ final class CarPlayBookPager {
     private func show(_ newRows: [CarPlayBookRow], startsOver: Bool) {
         guard let template, let controller,
               controller.isActiveScope(expectedScope, generation: expectedGeneration) else { return }
-        let capacity = CarPlayLibraryModel.pageSize(maximumItemCount: CPListTemplate.maximumItemCount, reservingMoreRow: true)
+        let capacity = CarPlayLibraryModel.pageSize(maximumItemCount: CPListTemplate.maximumItemCount)
         let fresh = startsOver ? newRows : newRows.filter { row in !rows.contains { $0.contentId == row.contentId } }
         if startsOver {
             rows = Array(fresh.prefix(capacity))
@@ -169,7 +169,7 @@ final class CarPlayBookPager {
 
     /// One request's worth: the room the car leaves, at most a phone page.
     static var pageSize: Int {
-        min(50, CarPlayLibraryModel.pageSize(maximumItemCount: CPListTemplate.maximumItemCount, reservingMoreRow: true))
+        min(50, CarPlayLibraryModel.pageSize(maximumItemCount: CPListTemplate.maximumItemCount))
     }
 }
 #endif

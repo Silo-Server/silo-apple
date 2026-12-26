@@ -58,7 +58,7 @@ struct LiveTVHomeRowView: View {
                     .onChange(of: focusedID) { _, id in
                         if let id { onFocus?(rail.items.first { $0.id == id }) }
                     }
-                    .modifier(TVRowMoveHandler(onMoveUp: isFirst ? onMoveUp : nil, onMoveDown: nil))
+                    .modifier(TVCatalogFirstRowBoundary(onMoveUp: isFirst ? onMoveUp : nil))
             }
             #else
             strip(title)

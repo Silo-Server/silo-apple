@@ -74,9 +74,6 @@ struct ProfileEditorView: View {
         case failed(retrying: Bool)
     }
 
-    private static let requestsAllowedTitle: LocalizedStringResource = .newProfileRequestsAllowed
-    private static let requestsAllowedHelp: LocalizedStringResource = .newProfileRequestsAllowedHelp
-
     /// The catalog text says 4, `ProfilePIN.length`.
     private static let incompletePINHint: LocalizedStringResource = .newProfilePinHint
 
@@ -270,8 +267,8 @@ struct ProfileEditorView: View {
 
             if requestsAllowedSupported == true {
                 ProfileSwitchRow(
-                    title: Self.requestsAllowedTitle,
-                    subtitle: Self.requestsAllowedHelp,
+                    title: .newProfileRequestsAllowed,
+                    subtitle: .newProfileRequestsAllowedHelp,
                     isOn: requestsAllowedBinding
                 )
             }
@@ -360,10 +357,10 @@ struct ProfileEditorView: View {
 
                 if requestsAllowedSupported == true {
                     Section {
-                        Toggle(Self.requestsAllowedTitle, isOn: requestsAllowedBinding)
+                        Toggle(.newProfileRequestsAllowed, isOn: requestsAllowedBinding)
                             .siloSettingsSwitchStyle()
                     } footer: {
-                        Text(Self.requestsAllowedHelp)
+                        Text(.newProfileRequestsAllowedHelp)
                     }
                 }
 
@@ -579,10 +576,10 @@ struct ProfileEditorView: View {
                         if requestsAllowedSupported == true {
                             Toggle(isOn: requestsAllowedBinding) {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(Self.requestsAllowedTitle)
+                                    Text(.newProfileRequestsAllowed)
                                         .font(.siloBody)
                                         .foregroundColor(.siloOnSurface)
-                                    Text(Self.requestsAllowedHelp)
+                                    Text(.newProfileRequestsAllowedHelp)
                                         .font(.siloCaption)
                                         .foregroundColor(.siloSecondaryText)
                                         .fixedSize(horizontal: false, vertical: true)
@@ -1126,7 +1123,7 @@ struct ProfileEditorView: View {
         }
 
         do {
-            _ = try await AuthService.shared.createProfile(
+            _ = try await SiloAPI.shared.createProfile(
                 name: draft.name,
                 avatarEmoji: draft.avatar.isEmpty ? nil : draft.avatar,
                 pin: draft.pin.isEmpty ? nil : draft.pin,

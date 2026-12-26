@@ -1,9 +1,5 @@
 import Foundation
 
-#if os(tvOS)
-import SwiftUI
-#endif
-
 /// Sub-destinations of a Skyline library-type tab (§3). The on-page pill
 /// row was removed, so these are now reached only through the top-bar
 /// cascade dropdown (§5.3); `TVLibraryTypeTabView` renders the selected

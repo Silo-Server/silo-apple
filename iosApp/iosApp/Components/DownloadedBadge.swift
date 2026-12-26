@@ -8,11 +8,9 @@ import SwiftUI
 /// iconography) and the bottom corner keep it distinct from the watched
 /// check in the top-right corner.
 struct DownloadedBadge: View {
-    var size: CGFloat = 18
-
     var body: some View {
         Image(systemName: "arrow.down.circle.fill")
-            .font(.system(size: size, weight: .semibold))
+            .font(.system(size: 18, weight: .semibold))
             .symbolRenderingMode(.palette)
             .foregroundStyle(.white, .green)
             .shadow(color: .black.opacity(0.3), radius: 4)

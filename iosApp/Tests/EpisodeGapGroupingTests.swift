@@ -1255,7 +1255,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
         await store.request(try gap("s1e2", in: store))
         XCTAssertFalse(store.concerns(try Self.record()))
         XCTAssertTrue(store.concerns(try Self.record(status: "approved")))
-        XCTAssertTrue(store.concernsRemoval(try Self.record()))
+        XCTAssertTrue(store.isForTitle(try Self.record()))
     }
 
     /// A Series page opened from a library reads the season's gaps and

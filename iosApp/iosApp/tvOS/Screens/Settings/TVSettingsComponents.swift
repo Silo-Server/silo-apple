@@ -61,15 +61,6 @@ enum TVSettingsOptions {
             + languages.map { .init(id: $0.code, label: .verbatim($0.label)) }
     }
 
-    /// The device's audio language choices: "Use Profile Setting", then
-    /// "Original language", then each language.
-    static func deviceAudioLanguage(
-        _ languages: [PlaybackLanguageOption],
-        language: String
-    ) -> [TVSettingsOption] {
-        [useProfileSetting] + audioLanguage(languages, language: language)
-    }
-
     static let bufferAhead: [TVSettingsOption] =
         BufferAheadMode.allCases.map { .init(id: $0.rawValue, label: .verbatim($0.label)) }
 
@@ -690,17 +681,15 @@ private struct TVSettingsMeterRowContent: View {
 /// Settings detail pane. Purely passive: derived from `@FocusState` with zero
 /// focus interception.
 struct TVSettingsContextualCaptionBar: View {
-    let text: String?
+    let text: String
     let hint: String?
 
     var body: some View {
         HStack(spacing: 18) {
-            if let text, !text.isEmpty {
-                Text(verbatim: text)
-                    .font(.system(size: 22))
-                    .foregroundStyle(Color.siloSettingsTextSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            Text(verbatim: text)
+                .font(.system(size: 22))
+                .foregroundStyle(Color.siloSettingsTextSecondary)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 12)
             if let hint, !hint.isEmpty {
                 Text(verbatim: hint)
@@ -835,10 +824,8 @@ struct TVSettingsConfirmationOverlay: View {
     var cancelTitle: LocalizedStringResource = .commonCancel
     let confirmTitle: LocalizedStringResource
     var isDestructive = true
-    var additionalDestructiveTitle: LocalizedStringResource? = nil
     let cancel: () -> Void
     let confirm: () -> Void
-    var additionalDestructiveAction: (() -> Void)? = nil
 
     @FocusState private var focusedAction: Action?
 
@@ -873,7 +860,7 @@ struct TVSettingsConfirmationOverlay: View {
                             .minimumScaleFactor(0.72)
                     }
                     .buttonStyle(TVSettingsPaneRowStyle())
-                    .frame(width: buttonWidth)
+                    .frame(width: 260)
                     .focused($focusedAction, equals: .cancel)
 
                     Button(action: confirm) {
@@ -884,22 +871,8 @@ struct TVSettingsConfirmationOverlay: View {
                             .minimumScaleFactor(0.72)
                     }
                     .buttonStyle(TVSettingsPaneRowStyle(isDestructive: isDestructive))
-                    .frame(width: buttonWidth)
+                    .frame(width: 260)
                     .focused($focusedAction, equals: .confirm)
-
-                    if let additionalDestructiveTitle,
-                       let additionalDestructiveAction {
-                        Button(action: additionalDestructiveAction) {
-                            Text(additionalDestructiveTitle)
-                                .font(.system(size: 24, weight: .semibold))
-                                .frame(maxWidth: .infinity, alignment: .center)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.65)
-                        }
-                        .buttonStyle(TVSettingsPaneRowStyle(isDestructive: true))
-                        .frame(width: buttonWidth)
-                        .focused($focusedAction, equals: .additionalDestructive)
-                    }
                 }
             }
             .padding(.horizontal, 48)
@@ -922,11 +895,6 @@ struct TVSettingsConfirmationOverlay: View {
     private enum Action: Hashable {
         case cancel
         case confirm
-        case additionalDestructive
-    }
-
-    private var buttonWidth: CGFloat {
-        additionalDestructiveTitle == nil ? 260 : 320
     }
 }
 
@@ -1030,11 +998,8 @@ struct TVSettingsPickerSheet: View {
     let options: [TVSettingsOption]
     @Binding var selection: String
     var subtitlePreviewAppearance: SubtitleAppearance? = nil
-    var allowsSelection = true
-    var disabledMessage: LocalizedStringResource? = nil
-    var onDismiss: (() -> Void)? = nil
+    let onDismiss: () -> Void
 
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.resetFocus) private var resetFocus
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.locale) private var locale
@@ -1064,7 +1029,7 @@ struct TVSettingsPickerSheet: View {
         .onExitCommand(perform: close)
         .onDisappear { isClosing = true }
         .onChange(of: focusedOptionID) { _, value in
-            if allowsSelection, value == nil, !isClosing {
+            if value == nil, !isClosing {
                 claimFocus()
             }
         }
@@ -1100,10 +1065,6 @@ struct TVSettingsPickerSheet: View {
                     }
             }
 
-            if let disabledMessage {
-                TVSettingsFooter(disabledMessage)
-            }
-
             if let subtitlePreviewAppearance {
                 TVSettingsSubtitlePreview(
                     appearance: previewAppearance(from: subtitlePreviewAppearance)
@@ -1136,18 +1097,6 @@ struct TVSettingsPickerSheet: View {
                 .scrollIndicators(options.count > 7 ? .automatic : .hidden)
                 .clipped()
                 .onAppear {
-                    guard allowsSelection else {
-                        focusedOptionID = nil
-                        return
-                    }
-                    claimFocus()
-                    scrollToFocusedOption(with: proxy, animated: false)
-                }
-                .onChange(of: allowsSelection) { _, enabled in
-                    guard enabled else {
-                        focusedOptionID = nil
-                        return
-                    }
                     claimFocus()
                     scrollToFocusedOption(with: proxy, animated: false)
                 }
@@ -1158,7 +1107,6 @@ struct TVSettingsPickerSheet: View {
                     scrollToFocusedOption(with: proxy)
                 }
             }
-            .disabled(!allowsSelection)
         }
         .padding(30)
         .frame(width: width, height: height, alignment: .top)
@@ -1177,9 +1125,8 @@ struct TVSettingsPickerSheet: View {
 
     private var preferredCardHeight: CGFloat {
         let chromeHeight: CGFloat = subtitlePreviewAppearance == nil ? 158 : 344
-        let disabledMessageHeight: CGFloat = disabledMessage == nil ? 0 : 72
         let rowsHeight = options.reduce(CGFloat(0)) { $0 + estimatedRowHeight(for: $1) }
-        return chromeHeight + disabledMessageHeight + rowsHeight
+        return chromeHeight + rowsHeight
     }
 
     private func estimatedRowHeight(for option: TVSettingsOption) -> CGFloat {
@@ -1196,11 +1143,11 @@ struct TVSettingsPickerSheet: View {
     }
 
     private func claimFocus() {
-        guard allowsSelection, !isClosing else { return }
+        guard !isClosing else { return }
         focusSelection()
         Task { @MainActor in
             await Task.yield()
-            guard allowsSelection, !isClosing else { return }
+            guard !isClosing else { return }
             resetFocus(in: pickerFocusScope)
             focusSelection()
         }
@@ -1209,11 +1156,7 @@ struct TVSettingsPickerSheet: View {
     private func close() {
         guard !isClosing else { return }
         isClosing = true
-        if let onDismiss {
-            onDismiss()
-        } else {
-            dismiss()
-        }
+        onDismiss()
     }
 
     private func previewAppearance(from base: SubtitleAppearance) -> SubtitleAppearance {
@@ -1227,7 +1170,6 @@ struct TVSettingsPickerSheet: View {
     }
 
     private func scrollToFocusedOption(with proxy: ScrollViewProxy, animated: Bool = true) {
-        guard allowsSelection else { return }
         let targetID = focusedOptionID
             ?? options.first { $0.id.caseInsensitiveCompare(selection) == .orderedSame }?.id
             ?? options.first?.id

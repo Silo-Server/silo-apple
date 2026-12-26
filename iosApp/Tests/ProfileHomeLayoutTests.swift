@@ -649,13 +649,14 @@ final class ProfileHomeLayoutTests: XCTestCase {
         XCTAssertTrue(model.hasPendingMutations)
         await stub.waitUntilHeld()
 
-        let failureWaiterRegistered = expectation(description: "Done registered mutation waiter on failure")
-        model.onMutationWaiterRegistered = {
-            model.onMutationWaiterRegistered = nil
-            failureWaiterRegistered.fulfill()
+        // Test and model share the main actor: once the flag is set, the task has run on
+        // to its first suspension, which is Done's wait for the held request.
+        var isWaiting = false
+        let waitOnFailure = Task {
+            isWaiting = true
+            return await model.waitForPendingMutations()
         }
-        let waitOnFailure = Task { await model.waitForPendingMutations() }
-        await fulfillment(of: [failureWaiterRegistered], timeout: 5.0)
+        while !isWaiting { await Task.yield() }
         stub.release()
 
         await failedToggle.value
@@ -674,13 +675,12 @@ final class ProfileHomeLayoutTests: XCTestCase {
         let succeededToggle = model.startToggle(collectionId: "col-1")
         XCTAssertTrue(model.hasPendingMutations)
         await stub.waitUntilHeld()
-        let successWaiterRegistered = expectation(description: "Done registered mutation waiter on success")
-        model.onMutationWaiterRegistered = {
-            model.onMutationWaiterRegistered = nil
-            successWaiterRegistered.fulfill()
+        isWaiting = false
+        let waitOnSuccess = Task {
+            isWaiting = true
+            return await model.waitForPendingMutations()
         }
-        let waitOnSuccess = Task { await model.waitForPendingMutations() }
-        await fulfillment(of: [successWaiterRegistered], timeout: 5.0)
+        while !isWaiting { await Task.yield() }
         stub.release()
 
         await succeededToggle.value
@@ -712,14 +712,14 @@ final class ProfileHomeLayoutTests: XCTestCase {
         await stub.waitUntilHeld()
 
         // Opening Customize mode calls `load()` while the quick action's read is in flight.
-        // Wait for `load()` to deterministically enter its quick-action barrier before releasing.
-        let enteredLoadExpectation = expectation(description: "foreground load entered quick-action barrier")
-        editor.onLoadWaitingForQuickActions = {
-            editor.onLoadWaitingForQuickActions = nil
-            enteredLoadExpectation.fulfill()
+        // Both share the main actor: once the flag is set, `load()` has run on to its first
+        // suspension, the quick-action barrier.
+        var isLoading = false
+        let foregroundLoad = Task {
+            isLoading = true
+            return await editor.load()
         }
-        let foregroundLoad = Task { await editor.load() }
-        await fulfillment(of: [enteredLoadExpectation], timeout: 2.0)
+        while !isLoading { await Task.yield() }
         stub.release()
 
         let result = await quickAction.value
@@ -922,7 +922,7 @@ final class ProfileHomeLayoutTests: XCTestCase {
 
         stub.reply(path: "/api/v2/collections", 201, #"{"id":"new-1","name":"Weekend","collection_type":"manual","item_count":0,"creator_profile_id":"profile-one"}"#)
         stub.reply(path: "/api/v2/collections/new-1/items/movie-99", 204, "")
-        let created = await recoveryModel.createAndAdd(name: "Weekend")
+        let created = await recoveryModel.startCreateAndAdd(name: "Weekend").value
         XCTAssertEqual(created, .createdAndAdded)
         XCTAssertEqual(recoveryModel.entries.map(\.id), ["new-1"])
 
@@ -930,11 +930,11 @@ final class ProfileHomeLayoutTests: XCTestCase {
         // while reconciliation fails on /api/v2/collections.
         stub.reply(path: "/api/v2/collections", 500, #"{"error":{"code":"internal","message":"down"}}"#)
         stub.sequence(path: "/api/v2/collections/new-1/items/movie-99", [.failure(URLError(.networkConnectionLost))])
-        await recoveryModel.toggle(collectionId: "new-1")
+        await recoveryModel.startToggle(collectionId: "new-1").value
         XCTAssertTrue(recoveryModel.unconfirmedCollectionIds.contains("new-1"))
 
         let requestsBeforeBlockedTap = stub.requests.count
-        await recoveryModel.toggle(collectionId: "new-1")
+        await recoveryModel.startToggle(collectionId: "new-1").value
         XCTAssertEqual(stub.requests.count, requestsBeforeBlockedTap)
 
         // Degraded Retry (collections succeeds, capability probes still 503): list loads
@@ -1271,7 +1271,7 @@ final class ProfileHomeLayoutTests: XCTestCase {
             """),
         ])
         stub.reply(path: "/api/v2/collections/new-col/items/movie-77", 204, "")
-        let created = await model.createAndAdd(name: "New")
+        let created = await model.startCreateAndAdd(name: "New").value
         XCTAssertEqual(created, .createdAndAdded)
         XCTAssertTrue(model.hasLoaded)
         XCTAssertEqual(model.entries.first(where: { $0.id == "new-col" })?.containsItem, true)
@@ -1283,12 +1283,12 @@ final class ProfileHomeLayoutTests: XCTestCase {
         //    so a subsequent remove does not decrement the stale pre-add count (`2 -> 1`).
         stub.reply(path: "/api/v2/collections", 503, #"{"error":{"code":"unavailable","message":"busy"}}"#)
         stub.reply(path: "/api/v2/collections/old-col/items/movie-77", 204, "")
-        await model.toggle(collectionId: "old-col")
+        await model.startToggle(collectionId: "old-col").value
         let afterAdd = try XCTUnwrap(model.entries.first(where: { $0.id == "old-col" }))
         XCTAssertEqual(afterAdd.containsItem, true)
         XCTAssertNil(afterAdd.itemCount)
 
-        await model.toggle(collectionId: "old-col")
+        await model.startToggle(collectionId: "old-col").value
         let afterRemove = try XCTUnwrap(model.entries.first(where: { $0.id == "old-col" }))
         XCTAssertEqual(afterRemove.containsItem, false)
         XCTAssertNil(afterRemove.itemCount)
@@ -1341,7 +1341,7 @@ final class ProfileHomeLayoutTests: XCTestCase {
         ])
         stub.reply(path: "/api/v2/collections/col-a/items/movie-77", 204, "")
         stub.reply(path: "/api/v2/collections/col-b/items/movie-77", 204, "")
-        let createdA = await overlapModel.createAndAdd(name: "Col A")
+        let createdA = await overlapModel.startCreateAndAdd(name: "Col A").value
         XCTAssertEqual(createdA, .createdAndAdded)
         XCTAssertFalse(overlapModel.hasLoaded)
 
@@ -1354,7 +1354,7 @@ final class ProfileHomeLayoutTests: XCTestCase {
 
         let bCompleted = expectation(description: "Col B create-and-add finishes while Col A toggle is parked")
         let createBTask = Task { @MainActor in
-            let result = await overlapModel.createAndAdd(name: "Col B")
+            let result = await overlapModel.startCreateAndAdd(name: "Col B").value
             bCompleted.fulfill()
             return result
         }
@@ -1428,7 +1428,7 @@ final class ProfileHomeLayoutTests: XCTestCase {
 
         stub.sequence(path: "/api/v2/collections/col-b/items/movie-88", [.failure(URLError(.networkConnectionLost))])
         stub.reply(path: "/api/v2/collections", 503, #"{"error":{"code":"unavailable","message":"list down"}}"#)
-        await model.toggle(collectionId: "col-b")
+        await model.startToggle(collectionId: "col-b").value
         XCTAssertFalse(model.hasLoaded)
         XCTAssertNotNil(model.loadErrorMessage)
         XCTAssertEqual(model.entries.map(\.id), ["col-a", "col-b"])
@@ -1493,7 +1493,7 @@ final class ProfileHomeLayoutTests: XCTestCase {
             ],"groups":[]}
             """),
         ])
-        let uncertainResult = await createModel.createAndAdd(name: "Late Night")
+        let uncertainResult = await createModel.startCreateAndAdd(name: "Late Night").value
         XCTAssertEqual(uncertainResult, .uncertain)
         XCTAssertTrue(createModel.hasUncertainCreation)
         XCTAssertTrue(createModel.hasReconciledUncertainCreation)
@@ -1501,14 +1501,14 @@ final class ProfileHomeLayoutTests: XCTestCase {
         XCTAssertFalse(createModel.isUncertainCreation(name: "Other Hold"))
 
         let postCountBeforeBlockedCreate = stub.requests.filter { $0.method == "POST" && $0.path == "/api/v2/collections" }.count
-        let blockedRetry = await createModel.createAndAdd(name: "Late Night")
+        let blockedRetry = await createModel.startCreateAndAdd(name: "Late Night").value
         XCTAssertEqual(blockedRetry, .failed)
         XCTAssertEqual(stub.requests.filter { $0.method == "POST" && $0.path == "/api/v2/collections" }.count, postCountBeforeBlockedCreate)
 
         // A second uncertain creation whose reconciliation read fails stays
         // unreconciled; abandoning reconciled holds must clear "Late Night"
         // while preserving the unreconciled "Other Hold".
-        let secondUncertain = await createModel.createAndAdd(name: "Other Hold")
+        let secondUncertain = await createModel.startCreateAndAdd(name: "Other Hold").value
         XCTAssertEqual(secondUncertain, .uncertain)
         XCTAssertTrue(createModel.isUncertainCreation(name: "Late Night"))
         XCTAssertTrue(createModel.isUncertainCreation(name: "Other Hold"))

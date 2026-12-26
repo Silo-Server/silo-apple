@@ -1,4 +1,3 @@
-#if os(macOS)
 import AppKit
 import SwiftUI
 
@@ -83,4 +82,3 @@ struct MacWindowPlacement: NSViewRepresentable {
         }
     }
 }
-#endif

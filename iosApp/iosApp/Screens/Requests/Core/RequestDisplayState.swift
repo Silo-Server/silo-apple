@@ -7,7 +7,7 @@ import Foundation
 /// given server state looks like.
 ///
 /// Deliberately `Foundation`-only — the tint becomes a `Color` in the view
-/// layer (`RequestStatusChip`), keeping this mapper trivially testable.
+/// layer (`RequestStatusTint.color`), keeping this mapper trivially testable.
 enum RequestDisplayState: Equatable {
     /// Submitted, awaiting approval. Amber. Cancelable by the requester.
     case pending
@@ -17,8 +17,7 @@ enum RequestDisplayState: Equatable {
     /// The title is in the library (or, from a server without `state`, the
     /// request completed). Emerald.
     case inLibrary
-    /// Declined or failed — shows the reason. Rose. Chips read "Needs
-    /// attention" for both; the detail page says which it is.
+    /// Declined or failed — shows the reason. Rose.
     case needsAttention(Attention, reason: String?)
     /// Not requestable and no request exists (limit reached, requests off,
     /// blocked user, …). Neutral — the request affordance simply doesn't

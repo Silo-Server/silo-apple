@@ -13,7 +13,6 @@ final class DisplayRatingTests: XCTestCase {
         XCTAssertEqual(row.map(\.source), ["imdb", "tmdb"])
         XCTAssertEqual(row.map(\.name), ["IMDb", "TMDB"])
         XCTAssertEqual(row.map(\.display), ["8.5", "8.3"])
-        XCTAssertEqual(row.map(\.score), [85, 82.5])
         XCTAssertEqual(row.map(\.accessibilityText), ["IMDb 8.5", "TMDB 8.3"])
     }
 
@@ -53,7 +52,6 @@ final class DisplayRatingTests: XCTestCase {
         XCTAssertEqual(row.map(\.source), ["rt_critic", "imdb", "letterboxd", "tmdb"])
         XCTAssertEqual(row.map(\.name), ["RT", "IMDb", "Letterboxd", "TMDB"])
         XCTAssertEqual(row.map(\.display), ["93%", "8.5", "4.2", "8.3"])
-        XCTAssertEqual(row.map(\.score), [93, 85, 84, 82.5])
         XCTAssertEqual(row.map(\.isTMDB), [false, false, false, true])
         XCTAssertEqual(row[2].accessibilityText, "Letterboxd 4.2")
     }
@@ -76,23 +74,23 @@ final class DisplayRatingTests: XCTestCase {
 
     func testPhoneRowShowsAtMostThreeAndDropsFromTheEnd() {
         let five = [
-            DisplayRating(source: "imdb", name: "IMDb", score: 85, display: "8.5"),
-            DisplayRating(source: "tmdb", name: "TMDB", score: 82.5, display: "8.3"),
-            DisplayRating(source: "rt_critic", name: "RT", score: 93, display: "93%"),
-            DisplayRating(source: "rt_audience", name: "RT Audience", score: 95, display: "95%"),
-            DisplayRating(source: "metacritic", name: "Metacritic", score: 87, display: "87"),
+            DisplayRating(source: "imdb", name: "IMDb", display: "8.5"),
+            DisplayRating(source: "tmdb", name: "TMDB", display: "8.3"),
+            DisplayRating(source: "rt_critic", name: "RT", display: "93%"),
+            DisplayRating(source: "rt_audience", name: "RT Audience", display: "95%"),
+            DisplayRating(source: "metacritic", name: "Metacritic", display: "87"),
         ]
         XCTAssertEqual(
-            DisplayRating.phoneRowCandidates(five).map { $0.map(\.source) },
+            DisplayRating.rowCandidates(five, limit: DisplayRating.phoneLimit).map { $0.map(\.source) },
             [["imdb", "tmdb", "rt_critic"], ["imdb", "tmdb"], ["imdb"]],
             "the first three in server order, then one fewer from the end"
         )
         XCTAssertEqual(
-            DisplayRating.phoneRowCandidates(Array(five.suffix(2))).map { $0.map(\.source) },
+            DisplayRating.rowCandidates(Array(five.suffix(2)), limit: DisplayRating.phoneLimit).map { $0.map(\.source) },
             [["rt_audience", "metacritic"], ["rt_audience"]],
             "server order decides, not the source"
         )
-        XCTAssertEqual(DisplayRating.phoneRowCandidates([]), [])
+        XCTAssertEqual(DisplayRating.rowCandidates([], limit: DisplayRating.phoneLimit), [])
     }
 
     #if os(tvOS)

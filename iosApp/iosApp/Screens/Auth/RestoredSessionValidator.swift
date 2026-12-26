@@ -233,14 +233,9 @@ enum RestoredSessionAuthResolver {
         let restoredAccount: RefreshAccountIdentity?
     }
 
-    static func localState(
-        hasServer: Bool,
-        hasAccessToken: Bool,
-        hasProfile: Bool
-    ) -> AppRouter.AuthState {
-        guard hasServer else { return .needsServerSetup }
-        guard hasAccessToken else { return .needsLogin }
-        return hasProfile ? .authenticated : .needsProfile
+    /// Where a session with a server and a login opens.
+    static func signedInState(hasProfile: Bool) -> AppRouter.AuthState {
+        hasProfile ? .authenticated : .needsProfile
     }
 
     /// The saved session, after applying the profile launch policy, which
@@ -279,11 +274,7 @@ enum RestoredSessionAuthResolver {
         let hasProfile = await resolveProfile()
         let account = await TokenStore.shared.refreshAccountIdentity()
         return LocalResolution(
-            state: localState(
-                hasServer: true,
-                hasAccessToken: true,
-                hasProfile: hasProfile
-            ),
+            state: signedInState(hasProfile: hasProfile),
             restoredAccount: account
         )
     }

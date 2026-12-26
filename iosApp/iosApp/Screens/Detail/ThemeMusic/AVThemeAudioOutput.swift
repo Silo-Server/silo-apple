@@ -45,7 +45,6 @@ final class AVThemeAudioOutput: ThemeAudioOutput {
     private var download: Task<Void, Never>?
     /// Kept alive for the item: the asset holds its delegate weakly.
     private var memoryLoader: ThemeMemoryLoader?
-    private var isTornDown = false
 
     init(grant: ThemeMusicGrant) {
         player.volume = 0
@@ -65,7 +64,7 @@ final class AVThemeAudioOutput: ThemeAudioOutput {
             let url = grant.url
             download = Task { [weak self] in
                 let data = await Self.read(url)
-                guard let self, !self.isTornDown, !Task.isCancelled else { return }
+                guard let self, !Task.isCancelled else { return }
                 guard let data else {
                     self.onFailed?()
                     return
@@ -96,7 +95,6 @@ final class AVThemeAudioOutput: ThemeAudioOutput {
     }
 
     func tearDown() {
-        isTornDown = true
         isPlaying = false
         download?.cancel()
         download = nil
