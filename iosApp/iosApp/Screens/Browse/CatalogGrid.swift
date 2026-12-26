@@ -26,6 +26,7 @@ struct CatalogGrid: View {
     var onColumnCount: (Int) -> Void = { _ in }
     @State private var uiCustomization = UICustomizationPreferences.shared
     @State private var gridWidth: CGFloat = 0
+    @State private var cardStates = MediaCardStates()
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @Environment(\.horizontalSizeClass) private var hSize
@@ -69,7 +70,8 @@ struct CatalogGrid: View {
                 CatalogGridCard(
                     item: item,
                     widthOverride: widthOverride,
-                    onItemTap: onItemTap
+                    onItemTap: onItemTap,
+                    states: cardStates
                 )
                 .frame(maxWidth: .infinity)
                 .onAppear {
@@ -86,6 +88,7 @@ struct CatalogGrid: View {
         .onChange(of: laidOutColumns, initial: true) { _, count in
             onColumnCount(count)
         }
+        .updatesMediaCardStates(cardStates, for: items)
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.width
         } action: { width in
@@ -137,11 +140,20 @@ struct CatalogGridCard: View {
     let widthOverride: CGFloat?
     let onItemTap: (BrowseItem) -> Void
     var onUserStateChanged: ((MediaItemUserState) -> Void)? = nil
+    /// Set by a lazy list, which drops the cards far off screen.
+    var states: MediaCardStates? = nil
     @Environment(\.locale) private var locale
     @Environment(AppRouter.self) private var router
 
-    @ViewBuilder
     var body: some View {
+        // Keep the stack: it makes every card exactly one view. SwiftUI can't
+        // tell how many views an `if` holds, so without the stack a lazy grid
+        // builds every card above the visible ones each time titles are added.
+        ZStack { card }
+    }
+
+    @ViewBuilder
+    private var card: some View {
         if let boxSet = item.boxSet, item.isBoxSet {
             // A box set opens its own page and has no title menu or Play.
             MediaCard(
@@ -178,12 +190,11 @@ struct CatalogGridCard: View {
                 detailSeedSource: .browse(item),
                 cardWidthOverride: widthOverride,
                 episodeAccessibilityLabel: EpisodeCardCaption.accessibilityLabel(for: item, locale: locale),
-                onUserStateChanged: onUserStateChanged
+                onUserStateChanged: onUserStateChanged,
+                keptState: states?.state(for: item)
             )
         }
     }
-
-
 }
 
 /// The grid's items with their positions, without copying the array: a card

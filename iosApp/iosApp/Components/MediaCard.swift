@@ -193,7 +193,12 @@ struct MediaCard: View {
     var usesProvidedTapAction = false
     var opensContinueWatching = false
 
-    @State private var personalState = MediaCardPersonalState()
+    /// Set by a list that keeps its cards' state (`MediaCardStates`).
+    /// Otherwise the state lives and goes with the card.
+    var keptState: MediaCardState? = nil
+    @State private var ownState = MediaCardState()
+    private var personalState: MediaCardPersonalState { (keptState ?? ownState).personal }
+    private var zoomSourceID: UUID { (keptState ?? ownState).zoomSourceID }
     @EnvironmentObject private var overlayStore: OverlayPrefsStore
     @Environment(\.browseLibraryId) private var browseLibraryId
     #if !os(tvOS)
@@ -221,10 +226,6 @@ struct MediaCard: View {
             * UICustomizationPreferences.shared.cardPresentation.posterSize.scale
         return PosterShape.size(width: width)
     }
-
-    /// This card's own artwork, so the detail zooms from the card that was
-    /// tapped even when the same title is in two rows.
-    @State private var zoomSourceID = UUID()
 
     var body: some View {
         cardBody.mediaActionFeedback(personalState.feedback)

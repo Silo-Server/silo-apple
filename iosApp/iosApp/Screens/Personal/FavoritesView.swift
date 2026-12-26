@@ -146,6 +146,7 @@ struct IOSPersonalMediaSectionPicker: View {
 /// matching `CatalogGrid`.
 struct IOSPersonalMediaPosterLayout: View {
     let items: [BrowseItem]
+    let states: MediaCardStates
     let onUserStateChanged: (BrowseItem, MediaItemUserState) -> Void
 
     @Environment(AppRouter.self) private var router
@@ -164,7 +165,8 @@ struct IOSPersonalMediaPosterLayout: View {
                     item: item,
                     widthOverride: cardWidth,
                     onItemTap: { router.navigate(to: .itemDetail(browseItem: $0)) },
-                    onUserStateChanged: { onUserStateChanged(item, $0) }
+                    onUserStateChanged: { onUserStateChanged(item, $0) },
+                    states: states
                 )
                 .frame(maxWidth: .infinity)
             }
@@ -299,6 +301,10 @@ struct SavedListView: View {
     }
     #endif
 
+    #if !os(tvOS)
+    @State private var cardStates = MediaCardStates()
+    #endif
+
     #if os(macOS)
     @State private var uiCustomization = UICustomizationPreferences.shared
     @Environment(\.horizontalSizeClass) private var hSize
@@ -331,7 +337,9 @@ struct SavedListView: View {
                 if visibleItems.isEmpty {
                     iosSelectedSectionEmptyState
                 } else {
-                    IOSPersonalMediaPosterLayout(items: visibleItems, onUserStateChanged: updateMembership)
+                    IOSPersonalMediaPosterLayout(
+                        items: visibleItems, states: cardStates, onUserStateChanged: updateMembership
+                    )
                 }
             }
             .padding(SiloTheme.padding)
@@ -442,6 +450,8 @@ struct SavedListView: View {
         .task(id: listRevision) {
             if !isFavorites { await tvModel.loadFacets() }
         }
+        #else
+        .updatesMediaCardStates(cardStates, for: items)
         #endif
     }
 
@@ -458,7 +468,8 @@ struct SavedListView: View {
                         item: item,
                         widthOverride: nil,
                         onItemTap: { router.navigate(to: .itemDetail(browseItem: $0)) },
-                        onUserStateChanged: { updateMembership(item, $0) }
+                        onUserStateChanged: { updateMembership(item, $0) },
+                        states: cardStates
                     )
                     .frame(maxWidth: .infinity)
                 }
