@@ -4,6 +4,8 @@ import os
 /// What a channel session asks of the player it drives.
 @MainActor
 protocol LiveChannelPlayer: AnyObject {
+    /// Prepare the next title without starting a second session. Nil cancels it.
+    func preloadChannelProgram(_ program: LiveTVProgram?)
     /// Starts one play, after stopping the one before it. Called once per play
     /// and once more for each retry of a play that did not start.
     func startLiveChannelPlay(_ play: LiveChannelPlay)
@@ -63,6 +65,7 @@ final class LiveChannelSession {
         var watch: (_ channelId: String?) -> Void = { _ in }
         /// A new program started on the watched channel: "next" moved on.
         var programChanged: () -> Void = {}
+        var nextProgram: (String) -> LiveTVProgram? = { _ in nil }
         var scheduler: LiveTVScheduler
     }
 
@@ -102,6 +105,7 @@ final class LiveChannelSession {
     @ObservationIgnored private var retryTimer: LiveTVTimer?
     @ObservationIgnored private var switchedAt = Date.distantPast
     @ObservationIgnored private var settleTimer: LiveTVTimer?
+    @ObservationIgnored private var preloadTimer: LiveTVTimer?
     @ObservationIgnored private var dwellTimer: LiveTVTimer?
     @ObservationIgnored private var dwellChannelId: String?
     /// Undoes what `open` set up outside the session.
@@ -133,6 +137,7 @@ final class LiveChannelSession {
 
     /// Leaves the channel. The player stops its own session when it closes.
     func stop() {
+        cancelPreload()
         tuner.stop()
         settleTimer?.cancel()
         dependencies.watch(nil)
@@ -143,6 +148,7 @@ final class LiveChannelSession {
     /// Moves to another channel in the same player.
     func switchTo(channelId next: String) {
         guard next != channelId else { return }
+        cancelPreload()
         channelId = next
         channel = dependencies.channel(next)
         startFailures = 0
@@ -205,6 +211,8 @@ final class LiveChannelSession {
     /// The schedule may have changed. The tuner asks only when nothing is
     /// playing or the lineup changed.
     func scheduleMayHaveChanged(lineupChanged: Bool) {
+        cancelPreload()
+        if let play { schedulePreload(for: play) }
         tuner.scheduleMayHaveChanged(lineupChanged: lineupChanged)
     }
 
@@ -295,6 +303,7 @@ final class LiveChannelSession {
 
     /// Nothing plays any more: forget the play and stop the player.
     private func dropPlay() {
+        cancelPreload()
         clearRetry()
         failure = nil
         guard play != nil || awaitsPlay else { return }
@@ -328,6 +337,27 @@ final class LiveChannelSession {
         awaitsPlay = false
         phase = .playing
         player?.startLiveChannelPlay(play)
+        schedulePreload(for: play)
+    }
+
+    private func cancelPreload() {
+        preloadTimer?.cancel()
+        preloadTimer = nil
+        player?.preloadChannelProgram(nil)
+    }
+
+    private func schedulePreload(for play: LiveChannelPlay) {
+        preloadTimer?.cancel()
+        let end = play.tune.slotEndsOnDevice
+        let delay = max(0, end.timeIntervalSince(dependencies.scheduler.now) - 8)
+        preloadTimer = dependencies.scheduler.schedule(after: delay) { [weak self] in
+            guard let self, self.play?.playKey == play.playKey,
+                  dependencies.scheduler.now < end,
+                  let next = dependencies.nextProgram(channelId),
+                  next.channelId == channelId, next.startAt == play.tune.slotEndAt,
+                  let id = next.mediaItemId, !id.isEmpty, id != play.contentId else { return }
+            player?.preloadChannelProgram(next)
+        }
     }
 
     private func clearRetry() {
@@ -449,6 +479,7 @@ extension LiveChannelSession.Dependencies {
             },
             watch: { store.watchChannel($0) },
             programChanged: { store.watchedProgramChanged() },
+            nextProgram: { store.nowAndNext(for: $0).next?.program },
             scheduler: LiveTVSystemScheduler.shared
         )
     }

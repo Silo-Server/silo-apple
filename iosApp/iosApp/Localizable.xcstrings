@@ -866983,6 +866983,966 @@
         }
       }
     },
+    "settings.playback.virtualChannels.help" : {
+      "comment" : "Apple TV Settings > Playback: help shown when either virtual channel switch has focus. Match Content is the name of the Apple TV system setting.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ينطبق على القنوات الافتراضية فقط. يجب أن يسمح خيار «مطابقة المحتوى» في إعدادات Apple TV بالمطابقة، وقد يؤدي تبديل التنسيقات إلى انطفاء شاشة التلفزيون لفترة وجيزة."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Прилага се само за виртуалните канали. Опцията „Match Content“ в настройките на Apple TV трябва да разрешава съвпадението, а смяната на формата може за кратко да затъмни екрана на телевизора."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Només s’aplica als canals virtuals. L’opció Ajustar el contingut de la Configuració de l’Apple TV ha de permetre l’ajust, i en canviar de format la TV es pot quedar en negre un moment."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Platí jen pro virtuální kanály. Možnost „Přizpůsobit obsahu“ v Nastavení Apple TV musí přizpůsobení povolovat a přepnutí formátu může televizi nakrátko zatemnit."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gælder kun virtuelle kanaler. Tilpas indhold i Indstillinger på Apple TV skal tillade tilpasning, og når formatet skiftes, kan tv’et blive sort et øjeblik."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gilt nur für virtuelle Kanäle. „Inhalt anpassen“ in den Apple TV-Einstellungen muss das Anpassen erlauben, und beim Formatwechsel kann der Fernseher kurz schwarz werden."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ισχύει μόνο για τα εικονικά κανάλια. Η επιλογή «Αντιστοίχιση περιεχομένου» στις Ρυθμίσεις του Apple TV πρέπει να επιτρέπει την αντιστοίχιση, και η αλλαγή μορφής μπορεί να μαυρίσει για λίγο την οθόνη της τηλεόρασης."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Applies to virtual channels only. Match Content in Apple TV Settings must allow matching, and switching formats may briefly blank the TV."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solo se aplica a los canales virtuales. La opción “Ajustar contenido” de la configuración del Apple TV debe permitir el ajuste, y al cambiar de formato la pantalla de la TV puede quedarse en negro un momento."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kehtib ainult virtuaalkanalite puhul. Apple TV seadetes peab valik „Match Content“ sobitamist lubama ja vormingu vahetamisel võib teleri ekraan hetkeks tühjaks minna."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Koskee vain virtuaalikanavia. Apple TV:n asetuksissa Match Content -asetuksen on sallittava sovitus, ja muodon vaihtaminen voi pimentää television hetkeksi."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "S’applique uniquement aux chaînes virtuelles. L’option « Ajuster le contenu » des Réglages de l’Apple TV doit autoriser l’ajustement, et un changement de format peut brièvement afficher un écran noir sur la TV."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ההגדרות האלה חלות על ערוצים וירטואליים בלבד. האפשרות ”Match Content” בהגדרות של Apple TV צריכה לאפשר התאמה, ומעבר בין פורמטים עלול להחשיך את מסך הטלוויזיה לרגע."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "यह सिर्फ़ वर्चुअल चैनल पर लागू होता है। Apple TV की सेटिंग में Match Content के लिए मिलान की अनुमति होनी चाहिए, और फ़ॉर्मैट बदलते समय टीवी की स्क्रीन कुछ पल के लिए खाली हो सकती है।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vrijedi samo za virtualne kanale. Opcija „Match Content“ u postavkama Apple TV-a mora dopuštati usklađivanje, a promjena formata može nakratko zatamniti zaslon televizora."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Csak a virtuális csatornákra vonatkozik. Az Apple TV Beállítások alkalmazásában a Tartalomhoz igazítás lehetőségnek engedélyeznie kell az igazítást, és formátumváltáskor a TV képe rövid időre elsötétülhet."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hanya berlaku untuk saluran virtual. Opsi “Match Content” di Pengaturan Apple TV harus mengizinkan pencocokan, dan peralihan format dapat membuat layar TV kosong sesaat."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vale solo per i canali virtuali. L’opzione Adatta contenuto nelle Impostazioni di Apple TV deve consentire l’adattamento e il cambio di formato può oscurare brevemente la TV."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バーチャルチャンネルにのみ適用されます。Apple TVの「設定」にある「コンテンツに合わせる」で一致が許可されている必要があります。また、フォーマットの切り替え時にテレビの画面が一時的に暗くなることがあります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "가상 채널에만 적용돼요. Apple TV 설정의 콘텐츠 일치에서 일치를 허용해야 하며, 포맷이 전환될 때 TV 화면이 잠시 꺼질 수 있어요."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Taikoma tik virtualiesiems kanalams. „Apple TV“ nustatymuose parinktis „Match Content“ turi leisti derinimą, o perjungiant formatus televizoriaus ekranas gali trumpam užtemti."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Attiecas tikai uz virtuālajiem kanāliem. Apple TV iestatījumos opcijai „Match Content” ir jāatļauj saskaņošana, un, pārslēdzot formātus, televizora ekrāns uz brīdi var kļūt tukšs."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Digunakan pada saluran maya sahaja. “Padankan Kandungan” dalam Tetapan Apple TV mesti membenarkan pemadanan, dan penukaran format mungkin menyebabkan skrin TV kosong seketika."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gjelder bare virtuelle kanaler. «Tilpass innhold» i Innstillinger på Apple TV må tillate tilpasning, og når formatet byttes, kan TV-skjermen bli svart et øyeblikk."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geldt alleen voor virtuele kanalen. De instelling Match Content van de Apple TV moet afstemmen toestaan, en bij het wisselen van formaat kan het tv-beeld even zwart worden."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dotyczy tylko kanałów wirtualnych. Opcja „Dopasuj zawartość” w ustawieniach Apple TV musi zezwalać na dopasowanie, a zmiana formatu może na chwilę wygasić ekran telewizora."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aplica-se somente a canais virtuais. A opção Correspondência de Conteúdo nos Ajustes da Apple TV precisa permitir a correspondência, e a troca de formato pode deixar a tela da TV preta por um instante."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aplica-se apenas aos canais virtuais. A opção Corresponder ao conteúdo nas Definições da Apple TV tem de permitir a correspondência, e a mudança de formato pode deixar a TV momentaneamente sem imagem."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se aplică doar canalelor virtuale. Opțiunea „Potrivire conținut” din Setările Apple TV trebuie să permită potrivirea, iar schimbarea formatului poate face ca ecranul televizorului să devină negru pentru scurt timp."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Действует только для виртуальных каналов. В настройках Apple TV параметр «Соответствие контенту» должен разрешать подстройку, а при смене формата экран телевизора может ненадолго погаснуть."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Platí iba pre virtuálne kanály. Možnosť „Prispôsobiť obsahu“ v nastaveniach Apple TV musí prispôsobovanie povoliť a pri prepnutí formátu môže obraz televízora nakrátko zmiznúť."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velja samo za virtualne kanale. Možnost Match Content v nastavitvah naprave Apple TV mora dovoljevati ujemanje, ob preklopu formata pa lahko zaslon televizorja za kratek čas ostane črn."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gäller endast virtuella kanaler. ”Matcha innehåll” i Apple TV-inställningarna måste tillåta matchning, och när formatet byts kan tv:n bli svart en kort stund."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ใช้กับช่องเสมือนเท่านั้น ตัวเลือก “จับคู่เนื้อหา” ในการตั้งค่าของ Apple TV ต้องอนุญาตให้จับคู่ และการสลับรูปแบบภาพอาจทำให้ทีวีแสดงหน้าจอว่างชั่วครู่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yalnızca sanal kanallar için geçerlidir. Apple TV ayarlarındaki “İçeriği Eşleştir” seçeneği eşleştirmeye izin vermelidir; biçim değiştirmek TV ekranını kısa süreliğine karartabilir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Діє лише для віртуальних каналів. Параметр «Узгодження вмісту» в налаштуваннях Apple TV має дозволяти узгодження, а під час зміни формату екран телевізора може ненадовго згаснути."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chỉ áp dụng cho kênh ảo. “Khớp nội dung” trong Cài đặt của Apple TV phải cho phép khớp, và việc chuyển định dạng có thể khiến TV tối màn hình trong giây lát."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅适用于虚拟频道。Apple TV“设置”中的“匹配内容”必须允许匹配，且切换格式时电视可能会短暂黑屏。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "僅適用於虛擬頻道。Apple TV「設定」中的「符合內容」必須允許比對，且切換格式時電視畫面可能會短暫變黑。"
+          }
+        }
+      }
+    },
+    "settings.playback.virtualChannels.matchDynamicRange" : {
+      "comment" : "Apple TV Settings > Playback: switch to match the TV dynamic range (SDR, HDR or Dolby Vision) to the program on a virtual channel.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مطابقة النطاق الديناميكي"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Съвпадение на динамичния обхват"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajust del rang dinàmic"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přizpůsobit dynamický rozsah"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tilpas dynamikområde"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dynamikbereich anpassen"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Αντιστοίχιση δυναμικού εύρους"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Match Dynamic Range"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajustar rango dinámico"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dünaamilise ulatuse sobitamine"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dynaamisen alueen sovitus"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajuster la plage dynamique"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "התאמת הטווח הדינמי"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "डायनैमिक रेंज का मिलान"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uskladi dinamički raspon"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dinamikatartomány igazítása"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pencocokan rentang dinamis"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adatta gamma dinamica"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ダイナミックレンジに合わせる"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다이내믹 레인지 일치"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Derinti dinaminį diapazoną"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saskaņot dinamisko diapazonu"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Padanan julat dinamik"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tilpass dynamisk område"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dynamisch bereik afstemmen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dopasowanie zakresu dynamicznego"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Corresponder faixa dinâmica"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Corresponder à gama dinâmica"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Potrivirea gamei dinamice"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Подстраивать динамический диапазон"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prispôsobiť dynamický rozsah"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ujemanje dinamičnega razpona"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Matcha dynamiskt omfång"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "จับคู่ช่วงไดนามิก"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dinamik aralığı eşleştir"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Узгоджувати динамічний діапазон"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Khớp dải động"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匹配动态范围"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "符合動態範圍"
+          }
+        }
+      }
+    },
+    "settings.playback.virtualChannels.matchFrameRate" : {
+      "comment" : "Apple TV Settings > Playback: switch to match the TV refresh rate to the program on a virtual channel.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مطابقة معدل الإطارات"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Съвпадение на кадровата честота"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajust de la freqüència de fotogrames"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přizpůsobit snímkovou frekvenci"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tilpas billedfrekvens"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bildrate anpassen"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Αντιστοίχιση ρυθμού καρέ"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Match Frame Rate"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajustar frecuencia de cuadros"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kaadrisageduse sobitamine"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kuvataajuuden sovitus"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajuster la fréquence d’images"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "התאמת קצב הפריימים"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "फ़्रेम रेट का मिलान"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uskladi brzinu sličica"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Képkockasebesség igazítása"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pencocokan kecepatan bingkai"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adatta frequenza fotogrammi"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フレームレートに合わせる"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "프레임률 일치"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Derinti kadrų dažnį"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saskaņot kadru ātrumu"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Padanan kadar bingkai"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tilpass bildefrekvens"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beeldfrequentie afstemmen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dopasowanie częstotliwości klatek"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Corresponder taxa de quadros"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Corresponder à frequência de fotogramas"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Potrivirea frecvenței cadrelor"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Подстраивать частоту кадров"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prispôsobiť snímkovú frekvenciu"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ujemanje hitrosti sličic"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Matcha bildfrekvens"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "จับคู่อัตราเฟรม"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kare hızını eşleştir"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Узгоджувати частоту кадрів"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Khớp tốc độ khung hình"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匹配帧率"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "符合影格速率"
+          }
+        }
+      }
+    },
+    "settings.playback.virtualChannels.section" : {
+      "comment" : "Apple TV Settings > Playback: section heading for matching the picture format on scheduled library channels.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "القنوات الافتراضية"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Виртуални канали"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Canals virtuals"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Virtuální kanály"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Virtuelle kanaler"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Virtuelle Kanäle"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Εικονικά κανάλια"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Virtual Channels"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Canales virtuales"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Virtuaalkanalid"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Virtuaalikanavat"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chaînes virtuelles"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ערוצים וירטואליים"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "वर्चुअल चैनल"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Virtualni kanali"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Virtuális csatornák"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saluran virtual"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Canali virtuali"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バーチャルチャンネル"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "가상 채널"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Virtualieji kanalai"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Virtuālie kanāli"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saluran maya"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Virtuelle kanaler"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Virtuele kanalen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kanały wirtualne"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Canais virtuais"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Canais virtuais"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Canale virtuale"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Виртуальные каналы"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Virtuálne kanály"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Virtualni kanali"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Virtuella kanaler"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ช่องเสมือน"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sanal kanallar"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Віртуальні канали"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kênh ảo"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "虚拟频道"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "虛擬頻道"
+          }
+        }
+      }
+    },
     "settings.privacyPolicy.scanPrompt" : {
       "comment" : "Apple TV Settings: text beside the QR code that opens Silo's privacy policy (Apple TV has no web browser).",
       "extractionState" : "manual",

@@ -658,6 +658,8 @@ struct TVSettingsView: View {
             return AppLanguage.string(.settingsPlaybackVideoQualityCaption, locale: locale)
         case .playbackBufferingQualityMode:
             return AppLanguage.string(.settingsPlaybackBufferingAutoCaption, locale: locale)
+        case .channelMatchFrameRate, .channelMatchDynamicRange:
+            return AppLanguage.string(.settingsPlaybackVirtualChannelsHelp, locale: locale)
         case .playbackLiveBuffer:
             return AppLanguage.string(.settingsLiveBufferHelp, locale: locale)
         case .playbackConnectionSpeedTest:
@@ -746,6 +748,7 @@ enum TVSettingsDetailFocus: Hashable {
     case appearanceHideDescriptions
     case playbackMaxBitrate
     case playbackBufferingQualityMode
+    case channelMatchFrameRate, channelMatchDynamicRange
     case playbackLiveBuffer
     case playbackLearnedLimitReset
     case playbackConnectionSpeedTest

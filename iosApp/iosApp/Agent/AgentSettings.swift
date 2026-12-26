@@ -204,6 +204,12 @@ struct LocalSetting {
                 return true
             },
         ]
+        #if os(tvOS)
+        settings += [
+            toggle("device.channel_match_frame_rate", { player.channelMatchFrameRate }) { player.channelMatchFrameRate = $0 },
+            toggle("device.channel_match_dynamic_range", { player.channelMatchDynamicRange }) { player.channelMatchDynamicRange = $0 },
+        ]
+        #endif
         #if os(iOS)
         let downloads = DownloadSettings.shared
         settings += [
