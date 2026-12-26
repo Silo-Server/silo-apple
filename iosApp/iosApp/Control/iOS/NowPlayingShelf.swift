@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// The single now-playing accessory shown above the tab bar. Only one bar shows
-/// at a time: a TV control session takes priority over an audiobook session. Renders
-/// nothing (zero space) when neither is active.
+/// at a time: a channel playing here comes first, since this is where it is
+/// closed, then a TV control session, then an audiobook. Renders nothing (zero
+/// space) when none is active.
 struct NowPlayingShelf: View {
     var style: NowPlayingBarStyle = .card
 
@@ -12,10 +13,9 @@ struct NowPlayingShelf: View {
     @Environment(AudioPlaybackStore.self) private var audioStore
 
     #if os(iOS)
-    /// Whether a now-playing bar is showing. A TV control session takes
-    /// priority over audio.
+    /// Whether a now-playing bar is showing.
     static func hasActiveAccessory(control: SiloControlClient, audio: AudioPlaybackStore) -> Bool {
-        control.remotePlaybackEngaged || audio.player.hasActiveSession
+        LiveTVStore.shared.stream.channel != nil || control.remotePlaybackEngaged || audio.player.hasActiveSession
     }
     #endif
 
@@ -23,7 +23,9 @@ struct NowPlayingShelf: View {
         #if os(iOS)
         // Stays mounted under the full remote sheet so dismissing the sheet
         // doesn't re-insert the accessory.
-        if siloControl.remotePlaybackEngaged {
+        if LiveTVStore.shared.stream.channel != nil {
+            LiveTVMiniPlayer(style: style)
+        } else if siloControl.remotePlaybackEngaged {
             SiloControlMiniBar(controller: siloControl, style: style)
                 .animation(.snappy, value: siloControl.hasActiveSession)
                 .animation(.snappy, value: siloControl.isReconnecting)
