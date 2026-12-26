@@ -673,13 +673,11 @@ final class PlaybackMediaTransportTests: XCTestCase {
     }
 
     /// iOS keeps what mixes with other apps off the lock screen, and the
-    /// AirPlay list leaves the session mixing.
+    /// remotes leave the session mixing.
     @MainActor
-    func testATitleStartedAfterTheAirPlayListDoesNotMix() async throws {
+    func testATitleStartedAfterARemoteDoesNotMix() async throws {
         let session = AVAudioSession.sharedInstance()
-        let route = AirPlayRoute(current: { nil })
-        await route.listOpened()
-        try XCTSkipUnless(session.categoryOptions.contains(.mixWithOthers), "another engine holds the session")
+        try session.setCategory(.playback, mode: .moviePlayback, options: .mixWithOthers)
 
         let controller = try AetherPlaybackController()
         defer { controller.stop() }
@@ -688,6 +686,38 @@ final class PlaybackMediaTransportTests: XCTestCase {
         try? await controller.finishLoad(epoch)
         XCTAssertEqual(session.category, .playback)
         XCTAssertFalse(session.categoryOptions.contains(.mixWithOthers))
+    }
+
+    /// A seek that needs a new stream brings that one's timeline first. The
+    /// outgoing stream's last tick, placed on it, showed a time far off.
+    @MainActor
+    func testTheOutgoingStreamsLastTickIsNotPlacedOnTheNextOne() async throws {
+        let video = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "authored", withExtension: "mkv"))
+        let controller = try AetherPlaybackController()
+        defer { controller.stop() }
+        var ticks: [Double] = []
+        controller.onEvent = { if case .playerTime(let time) = $0.event { ticks.append(time) } }
+
+        let epoch = controller.beginLoad(
+            try AetherLoadSpec(offlineURL: video, startPosition: 0, audioOnly: false), shouldPlayWhenReady: false)
+        controller.clockTicked(48)
+        XCTAssertEqual(ticks, [])
+        try await controller.finishLoad(epoch)
+        ticks = []
+        controller.clockTicked(0.5)
+        XCTAssertEqual(ticks, [0.5])
+    }
+
+    /// With no other app playing, a device is chosen as one for films.
+    @MainActor
+    func testTheAirPlayListIsForFilmsWithNoOtherAppPlaying() async throws {
+        let session = AVAudioSession.sharedInstance()
+        try XCTSkipIf(session.isOtherAudioPlaying)
+        try session.setCategory(.playback, mode: .default, options: .mixWithOthers)
+        await AirPlayRoute(current: { nil }).listOpened()
+        try XCTSkipUnless(session.mode == .moviePlayback, "another engine holds the session")
+        XCTAssertFalse(session.categoryOptions.contains(.mixWithOthers))
+        XCTAssertEqual(session.routeSharingPolicy, .longFormVideo)
     }
 
     /// Looking at the system's list with a TV already on starts nothing.

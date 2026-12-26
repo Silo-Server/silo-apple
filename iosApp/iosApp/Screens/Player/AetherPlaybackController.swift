@@ -2,6 +2,7 @@ import AetherEngine
 import AVFoundation
 import Combine
 import Foundation
+import OSLog
 #if os(iOS) || os(tvOS)
 import MediaPlayer
 import UIKit
@@ -203,6 +204,12 @@ final class AetherPlaybackController {
         didSet { if isRestoringTransport != oldValue { publish(.transportIntentChanged) } }
     }
     private var transportObservations: [NSKeyValueObservation] = []
+    private static let logger = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "org.siloserver.silo", category: "AetherPlayback"
+    )
+    private var receiverClockTask: Task<Void, Never>?
+    /// Within one load.
+    private var receiverClockRestarts = 0
     private var itemStallSubscription: AnyCancellable?
     private var itemErrorSubscription: AnyCancellable?
 
@@ -412,6 +419,7 @@ final class AetherPlaybackController {
         itemClock = AetherItemClock()
         preparedStop = nil
         hasCommittedActiveLoad = false
+        receiverClockRestarts = 0
         activeSpec = spec
         applyBackgroundPlaybackPreference()
         appliedRequestHeaders = spec.options.httpHeaders
@@ -1442,10 +1450,7 @@ final class AetherPlaybackController {
             .store(in: &subscriptions)
 
         engine.clock.$currentTime
-            .sink { [weak self] time in
-                self?.syncClockTicked(time)
-                self?.publish(.playerTime(time))
-            }
+            .sink { [weak self] time in self?.clockTicked(time) }
             .store(in: &subscriptions)
 
         engine.$duration
@@ -1710,11 +1715,15 @@ final class AetherPlaybackController {
     private func bindNativeTransport(to player: AVPlayer?) {
         transportObservations.forEach { $0.invalidate() }
         transportObservations = []
-        defer { publish(.nativeTransportChanged) }
+        defer {
+            watchReceiverClock()
+            publish(.nativeTransportChanged)
+        }
         guard let player else { return }
         let changed: (AVPlayer) -> Void = { [weak self] player in
             Task { @MainActor [weak self, weak player] in
                 guard let self, let player, self.observedPlayer === player else { return }
+                self.watchReceiverClock()
                 self.publish(.nativeTransportChanged)
             }
         }
@@ -1723,6 +1732,53 @@ final class AetherPlaybackController {
             player.observe(\.reasonForWaitingToPlay, options: [.new]) { player, _ in changed(player) },
             player.observe(\.currentItem, options: [.new]) { player, _ in changed(player) },
         ]
+    }
+
+    /// AVPlayer can wait for good while a receiver plays: after AirPlay drops
+    /// and comes back as an item starts, which iOS does to a TV that was not
+    /// chosen as one for films, and after a TV is chosen in the player. The
+    /// clock then stands still here, and with it the position, the controls
+    /// and the lock screen. Play it again: the receiver keeps its item and
+    /// its place.
+    private func watchReceiverClock() {
+        guard observedPlayer?.timeControlStatus == .waitingToPlayAtSpecifiedRate,
+              activeSpec?.isForReceiver == true else {
+            receiverClockTask?.cancel()
+            receiverClockTask = nil
+            return
+        }
+        guard receiverClockTask == nil else { return }
+        receiverClockTask = Task { @MainActor [weak self] in
+            var stoodFor = 0
+            while true {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, let self else { return }
+                stoodFor = self.receiverClockStandsStill ? stoodFor + 1 : 0
+                guard stoodFor >= 3, self.receiverClockRestarts < 3 else { continue }
+                stoodFor = 0
+                self.receiverClockRestarts += 1
+                Self.logger.info("The receiver plays and the clock here stands still: playing again (\(self.receiverClockRestarts, privacy: .public))")
+                self.engine.pause()
+                self.engine.play()
+            }
+        }
+    }
+
+    private var receiverClockStandsStill: Bool {
+        guard hasCommittedActiveLoad, shouldPlayWhenReady, !isInterrupted, isOnExternalScreen,
+              let player = observedPlayer, player.timeControlStatus == .waitingToPlayAtSpecifiedRate,
+              let item = player.currentItem else { return false }
+        // Not while the receiver itself runs out of media.
+        return item.status == .readyToPlay && item.isPlaybackLikelyToKeepUp
+    }
+
+    /// A load brings its timeline before the engine lets go of the outgoing
+    /// stream. That one's last ticks say nothing about a place on the new one.
+    /// Internal for tests.
+    func clockTicked(_ time: Double) {
+        syncClockTicked(time)
+        guard hasCommittedActiveLoad else { return }
+        publish(.playerTime(time))
     }
 
     private func bindItemStalls(to item: AVPlayerItem?) {

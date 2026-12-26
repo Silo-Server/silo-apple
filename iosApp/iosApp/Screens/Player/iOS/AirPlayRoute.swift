@@ -61,14 +61,21 @@ final class AirPlayRoute {
     }
 
     /// iOS tells the route only to an app with an active audio session. With
-    /// nothing playing here this activates one that mixes, so another app's
-    /// music goes on, and leaves it to the playback that follows.
+    /// nothing playing here this activates one and leaves it to the playback
+    /// that follows. It is one for films: iOS keeps a TV chosen with any other
+    /// apart, and moves it over as the title starts, which drops AirPlay for
+    /// a moment. Only that other kind can mix, so that is what it is while
+    /// another app plays, whose music then goes on.
     private func refresh() async {
         if current() == nil, AetherAudioSessionOwnership.canReleaseSharedSession(excluding: claim) {
             // Off the main actor: the system can take its time to answer.
             await Task.detached {
                 let session = AVAudioSession.sharedInstance()
-                try? session.setCategory(.playback, mode: .moviePlayback, options: .mixWithOthers)
+                let mixes = session.isOtherAudioPlaying
+                try? session.setCategory(
+                    .playback, mode: .moviePlayback, policy: mixes ? .default : .longFormVideo,
+                    options: mixes ? .mixWithOthers : []
+                )
                 try? session.setActive(true)
             }.value
         }
