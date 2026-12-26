@@ -1383,7 +1383,13 @@ class PlayerViewModel {
     /// streams, on a device that may use the regular path. The receiver
     /// fetches the media itself, so a download has nothing to give it.
     var supportsExternalPlayback: Bool {
-        activePreparedProtocolV3 != nil && DirectConnections.shared.connectionPath != .directOnly
+        activePreparedProtocolV3 != nil && canHandOffVideo
+    }
+
+    /// A receiver controls its own seeks, which could take a channel past
+    /// its live point or a party away from its room.
+    private var canHandOffVideo: Bool {
+        !isLiveChannelPlayback && !isWatchPartyPlayback && DirectConnections.shared.connectionPath != .directOnly
     }
     #if os(iOS)
     private var isPlayerPresentationVisible = false
@@ -2735,7 +2741,7 @@ class PlayerViewModel {
             }
             currentTime = movieTime
             sourceWatch.observePlayhead(movieTime, hasMediaAhead: engineHasMediaAhead)
-            leaveReceiverStreamOnSpeaker()
+            leaveReceiverStreamOnSpeaker(at: .now)
             updateNextUpPresentation(for: movieTime)
             syncIntroSkipPrompt()
             // Not `movieTime`: an intro skip just above may have moved the
@@ -4514,6 +4520,8 @@ class PlayerViewModel {
         return remaining <= Self.nearEndPlaybackErrorThresholdSeconds || progress >= 0.985
     }
 
+    /// First-frame catalog work can run again for the same title. The load
+    /// already decided which viewer choices to keep.
     private func loadNextUpCandidate(for detail: WatchDetail) {
         guard !isWatchPartyPlayback, !isLiveChannelPlayback else { return }
         nextUpLookupTask?.cancel()
@@ -4521,8 +4529,6 @@ class PlayerViewModel {
         nextUpEpisode = nil
         nextUpLookupError = nil
         isLoadingNextUpEpisode = false
-        nextUpAutoplayCancelled = false
-        nextUpPromptDismissed = false
         cancelNextUpCountdown()
 
         // A shuffle replaces the series order: the server picks what follows.
@@ -4829,23 +4835,18 @@ class PlayerViewModel {
             updateNextUpCountdownForActivePlayback(at: movieTime)
             return
         }
-        guard shouldShowNextUpBeforeEnd(at: movieTime) else {
+        // A temporarily empty catalog during a handoff is not a seek back.
+        guard PlayerNextUpCompletionPolicy.isInPromptWindow(
+            currentTime: movieTime,
+            duration: duration,
+            promptSeconds: settings.nextUpPromptSeconds
+        ) else {
             nextUpPromptDismissed = false
             return
         }
-        guard !nextUpPromptDismissed else { return }
+        guard !nextUpPromptDismissed, canShowNextUpScreen,
+              !closesAtEndInsteadOfNextUp, nextShufflePart == nil else { return }
         beginNextUpPostroll(videoEnded: false, source: .automatic)
-    }
-
-    private func shouldShowNextUpBeforeEnd(at movieTime: Double) -> Bool {
-        canShowNextUpScreen
-            && closesAtEndInsteadOfNextUp == false
-            && nextShufflePart == nil
-            && PlayerNextUpCompletionPolicy.isInPromptWindow(
-                currentTime: movieTime,
-                duration: duration,
-                promptSeconds: settings.nextUpPromptSeconds
-            )
     }
 
     func showNextUpNow() {
@@ -4889,7 +4890,7 @@ class PlayerViewModel {
         showControls = false
         activeNotice = nil
         isHUDPresented = false
-        if !wasShowingBeforeEnd && !videoEnded {
+        if !wasShowingBeforeEnd && !videoEnded && source != .automatic {
             nextUpAutoplayCancelled = false
         }
         if videoEnded,
@@ -7063,6 +7064,7 @@ class PlayerViewModel {
         currentWatchDetail = nil
         currentSelectedVersion = nil
         activePreparedProtocolV3 = nil
+        receiverStreamHereSince = nil
         autoSkippedCreditsKeys = []
         didSkipCreditsToEnd = false
         selectedAudioId = nil
@@ -7327,8 +7329,6 @@ class PlayerViewModel {
         let continuesResumeAfterEnd = pendingResumeAfterEndPosition != nil
             && (origin == .reconnect || origin == .recovery || origin == .handoff)
             && lastLoadRequest?.contentId == request.contentId
-        let resumesAfterEnd = origin == .resumeAfterEnd || continuesResumeAfterEnd
-        let carriedViewerChoices = resumesAfterEnd ? viewerChoices : nil
         recordCurrentPlaybackMutation()
         let pendingNaturalEndProgressTask = naturalEndProgressTask
         naturalEndProgressTask = nil
@@ -7354,6 +7354,10 @@ class PlayerViewModel {
         // its end, and a recap the viewer went back to watch is not skipped
         // again.
         let isNewContent = lastLoadRequest.map { !request.repeats($0) } ?? true
+        // The receiver handoff, its retry and any recovery still play the
+        // same item. A replay from the beginning or an autoplay starts over.
+        let continuesViewing = !isNewContent && !request.startFromBeginning && origin != .autoplay
+        let carriedViewerChoices = continuesViewing ? viewerChoices : nil
         let isSwitchingContent = lastLoadRequest != nil && isNewContent
         if isNewContent {
             nowPlaying.setArtworkURL(nil)
@@ -7934,7 +7938,7 @@ class PlayerViewModel {
         } else {
             networkQuality?.sessionStarted(tier: networkTier, keepsViewerPick: keepsViewerPick)
         }
-        let forReceiver = playsOnReceiver(airPlayRoute: Self.routeMayBeReceiver)
+        let forReceiver = playsOnReceiver
         // This device does not see how the receiver's own stream arrives.
         let bufferingQualityMode = forReceiver ? .never : settings.bufferingQualityMode
         let preparation = watchPartyAdapter?.preparation
@@ -12039,16 +12043,13 @@ class PlayerViewModel {
     /// (``PlaybackTransportChoice/forStart(watchParty:airPlayRoute:directOnly:channel:)``).
     private var mediaTransportChoice: PlaybackTransportChoice {
         .forStart(
-            watchParty: isWatchPartyPlayback, airPlayRoute: Self.audioRouteIsAirPlay,
+            watchParty: isWatchPartyPlayback, airPlayRoute: airPlayRouteID() != nil,
             directOnly: DirectConnections.shared.connectionPath == .directOnly, channel: isLiveChannelPlayback)
     }
 
-    /// Whether the audio route is one an AirPlay receiver may take the video
-    /// over on. Only an iPhone or iPad hands video to a receiver; an Apple
-    /// TV with AirPlay speakers still plays the video itself.
-    private static var audioRouteIsAirPlay: Bool { airPlayRouteID != nil }
-
-    private static var airPlayRouteID: String? {
+    /// Only an iPhone or iPad hands video to a receiver. An Apple TV with
+    /// AirPlay speakers still plays the video itself. Settable for tests.
+    @ObservationIgnored var airPlayRouteID: () -> String? = {
         #if os(iOS)
         AVAudioSession.sharedInstance().currentRoute.outputs.first { $0.portType == .airPlay }?.uid
         #else
@@ -12060,31 +12061,32 @@ class PlayerViewModel {
     /// a TV alike, and only playing shows whether the video leaves the device.
     private static var speakerRouteIDs: Set<String> = []
 
-    /// The audio route is AirPlay, and not to a known speaker.
-    private static var routeMayBeReceiver: Bool {
-        airPlayRouteID.map { !speakerRouteIDs.contains($0) } ?? false
+    /// Shared by initial starts and route changes. Internal for tests.
+    var playsOnReceiver: Bool {
+        guard canHandOffVideo, let route = airPlayRouteID() else { return false }
+        return !Self.speakerRouteIDs.contains(route)
     }
 
     /// Since when a stream meant for a receiver has played on this device's
     /// own screen.
-    @ObservationIgnored private var receiverStreamHereSince: ContinuousClock.Instant?
+    @ObservationIgnored private var receiverStreamHereSince: (route: String, since: ContinuousClock.Instant)?
 
     /// Returns to this device's own stream when the AirPlay route is a
     /// speaker. A receiver takes the video before it plays, so a stream that
     /// has played here for a few seconds has none.
-    private func leaveReceiverStreamOnSpeaker() {
-        guard activePreparedProtocolV3?.isForReceiver == true, isPlaying,
+    func leaveReceiverStreamOnSpeaker(at now: @autoclosure () -> ContinuousClock.Instant) {
+        guard activePreparedProtocolV3?.isForReceiver == true, isPlaying, canHandOffVideo,
               !aetherPlaybackController.isOnExternalScreen,
-              let route = Self.airPlayRouteID else {
+              let route = airPlayRouteID() else {
             receiverStreamHereSince = nil
             return
         }
-        let now = ContinuousClock.now
-        guard let since = receiverStreamHereSince else {
-            receiverStreamHereSince = now
+        let instant = now()
+        guard let observation = receiverStreamHereSince, observation.route == route else {
+            receiverStreamHereSince = (route, instant)
             return
         }
-        guard now - since >= .seconds(4) else { return }
+        guard instant - observation.since >= .seconds(4) else { return }
         receiverStreamHereSince = nil
         Self.speakerRouteIDs.insert(route)
         followReceiver()
@@ -12240,21 +12242,22 @@ class PlayerViewModel {
     /// (``answerDeferredDirectPlanAction()``). False when nothing started.
     /// Internal for tests.
     @discardableResult
-    func followReceiver(airPlayRoute: Bool? = nil) -> Bool {
+    func followReceiver() -> Bool {
         guard freshLoadTask == nil, protocolV3ReplanTask == nil,
-              !isDisposed, !isWatchPartyPlayback, !reconnectCycle.isActive, !hasReachedEndOfFile,
-              let playing = activePreparedProtocolV3,
-              playing.isForReceiver != playsOnReceiver(airPlayRoute: airPlayRoute ?? Self.routeMayBeReceiver)
+              !isDisposed, !reconnectCycle.isActive, !hasReachedEndOfFile,
+              let playing = activePreparedProtocolV3, playing.isForReceiver != playsOnReceiver
         else { return false }
+        guard startAgainInPlace() else { return false }
         Self.logger.info("Starting the title again for \(playing.isForReceiver ? "this device" : "an AirPlay receiver", privacy: .public)")
-        return startAgainInPlace()
+        return true
     }
 
     /// The same title from where it is, with the tracks chosen now, on a new
     /// session. Never for a session an administrator ended or a stop is
     /// closing: the load would also cancel that stop's pending dismiss.
     private func startAgainInPlace() -> Bool {
-        guard !serverEndedSessionHandled, !isClosingForRemoteStop,
+        guard !isLiveChannelPlayback, !isWatchPartyPlayback,
+              !serverEndedSessionHandled, !isClosingForRemoteStop,
               let request = makeRecoveryLoadRequest() else { return false }
         beginFreshLoad(
             request: request,
@@ -12266,12 +12269,6 @@ class PlayerViewModel {
             origin: .handoff
         )
         return true
-    }
-
-    /// Whether a start is for an AirPlay receiver. A Direct-only device has no
-    /// regular path to give one, and a Watch Party plays on its own screen.
-    private func playsOnReceiver(airPlayRoute: Bool) -> Bool {
-        airPlayRoute && !isWatchPartyPlayback && DirectConnections.shared.connectionPath != .directOnly
     }
 
     /// A replan and a same-plan reload (including a gateway reopen) release
@@ -14232,8 +14229,13 @@ extension PlayerViewModel {
     /// as `owner` over `localRoute`.
     func installPlayingProtocolV3(
         watchDetail: WatchDetail, prepared: PreparedPlaybackV3,
-        owner: CapturedOrdinaryRequestAuth? = nil, localRoute: LocalRoute? = nil
+        owner: CapturedOrdinaryRequestAuth? = nil, localRoute: LocalRoute? = nil,
+        awaitingFirstFrame: Bool = false
     ) {
+        if awaitingFirstFrame {
+            activeAetherLoadEpoch = aetherPlaybackController.activeLoadEpoch
+            pendingStartupCatalogDetail = watchDetail
+        }
         currentWatchDetail = watchDetail
         activePreparedProtocolV3 = prepared
         streamOwner = owner

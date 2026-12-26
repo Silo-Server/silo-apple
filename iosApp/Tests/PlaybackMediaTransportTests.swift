@@ -415,7 +415,8 @@ final class PlaybackMediaTransportTests: XCTestCase {
     @MainActor
     private func playPlan(
         on model: PlayerViewModel, gateway: Bool = false, localRoute: LocalRoute? = nil,
-        accountSetTo path: DirectConnectionPath = .directOnly, forReceiver: Bool = false
+        accountSetTo path: DirectConnectionPath = .directOnly, forReceiver: Bool = false,
+        awaitingFirstFrame: Bool = false
     ) throws {
         let account = AccountSelection(serverId: "server-\(UUID().uuidString)", localAccountId: "local")
         DirectConnectionPathStore().set(path, for: account)
@@ -435,10 +436,11 @@ final class PlaybackMediaTransportTests: XCTestCase {
                 requiresHTTP11: false),
             isForReceiver: forReceiver)
         model.installPlayingProtocolV3(
-            watchDetail: try watchDetail(), prepared: prepared, owner: owner, localRoute: localRoute)
+            watchDetail: try watchDetail(), prepared: prepared, owner: owner, localRoute: localRoute,
+            awaitingFirstFrame: awaitingFirstFrame)
         model.adoptBufferingPlan(prepared, sessionId: "session", activeQualityId: "auto")
-        // This fixture skips the first frame that normally clears the loading indicator.
-        model.isLoading = false
+        // Most fixtures skip the first frame that clears the loading indicator.
+        model.isLoading = awaitingFirstFrame
     }
 
     /// The device is set to Direct only while a plan from the saved address
@@ -494,7 +496,8 @@ final class PlaybackMediaTransportTests: XCTestCase {
             try playPlan(on: model, gateway: !playingOnReceiver, accountSetTo: .automatic, forReceiver: playingOnReceiver)
             model.hasReachedEndOfFile = ended
             if stopped { model.leaveServerEndedSession(reason: .administrator) }
-            return model.followReceiver(airPlayRoute: airPlayRoute)
+            model.airPlayRouteID = { airPlayRoute ? "tv" : nil }
+            return model.followReceiver()
         }
         XCTAssertTrue(try follows(playingOnReceiver: false, airPlayRoute: true))
         XCTAssertTrue(try follows(playingOnReceiver: true, airPlayRoute: false))
@@ -503,6 +506,114 @@ final class PlaybackMediaTransportTests: XCTestCase {
         XCTAssertFalse(try follows(playingOnReceiver: false, airPlayRoute: true, ended: true))
         XCTAssertFalse(try follows(playingOnReceiver: false, airPlayRoute: true, stopped: true),
                        "a session an administrator ended stays ended")
+    }
+
+    @MainActor
+    func testChannelDoesNotHandOffOrTeachTheNextFilmThatTheTVIsASpeaker() throws {
+        let route = UUID().uuidString
+        let request = PlayerViewModel.LoadRequest(
+            contentId: "movie-1", preferredFileId: nil, preferredAudioTrackIndex: nil,
+            preferredSubtitleTrackIndex: nil, preferredSidecarSubtitleTrackId: nil, startFromBeginning: false)
+        let channel = PlayerViewModel()
+        defer { channel.cleanup() }
+        let session = LiveChannelSession(channelId: "channel", dependencies: .init(
+            tune: LiveTVTuneStub([{ nil }]).tune, isNotFound: { _ in false },
+            channel: { _ in nil }, neighbour: { _, _ in nil },
+            storedLastChannelId: { nil }, rememberChannel: { _ in }, noteAnswer: { _ in },
+            scheduler: LiveTVManualScheduler()
+        ))
+        channel.prepareLiveChannel(session: session)
+        channel.lastLoadRequest = request
+        channel.airPlayRouteID = { route }
+        XCTAssertFalse(channel.playsOnReceiver)
+        try playPlan(on: channel, accountSetTo: .automatic)
+        XCTAssertFalse(channel.supportsExternalPlayback)
+        XCTAssertFalse(channel.followReceiver())
+
+        // Even a stale receiver plan must not train the shared speaker cache.
+        try playPlan(on: channel, accountSetTo: .automatic, forReceiver: true)
+        channel.isPlaying = true
+        let start = ContinuousClock.now
+        channel.leaveReceiverStreamOnSpeaker(at: start)
+        channel.leaveReceiverStreamOnSpeaker(at: start + .seconds(5))
+        XCTAssertFalse(channel.isLoading)
+
+        let film = PlayerViewModel()
+        defer { film.cleanup() }
+        film.lastLoadRequest = request
+        film.airPlayRouteID = { route }
+        XCTAssertTrue(film.playsOnReceiver)
+        try playPlan(on: film, gateway: true, accountSetTo: .automatic)
+        XCTAssertTrue(film.supportsExternalPlayback)
+        XCTAssertTrue(film.followReceiver())
+    }
+
+    @MainActor
+    func testSpeakerDetectionNeedsFourSecondsOnOneRoute() throws {
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        try playPlan(on: model, accountSetTo: .automatic, forReceiver: true)
+        model.isPlaying = true
+        let first = UUID().uuidString, second = UUID().uuidString
+        let start = ContinuousClock.now
+        model.airPlayRouteID = { first }
+        model.leaveReceiverStreamOnSpeaker(at: start)
+        model.airPlayRouteID = { second }
+        model.leaveReceiverStreamOnSpeaker(at: start + .seconds(5))
+        XCTAssertTrue(model.playsOnReceiver)
+        model.leaveReceiverStreamOnSpeaker(at: start + .seconds(9))
+        XCTAssertFalse(model.playsOnReceiver)
+        model.airPlayRouteID = { first }
+        XCTAssertTrue(model.playsOnReceiver)
+    }
+
+    @MainActor
+    func testHandoffKeepsNextUpChoicesThroughTheReplacementFirstFrame() throws {
+        for onReceiver in [false, true] {
+            let model = PlayerViewModel()
+            defer { model.cleanup() }
+            model.lastLoadRequest = .init(
+                contentId: "movie-1", preferredFileId: nil, preferredAudioTrackIndex: nil,
+                preferredSubtitleTrackIndex: nil, preferredSidecarSubtitleTrackId: nil, startFromBeginning: false)
+            try playPlan(on: model, accountSetTo: .automatic, forReceiver: onReceiver)
+            let controller = model.aetherPlaybackController
+            let spec = try AetherLoadSpec(offlineURL: URL(fileURLWithPath: "/tmp/movie.mkv"), startPosition: 0, audioOnly: false)
+            controller.beginLoad(spec)
+            model.duration = 3_600
+            model.currentTime = 3_599
+            model.isPlaying = true
+            if onReceiver {
+                model.cancelNextUpAutoPlay()
+            } else {
+                XCTAssertTrue(model.keepWatchingCurrentEpisode())
+            }
+            let choices = model.viewerChoices
+            XCTAssertTrue(choices.nextUpAutoplayCancelled)
+            XCTAssertEqual(choices.nextUpPromptDismissed, !onReceiver)
+            model.airPlayRouteID = { onReceiver ? nil : "tv" }
+            XCTAssertTrue(model.followReceiver())
+            XCTAssertEqual(model.viewerChoices, choices)
+
+            let epoch = controller.beginLoad(spec)
+            try playPlan(on: model, accountSetTo: .automatic, forReceiver: !onReceiver, awaitingFirstFrame: true)
+            controller.onEvent?(.init(epoch: epoch, event: .firstFrame))
+            XCTAssertFalse(model.isLoading)
+            XCTAssertTrue(model.isLoadingNextUpOnDeck)
+            XCTAssertEqual(model.viewerChoices, choices)
+            if PlayerSettings.shared.nextUpPromptSeconds > 0 {
+                model.isLoadingNextUpOnDeck = false
+                controller.onEvent?(.init(epoch: epoch, event: .playerTime(3_599)))
+                XCTAssertEqual(model.viewerChoices, choices)
+                model.isLoadingNextUpOnDeck = true
+                controller.onEvent?(.init(epoch: epoch, event: .playerTime(3_599)))
+                XCTAssertEqual(model.viewerChoices, choices)
+                XCTAssertEqual(model.showNextUpScreen, onReceiver && PlayerSettings.shared.showsNextUp)
+            }
+
+            model.loadAndPlay(contentId: "movie-2", startFromBeginning: false)
+            XCTAssertFalse(model.viewerChoices.nextUpAutoplayCancelled)
+            XCTAssertFalse(model.viewerChoices.nextUpPromptDismissed)
+        }
     }
 
     /// The start for the other screen fails, here for want of a server. The
@@ -516,12 +627,16 @@ final class PlaybackMediaTransportTests: XCTestCase {
                 contentId: "title", preferredFileId: nil, preferredAudioTrackIndex: nil,
                 preferredSubtitleTrackIndex: nil, preferredSidecarSubtitleTrackId: nil, startFromBeginning: false)
             try playPlan(on: model, gateway: !playingOnReceiver, accountSetTo: .automatic, forReceiver: playingOnReceiver)
-            XCTAssertTrue(model.followReceiver(airPlayRoute: !playingOnReceiver))
+            model.airPlayRouteID = { playingOnReceiver ? nil : "tv" }
+            model.cancelNextUpAutoPlay()
+            XCTAssertTrue(model.followReceiver())
             for _ in 0..<1_800 where model.error == nil {
                 try? await Task.sleep(for: .milliseconds(10))
             }
             XCTAssertNotNil(model.error)
             XCTAssertTrue(model.errorIsRetryable)
+            model.retry()
+            XCTAssertTrue(model.viewerChoices.nextUpAutoplayCancelled)
         }
     }
 
@@ -790,7 +905,8 @@ final class PlaybackMediaTransportTests: XCTestCase {
             .forStart(watchParty: false, airPlayRoute: airPlay, directOnly: false, channel: true)
         }
         XCTAssertEqual(start(), .advisedNow)
-        XCTAssertEqual(start(airPlay: true), .fixed(.regular))
+        XCTAssertEqual(start(airPlay: true), .advisedNow)
+        XCTAssertEqual(PlaybackTransportChoice.forReplan(viewerAsked: true, watchParty: false, start: start(airPlay: true)), .advisedNow)
         XCTAssertEqual(PlaybackTransportChoice.forReplan(viewerAsked: true, watchParty: false, start: start()), .advisedNow)
     }
 

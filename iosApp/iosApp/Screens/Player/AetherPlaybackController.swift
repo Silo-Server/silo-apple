@@ -1787,9 +1787,8 @@ final class AetherPlaybackController {
     /// A display on a cable. Its sound may go elsewhere, such as to Bluetooth
     /// headphones, so the audio route alone does not tell. Screen mirroring
     /// over AirPlay also connects a screen, and takes the sound with it.
-    private static var hasCabledDisplay: Bool {
-        UIScreen.screens.count > 1
-            && !AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay }
+    nonisolated static func hasCabledDisplay(screenCount: Int, audioPorts: [AVAudioSession.Port]) -> Bool {
+        screenCount > 1 && !audioPorts.contains(.airPlay)
     }
     #endif
 
@@ -1802,7 +1801,10 @@ final class AetherPlaybackController {
         switch engine.videoRoute {
         case .loopback:
             #if os(iOS)
-            return Self.hasCabledDisplay
+            return Self.hasCabledDisplay(
+                screenCount: UIScreen.screens.count,
+                audioPorts: AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType)
+            )
             #elseif os(macOS)
             return false
             #else
