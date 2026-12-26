@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 import XCTest
 @testable import Silo
@@ -499,6 +500,35 @@ final class SubtitleMoveSessionTests: XCTestCase {
             XCTAssertEqual(player.subtitleMoveAvailability, expected, codec)
         }
     }
+
+    #if os(iOS) || os(tvOS)
+    /// Every Apple TV sends its sound over HDMI, and a phone may send only
+    /// its sound to a speaker over AirPlay. Both still draw the subtitles.
+    func testOnlyAPictureOnAnotherDeviceStopsAMove() async throws {
+        final class AirPlayVideo: AVPlayer { override var isExternalPlaybackActive: Bool { true } }
+        let harness = try await movableHarness()
+        let player = PlayerViewModel(settings: harness.settings)
+        defer { player.cleanup() }
+        player.isLoading = false
+        player.selectedSubtitleId = 1
+        func play(_ native: AVPlayer, over port: AVAudioSession.Port) {
+            player.aetherPlaybackController.applyExternalPlayback(
+                output: AetherSyncOutput(player: native, ports: [port]), hasPlayer: true, routeIsActive: true
+            )
+        }
+        play(AVPlayer(), over: .HDMI)
+        XCTAssertEqual(player.subtitleMoveAvailability, .available)
+        player.beginMovingSubtitles()
+        XCTAssertNotNil(player.subtitleMove)
+        play(AVPlayer(), over: .airPlay)
+        XCTAssertTrue(player.canKeepMovingSubtitles, "only the sound moved")
+        play(AirPlayVideo(), over: .airPlay)
+        XCTAssertFalse(player.canKeepMovingSubtitles)
+        XCTAssertEqual(player.subtitleMoveAvailability, .fixedOutput)
+        play(AVPlayer(), over: .airPlay)
+        XCTAssertEqual(player.subtitleMoveAvailability, .available, "the picture is back")
+    }
+    #endif
 
     func testThePlaceIsNamedInTheLanguagesDigits() {
         let arabic = Locale(identifier: "ar")

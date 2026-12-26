@@ -1802,27 +1802,35 @@ final class AetherPlaybackController {
         #if os(iOS) || os(tvOS)
         let ports = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType)
         let isExternalOutputRoute = ports.contains(.airPlay) || ports.contains(.HDMI)
-        syncOutput = AetherSyncOutput(player: player, ports: ports)
+        let output = AetherSyncOutput(player: player, ports: ports)
         #else
         let isExternalOutputRoute = false
-        syncOutput = AetherSyncOutput(player: player)
+        let output = AetherSyncOutput(player: player)
         #endif
         let isNativeVideoRoute = engine.videoRoute == .loopback
             || engine.videoRoute == .remoteBypass
-        let routeIsActive = playerIsActive
-            || (isNativeVideoRoute && isExternalOutputRoute)
+        applyExternalPlayback(
+            output: output, hasPlayer: player != nil,
+            routeIsActive: playerIsActive || (isNativeVideoRoute && isExternalOutputRoute)
+        )
+    }
+
+    /// Internal so tests can stand in for an HDMI or AirPlay output, which no
+    /// simulator has.
+    func applyExternalPlayback(output: AetherSyncOutput, hasPlayer: Bool, routeIsActive: Bool) {
+        let pictureMoved = syncOutput.showsPictureElsewhere != output.showsPictureElsewhere
+        syncOutput = output
         let allowed = Self.externalPlaybackAllowed(
             activePolicy: externalPlaybackIsReceiverFetchable,
             preservedReplacementPolicy: replacementExternalPlaybackPolicy,
             preservedPolicyIsReceiverSafe: preservedReplacementPolicyIsReceiverSafe
         )
-        let supported = player != nil && (allowed || routeIsActive)
-        let routeChanged = isExternalPlaybackActive != routeIsActive
+        let supported = hasPlayer && (allowed || routeIsActive)
         isExternalPlaybackActive = routeIsActive
         #if os(macOS)
         refreshDisplaySleepPrevention()
         #endif
-        guard supported != lastExternalPlaybackSupport || routeChanged else { return }
+        guard supported != lastExternalPlaybackSupport || pictureMoved else { return }
         lastExternalPlaybackSupport = supported
         onControllerEvent?(.externalPlaybackChanged(supported: supported))
     }

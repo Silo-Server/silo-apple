@@ -1392,7 +1392,8 @@ class PlayerViewModel {
     /// Header-authenticated remote HLS remains false because the receiver
     /// cannot reproduce the sender's AVURLAsset request headers.
     private(set) var supportsExternalPlayback = false
-    /// Whether the picture is on an AirPlay receiver.
+    /// Whether another device shows the picture. Sound over HDMI or AirPlay
+    /// does not count: this device still draws the picture and the subtitles.
     private(set) var isPictureElsewhere = false
     #if os(iOS)
     private var isPlayerPresentationVisible = false
@@ -2817,7 +2818,7 @@ class PlayerViewModel {
             refreshPlaybackStats(force: true)
         case .externalPlaybackChanged(let supported):
             supportsExternalPlayback = supported
-            isPictureElsewhere = aetherPlaybackController.isExternalPlaybackActive
+            isPictureElsewhere = aetherPlaybackController.syncOutput.showsPictureElsewhere
             refreshPlaybackStats(force: true)
         }
     }
