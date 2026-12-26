@@ -336,6 +336,7 @@ final class AetherPlaybackController {
     /// AirPlay route before the successor load completes its own handoff.
     private var replacementExternalPlaybackPolicy: Bool?
     private var lastExternalPlaybackSupport = false
+    private var wasOnExternalScreen = false
     /// Whether the picture is on an AirPlay receiver rather than this
     /// display; read by the macOS display-sleep rule.
     private(set) var isExternalPlaybackActive = false
@@ -1877,8 +1878,9 @@ final class AetherPlaybackController {
         #if os(macOS)
         refreshDisplaySleepPrevention()
         #endif
-        guard supported != lastExternalPlaybackSupport else { return }
+        guard supported != lastExternalPlaybackSupport || playerIsActive != wasOnExternalScreen else { return }
         lastExternalPlaybackSupport = supported
+        wasOnExternalScreen = playerIsActive
         onControllerEvent?(.externalPlaybackChanged)
     }
 
