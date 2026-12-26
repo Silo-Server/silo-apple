@@ -34,9 +34,10 @@ class ProfileSelectionViewModel {
     var rememberOffer: UserProfile?
 
     private let auth = AuthService.shared
-    private let launchPreferences = ProfileLaunchPreferences.shared
+    private let launchPreferences: ProfileLaunchPreferences
 
-    init() {
+    init(launchPreferences: ProfileLaunchPreferences = .shared) {
+        self.launchPreferences = launchPreferences
         let account = AuthService.shared.activeAccount
         if let cached: [UserProfile] = ResponseCache.shared.get(CacheKey.profiles) {
             profiles = cached
@@ -187,28 +188,32 @@ class ProfileSelectionViewModel {
             pin: pin,
             requiresPIN: profile.hasPin
         )
-        #if os(iOS)
+        guard router.canOpenHome(fromPicker: picker) else { return }
         // Identity is committed at this point, so reveal Home immediately.
         // Optional settings and content warm-up must never hold the profile
         // card on screen behind a slow server request: the cover waits for
-        // the first screen only briefly.
+        // the first screen only briefly. The settings only get a head start,
+        // because until they arrive a title page picks its file with the
+        // quality this device last saved for the profile. Home's rows come
+        // next, because a profile new to this device has none to show.
+        let finishCheck = profile.hasPin ? nil : router.beginPickedAccountCheck()
+        await HTTPClient.startAhead {
+            await PlayerSettings.shared.refreshFromServer()
+            finishCheck?()
+        }
         guard router.canOpenHome(fromPicker: picker) else { return }
-        let content = StartupContentPrefetcher.prefetchAuthenticatedContent()
-        Task { await PlayerSettings.shared.refreshFromServer() }
-        await openHome(for: profile, picker: picker, content: content, router: router)
-        #elseif os(macOS)
-        let content = StartupContentPrefetcher.prefetchAuthenticatedContent()
-        await PlayerSettings.shared.refreshFromServer()
-        await openHome(for: profile, picker: picker, content: content, router: router)
-        #else
+        await HTTPClient.startAhead { _ = try? await StartupContentPrefetcher.fetchHomeSections() }
+        guard router.canOpenHome(fromPicker: picker) else { return }
+        #if os(tvOS)
         StartupContentPrefetcher.prefetchAuthenticatedContent()
-        await PlayerSettings.shared.refreshFromServer()
-        guard router.canOpenHome(fromPicker: picker) else { return }
         if launchPreferences.isRememberOfferPending {
             rememberOffer = profile
             return
         }
         router.resetToHome()
+        #else
+        let content = StartupContentPrefetcher.prefetchAuthenticatedContent()
+        await openHome(for: profile, picker: picker, content: content, router: router)
         #endif
     }
 
