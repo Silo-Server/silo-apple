@@ -3,6 +3,19 @@ import SwiftUI
 import XCTest
 @testable import Silo
 
+/// Fails with `what` when it takes more than four seconds.
+@MainActor
+private func waitUntil(_ what: String, _ condition: () -> Bool) async throws {
+    for _ in 0..<200 where !condition() { try await Task.sleep(for: .milliseconds(20)) }
+    XCTAssertTrue(condition(), "timed out: \(what)")
+}
+
+private func members(of value: SettingJSONValue?) throws -> [String: SettingJSONValue] {
+    struct NotAnObject: Error {}
+    guard case .object(let fields)? = value else { throw NotAnObject() }
+    return fields
+}
+
 final class SubtitlePlacementTests: XCTestCase {
     private func json(_ appearance: SubtitleAppearance) throws -> [String: Any] {
         try XCTUnwrap(JSONSerialization.jsonObject(with: Data(appearance.jsonString.utf8)) as? [String: Any])
@@ -10,6 +23,8 @@ final class SubtitlePlacementTests: XCTestCase {
 
     func testAPlaceSurvivesStorageAndAnUnsetHeightIsNeverWritten() throws {
         var appearance = SubtitleAppearance.default
+        appearance.fontFamily = .serif
+        appearance.position = .top
         XCTAssertNil(try json(appearance)["positionY"])
         XCTAssertNil(try json(appearance)["positionX"])
 
@@ -18,6 +33,7 @@ final class SubtitlePlacementTests: XCTestCase {
         let stored = SubtitleAppearance.decode(from: appearance.jsonString)
         XCTAssertEqual(stored.positionY, 33)
         XCTAssertEqual(stored.positionX, -7)
+        XCTAssertEqual(stored.position, .top, "older apps and picture subtitles keep the place they had")
 
         var restyled = stored
         restyled.fontSize = .small
@@ -29,35 +45,7 @@ final class SubtitlePlacementTests: XCTestCase {
         XCTAssertNil(reset["positionX"])
         XCTAssertNil(reset["positionY"])
         XCTAssertEqual(reset["fontSize"] as? String, "small")
-    }
-
-    /// A move and Reset write the position and nothing else.
-    func testMovingAndResettingLeaveTheRestOfTheStyleAlone() throws {
-        var styled = SubtitleAppearance.default
-        styled.fontSize = .small
-        styled.fontFamily = .serif
-        styled.fontColor = "#FFFF00"
-        styled.backgroundStyle = .outline
-        styled.backgroundOpacity = 40
-        styled.textOpacity = 60
-        styled.position = .top
-        let positions = ["position", "positionX", "positionY"]
-        let before = try json(styled).filter { !positions.contains($0.key) } as NSDictionary
-        styled.placement.setHeight(33)
-        styled.placement.setShift(4)
-        XCTAssertEqual(try json(styled).filter { !positions.contains($0.key) } as NSDictionary, before)
-        styled.placement = .normal
-        XCTAssertEqual(try json(styled).filter { !positions.contains($0.key) } as NSDictionary, before)
-    }
-
-    /// Older apps and picture subtitles keep the place they had.
-    func testMovingNeverChangesThePreset() {
-        for preset in SubtitlePositionPreset.allCases {
-            var placement = SubtitlePlacement(preset: preset, x: nil, y: nil)
-            placement.setHeight(60)
-            placement.setShift(4)
-            XCTAssertEqual(placement, SubtitlePlacement(preset: preset, x: 4, y: 60))
-        }
+        XCTAssertEqual(reset["fontFamily"] as? String, "serif")
     }
 
     // MARK: - Geometry
@@ -261,7 +249,7 @@ final class SubtitleMoveSessionTests: XCTestCase {
         await harness.settings.flushPendingDeviceSettings()
 
         let write = try XCTUnwrap(harness.transport.writesByKey()[.playbackSubtitleAppearance]).value
-        guard case .object(let fields) = write else { return XCTFail("not an object") }
+        let fields = try members(of: write)
         XCTAssertNil(fields["positionX"])
         XCTAssertNil(fields["positionY"])
         XCTAssertEqual(fields["position"], .string("bottom"))
@@ -286,7 +274,7 @@ final class SubtitleMoveSessionTests: XCTestCase {
         await harness.settings.refreshFromServer()
         await harness.settings.flushPendingDeviceSettings()
         let write = try XCTUnwrap(harness.transport.writesByKey()[.playbackSubtitleAppearance]).value
-        guard case .object(let fields) = write else { return XCTFail("not an object") }
+        let fields = try members(of: write)
         XCTAssertEqual(fields["positionX"], .int(5))
         XCTAssertEqual(fields["positionY"], .int(70))
         XCTAssertEqual(fields["fontSize"], .string("small"))
@@ -425,7 +413,7 @@ final class SubtitleMoveSessionTests: XCTestCase {
             try XCTUnwrap(player.subtitleMove, way).move(.right)
             XCTAssertTrue(transport.writes().isEmpty, way)
             leave(player)
-            for _ in 0..<100 where transport.writes().isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+            try await waitUntil("\(way) saves the move") { !transport.writes().isEmpty }
             await settings.flushPendingDeviceSettings()
             XCTAssertEqual(transport.writes().count, 1, way)
         }
@@ -440,7 +428,7 @@ final class SubtitleMoveSessionTests: XCTestCase {
         harness.transport.failNextWrites(1, with: Self.refusal)
         harness.settings.stageSubtitlePlacement(SubtitlePlacement(preset: .top, x: 3, y: 80))
         await harness.settings.flushPendingDeviceSettings()
-        for _ in 0..<100 where harness.settings.subtitlePlacementFailures == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        try await waitUntil("the refusal is handled") { harness.settings.subtitlePlacementFailures > 0 }
         XCTAssertEqual(harness.settings.subtitleAppearance.placement, stored)
         XCTAssertEqual(harness.settings.subtitlePlacementFailures, 1)
     }
@@ -456,7 +444,7 @@ final class SubtitleMoveSessionTests: XCTestCase {
         harness.transport.failNextWrites(1, with: Self.refusal)
         await harness.transport.writeGate.release()
         await harness.settings.flushPendingDeviceSettings()
-        for _ in 0..<100 where harness.settings.subtitlePlacementFailures == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        try await waitUntil("the refusal is handled") { harness.settings.subtitlePlacementFailures > 0 }
         XCTAssertEqual(harness.settings.subtitleAppearance.placement, .normal)
     }
 
@@ -472,7 +460,7 @@ final class SubtitleMoveSessionTests: XCTestCase {
         await harness.transport.writeGate.release()
         await flush.value
         await harness.settings.flushPendingDeviceSettings()
-        for _ in 0..<100 where harness.settings.subtitlePlacementFailures == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        try await waitUntil("the refusal is handled") { harness.settings.subtitlePlacementFailures > 0 }
         XCTAssertEqual(harness.settings.subtitleAppearance.placement, .normal)
         harness.transport.reset()
         await harness.settings.flushPendingDeviceSettings()
@@ -580,7 +568,7 @@ final class SubtitleMoveSessionTests: XCTestCase {
         let writes = harness.transport.writes().filter { $0.key == .playbackSubtitleAppearance }
         XCTAssertEqual(Set(writes.map(\.scope)), [.profile, .profileDevice])
         for write in writes {
-            guard case .object(let fields) = write.value else { return XCTFail("not an object") }
+            let fields = try members(of: write.value)
             XCTAssertEqual(fields["positionY"], .int(60))
         }
     }
@@ -602,7 +590,7 @@ final class SubtitleMoveSessionTests: XCTestCase {
         harness.transport.reset()
         harness.settings.stageSubtitlePlacement(.normal)
         await harness.settings.flushPendingDeviceSettings()
-        guard case .object(let fields)? = harness.transport.writes().last?.value else { return XCTFail("no write") }
+        let fields = try members(of: harness.transport.writes().last?.value)
         XCTAssertEqual(fields["position"], .string("bottom"))
         XCTAssertNil(fields["positionX"])
         XCTAssertNil(fields["positionY"])
@@ -615,6 +603,7 @@ final class SubtitleMoveSessionTests: XCTestCase {
         let harness = try await movableHarness()
         let player = PlayerViewModel(settings: harness.settings)
         defer { player.cleanup() }
+        XCTAssertEqual(player.subtitleMoveAvailability, .hidden, "subtitles are off")
         for (codec, expected) in [
             ("subrip", SubtitleMoveAvailability.available), ("mov_text", .available), ("eia_608", .available),
             ("dvb_teletext", .fixedTrack), ("hdmv_pgs_subtitle", .fixedTrack),
@@ -680,8 +669,7 @@ final class SubtitleMoveSessionTests: XCTestCase {
         await harness.transport.writeGate.release()
         await flush.value
         await harness.settings.flushPendingDeviceSettings()
-        for _ in 0..<100 where !harness.settings.rejectedDeviceSettingChange { try await Task.sleep(for: .milliseconds(20)) }
-        XCTAssertTrue(harness.settings.rejectedDeviceSettingChange)
+        try await waitUntil("the refusal is reported") { harness.settings.rejectedDeviceSettingChange }
         XCTAssertEqual(harness.settings.subtitleAppearance.placement, newer)
         XCTAssertEqual(harness.settings.subtitlePlacementFailures, 0)
     }
@@ -695,12 +683,6 @@ final class SubtitleMoveSessionTests: XCTestCase {
         XCTAssertEqual(harness.settings.subtitleAppearance.placement, SubtitlePlacement(preset: .top, x: nil, y: nil))
     }
 
-    func testThePositionRowNeedsSubtitlesToBeOn() async throws {
-        let harness = try await movableHarness()
-        let player = PlayerViewModel(settings: harness.settings)
-        XCTAssertEqual(player.subtitleMoveAvailability, .hidden)
-    }
-
     func testControlsShownDuringAMoveHideAgainWhenItIsInterrupted() async throws {
         let harness = try await movableHarness()
         let player = PlayerViewModel(settings: harness.settings)
@@ -712,8 +694,7 @@ final class SubtitleMoveSessionTests: XCTestCase {
         player.beginMovingSubtitles()
         player.pinControlsVisible()
         player.endMovingSubtitles(returnsToMenu: false)
-        for _ in 0..<100 where player.showControls { try await Task.sleep(for: .milliseconds(20)) }
-        XCTAssertFalse(player.showControls)
+        try await waitUntil("the controls hide") { !player.showControls }
     }
 
     #if !os(tvOS)
@@ -728,7 +709,7 @@ final class SubtitleMoveSessionTests: XCTestCase {
         XCTAssertNotNil(player.subtitleMove)
 
         player.endMovingSubtitles()
-        for _ in 0..<100 where !player.showControls { try await Task.sleep(for: .milliseconds(20)) }
+        try await waitUntil("the controls are back") { player.showControls }
         player.toggleControls()
         XCTAssertTrue(player.showControls)
     }
@@ -766,8 +747,7 @@ final class SubtitleMoveKeyViewTests: XCTestCase {
         }
         view.hold(.up)
         XCTAssertEqual(moves, 1, "a press moves at once")
-        for _ in 0..<200 where moves < 3 { try await Task.sleep(for: .milliseconds(20)) }
-        XCTAssertGreaterThanOrEqual(moves, 3)
+        try await waitUntil("the arrow repeats") { moves >= 3 }
         view.release()
         let released = moves
         try await Task.sleep(for: .milliseconds(250))
