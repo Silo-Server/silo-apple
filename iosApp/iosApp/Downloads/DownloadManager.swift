@@ -1012,14 +1012,28 @@ final class DownloadManager {
         abandonAllRestarts()
         var records = file.records
         var changed = false
-        for (id, record) in records where Self.isOrphaned(record) {
-            records[id]?.localStatus = .queued
-            changed = true
+        for (id, record) in records {
+            if Self.isOrphaned(record) {
+                records[id]?.localStatus = .queued
+                changed = true
+            } else if Self.restartsAfterFullStorage(record) {
+                records[id]?.localStatus = .queued
+                records[id]?.lastError = nil
+                records[id]?.retryCount += 1
+                changed = true
+            }
         }
         if changed {
             file.records = records
             persist()
         }
+    }
+
+    /// The device was full, and the queue checks for room now. Each restart
+    /// uses up a retry, so a device that keeps refusing the file isn't asked
+    /// again every time Silo opens.
+    nonisolated static func restartsAfterFullStorage(_ record: DownloadRecord) -> Bool {
+        record.localStatus == .failed && record.lastError == "storage_full" && record.retryCount < maxRetries
     }
 
     /// Mid-pipeline, or waiting to restart a transfer, with nothing live.
@@ -1061,9 +1075,9 @@ final class DownloadManager {
                let serverURL,
                let key = DownloadSessionDelegate.legacyTransferKey(APIv2Client.downloadFileURL(id: id, serverURL: serverURL)),
                let data = legacySessionResumeData.removeValue(forKey: key),
-               let url = absoluteFileURLForNewAsset(recordId: id, filename: "resume.bin"),
+               let url = absoluteFileURLForNewAsset(recordId: id, filename: Self.resumeFilename),
                (try? data.write(to: url, options: .atomic)) != nil {
-                record.resumeDataFilename = "resume.bin"
+                record.resumeDataFilename = Self.resumeFilename
             }
             record.taskIdentifier = nil
             file.records[id] = record
@@ -2023,17 +2037,26 @@ final class DownloadManager {
         guard record.localStatus == .paused else { return }
         intentionalCancels.remove(claim)
         record.taskIdentifier = nil
-        if let resumeData,
-           let url = absoluteFileURLForNewAsset(recordId: recordId, filename: "resume.bin") {
-            try? resumeData.write(to: url, options: .atomic)
-            record.resumeDataFilename = "resume.bin"
-        }
+        Self.keepPartialFile(
+            resumeData, at: absoluteFileURLForNewAsset(recordId: recordId, filename: Self.resumeFilename), for: &record
+        )
         if resumeRequested {
             record.localStatus = .queued
         }
         file.records[recordId] = record
         persist()
         if resumeRequested { processQueue() }
+    }
+
+    nonisolated private static let resumeFilename = "resume.bin"
+
+    /// Saves what a stopped transfer needs to continue. The record names the
+    /// file only once it is written: a full device can refuse it, and then the
+    /// download starts from zero.
+    nonisolated static func keepPartialFile(_ resumeData: Data?, at url: URL?, for record: inout DownloadRecord) {
+        guard let resumeData, let url,
+              (try? resumeData.write(to: url, options: .atomic)) != nil else { return }
+        record.resumeDataFilename = resumeFilename
     }
 
     func retryDownload(id: String) {
@@ -2087,6 +2110,8 @@ final class DownloadManager {
     // MARK: - Pipeline
 
     private var deviceBytesUsed: Int64 = 0
+    /// Read before every queue pass; nil until then, or when it can't be read.
+    private(set) var space: DownloadSpace?
     @ObservationIgnored private var storageCheck: Task<Void, Never>?
     @ObservationIgnored private var storageChangedDuringCheck = false
 
@@ -2121,6 +2146,7 @@ final class DownloadManager {
                     return DownloadFilePaths.bytes(under: root, countingPartialsOutside: active)
                 }.value
             }
+            let space = await Task.detached(priority: .utility) { DownloadSpace.current() }.value
             // The shared background session outlives a profile switch and a
             // process restart. A task from any owner still occupies the slot.
             let transferring = await sessionDelegate.hasActiveTransfer()
@@ -2132,6 +2158,7 @@ final class DownloadManager {
                 return
             }
             deviceBytesUsed = bytes
+            self.space = space
             for record in file.records.values where record.localStatus == .downloading && record.taskIdentifier != nil {
                 if exceedsDeviceLimit(record) {
                     pendingResumeIds.insert(record.id)
@@ -2148,10 +2175,20 @@ final class DownloadManager {
         guard limit > 0 else { return false }
         let partials = file.records.values.lazy.filter { $0.id != record.id }
             .reduce(Int64(0)) { $0 + $1.retainedPartialBytes }
-        let expected = record.expectedBytes ?? 0
         return !DownloadSettings.fits(limit: limit, used: deviceBytesUsed + partials,
-            expected: expected > 0 ? expected : record.fileSize,
-            received: record.bytesDownloaded)
+            expected: record.transferBytes, received: record.bytesDownloaded)
+    }
+
+    /// Whether the rest of a file has no room on the device. It waits in the
+    /// queue, and a queue pass after space was freed starts it.
+    private func exceedsDeviceSpace(_ record: DownloadRecord) -> Bool {
+        guard let space else { return false }
+        return !space.fits(expected: record.transferBytes, received: record.resumableBytes)
+    }
+
+    /// Reads the free space again, for a page that shows it.
+    func refreshSpace() async {
+        space = await Task.detached(priority: .utility) { DownloadSpace.current() }.value
     }
 
     private func startNextDownload() {
@@ -2167,7 +2204,9 @@ final class DownloadManager {
         let queued = file.records.values
             .filter { $0.localStatus == .queued }
             .sorted(by: Self.queuesBefore)
-        if let record = queued.first(where: { !exceedsDeviceLimit($0) && !exceedsStorageCap(for: $0) }) {
+        if let record = queued.first(where: {
+            !exceedsDeviceLimit($0) && !exceedsDeviceSpace($0) && !exceedsStorageCap(for: $0)
+        }) {
             startQueuedRecord(record)
         }
     }
@@ -2315,7 +2354,7 @@ final class DownloadManager {
         guard pipelineIsCurrent(recordId, token, owner), var record = file.records[recordId],
               record.localStatus == .fetchingAssets, record.taskIdentifier == nil else { return .stopped }
         // The manifest can be the first response that supplies the size.
-        if exceedsDeviceLimit(record) || exceedsStorageCap(for: record) {
+        if exceedsDeviceLimit(record) || exceedsDeviceSpace(record) || exceedsStorageCap(for: record) {
             setLocalStatus(.queued, id: recordId)
             return .stopped
         }
@@ -2395,7 +2434,7 @@ final class DownloadManager {
             record.seriesPosterThumbhash = manifest.seriesPosterThumbhash ?? record.seriesPosterThumbhash
         }
         record.stableIdentity = manifest.stableIdentity
-        if record.fileSize <= 0, let size = manifest.fileSize { record.fileSize = size }
+        if let size = manifest.fileSize, size > 0 { record.fileSize = size }
         record.expectedBytes = manifest.integrity?.expectedBytes
         file.records[recordId] = record
         persist()
@@ -2795,6 +2834,8 @@ final class DownloadManager {
         /// The series' storage limit holds this download back.
         case storageLimit
         case deviceStorageLimit
+        /// The device has no room for it.
+        case deviceFull
 
         var label: String {
             switch self {
@@ -2802,6 +2843,7 @@ final class DownloadManager {
             case .wifi: return AppLanguage.string(.downloadsWaitWifi)
             case .storageLimit: return AppLanguage.string(.downloadsWaitStorageLimit)
             case .deviceStorageLimit: return AppLanguage.string(.downloadsDeviceStorageFull)
+            case .deviceFull: return AppLanguage.string(.downloadsFailureStorageFull)
             }
         }
     }
@@ -2810,6 +2852,7 @@ final class DownloadManager {
         switch record.localStatus {
         case .queued:
             if exceedsDeviceLimit(record) { return .deviceStorageLimit }
+            if exceedsDeviceSpace(record) { return .deviceFull }
             if exceedsStorageCap(for: record) { return .storageLimit }
             return networkWait()
         case .downloading, .fetchingAssets:
@@ -3121,9 +3164,8 @@ final class DownloadManager {
         record.downloadedAt = Date()
         record.taskIdentifier = nil
         record.lastError = nil
-        if record.fileSize <= 0 {
-            record.fileSize = fileSizeOnDisk(destination)
-        }
+        let size = fileSizeOnDisk(destination)
+        if size > 0 { record.fileSize = size }
         record.bytesDownloaded = record.fileSize
         record.pendingStatusEvent = Self.statusEvent(.completed, for: record)
         file.records[record.id] = record
@@ -3158,13 +3200,15 @@ final class DownloadManager {
         let keepsPartialFile: Bool
         switch action {
         case let .retry(keepResumeData, _): keepsPartialFile = keepResumeData
+        case .waitForSpace: keepsPartialFile = true
         case .fail: keepsPartialFile = cause == .storageFull
         case .revoke: keepsPartialFile = false
         }
-        if keepsPartialFile, let resumeData,
-           let url = absoluteFileURLForNewAsset(recordId: record.id, filename: "resume.bin"),
-           (try? resumeData.write(to: url, options: .atomic)) != nil {
-            record.resumeDataFilename = "resume.bin"
+        if keepsPartialFile {
+            Self.keepPartialFile(
+                resumeData, at: absoluteFileURLForNewAsset(recordId: record.id, filename: Self.resumeFilename),
+                for: &record
+            )
         }
 
         switch action {
@@ -3180,6 +3224,12 @@ final class DownloadManager {
             file.records[record.id] = record
             persist()
             notifyTerminalFailure(record)
+            processQueue()
+        case .waitForSpace:
+            record.retryCount += 1
+            record.localStatus = .queued
+            file.records[record.id] = record
+            persist()
             processQueue()
         case let .retry(keepResumeData, refreshToken):
             if !keepResumeData { record.bytesDownloaded = 0 }
@@ -3202,6 +3252,8 @@ final class DownloadManager {
     enum MediaFailureAction: Equatable {
         case revoke
         case fail(String)
+        /// Back in the queue, which starts it once the device has room.
+        case waitForSpace
         /// Send the transfer again after a back-off. Without resume data the
         /// download restarts from its manifest and a fresh file URL.
         case retry(keepResumeData: Bool, refreshToken: Bool)
@@ -3214,7 +3266,9 @@ final class DownloadManager {
     ) -> MediaFailureAction {
         switch cause {
         case .forceQuit: return .retry(keepResumeData: true, refreshToken: false)
-        case .storageFull: return .fail("storage_full")
+        // Bounded too: a device that reports room and then refuses the file
+        // would otherwise start it over and over.
+        case .storageFull: return retryCount < maxRetries ? .waitForSpace : .fail("storage_full")
         case .other: break
         }
         let canRetry = retryCount < maxRetries
@@ -3485,10 +3539,6 @@ final class DownloadManager {
             if let row = byId[id] {
                 var record = mergeExistingRecord(original, with: row)
                 switch row.status {
-                case "ready":
-                    if record.localStatus == .preparing || record.localStatus == .registering {
-                        record.localStatus = .queued
-                    }
                 case "revoked":
                     if record.localStatus == .completed {
                         record.localStatus = .revoked
@@ -3687,11 +3737,12 @@ final class DownloadManager {
     }
 
     /// Fetches one poster for each title now, so its card shows it while the
-    /// server still prepares the files. Every download gets its own artwork
-    /// once its transfer starts.
+    /// server still prepares the files, or while it waits for room or Wi-Fi.
+    /// Every download gets its own artwork once its transfer starts.
     private func fetchEarlyArtwork(_ manifests: [String: OfflineManifest], owner: ScopeOwner) async {
         let waiting = manifests.keys.compactMap { file.records[$0] }
-            .filter { $0.localStatus == .preparing }.sorted(by: Self.queuesBefore)
+            .filter { $0.localStatus == .preparing || ($0.localStatus == .queued && wait(for: $0) != nil) }
+            .sorted(by: Self.queuesBefore)
         func artworkKey(_ record: DownloadRecord) -> String { DownloadUnit.seriesId(for: record) ?? record.id }
         var covered = Set(file.records.values.filter { tilePosterImageURL(for: $0) != nil }.map(artworkKey))
         for record in waiting where covered.insert(artworkKey(record)).inserted {
@@ -5144,9 +5195,9 @@ final class DownloadManager {
             // record's transfer.
             stopActiveWork(on: &record)
             removeDownloadDirectory(recordId: record.id)
-            resetLocalAssets(on: &record, status: row.status)
+            Self.resetLocalAssets(on: &record, status: row.status)
         }
-        applyServerRow(row, to: &record)
+        Self.applyServerRow(row, to: &record)
         return record
     }
 
@@ -5157,7 +5208,7 @@ final class DownloadManager {
         return record.mediaFileId != row.mediaFileId || record.format != row.quality
     }
 
-    private func resetLocalAssets(on record: inout DownloadRecord, status: String) {
+    nonisolated static func resetLocalAssets(on record: inout DownloadRecord, status: String) {
         record.mediaFilename = nil
         record.manifestFilename = nil
         record.posterFilename = nil
@@ -5170,8 +5221,11 @@ final class DownloadManager {
         record.resumeDataFilename = nil
         record.container = nil
         record.stableIdentity = nil
+        // The new file's size comes from its server row and manifest.
+        record.expectedBytes = nil
+        record.fileSize = 0
         record.bytesDownloaded = 0
-        record.localStatus = Self.mapInitialStatus(status)
+        record.localStatus = mapInitialStatus(status)
         record.downloadedAt = nil
         record.lastError = nil
         record.retryCount = 0
@@ -5180,7 +5234,7 @@ final class DownloadManager {
         record.pendingStatusEvent = nil
     }
 
-    private func applyServerRow(_ row: APIv2DownloadEntry, to record: inout DownloadRecord) {
+    nonisolated static func applyServerRow(_ row: APIv2DownloadEntry, to record: inout DownloadRecord) {
         record.contentId = row.contentId
         record.mediaFileId = row.mediaFileId
         record.format = row.quality
@@ -5191,8 +5245,14 @@ final class DownloadManager {
         record.serverStatus = row.status
         record.preparation = row.status == "preparing" ? row.preparation : nil
         if row.status == "preparing" { record.waitedForConversion = true }
-        if row.fileSize > 0, record.fileSize <= 0 {
+        // Preparation lists the original size. The ready entry reports
+        // the converted size under the same revision, before the space check.
+        if row.fileSize > 0, record.mediaFilename == nil {
             record.fileSize = row.fileSize
+        }
+        if mapInitialStatus(row.status) == .queued,
+           record.localStatus == .preparing || record.localStatus == .registering {
+            record.localStatus = .queued
         }
         if let completedAt = row.completedAt {
             record.downloadedAt = completedAt
@@ -5419,6 +5479,7 @@ final class DownloadManager {
             // the new scope's number.
             guard serverId == scopeServerId, accountId == scopeAccountId, profileId == scopeProfileId else { return }
             totalBytesUsed = bytes
+            await refreshSpace()
         }
     }
 

@@ -100,6 +100,7 @@ struct DownloadsView: View {
         .safeAreaInset(edge: .bottom) { bottomBar }
         .sheet(isPresented: $showReclaim) { DownloadReclaimSheet() }
         .task { await AutoDownloadSchedule.shared.refresh() }
+        .task { await manager.refreshSpace() }
         .sensoryFeedback(.success, trigger: finishFeedback)
         // An alert, not a confirmation dialog: on iPhone the dialog anchors
         // to this whole page and appears at its top, far from the row or
@@ -192,7 +193,9 @@ struct DownloadsView: View {
             LazyVStack(spacing: 0) {
                 DownloadsStorageHeader(
                     used: manager.totalBytesUsed,
-                    breakdown: manager.storageBreakdown
+                    breakdown: manager.storageBreakdown,
+                    space: manager.space,
+                    limit: settings.deviceLimitBytes
                 )
                 .downloadGroupedRow(showReclaimBanner ? .first : .only)
                 .padding(.top, 6)

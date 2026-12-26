@@ -117,6 +117,96 @@ final class DownloadPipelineReliabilityTests: XCTestCase {
         XCTAssertFalse(ended("size_mismatch"))
     }
 
+    /// Without a partial file the transfer starts from zero, so what the last
+    /// attempt had received must not make it look as if the rest still fits.
+    func testOnlyAPartialFileCountsAsReceived() {
+        var stopped = record(.queued, bytes: 800)
+        XCTAssertEqual(stopped.resumableBytes, 0)
+        stopped.resumeDataFilename = "resume.bin"
+        XCTAssertEqual(stopped.resumableBytes, 800)
+    }
+
+    /// A full device can refuse the partial file itself.
+    func testPartialFileCountsOnlyOnceItIsSaved() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func resumable(_ data: Data?, at url: URL) -> Int64 {
+            var stopped = record(.downloading, bytes: 800)
+            DownloadManager.keepPartialFile(data, at: url, for: &stopped)
+            return stopped.resumableBytes
+        }
+        let file = folder.appendingPathComponent("resume.bin")
+        XCTAssertEqual(resumable(nil, at: file), 0)
+        XCTAssertEqual(resumable(Data([1]), at: folder.appendingPathComponent("missing/resume.bin")), 0)
+        XCTAssertEqual(resumable(Data([1]), at: file), 800)
+    }
+
+    /// A manifest without a size says zero, which must not read as a file
+    /// that needs no room.
+    func testServerSizeStandsInForAManifestWithoutOne() {
+        var queued = record(.queued)
+        queued.fileSize = 5_000
+        queued.expectedBytes = 0
+        XCTAssertEqual(queued.transferBytes, 5_000)
+        queued.expectedBytes = 4_000
+        XCTAssertEqual(queued.transferBytes, 4_000)
+    }
+
+    func testReadySizeReplacesPreparingEstimateBeforeTheSpaceCheck() {
+        let gb: Int64 = 1_000_000_000
+        let space = DownloadSpace(total: 100 * gb, available: 13 * gb)
+        var download = record(.preparing)
+        download.serverStatus = "preparing"
+        download.revision = 1
+        download.fileSize = 12 * gb
+        XCTAssertFalse(space.fits(expected: download.transferBytes))
+
+        let ready = APIv2DownloadEntry(
+            id: download.id, contentId: download.contentId, episodeId: nil, batchId: nil, deviceId: nil,
+            mediaFileId: download.mediaFileId, fileSize: gb, kind: "movie", status: "ready", quality: "1mbps",
+            effectiveQuality: "1mbps", deliveryFormat: "mp4", targetBitrateKbps: 1_000,
+            revision: 1, createdAt: download.registeredAt, completedAt: nil, preparation: nil
+        )
+        DownloadManager.applyServerRow(ready, to: &download)
+        XCTAssertEqual(download.localStatus, .queued)
+        XCTAssertEqual(download.transferBytes, gb)
+        XCTAssertTrue(space.fits(expected: download.transferBytes))
+
+        download.localStatus = .paused
+        DownloadManager.applyServerRow(ready, to: &download)
+        XCTAssertEqual(download.localStatus, .paused)
+        download.localStatus = .completed
+        download.mediaFilename = "media.mp4"
+        download.fileSize = gb - 1
+        DownloadManager.applyServerRow(ready, to: &download)
+        XCTAssertEqual(download.fileSize, gb - 1)
+    }
+
+    /// A smaller replacement must not wait for the room its predecessor needed.
+    func testReplacedFileForgetsItsPredecessorsSize() {
+        var replaced = record(.completed)
+        replaced.fileSize = 5_000
+        replaced.expectedBytes = 5_000
+        DownloadManager.resetLocalAssets(on: &replaced, status: "ready")
+        XCTAssertEqual(replaced.localStatus, .queued)
+        XCTAssertEqual(replaced.transferBytes, 0)
+    }
+
+    /// A device that keeps refusing a file it reports room for isn't asked
+    /// again each time Silo opens.
+    func testFullStorageRestartsUntilItsRetriesAreUsedUp() {
+        func restarts(_ error: String, retries: Int) -> Bool {
+            var failed = record(.failed)
+            failed.lastError = error
+            failed.retryCount = retries
+            return DownloadManager.restartsAfterFullStorage(failed)
+        }
+        XCTAssertTrue(restarts("storage_full", retries: 0))
+        XCTAssertFalse(restarts("storage_full", retries: 4))
+        XCTAssertFalse(restarts("server_failed", retries: 0))
+    }
+
     func testInProgressListLeadsWithWhatIsTransferring() {
         let sorted = DownloadManager.sortedByActivity([
             record(.queued, id: "queued-old", age: 50),
@@ -148,9 +238,14 @@ final class DownloadPipelineReliabilityTests: XCTestCase {
             .retry(keepResumeData: true, refreshToken: false))
     }
 
-    func testFullStorageFailsWithoutRetrying() {
-        XCTAssertEqual(DownloadManager.mediaFailureAction(statusCode: nil, retryCount: 0, message: "write", cause: .storageFull),
-            .fail("storage_full"))
+    /// It starts again once there is room, but not forever on a device that
+    /// reports room and then refuses the file.
+    func testFullStorageWaitsForRoom() {
+        func action(_ retries: Int) -> DownloadManager.MediaFailureAction {
+            DownloadManager.mediaFailureAction(statusCode: nil, retryCount: retries, message: "write", cause: .storageFull)
+        }
+        XCTAssertEqual(action(0), .waitForSpace)
+        XCTAssertEqual(action(4), .fail("storage_full"))
         XCTAssertTrue(DownloadSessionDelegate.isOutOfSpace(NSError(domain: NSCocoaErrorDomain, code: NSFileWriteOutOfSpaceError)))
         XCTAssertTrue(DownloadSessionDelegate.isOutOfSpace(URLError(.cannotWriteToFile,
             userInfo: [NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))])))

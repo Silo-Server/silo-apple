@@ -31,7 +31,7 @@ struct DownloadUnitStatus {
             self.init(string(unit.isGroup && ready > 0
                 ? .downloadsUnitPausedCount(count: ready, number(ready), total) : .downloadsActiveRowPaused), .plain)
         } else if let wait = manager.wait(for: unit) {
-            self.init(wait.label, wait == .deviceStorageLimit ? .problem : .waiting)
+            self.init(wait.label, wait == .deviceStorageLimit || wait == .deviceFull ? .problem : .waiting)
         } else if unit.active.allSatisfy({ $0.preparation?.state == "paused" }) {
             self.init(string(.downloadsPreparationPausedOnServer), .waiting)
         } else if unit.isGroup, ready > 0 {
@@ -100,7 +100,7 @@ struct DownloadUnitBar: View {
                 Capsule().fill(Color.white.opacity(0.12))
                 Capsule()
                     .fill(fill)
-                    .frame(width: isFinished ? geometry.size.width : max(8, geometry.size.width * fraction))
+                    .frame(width: isFinished ? geometry.size.width : max(isRunning || fraction > 0 ? 8 : 0, geometry.size.width * fraction))
                 if showsSweep {
                     TimelineView(.animation) { context in
                         let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.2) / 2.2
@@ -212,7 +212,7 @@ struct DownloadUnitCard: View {
                         .foregroundStyle(status.color)
                         .lineLimit(2)
                     Spacer(minLength: 0)
-                    if !unit.isFinished, !unit.active.isEmpty {
+                    if !unit.isFinished, !unit.active.isEmpty, status.isRunning || unit.fraction > 0 {
                         Text(verbatim: LocaleFormat.percent(unit.percent))
                             .foregroundStyle(Color.siloSecondaryText)
                             .contentTransition(reduceMotion ? .identity : .numericText())

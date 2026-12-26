@@ -651,6 +651,17 @@ struct DownloadRecord: Codable, Identifiable, Hashable, Sendable {
         return max(0, bytesDownloaded)
     }
 
+    /// How large the file is: the manifest's size, or the server's figure while
+    /// the manifest has none. A manifest can say zero for a size it lacks.
+    var transferBytes: Int64 {
+        if let expectedBytes, expectedBytes > 0 { return expectedBytes }
+        return fileSize
+    }
+
+    /// What a restart needn't fetch again. Without resume data it starts from
+    /// zero, whatever the last attempt had received.
+    var resumableBytes: Int64 { resumeDataFilename == nil ? 0 : max(0, bytesDownloaded) }
+
     var isPlayableOffline: Bool { isOnDevice && mediaFilename != nil }
 
     /// The leaf media item id watch-progress is keyed by: the episode id for
