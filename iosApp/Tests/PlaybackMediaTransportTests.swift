@@ -616,6 +616,20 @@ final class PlaybackMediaTransportTests: XCTestCase {
         }
     }
 
+    /// The device does not see a receiver's stream arrive, so it must not
+    /// lower the quality of one that plays well.
+    @MainActor
+    func testTheQualityOfAReceiversStreamIsLeftAlone() throws {
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        try playPlan(on: model, accountSetTo: .automatic)
+        XCTAssertEqual(model.bufferingQuality.mode, model.settings.bufferingQualityMode)
+        try playPlan(on: model, accountSetTo: .automatic, forReceiver: true)
+        XCTAssertEqual(model.bufferingQuality.mode, .never)
+        model.playerSheetCoversPlayer(true)
+        XCTAssertEqual(model.bufferingQuality.mode, .never, "also after the player's inputs changed")
+    }
+
     /// The start for the other screen fails, here for want of a server. The
     /// old stream is gone by then, so the viewer needs a way to start again.
     @MainActor

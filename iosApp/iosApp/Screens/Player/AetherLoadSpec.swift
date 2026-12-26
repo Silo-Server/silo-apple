@@ -141,6 +141,8 @@ struct AetherLoadSpec {
     let aetherStartPosition: Double
     let options: LoadOptions
     let audioSourceStreamIndex: Int32?
+    /// An AirPlay receiver fetches the stream itself.
+    var isForReceiver = false
     /// App-facing ids for `options.externalSubtitles`, positionally parallel to
     /// that array — element `i` is the Silo id of `options.externalSubtitles[i]`,
     /// and `nil` means "this declared track has no stable Silo id".
@@ -580,6 +582,7 @@ struct AetherLoadSpec {
             aetherStartPosition = timeline.aetherStartPosition
         }
         self.audioSourceStreamIndex = audioSourceStreamIndex
+        self.isForReceiver = isForReceiver
         self.externalSubtitleAppTrackIDs = externalSubtitleAppTrackIDs
         self.declaresEmbeddedTrackExtract = declaresEmbeddedTrackExtract
         if let item = plan.selectedSubtitleInventoryItem, let value = item.fontBundleUrl {

@@ -14267,7 +14267,7 @@ extension PlayerViewModel {
         }
         bufferingAdoptedStreamLoadGeneration = streamLoadGeneration
         bufferingReloadEpoch = nil
-        bufferingQuality.mode = settings.bufferingQualityMode
+        bufferingQuality.mode = v3.isForReceiver ? .never : settings.bufferingQualityMode
         bufferingQuality.sendsBufferingQualityFields = v3.advertisesBufferingQuality
         var plan = Self.bufferingPlan(id: id, prepared: v3, activeQualityId: activeQualityId)
         plan.requestedBandwidthEstimateKbps = requestedEstimateKbps
@@ -14542,7 +14542,9 @@ extension PlayerViewModel {
         #else
         let competingPill = showIntroSkip || showSegmentSkip || showNextUpScreen
         #endif
-        return (settings.bufferingQualityMode, isWatchPartyPlayback, competingPill || !canShowPlayerOverlays)
+        // This device does not see how a receiver's own stream arrives.
+        let mode = activePreparedProtocolV3?.isForReceiver == true ? .never : settings.bufferingQualityMode
+        return (mode, isWatchPartyPlayback, competingPill || !canShowPlayerOverlays)
     }
 
     /// Whether anything drawn over the picture can be seen: not in the

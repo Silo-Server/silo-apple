@@ -1850,6 +1850,42 @@ final class AetherPlaybackBoundaryTests: XCTestCase {
         }
     }
 
+    /// Other audio on an AirPlay receiver is another stream on the same
+    /// player. AVPlayer reports the second one playing only if AirPlay stays
+    /// allowed between them and playback is started anew.
+    func testAReceiverKeepsItsPermissionFromOneStreamToTheNext() async throws {
+        let fixture = try PlaybackV3FixtureTestSupport.v2DecisionObject(bundleClass: Self.self)
+        var object = try XCTUnwrap(fixture["playback_plan"] as? [String: Any])
+        object["delivery"] = PlaybackProtocolV3.PlanDelivery.transcodeHLS
+        var stream = try XCTUnwrap(object["stream"] as? [String: Any])
+        stream["protocol"] = "hls"
+        stream["container"] = "mpegts"
+        stream["mime_type"] = "application/vnd.apple.mpegurl"
+        stream["headers"] = [String: String]()
+        object["stream"] = stream
+        let plan = try PlaybackV3FixtureTestSupport.v2Plan(object)
+        for forReceiver in [true, false] {
+            func spec(_ name: String) throws -> AetherLoadSpec {
+                try AetherLoadSpec(
+                    validating: plan, sessionID: "session", matchContentEnabled: false,
+                    sourceURLOverride: URL(string: "http://127.0.0.1:9/\(name).m3u8")!,
+                    panelIsInHDRMode: false, isForReceiver: forReceiver
+                )
+            }
+            let controller = try AetherPlaybackController()
+            defer { controller.stop() }
+            try await controller.finishLoad(controller.beginLoad(try spec("first")))
+            let player = try XCTUnwrap(controller.engine.currentAVPlayer)
+            XCTAssertTrue(player.allowsExternalPlayback)
+            player.rate = 1
+
+            _ = controller.beginLoad(try spec("second"))
+            XCTAssertEqual(player.allowsExternalPlayback, forReceiver)
+            if forReceiver { XCTAssertEqual(player.rate, 0) }
+            XCTAssertTrue(controller.shouldPlayWhenReady)
+        }
+    }
+
     private func assertServerHLSOverlayLoadsKeepSubtitleIdentity(party: Bool, selectedSource: String) async throws {
         let fixture = try sidecarInventoryPlan(
             mode: "render", selectedTrackId: "file:42:subtitle:2", includeArtifact: true
