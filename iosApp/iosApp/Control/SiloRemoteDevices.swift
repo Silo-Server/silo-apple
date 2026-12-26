@@ -1578,7 +1578,8 @@ final class SiloRemoteDevices {
 
     private var isFree: Bool {
         lingering == nil && router?.authState == .authenticated && router?.presentedPlayer == nil && player == nil &&
-            audio?.player.hasActiveSession != true && !WatchPartySession.shared.isEngaged &&
+            audio?.player.hasActiveSession != true && LiveTVStore.shared.stream.channel == nil &&
+            !WatchPartySession.shared.isEngaged &&
             client.tokenStore.temporaryOwnerSnapshot == nil
     }
 

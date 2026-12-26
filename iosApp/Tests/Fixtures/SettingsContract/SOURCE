@@ -1,11 +1,11 @@
 repository=https://github.com/Silo-Server/silo-server
 path=contracts/settings/v1
-manifest_revision=37
+manifest_revision=39
 fixture_version=1
 
 Both files are byte-identical copies of the server's canonical settings
 contract; do not hand-edit either one. Re-vendor with `git show
-<commit>:contracts/settings/v1/<file>` from the server repo, update the commits
+<commit>:contracts/settings/v1/<file>` from the server repo, update the source references
 below, regenerate iosApp/iosApp/Networking/SettingKeys.generated.swift with the
 server's generator at the same commit (`go run ./cmd/settingsgen -lang swift
 -out <path>`), then run the SiloTests scheme —
@@ -14,11 +14,15 @@ vendored manifest's revision, and the generated SettingKey.revision stop
 agreeing, which is the whole point of carrying the pair rather than the
 fixture alone.
 
-conformance.json commit=dc70f2a05148f08f3e4f8d71dc31173e4ffa612f
-manifest.json    commit=dc70f2a05148f08f3e4f8d71dc31173e4ffa612f
-copied from      commit=dc70f2a05148f08f3e4f8d71dc31173e4ffa612f (Silo-Server/silo-server#6402)
-generated with   commit=dc70f2a05148f08f3e4f8d71dc31173e4ffa612f (cmd/settingsgen -lang swift)
+Server commit: 8050e77854ea9c338970dccb3293591790a44186
+conformance.json blob=89aabdc87b8c7a4ac2d99803a9dae023634a8239
+manifest.json    blob=e44b77e764dd7eabd091063ab8f1e1f2c6dc622e
+settingsgen      blob=7713b5c04ed8191910f0e21e1a8d547046d91a01 (cmd/settingsgen -lang swift)
 
+Revision 39 adds tv.timezone, tv.last_channel, tv.on_screen_logos (which the Apple apps
+don't read yet), and tv.live_buffer_seconds (profiles and
+devices, with an administrator's default).
+Revision 38 adds ui.custom_card_overlays, which the Apple apps don't read yet.
 Revision 37 changes nav.show_audiobooks default_value to true and tightens descriptions for catalog.metadata_language, catalog.show_advisory_age, and catalog.hide_unwatched_episode_images.
 Revision 35 makes unset playback.audio_language prefer the original language.
 Revision 34 added episode counts for unstarted shows.
@@ -45,4 +49,4 @@ contract rather than by a hand-copied table.
 
 Android vendors the same pair at
 shared/src/commonTest/resources/settings/v1/ in silo-android; the two SOURCE
-notes are meant to stay in step. This copy is revision 37.
+notes are meant to stay in step. This copy is revision 39.

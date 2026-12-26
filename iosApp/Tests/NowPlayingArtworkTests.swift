@@ -8,6 +8,23 @@ import XCTest
 #if os(iOS)
 final class NowPlayingHandoffTests: XCTestCase {
     @MainActor
+    func testLiveChannelAloneKeepsTheNowPlayingAccessoryVisible() {
+        let control = SiloControlClient()
+        let audio = AudioPlaybackStore()
+        let stream = LiveTVStore.shared.stream
+        XCTAssertFalse(NowPlayingShelf.hasActiveAccessory(control: control, audio: audio))
+
+        var channel = LiveTVChannel(id: "live", name: "Cinema")
+        channel.mode = "live"
+        stream.tune(channel)
+        stream.expanded = false
+        XCTAssertTrue(NowPlayingShelf.hasActiveAccessory(control: control, audio: audio))
+
+        stream.stop()
+        XCTAssertFalse(NowPlayingShelf.hasActiveAccessory(control: control, audio: audio))
+    }
+
+    @MainActor
     func testEndingRemoteSessionRestoresCurrentLocalMetadataAndCommands() async {
         let local = NowPlayingController()
         let remote = NowPlayingController()

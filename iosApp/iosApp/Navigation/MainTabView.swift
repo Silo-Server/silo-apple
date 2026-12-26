@@ -296,7 +296,7 @@ struct MainTabView: View {
         #endif
     }
 
-    var body: some View {
+    private var tabShell: some View {
         Group {
             #if os(iOS)
             iOSTabLayout
@@ -364,8 +364,20 @@ struct MainTabView: View {
         // decoded rows in the model TabView will later display.
         .task { await recommendationsViewModel.loadRecommendations() }
         #endif
+    }
+
+    private var routedTabs: some View {
+        tabShell
         .onChange(of: router.requestedTab) { _, tab in
             guard let tab else { return }
+            #if os(iOS)
+            if tab == .calendar, !showsCalendarTab {
+                router.requestedTab = nil
+                router.activeDestinationID = .app(.home)
+                router.navigate(to: .calendar)
+                return
+            }
+            #endif
             currentDestinationID = resolvedRequestedMainTabDestination(
                 tab,
                 visibleDestinations: visibleDestinations
@@ -391,6 +403,7 @@ struct MainTabView: View {
         }
         .onChange(of: hSize == .compact || usesTopBar, initial: true) { _, hidesSidebar in
             if hidesSidebar {
+                if router.activeDestinationID == .app(.calendar), showsCalendarTab { return }
                 reconcileCompactDestinationIfNeeded()
             } else if hSize == .regular {
                 reconcileRegularDestinationIfNeeded()
@@ -403,6 +416,17 @@ struct MainTabView: View {
             }
         }
         .onChange(of: navPrefs.showAudiobooks) { _, _ in
+            currentDestinationID = resolvedVisibleMainTabDestination(
+                currentDestinationID,
+                visibleDestinations: visibleDestinations
+            )
+        }
+        #if os(iOS)
+        .onChange(of: showsCalendarTab) { _, visible in
+            if !visible, router.activeDestinationID == .app(.calendar) { reconcileCompactDestinationIfNeeded() }
+        }
+        #endif
+        .onChange(of: LiveTVFeatureStore.shared.isEnabled) { _, _ in
             currentDestinationID = resolvedVisibleMainTabDestination(
                 currentDestinationID,
                 visibleDestinations: visibleDestinations
@@ -438,9 +462,14 @@ struct MainTabView: View {
             else { return }
             librarySnapshot = .init(authority: authority, libraries: response.libraries)
         }
+    }
+
+    var body: some View {
+        routedTabs
         #if os(iOS)
         .modifier(AudioPlayerPresentationModifier(router: router))
         .modifier(PlayerPresentationModifier(router: router))
+        .modifier(LiveTVPlayerHost(router: router))
         .modifier(ItemDetailPresentationModifier(router: router, zoomNamespace: detailZoomNamespace))
         .onGeometryChange(for: CGSize.self) { proxy in
             CGSize(width: proxy.size.width.rounded(), height: proxy.size.height.rounded())
@@ -595,6 +624,8 @@ struct MainTabView: View {
             return .librariesTab(showing: libraryId)
         case .app(.search):
             return .home(opening: .search)
+        case .app(.calendar):
+            return .home(opening: .calendar)
         case .app(.requests):
             return .home(opening: .requestsHub)
         default:
@@ -655,6 +686,7 @@ struct MainTabView: View {
             let target: MainTabDestinationID?
             switch route {
             case .search: target = .app(.search)
+            case .calendar: target = .app(.calendar)
             case .requestsHub: target = .app(.requests)
             default: target = nil
             }
@@ -720,19 +752,29 @@ struct MainTabView: View {
         mainTabDestinations(downloadsEnabled: DownloadManager.shared.showsDownloads)
     }
 
+    static func withLiveTV(_ destinations: [MainTabDestination], shown: Bool) -> [MainTabDestination] {
+        guard shown else { return destinations }
+        var result = destinations
+        let afterCalendar = result.firstIndex { $0.id == .app(.calendar) }.map { $0 + 1 } ?? result.count
+        result.insert(.app(.liveTV), at: afterCalendar)
+        return result
+    }
+
     /// Every destination reachable in the current shell.
     private var visibleDestinations: [MainTabDestination] {
         #if os(macOS)
         macSidebarSectionList.flatMap(\.items)
         #elseif os(iOS)
+        let tabs = Self.withLiveTV(projectedDestinations, shown: showsLiveTVTab)
+            .filter { showsCalendarTab || $0.id != .app(.calendar) }
         if usesSidebarCapableIdiom {
-            var all = projectedDestinations + iPadSidebarLibraryDestinations + [.app(.search)]
+            var all = tabs + iPadSidebarLibraryDestinations + [.app(.search)]
             if RequestsFeatureStore.shared.showsEntry {
                 all.append(.app(.requests))
             }
             return all
         }
-        return projectedDestinations
+        return tabs
         #else
         projectedDestinations
         #endif
@@ -746,7 +788,8 @@ struct MainTabView: View {
             destinations: projectedDestinations,
             libraries: librarySnapshot.availableLibraries(for: currentLibraryAuthority),
             showAudiobooks: navPrefs.showAudiobooks,
-            requestsEnabled: RequestsFeatureStore.shared.showsEntry
+            requestsEnabled: RequestsFeatureStore.shared.showsEntry,
+            liveTVEnabled: LiveTVFeatureStore.shared.isEnabled
         )
     }
     #endif
@@ -795,6 +838,15 @@ struct MainTabView: View {
     /// landscape; bottom tabs + top bar when open portrait or on standard
     /// iPhone) with zero shell teardown on fold/rotate, while iPad gets a
     /// native collapsible sidebar with direct library sections.
+    private var showsLiveTVTab: Bool { LiveTVFeatureStore.shared.isEnabled }
+
+    /// A phone's tab bar holds five. With Live and Downloads both on,
+    /// Calendar moves to the profile menu.
+    private var showsCalendarTab: Bool {
+        let roomy = usesSidebarCapableIdiom && hSize != .compact
+        return roomy || !showsLiveTVTab || !DownloadManager.shared.showsDownloads
+    }
+
     private var iOSTabLayout: some View {
         let compactPad = usesSidebarCapableIdiom && hSize == .compact
         let showsSidebar = usesSidebarCapableIdiom && !compactPad
@@ -807,7 +859,12 @@ struct MainTabView: View {
             tabItem(for: .app(.home))
             tabItem(for: .app(.libraries))
             tabItem(for: .app(.recommendations))
-            tabItem(for: .app(.calendar))
+            if showsCalendarTab {
+                tabItem(for: .app(.calendar))
+            }
+            if showsLiveTVTab {
+                tabItem(for: .app(.liveTV))
+            }
 
             if showsDownloadsTab && DownloadManager.shared.showsDownloads {
                 tabItem(for: .app(.downloads))
@@ -839,6 +896,7 @@ struct MainTabView: View {
                 .tabPlacement(.sidebarOnly)
             }
         }
+        .environment(\.hasCalendarTab, showsCalendarTab)
         .tabViewStyle(.sidebarAdaptable)
         .modifier(AdaptiveTabBarPlacementModifier(prefersSidebar: showsSidebar))
         // The system lays out sidebar headers below the toggle. Keep the
@@ -1047,6 +1105,9 @@ struct MainTabView: View {
         case .calendar:
             CalendarView()
 
+        case .liveTV:
+            LiveTVGuideView()
+
         case .downloads:
             DownloadStoreGate(onBack: { currentDestinationID = .app(.home) }) { DownloadsView() }
 
@@ -1124,6 +1185,16 @@ struct MainTabView: View {
             #endif
         case .watchParty:
             WatchPartyHubView(session: .shared)
+        case .liveTV:
+            LiveTVGuideView()
+        case .calendar:
+            CalendarView()
+        case .liveChannel(let channelId):
+            #if os(macOS)
+            LiveChannelPlayerView(channelID: channelId)
+            #else
+            EmptyView()
+            #endif
         case .requestsHub:
             RequestsHubView()
         case .requestDiscoverRow(let key, let title):
