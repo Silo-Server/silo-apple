@@ -6489,13 +6489,7 @@ class PlayerViewModel {
     /// A preset from a remote control. It replaces any place the viewer chose,
     /// as it did before subtitles could be moved.
     func setSubtitlePosition(_ position: SubtitlePositionPreset) {
-        setSubtitlePlacement(SubtitlePlacement(preset: position, x: nil, y: nil))
-    }
-
-    /// Saves shortly after the last of a run of changes; see
-    /// ``PlayerSettings/stageSubtitlePlacement(_:)``.
-    func setSubtitlePlacement(_ placement: SubtitlePlacement) {
-        settings.stageSubtitlePlacement(placement)
+        settings.stageSubtitlePlacement(SubtitlePlacement(preset: position, x: nil, y: nil))
     }
 
     /// The style subtitles are drawn with. Live captions only follow the preset.

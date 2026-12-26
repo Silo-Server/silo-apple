@@ -319,7 +319,7 @@ struct SubtitleSettingsView: View {
                         viewModel.updateSubtitlePlacement { $0.setShift(shift) }
                     }
                 }
-                if viewModel.offersSubtitlePosition || viewModel.offersOnlySubtitlePositionReset {
+                if viewModel.offersSubtitlePositionReset {
                     TheatreGlassDivider()
 
                     TheatreGlassActionRow(title: .playerSubtitlesMoveReset) {

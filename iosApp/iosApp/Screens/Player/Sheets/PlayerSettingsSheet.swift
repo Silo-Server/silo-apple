@@ -254,7 +254,7 @@ struct PlayerSettingsSheet: View {
         .buttonStyle(.plain)
         .disabled(availability != .available)
         if availability == .available, placement.isMoved {
-            Button(.playerSubtitlesMoveReset) { viewModel.setSubtitlePlacement(.normal) }
+            Button(.playerSubtitlesMoveReset) { viewModel.settings.stageSubtitlePlacement(.normal) }
         }
     }
 
@@ -416,7 +416,7 @@ struct PlayerSettingsSheet: View {
                         step: 1,
                         display: { SubtitlePlacement.shiftLabel($0) }
                     )
-                    Button(.playerSubtitlesMoveReset) { viewModel.setSubtitlePlacement(.normal) }
+                    Button(.playerSubtitlesMoveReset) { viewModel.settings.stageSubtitlePlacement(.normal) }
                         .disabled(!placement.isMoved)
                 } header: {
                     Text(.playerSubtitlesStylePosition)
@@ -424,7 +424,7 @@ struct PlayerSettingsSheet: View {
                 .disabled(matchesSystem)
             } else if viewModel.settings.offersOnlySubtitlePositionReset {
                 Section {
-                    Button(.playerSubtitlesMoveReset) { viewModel.setSubtitlePlacement(.normal) }
+                    Button(.playerSubtitlesMoveReset) { viewModel.settings.stageSubtitlePlacement(.normal) }
                 }
                 .disabled(matchesSystem)
             }
@@ -738,11 +738,7 @@ struct PlayerSettingsSheet: View {
     ) -> Binding<Int> {
         Binding(
             get: { value },
-            set: { value in
-                var next = viewModel.settings.subtitleAppearance.placement
-                set(&next, value)
-                viewModel.setSubtitlePlacement(next)
-            }
+            set: { value in viewModel.settings.updateSubtitlePlacement { set(&$0, value) } }
         )
     }
 

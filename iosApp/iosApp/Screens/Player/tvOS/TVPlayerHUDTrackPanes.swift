@@ -444,7 +444,7 @@ struct HUDSubtitlesPane: View {
             ) {
                 // On its own, the row goes away once it has been used.
                 if resetsOnly { focusedOption = .appearance }
-                viewModel.setSubtitlePlacement(.normal)
+                viewModel.settings.stageSubtitlePlacement(.normal)
             }
             .focused($focusedOption, equals: .resetPosition)
             .id(Option.resetPosition)

@@ -313,12 +313,11 @@ final class SettingsViewModel {
     /// True only once the server is known to store a free position.
     var offersSubtitlePosition: Bool { PlayerSettings.shared.offersSubtitlePosition }
     var offersOnlySubtitlePositionReset: Bool { PlayerSettings.shared.offersOnlySubtitlePositionReset }
+    var offersSubtitlePositionReset: Bool { PlayerSettings.shared.offersSubtitlePositionReset }
 
     @MainActor
     func updateSubtitlePlacement(_ mutate: (inout SubtitlePlacement) -> Void) {
-        var next = subtitleAppearance.placement
-        mutate(&next)
-        PlayerSettings.shared.stageSubtitlePlacement(next)
+        PlayerSettings.shared.updateSubtitlePlacement(mutate)
     }
 
     /// False only when the server is known to predate manifest revision 32.

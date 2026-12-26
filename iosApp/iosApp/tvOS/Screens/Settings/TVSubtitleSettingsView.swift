@@ -227,7 +227,7 @@ struct TVSubtitleSettingsPane: View {
             }
 
             if viewModel.offersSubtitlePosition { positionRows }
-            if viewModel.offersSubtitlePosition || viewModel.offersOnlySubtitlePositionReset { resetPositionRow }
+            if viewModel.offersSubtitlePositionReset { resetPositionRow }
         }
     }
 

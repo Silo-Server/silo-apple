@@ -690,7 +690,7 @@ final class SubtitleMoveSessionTests: XCTestCase {
     func testAPresetFromARemoteClearsTheViewersPlace() async throws {
         let harness = try await movableHarness()
         let player = PlayerViewModel(settings: harness.settings)
-        player.setSubtitlePlacement(SubtitlePlacement(preset: .bottom, x: 5, y: 60))
+        harness.settings.stageSubtitlePlacement(SubtitlePlacement(preset: .bottom, x: 5, y: 60))
         player.setSubtitlePosition(.top)
         XCTAssertEqual(harness.settings.subtitleAppearance.placement, SubtitlePlacement(preset: .top, x: nil, y: nil))
     }

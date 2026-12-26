@@ -894,6 +894,8 @@ final class PlayerSettings {
         !offersSubtitlePosition && subtitleAppearance.position != .bottom
     }
 
+    var offersSubtitlePositionReset: Bool { offersSubtitlePosition || offersOnlySubtitlePositionReset }
+
     /// Whether Show Next Up offers Off: once the server is known to store
     /// `playback.next_up_enabled`, and while this device's last choice is Off
     /// and the revision is not known yet, so that choice can be changed.
@@ -1500,6 +1502,13 @@ final class PlayerSettings {
             inheritedSubtitleAppearance = sanitized
         }
         enqueueSubtitleAppearance(sanitized, scope: subtitleDisplayWriteScope)
+    }
+
+    @MainActor
+    func updateSubtitlePlacement(_ mutate: (inout SubtitlePlacement) -> Void) {
+        var next = subtitleAppearance.placement
+        mutate(&next)
+        stageSubtitlePlacement(next)
     }
 
     /// Moves subtitles. The queue saves the last of a run of moves once it
