@@ -100,6 +100,17 @@ enum Route: Hashable {
 
     /// Every series this device auto-downloads, reached from the Downloads tab.
     case autoDownloads
+
+    /// The calendar, from the profile menu while the tab bar has no room for it.
+    case calendar
+
+    /// The Live TV guide: the profile's scheduled channels. Entry points only
+    /// render when `LiveTVFeatureStore.shared.isEnabled`.
+    case liveTV
+
+    /// A channel playing. The Mac pushes it; on iPhone, iPad and Apple TV
+    /// `LiveTVStreamPlayer` shows its own player.
+    case liveChannel(channelId: String)
 }
 
 /// The row behind a full section page, read from the catalog's `section`

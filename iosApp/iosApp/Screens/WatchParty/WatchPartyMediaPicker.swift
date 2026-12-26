@@ -271,7 +271,6 @@ struct WatchPartyMediaPicker: View {
 
     var body: some View {
         content
-            .environment(\.watchPartyCardRemoval, hideAction)
             .navigationDestination(item: $destination) { destination in
                 switch destination {
                 case .series(let item):
@@ -317,6 +316,7 @@ struct WatchPartyMediaPicker: View {
     private var content: some View {
         #if os(tvOS)
         tvBody
+            .environment(\.watchPartyCardRemoval, hideAction)
         #else
         phoneBody
         #endif

@@ -439,17 +439,45 @@ actor HTTPClient {
             var request = try buildRequest(serverUrl: serverURL,
                 method: "POST", path: "/api/v2/auth/logout", query: [:])
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-            request.timeoutInterval = 5
-            // Removing the server or signing in again cancels ordinary traffic.
-            // Let this one captured revocation finish independently.
-            let revocationSession = URLSession(configuration: session.configuration,
-                                               delegate: InsecureRedirectRefusingDelegate.shared,
-                                               delegateQueue: nil)
-            defer { revocationSession.invalidateAndCancel() }
-            _ = try await revocationSession.data(for: request)
+            _ = try await sendIndependently(request)
         } catch {
             // Local sign-out is complete even when the server is unavailable.
         }
+    }
+
+    /// Sends the last request of a login that is being replaced, as that login
+    /// and at its own server. Never refreshed or retried. The errors name
+    /// neither the server nor a credential, so a caller can log them.
+    func finishOutgoing(method: String, path: String, body: Data? = nil, auth: CapturedOrdinaryRequestAuth) async throws {
+        guard let profileId = auth.profileId else { throw HTTPError.requestIdentityChanged }
+        var request = try buildRequest(serverUrl: auth.account.serverURL, method: method, path: path, query: [:])
+        attachCapturedAuthHeaders(&request, auth: CapturedHTTPRequestAuth(
+            account: auth.account, serverURL: auth.account.serverURL, accessValue: auth.accessToken, refreshValue: nil,
+            profileId: profileId, profileValue: auth.profileToken, credentialOwner: auth.credentialOwner
+        ))
+        if let body {
+            request.httpBody = body
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        let response: URLResponse
+        do {
+            response = try await sendIndependently(request)
+        } catch {
+            throw HTTPError.network(underlying: error)
+        }
+        guard let status = (response as? HTTPURLResponse)?.statusCode else { throw HTTPError.invalidResponse }
+        guard (200..<300).contains(status) else { throw HTTPError.http(statusCode: status, body: nil) }
+    }
+
+    /// Removing the server or signing in again cancels ordinary traffic.
+    /// A request captured from the outgoing login finishes on its own.
+    private func sendIndependently(_ request: URLRequest) async throws -> URLResponse {
+        var request = request
+        request.timeoutInterval = 5
+        let independent = URLSession(configuration: session.configuration,
+                                     delegate: InsecureRedirectRefusingDelegate.shared, delegateQueue: nil)
+        defer { independent.invalidateAndCancel() }
+        return try await independent.data(for: request).1
     }
 
     /// Send a request with a caller-supplied body and extra headers, doing no
@@ -1445,7 +1473,7 @@ actor HTTPClient {
     /// has a parallel chokepoint in
     /// ``performRefreshTransport(request:session:)``. Those two functions are
     /// the only places in this file that may call `session.data(for:)`, apart
-    /// from the best-effort, unclassified `revokeSession`; adding another
+    /// from the best-effort, unclassified `sendIndependently`; adding another
     /// would reintroduce an unclassified path.
     ///
     /// `routesLocally` lets an ordinary active-server request take the local
