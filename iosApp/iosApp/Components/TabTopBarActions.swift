@@ -327,8 +327,17 @@ private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
 }
 #endif
 
+#if os(iOS)
+extension EnvironmentValues {
+    @Entry var hasCalendarTab = true
+}
+#endif
+
 /// The iOS toolbar popover and Mac sidebar menu share the same actions.
 struct ProfileAvatarMenu: View {
+    #if os(iOS)
+    @Environment(\.hasCalendarTab) private var hasCalendarTab
+    #endif
     @Environment(AppRouter.self) private var router
     let profile: UserProfile?
     /// Shows the profile name beside the avatar as a full-width row, for the
@@ -355,6 +364,14 @@ struct ProfileAvatarMenu: View {
 
     private var showsWatchParty: Bool {
         WatchPartyEntry.showsMenuEntry
+    }
+
+    /// Whether the menu has a group above the account's own actions.
+    private var showsFeatures: Bool {
+        #if os(iOS)
+        if !hasCalendarTab { return true }
+        #endif
+        return requestsEnabled || showsWatchParty || LiveTVFeatureStore.shared.isEnabled
     }
 
     private func menuButton(
@@ -385,6 +402,20 @@ struct ProfileAvatarMenu: View {
 
     @ViewBuilder
     private var featureActions: some View {
+        if LiveTVFeatureStore.shared.isEnabled {
+            menuButton(.tvTitle, systemImage: "tv") {
+                #if os(iOS)
+                router.switchTab(to: .liveTV)
+                #else
+                router.navigate(to: .liveTV)
+                #endif
+            }
+        }
+        #if os(iOS)
+        if !hasCalendarTab {
+            menuButton(.topBarCalendar, systemImage: "calendar") { router.navigate(to: .calendar) }
+        }
+        #endif
         if requestsEnabled {
             menuButton(.menuRequests, systemImage: "sparkles", action: onOpenRequests)
         }
@@ -515,7 +546,7 @@ struct ProfileAvatarMenu: View {
         VStack(alignment: .leading, spacing: 0) {
             switcherButton
             Divider().padding(.vertical, 4)
-            if requestsEnabled || showsWatchParty {
+            if showsFeatures {
                 featureActions
                 Divider().padding(.vertical, 4)
             }
@@ -531,7 +562,7 @@ struct ProfileAvatarMenu: View {
     var body: some View {
         let title = [profileName, serverLine].compactMap { $0 }.joined(separator: " · ")
         Menu {
-            if requestsEnabled || showsWatchParty {
+            if showsFeatures {
                 Section(title) { featureActions }
                 Section { accountActions }
             } else {

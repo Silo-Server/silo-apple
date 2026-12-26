@@ -96,11 +96,12 @@ final class SiloControlMultiControllerTests: XCTestCase {
             _ active: UUID?,
             disposed: Bool = false,
             party: Bool = false,
+            channel: Bool = false,
             ownIdentity: Bool = false
         ) -> Bool {
             Policy.canReplaceInPlayer(
                 playerGeneration: player, activeGeneration: active,
-                playerIsDisposed: disposed, playerIsWatchParty: party,
+                playerIsDisposed: disposed, playerIsWatchParty: party, playerIsChannel: channel,
                 launchUsesOwnIdentity: ownIdentity
             )
         }
@@ -113,6 +114,8 @@ final class SiloControlMultiControllerTests: XCTestCase {
         XCTAssertFalse(canReplace(nil, nil))
         XCTAssertFalse(canReplace(current, current, disposed: true))
         XCTAssertFalse(canReplace(nil, nil, disposed: true, ownIdentity: true))
+        XCTAssertFalse(canReplace(current, current, channel: true))
+        XCTAssertFalse(canReplace(nil, nil, channel: true, ownIdentity: true))
         XCTAssertFalse(canReplace(current, current, party: true))
         XCTAssertFalse(canReplace(nil, nil, party: true, ownIdentity: true))
     }
