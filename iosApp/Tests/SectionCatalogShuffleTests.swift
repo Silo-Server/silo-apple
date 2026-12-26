@@ -41,6 +41,10 @@ final class SectionCatalogShuffleTests: XCTestCase {
     /// Loads the page and waits for the lookup that runs beside it.
     private func open(_ model: SectionCatalogViewModel, _ target: SectionCatalogTarget) async throws {
         await model.load(target, reset: true)
+        try await waitForShuffle(model)
+    }
+
+    private func waitForShuffle(_ model: SectionCatalogViewModel) async throws {
         let deadline = ContinuousClock.now + .seconds(5)
         while model.isFindingShuffleScope {
             guard ContinuousClock.now < deadline else { return XCTFail("The lookup never ended") }
@@ -81,6 +85,56 @@ final class SectionCatalogShuffleTests: XCTestCase {
 
         XCTAssertNil(model.shuffleScope)
         XCTAssertFalse(stub.requestedPaths.contains(settingsPath))
+    }
+
+    func testRejectedCursorResolvesTheReplacementCollection() async throws {
+        let stub = stub()
+        let model = try await model(stub)
+        let cards = (1...catalogGridLoadMoreLead).map {
+            #"{"content_id":"old-\#($0)","type":"episode","title":"Old"}"#
+        }.joined(separator: ",")
+        let first = #"{"items":[\#(cards)],"page":{"has_more":true,"next_cursor":"old-next"},"total":20,"total_exact":true}"#
+        let changed = #"{"type":"https://siloserver.org/docs/api/v2/problems/invalid_cursor","title":"Invalid cursor","status":400,"detail":"The catalog source changed."}"#
+        stub.sequence(path: "/api/v2/catalog", [.json(200, first), .json(400, changed)])
+        stub.reply(path: settingsPath, 200, layout(row("mine", config: #"{"user_collection_id":"old"}"#)))
+        try await open(model, target("mine"))
+        XCTAssertEqual(model.shuffleScope?.id, "old")
+        XCTAssertTrue(model.hasMore)
+
+        stub.reply(path: settingsPath, 200, layout(row("mine", config: #"{"library_collection_id":"new"}"#)))
+        stub.hold(path: settingsPath)
+        defer { stub.release() }
+        let restart = Task { await model.load(target("mine"), reset: false) }
+        await stub.waitUntilHeld()
+        XCTAssertNil(model.shuffleScope)
+        stub.release()
+        await restart.value
+        XCTAssertEqual(model.items.map(\.contentId), ["e1"])
+        try await waitForShuffle(model)
+        XCTAssertEqual(model.shuffleScope, ShuffleScopeRequest(kind: .libraryCollection, id: "new"))
+        XCTAssertEqual(stub.requests.filter { $0.path == "/api/v2/catalog" }.map { $0.query["cursor"] },
+                       [nil, "old-next", nil])
+    }
+
+    func testFailedRefreshCannotPublishNewSettingsForRetainedCards() async throws {
+        let stub = stub()
+        let model = try await model(stub)
+        stub.reply(path: settingsPath, 200, layout(row("mine", config: #"{"user_collection_id":"old"}"#)))
+        try await open(model, target("mine"))
+        XCTAssertEqual(model.shuffleScope?.id, "old")
+
+        stub.reply(path: settingsPath, 200, layout(row("mine", config: #"{"user_collection_id":"new"}"#)))
+        stub.reply(500, "{}")
+        stub.hold(path: "/api/v2/catalog")
+        defer { stub.release() }
+        let refresh = Task { await model.load(target("mine"), reset: true) }
+        await stub.waitUntilHeld()
+        XCTAssertNil(model.shuffleScope)
+        stub.release()
+        await refresh.value
+        try await waitForShuffle(model)
+        XCTAssertEqual(model.items.map(\.contentId), ["e1"])
+        XCTAssertNil(model.shuffleScope)
     }
 
     func testRefreshFollowsTheRow() async throws {

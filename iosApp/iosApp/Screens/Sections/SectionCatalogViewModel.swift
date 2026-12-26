@@ -21,7 +21,7 @@ final class SectionCatalogViewModel {
     private let api: SiloAPI
     private let tokens: TokenStore
     private var target: SectionCatalogTarget?
-    private var shuffleLookup: Task<Void, Never>?
+    private var shuffleLookup: Task<ShuffleScopeRequest?, Never>?
     private var owner: CapturedOrdinaryRequestAuth?
     private var continuation: APIv2CatalogContinuation?
     private var generation = 0
@@ -51,25 +51,36 @@ final class SectionCatalogViewModel {
         case .library(let id): .library(id)
         }
         isFindingShuffleScope = true
-        shuffleLookup = Task {
+        shuffleLookup = Task { [api] in
             let rows = try? await api.profileSectionSettings(scope: scope, auth: owner)
-            // Cancelled when a reload or a cleared page supersedes it.
-            guard !Task.isCancelled else { return }
-            shuffleScope = rows?.first { $0.id == requested.sectionId && !$0.hidden }?.shuffleScope
+            return rows?.first { $0.id == requested.sectionId && !$0.hidden }?.shuffleScope
+        }
+    }
+
+    /// Only a successful replacement page can publish its lookup. A slow
+    /// settings request should never hold up the cards.
+    private func publishShuffleScope() {
+        guard let lookup = shuffleLookup else { return }
+        Task { [weak self] in
+            let scope = await lookup.value
+            guard let self, shuffleLookup == lookup else { return }
+            shuffleScope = scope
             isFindingShuffleScope = false
+            shuffleLookup = nil
         }
     }
 
     private func cancelShuffleLookup() {
         shuffleLookup?.cancel()
         shuffleLookup = nil
+        shuffleScope = nil
         isFindingShuffleScope = false
     }
 
     func load(_ requested: SectionCatalogTarget, reset: Bool) async {
         let targetChanged = target != requested
-        let resetsPage = reset || targetChanged
-        if resetsPage {
+        var replacesPage = reset || targetChanged
+        if replacesPage {
             // Supersede an in-flight page before checking its loading flag.
             generation += 1
             target = requested
@@ -83,8 +94,12 @@ final class SectionCatalogViewModel {
         let requestGeneration = generation
         isLoading = true
         error = nil
+        var didLoad = false
         defer {
-            if requestGeneration == generation { isLoading = false }
+            if requestGeneration == generation {
+                if replacesPage && !didLoad { cancelShuffleLookup() }
+                isLoading = false
+            }
         }
 
         do {
@@ -92,13 +107,15 @@ final class SectionCatalogViewModel {
                 throw HTTPError.requestIdentityChanged
             }
             guard requestGeneration == generation, !Task.isCancelled else { return }
-            if let owner, !owner.sameCredentialIdentity(as: requestOwner) { clearPage() }
+            if let owner, !owner.sameCredentialIdentity(as: requestOwner) {
+                clearPage()
+                replacesPage = true
+            }
             owner = requestOwner
-            if resetsPage { findShuffleScope(requested, owner: requestOwner) }
+            if replacesPage { findShuffleScope(requested, owner: requestOwner) }
 
-            var nextPage = resetsPage ? nil : continuation
+            var nextPage = replacesPage ? nil : continuation
             var loaded: [BrowseItem] = []
-            var startsOver = false
             var page: CatalogListPage
             // A media scope can thin a page to a few cards or none. Read on
             // until the load has enough cards to move the grid's load-more
@@ -116,7 +133,11 @@ final class SectionCatalogViewModel {
                 guard stillOwnsRequest else { throw HTTPError.requestIdentityChanged }
                 if page.startsOver {
                     loaded = []
-                    startsOver = true
+                    replacesPage = true
+                    // The cursor may have been rejected because the row
+                    // now points at a different collection.
+                    cancelShuffleLookup()
+                    findShuffleScope(requested, owner: requestOwner)
                 }
                 // Section reads take no type overlay, so a Movies or Series
                 // view filters the row's cards here.
@@ -124,8 +145,10 @@ final class SectionCatalogViewModel {
                 nextPage = page.continuation
             } while loaded.count < catalogGridLoadMoreLead && nextPage != nil
 
-            if resetsPage || startsOver {
+            didLoad = true
+            if replacesPage {
                 items = loaded
+                publishShuffleScope()
             } else {
                 items.append(contentsOf: loaded)
             }
@@ -139,9 +162,10 @@ final class SectionCatalogViewModel {
             var error = error
             // A failure read for a profile that is no longer active says
             // nothing about this row for the current one.
-            if let owner, !(await api.isCurrentOwner(owner)) {
+            if let owner {
+                let stillOwnsRequest = await api.isCurrentOwner(owner)
                 guard requestGeneration == generation, !Task.isCancelled else { return }
-                error = HTTPError.requestIdentityChanged
+                if !stillOwnsRequest { error = HTTPError.requestIdentityChanged }
             }
             if case HTTPError.requestIdentityChanged = error { clearPage() }
             if case HTTPError.authorityChanged = error { clearPage() }
@@ -165,7 +189,6 @@ final class SectionCatalogViewModel {
 
     private func clearPage() {
         cancelShuffleLookup()
-        shuffleScope = nil
         items = []
         continuation = nil
         totalItems = nil
