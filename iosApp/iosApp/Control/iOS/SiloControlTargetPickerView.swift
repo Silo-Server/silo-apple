@@ -8,6 +8,9 @@ struct SiloControlTargetPickerView: View {
     /// dismissing so the caller can open the remote sheet cleanly once the
     /// picker sheet finishes dismissing while connect + handoff run in parallel.
     var onStartPlay: ((SiloControlTarget, SiloControlPlaybackRequest) -> Void)? = nil
+    /// The viewer chose an AirPlay TV for the play request: this device plays
+    /// it, and the picture goes there. Called before dismissing, too.
+    var onPlayOverAirPlay: ((SiloControlPlaybackRequest) -> Void)? = nil
 
     @Environment(\.scenePhase) private var scenePhase
     private var browser: SiloControlBrowser { controller.browser }
@@ -19,34 +22,26 @@ struct SiloControlTargetPickerView: View {
 
     var body: some View {
         NavigationStack {
-            Group {
-                if !displayedTargets.isEmpty || !activePlaybacks.isEmpty || !phones.isEmpty || canDisconnect {
-                    foundList
-                } else if searchTimedOut {
-                    emptyState
-                } else {
-                    searchingState
+            foundList
+                .siloSheetBackground()
+                .statusColumnSheetWidth()
+                .navigationTitle(Text(request == nil ? .castPickerRemoteControl : .castPickerPlayOnSiloTv))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(.commonDone) { dismiss() }
+                    }
                 }
-            }
-            .siloSheetBackground()
-            .statusColumnSheetWidth()
-            .navigationTitle(Text(request == nil ? .castPickerRemoteControl : .castPickerPlayOnSiloTv))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(.commonDone) { dismiss() }
+                .onChange(of: SiloRemoteDevices.shared.joining?.id) { _, id in
+                    if id != nil { dismiss() }
                 }
-            }
-            .onChange(of: SiloRemoteDevices.shared.joining?.id) { _, id in
-                if id != nil { dismiss() }
-            }
-            .task(id: scenePhase) {
-                guard scenePhase == .active else { return }
-                browser.start()
-                searchTimedOut = false
-                try? await Task.sleep(for: .seconds(8))
-                if !Task.isCancelled { searchTimedOut = true }
-            }
+                .task(id: scenePhase) {
+                    guard scenePhase == .active else { return }
+                    browser.start()
+                    searchTimedOut = false
+                    try? await Task.sleep(for: .seconds(8))
+                    if !Task.isCancelled { searchTimedOut = true }
+                }
         }
         .preferredColorScheme(.dark)
         .presentationDetents((!activePlaybacks.isEmpty || displayedTargets.count + phones.count > 3) ? [.medium, .large] : [.medium])
@@ -64,24 +59,6 @@ struct SiloControlTargetPickerView: View {
     /// it.
     private var phones: [SiloRemoteDevice] {
         request?.fileId == nil ? [] : SiloRemoteDevices.shared.launchTargets
-    }
-
-    private var searchingState: some View {
-        VStack(spacing: 16) {
-            ProgressView()
-            Text(.castPickerSearching)
-                .font(.headline)
-                .foregroundStyle(Color.siloSecondaryText)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private var emptyState: some View {
-        ContentUnavailableView {
-            Label(.castPickerNoneFound, systemImage: "tv")
-        } description: {
-            Text(missingRokuHint ?? LocalizedStringResource.remotePickerNoneFoundHint)
-        }
     }
 
     /// The phone can't open Silo on a Roku, so when the Roku it last
@@ -128,6 +105,10 @@ struct SiloControlTargetPickerView: View {
                 if !playbacks.isEmpty { Text(.castRemoteChooseTv) }
             }
 
+            if AirPlayRoute.isOffered {
+                Section { airPlayRow }
+            }
+
             if let request, !phones.isEmpty {
                 Section {
                     ForEach(phones) { phoneRow($0, request) }
@@ -168,6 +149,44 @@ struct SiloControlTargetPickerView: View {
         }
         .buttonStyle(.plain)
         .listRowBackground(Color.siloChromeRestingFill)
+    }
+
+    /// iOS shows its TVs only in its own list, so AirPlay is one row that
+    /// opens it. The system's button covers the row and takes the tap.
+    private var airPlayRow: some View {
+        let route = AirPlayRoute.shared
+        return HStack(spacing: 12) {
+            rowSymbol("airplay.video")
+            VStack(alignment: .leading, spacing: 3) {
+                Text(verbatim: "AirPlay").font(.headline)
+                (route.name.map { Text(.castRemoteConnectedTo($0)) } ?? Text(.playerControlsAirPlayHint))
+                    .font(.subheadline)
+                    .foregroundStyle(route.name == nil ? Color.siloSecondaryText : Color.siloPrimary)
+            }
+            Spacer()
+        }
+        .accessibilityHidden(true)
+        .overlay {
+            AirPlayRoutePicker(
+                onPresentingRoutes: { presenting in
+                    if !presenting { Task { await airPlayListClosed() } }
+                },
+                tintColor: .clear, activeTintColor: .clear
+            )
+            .accessibilityValue(route.name.map { Text(.castRemoteConnectedTo($0)) } ?? Text(verbatim: ""))
+            .accessibilityIdentifier("remote.airplay")
+        }
+        .listRowBackground(Color.siloChromeRestingFill)
+    }
+
+    private func airPlayListClosed() async {
+        await AirPlayRoute.shared.refresh()
+        guard AirPlayRoute.shared.name != nil else { return }
+        // Play goes to what the viewer chose last.
+        if controller.remotePlaybackEngaged { controller.disconnect() }
+        guard let request, let onPlayOverAirPlay else { return }
+        onPlayOverAirPlay(request)
+        dismiss()
     }
 
     private func rowSymbol(_ name: String) -> some View {
