@@ -261,8 +261,9 @@ actor HTTPClient {
         decoder.dateDecodingStrategy = .custom { decoder in
             let container = try decoder.singleValueContainer()
             let str = try container.decode(String.self)
-            if let date = Self.isoFractional.date(from: str) { return date }
-            if let date = Self.isoWhole.date(from: str) { return date }
+            // Not `.iso8601`: every date is cut to milliseconds the same way,
+            // because stored dates are compared with freshly read ones.
+            if let date = DateFormatters.parseRFC3339(str) { return date }
             throw DecodingError.dataCorruptedError(
                 in: container,
                 debugDescription: "Unparseable ISO-8601 date: \(str)"
@@ -291,21 +292,6 @@ actor HTTPClient {
         // route (LocalRouteTrust); every other host keeps default handling.
         return URLSession(configuration: config, delegate: LocalRouteTrustDelegate.shared, delegateQueue: nil)
     }
-
-    /// Parser for the fractional-second ISO-8601 timestamps the Silo
-    /// server emits (e.g. `2026-04-13T04:46:42.211273Z`). The default
-    /// `.iso8601` decoder strategy rejects fractional seconds outright.
-    private static let isoFractional: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f
-    }()
-
-    private static let isoWhole: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime]
-        return f
-    }()
 
     // MARK: - Public API
 
