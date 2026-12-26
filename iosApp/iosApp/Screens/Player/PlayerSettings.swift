@@ -777,8 +777,6 @@ final class PlayerSettings {
     /// refused them; the player says so for each.
     private(set) var subtitlePlacementFailures = 0
 
-    static let subtitlePlacementSaveDelay: Duration = .milliseconds(400)
-    @ObservationIgnored private var subtitlePlacementSave: Task<Void, Never>?
     /// Where subtitles were before the moves not yet stored, and for whom.
     @ObservationIgnored private var savedSubtitlePlacement: (
         placement: SubtitlePlacement, scope: PlayerSettingWriteScope, scopeID: String?
@@ -1515,8 +1513,8 @@ final class PlayerSettings {
         enqueueSubtitleAppearance(sanitized, scope: subtitleDisplayWriteScope)
     }
 
-    /// Moves subtitles and saves the last of a run of moves once it pauses.
-    /// Leaving the control that moves them should flush at once.
+    /// Moves subtitles. The queue saves the last of a run of moves once it
+    /// pauses; leaving the control that moves them should flush at once.
     @MainActor
     func stageSubtitlePlacement(_ placement: SubtitlePlacement) {
         // A refusal not yet handled belongs to the move before this one.
@@ -1525,13 +1523,6 @@ final class PlayerSettings {
         guard next.placement != placement else { return }
         next.placement = placement
         stageSubtitleAppearance(next)
-        subtitlePlacementSave?.cancel()
-        subtitlePlacementSave = Task { [weak self] in
-            try? await Task.sleep(for: Self.subtitlePlacementSaveDelay)
-            guard !Task.isCancelled else { return }
-            // Its own task, so a newer move cannot cancel a request under way.
-            Task { await self?.flushPendingDeviceSettings() }
-        }
     }
 
     /// Puts subtitles back where the server last stored them after it refused

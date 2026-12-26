@@ -379,19 +379,41 @@ final class SubtitleMoveSessionTests: XCTestCase {
         XCTAssertEqual(session.placement, SubtitlePlacement(preset: .top, x: 18, y: 50))
     }
 
-    func testARunOfMovesIsSavedOnceWithTheLastPlace() async throws {
-        let harness = try PlayerSettingsHarness(debounce: .seconds(30))
-        harness.transport.revision = SettingKey.subtitlePositionRevision
-        await harness.settings.refreshFromServer()
-        harness.transport.reset()
-        for height in 20...30 {
-            harness.settings.stageSubtitlePlacement(SubtitlePlacement(preset: .lowerThird, x: 0, y: height))
+    /// The queue waits for a pause, which leaving the mode does not.
+    func testDoneLeavingThePlayerAndTheBackgroundSaveAMoveAtOnce() async throws {
+        let harness = try PlayerSettingsHarness()
+        let transport = harness.transport
+        transport.revision = SettingKey.subtitlePositionRevision
+        let settings = PlayerSettings(
+            defaults: harness.defaults, flusher: PlayerSettingsFlusher(
+                transport: transport, debounce: .seconds(600), flushesOnBackground: true
+            )
+        )
+        await settings.refreshFromServer()
+        var leaving: [(String, @MainActor (PlayerViewModel) -> Void)] = [
+            ("Done", { $0.endMovingSubtitles() }),
+            ("an interruption", { $0.endMovingSubtitles(returnsToMenu: false) }),
+            ("closing", { $0.cleanup() }),
+        ]
+        #if canImport(UIKit)
+        leaving.append(("the background", { _ in
+            NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        }))
+        #endif
+        for (way, leave) in leaving {
+            let player = PlayerViewModel(settings: settings)
+            defer { player.cleanup() }
+            player.isLoading = false
+            player.selectedSubtitleId = 1
+            transport.reset()
+            player.beginMovingSubtitles()
+            try XCTUnwrap(player.subtitleMove, way).move(.right)
+            XCTAssertTrue(transport.writes().isEmpty, way)
+            leave(player)
+            for _ in 0..<100 where transport.writes().isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+            await settings.flushPendingDeviceSettings()
+            XCTAssertEqual(transport.writes().count, 1, way)
         }
-        for _ in 0..<100 where harness.transport.writes().isEmpty { try await Task.sleep(for: .milliseconds(50)) }
-        await harness.settings.flushPendingDeviceSettings()
-        XCTAssertEqual(harness.transport.writes().count, 1)
-        guard case .object(let fields)? = harness.transport.writes().first?.value else { return XCTFail("no write") }
-        XCTAssertEqual(fields["positionY"], .int(30))
     }
 
     func testARefusedMoveGoesBackToTheLastStoredPlace() async throws {
