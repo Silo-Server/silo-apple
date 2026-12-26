@@ -25,18 +25,13 @@ PlayerCore, AVPlayerBackend, Silo's local-HLS/loopback implementation, the
 custom source proxy/cache, or the vendored FFmpeg package. Rollback is an older
 Silo build, not an in-process engine switch.
 
-This decision applies literally across the production app:
+This decision covers library playback on iOS, tvOS, and macOS, along with
+downloaded offline video and audiobooks through AetherEngine's audio-only path.
 
-- video on iOS, tvOS, and macOS;
-- downloaded/offline video;
-- audiobooks through AetherEngine's audio-only path;
-- any other media playback surface added in the future.
-
-Silo production source constructs no `AVPlayer` directly, except for theme music
-(`AVThemeAudioOutput`). The startup treatment
-is native SwiftUI rather than decorative video, and any future trailer or
-decorative-media surface must use AetherEngine or revise this specification
-explicitly.
+Production source constructs `AVPlayer` directly only for theme music
+(`AVThemeAudioOutput`) and Live TV (`LiveTVStreamPlayer`). Startup uses native
+SwiftUI, and any future trailer or decorative-media surface must use
+AetherEngine or revise this specification explicitly.
 
 ## Goals
 

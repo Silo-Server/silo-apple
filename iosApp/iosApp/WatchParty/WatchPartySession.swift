@@ -27,7 +27,8 @@ final class WatchPartySession {
     private(set) var isLoadingPicker = false
     private(set) var playbackContext: WatchPartyPlaybackContext?
     private(set) var activity: WatchPartyActivity?
-    private(set) var countdown: WatchPartyUpNext?
+    private let countdownState = WatchPartyCountdown()
+    var countdown: WatchPartyUpNext? { countdownState.transition }
     private var pendingTitleChange: WatchPartyTitleChange?
     var wantsTitlePicker: Bool { pendingTitleChange?.state == .ready }
     @ObservationIgnored private var pendingControls: [String: WatchPartyControlReceipt] = [:]
@@ -426,7 +427,7 @@ final class WatchPartySession {
         activityTask = nil
         seenActivity = []
         activity = nil
-        countdown = nil
+        countdownState.clear()
         pendingTitleChange = nil
         closeSocketReceipts()
         startNotice = WatchPartyStartNotice()
@@ -648,7 +649,6 @@ final class WatchPartySession {
         if newEpoch {
             activityTask?.cancel()
             activity = nil
-            countdown = incoming.upNext
             startNotice = WatchPartyStartNotice()
             resetCommandState()
             stall.reset()
@@ -656,8 +656,7 @@ final class WatchPartySession {
             adapter = nil
             playbackContext = Self.playbackContext(for: incoming)
         }
-        if let advance = incoming.upNext { countdown = advance }
-        else if incoming.playbackState == .paused { countdown = nil }
+        countdownState.update(incoming, newEpoch: newEpoch, serverNow: Date().addingTimeInterval(serverOffset))
         if let adapter {
             adapter.canPlayPause = incoming.permitsPlayPause
             adapter.canSeek = incoming.permitsSeeking
@@ -691,7 +690,7 @@ final class WatchPartySession {
             self.applyPendingCommand()
             if let adapter { self.withdrawFailureNoticeIfReady(adapter.snapshot) }
             if let adapter, !adapter.awaitsFirstFrame, self.room?.upNext == nil {
-                self.countdown = nil
+                self.countdownState.clear()
                 self.notifyStartedIfNeeded(adapter)
             }
         }
@@ -827,7 +826,7 @@ final class WatchPartySession {
                 guard owner == self.engagement, socketID == self.connectionID,
                       self.commands.pending?.commandId == command.commandId else { return }
                 if command.playbackState == .playing, self.room?.upNext == nil {
-                    self.countdown = nil
+                    self.countdownState.clear()
                 }
                 self.commands.complete(command.commandId)
                 self.lastCommandCompleted = Date()
@@ -1508,5 +1507,42 @@ final class WatchPartySession {
                 self.accept(response.room, requestReceipt: receipt)
             } catch { /* Retain the original playback refusal when no fallback exists. */ }
         }
+    }
+}
+
+/// The server removes upNext before its scheduled command takes effect.
+/// Reveal the normal player at that anchor even if attachment or buffering
+/// delays local playback. Only the adapter can report a prepared start.
+@MainActor @Observable
+final class WatchPartyCountdown {
+    private(set) var transition: WatchPartyUpNext?
+    @ObservationIgnored private var release: Task<Void, Never>?
+
+    func update(_ room: WatchPartyRoom, newEpoch: Bool, serverNow: Date) {
+        if newEpoch || room.upNext != nil {
+            clear()
+            transition = room.upNext
+            return
+        }
+        guard transition != nil else { return }
+        let delay = room.anchorUpdatedAt.timeIntervalSince(serverNow)
+        guard room.playbackState == .playing, !room.isPaused, delay > 0 else {
+            clear()
+            return
+        }
+        // Repeated snapshots must not extend the original command lead.
+        guard release == nil else { return }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(delay))
+        release = Task { [weak self] in
+            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.clear()
+        }
+    }
+
+    func clear() {
+        release?.cancel()
+        release = nil
+        if transition != nil { transition = nil }
     }
 }
