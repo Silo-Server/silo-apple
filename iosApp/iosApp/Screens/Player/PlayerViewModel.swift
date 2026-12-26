@@ -6551,7 +6551,11 @@ class PlayerViewModel {
         guard subtitleMove != nil else { return }
         subtitleMove = nil
         Task { [settings] in await settings.flushPendingDeviceSettings() }
-        guard returnsToMenu else { return }
+        guard returnsToMenu else {
+            // Controls pinned meanwhile got no timer to hide them.
+            if showControls { scheduleHideControls() }
+            return
+        }
         #if os(tvOS)
         focusesSubtitlePositionRow = true
         openHUD(.subtitles)

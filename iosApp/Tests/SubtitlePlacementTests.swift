@@ -701,6 +701,21 @@ final class SubtitleMoveSessionTests: XCTestCase {
         XCTAssertEqual(player.subtitleMoveAvailability, .hidden)
     }
 
+    func testControlsShownDuringAMoveHideAgainWhenItIsInterrupted() async throws {
+        let harness = try await movableHarness()
+        let player = PlayerViewModel(settings: harness.settings)
+        defer { player.cleanup() }
+        player.autoHideDelay = .milliseconds(20)
+        player.isLoading = false
+        player.isPlaying = true
+        player.selectedSubtitleId = 1
+        player.beginMovingSubtitles()
+        player.pinControlsVisible()
+        player.endMovingSubtitles(returnsToMenu: false)
+        for _ in 0..<100 where player.showControls { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertFalse(player.showControls)
+    }
+
     #if !os(tvOS)
     /// The second tap of a double tap on Done lands on the player.
     func testASecondTapOnDoneKeepsTheControls() async throws {
