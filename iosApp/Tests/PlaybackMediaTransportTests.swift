@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import XCTest
 @testable import Silo
@@ -669,6 +670,47 @@ final class PlaybackMediaTransportTests: XCTestCase {
             model.retry()
             XCTAssertTrue(model.viewerChoices.nextUpAutoplayCancelled)
         }
+    }
+
+    /// iOS keeps what mixes with other apps off the lock screen, and the
+    /// AirPlay list leaves the session mixing.
+    @MainActor
+    func testATitleStartedAfterTheAirPlayListDoesNotMix() async throws {
+        let session = AVAudioSession.sharedInstance()
+        let route = AirPlayRoute(current: { nil })
+        await route.listOpened()
+        try XCTSkipUnless(session.categoryOptions.contains(.mixWithOthers), "another engine holds the session")
+
+        let controller = try AetherPlaybackController()
+        defer { controller.stop() }
+        let epoch = controller.beginLoad(try AetherLoadSpec(
+            offlineURL: URL(fileURLWithPath: "/tmp/none.mkv"), startPosition: 0, audioOnly: false))
+        try? await controller.finishLoad(epoch)
+        XCTAssertEqual(session.category, .playback)
+        XCTAssertFalse(session.categoryOptions.contains(.mixWithOthers))
+    }
+
+    /// Looking at the system's list with a TV already on starts nothing.
+    @MainActor
+    func testOnlyAnotherAirPlayDeviceCountsAsChosen() async {
+        func device(_ id: String) -> AirPlayRoute.Device { .init(id: id, name: "TV") }
+        func chooses(from before: AirPlayRoute.Device?, to after: AirPlayRoute.Device?) async -> Bool {
+            var now = before
+            let route = AirPlayRoute(current: { now })
+            await route.listOpened()
+            now = after
+            return await route.listClosed()
+        }
+        let fromHere = await chooses(from: nil, to: device("a"))
+        XCTAssertTrue(fromHere)
+        let another = await chooses(from: device("a"), to: device("b"))
+        XCTAssertTrue(another)
+        let same = await chooses(from: device("a"), to: device("a"))
+        XCTAssertFalse(same)
+        let back = await chooses(from: device("a"), to: nil)
+        XCTAssertFalse(back)
+        let none = await chooses(from: nil, to: nil)
+        XCTAssertFalse(none)
     }
 
     /// A player that closes while an AirPlay TV shows its title leaves the

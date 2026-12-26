@@ -502,6 +502,10 @@ final class AetherPlaybackController {
             && (requiresExplicitTransportResume || spec.declaresEmbeddedTrackExtract)
         var options = spec.options
         if usesSubtitleOverlay { options.externalSubtitles = [] }
+        #if os(iOS)
+        await AetherAudioSessionOwnership.stopMixing()
+        guard epoch == activeLoadEpoch else { throw CancellationError() }
+        #endif
         do {
             try await engine.load(
                 url: spec.sourceURL,
@@ -1922,6 +1926,26 @@ enum AetherPlayIntent {
         return sessionRequiresRestore ? .restoreThenPlay : .play
     }
 }
+
+#if os(iOS)
+extension AetherAudioSessionOwnership {
+    /// Makes the audio session Silo's own before something plays. The remote
+    /// and the AirPlay list let it mix with other apps, and Aether keeps the
+    /// options of a session that is set to play. iOS shows nothing that mixes
+    /// on the lock screen or in Control Center.
+    static func stopMixing() async {
+        // Off the main actor: the system can take its time to answer.
+        await Task.detached {
+            let session = AVAudioSession.sharedInstance()
+            guard session.category == .playback, session.categoryOptions.contains(.mixWithOthers) else { return }
+            try? session.setCategory(
+                .playback, mode: session.mode, policy: session.routeSharingPolicy,
+                options: session.categoryOptions.subtracting(.mixWithOthers)
+            )
+        }.value
+    }
+}
+#endif
 
 extension AetherAudioSessionOwnership.Claim {
     /// A claim that reports its engine's live audio activity.

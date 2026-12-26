@@ -637,6 +637,8 @@ private struct ItemDetailPhoneContent: View {
     /// opens immediately after the picker sheet finishes dismissing while
     /// connect + handoff are already running in parallel.
     @State private var shouldOpenRemoteAfterPickerDismiss = false
+    /// The same for an AirPlay TV: the player opens once the sheet is gone.
+    @State private var airPlayRequest: SiloControlPlaybackRequest?
 
     private var seriesSelection: SeriesDetailContext? {
         guard viewModel.detail?.type == "series" else { return nil }
@@ -892,6 +894,7 @@ private struct ItemDetailPhoneContent: View {
         }
         .sheet(item: $controlRequestBox, onDismiss: {
             router.refitItemDetail()
+            playOverAirPlayIfChosen()
             if shouldOpenRemoteAfterPickerDismiss {
                 shouldOpenRemoteAfterPickerDismiss = false
                 if siloControl.errorMessage != nil {
@@ -907,7 +910,8 @@ private struct ItemDetailPhoneContent: View {
                 onStartPlay: { target, request in
                     shouldOpenRemoteAfterPickerDismiss = true
                     siloControl.startPlay(on: target, request: request, presentRemote: false)
-                }
+                },
+                onPlayOverAirPlay: { airPlayRequest = $0 }
             )
         }
         .sheet(isPresented: $isShowingControlPicker, onDismiss: { router.refitItemDetail() }) {
@@ -1027,6 +1031,17 @@ private struct ItemDetailPhoneContent: View {
         case .pickTV:
             isShowingControlPicker = true
         }
+    }
+
+    private func playOverAirPlayIfChosen() {
+        guard let request = airPlayRequest else { return }
+        airPlayRequest = nil
+        router.presentPlayer(
+            contentId: request.contentId, libraryId: libraryId, fileId: request.fileId,
+            pinsVersion: request.pinsVersion == true, audioTrackIndex: request.audioTrackIndex,
+            subtitleTrackIndex: request.subtitleTrackIndex, startFromBeginning: request.startFromBeginning,
+            resumePosition: request.resumePosition
+        )
     }
 
     private func playOnTV(_ request: SiloControlPlaybackRequest) {
