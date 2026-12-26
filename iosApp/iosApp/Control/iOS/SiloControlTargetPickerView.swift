@@ -186,8 +186,9 @@ struct SiloControlTargetPickerView: View {
     }
 
     private func airPlayChosen() {
-        // Play goes to what the viewer chose last.
-        if controller.remotePlaybackEngaged { controller.disconnect() }
+        // Play goes to what the viewer chose last, so a remembered Silo TV
+        // that is still being looked for may not come back either.
+        controller.disconnect()
         guard let request, let onPlayOverAirPlay else { return }
         onPlayOverAirPlay(request)
         dismiss()

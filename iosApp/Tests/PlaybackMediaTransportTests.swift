@@ -713,9 +713,12 @@ final class PlaybackMediaTransportTests: XCTestCase {
     func testTheAirPlayListIsForFilmsWithNoOtherAppPlaying() async throws {
         let session = AVAudioSession.sharedInstance()
         try XCTSkipIf(session.isOtherAudioPlaying)
+        let claim = AetherAudioSessionOwnership.Claim(isHoldingAudio: { false })
+        try XCTSkipUnless(
+            AetherAudioSessionOwnership.canReleaseSharedSession(excluding: claim), "another engine holds the session")
         try session.setCategory(.playback, mode: .default, options: .mixWithOthers)
         await AirPlayRoute(current: { nil }).listOpened()
-        try XCTSkipUnless(session.mode == .moviePlayback, "another engine holds the session")
+        XCTAssertEqual(session.mode, .moviePlayback)
         XCTAssertFalse(session.categoryOptions.contains(.mixWithOthers))
         XCTAssertEqual(session.routeSharingPolicy, .longFormVideo)
     }
