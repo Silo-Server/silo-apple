@@ -19,6 +19,12 @@ final class ArtworkWarmUps {
         let thumbnail: ImageRequest.ThumbnailOptions?
     }
 
+    private struct Pending {
+        let key: Key
+        let request: ImageRequest
+        var checkedDisk = false
+    }
+
     private static let maxConcurrent = 4
 
     private let destination: ImagePrefetcher.Destination
@@ -26,7 +32,8 @@ final class ArtworkWarmUps {
     private let pipeline: ImagePipeline
     private let visibleArtwork: VisibleArtwork
     /// The next one to start first.
-    private var waiting: [(key: Key, request: ImageRequest)] = []
+    private var waiting: [Pending] = []
+    private var diskReads: [Key: Task<Void, Never>] = [:]
     private var running: [Key: Task<Void, Never>] = [:]
     private var starting: Task<Void, Never>?
 
@@ -42,30 +49,14 @@ final class ArtworkWarmUps {
         self.visibleArtwork = visibleArtwork
     }
 
-    nonisolated func startPrefetching(with requests: [ImageRequest]) {
-        Task { @MainActor in start(requests) }
-    }
-
-    nonisolated func stopPrefetching(with requests: [ImageRequest]) {
-        Task { @MainActor in stop(requests) }
-    }
-
-    nonisolated func stopPrefetching() {
-        Task { @MainActor in
-            waiting = []
-            for task in running.values { task.cancel() }
-            running = [:]
-        }
-    }
-
-    private func start(_ requests: [ImageRequest]) {
+    func startPrefetching(with requests: [ImageRequest]) {
         var seen = Set(running.keys)
-        let fresh = requests.compactMap { request -> (key: Key, request: ImageRequest)? in
+        let fresh = requests.compactMap { request -> Pending? in
             let key = Self.key(for: request)
             guard seen.insert(key).inserted else { return nil }
             var request = request
             request.priority = priority
-            return (key, request)
+            return Pending(key: key, request: request)
         }
         if visibleArtwork.isHoldingBack {
             waiting.removeAll { seen.contains($0.key) }
@@ -74,42 +65,71 @@ final class ArtworkWarmUps {
             let queued = Set(waiting.map(\.key))
             waiting += fresh.filter { !queued.contains($0.key) }
         }
-        decodeFromDisk(fresh)
         startNext()
     }
 
-    /// Artwork on disk needs no connection, so it doesn't queue for one.
-    private func decodeFromDisk(_ requests: [(key: Key, request: ImageRequest)]) {
-        Task {
-            for (key, request) in requests where await isOnDisk(request) {
-                // Stopped or already started meanwhile.
-                guard let index = waiting.firstIndex(where: { $0.key == key }) else { continue }
-                waiting.remove(at: index)
-                try? await load(request)
-            }
-        }
+    func stopPrefetching() {
+        waiting = []
+        for task in diskReads.values { task.cancel() }
+        diskReads = [:]
+        for task in running.values { task.cancel() }
+        running = [:]
     }
 
-    private func stop(_ requests: [ImageRequest]) {
+    func stopPrefetching(with requests: [ImageRequest]) {
         let keys = Set(requests.map(Self.key))
         waiting.removeAll { keys.contains($0.key) }
-        for key in keys { running.removeValue(forKey: key)?.cancel() }
+        for key in keys {
+            diskReads.removeValue(forKey: key)?.cancel()
+            running.removeValue(forKey: key)?.cancel()
+        }
         startNext()
     }
 
-    /// Fills the free places once nothing is held back, so that the newest
-    /// requests at that moment get them.
     private func startNext() {
-        guard starting == nil else { return }
-        starting = Task {
-            await visibleArtwork.untilFree()
-            starting = nil
-            while running.count < Self.maxConcurrent, !waiting.isEmpty {
-                let (key, request) = waiting.removeFirst()
-                guard !isDecoded(request) else { continue }
-                running[key] = Task { await download(request, key: key) }
+        guard !waiting.isEmpty else { return }
+        if visibleArtwork.isHoldingBack {
+            if starting == nil {
+                starting = Task {
+                    await visibleArtwork.untilFree()
+                    starting = nil
+                    startNext()
+                }
+            }
+        } else {
+            while running.count < Self.maxConcurrent,
+                  let index = waiting.firstIndex(where: { diskReads[$0.key] == nil }) {
+                let next = waiting.remove(at: index)
+                guard !isDecoded(next.request) else { continue }
+                running[next.key] = Task { await download(next.request, key: next.key) }
             }
         }
+
+        // Decode queued posters even when all download slots are busy or held.
+        // A data-only warm-up has nothing left to do on a disk hit.
+        guard destination == .memoryCache else { return }
+        while diskReads.count < Self.maxConcurrent,
+              let next = waiting.first(where: { !$0.checkedDisk && diskReads[$0.key] == nil }) {
+            diskReads[next.key] = Task { await decodeFromDisk(next) }
+        }
+    }
+
+    private func decodeFromDisk(_ next: Pending) async {
+        var request = next.request
+        request.options.insert(.returnCacheDataDontLoad)
+        let decoded = (try? await load(request)) != nil
+        // A stop may have been followed by a new request for the same key.
+        guard !Task.isCancelled else { return }
+        diskReads[next.key] = nil
+        if let index = waiting.firstIndex(where: { $0.key == next.key }) {
+            if decoded {
+                waiting.remove(at: index)
+            } else {
+                // Missing, evicted or corrupt. Keep its place for a gated download.
+                waiting[index].checkedDisk = true
+            }
+        }
+        startNext()
     }
 
     private func download(_ request: ImageRequest, key: Key) async {
@@ -123,30 +143,28 @@ final class ArtworkWarmUps {
         guard !Task.isCancelled else { return }
         running[key] = nil
         if wasStopped {
-            waiting.append((key, request))
-            // It may have started before the disk was checked.
-            decodeFromDisk([(key, request)])
+            waiting.append(Pending(key: key, request: request))
         }
         startNext()
     }
 
     private func load(_ request: ImageRequest) async throws {
+        try Task.checkCancellation()
         switch destination {
-        case .memoryCache: _ = try await pipeline.image(for: request)
+        case .memoryCache:
+            // Commit on the same actor as stopPrefetching and memory trimming.
+            // A decode finishing concurrently with a warning must not refill it.
+            var read = request
+            read.options.insert(.disableMemoryCacheWrites)
+            let response = try await pipeline.imageTask(with: read).response
+            try Task.checkCancellation()
+            pipeline.cache[request] = response.container
         case .diskCache: _ = try await pipeline.data(for: request)
         }
     }
 
     private func isDecoded(_ request: ImageRequest) -> Bool {
         destination == .memoryCache && pipeline.cache.containsCachedImage(for: request, caches: .memory)
-    }
-
-    /// Whether the artwork's bytes are there, which every size decodes from.
-    /// Not isolated, so the file lookup stays off the main thread.
-    private nonisolated func isOnDisk(_ request: ImageRequest) async -> Bool {
-        var original = request
-        original.thumbnail = nil
-        return pipeline.cache.containsData(for: original)
     }
 
     private static func key(for request: ImageRequest) -> Key {

@@ -2,6 +2,7 @@
 import XCTest
 import SwiftUI
 import Nuke
+import Synchronization
 @testable import Silo
 
 /// Artwork loaded ahead of need gives way to pictures on screen that take
@@ -142,6 +143,74 @@ final class VisibleArtworkTests: XCTestCase {
         XCTAssertEqual(asked, [])
     }
 
+    func testStoppingDiskReadsCancelsOnlyThoseKeysAndGatesCorruptFallback() async throws {
+        try await checkDiskCancellation(stopAll: false)
+    }
+
+    func testMemoryTrimCancelsDiskReadsBeforeClearingMemory() async throws {
+        try await checkDiskCancellation(stopAll: true)
+    }
+
+    private func checkDiskCancellation(stopAll: Bool) async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let disk = try DataCache(path: folder)
+        let session = URLSessionConfiguration.ephemeral
+        stub.install(into: session)
+        let log = DiskLoadLog()
+        let pipeline = makePipeline(session, disk: disk, delegate: log)
+        let decoder = pipeline.configuration.imageDecodingQueue
+        decoder.isSuspended = true
+        defer { decoder.isSuspended = false }
+        let screen = VisibleArtwork(limits: .init(grace: .zero))
+        beginPicture(on: screen)
+        try await waitUntil { screen.isHoldingBack }
+        let warmUps = ArtworkWarmUps(
+            destination: .memoryCache, priority: .normal, pipeline: pipeline, visibleArtwork: screen
+        )
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 60)).pngData { context in
+            context.fill(CGRect(x: 0, y: 0, width: 40, height: 60))
+        }
+        var posters = requests(["valid", "corrupt", "retry"])
+        for index in posters.indices {
+            pipeline.cache.storeCachedData(index == 0 ? png : Data("bad".utf8), for: posters[index])
+            posters[index].thumbnail = .init(maxPixelSize: 32)
+        }
+        warmUps.startPrefetching(with: posters)
+        try await waitUntil { log.tasks.count == 3 }
+        let reads = log.tasks
+        XCTAssertTrue(reads.allSatisfy { $0.request.options.contains(.returnCacheDataDontLoad) })
+        if stopAll {
+            warmUps.stopPrefetching()
+            pipeline.cache.removeAll(caches: .memory)
+        } else {
+            warmUps.stopPrefetching(with: Array(posters.prefix(2)))
+        }
+        decoder.isSuspended = false
+        try await waitUntil { reads.allSatisfy { $0.state != .running } }
+        XCTAssertEqual(reads.filter { $0.state == .cancelled }.count, stopAll ? 3 : 2)
+        XCTAssertFalse(pipeline.cache.containsCachedImage(for: posters[0], caches: .memory))
+        XCTAssertTrue(screen.isHoldingBack)
+        XCTAssertEqual(asked, [])
+
+        // A new key proves the download queue resumed after cancellation.
+        warmUps.startPrefetching(with: requests(["control"]))
+        await picture.open()
+        let expected = stopAll ? ["control"] : ["control", "retry"]
+        try await waitUntil { self.asked.count >= expected.count }
+        XCTAssertEqual(self.asked.sorted(), expected)
+        warmUps.stopPrefetching()
+    }
+
+    private final class DiskLoadLog: ImagePipeline.Delegate {
+        private let recorded = Mutex<[ImageTask]>([])
+        var tasks: [ImageTask] { recorded.withLock { $0 } }
+
+        func imageTaskCreated(_ task: ImageTask, pipeline: ImagePipeline) {
+            recorded.withLock { $0.append(task) }
+        }
+    }
+
     /// A fast scroll queues warm-ups for every row it passes. The rows asked
     /// for last are the ones around where it ends, so those go first, and the
     /// downloads that were stopped, the oldest of all, go last.
@@ -238,12 +307,14 @@ final class VisibleArtworkTests: XCTestCase {
         )
     }
 
-    private func makePipeline(_ session: URLSessionConfiguration, disk: DataCache? = nil) -> ImagePipeline {
+    private func makePipeline(
+        _ session: URLSessionConfiguration, disk: DataCache? = nil, delegate: (any ImagePipeline.Delegate)? = nil
+    ) -> ImagePipeline {
         var configuration = ImagePipeline.Configuration()
         configuration.dataLoader = DataLoader(configuration: session)
         configuration.imageCache = ImageCache()
         configuration.dataCache = disk
-        return ImagePipeline(configuration: configuration)
+        return ImagePipeline(configuration: configuration, delegate: delegate)
     }
 
     private func requests(_ names: [String]) -> [ImageRequest] {

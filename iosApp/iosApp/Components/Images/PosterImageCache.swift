@@ -173,7 +173,12 @@ enum PosterImageCache {
     /// screen; whatever size it is later drawn at decodes locally.
     static func prefetchArtworkData(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
+        #if os(tvOS)
         dataPrefetcher.startPrefetching(with: artworkRequests(urls))
+        #else
+        let requests = artworkRequests(urls)
+        Task { @MainActor in dataPrefetcher.startPrefetching(with: requests) }
+        #endif
     }
 
     /// Full-size requests under each URL's artwork cache identity.
@@ -225,6 +230,7 @@ enum PosterImageCache {
 
     /// Drop every decoded image while preserving the disk cache: the
     /// response to a memory warning.
+    @MainActor
     static func trimDecodedMemory() {
         // Queued warm-ups would refill the cache straight away.
         prefetcher.stopPrefetching()
@@ -234,6 +240,7 @@ enum PosterImageCache {
     /// Shrink the decoded-image cache as playback starts, keeping the most
     /// recently used artwork: the detail page and Home row the player covers,
     /// which it returns to. Memory warnings still clear everything.
+    @MainActor
     static func trimDecodedMemoryForPlayback() {
         prefetcher.stopPrefetching()
         guard let memoryCache = ImagePipeline.shared.configuration.imageCache as? ImageCache else { return }
@@ -363,7 +370,7 @@ enum PosterImageCache {
             object: nil,
             queue: .main
         ) { _ in
-            trimDecodedMemory()
+            MainActor.assumeIsolated { trimDecodedMemory() }
         }
         #endif
     }
