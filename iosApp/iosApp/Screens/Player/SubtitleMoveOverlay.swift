@@ -171,6 +171,14 @@ private struct SubtitleMoveBar: View {
                     value
                     actions
                 }
+                VStack(spacing: 4) {
+                    arrows
+                    value.minimumScaleFactor(0.5)
+                    resetButton
+                    doneButton
+                }
+                .buttonStyle(.bordered)
+                .tint(.white)
             }
             Text(.playerSubtitlesMoveHint)
                 .font(.footnote)
@@ -181,6 +189,8 @@ private struct SubtitleMoveBar: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .siloPlayerGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), tint: .black.opacity(0.38))
+        // Larger text would take the half of the picture the subtitles are in.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
         #endif
     }
 
@@ -195,16 +205,24 @@ private struct SubtitleMoveBar: View {
 
     private var actions: some View {
         HStack(spacing: 8) {
-            Button(.playerSubtitlesMoveReset) { session.reset() }
-                .disabled(!session.placement.isMoved)
-                .frame(minHeight: 44)
-            Button(.commonDone, action: onDone)
-                .fontWeight(.semibold)
-                .frame(minHeight: 44)
+            resetButton
+            doneButton
         }
         .buttonStyle(.bordered)
         .tint(.white)
         .fixedSize()
+    }
+
+    private var resetButton: some View {
+        Button(.playerSubtitlesMoveReset) { session.reset() }
+            .disabled(!session.placement.isMoved)
+            .frame(minHeight: 44)
+    }
+
+    private var doneButton: some View {
+        Button(.commonDone, action: onDone)
+            .fontWeight(.semibold)
+            .frame(minHeight: 44)
     }
 
     /// The directions are those of the picture, in every language.
