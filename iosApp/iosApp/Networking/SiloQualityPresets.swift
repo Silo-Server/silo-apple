@@ -26,12 +26,27 @@ import Foundation
 /// One entry in the shared quality picker.
 struct SiloQualityPreset: Identifiable, Hashable {
     let id: String
-    let label: String
+    var tier: Tier? = nil
     let description: String
     /// A member of the contract's `playback.preferred_quality` enum.
     let resolution: String
     /// The `playback.max_bitrate_kbps` cap; nil is uncapped.
     let bitrateKbps: Int?
+
+    /// Names the presets that share a resolution with a plainer one.
+    enum Tier { case high, low }
+
+    var label: LocalizedStringResource {
+        let resolutionText = AppLanguage.string(SiloQualityPresets.resolutionLabel(resolution))
+        switch tier {
+        case .high: return .settingsQualityPresetHigh(resolutionText)
+        case .low: return .settingsQualityPresetLow(resolutionText)
+        case nil:
+            guard resolution == SiloQualityPresets.resolutionAuto else { return .verbatim(resolutionText) }
+            guard let bitrateKbps else { return .settingsQualitySummaryNoLimit(resolutionText) }
+            return .settingsQualitySummaryUpTo(resolutionText, ApplePlaybackQuality.formatBitrate(kbps: bitrateKbps))
+        }
+    }
 }
 
 enum SiloQualityPresets {
@@ -49,63 +64,57 @@ enum SiloQualityPresets {
     static let all: [SiloQualityPreset] = [
         .init(
             id: "auto-10mbps",
-            label: "Auto, up to 10 Mbps",
             description: "Plays the original file up to 10 Mbps, and converts larger files to fit.",
             resolution: resolutionAuto,
             bitrateKbps: 10_000
         ),
         .init(
             id: "auto",
-            label: "Auto, no limit",
             description: "Plays the original file whenever this device can, and converts it only when it can't.",
             resolution: resolutionAuto,
             bitrateKbps: nil
         ),
         .init(
             id: "2160p",
-            label: "4K",
             description: "Up to 2160p.",
             resolution: "2160p",
             bitrateKbps: nil
         ),
         .init(
             id: "1080p-high",
-            label: "1080p High",
+            tier: .high,
             description: "1080p at up to 10 Mbps.",
             resolution: "1080p",
             bitrateKbps: 10_000
         ),
         .init(
             id: "1080p",
-            label: "1080p",
             description: "1080p at up to 6 Mbps.",
             resolution: "1080p",
             bitrateKbps: 6_000
         ),
         .init(
             id: "1080p-low",
-            label: "1080p Low",
+            tier: .low,
             description: "1080p at up to 3 Mbps, for a slower link.",
             resolution: "1080p",
             bitrateKbps: 3_000
         ),
         .init(
             id: "720p-high",
-            label: "720p High",
+            tier: .high,
             description: "720p at up to 4 Mbps.",
             resolution: "720p",
             bitrateKbps: 4_000
         ),
         .init(
             id: "720p",
-            label: "720p",
             description: "720p at up to 2 Mbps.",
             resolution: "720p",
             bitrateKbps: 2_000
         ),
         .init(
             id: "480p",
-            label: "480p",
             description: "480p at up to 1.5 Mbps, for the tightest connections.",
             resolution: "480p",
             bitrateKbps: 1_500
@@ -132,7 +141,7 @@ enum SiloQualityPresets {
     /// values came from a client whose own ladder has a rung this table does
     /// not. Shown instead of silently snapping the picker to a nearby preset,
     /// which would misreport what the profile actually has stored.
-    static func describe(resolution: String?, bitrateKbps: Int?) -> String {
+    static func describe(resolution: String?, bitrateKbps: Int?) -> LocalizedStringResource {
         if let preset = preset(resolution: resolution, bitrateKbps: bitrateKbps) {
             return preset.label
         }
@@ -141,10 +150,10 @@ enum SiloQualityPresets {
 
     /// A label for a pair in the terms of the Resolution and Maximum Bitrate
     /// pickers ("1080p at 10 Mbps"), with no preset name.
-    static func describeAxes(resolution: String?, bitrateKbps: Int?) -> String {
+    static func describeAxes(resolution: String?, bitrateKbps: Int?) -> LocalizedStringResource {
         let resolutionLabel = resolutionLabel(resolution)
         guard let capped = bitrateKbps, capped > 0 else { return resolutionLabel }
-        return "\(resolutionLabel) at \(formatMbps(kbps: capped)) Mbps"
+        return .settingsQualitySummaryAt(AppLanguage.string(resolutionLabel), ApplePlaybackQuality.formatBitrate(kbps: capped))
     }
 
     // MARK: - Resolution and Maximum Bitrate pickers
@@ -162,11 +171,11 @@ enum SiloQualityPresets {
     static let noBitrateLimitLabel: LocalizedStringResource = .settingsNoLimit
 
     /// The Resolution picker's label for a stored resolution.
-    static func resolutionLabel(_ resolution: String?) -> String {
+    static func resolutionLabel(_ resolution: String?) -> LocalizedStringResource {
         switch normalizeResolution(resolution) {
-        case resolutionAuto: return "Auto"
-        case "2160p": return "4K"
-        case let normalized: return normalized
+        case resolutionAuto: return .optionsAuto
+        case "2160p": return .verbatim("4K")
+        case let normalized: return .verbatim(normalized)
         }
     }
 
@@ -206,13 +215,5 @@ enum SiloQualityPresets {
         if concreteResolutions.contains(head) { return head }
         if head == "4k" { return "2160p" }
         return resolutionAuto
-    }
-
-    /// Mbps with collapsed integers ("6" not "6.0"), matching the web's and
-    /// Android's preset descriptions so the three read identically.
-    private static func formatMbps(kbps: Int) -> String {
-        if kbps % 1000 == 0 { return String(kbps / 1000) }
-        let tenths = Int((Double(kbps) / 100.0).rounded())
-        return "\(tenths / 10).\(tenths % 10)"
     }
 }

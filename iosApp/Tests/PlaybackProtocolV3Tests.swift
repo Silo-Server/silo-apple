@@ -2705,17 +2705,23 @@ final class PlaybackProtocolV3Tests: XCTestCase {
     }
 
     func testAServerEndedSessionIsGoneNotMissingAndNamesWhy() throws {
-        func problem(_ status: Int, _ type: String) throws -> Error {
-            APIv2Error.problem(try HTTPClient.makeJSONDecoder().decode(APIv2Problem.self, from: Data(
-                #"{"type":"https://siloserver.org/docs/api/v2/problems/\#(type)","title":"t","status":\#(status),"detail":"d"}"#.utf8)))
+        func problem(_ status: Int, _ type: String, sentReason: String? = nil) throws -> Error {
+            let member = sentReason.map { #","reason":"\#($0)""# } ?? ""
+            return APIv2Error.problem(try HTTPClient.makeJSONDecoder().decode(APIv2Problem.self, from: Data(
+                #"{"type":"https://siloserver.org/docs/api/v2/problems/\#(type)","title":"t","status":\#(status),"detail":"d"\#(member)}"#.utf8)))
         }
-        let cases: [(type: String, reason: PlaybackServerEndReason)] = [
-            ("playback_session_ended", .administrator),
-            ("playback_session_paused_timeout", .pausedTimeout)
+        // Only `admin` names an administrator; the server may leave the reason
+        // out or add new ones.
+        let cases: [(type: String, sentReason: String?, reason: PlaybackServerEndReason)] = [
+            ("playback_session_ended", "admin", .administrator),
+            ("playback_session_ended", "no_progress", .noProgress),
+            ("playback_session_ended", nil, .unspecified),
+            ("playback_session_ended", "something_new", .unspecified),
+            ("playback_session_paused_timeout", nil, .pausedTimeout)
         ]
-        for (type, reason) in cases {
-            let ended = try problem(410, type)
-            XCTAssertEqual(PlaybackSessionBridge.serverEndReason(ended), reason, type)
+        for (type, sentReason, reason) in cases {
+            let ended = try problem(410, type, sentReason: sentReason)
+            XCTAssertEqual(PlaybackSessionBridge.serverEndReason(ended), reason, "\(type) \(sentReason ?? "-")")
             // A 410 means leave, never renew into a fresh session.
             XCTAssertFalse(PlaybackSessionBridge.isPlaybackSessionMissing(ended), type)
         }

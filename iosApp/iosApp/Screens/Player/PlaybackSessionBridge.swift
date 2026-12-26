@@ -89,8 +89,15 @@ struct PreparedPlayback {
 /// Why the server ended a session for good. Either way the player leaves
 /// instead of renewing; the reason picks the notice it shows.
 enum PlaybackServerEndReason: Equatable, Sendable {
-    /// An administrator stopped it: 410 `playback_session_ended`.
+    /// An administrator stopped it: 410 `playback_session_ended` with
+    /// reason `admin`.
     case administrator
+    /// Playback made no progress for as long as the server allows: 410
+    /// `playback_session_ended` with reason `no_progress`.
+    case noProgress
+    /// 410 `playback_session_ended` with no reason, or one this app doesn't
+    /// know: the server ended it, and nothing says who or why.
+    case unspecified
     /// It stayed paused longer than the server allows: 410
     /// `playback_session_paused_timeout`, sent only to an attempt that
     /// advertised `paused_timeout_v1`.
@@ -2924,15 +2931,21 @@ actor PlaybackSessionBridge {
     // MARK: - Helpers
 
     /// Why the server ended the session for good, or nil when it did not.
-    /// It answers 410 `playback_session_ended` once an administrator stopped
-    /// a player that could not be told directly, and 410
+    /// It answers 410 `playback_session_ended`, with a `reason`, once an
+    /// administrator stopped a player that could not be told directly or
+    /// playback made no progress for too long, and 410
     /// `playback_session_paused_timeout` once the session stayed paused past
-    /// the server's limit. Starting a fresh session would undo either stop,
-    /// so the player leaves instead.
+    /// the server's limit. A fresh session would undo the stop or stall the
+    /// same way, so the player leaves instead.
     static func serverEndReason(_ error: Error) -> PlaybackServerEndReason? {
         guard case APIv2Error.problem(let problem) = error, problem.status == 410 else { return nil }
         switch problem.identifier {
-        case "playback_session_ended": return .administrator
+        case "playback_session_ended":
+            switch problem.reason {
+            case "admin": return .administrator
+            case "no_progress": return .noProgress
+            default: return .unspecified
+            }
         case "playback_session_paused_timeout": return .pausedTimeout
         default: return nil
         }

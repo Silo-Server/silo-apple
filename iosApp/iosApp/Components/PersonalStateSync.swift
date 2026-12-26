@@ -48,7 +48,7 @@ enum PersonalStateMutationError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .held: return PersonalStateNotice.heldMessage
+        case .held: return AppLanguage.string(.personalStateHeldMessage)
         case .inFlight: return AppLanguage.string(.errorsApplePersonalStateInFlight)
         }
     }

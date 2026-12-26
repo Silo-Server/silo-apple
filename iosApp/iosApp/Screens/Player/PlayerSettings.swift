@@ -389,7 +389,7 @@ final class PlayerSettings {
 
     /// A user-facing label for the stored pair, in the terms of the two
     /// pickers that set it ("1080p at 10 Mbps") rather than a preset name.
-    var preferredQualityLabel: String {
+    var preferredQualityLabel: LocalizedStringResource {
         SiloQualityPresets.describeAxes(
             resolution: preferredQualityResolution,
             bitrateKbps: maxBitrateKbps
@@ -446,7 +446,7 @@ final class PlayerSettings {
     }
 
     /// A user-facing label for the cellular pair, preset or not.
-    var cellularQualityLabel: String {
+    var cellularQualityLabel: LocalizedStringResource {
         SiloQualityPresets.describe(resolution: cellularQualityResolution, bitrateKbps: cellularMaxBitrateKbps)
     }
 

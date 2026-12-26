@@ -705,7 +705,7 @@ struct MediaRow: View {
         guard isContinueWatching,
               SiloMediaType.isDirectlyPlayable(item.type),
               onItemPlay != nil else { return nil }
-        return (item.positionSeconds ?? 0) > 0 ? "Resume" : "Play"
+        return AppLanguage.string((item.positionSeconds ?? 0) > 0 ? .cardMenuResume : .cardMenuPlay, locale: locale)
     }
 
     private func contextDetailAction(for item: SectionItem) -> (() -> Void)? {

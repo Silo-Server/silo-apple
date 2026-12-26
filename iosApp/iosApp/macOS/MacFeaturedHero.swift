@@ -131,7 +131,7 @@ struct MacFeaturedHero: View {
                 show(min(index, max(0, ids.count - 1)))
             }
             .accessibilityElement(children: .contain)
-            .accessibilityLabel("Featured")
+            .accessibilityLabel(Text(.webHomeHeroEyebrow))
         }
     }
 
@@ -230,11 +230,11 @@ struct MacFeaturedHero: View {
                 // A series has nothing to play directly; More Info opens it.
                 if SiloMediaType.isDirectlyPlayable(item.type) {
                     Button { play(item) } label: {
-                        MacHeroPill(title: "Play", systemImage: "play.fill", isProminent: true)
+                        MacHeroPill(title: .commonPlay, systemImage: "play.fill", isProminent: true)
                     }
                 }
                 Button { openDetail(item) } label: {
-                    MacHeroPill(title: "More Info", systemImage: "info.circle", isProminent: false)
+                    MacHeroPill(title: .webHomeHeroMoreInfo, systemImage: "info.circle", isProminent: false)
                 }
             }
             .buttonStyle(.siloFlat)
@@ -246,12 +246,14 @@ struct MacFeaturedHero: View {
 
     /// "FEATURED — NO. 03"
     private var eyebrow: some View {
-        Text("\(Text("Featured").foregroundStyle(Color.white.opacity(0.92)))\(Text("  —  ").foregroundStyle(Color.white.opacity(0.45)))No. \(Self.twoDigit(index + 1))")
+        Text("\(Text(.webHomeHeroEyebrow).foregroundStyle(Color.white.opacity(0.92)))\(Text(verbatim: "  —  ").foregroundStyle(Color.white.opacity(0.45)))\(Text(.webHomeHeroSlideNumber(Self.twoDigit(index + 1))))") // i18n-ignore: joins Text values
             .font(.system(size: 11.5, weight: .semibold))
             .textCase(.uppercase)
             .tracking(2.5)
             .foregroundStyle(Color.white.opacity(0.62))
-            .accessibilityLabel("Featured, \(index + 1) of \(section.items.count)")
+            .accessibilityLabel(Text(.homeHeroFeaturedPosition(
+                LocaleFormat.integer(index + 1), LocaleFormat.integer(section.items.count)
+            )))
     }
 
     /// The synopsis, with its on-view translation status and, in the
@@ -286,7 +288,7 @@ struct MacFeaturedHero: View {
                                     libraryId: section.libraryId
                                 )
                             } label: {
-                                Label("Translate", systemImage: MachineTranslation.symbol)
+                                Label(.detailTranslationTranslate, systemImage: MachineTranslation.symbol)
                                     .font(.siloCaption)
                                     .foregroundStyle(Color.siloSecondaryText)
                                     .padding(.horizontal, SiloTheme.spacing)
@@ -364,13 +366,15 @@ struct MacFeaturedHero: View {
             .font(.system(size: 11, design: .monospaced))
             .tracking(1.3)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Title \(index + 1) of \(section.items.count)")
+            .accessibilityLabel(Text(.homeHeroTitlePosition(
+                LocaleFormat.integer(index + 1), LocaleFormat.integer(section.items.count)
+            )))
 
             if advancesAutomatically {
                 progressRail
                 MacHeroIconButton(
                     systemImage: isUserPaused ? "play.fill" : "pause.fill",
-                    help: isUserPaused ? "Resume slideshow" : "Pause slideshow",
+                    help: isUserPaused ? .homeHeroResumeSlideshow : .webHomeHeroPauseSlideshow,
                     size: MacFeaturedHeroMetrics.pauseButtonSize
                 ) {
                     isUserPaused.toggle()
@@ -401,14 +405,14 @@ struct MacFeaturedHero: View {
         return HStack {
             MacHeroIconButton(
                 systemImage: "chevron.left",
-                help: "Previous featured title",
+                help: .homeHeroPreviousTitle,
                 size: MacFeaturedHeroMetrics.arrowSize,
                 isGlass: true
             ) { step(-1) }
             Spacer()
             MacHeroIconButton(
                 systemImage: "chevron.right",
-                help: "Next featured title",
+                help: .homeHeroNextTitle,
                 size: MacFeaturedHeroMetrics.arrowSize,
                 isGlass: true
             ) { step(1) }
@@ -522,7 +526,7 @@ struct MacFeaturedHero: View {
     // MARK: - Formatting
 
     static func twoDigit(_ value: Int) -> String {
-        value < 10 ? "0\(value)" : "\(value)"
+        (value < 10 ? LocaleFormat.integer(0) : "") + LocaleFormat.integer(value)
     }
 
     /// "2015 · 2h 1m · IMDb 8.1 · Action · Adventure · R", split around the
@@ -577,7 +581,7 @@ private struct SlideClock {
 
 /// Web's hero pills: a solid Play and a glass More Info.
 private struct MacHeroPill: View {
-    let title: LocalizedStringKey
+    let title: LocalizedStringResource
     let systemImage: String
     let isProminent: Bool
 
@@ -614,7 +618,7 @@ private struct MacHeroPill: View {
 /// `isGlass`, the paging arrows.
 private struct MacHeroIconButton: View {
     let systemImage: String
-    let help: String
+    let help: LocalizedStringResource
     let size: CGFloat
     var isGlass = false
     let action: () -> Void
@@ -639,8 +643,8 @@ private struct MacHeroIconButton: View {
         }
         .buttonStyle(.siloFlat)
         .onHover { isHovering = $0 }
-        .help(help)
-        .accessibilityLabel(help)
+        .help(Text(help))
+        .accessibilityLabel(Text(help))
     }
 }
 
