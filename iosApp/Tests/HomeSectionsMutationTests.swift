@@ -544,7 +544,7 @@ final class HomeSectionsMutationTests: XCTestCase {
 
     @MainActor
     func testSuccessfulWatchedUpdateRemovesItemFromNextUpAndCache() async throws {
-        let target = try makeItem(contentId: "target")
+        let target = try makeItem(contentId: "target", seriesId: "target-series")
         let other = try makeItem(contentId: "other")
         let sections = [
             makeSection(id: "next", type: "next_up", totalCount: 2, items: [target, other]),
@@ -567,8 +567,10 @@ final class HomeSectionsMutationTests: XCTestCase {
             }
         )
 
+        let before = ResponseCache.shared.writeToken
         let succeeded = await viewModel.setWatched(target, played: true)
 
+        XCTAssertTrue(ResponseCache.shared.titleChanged("target-series", after: before))
         let cached: SectionsResponse? = ResponseCache.shared.get(CacheKey.homeSections)
         XCTAssertTrue(succeeded)
         XCTAssertEqual(receivedContentId, "target")

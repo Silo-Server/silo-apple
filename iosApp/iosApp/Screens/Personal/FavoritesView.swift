@@ -525,9 +525,7 @@ struct SavedListView: View {
                         isLoading: false,
                         hasMore: false,
                         onItemTap: { item in
-                            router.navigate(to: isFavorites
-                                ? .itemDetail(browseItem: item)
-                                : .itemDetail(contentId: item.contentId))
+                            router.navigate(to: .itemDetail(browseItem: item))
                         },
                         onNearEnd: { _ in },
                         columnCount: 8,

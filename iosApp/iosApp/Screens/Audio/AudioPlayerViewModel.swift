@@ -117,6 +117,8 @@ final class AudioPlayerViewModel {
     /// answers late must not record its older position over a newer one;
     /// kept across sessions, since a close's save can race the last tick's.
     private var latestRecordedSample: [String: Date] = [:]
+    /// Each book's last upload that counted as a change to its card.
+    private var notedUploads: [String: (position: Double, uploaded: Bool)] = [:]
     /// Latest sample time dispatched for whole-book `/sync/progress` upload
     /// per content ID, paired with a serialized task chain so a periodic sync
     /// can never land after `close()` or a subsequent Mark as Finished.
@@ -1808,6 +1810,13 @@ final class AudioPlayerViewModel {
         if uploaded, !directInterruption, let auth, context?.contentId == contentId,
            playbackAuth?.sameCredentialIdentity(as: auth) == true {
             lastAcknowledgedPosition = position
+        }
+        // The server decides when a book counts as finished, which can be
+        // while it still plays. A failed upload may have been taken too. A
+        // paused book is uploaded again and again, with the same outcome.
+        let noted = notedUploads.updateValue((position, uploaded), forKey: contentId)
+        if noted?.position != position || noted?.uploaded != uploaded {
+            ResponseCache.shared.noteTitleChanged(contentId)
         }
         guard let owner = downloadOwner else { return }
         if uploaded {

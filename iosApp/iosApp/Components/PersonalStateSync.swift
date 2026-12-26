@@ -84,6 +84,8 @@ final class PersonalStateHolds {
     func discard(_ change: PersonalStateHeldChange) {
         changes.removeAll { $0.id == change.id }
         PersonalStateSync.invalidateItemState(contentId: change.contentId)
+        // The change may also show on an episode's series, which it doesn't name.
+        ResponseCache.shared.noteAllTitlesChanged()
     }
 
     /// Sign-out and profile or server switches drop every hold.
@@ -203,6 +205,7 @@ enum PersonalStateSync {
         guard await tokens.currentOrdinaryRequestAuth(matchingIdentityOf: owner) != nil else {
             throw HTTPError.authorityChanged
         }
+        ResponseCache.shared.noteTitleChanged(contentId)
     }
 
     static func outcome(for error: Error) -> PersonalStateOutcome {

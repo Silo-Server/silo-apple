@@ -93,8 +93,10 @@ final class PersonalStateSyncTests: XCTestCase {
         let (api, tokens) = try await client()
         let holds = PersonalStateHolds()
         stub.reply(204, "")
+        let before = ResponseCache.shared.writeToken
 
         let favorite = await set(.favorite, api: api, tokens: tokens, holds: holds)
+        XCTAssertTrue(ResponseCache.shared.titleChanged("movie:one", after: before), "lists read the title again")
         let watched = await set(.watched, to: false, api: api, tokens: tokens, holds: holds)
         let notInterested = await set(.notInterested, api: api, tokens: tokens, holds: holds)
 
@@ -184,7 +186,10 @@ final class PersonalStateSyncTests: XCTestCase {
         XCTAssertEqual(stub.requests.count, 3)
 
         // Discarding is the only way to release it.
+        let beforeDiscard = ResponseCache.shared.writeToken
         holds.discard(change)
+        XCTAssertTrue(ResponseCache.shared.titleChanged("series:any", after: beforeDiscard),
+                      "an episode's series isn't known, so every title counts")
         let afterDiscard = await set(.watched, to: false, api: api, tokens: tokens, holds: holds)
         XCTAssertEqual(afterDiscard, .applied)
         XCTAssertEqual(stub.methods.last, "DELETE")

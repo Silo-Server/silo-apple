@@ -186,6 +186,7 @@ final class AudiobookDirectOnlyTests: XCTestCase {
         XCTAssertNil(player.directStop)
 
         XCTAssertTrue(player.hasSyncLoopForTesting)
+        let beforeSave = ResponseCache.shared.writeToken
         player.commitPlayheadForTesting(at: 812, isExplicitSeek: true)
         DirectConnectionPathStore().set(.directOnly, for: account)
         player.stopStreamForDirectOnly()
@@ -202,6 +203,7 @@ final class AudiobookDirectOnlyTests: XCTestCase {
         guard case .playing = await resume.value else { return XCTFail("The interrupted book should reload") }
         XCTAssertEqual(loads, [0, 812], "Do not replay Start Over after an interruption")
         XCTAssertEqual(saves, [812], "Neither a late tick nor retry can overwrite progress after a stop")
+        XCTAssertTrue(ResponseCache.shared.titleChanged("book-1", after: beforeSave), "lists read the book's card again")
         XCTAssertTrue(player.hasSyncLoopForTesting)
 
         let interruption = try XCTUnwrap(AudiobookInterruption(contentId: "book-1", scope: next.scope))

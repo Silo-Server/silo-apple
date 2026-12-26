@@ -329,6 +329,59 @@ struct CatalogListPage {
         return (try await firstPage(), true)
     }
 
+    var exactTotal: Int? { response.totalExact == false ? nil : response.total }
+
+    /// The list to show once this first page was read again for one that shows
+    /// `shown`, as when its page comes back from a title's page. `read` is what
+    /// the last refresh of that list returned, or nil to show only this page:
+    /// its first page, and the cache's write token its later pages are as new as.
+    ///
+    /// `shown` keeps its later pages, and `last` is nil, while it still starts
+    /// with these titles, counts as many and none of the later ones is known to
+    /// have changed. Otherwise the list is read on until it is as long as
+    /// `shown`, which keeps the viewer's place. With `wantsMore`, for a next
+    /// page whose cursor is no longer good, it is always read on, and one page
+    /// further. It stops once `isWanted` is false.
+    @MainActor
+    func refreshing(
+        _ shown: [BrowseItem], since read: (token: UInt64, page: CatalogListPage)?,
+        wantsMore: Bool, api: SiloAPI, isWanted: () -> Bool
+    ) async throws -> (read: (token: UInt64, page: CatalogListPage), items: [BrowseItem], last: CatalogListPage?) {
+        let token = ResponseCache.shared.writeToken
+        var items = response.items
+        guard let read else { return ((token, self), items, self) }
+        let later = shown.dropFirst(items.count)
+        let changed = later.contains { item in
+            // Marking a season or series changes its episodes too.
+            [item.contentId, item.seriesId].compactMap(\.self).contains {
+                ResponseCache.shared.titleChanged($0, after: read.token)
+            }
+        }
+        if !wantsMore, continuation != nil, !later.isEmpty, exactTotal == read.page.exactTotal,
+           shown.prefix(items.count).map(\.id) == items.map(\.id),
+           // A cursor from before the profile's PIN was checked again is dead.
+           auth.sameCredentialIdentity(as: read.page.auth), !changed {
+            return ((token, self), items + later, nil)
+        }
+        var first = self
+        var last = self
+        var restarted = false
+        let wantedCount = shown.count + (wantsMore ? 1 : 0)
+        while items.count < wantedCount, let next = last.continuation {
+            guard isWanted() else { throw CancellationError() }
+            last = try await api.nextCatalogPage(next)
+            if last.startsOver {
+                // Don't loop forever if every fresh cursor is rejected.
+                if restarted { throw APIv2Error.invalidCatalogContinuation }
+                restarted = true
+                first = last
+                items = []
+            }
+            items += last.response.items
+        }
+        return ((token, first), items, last)
+    }
+
     init(_ result: APIv2CatalogResult, startsOver: Bool = false) {
         auth = result.auth
         response = CatalogResponse(catalogPage: result.value)

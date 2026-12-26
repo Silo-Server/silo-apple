@@ -32,7 +32,7 @@ struct HistoryView: View {
         .navigationTitle(Text(.personalHistoryTitle))
         .siloNavigationTitleDisplayMode(.large)
         .task {
-            await viewModel.load(reset: true)
+            await viewModel.load(reset: true, keepsPlace: true)
         }
         .refreshable {
             await viewModel.load(reset: true)

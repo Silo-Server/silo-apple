@@ -81,6 +81,8 @@ class BrowseViewModel {
     /// Bumped on every reset; a returning fetch from an older generation
     /// discards its results instead of appending stale data.
     private var generation = 0
+    /// The generation of a reload whose page 1 is still on its way.
+    private var reloadGeneration: Int?
 
     typealias FirstPageRead = @MainActor (
         _ libraryId: Int?, _ state: CatalogFilterState, _ mediaScope: LibraryVideoScope?
@@ -150,12 +152,18 @@ class BrowseViewModel {
     func loadItems(reset: Bool = false) async {
         if reset {
             generation += 1
+            reloadGeneration = generation
+            isLoadingEarlier = false
             // Surface the cached page-1 snapshot instantly so the grid
-            // doesn't blank out while the network call runs.
-            hydratePage1FromCache()
+            // doesn't blank out while the network call runs. Titles shown
+            // from further down keep their position until page 1 replaces
+            // them, so a failed read leaves the letter index right.
+            if items.isEmpty {
+                closeWindow()
+                hydratePage1FromCache()
+            }
             continuation = nil
             hasMore = true
-            closeWindow()
         } else if isLoading {
             return
         } else if pagesByPosition {
@@ -195,9 +203,10 @@ class BrowseViewModel {
                 }
                 let fresh = page.response.items.filter { cursorIDs.insert($0.id).inserted }
                 if replacesItems {
+                    closeWindow()
                     items = fresh
                     listTotal = Self.exactTotal(of: page.response)
-                    if windowStart == 0 { pager?.replaceFromTop(items) }
+                    pager?.replaceFromTop(items)
                     ResponseCache.shared.set(page.response, for: currentCacheKey, fetchedAt: writeToken)
                     refineMediaType(from: page.response)
                 } else {
@@ -244,6 +253,7 @@ class BrowseViewModel {
         filterState = scopedState
         BrowsePrefsStore.shared.saveState(scopedState, libraryId: libraryId, mediaScope: mediaScope?.rawValue)
         items = []
+        closeWindow()
         listTotal = nil
         // The old positions point into the old list.
         letterIndex = nil
@@ -399,6 +409,14 @@ class BrowseViewModel {
         guard let letterIndex, let position = letterIndex.position(of: letter) else { return nil }
         let loadedEnd = pagesByPosition ? windowEnd : items.count
         if position >= windowStart, position < loadedEnd, items.indices.contains(position - windowStart) {
+            // Page 1 would replace the titles this jump lands in.
+            if pagesByPosition, reloadGeneration == generation {
+                generation += 1
+                isLoading = false
+                isLoadingEarlier = false
+                hasLoaded = true
+                hasMore = windowEnd < letterIndex.total
+            }
             return items[position - windowStart].id
         }
         let columns = max(columns, 1)
@@ -435,13 +453,15 @@ class BrowseViewModel {
         guard windowStart > 0, !isLoadingEarlier else { return }
         let columns = max(columns, 1)
         let rows = max(1, Self.windowPageSize / columns)
-        let start = max(0, windowStart - rows * columns)
+        let shownStart = windowStart
+        let start = max(0, shownStart - rows * columns)
         isLoadingEarlier = true
         let myGeneration = generation
         var query = titleQuery(limit: min(100, windowStart - start))
         query.seek = start
         let read = try? await readPage(query)
-        guard myGeneration == generation else { return }
+        // Page 1 can replace the grid meanwhile, without another generation.
+        guard myGeneration == generation, windowStart == shownStart else { return }
         isLoadingEarlier = false
         guard let read else { return }
         let shown = Set(items.map(\.id))
@@ -550,11 +570,13 @@ class BrowseViewModel {
     /// load-more stays blocked until the next reset.
     private func cancelLoading(for cancelledGeneration: Int) {
         guard cancelledGeneration == generation else { return }
+        reloadGeneration = nil
         isLoading = false
     }
 
     private func finishLoading(for completedGeneration: Int) {
         guard completedGeneration == generation else { return }
+        reloadGeneration = nil
         isLoading = false
         hasLoaded = true
     }

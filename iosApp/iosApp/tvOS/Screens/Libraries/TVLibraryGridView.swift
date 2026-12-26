@@ -181,7 +181,12 @@ struct TVLibraryGridView: View {
                     onMoveUp: onTopMenuFocusRequest,
                     onMoveDown: claimGridFocus,
                     onSort: { openPanel = .sort },
-                    onFilter: { openPanel = .filter },
+                    onFilter: {
+                        openPanel = .filter
+                        // Without them the panel lists only the fixed
+                        // filters, so a failed first read is tried again here.
+                        Task { await viewModel.loadFacetsIfNeeded() }
+                    },
                     onShuffle: canShuffle ? {
                         shuffleLauncher.start(ShuffleScopeRequest(kind: .library, id: String(libraryId)), router: router)
                     } : nil,
