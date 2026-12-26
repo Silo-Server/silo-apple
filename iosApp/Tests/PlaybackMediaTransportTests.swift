@@ -640,6 +640,29 @@ final class PlaybackMediaTransportTests: XCTestCase {
         }
     }
 
+    /// Looking at the system's list with a TV already on starts nothing.
+    @MainActor
+    func testOnlyAnotherAirPlayDeviceCountsAsChosen() async {
+        func device(_ id: String) -> AirPlayRoute.Device { .init(id: id, name: "TV") }
+        func chooses(from before: AirPlayRoute.Device?, to after: AirPlayRoute.Device?) async -> Bool {
+            var now = before
+            let route = AirPlayRoute(current: { now })
+            await route.listOpened()
+            now = after
+            return await route.listClosed()
+        }
+        let fromHere = await chooses(from: nil, to: device("a"))
+        XCTAssertTrue(fromHere)
+        let another = await chooses(from: device("a"), to: device("b"))
+        XCTAssertTrue(another)
+        let same = await chooses(from: device("a"), to: device("a"))
+        XCTAssertFalse(same)
+        let back = await chooses(from: device("a"), to: nil)
+        XCTAssertFalse(back)
+        let none = await chooses(from: nil, to: nil)
+        XCTAssertFalse(none)
+    }
+
     /// A player that closes while an AirPlay TV shows its title leaves the
     /// title playing. Any other goes with its screen.
     @MainActor

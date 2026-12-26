@@ -154,14 +154,14 @@ struct SiloControlTargetPickerView: View {
     /// iOS shows its TVs only in its own list, so AirPlay is one row that
     /// opens it. The system's button covers the row and takes the tap.
     private var airPlayRow: some View {
-        let route = AirPlayRoute.shared
+        let name = AirPlayRoute.shared.device?.name
         return HStack(spacing: 12) {
             rowSymbol("airplay.video")
             VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: "AirPlay").font(.headline)
-                (route.name.map { Text(.castRemoteConnectedTo($0)) } ?? Text(.playerControlsAirPlayHint))
+                (name.map { Text(.castRemoteConnectedTo($0)) } ?? Text(.playerControlsAirPlayHint))
                     .font(.subheadline)
-                    .foregroundStyle(route.name == nil ? Color.siloSecondaryText : Color.siloPrimary)
+                    .foregroundStyle(name == nil ? Color.siloSecondaryText : Color.siloPrimary)
             }
             Spacer()
         }
@@ -169,19 +169,23 @@ struct SiloControlTargetPickerView: View {
         .overlay {
             AirPlayRoutePicker(
                 onPresentingRoutes: { presenting in
-                    if !presenting { Task { await airPlayListClosed() } }
+                    Task {
+                        if presenting {
+                            await AirPlayRoute.shared.listOpened()
+                        } else if await AirPlayRoute.shared.listClosed() {
+                            airPlayChosen()
+                        }
+                    }
                 },
                 tintColor: .clear, activeTintColor: .clear
             )
-            .accessibilityValue(route.name.map { Text(.castRemoteConnectedTo($0)) } ?? Text(verbatim: ""))
+            .accessibilityValue(name.map { Text(.castRemoteConnectedTo($0)) } ?? Text(verbatim: ""))
             .accessibilityIdentifier("remote.airplay")
         }
         .listRowBackground(Color.siloChromeRestingFill)
     }
 
-    private func airPlayListClosed() async {
-        await AirPlayRoute.shared.refresh()
-        guard AirPlayRoute.shared.name != nil else { return }
+    private func airPlayChosen() {
         // Play goes to what the viewer chose last.
         if controller.remotePlaybackEngaged { controller.disconnect() }
         guard let request, let onPlayOverAirPlay else { return }

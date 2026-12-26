@@ -9,18 +9,37 @@ import Foundation
 final class AirPlayRoute {
     static let shared = AirPlayRoute()
 
-    /// What the viewer calls the device. Nil while sound and picture are here.
-    private(set) var name: String?
+    struct Device: Equatable {
+        let id: String
+        /// What the viewer calls it.
+        let name: String
+    }
+
+    /// Nil while sound and picture are here.
+    private(set) var device: Device?
+    /// The device as the system's list opened.
+    @ObservationIgnored private var deviceBefore: Device?
+    @ObservationIgnored private let current: () -> Device?
     @ObservationIgnored private let claim = AetherAudioSessionOwnership.Claim(isHoldingAudio: { false })
 
-    private init() {
-        name = PlayerViewModel.airPlayRouteName
-        // For the app's whole life, as this object is.
+    /// Internal for tests, which say what the route is.
+    init(current: @escaping () -> Device? = AirPlayRoute.systemDevice) {
+        self.current = current
+        device = current()
+        // The shared one lives as long as the app.
         _ = NotificationCenter.default.addObserver(
             forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.name = PlayerViewModel.airPlayRouteName }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.device = self.current()
+            }
         }
+    }
+
+    private static func systemDevice() -> Device? {
+        AVAudioSession.sharedInstance().currentRoute.outputs.first { $0.portType == .airPlay }
+            .map { Device(id: $0.uid, name: $0.portName) }
     }
 
     /// Whether this device may send a title to an AirPlay TV. The TV takes
@@ -29,14 +48,23 @@ final class AirPlayRoute {
         DirectConnections.shared.connectionPath != .directOnly && !WatchPartySession.shared.isEngaged
     }
 
-    /// Reads the route after the system's list closed.
-    ///
+    func listOpened() async {
+        await refresh()
+        deviceBefore = device
+    }
+
+    /// Whether the viewer chose a device in the system's list. Closing it
+    /// with the one that was already on chooses nothing.
+    func listClosed() async -> Bool {
+        await refresh()
+        return device != nil && device != deviceBefore
+    }
+
     /// iOS tells the route only to an app with an active audio session. With
     /// nothing playing here this activates one that mixes, so another app's
     /// music goes on, and leaves it to the playback that follows.
-    func refresh() async {
-        if PlayerViewModel.airPlayRouteName == nil,
-           AetherAudioSessionOwnership.canReleaseSharedSession(excluding: claim) {
+    private func refresh() async {
+        if current() == nil, AetherAudioSessionOwnership.canReleaseSharedSession(excluding: claim) {
             // Off the main actor: the system can take its time to answer.
             await Task.detached {
                 let session = AVAudioSession.sharedInstance()
@@ -44,7 +72,7 @@ final class AirPlayRoute {
                 try? session.setActive(true)
             }.value
         }
-        name = PlayerViewModel.airPlayRouteName
+        device = current()
     }
 }
 #endif
