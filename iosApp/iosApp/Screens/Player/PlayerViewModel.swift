@@ -1554,6 +1554,9 @@ class PlayerViewModel {
     /// failure twice — once through `handleAetherFailure` and again through
     /// the load's own catch.
     private var freshLoadOwnsFailureHandling = false
+    /// Where the title now loading was asked to start, until the player shows
+    /// it. Meanwhile `currentTime` is that of the title it replaces, or 0.
+    private var unshownStart: (resumePosition: Double?, allowNearEndResume: Bool)?
     /// The most recent `audioTrackSwitchFailed` Aether published while a load
     /// owned failure handling. The engine kills the in-flight load as part of
     /// the same rebuild, so the load's own catch sees only a cancellation and
@@ -1921,7 +1924,7 @@ class PlayerViewModel {
         let preferredAudioTrackIndex: Int?
         let preferredSubtitleTrackIndex: Int?
         let preferredSidecarSubtitleTrackId: Int64?
-        let startFromBeginning: Bool
+        var startFromBeginning: Bool
         /// Authoritative protocol-v3 combined ordinal. Unlike
         /// `preferredSubtitleTrackIndex`, this also represents external,
         /// downloaded, and server-extracted subtitle rows.
@@ -1953,6 +1956,21 @@ class PlayerViewModel {
         /// program decides, since the same film can follow itself.
         func repeats(_ other: LoadRequest) -> Bool {
             contentId == other.contentId && liveChannel?.program.id == other.liveChannel?.program.id
+        }
+
+        /// Before adoption the clock still belongs to the outgoing title.
+        /// After adoption Start Over has been consumed, even on a download
+        /// where no server plan rebuilt the request.
+        func retryStart(
+            currentTime: Double,
+            unshownStart: (resumePosition: Double?, allowNearEndResume: Bool)?
+        ) -> (request: Self, progressPosition: Double?, resumePosition: Double?, allowNearEndResume: Bool) {
+            if let unshownStart {
+                return (self, nil, unshownStart.resumePosition, unshownStart.allowNearEndResume)
+            }
+            var request = self
+            request.startFromBeginning = false
+            return (request, currentTime, currentTime, true)
         }
 
         /// Rebuild a request for the same playback session while retaining the
@@ -2408,12 +2426,8 @@ class PlayerViewModel {
         }
         #endif
         #if os(iOS) || os(tvOS)
-        let foregroundExitNotification = UIApplication.didEnterBackgroundNotification
-        #else
-        let foregroundExitNotification = NSApplication.willTerminateNotification
-        #endif
         foregroundExitObserverToken = NotificationCenter.default.addObserver(
-            forName: foregroundExitNotification,
+            forName: UIApplication.didEnterBackgroundNotification,
             object: nil,
             queue: .main
         ) { [weak self] _ in
@@ -2424,14 +2438,15 @@ class PlayerViewModel {
             #endif
             Task { @MainActor [weak self] in
                 self?.flushPlaybackProgressNow(reason: "foreground_exit")
-                #if os(iOS) || os(tvOS)
                 self?.keepRunningBufferingPlanSummary()
-                #endif
             }
         }
+        #endif
         #if os(macOS)
         // A Mac app leaves the foreground when it resigns active; one that
-        // quits ends the plan, and the app waits briefly for its summary.
+        // quits sends its position and ends the plan, and the app waits
+        // briefly for both. `willTerminate` is too late: AppKit exits as soon
+        // as its observers return, before a request they start goes out.
         macBufferingSummaryObservers = [
             NotificationCenter.default.addObserver(
                 forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
@@ -2441,7 +2456,10 @@ class PlayerViewModel {
             NotificationCenter.default.addObserver(
                 forName: PlanSummaryJournal.appWillQuit, object: nil, queue: nil
             ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.endBufferingPlan() }
+                MainActor.assumeIsolated {
+                    self?.flushPlaybackProgressNow(reason: "quit")
+                    self?.endBufferingPlan()
+                }
             },
         ]
         #endif
@@ -2507,20 +2525,24 @@ class PlayerViewModel {
     /// Best-effort, non-blocking write of the current resume point, outside
     /// the 10s reporting cadence. Used when the app loses the foreground and
     /// on terminal failure, where the next scheduled tick may never run.
+    /// A Mac that quits meanwhile waits for it.
     private func flushPlaybackProgressNow(reason: String) {
         guard !isDisposed else { return }
         if let offline = offlinePlaybackContext {
             recordOfflineProgress(context: offline)
             return
         }
-        guard activePlaybackSessionId != nil, watchPartyAdapter?.awaitsFirstFrame != true else { return }
+        guard let shownSession = activePlaybackSessionId, watchPartyAdapter?.awaitsFirstFrame != true else { return }
         let position = progressReportPosition
         guard position.isFinite, position >= 0 else { return }
         let isPaused = !isPlaying
         Self.logger.debug("Flushing playback progress (\(reason, privacy: .public))")
-        Task { [sessionBridge] in
-            _ = await sessionBridge.reportProgress(position: position, isPaused: isPaused)
+        let report = Task { [sessionBridge] in
+            _ = await sessionBridge.reportProgress(position: position, isPaused: isPaused, only: shownSession)
         }
+        #if os(macOS)
+        PlanSummaryJournal.shared.holdQuit { await report.value }
+        #endif
     }
 
     private func currentPhaseIsLoading() -> Bool {
@@ -7338,6 +7360,9 @@ class PlayerViewModel {
         // again.
         let isNewContent = lastLoadRequest.map { !request.repeats($0) } ?? true
         let isSwitchingContent = lastLoadRequest != nil && isNewContent
+        if isNewContent || unshownStart != nil {
+            unshownStart = (resumePositionOverride, allowNearEndResume)
+        }
         if isNewContent {
             nowPlaying.setArtworkURL(nil)
             skipPrompts.forEach { $0.reset() }
@@ -7414,6 +7439,7 @@ class PlayerViewModel {
         streamLoadGeneration &+= 1
         let currentStreamLoadGeneration = streamLoadGeneration
         let snapshotPosition = progressPosition
+        let snapshotSession = activePlaybackSessionId
         // Offline loads never start a replacement server session, so the
         // prior one must be finalized here — otherwise the bridge keeps
         // holding it and a later teardown would report the offline item's
@@ -7487,9 +7513,13 @@ class PlayerViewModel {
                   currentStreamLoadGeneration == self.streamLoadGeneration else { return }
             if let snapshotPosition, snapshotPosition.isFinite, snapshotPosition >= 0 {
                 if shouldFinalizeCurrentSession {
-                    await self.sessionBridge.stopSession(position: snapshotPosition, isPaused: true)
-                } else if self.watchPartyAdapter?.awaitsFirstFrame != true {
-                    await self.sessionBridge.reportProgress(position: snapshotPosition, isPaused: true)
+                    await self.sessionBridge.stopSession(
+                        position: snapshotPosition, isPaused: true, shownSessionId: snapshotSession
+                    )
+                } else if let snapshotSession, self.watchPartyAdapter?.awaitsFirstFrame != true {
+                    await self.sessionBridge.reportProgress(
+                        position: snapshotPosition, isPaused: true, only: snapshotSession
+                    )
                 }
                 #if os(iOS) || os(macOS)
                 self.refreshHomeAfterPlaybackWrite?()
@@ -7544,7 +7574,8 @@ class PlayerViewModel {
                     let offline = try await OfflinePlaybackBuilder.loadPreparedPlayback(
                         downloadId: offlineDownloadId,
                         startFromBeginning: request.startFromBeginning,
-                        resumePositionOverride: resumePositionOverride
+                        resumePositionOverride: resumePositionOverride,
+                        allowNearEndResume: allowNearEndResume
                     )
                     preparedOfflineContext = OfflinePlaybackContext(
                         mediaItemId: offline.mediaItemId,
@@ -7696,6 +7727,7 @@ class PlayerViewModel {
                 self.serverProvidedChapters = self.chapterInfoList(from: prepared.selectedVersion)
                 self.duration = session.durationSeconds ?? prepared.selectedVersion.duration ?? 0
                 self.currentTime = self.movieTime(for: session)
+                self.unshownStart = nil
                 self.applyMarkerTimeline(PlayerMarkerTimeline(version: prepared.selectedVersion))
                 self.onSiloControlStateChange?()
 
@@ -7820,8 +7852,7 @@ class PlayerViewModel {
                 // goes before the stop.
                 self.endBufferingPlan()
                 await self.sessionBridge.stopSession(
-                    position: self.currentTime,
-                    isPaused: true
+                    position: self.currentTime, isPaused: true, shownSessionId: self.activePlaybackSessionId
                 )
                 Self.logger.error(
                     "Load failed: \(MediaLogRedactor.sanitize(error), privacy: .public)"
@@ -8240,7 +8271,6 @@ class PlayerViewModel {
         disposeAetherPlayback()
         // Nothing plays behind the error, so speed tests may run again.
         BandwidthProbeScheduler.shared.playbackEnded(by: self)
-        activePlaybackSessionId = nil
         activePreparedProtocolV3 = nil
         // The error view hides the pill, but Menu, Escape and Return still
         // reach it; a reload's stall froze its timer, so it would never leave.
@@ -8256,6 +8286,7 @@ class PlayerViewModel {
             liveChannelSession?.playerFailed(playKey: play.playKey, transient: retryable)
             return
         }
+        activePlaybackSessionId = nil
         // The server's own text for that failure is diagnostic English.
         let shown = offersAutomatic
             ? AppLanguage.string(.playerErrorDirectUnavailable)
@@ -8818,11 +8849,12 @@ class PlayerViewModel {
             )
             return
         }
+        let start = last.retryStart(currentTime: currentTime, unshownStart: unshownStart)
         beginFreshLoad(
-            request: last,
-            progressPosition: currentTime,
-            resumePositionOverride: currentTime,
-            allowNearEndResume: true
+            request: start.request,
+            progressPosition: start.progressPosition,
+            resumePositionOverride: start.resumePosition,
+            allowNearEndResume: start.allowNearEndResume
         )
     }
 
@@ -11361,6 +11393,7 @@ class PlayerViewModel {
         // teardown below clears `creditsRange` before the final progress
         // flush reads the latch.
         didSkipCreditsToEnd = skippedCreditsToEnd
+        let shownSessionId = activePlaybackSessionId
         let reportedPosition = progressReportPosition
         let currentItemCompleted = PlayerNextUpCompletionPolicy.shouldFinalizeAsCompleted(
             isNextUpPresented: showNextUpScreen,
@@ -11557,7 +11590,7 @@ class PlayerViewModel {
             await pendingNaturalEndProgressTask?.value
             await pendingLiveChannelStop?.value
             if stopServerSessionOnTeardown {
-                await sessionBridge.stopSession(position: finalPosition, isPaused: true)
+                await sessionBridge.stopSession(position: finalPosition, isPaused: true, shownSessionId: shownSessionId)
             }
             #if os(iOS) || os(macOS)
             refreshHomeAfterPlaybackWrite?()
@@ -11565,6 +11598,13 @@ class PlayerViewModel {
         }
         cleanupCompletionTask = cleanupCompletion
         PlayerCleanupBarrier.record(cleanupCompletion, generation: cleanupBarrierGeneration)
+        #if os(macOS)
+        // Closing the window ends the player and then quits the app.
+        PlanSummaryJournal.shared.holdQuit {
+            await cleanupCompletion.value
+            await DownloadManager.shared.waitForQueuedSaves()
+        }
+        #endif
     }
 
     func waitForCleanupCompletion() async {
@@ -13252,6 +13292,9 @@ class PlayerViewModel {
             completed: sample.completed,
             queuedPosition: sample.queuedPosition
         )
+        #if os(macOS)
+        PlanSummaryJournal.shared.holdQuit { await DownloadManager.shared.waitForQueuedSaves() }
+        #endif
     }
 
     /// How one offline sample is recorded: whether the item counts as
@@ -14632,13 +14675,14 @@ extension PlayerViewModel {
     /// Stops the server session of the play that just ended or failed. The
     /// next start waits for it, so two sessions of one channel never overlap.
     fileprivate func stopLiveChannelSession(at position: Double) {
+        let shownSessionId = activePlaybackSessionId
         activePlaybackSessionId = nil
         activePreparedProtocolV3 = nil
         let earlier = liveChannelStopTask
         liveChannelStopTask = Task { [sessionBridge, realtimeClient] in
             await earlier?.value
             await realtimeClient?.unbind()
-            await sessionBridge.stopSession(position: position, isPaused: true)
+            await sessionBridge.stopSession(position: position, isPaused: true, shownSessionId: shownSessionId)
         }
     }
 

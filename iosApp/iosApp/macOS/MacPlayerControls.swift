@@ -132,7 +132,7 @@ struct MacPlayerControls: View {
         let elapsed = PlayerTimeFormatter.formatHMS(viewModel.currentTime)
         guard viewModel.duration > 0 else { return [Text(verbatim: elapsed)] }
         let remaining = max(0, viewModel.duration - viewModel.currentTime)
-        let speed = max(viewModel.effectivePlaybackSpeed, 0.1)
+        let speed = max(viewModel.nominalPlaybackSpeed, 0.1)
         let endsAt = Date().addingTimeInterval(remaining / speed)
             .formatted(Date.FormatStyle(
                 date: .omitted, time: .shortened, locale: locale, timeZone: playerClockZone(viewModel)
@@ -365,7 +365,7 @@ struct MacPlayerControls: View {
             }
             .pickerStyle(.inline)
         } label: {
-            Text(verbatim: PlaybackSpeedOptions.label(viewModel.effectivePlaybackSpeed))
+            Text(verbatim: PlaybackSpeedOptions.label(viewModel.nominalPlaybackSpeed))
                 .font(.system(size: 13, weight: .semibold))
                 .monospacedDigit()
                 .frame(minWidth: 40, minHeight: MacPlayerHUDStyle.iconButtonSize)
@@ -537,8 +537,10 @@ extension PlayerViewModel {
     /// The volume being heard: 0 while muted.
     var audibleVolume: Float { userMuted ? 0 : userVolume }
 
-    /// Moves the volume by `step` from what is heard; a step up unmutes.
+    /// Moves the volume by `step` from what is heard; a step up unmutes. A
+    /// step down while muted keeps the volume that unmuting brings back.
     func stepVolume(by step: Float) {
+        guard !userMuted || step > 0 else { return }
         applyUserVolume(audibleVolume + step)
     }
 

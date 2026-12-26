@@ -1504,11 +1504,14 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     @ViewBuilder
     private var macTitle: some View {
         if let logoUrl = displayedLogoUrl {
-            MacTitleLogo(
+            PhoneDetailTitleLogo(
                 url: logoUrl,
-                size: CGSize(width: SiloTheme.macHeroLogoWidth, height: SiloTheme.macHeroLogoHeight)
+                title: title,
+                textAlignment: .leading,
+                logoHeight: SiloTheme.macHeroLogoHeight,
+                leadingWidth: SiloTheme.macHeroLogoWidth,
+                bottomAligned: true
             )
-            .accessibilityLabel(title)
         } else {
             PhoneHeroTitle(title: title, textAlignment: .leading)
         }
@@ -2035,8 +2038,10 @@ private struct PhoneDetailTitleLogo: View {
     let title: String
     let textAlignment: TextAlignment
     let logoHeight: CGFloat
-    /// Bottom-aligns the logo in its slot. Only the open Duo landscape canvas
-    /// sets it; other layouts keep their alignment.
+    /// The slot's width when the title is leading-aligned.
+    var leadingWidth: CGFloat = 430
+    /// Bottom-aligns the logo in its slot. The open Duo landscape canvas and
+    /// the Mac set it; other layouts keep their alignment.
     var bottomAligned: Bool = false
 
     /// The logo URL whose last load failed with nothing on screen.
@@ -2068,7 +2073,7 @@ private struct PhoneDetailTitleLogo: View {
                     )
             } else {
                 Color.clear
-                    .frame(maxWidth: textAlignment == .leading ? 430 : .infinity)
+                    .frame(maxWidth: textAlignment == .leading ? leadingWidth : .infinity)
                     .frame(height: logoHeight)
                     .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { slotWidth = $0 }
                     .accessibilityElement()

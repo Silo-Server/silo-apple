@@ -5154,7 +5154,7 @@ final class DownloadManager {
 
     /// Returns once every queued save has landed, including saves queued
     /// while it waits.
-    private func waitForQueuedSaves() async {
+    func waitForQueuedSaves() async {
         while let chain = saveChain {
             await chain.value
             if saveChain == chain { return }

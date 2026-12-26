@@ -376,7 +376,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
         let start = Task {
             // Teardown cannot stop a session that has not yet been adopted.
             withUnsafeCurrentTask { $0?.cancel() }
-            await bridge.stopSession(position: 0, isPaused: true)
+            await bridge.stopSession(position: 0, isPaused: true, shownSessionId: nil)
             try await bridge.checkStartCancellation(allocated, route: route, authority: issuingAuthority, api: api) {
                 XCTAssertFalse(Task.isCancelled)
                 XCTAssertEqual($0, route)
@@ -657,6 +657,28 @@ final class PlaybackSessionTransportTests: XCTestCase {
     }
 
     // MARK: Stop
+
+    func testStopOnlyCarriesTheClockOfTheSessionOnScreen() async throws {
+        var sequence = PlaybackProgressSequence()
+        _ = sequence.next(for: "outgoing")
+        for shown in ["outgoing", nil] {
+            let h = try await makeHarness()
+            h.stub.reply(200, #"{"outcome":"replayed","stop_id":"55555555-5555-4555-8555-555555555555"}"#)
+            let sample = PlaybackSessionBridge.finalSample(
+                stopping: session, shownSessionId: shown, position: 137, isPaused: true, sequence: &sequence
+            )
+            _ = try await h.api.stopPlayback(sessionID: session, stopID: "44444444-4444-4444-8444-444444444444",
+                finalSample: sample, installationID: installation, auth: h.auth)
+            let request = try XCTUnwrap(h.stub.requests.single)
+            XCTAssertEqual(request.method, "DELETE")
+            XCTAssertEqual(Set(try body(request).keys), ["installation_id", "stop_id"])
+        }
+        let matching = PlaybackSessionBridge.finalSample(
+            stopping: "outgoing", shownSessionId: "outgoing", position: 137, isPaused: true, sequence: &sequence
+        )
+        XCTAssertEqual(matching, try PlaybackSequencedSample(sequence: 2, position: 137, isPaused: true))
+        XCTAssertEqual(sequence.next(for: "outgoing"), 1)
+    }
 
     func testStopCarriesTheFinalSampleAndSettlesOnItsOwnStopID() async throws {
         let h = try await makeHarness()
