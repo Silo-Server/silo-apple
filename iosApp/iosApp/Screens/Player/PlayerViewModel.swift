@@ -2831,6 +2831,9 @@ class PlayerViewModel {
             syncNowPlayingDestination()
             refreshPlaybackStats(force: true)
         case .externalPlaybackChanged:
+            #if os(iOS)
+            noteShownOnReceiver()
+            #endif
             refreshPlaybackStats(force: true)
         }
     }
@@ -3127,6 +3130,9 @@ class PlayerViewModel {
         guard activePreparedProtocolV3 != nil,
               let epoch = activeAetherLoadEpoch else { return }
         committedProtocolV3LoadEpoch = epoch
+        #if os(iOS)
+        noteShownOnReceiver()
+        #endif
         restoreLocalProtocolV3SubtitleSelection()
         completeProtocolV3FirstFrameIfCommitted(epoch)
         publishWatchPartySnapshot()
@@ -12083,8 +12089,15 @@ class PlayerViewModel {
     var playsOnThisDevice: Bool { isPlaying && activePreparedProtocolV3?.isForReceiver == false }
 
     /// An AirPlay receiver has the picture. Read on the playback clock, for
-    /// the controls; ``goesOnWithoutScreen(onReceiver:)`` decides with what is true now.
+    /// the controls; ``goesOnWithoutScreen(onReceiver:)`` decides with what is
+    /// true now.
     private(set) var isShownOnReceiver = false
+
+    /// A paused title has no clock to read it on. Only the clock takes it
+    /// back, since the receiver lets go for a moment between two streams.
+    private func noteShownOnReceiver() {
+        if !isShownOnReceiver, isReceiverStream, aetherPlaybackController.isOnExternalScreen { isShownOnReceiver = true }
+    }
 
     /// Whether the title can go on once this device's player closes: an
     /// AirPlay TV shows it and it has not ended, failed or been stopped. From
