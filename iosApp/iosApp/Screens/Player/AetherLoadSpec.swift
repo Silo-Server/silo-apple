@@ -141,6 +141,8 @@ struct AetherLoadSpec {
     let aetherStartPosition: Double
     let options: LoadOptions
     let audioSourceStreamIndex: Int32?
+    /// An AirPlay receiver fetches the stream itself.
+    var isForReceiver = false
     /// App-facing ids for `options.externalSubtitles`, positionally parallel to
     /// that array — element `i` is the Silo id of `options.externalSubtitles[i]`,
     /// and `nil` means "this declared track has no stable Silo id".
@@ -454,7 +456,8 @@ struct AetherLoadSpec {
         deinterlaceFieldRate: DeinterlaceFieldRate = Self.defaultDeinterlaceFieldRate,
         dolbyVisionHandling: DolbyVisionHandling = .automatic,
         resumeSourcePosition: Double? = nil,
-        panelIsInHDRMode: Bool? = nil
+        panelIsInHDRMode: Bool? = nil,
+        isForReceiver: Bool = false
     ) throws {
         try ApplePlaybackV3PlanAdapter.validate(plan)
         // A load that says where its subtitle files and font bundles are
@@ -497,7 +500,10 @@ struct AetherLoadSpec {
         var externalSubtitles: [ExternalSubtitleTrack] = []
         var externalSubtitleAppTrackIDs: [Int64?] = []
         var declaresEmbeddedTrackExtract = false
-        if plan.subtitle.embedded == nil,
+        // A subtitle file is drawn on this device, and declaring one makes
+        // Aether relay the stream through it. A receiver gets neither.
+        if !isForReceiver,
+           plan.subtitle.embedded == nil,
            let artifact = plan.subtitle.artifact,
            PlaybackProtocolV3.SubtitleMode.locallyRendered.contains(plan.subtitle.mode) {
             guard artifact.timingOriginSeconds.isFinite, abs(artifact.timingOriginSeconds) < 0.001 else {
@@ -576,9 +582,10 @@ struct AetherLoadSpec {
             aetherStartPosition = timeline.aetherStartPosition
         }
         self.audioSourceStreamIndex = audioSourceStreamIndex
+        self.isForReceiver = isForReceiver
         self.externalSubtitleAppTrackIDs = externalSubtitleAppTrackIDs
         self.declaresEmbeddedTrackExtract = declaresEmbeddedTrackExtract
-        if let item = plan.selectedSubtitleInventoryItem, let value = item.fontBundleUrl {
+        if !isForReceiver, let item = plan.selectedSubtitleInventoryItem, let value = item.fontBundleUrl {
             let url = resolveSubtitleURL.map { $0(value) } ?? URL(string: value)
             guard let url, ["http", "https", "file"].contains(url.scheme?.lowercased() ?? "") else {
                 throw ValidationError.invalidSubtitleArtifactURL(PlaybackGatewayURL.redacted(value))
