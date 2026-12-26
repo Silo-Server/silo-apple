@@ -211,7 +211,11 @@ struct AudiobookInterruption {
         /// device and wins.
         /// A rewind there to a place it does know looks the same without a timestamp.
         func retryPosition(serverPosition: Double, played: Bool, duration: Double) -> Double {
-            if serverPosition == 0, position > duration * 0.9 || position < duration * 0.05 { return position }
+            if serverPosition == 0, duration > 0 {
+                if position > duration * 0.9 { return position }
+                // A discarded short save cannot change completion on the server.
+                if position < duration * 0.05, played == wasPlayed { return position }
+            }
             return resumePosition(serverPosition: serverPosition, played: serverPosition > 0 ? wasPlayed : played)
         }
     }
