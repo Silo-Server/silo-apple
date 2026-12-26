@@ -93,6 +93,19 @@ final class SubtitlePlacementTests: XCTestCase {
 
     func testAShiftedLineStaysInsideThePane() {
         for shift in SubtitlePlacement.xRange {
+    /// Text placed at the top has its second language underneath, and keeps it
+    /// there wherever it moves.
+    func testTheSecondLanguageStaysBelowTextThatStartedAtTheTop() {
+        for height in [nil, 0, 40, 100] {
+            let both = layout(height: height, shift: 3, preset: .top).arrange(primary: [120], secondary: [50])
+            XCTAssertEqual(both.secondary[0].minY, both.primary[0].maxY, accuracy: 0.01, "\(String(describing: height))")
+            XCTAssertGreaterThanOrEqual(both.primary[0].minY, pane.minY - 0.01)
+            XCTAssertLessThanOrEqual(both.secondary[0].maxY, pane.maxY + 0.01)
+        }
+        let short = layout(height: 100, preset: .top).arrange(primary: [20], secondary: [50])
+        XCTAssertEqual(short.secondary[0].minY, pane.minY + 560 * SubtitleStackLayout.languageSpacing, accuracy: 0.01)
+    }
+
             let line = layout(height: 10, shift: shift).lineSpan
             XCTAssertEqual(line.center, pane.midX + CGFloat(shift) * 10, accuracy: 0.01)
             XCTAssertGreaterThanOrEqual(line.center - line.width / 2, pane.minX)

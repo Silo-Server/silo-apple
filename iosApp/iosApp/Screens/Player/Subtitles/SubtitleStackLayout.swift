@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// Lays the subtitle text a viewer moved out as one stack: the secondary
-/// language above the primary, both sharing one centre line.
+/// Lays the subtitle text a viewer moved out as one stack, both languages
+/// sharing one centre line. The secondary is above the primary, or below it
+/// for text that started at the top, as it is there before any move.
 ///
 /// The stack is measured at its final line width before it is placed, so a
 /// line that wraps never leaves the pane.
@@ -105,16 +106,17 @@ struct SubtitleStackLayout: Layout {
         let primaryHeight = min(limit, primary.reduce(0, +))
         let secondaryIdeal = secondary.reduce(0, +)
         // Without a secondary there is no slot to keep for the primary.
-        let below = secondary.isEmpty ? primaryHeight : min(limit, max(primaryHeight, spacing))
-        let secondaryHeight = min(limit - below, secondaryIdeal)
-        let height = below + secondaryHeight
+        let primarySlot = secondary.isEmpty ? primaryHeight : min(limit, max(primaryHeight, spacing))
+        let secondaryHeight = min(limit - primarySlot, secondaryIdeal)
+        let height = primarySlot + secondaryHeight
 
+        let secondaryBelow = placement.preset == .top
         let free = placement.y.map { pane.top(height: $0, stackHeight: height) } ?? presetTop(stackHeight: height)
         let highest = pane.rect.minY
         let top = max(highest, min(free, obstructionTop - height))
         return Arrangement(
-            primary: Self.spans(primary, from: top + height - primaryHeight, limit: primaryHeight),
-            secondary: Self.spans(secondary, from: top, limit: secondaryHeight),
+            primary: Self.spans(primary, from: secondaryBelow ? top : top + height - primaryHeight, limit: primaryHeight),
+            secondary: Self.spans(secondary, from: secondaryBelow ? top + primarySlot : top, limit: secondaryHeight),
             height: height,
             unobstructedTop: free
         )
