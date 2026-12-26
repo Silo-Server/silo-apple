@@ -302,28 +302,27 @@ final class BufferingSignalMapperTests: XCTestCase {
         }
     }
 
-    /// The window restarts at every pause. On a full buffer it sees no other
-    /// tick, and without any headroom the server would never lift a limit it
-    /// learned. A link that bursts at 16 Mbps may sustain far less, so the
-    /// bursts count for 0.4 of that, and only from eight of them.
-    func testACleanWindowOnAFullBufferStillReportsHeadroom() {
-        var (meter, total) = Self.meterWithAFullBuffer(untilSecond: 60, secondsApart: 4)
-        meter.resetRecovery()
-        for second in 61...181 {
-            if second == 92 { XCTAssertNil(meter.headroomKbps(cleanPlayedMs: 120_000), "seven bursts") }
-            if second % 4 == 0 { total += 2_000_000 }
-            meter.note(totalBytes: total, atMs: second * 1_000, networkKey: "wifi", bufferIsFull: true)
-            if second == 92 { XCTAssertEqual(meter.headroomKbps(cleanPlayedMs: 120_000), 6_400, "eight bursts") }
-        }
-        XCTAssertEqual(meter.headroomKbps(cleanPlayedMs: 120_000), 6_400, "0.4 of 2 MB in each second that received")
-        XCTAssertEqual(meter.throughputKbps, 80_000, "never a low reading")
+    func testFullBufferTicksCannotEstablishOrRaiseHeadroom() {
+        for bytesPerBurst: Int64 in [100_000, 4_000_000] {
+            var (meter, total) = Self.meterWithAFullBuffer(untilSecond: 60, secondsApart: 4)
+            meter.resetRecovery()
+            // Eight transfers seen in 120 seconds, with no segment timing.
+            for second in 61...180 {
+                if second % 15 == 0 { total += bytesPerBurst }
+                meter.note(totalBytes: total, atMs: second * 1_000, networkKey: "wifi", bufferIsFull: true)
+            }
+            XCTAssertNil(meter.headroomKbps(cleanPlayedMs: 120_000))
+            XCTAssertEqual(meter.throughputKbps, 80_000)
 
-        // A seek leaves room again: that rate is sustained, and it is higher.
-        for second in 182...184 {
-            total += 1_000_000
-            meter.note(totalBytes: total, atMs: second * 1_000, networkKey: "wifi")
+            // A seek leaves room again. The full-buffer ticks must not
+            // inflate the slower rate measured while refilling.
+            for second in 181...183 {
+                total += 1_000_000
+                meter.note(totalBytes: total, atMs: second * 1_000, networkKey: "wifi")
+            }
+            XCTAssertNil(meter.headroomKbps(cleanPlayedMs: 119_999))
+            XCTAssertEqual(meter.headroomKbps(cleanPlayedMs: 120_000), 8_000)
         }
-        XCTAssertEqual(meter.headroomKbps(cleanPlayedMs: 120_000), 8_000)
     }
 
     /// 80 Mbps for 5 s, then full, with 2 MB fetched at a time.

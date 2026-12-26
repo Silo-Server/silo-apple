@@ -62,16 +62,14 @@ struct UpstreamReadMeter {
     /// When media data last arrived, or the reader appeared.
     private var lastDataAtMs: Int?
 
-    /// Bytes, the time spent receiving them, and in how many ticks.
+    /// Bytes and the time spent receiving them.
     private struct Tally {
         var bytes: Int64 = 0
         var ms = 0
-        var ticks = 0
 
         mutating func add(_ moreBytes: Int64, over moreMs: Int) {
             bytes += moreBytes
             ms += moreMs
-            ticks += 1
         }
     }
 
@@ -91,10 +89,8 @@ struct UpstreamReadMeter {
     private var evidence = Evidence()
     /// The ticks the reader had the link alone and the buffer had room.
     private var filling = Tally()
-    /// The clean window's, which restart with it (``resetRecovery()``): the
-    /// same, and with the ticks in which the buffer was full.
+    /// The same ticks within the clean window, restarted by ``resetRecovery()``.
     private var cleanFilling = Tally()
-    private var clean = Tally()
     /// The window restarted after the last tick, so the next tick's bytes
     /// may have arrived before it: they stay out of the clean books.
     private var cleanRestartedSinceTick = false
@@ -144,12 +140,10 @@ struct UpstreamReadMeter {
         guard counts, inTime else { return true }
 
         let charged = max(interval, previous.intervalMs)
-        let isAlone = !shared && !previous.shared
-        if isAlone, !crossesCleanRestart { clean.add(delta, over: charged) }
         guard !bufferIsFull, !previous.bufferIsFull else { return true }
 
         evidence.every.add(delta, over: charged)
-        if isAlone {
+        if !shared && !previous.shared {
             evidence.alone.add(delta, over: charged)
             filling.add(delta, over: charged)
             if !crossesCleanRestart { cleanFilling.add(delta, over: charged) }
@@ -165,7 +159,6 @@ struct UpstreamReadMeter {
         evidence = Evidence()
         filling = Tally()
         cleanFilling = Tally()
-        clean = Tally()
         cleanRestartedSinceTick = false
         networkKey = key
         networkChanged = false
@@ -177,7 +170,6 @@ struct UpstreamReadMeter {
     /// bytes may have arrived before the restart.
     mutating func resetRecovery() {
         cleanFilling = Tally()
-        clean = Tally()
         cleanRestartedSinceTick = true
     }
 
@@ -196,20 +188,12 @@ struct UpstreamReadMeter {
         rate(filling)
     }
 
-    /// The clean window's `headroom_kbps`, once `cleanPlayedMs` reaches 2
-    /// minutes: the higher of its rate while the buffer had room and 0.4 times
-    /// its rate over every tick. A window that opened on a full buffer may see
-    /// no tick with room. What arrives then comes in bursts, which a link need
-    /// not sustain, so it is discounted and takes as many ticks as
-    /// ``RelayPlanThroughput`` takes segments.
+    /// Only use the clean window's rate while the buffer had room. The
+    /// reader reports byte totals, with no segment boundaries or transfer
+    /// times to qualify bursts for the relay's discounted estimate.
     func headroomKbps(cleanPlayedMs: Int) -> Int? {
         guard cleanPlayedMs >= Self.minHeadroomCleanPlayedMs else { return nil }
-        var bursts: Int?
-        if !networkChanged, clean.ticks >= RelayPlanThroughput.minHeadroomSegments, clean.ms >= Self.minReceivingMs {
-            // floor(0.4 * bytes * 8 / ms), in integers.
-            bursts = Self.reportable(kbps: clean.bytes * 32 / Int64(clean.ms * 10))
-        }
-        return [rate(cleanFilling), bursts].compactMap { $0 }.max()
+        return rate(cleanFilling)
     }
 
     /// What the plan's media arrived at over the ticks the reader had the link
