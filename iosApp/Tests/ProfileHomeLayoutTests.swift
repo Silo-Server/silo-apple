@@ -463,6 +463,79 @@ final class ProfileHomeLayoutTests: XCTestCase {
         XCTAssertTrue(secondDone)
     }
 
+    @MainActor
+    private func makeEditorWithUnsentHide() async throws -> (HomeSectionsEditorModel, APIv2TestStub) {
+        let (stub, api, identity) = try await makeLayoutAPI(
+            serverId: "layout-outage", serverURL: "https://layout.example"
+        )
+        let editor = await makeReorderEditor(stub: stub, api: api, identity: identity)
+        let path = "/api/v2/profile/sections"
+        stub.reply(path: path, .failure(URLError(.networkConnectionLost)))
+        stub.hold(path: path)
+        let first = editor.setHidden(true, id: "sec-a")
+        await stub.waitUntilHeld()
+        let second = editor.setHidden(true, id: "sec-b")
+        stub.release()
+        await first.value
+        await second.value
+        guard case .failed = editor.phase else {
+            XCTFail("Expected the reload after the lost PUT to fail")
+            return (editor, stub)
+        }
+        return (editor, stub)
+    }
+
+    @MainActor
+    func testRepeatedDoneKeepsUnsentEditUntilRecovery() async throws {
+        let (editor, stub) = try await makeEditorWithUnsentHide()
+        let firstDone = await editor.waitForPendingSaves()
+        XCTAssertFalse(firstDone)
+        XCTAssertFalse(editor.isConfirmingDiscard)
+
+        let hiddenPageDone = await editor.waitForPendingSaves(acknowledgesFailure: false)
+        XCTAssertFalse(hiddenPageDone)
+        XCTAssertFalse(editor.isConfirmingDiscard)
+
+        let secondDone = await editor.waitForPendingSaves()
+        XCTAssertFalse(secondDone)
+        XCTAssertTrue(editor.isConfirmingDiscard)
+        XCTAssertNotNil(editor.saveError)
+        XCTAssertEqual(stub.methods.filter { $0 == "PUT" }.count, 1)
+
+        editor.isConfirmingDiscard = false // Cancel
+        stub.reply(path: "/api/v2/profile/sections", 200, #"{"items":[]}"#)
+        let recovered = await editor.waitForPendingSaves()
+        XCTAssertTrue(recovered)
+        XCTAssertEqual(editor.hiddenRows.map(\.id), ["sec-b"])
+        let puts = stub.requests.filter { $0.method == "PUT" }
+        XCTAssertEqual(puts.count, 2)
+        struct Body: Decodable { let overrides: [APIv2SectionOverride] }
+        let body = try JSONDecoder().decode(Body.self, from: XCTUnwrap(puts.last?.body))
+        XCTAssertEqual(body.overrides.filter(\.hidden).map(\.sectionId), ["sec-b"])
+    }
+
+    @MainActor
+    func testExplicitDiscardDoesNotReplayUnsentEditOnReopen() async throws {
+        let (editor, stub) = try await makeEditorWithUnsentHide()
+        for _ in 0..<2 {
+            let done = await editor.waitForPendingSaves()
+            XCTAssertFalse(done)
+        }
+        XCTAssertTrue(editor.isConfirmingDiscard)
+        editor.discardUnsentEdits()
+        XCTAssertFalse(editor.isConfirmingDiscard)
+        let done = await editor.waitForPendingSaves()
+        XCTAssertTrue(done)
+
+        stub.reply(path: "/api/v2/profile/sections", 200, #"{"items":[]}"#)
+        let loaded = await editor.load()
+        XCTAssertTrue(loaded)
+        let settled = await editor.waitForPendingSaves()
+        XCTAssertTrue(settled)
+        XCTAssertTrue(editor.hiddenRows.isEmpty)
+        XCTAssertEqual(stub.methods.filter { $0 == "PUT" }.count, 1)
+    }
+
     /// Home shows a refused Hide Row or Move to Top in an alert. Customize
     /// Home uses the same editor and must not show it a second time.
     @MainActor

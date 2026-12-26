@@ -115,6 +115,7 @@ final class HomeSectionsEditorModel {
     }
     private(set) var hasLoadedFromServer = false
     private(set) var saveError: String?
+    var isConfirmingDiscard = false
     private(set) var isSaving = false
     private(set) var isResetting = false
     var canEditLayout: Bool {
@@ -243,6 +244,7 @@ final class HomeSectionsEditorModel {
         loadGeneration += 1
         let myLoadGen = loadGeneration
         let startIdentity = requestIdentity()
+        isConfirmingDiscard = false
         phase = .loading
         if saveFailureCount <= acknowledgedFailureCount {
             saveError = nil
@@ -1061,10 +1063,9 @@ final class HomeSectionsEditorModel {
     /// Waits for any queued row saves to settle before closing Customize Mode.
     /// Returns `false` if any unacknowledged save failed (either right before
     /// Done or during the waited batch, even if a later save succeeded) so the
-    /// editor stays open once to show the failure; a subsequent Done tap with no
-    /// new failure acknowledges it and closes cleanly. Pass `acknowledgesFailure:
-    /// false` for an editor that isn't on screen, so its error is still there
-    /// when it is shown.
+    /// editor stays open once to show the failure. Further Done taps retry
+    /// unsent edits and require explicit confirmation to abandon them. A page
+    /// off screen neither acknowledges the failure nor presents a dialog.
     func waitForPendingSaves(acknowledgesFailure: Bool = true) async -> Bool {
         // Home reports the failures of its own quick actions.
         await quickActionChain?.value
@@ -1081,7 +1082,23 @@ final class HomeSectionsEditorModel {
             if acknowledgesFailure { acknowledgedFailureCount = saveFailureCount }
             return false
         }
+        if !pendingEdits.isEmpty, pendingEditsIdentity == requestIdentity() {
+            if acknowledgesFailure, case .failed = phase { isConfirmingDiscard = true }
+            return false
+        }
         return true
+    }
+
+    /// The same editor can be reused on Home. Clear the abandoned edits so a
+    /// later load cannot replay them, but never discard a save already retrying.
+    func discardUnsentEdits() {
+        isConfirmingDiscard = false
+        guard case .failed = phase, pendingSaveCount == 0, !pendingEdits.isEmpty,
+              pendingEditsIdentity == requestIdentity() else { return }
+        pendingEdits.removeAll()
+        pendingEditsIdentity = nil
+        committedRows = confirmedRows
+        activeDragPlacement = nil
     }
 
     func resetToServerDefault() async {
