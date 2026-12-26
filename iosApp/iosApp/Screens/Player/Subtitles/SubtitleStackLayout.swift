@@ -23,6 +23,13 @@ struct SubtitleStackLayout: Layout {
     /// Distance between the bottoms of the two languages, as a fraction of
     /// the text area's height. The secondary keeps it between primary cues.
     static let languageSpacing: CGFloat = 0.09
+    /// The widest line of centred text, as a fraction of the text area's width.
+    static let lineWidth: CGFloat = 0.86
+    /// Between a preset's place and the edge, as fractions of the height.
+    static let edgeInset: CGFloat = 0.08
+    static let lowerThirdInset: CGFloat = 0.27
+    /// Points between lifted text and the player chrome under it.
+    static let chromeSpacing: CGFloat = 8
     private static let outlineOutset: CGFloat = 6
 
     let pane: SubtitlePane
@@ -132,7 +139,7 @@ struct SubtitleStackLayout: Layout {
     }
 
     private static func inset(_ preset: SubtitlePositionPreset) -> CGFloat {
-        preset == .lowerThird ? 0.27 : 0.08
+        preset == .lowerThird ? lowerThirdInset : edgeInset
     }
 
     /// `heights` one under the other. What does not fit in `limit` is cut from
@@ -150,7 +157,7 @@ struct SubtitleStackLayout: Layout {
     var lineSpan: (center: CGFloat, width: CGFloat) {
         let center = pane.center(shift: placement.shift)
         // Centred text wraps where it always has.
-        let width = min(maxLineWidth ?? textRect.width * 0.86, pane.lineWidth(shift: placement.shift))
+        let width = min(maxLineWidth ?? textRect.width * Self.lineWidth, pane.lineWidth(shift: placement.shift))
         guard obstructionLeading.isFinite, !placement.isHigh else { return (center, width) }
         let available = max(0, obstructionLeading - pane.rect.minX)
         let fitted = min(width, available)

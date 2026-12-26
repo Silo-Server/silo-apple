@@ -82,7 +82,7 @@ struct AetherSubtitleOverlay: View {
             // area, measured from its bottom edge, plus a little air. Only
             // text with no authored position is lifted, and it sits there.
             let clearance = bottomObstruction > 0
-                ? max(0, bottomObstruction - (geometry.size.height - textRect.maxY)) + 8
+                ? max(0, bottomObstruction - (geometry.size.height - textRect.maxY)) + SubtitleStackLayout.chromeSpacing
                 : 0
             let placement = appearance.placement
             let primaryCues = assSubtitles.handlesCurrentTrack ? []
@@ -236,7 +236,7 @@ struct AetherSubtitleOverlay: View {
             pane: SubtitlePane(rect: pane),
             textRect: textRect,
             placement: placement,
-            obstructionTop: bottomObstruction > 0 ? surface.height - bottomObstruction - 8 : .infinity,
+            obstructionTop: bottomObstruction > 0 ? surface.height - bottomObstruction - SubtitleStackLayout.chromeSpacing : .infinity,
             obstructionLeading: trailingObstruction > 0 ? surface.width - trailingObstruction : .infinity,
             measurement: measurement
         ) {
@@ -355,7 +355,7 @@ struct AetherSubtitleOverlay: View {
         bottomClearance: CGFloat
     ) -> some View {
         let rendered = decoratedText(text, style: style, videoRect: videoRect)
-            .frame(maxWidth: videoRect.width * 0.86)
+            .frame(maxWidth: videoRect.width * SubtitleStackLayout.lineWidth)
 
         return Group {
             if let authored = placement?.position {
@@ -485,8 +485,9 @@ struct AetherSubtitleOverlay: View {
         videoRect: CGRect,
         secondary: Bool
     ) -> ResolvedPlacement {
+        let spacing = secondary ? SubtitleStackLayout.languageSpacing : 0
+        let inset = videoRect.height * (SubtitleStackLayout.edgeInset + spacing)
         if let authoredAlignment {
-            let inset = videoRect.height * (secondary ? 0.17 : 0.08)
             switch authoredAlignment {
             case 7...9:
                 return ResolvedPlacement(
@@ -511,7 +512,7 @@ struct AetherSubtitleOverlay: View {
             return ResolvedPlacement(
                 alignment: .top,
                 insets: EdgeInsets(
-                    top: videoRect.height * (secondary ? 0.17 : 0.08),
+                    top: inset,
                     leading: 0,
                     bottom: 0,
                     trailing: 0
@@ -523,7 +524,7 @@ struct AetherSubtitleOverlay: View {
                 insets: EdgeInsets(
                     top: 0,
                     leading: 0,
-                    bottom: videoRect.height * (secondary ? 0.36 : 0.27),
+                    bottom: videoRect.height * (SubtitleStackLayout.lowerThirdInset + spacing),
                     trailing: 0
                 )
             )
@@ -533,7 +534,7 @@ struct AetherSubtitleOverlay: View {
                 insets: EdgeInsets(
                     top: 0,
                     leading: 0,
-                    bottom: videoRect.height * (secondary ? 0.17 : 0.08),
+                    bottom: inset,
                     trailing: 0
                 )
             )
