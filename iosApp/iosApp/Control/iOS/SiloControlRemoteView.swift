@@ -573,6 +573,10 @@ struct RemoteNowPlayingContent: View {
                 .frame(minHeight: max(0, size.height - 2 * verticalPadding))
             }
             .scrollBounceBehavior(.basedOnSize)
+            // Let the artwork shadow fade past the column edges, but keep
+            // scrolled content inside the vertical bounds of the remote.
+            .scrollClipDisabled()
+            .clipShape(Rectangle().scale(x: 2, y: 1))
             .frame(maxWidth: isNarrowLandscape ? artMaxWidth : .infinity)
 
             ViewThatFits(in: .vertical) {
