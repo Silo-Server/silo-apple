@@ -68,7 +68,7 @@ final class ErrorStateTests: XCTestCase {
             Plan(primary: nil, secondary: []))
 
         let unauthorized = ErrorState(APIv2Error.httpStatus(401))
-        XCTAssertNotEqual(ErrorView.headline(for: state), ErrorView.headline(for: unauthorized))
+        XCTAssertNotEqual(ErrorView.headlineResource(for: state), ErrorView.headlineResource(for: unauthorized))
     }
 
     func testUnauthorizedStillOffersSignInAgain() {
@@ -79,7 +79,7 @@ final class ErrorStateTests: XCTestCase {
             Plan(primary: .signInAgain, secondary: []))
 
         let generic = ErrorState(APIv2Error.httpStatus(500))
-        XCTAssertNotEqual(ErrorView.headline(for: state), ErrorView.headline(for: generic))
+        XCTAssertNotEqual(ErrorView.headlineResource(for: state), ErrorView.headlineResource(for: generic))
     }
 
     func testNotFoundAndGenericRecoveryPlansAreUnchanged() {
@@ -100,7 +100,7 @@ final class ErrorStateTests: XCTestCase {
         let updateRequired = ErrorState(APIv2Error.serverUpdateRequired)
         XCTAssertEqual(ErrorView.recoveryPlan(for: updateRequired, canRetry: true, canGoBack: true),
             Plan(primary: .tryAgain, secondary: []))
-        XCTAssertEqual(ErrorView.headline(for: updateRequired), "Update required")
+        XCTAssertEqual(AppLanguage.string(ErrorView.headlineResource(for: updateRequired)), "Update required")
     }
 
     func testV2UnauthorizedProblemIsAnAuthFailureNotATransientError() {

@@ -309,8 +309,8 @@ struct OfflineDownloadDetailView: View {
             enablesArtworkParallax: true,
             // A book without a backdrop shows its cover, as its online page does.
             artworkStyle: record.isAudiobook && backdrop == nil
-                ? .cover(aspectRatio: BookDetailKind.audiobook.coverAspectRatio,
-                         placeholderSymbol: BookDetailKind.audiobook.placeholderSymbol)
+                ? .cover(aspectRatio: BookDetailPresentation.coverAspectRatio,
+                         placeholderSymbol: ArtworkPlaceholderSymbol.audiobook)
                 : .backdrop,
             actions: { actions(record) },
             belowOverview: { EmptyView() }
@@ -393,28 +393,28 @@ struct OfflineDownloadDetailView: View {
 
     /// Episodes lead with their episode number, then the series, so the
     /// hero's two-line metadata never truncates what identifies them.
-    private func factsLine(_ record: DownloadRecord) -> [DetailHeroFactToken] {
-        var tokens: [DetailHeroFactToken] = []
+    private func factsLine(_ record: DownloadRecord) -> [String] {
+        var tokens: [String] = []
         if record.type == "episode" {
             if let tag = record.episodeTag(locale: locale, both: { .homeSeasonEpisode($0, $1) }) {
-                tokens.append(.text(tag))
+                tokens.append(tag)
             }
             if let series = record.seriesTitle ?? manifest?.seriesTitle, !series.isEmpty {
-                tokens.append(.text(series))
+                tokens.append(series)
             }
         }
         // A book's subtitle is its author, or its year when the row was
         // imported without one; the year has its own token.
         if record.isAudiobook, let author = record.subtitle, !author.isEmpty,
            author != manifest?.year.map(String.init) {
-            tokens.append(.text(author))
+            tokens.append(author)
         }
-        if let year = manifest?.year, year > 0 { tokens.append(.text(LocaleFormat.integer(year, locale: locale))) }
+        if let year = manifest?.year, year > 0 { tokens.append(LocaleFormat.integer(year, locale: locale)) }
         if let runtime = MediaTextFormatting.runtime(minutes: runtimeMinutes(record)) {
-            tokens.append(.text(runtime))
+            tokens.append(runtime)
         }
-        if let resolution = MediaTextFormatting.resolution(manifest?.resolution) { tokens.append(.text(resolution)) }
-        if manifest?.hdr == true { tokens.append(.text("HDR")) }
+        if let resolution = MediaTextFormatting.resolution(manifest?.resolution) { tokens.append(resolution) }
+        if manifest?.hdr == true { tokens.append("HDR") }
         return tokens
     }
 

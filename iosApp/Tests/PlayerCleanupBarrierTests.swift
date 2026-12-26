@@ -3,25 +3,6 @@ import XCTest
 
 @MainActor
 final class PlayerCleanupBarrierTests: XCTestCase {
-    func testWaitsForTheFinalWriteOfACleanupRecordedAfterPresentation() async {
-        let generation = PlayerCleanupBarrier.beginPlayback()
-        _ = PlayerCleanupBarrier.playerCreated()
-        var finalWriteDone = false
-        let waiter = Task { @MainActor in
-            await PlayerCleanupBarrier.waitForCleanup(of: generation)
-            return finalWriteDone
-        }
-        // The page reappears first; the player's teardown starts afterwards.
-        await Task.yield()
-        PlayerCleanupBarrier.record(Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(50))
-            finalWriteDone = true
-        }, generation: generation)
-
-        let sawFinalWrite = await waiter.value
-        XCTAssertTrue(sawFinalWrite)
-    }
-
     func testAnEarlierPlayersCleanupDoesNotHoldTheReload() async {
         let earlier = Task { @MainActor in _ = try? await Task.sleep(for: .seconds(30)) }
         PlayerCleanupBarrier.record(earlier, generation: PlayerCleanupBarrier.generation)

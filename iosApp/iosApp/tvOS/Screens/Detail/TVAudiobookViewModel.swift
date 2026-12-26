@@ -15,7 +15,6 @@ enum TVAudiobookStyle {
 /// chapter timeline (`AudiobookPlaybackContext`) the TV screens draw.
 struct TVAudiobookViewModel {
     let detail: ItemDetail
-    let isMarkedFinished: Bool
     /// The shared rules for progress, the primary action and the title.
     let book: BookDetailPresentation
 
@@ -32,7 +31,6 @@ struct TVAudiobookViewModel {
     init(detail: ItemDetail, isMarkedFinished: Bool? = nil) {
         self.detail = detail
         let isMarkedFinished = isMarkedFinished ?? (detail.userData?.played ?? false)
-        self.isMarkedFinished = isMarkedFinished
         let timeline = Timeline.resolve(for: detail)
         self.book = BookDetailPresentation(
             detail: detail, isMarkedFinished: isMarkedFinished,
@@ -146,7 +144,7 @@ struct TVAudiobookViewModel {
             )
         }
         if isFinished {
-            return .finished(line1: AppLanguage.string(.detailAudiobookFinished), line2: runtimeLabel.nonEmptyOrNil)
+            return .finished(line1: AppLanguage.string(.detailAudiobookFinished), line2: runtimeLabel.isEmpty ? nil : runtimeLabel)
         }
         return .notStarted(line1: AppLanguage.string(.detailAudiobookNotStarted), line2: notStartedLine2)
     }
@@ -229,7 +227,4 @@ struct TVAudiobookViewModel {
     }
 }
 
-private extension String {
-    var nonEmptyOrNil: String? { isEmpty ? nil : self }
-}
 #endif

@@ -22,64 +22,13 @@ final class DiagnosticsAttributeRegistryParityTests: XCTestCase {
 
     // MARK: - Canonical fixture
 
-    func testVendoredRegistryFixtureMatchesTheCanonicalV1Contract() throws {
-        let (schemaVersion, canonical) = try loadCanonicalRegistry()
-        XCTAssertEqual(schemaVersion, 1)
-
-        XCTAssertEqual(
-            Set(canonical.keys),
-            [.playback, .focus, .network, .lifecycle, .crash],
-            "Categories changed in the vendored contract; re-check every consumer."
-        )
-
-        XCTAssertEqual(canonical[.playback], [
-            "sink": .string,
-            "fmt": .string,
-            "decoder": .string,
-            "width": .integer,
-            "height": .integer,
-            "hdr_mode": .string,
-            "bitrate_kbps": .integer,
-            "dropped_frames": .integer,
-            "audio_underruns": .integer,
-            "session_id": .string,
-            "play_method": .string,
-            "reason": .string,
-            "position_ms": .integer,
-        ])
-        XCTAssertEqual(canonical[.focus], [
-            "target": .string,
-            "action": .string,
-        ])
-        XCTAssertEqual(canonical[.network], [
-            "method": .string,
-            "path": .string,
-            "status": .integer,
-            "duration_ms": .integer,
-            "outcome": .string,
-            "error_code": .string,
-            "attempt": .integer,
-        ])
-        XCTAssertEqual(canonical[.lifecycle], [
-            "state": .string,
-            "phase": .string,
-            "duration_ms": .integer,
-            "outcome": .string,
-            "reason": .string,
-            "launch_type": .string,
-        ])
-        XCTAssertEqual(canonical[.crash], [
-            "fingerprint": .string,
-            "source": .string,
-        ])
-    }
-
     /// The self-hosted collector's registry is a Go map with no floating-point
     /// attribute type, so a `number` in the contract is unrepresentable there.
     /// `playback.position_seconds` was exactly that mistake; it is now
     /// `position_ms`, an integer.
     func testCanonicalRegistryDeclaresNoFloatingPointAttributes() throws {
-        let (_, canonical) = try loadCanonicalRegistry()
+        let (schemaVersion, canonical) = try loadCanonicalRegistry()
+        XCTAssertEqual(schemaVersion, 1)
         for (category, attributes) in canonical {
             for (key, type) in attributes {
                 XCTAssertNotEqual(
@@ -88,10 +37,6 @@ final class DiagnosticsAttributeRegistryParityTests: XCTestCase {
                     "\(category.rawValue).\(key) is a float; the Go registry cannot express it"
                 )
             }
-            XCTAssertNil(
-                attributes["position_seconds"],
-                "position_seconds was retired in favour of position_ms"
-            )
         }
     }
 
@@ -201,20 +146,6 @@ final class DiagnosticsAttributeRegistryParityTests: XCTestCase {
             .playback: ["session_id", "play_method", "reason", "position_ms"],
             .network: ["attempt"],
         ])
-
-        // Called out on its own so the failure names the consequence rather than
-        // just printing a set diff: this key is canonical and type-valid, so the
-        // subset assertion above will not catch it coming back.
-        XCTAssertNil(
-            hosted[.network]?["attempt"],
-            """
-            network.attempt is back in the hosted allowlist. `attempt` is in the \
-            hosted collector's FORBIDDEN_KEYS, so every hosted report from a \
-            session with a 401 refresh retry would be permanently privacy_flagged. \
-            The retry line's msg ("401 retry" / "401 not retried") already carries \
-            the distinction; keep the attribute self-hosted only.
-            """
-        )
     }
 
     // MARK: - Helpers

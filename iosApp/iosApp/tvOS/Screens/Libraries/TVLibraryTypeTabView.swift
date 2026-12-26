@@ -16,7 +16,7 @@ struct TVLibraryTypeTabView: View {
     /// Selected sub-destination, owned by the shell so it survives tab
     /// switches within a session (§8); cold start always lands on
     /// Recommended. Written by the cascade dropdown.
-    @Binding var selectedPill: TVLibraryPill
+    let selectedPill: TVLibraryPill
     var focusRequest: Int = 0
     var isTopMenuFocused: Bool = false
     let onTopMenuFocusRequest: (() -> Void)?

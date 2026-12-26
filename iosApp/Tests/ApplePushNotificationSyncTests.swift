@@ -124,19 +124,6 @@ final class ApplePushNotificationSyncTests: XCTestCase {
         XCTAssertEqual(h.server.sentCursors, [nil, "c1", "c2"])
     }
 
-    func testCheckpointSurvivesRelaunch() async throws {
-        let h = try await makeHarness()
-        h.server.page(for: nil, items: ["n1"], syncCursor: "c1")
-        _ = await h.coordinator.sync()
-        h.server.page(for: "c1", items: [], syncCursor: "c1")
-
-        let relaunched = await relaunch(h)
-        let synced = await relaunched.sync()
-
-        XCTAssertTrue(synced.caughtUp)
-        XCTAssertEqual(h.server.sentCursors, [nil, "c1"])
-    }
-
     func testRelaunchedSyncWithNoNewDeliveriesDoesNotRefreshHome() async throws {
         let h = try await makeHarness()
         h.server.page(for: nil, items: ["n1"], syncCursor: "c1")

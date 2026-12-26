@@ -50,8 +50,6 @@ private struct WatchPartyMediaChoice: Hashable {
         contentId = item.contentId
         type = item.type
         title = item.title
-        subtitle = nil
-        shownSubtitle = nil
         posterURL = item.posterUrl
         posterIsEpisodeStill = item.posterIsEpisodeStill
         posterThumbhash = item.posterThumbhash
@@ -236,7 +234,6 @@ struct WatchPartyMediaPicker: View {
     @Environment(\.locale) private var locale
     /// Recently added movies.
     @State private var items: [BrowseItem] = []
-    @State private var continuation: APIv2CatalogContinuation?
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var loadID = UUID()
@@ -290,7 +287,7 @@ struct WatchPartyMediaPicker: View {
             // in-flight picker read and the session's single-flight guard
             // would then drop the retry. Popping a pushed page restarts this
             // task; it reloads only when the shelves aren't current.
-            .task { if !shelvesAreCurrent { await loadShelves(reset: true) } }
+            .task { if !shelvesAreCurrent { await loadShelves() } }
             .onChange(of: session.pickerScope) { _, _ in
                 failedChange = nil
                 undoItem = nil
@@ -491,9 +488,9 @@ struct WatchPartyMediaPicker: View {
                 TVSkylineSectionFeed(
                     sections: shelves,
                     focusRequest: feedFocusRequest,
-                    isTopMenuFocused: chromeHasFocus,
+                    isTopMenuFocused: chromeFocus != nil,
                     onTopMenuFocusRequest: { chromeFocus = .search },
-                    onItemTap: { _, item, _ in
+                    onItemTap: { item, _ in
                         // A shared and a private pick may have the same ID.
                         // The shared card wins only at the same position.
                         let source = shelves.first { $0.items.contains(item) }
@@ -520,8 +517,6 @@ struct WatchPartyMediaPicker: View {
             if previous.isEmpty, !ids.isEmpty, chromeFocus == nil { feedFocusRequest += 1 }
         }
     }
-
-    private var chromeHasFocus: Bool { chromeFocus != nil }
 
     /// The strip mirrors the app's top bar: same inset, same height, same
     /// capsule icons. Left is the page name; right is Search and Close.
@@ -654,7 +649,7 @@ struct WatchPartyMediaPicker: View {
         if section.id == Self.togetherSectionID, let nextUp = entry.nextUp {
             return AppLanguage.string(.watchPartyPickerNextEpisode(LocaleFormat.codeNumber(nextUp.seasonNumber), LocaleFormat.codeNumber(nextUp.episodeNumber)))
         }
-        return memberNames(entry.members)
+        return entry.members.map(\.displayName).joined(separator: ", ")
     }
 
     @ViewBuilder
@@ -669,7 +664,7 @@ struct WatchPartyMediaPicker: View {
                                subtitle: AppLanguage.string(.watchPartyPickerEmptyBody))
                 if let message = errorMessage ?? session.errorMessage {
                     WatchPartyBanner(message: message, tone: .warning)
-                    Button { Task { await loadShelves(reset: true) } } label: { Text(.shellErrorViewTryAgain) }
+                    Button { Task { await loadShelves() } } label: { Text(.shellErrorViewTryAgain) }
                         .buttonStyle(WatchPartyButtonStyle(kind: .secondary))
                 }
             }
@@ -752,51 +747,33 @@ struct WatchPartyMediaPicker: View {
         return entries.first { $0.item.contentId == contentId }
     }
 
-    private func memberNames(_ members: [WatchPartyPickerMember]) -> String {
-        members.map(\.displayName).joined(separator: ", ")
-    }
-
     /// One pass fills every shelf: the server picker (group picks and
-    /// watchlists), and the catalog for recent additions or search results.
-    private func loadShelves(reset: Bool) async {
+    /// watchlists), and the catalog for recent additions.
+    private func loadShelves() async {
         let roomId = session.room?.roomId
-        if !reset, isLoading { return }
         let requestID = UUID()
         loadID = requestID
         isLoading = true
         errorMessage = nil
-        if reset { continuation = nil; items = []; hasLoadedShelves = false }
+        items = []
+        hasLoadedShelves = false
         defer { if loadID == requestID { isLoading = false } }
         // A failed picker read keeps the previous picker, so the shelves count
         // as loaded only when this read succeeded, never from `session.picker`.
-        var pickerLoaded = true
-        if reset {
-            let usesPicker = session.capabilities?.picker == true
-            let needsWatchlist = !usesPicker && watchlistItems.isEmpty
-            async let picker: Bool = usesPicker ? session.refreshPicker() : true
-            async let watchlist: Void = needsWatchlist ? loadWatchlistFallback(roomId: roomId) : ()
-            async let home: Void = loadHomeShelves(roomId: roomId)
-            async let series: Void = loadRecentSeries(roomId: roomId)
-            (pickerLoaded, _, _, _) = await (picker, watchlist, home, series)
-            guard !Task.isCancelled, roomId == session.room?.roomId, loadID == requestID else { return }
-        }
+        let usesPicker = session.capabilities?.picker == true
+        let needsWatchlist = !usesPicker && watchlistItems.isEmpty
+        async let picker: Bool = usesPicker ? session.refreshPicker() : true
+        async let watchlist: Void = needsWatchlist ? loadWatchlistFallback(roomId: roomId) : ()
+        async let home: Void = loadHomeShelves(roomId: roomId)
+        async let series: Void = loadRecentSeries(roomId: roomId)
+        let (pickerLoaded, _, _, _) = await (picker, watchlist, home, series)
+        guard !Task.isCancelled, roomId == session.room?.roomId, loadID == requestID else { return }
         do {
             let auth = try await session.catalogAuth()
-            let result: APIv2CatalogResult
-            if !reset, let continuation {
-                result = try await SiloAPI.shared.apiV2Client.nextCatalogPage(continuation)
-            } else {
-                result = try await SiloAPI.shared.apiV2Client.catalogPage(query: await Self.recentQuery(type: "movie"), auth: auth)
-            }
+            let result = try await SiloAPI.shared.apiV2Client.catalogPage(query: await Self.recentQuery(type: "movie"), auth: auth)
             guard !Task.isCancelled, roomId == session.room?.roomId, loadID == requestID else { return }
-            if reset {
-                items = result.value.items
-                hasLoadedShelves = pickerLoaded
-            } else {
-                let existing = Set(items.map(\.contentId))
-                items.append(contentsOf: result.value.items.filter { !existing.contains($0.contentId) })
-            }
-            continuation = result.continuation
+            items = result.value.items
+            hasLoadedShelves = pickerLoaded
         } catch {
             guard !Task.isCancelled, roomId == session.room?.roomId, loadID == requestID else { return }
             errorMessage = error.localizedDescription

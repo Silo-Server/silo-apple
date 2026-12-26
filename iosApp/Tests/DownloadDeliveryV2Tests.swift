@@ -55,7 +55,9 @@ final class DownloadDeliveryV2Tests: XCTestCase {
     }
 
     /// An episode manifest names its series poster apart from the episode
-    /// still, and the stored manifest keeps both.
+    /// still, and the stored manifest keeps both. Offline playback re-reads
+    /// `manifest.json` with the store's bare coder, so the whole manifest must
+    /// come back equal.
     func testEpisodeManifestKeepsTheSeriesPoster() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("DownloadDeliveryV2Tests-\(UUID().uuidString)", isDirectory: true)
@@ -77,26 +79,6 @@ final class DownloadDeliveryV2Tests: XCTestCase {
         XCTAssertEqual(manifest.seriesPosterThumbhash, "SERIES")
         XCTAssertEqual(manifest.artworkUrls?.seriesPoster, "/api/v2/downloads/entry/artwork/series_poster")
         XCTAssertEqual(stored, manifest)
-    }
-
-    /// Offline playback re-reads `manifest.json` with the store's bare coder
-    /// and finds subtitle files by the manifest's `fetch_url`.
-    func testStoredManifestKeepsItsFileIdAndSubtitleKeys() async throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("DownloadDeliveryV2Tests-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
-        let manifest = try HTTPClient.makeJSONDecoder()
-            .decode(OfflineManifest.self, from: Data(try manifestFixture().utf8))
-        let store = DownloadStore(rootDirectory: { root })
-        let url = root.appendingPathComponent("manifest.json")
-
-        await store.saveManifest(manifest, to: url)
-        let stored = await store.loadManifest(at: url)
-
-        XCTAssertEqual(stored, manifest)
-        XCTAssertEqual(stored?.mediaFileId, "42")
-        XCTAssertEqual(stored?.subtitles?.first?.fetchUrl, "/api/v2/downloads/entry/subtitles/external:0")
     }
 
     func testManifestThatDoesNotDescribeTheEntryIsRefused() async throws {

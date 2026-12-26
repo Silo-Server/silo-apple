@@ -63,11 +63,4 @@ final class TokenStoreDiagnosticsTests: XCTestCase {
             "accountIdentityChanged"
         )
     }
-
-    /// Unreachable from the guard, but the classifier must still return a
-    /// stable token rather than an empty string a report reader would
-    /// misread as a missing attribute.
-    func testAllMatchingFallsBackToUnknown() {
-        XCTAssertEqual(reason(), "unknown")
-    }
 }

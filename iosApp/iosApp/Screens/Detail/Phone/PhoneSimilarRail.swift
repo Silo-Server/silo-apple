@@ -26,7 +26,7 @@ struct PhoneSimilarRail: View {
             if isLoading {
                 section { loadingPlaceholder }
             } else if !items.isEmpty {
-                section { rail }
+                section { PhonePosterRailCards(items: items, onSelect: onSelect) }
             }
         }
         .task(id: contentId) { await load() }
@@ -38,12 +38,6 @@ struct PhoneSimilarRail: View {
                 .padding(.horizontal, SiloTheme.safePadding)
             content()
         }
-    }
-
-    // MARK: - Rail
-
-    private var rail: some View {
-        PhonePosterRailCards(items: items, onSelect: onSelect)
     }
 
     // MARK: - Loading placeholder

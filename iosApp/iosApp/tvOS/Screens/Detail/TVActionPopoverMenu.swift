@@ -1,6 +1,5 @@
 #if os(tvOS)
 import SwiftUI
-import UIKit
 
 /// One row in an app-owned action popover.
 struct TVActionPopoverItem: Identifiable, Equatable {

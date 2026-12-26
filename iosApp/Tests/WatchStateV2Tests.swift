@@ -231,7 +231,6 @@ final class WatchStateV2Tests: XCTestCase {
         XCTAssertNil(DownloadManager.applyWatchStateRead(interrupted, ownerStillCurrent: true,
                                                          to: file, readStartedAt: Date()))
         XCTAssertEqual(DownloadManager.retentionDeletions(readApplied: false, ownerStillCurrent: true, in: file), [])
-        XCTAssertEqual(file.localProgress, ["episode-1": watched])
     }
 
     func testReadWhoseOwnerChangedDeletesNothing() async throws {

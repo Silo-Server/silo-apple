@@ -8,13 +8,8 @@ import XCTest
 /// without a relaunch. A list that already holds a live page is left alone.
 @MainActor
 final class TVLibraryGridViewModelTests: XCTestCase {
-    private var stub = APIv2TestStub()
+    private let stub = APIv2TestStub()
     private var cacheKeys: [String] = []
-
-    override func setUp() async throws {
-        try await super.setUp()
-        stub = APIv2TestStub()
-    }
 
     override func tearDown() async throws {
         for key in cacheKeys { ResponseCache.shared.remove(key) }

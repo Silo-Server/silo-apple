@@ -1,4 +1,3 @@
-#if os(macOS)
 import AppKit
 
 extension BandwidthProbeScheduler {
@@ -30,4 +29,3 @@ extension BandwidthProbeScheduler {
         )
     }
 }
-#endif

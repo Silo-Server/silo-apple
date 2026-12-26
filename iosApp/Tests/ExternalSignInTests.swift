@@ -1484,9 +1484,9 @@ extension ExternalSignInTests {
         let firstStart = try XCTUnwrap(URL(string: Self.startURL + "?code_challenge=c&app_state=first"))
         let secondStart = try XCTUnwrap(URL(string: Self.startURL + "?code_challenge=c&app_state=second"))
         let first = Task { try await runner.authenticate(url: firstStart, callbackScheme: NativeSignIn.callbackScheme) }
-        while sessions.completions.isEmpty { await Task.yield() }
+        guard await eventually({ !sessions.completions.isEmpty }) else { return XCTFail("the first sign-in never started") }
         let second = Task { try await runner.authenticate(url: secondStart, callbackScheme: NativeSignIn.callbackScheme) }
-        while sessions.completions.count < 2 { await Task.yield() }
+        guard await eventually({ sessions.completions.count == 2 }) else { return XCTFail("the second sign-in never started") }
 
         do {
             _ = try await first.value

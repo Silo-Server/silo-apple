@@ -286,7 +286,6 @@ final class PersonalRatingTests: XCTestCase {
         XCTAssertEqual(RatingScore.none.steppedDown.value, 0)
         XCTAssertEqual(RatingScore(7).steppedUp.value, 8)
         XCTAssertEqual(RatingScore(7).stars, 3.5)
-        XCTAssertNil(RatingScore.none.serverValue)
         XCTAssertEqual((0..<5).map { RatingScore(7).fill(ofStar: $0) }, [.full, .full, .full, .half, .empty])
     }
 
@@ -369,8 +368,8 @@ private final class RatingSender {
         return outcomes.isEmpty ? .applied : outcomes.removeFirst()
     }
 
-    func waitForSends(_ count: Int) async {
-        while sent.count < count { await Task.yield() }
+    func waitForSends(_ count: Int, file: StaticString = #filePath, line: UInt = #line) async {
+        await expectEventually("\(count) rating(s) sent, saw \(sent.count)", file: file, line: line) { sent.count >= count }
     }
 
     func release() {

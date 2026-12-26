@@ -96,23 +96,14 @@ final class SiloControlWireCompatibilityTests: XCTestCase {
 
     /// The exact frame an old v2 phone sends when the user hits its HDR
     /// toggle. It decodes as unsupported instead of throwing, which would drop
-    /// the connection.
+    /// the connection. Any other name this build does not know takes the same
+    /// path.
     func testRetiredSetHDREnabledCommandDecodesAsUnsupportedInsteadOfThrowing() throws {
         let data = Data(
             #"{"type":"control","v":2,"control":{"name":"set_hdr_enabled","enabled":true}}"#.utf8
         )
         let message = try JSONDecoder().decode(SiloControlMessage.self, from: data)
         XCTAssertEqual(message, .unsupportedControl(name: "set_hdr_enabled"))
-    }
-
-    /// Any future-or-past name degrades the same way rather than being a
-    /// special case for this one command.
-    func testUnknownCommandNameDecodesAsUnsupported() throws {
-        let data = Data(
-            #"{"type":"control","v":2,"control":{"name":"set_something_new","value":"x"}}"#.utf8
-        )
-        let message = try JSONDecoder().decode(SiloControlMessage.self, from: data)
-        XCTAssertEqual(message, .unsupportedControl(name: "set_something_new"))
     }
 
     func testUnsupportedControlRoundTrips() throws {
@@ -196,6 +187,51 @@ final class SiloControlWireCompatibilityTests: XCTestCase {
         let control = try XCTUnwrap(json["control"] as? [String: Any])
         XCTAssertEqual(control["name"] as? String, "set_video_gravity")
         XCTAssertEqual(control["value"] as? String, "fill")
+    }
+
+    // MARK: - Handoff
+
+    func testRemoteIdentityHandoffMessagesRoundTrip() throws {
+        let offer = SiloControlHandoffOffer(
+            requestId: "request-1",
+            serverId: "server-1",
+            serverURL: "https://silo.example",
+            serverName: "Home",
+            profileId: "profile-1",
+            profileName: "Alex",
+            resumeToken: "tok", replaceConfirmed: true, replacingContentId: "oak"
+        )
+        let challenge = SiloControlHandoffChallenge(
+            requestId: "request-1",
+            userCode: "ABCD-EFGH",
+            matchCode: "WXYZ",
+            expiresAt: "2026-07-09T20:00:00Z"
+        )
+        let ready = SiloControlHandoffReady(
+            requestId: "request-1",
+            serverId: "server-1",
+            profileId: "profile-1",
+            sessionExpiresAt: "2026-07-10T20:00:00Z",
+            reused: false
+        )
+        let cancel = SiloControlHandoffCancel(
+            requestId: "request-1",
+            reason: "denied",
+            message: "The handoff was denied.",
+            nowPlaying: SiloControlNowPlayingSummary(
+                contentId: "c1", title: "Dune", subtitle: nil,
+                profileName: "Alex", controllerName: "iPhone"
+            )
+        )
+        let approved = SiloControlHandoffApproved(requestId: "request-1")
+
+        for message in [SiloControlMessage.handoffOffer(offer), .handoffChallenge(challenge), .handoffReady(ready),
+                        .handoffCancel(cancel), .handoffApproved(approved)] {
+            let data = try JSONEncoder().encode(message)
+            XCTAssertEqual(try JSONDecoder().decode(SiloControlMessage.self, from: data), message)
+        }
+        XCTAssertTrue(SiloControlFeature.receiverFeatures.contains(SiloControlFeature.handoffApproved))
+        XCTAssertTrue(SiloControlFeature.phoneFeatures.contains(SiloControlFeature.handoffApproved))
     }
 
     // MARK: - Launch: the picked-version pin

@@ -1,7 +1,7 @@
 #if !os(tvOS)
 import Foundation
 
-/// Labels for PhoneEpisodeRail cards.
+/// Progress for PhoneEpisodeRail cards.
 enum PhoneEpisodeFormatting {
     static func progressFraction(for episode: EpisodeListItem) -> Double? {
         guard let userData = episode.userData,
@@ -12,21 +12,6 @@ enum PhoneEpisodeFormatting {
               position < duration
         else { return nil }
         return position / duration
-    }
-
-    static func accessibilityDescription(
-        for episode: EpisodeListItem,
-        isCurrent: Bool,
-        episodeLabels: String? = nil,
-        locale: Locale = AppLanguage.formattingLocale
-    ) -> String {
-        episodeRailAccessibilityLabel(
-            for: episode,
-            isCurrent: isCurrent,
-            isPlayed: episode.userData?.played == true,
-            episodeLabels: episodeLabels,
-            locale: locale
-        )
     }
 }
 #endif

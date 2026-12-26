@@ -67,12 +67,14 @@ final class SubtitleDisplayScopeTests: XCTestCase {
 
         var next = harness.settings.subtitleAppearance
         next.position = .top
+        next.backgroundOpacity = 40
         await harness.settings.setSubtitleAppearance(next)
 
         let write = try XCTUnwrap(harness.transport.writesByKey()[.playbackSubtitleAppearance])
         XCTAssertEqual(write.scope, .profileDevice)
         XCTAssertEqual(write.value.objectValue?["fontSize"], .string("small"))
         XCTAssertEqual(write.value.objectValue?["position"], .string("top"))
+        XCTAssertEqual(write.value.objectValue?["backgroundOpacity"], .int(40), "the value's own keys stay camelCase")
         XCTAssertTrue(harness.settings.subtitleUsesDeviceAppearanceOverride)
     }
 

@@ -168,10 +168,10 @@ final class SubtitleSyncTests: XCTestCase {
         calls.status = #"{"revision":"r","state":"disabled","allowed":true,"auto_sync":true,"external":true}"#
         model.bind(mediaFileId: 43)
         XCTAssertFalse(model.isSyncAvailable, "nothing is offered before the new server answers")
+        XCTAssertNil(model.entry(for: Self.sidecarKey), "the other file's sync is dropped at once")
         await model.reload()
         XCTAssertFalse(model.isSyncAvailable)
         XCTAssertFalse(model.isExternalSyncAvailable)
-        XCTAssertNil(model.entry(for: Self.sidecarKey))
     }
 
     /// A timing change the model reads (a reset, a finished poll) fetches
@@ -335,15 +335,6 @@ final class SubtitleSyncTests: XCTestCase {
         let stored = try? XCTUnwrap(model.entry(for: "stored-7"))
         XCTAssertEqual(sidecar.map(model.canSync), false)
         XCTAssertEqual(stored.map(model.canSync), true)
-    }
-
-    func testAnotherFileDropsEverything() async {
-        let model = model(Calls(), list: [Self.sidecar()])
-        await model.reload()
-        XCTAssertNotNil(model.entry(for: Self.sidecarKey))
-        model.bind(mediaFileId: 43)
-        XCTAssertNil(model.entry(for: Self.sidecarKey))
-        XCTAssertNil(model.notice)
     }
 
     /// The viewer's own sync on the track on screen: progress, then
@@ -575,9 +566,8 @@ final class SubtitleSyncTests: XCTestCase {
     func testAutomaticSyncOfTheTrackOnScreenIsQuiet() {
         let key = Self.sidecarKey
         let shifted = SubtitleTiming(offsetMs: -3010, scale: 1)
-        var auto = Self.job("7", status: "synced", result: shifted)
-        auto = SubtitleSyncJob(id: auto.id, subtitleId: nil, status: "synced", trigger: "auto", confidence: 1,
-                               result: shifted, createdAt: Self.createdAt, finishedAt: Self.createdAt)
+        let auto = SubtitleSyncJob(id: "7", subtitleId: nil, status: "synced", trigger: "auto", confidence: 1,
+                                   result: shifted, createdAt: Self.createdAt, finishedAt: Self.createdAt)
         var feedback = SubtitleSyncFeedback()
         feedback.step(.init(activeKey: key, activeRevision: 0))
         // The cues reload before the track's state has been read: nothing yet.

@@ -106,7 +106,7 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
     /// Inline facts row shown above the action buttons. Mixes plain text
     /// (year / runtime / maturity) and outlined quality chips
     /// (4K / HDR / ATMOS / CC).
-    let factsLine: [DetailHeroFactToken]
+    let factsLine: [String]
     /// External ratings in server order, shown inline after the facts and
     /// before the genre labels. The row stays on one line: entries that
     /// don't fit drop from the end.
@@ -453,7 +453,7 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
 /// line alone unless one of the displayed facts changes.
 private struct TVHeroFacts: View, Equatable {
     let ratingChips: [String]
-    let factsLine: [DetailHeroFactToken]
+    let factsLine: [String]
     let ratings: [DisplayRating]
     let personalRating: TVHeroPersonalRating?
     let sourceTokens: [String]
@@ -516,14 +516,10 @@ private struct TVHeroFacts: View, Equatable {
             )
     }
 
-    @ViewBuilder
-    private func factsItem(_ token: DetailHeroFactToken) -> some View {
-        switch token {
-        case .text(let value):
-            Text(value)
-                .font(.system(size: 24, weight: .medium))
-                .foregroundColor(Color.white.opacity(0.88))
-        }
+    private func factsItem(_ value: String) -> some View {
+        Text(value)
+            .font(.system(size: 24, weight: .medium))
+            .foregroundColor(Color.white.opacity(0.88))
     }
 }
 
@@ -660,20 +656,6 @@ struct TVDecodedLogoTitle<Fallback: View>: View {
     @ViewBuilder let fallback: () -> Fallback
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    init(
-        logoUrl: String?,
-        accessibilityLabel: String,
-        maxWidth: CGFloat,
-        maxHeight: CGFloat,
-        @ViewBuilder fallback: @escaping () -> Fallback
-    ) {
-        self.logoUrl = logoUrl
-        self.accessibilityLabel = accessibilityLabel
-        self.maxWidth = maxWidth
-        self.maxHeight = maxHeight
-        self.fallback = fallback
-    }
 
     @ViewBuilder
     var body: some View {

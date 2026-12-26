@@ -9,10 +9,6 @@ import UIKit
 struct TVTrailersRail: View {
     let entries: [TrailerRailEntry]
     let onSelect: (TrailerRailEntry) -> Void
-    /// Series uses a ring-only focus treatment so lateral movement cannot
-    /// make the parent vertical viewport chase a newly scaled card. Movie
-    /// pages retain the existing 1.05 lift through this default.
-    var focusScale: CGFloat = 1.05
     /// Non-zero changes explicitly hand focus into the first trailer when a
     /// Series has no cast rail above it.
     var focusRequest = 0
@@ -42,7 +38,6 @@ struct TVTrailersRail: View {
                 ForEach(entries) { entry in
                     TVTrailerCard(
                         entry: entry,
-                        focusScale: focusScale,
                         onSelect: { onSelect(entry) }
                     )
                         .focused($focusedEntryId, equals: entry.id)
@@ -69,31 +64,23 @@ struct TVTrailersRail: View {
 
 private struct TVTrailerCard: View {
     let entry: TrailerRailEntry
-    let focusScale: CGFloat
     let onSelect: () -> Void
-
-    private let cardWidth: CGFloat = 470
-    private let thumbHeight: CGFloat = 264
-    private let thumbCornerRadius: CGFloat = 18
 
     var body: some View {
         Button(action: onSelect) {
-            TrailerCardLabel(
-                entry: entry,
-                cardWidth: cardWidth,
-                thumbHeight: thumbHeight,
-                thumbCornerRadius: thumbCornerRadius
-            )
+            TrailerCardLabel(entry: entry)
         }
-        .buttonStyle(TVCardFocusButtonStyle(scale: focusScale))
+        // No lift: a scaled card makes the page's vertical scroll chase it.
+        .buttonStyle(TVCardFocusButtonStyle(scale: 1.0))
     }
 }
 
 private struct TrailerCardLabel: View {
     let entry: TrailerRailEntry
-    let cardWidth: CGFloat
-    let thumbHeight: CGFloat
-    let thumbCornerRadius: CGFloat
+
+    private let cardWidth: CGFloat = 470
+    private let thumbHeight: CGFloat = 264
+    private let thumbCornerRadius: CGFloat = 18
 
     @Environment(\.isFocused) private var isFocused
 

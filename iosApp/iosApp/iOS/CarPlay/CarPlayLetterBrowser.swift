@@ -45,14 +45,14 @@ final class CarPlayLetterBrowser {
     private weak var controller: CarPlayController?
     private let expectedScope: AccountScope?
     private let expectedGeneration: Int
-    private let rawLetters: [(letter: String, count: Int, position: Int?)]
+    private let rawLetters: [(letter: String, count: Int)]
     private let load: Loader
     private var displayedIds: Set<String> = []
     private var task: Task<Void, Never>?
 
     init(
         template: CPListTemplate,
-        letters: [(letter: String, count: Int, position: Int?)],
+        letters: [(letter: String, count: Int)],
         controller: CarPlayController,
         load: @escaping Loader
     ) {

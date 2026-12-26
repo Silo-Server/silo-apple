@@ -85,7 +85,6 @@ final class PlaybackTimelineMapperTests: XCTestCase {
         playerStart: Double,
         offset: Double = 0,
         windowStart: Double? = nil,
-        windowEnd: Double? = nil,
         canSeekAnywhere: Bool,
         seekRestoration: String
     ) -> PlaybackV3Timeline {
@@ -95,7 +94,7 @@ final class PlaybackTimelineMapperTests: XCTestCase {
             playerStartSeconds: playerStart,
             timelineOffsetSeconds: offset,
             seekWindowStartSeconds: windowStart,
-            seekWindowEndSeconds: windowEnd,
+            seekWindowEndSeconds: nil,
             canSeekAnywhere: canSeekAnywhere,
             seekRestoration: seekRestoration
         )

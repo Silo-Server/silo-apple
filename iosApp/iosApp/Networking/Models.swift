@@ -594,6 +594,8 @@ struct LossyElement<Element: Decodable>: Decodable {
 struct ResolvedSection: Codable, Identifiable {
     /// A row whose cards are collections rather than titles.
     static let collectionPostersType = "collection_posters"
+    /// A row of one collection's titles.
+    static let collectionType = "collection"
 
     let id: String
     let sectionType: String

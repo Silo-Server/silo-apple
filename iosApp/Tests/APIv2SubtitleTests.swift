@@ -10,7 +10,7 @@ final class APIv2SubtitleTests: XCTestCase {
 
     private static let downloadBody = SubtitleDownloadBody(
         from: SubtitleSearchResult(id: "os-123", provider: "opensubtitles", language: "en",
-                                   releaseName: "Some.Movie", format: "srt", score: 87.5, hearingImpaired: false),
+                                   releaseName: "Some.Movie", format: "srt", score: 87.5, hearingImpaired: true),
         mediaFileId: 42)
 
     override func setUp() {
@@ -979,6 +979,11 @@ final class APIv2SubtitleTests: XCTestCase {
                                         "release_name", "score", "hearing_impaired"])
         XCTAssertEqual(body["media_file_id"] as? String, "42")
         XCTAssertEqual(body["subtitle_id"] as? String, "os-123")
+        XCTAssertEqual(body["provider"] as? String, "opensubtitles")
+        XCTAssertEqual(body["language"] as? String, "en")
+        XCTAssertEqual(body["release_name"] as? String, "Some.Movie")
+        XCTAssertEqual(body["score"] as? Double, 87.5)
+        XCTAssertEqual(body["hearing_impaired"] as? Bool, true)
     }
 
     /// `downloadSubtitle` is `non_retryable`: every failure leaves exactly one
@@ -1039,13 +1044,7 @@ final class APIv2SubtitleTests: XCTestCase {
         XCTAssertEqual(stub.requests.count, 1)
     }
 
-    func testSearchUsesStringFileIDAndPreservesPartialResultWarning() throws {
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
-        let data = try encoder.encode(APIv2SubtitleSearchBody(SubtitleSearchBody(mediaFileId: 42, languages: ["en"])))
-        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        XCTAssertEqual(object["media_file_id"] as? String, "42")
-        XCTAssertEqual(object["languages"] as? [String], ["en"])
+    func testSearchPreservesPartialResultWarning() throws {
         let response = try HTTPClient.makeJSONDecoder().decode(APIv2SubtitleSearchResponse.self,
             from: fixture("subtitles_search_partial")).playerValue
         XCTAssertEqual(response.results.first?.id, "opaque-result")

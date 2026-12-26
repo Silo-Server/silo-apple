@@ -162,9 +162,10 @@ enum HomeWatchStateRealtime {
                 }
             case .disconnected(let accessChanged):
                 reads[id] = nil
-                if accessChanged || current?.id == id {
+                // `current` is nil until the first subscription.
+                if accessChanged || current == nil || current?.id == id {
                     current = nil
-                    // Edits can land between disconnect and the replacement subscription.
+                    // Edits can land before the next subscription.
                     gap = true
                 }
                 if accessChanged {

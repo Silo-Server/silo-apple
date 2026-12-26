@@ -3,7 +3,6 @@ import SwiftUI
 extension Color {
     // MARK: - Core Palette (OLED dark)
 
-    /// Pure black background (#000000)
     static let siloBackground = Color(hex: "#000000")
 
     /// Barely-visible surface (#0A0A0A)
@@ -37,9 +36,6 @@ extension Color {
 
     /// Single-layer dark translucent glass group fill (white @ 4.5%).
     static let siloSettingsGlass = Color.white.opacity(0.045)
-
-    /// Subtle interactive hover / pressed glass fill (white @ 7.5%).
-    static let siloSettingsGlassHover = Color.white.opacity(0.075)
 
     /// Crisp outer border of a Theatre Glass group (white @ 6.8%).
     static let siloSettingsGlassBorder = Color.white.opacity(0.068)
@@ -93,7 +89,6 @@ extension Color {
     /// Focused destructive fill on Apple TV (#D22F3F)
     static let siloErrorFocused = Color(hex: "#D22F3F")
 
-    /// Success green
     static let siloSuccess = Color.green
 
     /// Canonical emerald watched checkmark badge shared across all card types.
@@ -141,13 +136,10 @@ extension Color {
 
     // MARK: - Semantic Aliases
 
-    /// Outline/border color — white at 12%
     static let siloOutline = Color.white.opacity(0.12)
 
-    /// Divider/separator line color — white at 12%
     static let siloDivider = Color.white.opacity(0.12)
 
-    /// Disabled control tint
     static let siloDisabled = Color(hex: "#4B5563")
 
     // MARK: - First-run status
