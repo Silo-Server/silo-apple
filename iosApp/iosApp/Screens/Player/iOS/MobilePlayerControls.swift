@@ -33,7 +33,7 @@ enum MobileSpinnerPlacement: PreferenceKey {
     }
 }
 
-private enum PlayerSheet: Identifiable {
+enum PlayerSheet: Identifiable {
     case audio, subtitles, playback
     var id: Self { self }
 }
@@ -764,16 +764,12 @@ struct MobilePlayerTimeline: View {
                     // Losing seek permission can cancel a drag without onEnded.
                     if !allowed { cancelPreview() }
                 }
-            if open != nil {
-                ViewThatFits(in: .horizontal) {
-                    actions(labeled: true)
-                    actions(labeled: true, symbols: false)
-                    actions(labeled: false)
-                }
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .mediaLayoutDirection()
-                .padding(cameraColumn?.edgeSet ?? [], cameraColumn?.width)
-                .opacity(viewModel.showsScrubPreview ? 0.12 : 1)
+            if let open {
+                MobilePlayerActionRow(viewModel: viewModel, open: open, openRooms: openRooms)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .mediaLayoutDirection()
+                    .padding(cameraColumn?.edgeSet ?? [], cameraColumn?.width)
+                    .opacity(viewModel.showsScrubPreview ? 0.12 : 1)
             }
         }
         .onChange(of: scrubDrag == nil) { _, ended in
@@ -836,22 +832,51 @@ struct MobilePlayerTimeline: View {
         .minimumScaleFactor(0.8)
         .mediaLayoutDirection()
     }
+}
 
-    private func actions(labeled: Bool, symbols: Bool = true) -> some View {
-        HStack(spacing: 8) {
+struct MobilePlayerActionRow: View {
+    let viewModel: PlayerViewModel
+    let open: (PlayerSheet) -> Void
+    let openRooms: (() -> Void)?
+    @Environment(\.locale) private var locale
+
+    private enum Presentation {
+        case full, compactNext, textMenus, namedDevices, icons
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            actions(.full)
+            actions(.compactNext)
+            actions(.textMenus)
+            actions(.namedDevices)
+            actions(.icons)
+        }
+    }
+
+    private func actions(_ presentation: Presentation) -> some View {
+        let labeled = presentation != .namedDevices && presentation != .icons
+        let symbols = presentation != .textMenus
+        let namesDevices = presentation != .icons
+        return HStack(spacing: 8) {
+            if viewModel.canPlayNextEpisode {
+                nextEpisodeButton(labeled: presentation == .full)
+            }
             if let openRooms {
-                // It keeps its name when the others have only their symbols.
                 Button(action: openRooms) {
                     HStack(spacing: 6) {
                         if symbols {
                             Image(systemName: SiloRemoteRoomsButton.symbol).font(.system(size: 15, weight: .medium))
                         }
-                        Text(.remoteDevicesTitle).font(.subheadline.weight(.semibold)).lineLimit(1)
+                        if namesDevices {
+                            Text(.remoteDevicesTitle).font(.subheadline.weight(.semibold)).lineLimit(1)
+                        }
                     }
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, namesDevices ? 14 : 0)
                 }
                 .buttonStyle(MobilePlayerGlassButtonStyle(size: 48))
+                .accessibilityLabel(Text(.remoteDevicesTitle))
                 .accessibilityIdentifier("player.remote-devices")
             }
             if viewModel.audioTracks.count > 1 {
@@ -866,12 +891,30 @@ struct MobilePlayerTimeline: View {
         .fixedSize(horizontal: true, vertical: false)
     }
 
+    /// Down here with the menus, away from skip forward, so a missed tap on
+    /// that doesn't leave the episode.
+    private func nextEpisodeButton(labeled: Bool) -> some View {
+        Button {
+            viewModel.playNextEpisodeNow()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "forward.end.fill").font(.system(size: 17, weight: .medium))
+                if labeled { Text(.castRemoteNextEpisode).font(.subheadline.weight(.semibold)).lineLimit(1) }
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, labeled ? 14 : 0)
+        }
+        .buttonStyle(MobilePlayerGlassButtonStyle(size: 48))
+        .accessibilityLabel(Text(.castRemoteNextEpisode))
+        .accessibilityIdentifier("player.next")
+    }
+
     private func pill(
         _ menu: PlayerSheet, title: LocalizedStringResource, icon: String, labeled: Bool, symbols: Bool
     ) -> some View {
         let selected = menu == .subtitles && viewModel.selectedSubtitleId != nil
         return Button {
-            open?(menu)
+            open(menu)
         } label: {
             HStack(spacing: 6) {
                 if symbols { Image(systemName: icon).font(.system(size: 17, weight: .medium)) }
@@ -903,7 +946,9 @@ struct MobilePlayerTimeline: View {
             ""
         }
     }
+}
 
+extension MobilePlayerTimeline {
     private func statusChip(systemImage: String, text: String) -> some View {
         HStack(spacing: 5) {
             Image(systemName: systemImage)

@@ -168,6 +168,13 @@ struct MacPlayerControls: View {
 
     private var transport: some View {
         HStack(spacing: 12) {
+            // Balances the next episode button, so play stays on the centreline.
+            if viewModel.canPlayNextEpisode, !isCompact {
+                Color.clear
+                    .frame(width: MacPlayerHUDStyle.discSize, height: MacPlayerHUDStyle.discSize)
+                    .accessibilityHidden(true)
+            }
+
             Button {
                 viewModel.skipBackward()
             } label: {
@@ -195,6 +202,18 @@ struct MacPlayerControls: View {
             .buttonStyle(MacPlayerGlassDiscStyle())
             .disabled(!viewModel.canRequestSeek)
             .help("\(SeekIntervalLabel.accessibilityLabel(.forward, seconds: viewModel.skipIntervals.forward)) (→)")
+
+            if viewModel.canPlayNextEpisode {
+                Button {
+                    viewModel.playNextEpisodeNow()
+                } label: {
+                    Image(systemName: "forward.end.fill")
+                }
+                .buttonStyle(MacPlayerGlassDiscStyle())
+                .help(AppLanguage.string(.castRemoteNextEpisode, locale: locale))
+                .accessibilityLabel(Text(.castRemoteNextEpisode))
+                .accessibilityIdentifier("player.next")
+            }
         }
         // Transport reads left to right in every language, like the timeline.
         .mediaLayoutDirection()
@@ -413,6 +432,8 @@ enum MacPlayerHUDStyle {
     static let glass = Color(red: 20 / 255, green: 20 / 255, blue: 24 / 255).opacity(0.62)
     static let glassHover = Color(red: 40 / 255, green: 40 / 255, blue: 46 / 255).opacity(0.78)
     static let iconButtonSize: CGFloat = 36
+    /// The skip and next episode discs.
+    static let discSize: CGFloat = 48
 }
 
 /// The HUD's row: the first view at the start, the second on the
@@ -677,7 +698,7 @@ private struct MacPlayerGlassDiscStyle: ButtonStyle {
             configuration.label
                 .font(.system(size: 22, weight: .medium))
                 .foregroundStyle(MacPlayerHUDStyle.paper)
-                .frame(width: 48, height: 48)
+                .frame(width: MacPlayerHUDStyle.discSize, height: MacPlayerHUDStyle.discSize)
                 .siloPlayerGlass(
                     in: Circle(),
                     tint: isHovering ? MacPlayerHUDStyle.glassHover : MacPlayerHUDStyle.glass,

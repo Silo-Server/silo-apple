@@ -206,6 +206,48 @@ final class PlayerSurfaceLayoutTests: XCTestCase {
         view is UIScrollView || view.subviews.contains { hasScrollView(in: $0) }
     }
 
+    func testFivePlayerActionsFitSpanishAtLargeTextSizes() throws {
+        let model = try nextUpFixture()
+        defer { model.cleanup() }
+        func track(_ id: Int64, _ kind: PlayerTrack.Kind) -> PlayerTrack {
+            PlayerTrack(trackId: id, kind: kind, title: nil, lang: "es", codec: kind == .sub ? "subrip" : "aac",
+                        audioChannelCount: nil, bitrate: nil, isDefault: false, isForced: false,
+                        isHearingImpaired: false, isExternal: false, isSelected: false, ffIndex: nil, srcId: nil)
+        }
+        model.audioTracks = [track(1, .audio), track(2, .audio)]
+        model.subtitleTracks = [track(3, .sub)]
+
+        func measure(_ width: CGFloat, _ size: DynamicTypeSize) -> CGSize {
+            let row = MobilePlayerActionRow(viewModel: model, open: { _ in }, openRooms: {})
+                .environment(\.locale, Locale(identifier: "es"))
+                .environment(\.dynamicTypeSize, size)
+            return UIHostingController(rootView: row).sizeThatFits(in: CGSize(width: width, height: 100))
+        }
+
+        // Five 48pt buttons and four 8pt gaps. At 375pt even the Devices
+        // caption alone would push Next off the leading edge.
+        let icons: CGFloat = 5 * 48 + 4 * 8
+        for size in [DynamicTypeSize.xxxLarge, .accessibility1, .accessibility5] {
+            for width: CGFloat in [375, 343] {
+                let row = measure(width, size)
+                XCTAssertEqual(row.width, icons, accuracy: 0.5, "\(width) / \(size)")
+                XCTAssertEqual(row.height, 48, accuracy: 0.5)
+            }
+        }
+        XCTAssertGreaterThan(measure(375, .large).width, icons)
+        XCTAssertGreaterThan(measure(1024, .large).width, 375)
+    }
+
+    func testLiveTimelineLeavesTheActionRowToTheChannelPlayer() throws {
+        let model = try nextUpFixture()
+        defer { model.cleanup() }
+        let timeline = MobilePlayerTimeline(viewModel: model, showsRemainingTime: .constant(true))
+            .environment(\.dynamicTypeSize, .large)
+        let size = UIHostingController(rootView: timeline).sizeThatFits(in: CGSize(width: 375, height: 300))
+        // Only the clock button and scrub strip.
+        XCTAssertEqual(size.height, 44 + 48, accuracy: 0.5)
+    }
+
     func testPlayerGlassButtonsMatchTheDetailControlSize() async throws {
         for size in [CGSize(width: 390, height: 844), CGSize(width: 844, height: 390)] {
             let frames = MobileFrames()
