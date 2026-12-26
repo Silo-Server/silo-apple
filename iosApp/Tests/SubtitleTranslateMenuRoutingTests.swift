@@ -10,12 +10,11 @@ import XCTest
 @testable import Silo
 
 final class SubtitleTranslateMenuRoutingTests: XCTestCase {
-    private func audio(_ ordinal: Int, lang: String, isDefault: Bool = false, isSelected: Bool = false,
-                       srcId: Int? = nil) -> PlayerTrack {
+    private func audio(_ ordinal: Int, lang: String, isDefault: Bool = false, isSelected: Bool = false) -> PlayerTrack {
         PlayerTrack(trackId: Int64(ordinal), kind: .audio, title: nil, lang: lang, codec: "aac",
                     audioChannelCount: 2, bitrate: nil, isDefault: isDefault, isForced: false,
                     isHearingImpaired: false, isExternal: false, isSelected: isSelected,
-                    ffIndex: ordinal + 1, srcId: srcId ?? ordinal)
+                    ffIndex: ordinal + 1, srcId: ordinal)
     }
 
     func testTranscriptionSendsTheSelectedAudioTrack() {

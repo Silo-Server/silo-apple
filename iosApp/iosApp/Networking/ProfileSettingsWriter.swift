@@ -76,10 +76,9 @@ final class SiloProfileSettingsTransport: ProfileSettingsTransport {
         profileId: String?,
         requestIdentity: HTTPRequestIdentity?
     ) async throws {
-        if key == ProfileSettingKeys.subtitleLanguage || key == ProfileSettingKeys.subtitleMode
-            || key == ProfileSettingKeys.showForcedSubtitles {
-            guard requestIdentity != nil else { throw SettingsAPIError.ownerChanged }
-        }
+        // Without an owner, a retry would go to whichever account is open by
+        // then: profile IDs repeat across accounts.
+        guard let requestIdentity else { throw SettingsAPIError.ownerChanged }
         try await api.putValue(
             key: key,
             scope: .profile,

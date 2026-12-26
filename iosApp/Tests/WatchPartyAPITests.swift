@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import XCTest
 @testable import Silo
 
@@ -14,8 +15,16 @@ final class WatchPartyAPITests: XCTestCase {
     private func client() async throws -> (APIv2Client, TokenStore, CapturedOrdinaryRequestAuth) {
         let name = "WatchPartyAPITests.\(UUID().uuidString)"
         let suite = try XCTUnwrap(UserDefaults(suiteName: name))
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
-        let tokens = TokenStore(keychain: SharedKeychain(service: name, accessGroup: nil),
+        addTeardownBlock {
+            UserDefaults().removePersistentDomain(forName: name)
+            // `clearTokens` leaves an empty account index and its backup, and in
+            // SiloMacTests they stay in the developer's own keychain. On tvOS
+            // the delete reaches only the current user's keychain, so the
+            // tokens below stay there too.
+            SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                           kSecAttrService as String: name] as CFDictionary)
+        }
+        let tokens = TokenStore(keychain: SharedKeychain(service: name, accessGroup: nil, usesUserIndependentKeychain: false),
             defaults: SharedDefaults(suite: suite, standard: suite))
         await tokens.switchActiveServer(serverId: "party-server")
         await tokens.setServerUrl("https://party.example")

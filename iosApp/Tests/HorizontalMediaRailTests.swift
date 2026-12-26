@@ -184,6 +184,36 @@ final class HorizontalMediaRailTests: XCTestCase {
         }
     }
 
+    /// iPad and the open iPhone Duo draw wider Home cards. The cards past the
+    /// edge must be decoded at that width too, or each one loads twice.
+    func testUpcomingCardsAreDecodedAtThePagesCardWidth() async throws {
+        let widths = HomeFeedCardWidths.openDuo(rowWidth: 1000, isLandscape: true)
+        let cards = try (0..<10).map { index in
+            try JSONDecoder().decode(SectionItem.self, from: Data(
+                "{\"contentId\":\"warm-\(index)\",\"type\":\"movie\",\"title\":\"Sample \(index)\",\"backdropUrl\":\"file:///warm-\(index).jpg\"}".utf8
+            ))
+        }
+        let model = RowModel(ResolvedSection(
+            id: "continue_watching", sectionType: "continue_watching", title: "Synthetic resume",
+            featured: nil, itemLimit: nil, totalCount: nil, isCustom: nil, customized: nil, items: cards
+        ))
+        model.widths = widths
+        let window = makeWindow(ObservedHomeRow(model: model)
+            .environment(AppRouter()).environmentObject(OverlayPrefsStore()))
+        defer { window.isHidden = true; window.rootViewController = nil }
+        try await settle(window)
+
+        let drawn = try XCTUnwrap(PosterImageCache.decodePixelSize(
+            forPointSize: HomeStillCard.artworkSize(
+                width: widths.still * UICustomizationPreferences.shared.cardPresentation.posterSize.scale
+            ),
+            scale: PosterImageCache.displayScale
+        ))
+        // The 390 pt window shows two cards; the fifth is only warmed.
+        let warmed = ArtworkVariants.shared.sizes(for: try XCTUnwrap(URL(string: "file:///warm-4.jpg")))
+        XCTAssertEqual(warmed, [drawn])
+    }
+
     func testRemovingTheParkedCardKeepsTheRowInPlace() async throws {
         let cards = try movieCards(count: 8)
         let model = RowModel(ResolvedSection(

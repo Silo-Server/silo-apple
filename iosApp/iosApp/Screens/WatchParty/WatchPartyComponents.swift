@@ -409,12 +409,12 @@ private struct WatchPartyButtonBody: View {
 
     var body: some View {
         configuration.label
-            .font(.system(size: fontSize, weight: .semibold))
+            .font(.system(size: 17, weight: .semibold))
             // A label that wraps (longer translations) stays centered.
             .multilineTextAlignment(.center)
             .foregroundStyle(foreground)
-            .frame(maxWidth: maxWidth, minHeight: height)
-            .padding(.horizontal, horizontalPadding)
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .padding(.horizontal, 16)
             .background(shape.fill(background))
             .overlay(shape.stroke(border, lineWidth: 1))
             .scaleEffect(isFocused ? 1.05 : (configuration.isPressed ? 0.98 : 1))
@@ -423,10 +423,6 @@ private struct WatchPartyButtonBody: View {
             .animation(.easeOut(duration: SiloTheme.fastDuration), value: configuration.isPressed)
     }
 
-    private var fontSize: CGFloat { 17 }
-    private var height: CGFloat { 52 }
-    private var horizontalPadding: CGFloat { 16 }
-    private var maxWidth: CGFloat? { .infinity }
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 14, style: .continuous) }
 
     private var foreground: Color {

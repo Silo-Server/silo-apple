@@ -21,8 +21,7 @@ protocol NearbySignInCodeSource: AnyObject {
 
 /// Drives the TV side of a pairing session over an accepted `PairingChannel`.
 /// Persist-on-success: a pushed server URL is written to ServerRegistry /
-/// TokenStore ONLY after its poll returns tokens (§5/§6 of
-/// docs/superpowers/specs/2026-06-14-companion-pairing-design.md).
+/// TokenStore ONLY after its poll returns tokens.
 ///
 /// Two modes. `setup` (first-run screen, TXT `st=setup`) accepts any pushed
 /// server and runs its own device authorization per server. `login` (the
@@ -217,8 +216,7 @@ final class ReceiverPairingCoordinator {
     /// Consume the session stream. The stream is ALWAYS being read here; each
     /// server's start+poll runs as a cancellable separate task so a Cancel
     /// message or a dropped connection aborts the attempt immediately rather
-    /// than after the poll loop finishes (§7 of the companion-pairing design
-    /// spec).
+    /// than after the poll loop finishes.
     func run(session: any PairingChannel, stream: AsyncThrowingStream<PairingMessage, Error>) async {
         isCancelling = false
         signedInNames = []

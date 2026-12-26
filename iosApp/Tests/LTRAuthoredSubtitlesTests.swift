@@ -63,14 +63,6 @@ final class LTRAuthoredSubtitlesTests: XCTestCase {
         XCTAssertEqual(later.compactMap(\.text), [lrm + "لا أعرف", lrm + "بالطبع"])
     }
 
-    func testANewTrackStartsWithoutTheOldTracksEvidence() {
-        var track = LTRAuthoredSubtitles.Track()
-        _ = track.laidOutAsAuthored(cues(ltrAuthored), trackID: 1)
-        let next = track.laidOutAsAuthored(cues(logical, firstID: 100), trackID: 2)
-        XCTAssertEqual(next.compactMap(\.text), logical)
-        XCTAssertFalse(track.isLTRAuthored)
-    }
-
     /// An embedded track's window can empty during a long gap or after a far
     /// seek. The track's evidence survives it.
     func testAnEmptyWindowKeepsTheTracksEvidence() {

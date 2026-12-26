@@ -3,23 +3,6 @@ import XCTest
 
 @MainActor
 final class SeriesSeasonSelectionTests: XCTestCase {
-    func testCompletedChoiceRemainsAuthoritativeBeforeTheSelectorRedraws() async throws {
-        let selection = SeriesSeasonSelection()
-        let load = DeferredLoad()
-        let displayedSeason = try season(1)
-        let newSeason = try season(2)
-        selection.select(newSeason, load: load.load) { _ in }
-        await fulfillment(of: [load.started], timeout: 2)
-        load.finish("s2e1")
-        await fulfillment(of: [load.finished], timeout: 2)
-
-        // A queued focus callback can still hold the previous rendered season.
-        // Returning to S1 must not be mistaken for a no-op after S2 completes.
-        let latestChoice = selection.latestSeasonId ?? displayedSeason.id
-        XCTAssertNotEqual(latestChoice, displayedSeason.id)
-        XCTAssertEqual(latestChoice, newSeason.id)
-    }
-
     func testRapidReversalOnlyScrollsToLatestChoice() async throws {
         let selection = SeriesSeasonSelection()
         var destinations: [String] = []

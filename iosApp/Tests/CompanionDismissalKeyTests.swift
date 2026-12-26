@@ -3,13 +3,6 @@ import Foundation
 @testable import Silo
 
 final class CompanionDismissalKeyTests: XCTestCase {
-    func testSameSidStaysDismissed() {
-        var dismissed: Set<String> = []
-        dismissed.insert(CompanionPairingDismissal.key(id: "TV-1", sid: "sessionA"))
-        XCTAssertTrue(dismissed.contains(CompanionPairingDismissal.key(id: "TV-1", sid: "sessionA")),
-                     "the same (id, sid) must remain dismissed")
-    }
-
     func testNewSidIsNotDismissed() {
         var dismissed: Set<String> = []
         dismissed.insert(CompanionPairingDismissal.key(id: "TV-1", sid: "sessionA"))

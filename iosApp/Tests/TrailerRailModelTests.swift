@@ -89,19 +89,6 @@ final class TrailerRailModelTests: XCTestCase {
         XCTAssertTrue(TrailerRail.entries(videos: [], extras: [], allowRemote: true).isEmpty)
     }
 
-    func testRemoteAndLocalIdsCannotCollide() {
-        // A local extra whose contentId equals a YouTube key must not shadow
-        // the remote card in a ForEach.
-        let entries = TrailerRail.entries(
-            videos: [video("dup")],
-            extras: [extra("dup")],
-            allowRemote: true
-        )
-
-        XCTAssertEqual(entries.count, 2)
-        XCTAssertEqual(Set(entries.map(\.id)).count, 2)
-    }
-
     // MARK: - Titles
 
     func testEntryTitlePrefersServerNameThenFallsBackToKindLabel() {
@@ -134,21 +121,22 @@ final class TrailerRailModelTests: XCTestCase {
     // MARK: - URLs
 
     func testRemoteURLConstruction() {
-        let key = "tFMo3UJ4B4g"
+        // Real YouTube ids use the URL-safe base64 alphabet, `-` and `_` included.
+        let key = "a-B_c1D2e3F"
         XCTAssertEqual(
             TrailerRail.thumbnailURL(siteKey: key)?.absoluteString,
-            "https://i.ytimg.com/vi/tFMo3UJ4B4g/hqdefault.jpg"
+            "https://i.ytimg.com/vi/a-B_c1D2e3F/hqdefault.jpg"
         )
         // Full-URL form: the tvOS YouTube app ignores the iOS-style short
         // form `youtube://watch?v=` (opens on Home, id dropped) but plays
         // this one. Hardware-verified; see TrailerRail.youtubeDeepLinkURL.
         XCTAssertEqual(
             TrailerRail.youtubeDeepLinkURL(siteKey: key)?.absoluteString,
-            "youtube://www.youtube.com/watch?v=tFMo3UJ4B4g"
+            "youtube://www.youtube.com/watch?v=a-B_c1D2e3F"
         )
         XCTAssertEqual(
             TrailerRail.youtubeWatchURL(siteKey: key)?.absoluteString,
-            "https://www.youtube.com/watch?v=tFMo3UJ4B4g"
+            "https://www.youtube.com/watch?v=a-B_c1D2e3F"
         )
     }
 
@@ -168,23 +156,6 @@ final class TrailerRailModelTests: XCTestCase {
 
         // An extra the server has no image for keeps the placeholder tile.
         XCTAssertNil(TrailerRailEntry.local(extra("extra:2")).thumbnailURL)
-    }
-
-    func testKeysWithUnderscoresAndHyphensSurviveURLConstruction() {
-        // Real YouTube ids use the URL-safe base64 alphabet.
-        let key = "a-B_c1D2e3F"
-        XCTAssertEqual(
-            TrailerRail.youtubeDeepLinkURL(siteKey: key)?.absoluteString,
-            "youtube://www.youtube.com/watch?v=a-B_c1D2e3F"
-        )
-        XCTAssertEqual(
-            TrailerRail.thumbnailURL(siteKey: key)?.absoluteString,
-            "https://i.ytimg.com/vi/a-B_c1D2e3F/hqdefault.jpg"
-        )
-        XCTAssertEqual(
-            TrailerRail.youtubeWatchURL(siteKey: key)?.absoluteString,
-            "https://www.youtube.com/watch?v=a-B_c1D2e3F"
-        )
     }
 
     /// `canOpenURL` answers false for a scheme the app has not declared,

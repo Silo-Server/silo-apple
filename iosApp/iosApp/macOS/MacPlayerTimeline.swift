@@ -1,4 +1,3 @@
-#if os(macOS)
 import CoreGraphics
 import SwiftUI
 
@@ -198,4 +197,3 @@ struct MacPlayerTimeline: View {
         }
     }
 }
-#endif

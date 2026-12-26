@@ -193,7 +193,7 @@ final class ThemeMusicCenterTests: XCTestCase {
         await center.waitUntilSettled()
 
         center.show(page(themes("series:alpha"), season: "season:alpha-2"), id: "page-1")
-        while heldSeasonLookup == nil { await Task.yield() }
+        guard await eventually({ heldSeasonLookup != nil }) else { return XCTFail("the new season was never looked up") }
 
         XCTAssertEqual(outputs.first?.isPlaying, true, "no silence while the season's own set is looked up")
 
@@ -210,7 +210,7 @@ final class ThemeMusicCenterTests: XCTestCase {
         await center.waitUntilSettled()
 
         center.show(page(themes("series:beta"), season: "season:beta-1"), id: "page-b")
-        while heldSeasonLookup == nil { await Task.yield() }
+        guard await eventually({ heldSeasonLookup != nil }) else { return XCTFail("the new season was never looked up") }
 
         XCTAssertEqual(outputs.first?.isPlaying, false, "title A's theme does not play over title B")
 

@@ -823,13 +823,6 @@ struct ProfileSelectionView: View {
             errorMessage: pinError,
             errorCount: wrongPINCount,
             isVerifying: isVerifyingPIN,
-            usesNativeToolbarBack: {
-                #if os(iOS)
-                true
-                #else
-                false
-                #endif
-            }(),
             onCancel: closePINEntry
         ) { pin in
             handlePINEntry(context: context, pin: pin)

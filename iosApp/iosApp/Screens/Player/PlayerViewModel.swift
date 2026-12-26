@@ -1865,6 +1865,7 @@ class PlayerViewModel {
     var nominalPlaybackSpeed: Double { isWatchPartyPlayback ? 1 : effectivePlaybackSpeed }
     /// The channel session driving this player, while it shows a TV channel.
     @ObservationIgnored weak var liveChannelSession: LiveChannelSession?
+    @ObservationIgnored private var channelPreload: (program: LiveTVProgram, read: WatchDetailRead)?
     /// The program of the channel the player is playing or starting.
     var liveChannelPlay: LiveChannelPlay?
     /// The player shows a TV channel: one scheduled program after another,
@@ -5998,7 +5999,15 @@ class PlayerViewModel {
         let plannedRange = SubtitleDynamicRange.from(
             plannedDynamicRange: prepared.protocolV3?.plan.effectiveRecipe.dynamicRange
         ) ?? .sdr
-        if isLiveChannelPlayback, spec.options.nativeRemoteHLS, plannedRange == .sdr {
+        if isLiveChannelPlayback {
+            aetherPlaybackController.configureChannelDisplay(
+                rate: settings.channelMatchFrameRate, range: settings.channelMatchDynamicRange,
+                plan: prepared.protocolV3?.plan, version: prepared.selectedVersion,
+                dolbyVision: dolbyVisionHandling
+            )
+        }
+        if isLiveChannelPlayback, settings.channelMatchFrameRate, settings.channelMatchDynamicRange,
+           spec.options.nativeRemoteHLS, plannedRange == .sdr {
             activeAetherLoadEpoch = nil
             aetherPlaybackController.returnPictureMode()
         }
@@ -7956,6 +7965,7 @@ class PlayerViewModel {
                 }
                 if let candidate,
                    candidate.contentId == request.contentId,
+                   request.liveChannel.map({ tune in candidate.versions.contains { $0.fileId == tune.fileId } }) ?? true,
                    watchRead.isCurrent(contentId: request.contentId, libraryId: request.libraryId) {
                     prefetchedDetail = candidate
                 } else {
@@ -11955,8 +11965,8 @@ class PlayerViewModel {
     }
 
     /// The server ended this session for good: an administrator stopped it
-    /// while the player could not be told over the control socket, or it
-    /// stayed paused past the server's limit. Leave the way an administrator
+    /// while the player could not be told over the control socket, it made no
+    /// progress, or it stayed paused past the server's limit. Leave the way an administrator
     /// stop does, instead of renewing into a new session, and say which.
     func leaveServerEndedSession(reason: PlaybackServerEndReason) {
         guard !isDisposed, !serverEndedSessionHandled else { return }
@@ -11969,6 +11979,12 @@ class PlayerViewModel {
         case .administrator:
             title = AppLanguage.string(.playerNoticeAdminStoppedTitle)
             message = AppLanguage.string(.playerNoticeAdminEnded)
+        case .noProgress:
+            title = AppLanguage.string(.playerNoticeEndedTitle)
+            message = AppLanguage.string(.webPlayerSessionEndedNoProgress)
+        case .unspecified:
+            title = AppLanguage.string(.playerNoticeEndedTitle)
+            message = AppLanguage.string(.errorPlaybackSessionEnded)
         case .pausedTimeout:
             title = AppLanguage.string(.playerNoticePausedTimeoutTitle)
             message = AppLanguage.string(.playerNoticePausedTimeout)
@@ -14669,6 +14685,9 @@ extension PlayerViewModel {
         guard !isDisposed else { return }
         isLiveChannelPlayback = true
         liveChannelSession = session
+        #if os(tvOS)
+        aetherPlaybackController.channelDisplay.sampleOutput()
+        #endif
         // AirPlay video hands the stream to the receiver, whose own seek
         // controls would pass the point the channel has reached. The picture
         // can still be mirrored.
@@ -14677,6 +14696,14 @@ extension PlayerViewModel {
         skipPrompts.forEach { $0.reset() }
         cancelNextUpFlow()
         applyMarkerTimeline(.empty)
+    }
+
+    func preloadChannelProgram(_ program: LiveTVProgram?) {
+        channelPreload?.read.task.cancel()
+        channelPreload = nil
+        guard !isDisposed, isLiveChannelPlayback, let program, let id = program.mediaItemId else { return }
+        aetherPlaybackController.preconnect()
+        channelPreload = (program, WatchDetailRead(contentId: id, libraryId: nil))
     }
 
     /// Starts one program of the channel. The session before it, if any, is
@@ -14702,9 +14729,22 @@ extension PlayerViewModel {
         // The schedule was built from this file's length: no other version.
         request.allowAlternateVersions = false
         request.liveChannel = play.tune
+        // Only a fresh tune authorizes the handoff. The normal start checks
+        // the read's owner and invalidation token again after the stop.
+        let read: WatchDetailRead?
+        if let preload = channelPreload, preload.program.id == play.program.id,
+           preload.program.channelId == play.channel.id,
+           preload.read.isCurrent(contentId: play.contentId, libraryId: nil) {
+            read = preload.read
+            channelPreload = nil
+        } else {
+            preloadChannelProgram(nil)
+            read = nil
+        }
         beginFreshLoad(
             request: request,
             progressPosition: outgoingPosition,
+            detailRead: read,
             finalizeCurrentSession: true,
             // No position: the start is where the channel is when the
             // request is built (`LiveChannelStart`).

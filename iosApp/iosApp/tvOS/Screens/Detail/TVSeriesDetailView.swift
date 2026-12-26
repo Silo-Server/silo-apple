@@ -111,9 +111,6 @@ struct TVSeriesDetailView: View {
     /// The viewer's rating of the series (never of an episode), 1...10, nil
     /// when unrated.
     var userRating: Int? = nil
-    /// False on the card's provisional copy of the page: the star button is
-    /// shown but takes no input yet.
-    var canRate = false
     /// Nil removes the rating. Nil hides the star button.
     var onSetRating: ((Int?) -> Void)? = nil
 
@@ -407,7 +404,7 @@ struct TVSeriesDetailView: View {
         AppLanguage.string(.detailEpisode(LocaleFormat.integer(episode, locale: locale)), locale: locale)
     }
 
-    private var heroFactsLine: [DetailHeroFactToken] {
+    private var heroFactsLine: [String] {
         if let heroGap { return gapHeroFactsLine(heroGap) }
         guard let episode = displayedEpisode else {
             return DetailHeroMetadata.seriesFactsLine(from: detail, seasons: seasons, locale: locale)
@@ -571,10 +568,10 @@ struct TVSeriesDetailView: View {
     }
 
     /// The air date and how far off it is, or the Missing tag.
-    private func gapHeroFactsLine(_ entry: EpisodeGapEntry) -> [DetailHeroFactToken] {
+    private func gapHeroFactsLine(_ entry: EpisodeGapEntry) -> [String] {
         guard case .gap(let gap) = entry else { return [] }
-        var tokens: [DetailHeroFactToken] = [.text(gap.dateText(locale: locale))]
-        tokens.append(.text(gap.relativeText(locale: locale) ?? AppLanguage.string(gap.kind.tag, locale: locale)))
+        var tokens: [String] = [gap.dateText(locale: locale)]
+        tokens.append(gap.relativeText(locale: locale) ?? AppLanguage.string(gap.kind.tag, locale: locale))
         return tokens
     }
 
@@ -625,7 +622,6 @@ struct TVSeriesDetailView: View {
             score: userRating,
             isSeries: true,
             isWatched: isSeriesWatched,
-            isAvailable: canRate,
             onChange: onSetRating
         )
     }
@@ -1561,7 +1557,6 @@ struct TVSeriesDetailView: View {
         TVTrailersRail(
             entries: trailerEntries,
             onSelect: onSelectTrailer,
-            focusScale: 1.0,
             focusRequest: handoffRequest(for: .trailers),
             onFocusChange: { focused in
                 guard focused else { return }

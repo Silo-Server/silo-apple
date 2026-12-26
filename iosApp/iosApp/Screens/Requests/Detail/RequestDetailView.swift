@@ -124,7 +124,7 @@ struct RequestDetailView: View {
                         sourceTokens: sourceTokens(detail),
                         ratingChip: detail.contentRating,
                         overview: detail.overview,
-                        factsLine: factTokens(detail).map { DetailHeroFactToken.text($0) },
+                        factsLine: factTokens(detail),
                         ratings: ratings(detail),
                         creditText: creditText(detail),
                         overlayData: nil,
@@ -267,7 +267,7 @@ struct RequestDetailView: View {
                         sourceTokens: sourceTokens(detail),
                         ratingChip: detail.contentRating,
                         overview: detail.overview,
-                        factsLine: factTokens(detail).map { DetailHeroFactToken.text($0) },
+                        factsLine: factTokens(detail),
                         ratings: ratings(detail),
                         starringText: creditText(detail),
                         playbackSummary: TVPlaybackSelectionSummary(version: nil, audio: nil, subtitles: nil),
@@ -710,9 +710,4 @@ struct RequestStepTrackWithLabels: View {
         if step.rawValue < progress.completedSteps { return .siloOnSurface }
         return .siloTertiaryText
     }
-}
-
-/// Detail layout shared by the page and its loading skeleton.
-enum RequestDetailLayout {
-    static let heroHeight: CGFloat = 330
 }

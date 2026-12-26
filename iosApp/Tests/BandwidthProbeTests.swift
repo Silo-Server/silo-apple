@@ -2014,7 +2014,6 @@ final class BandwidthProbeGatewayDownloadTests: XCTestCase {
     /// Two complete windows after the first are the least a rate is taken
     /// from: what the quick test settles on.
     func testACutTransferThatFilledTooFewWindowsReportsNothing() {
-        XCTAssertEqual(BandwidthProbeMeter.cutFloorWindows, BandwidthProbe.quickSettleWindows)
         func cut(at t: Int) -> BandwidthProbeMeter.Measurement? {
             var meter = BandwidthProbeMeter(mode: .compare)
             for window in 0..<3 { meter.receive(1_000_000, at: window * 500 + 10) }

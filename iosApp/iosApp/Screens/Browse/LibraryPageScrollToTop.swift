@@ -24,8 +24,7 @@ extension EnvironmentValues {
 
 extension View {
     /// Scroll this vertical `ScrollView` to its top when the Libraries dock
-    /// asks (`libraryPageScrollToTopRequest`). On iPhone it also reports
-    /// the scroll view's arrival, so the tab bar follows the page.
+    /// asks (`libraryPageScrollToTopRequest`).
     func scrollsToTopOnLibraryDockRequest() -> some View {
         modifier(LibraryPageScrollToTop())
     }

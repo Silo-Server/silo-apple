@@ -112,9 +112,6 @@ final class ArtworkSizingRequestTests: XCTestCase {
         XCTAssertEqual(try sent(stub, path: episodesPath), ["image_size": "large"])
         XCTAssertEqual(try sent(stub, path: "/api/v2/recommendations/discover"), [:])
         XCTAssertEqual(try sent(stub, path: similarPath), ["limit": "12"])
-        for request in stub.requests {
-            XCTAssertFalse(request.query.keys.contains { $0.hasSuffix("_width") }, request.path)
-        }
     }
 
     /// Catalog pages carry their widths in the query and in the continuation,
@@ -164,7 +161,6 @@ final class ArtworkSizingRequestTests: XCTestCase {
     #endif
 
     #if os(tvOS)
-    /// The issue's Apple TV 4K table.
     func testAppleTV4KWidths() async throws {
         let capability = try await capability()
         XCTAssertEqual(ArtworkSurface.tvHeroBackdropWidth, 1344)

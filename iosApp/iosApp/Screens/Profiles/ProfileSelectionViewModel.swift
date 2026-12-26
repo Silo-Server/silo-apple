@@ -6,7 +6,6 @@ class ProfileSelectionViewModel {
     var profiles: [UserProfile] = []
     private var pickerGeneration = UUID()
     var isLoading: Bool = false
-    var isRefreshing: Bool = false
     var error: ErrorState?
     /// The account holds a temporary password: the server refuses profiles
     /// until it is replaced, so the picker hands over to the password change.
@@ -60,14 +59,11 @@ class ProfileSelectionViewModel {
         }
         if profiles.isEmpty {
             isLoading = true
-        } else {
-            isRefreshing = true
         }
         error = nil
         defer {
             if generation == pickerGeneration {
                 isLoading = false
-                isRefreshing = false
             }
         }
 
@@ -113,7 +109,6 @@ class ProfileSelectionViewModel {
             launchPreferences.clearRememberedProfile(forAccount: accountID)
         }
         pickerGeneration = UUID()
-        isRefreshing = false
         // A new picker reads this account-wide list before the disk cache.
         ResponseCache.shared.set(profiles, for: CacheKey.profiles)
         let cached = profiles.map(AccountProfile.init)
@@ -254,7 +249,6 @@ class ProfileSelectionViewModel {
               let temporaryManagementProfileID else { return true }
         let cleanupTask = Task {
             await auth.deactivateProfile(
-                preserveRememberedProfile: true,
                 expectedProfileID: temporaryManagementProfileID
             )
         }

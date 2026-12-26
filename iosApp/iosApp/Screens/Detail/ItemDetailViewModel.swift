@@ -377,8 +377,8 @@ class ItemDetailViewModel {
         let earlySeriesDetail = resumeSeason == nil && detail?.contentId == contentId
             && detail?.type == "series" ? detail : nil
         let seededAsSeries = isDetailProvisional && detail?.type == "series"
-        async let earlySeriesStructure: Void = loadRelatedStructureIfKnown(
-            earlySeriesDetail,
+        async let earlySeriesStructure: Void = loadRelatedStructure(
+            for: earlySeriesDetail,
             contentId: contentId,
             preserveSeasonSelection: preserveSeasonSelection,
             coalescesMetadataRequests: coalescesMetadataRequests,
@@ -652,16 +652,17 @@ class ItemDetailViewModel {
 
     /// Load the season / episode structure a detail payload implies.
     ///
-    /// Only Series owns the season list and episode browser.
+    /// Only Series owns the season list and episode browser. Nil, for a detail
+    /// not in hand yet, does nothing.
     private func loadRelatedStructure(
-        for enriched: ItemDetail,
+        for enriched: ItemDetail?,
         contentId: String,
         preserveSeasonSelection: Bool,
         coalescesMetadataRequests: Bool = true,
         fetchSeasons: (@Sendable (String) async throws -> SeasonsResponse)? = nil,
         fetchEpisodes: (@Sendable (String, Int) async throws -> EpisodesResponse)? = nil
     ) async {
-        if enriched.type == "series" {
+        if enriched?.type == "series" {
             seriesContentId = contentId
             let keepSeason = preserveSeasonSelection ? selectedSeason?.seasonNumber : nil
             let selectionGeneration = episodeLoadGeneration
@@ -688,27 +689,6 @@ class ItemDetailViewModel {
                 }
             }
         }
-    }
-
-    /// Start the structure a detail already in hand implies, before the
-    /// catalog refresh answers. Nil does nothing.
-    private func loadRelatedStructureIfKnown(
-        _ knownDetail: ItemDetail?,
-        contentId: String,
-        preserveSeasonSelection: Bool,
-        coalescesMetadataRequests: Bool,
-        fetchSeasons: (@Sendable (String) async throws -> SeasonsResponse)?,
-        fetchEpisodes: (@Sendable (String, Int) async throws -> EpisodesResponse)?
-    ) async {
-        guard let knownDetail else { return }
-        await loadRelatedStructure(
-            for: knownDetail,
-            contentId: contentId,
-            preserveSeasonSelection: preserveSeasonSelection,
-            coalescesMetadataRequests: coalescesMetadataRequests,
-            fetchSeasons: fetchSeasons,
-            fetchEpisodes: fetchEpisodes
-        )
     }
 
     /// Adopt a detail payload the caller already has in hand, taking the
@@ -888,12 +868,12 @@ class ItemDetailViewModel {
         let coordinator = TrailerFetchCoordinator(
             request: { [weak self] in
                 let contentId = try self?.pinnedTrailerFetchContentId()
-                guard let contentId else { throw ItemDetailViewModelError.noItemLoaded }
+                guard let contentId else { throw CancellationError() }
                 return try await SiloAPI.shared.requestTrailersRefresh(contentId: contentId)
             },
             fetchDetail: { [weak self, libraryId] in
                 let contentId = try self?.pinnedTrailerFetchContentId()
-                guard let contentId else { throw ItemDetailViewModelError.noItemLoaded }
+                guard let contentId else { throw CancellationError() }
                 return try await SiloAPI.shared.itemDetail(contentId: contentId, libraryId: libraryId)
             }
         )
@@ -907,7 +887,7 @@ class ItemDetailViewModel {
     private func pinnedTrailerFetchContentId() throws -> String {
         guard let contentId = detail?.contentId,
               contentId == trailerFetchContentId else {
-            throw ItemDetailViewModelError.noItemLoaded
+            throw CancellationError()
         }
         return contentId
     }
@@ -918,19 +898,13 @@ class ItemDetailViewModel {
         detail?.type == "movie" || detail?.type == "series"
     }
 
-    /// - Parameter remoteVideosDisplayable: false when the caller's rail
-    ///   cannot render remote (YouTube) cards — tvOS with no YouTube app
-    ///   installed. iOS and macOS always can, so they leave it at true.
-    func startTrailerFetch(remoteVideosDisplayable: Bool = true) {
+    func startTrailerFetch() {
         guard let contentId = detail?.contentId, supportsTrailerFetch else { return }
         trailerFetchContentId = contentId
         // Captured once per run: a resumed poll reuses this closure, and the
         // payload it finds may have been read before a later watched change.
         let watchedGeneration = userStateMutationGeneration
-        trailerFetch.start(
-            baseline: detail,
-            remoteVideosDisplayable: remoteVideosDisplayable
-        ) { [weak self] found in
+        trailerFetch.start(baseline: detail) { [weak self] found in
             guard let self else { return }
             // Apply the payload the coordinator already observed the trailers
             // in, rather than fetching the same item a second time: a
@@ -1964,11 +1938,6 @@ class ItemDetailViewModel {
             ?? selectedSeason?.seasonNumber
         let outcome = await dispatchPersonalState(.watched, contentId: contentId, to: played)
         guard outcome == .applied else { return outcome }
-        if contentId == detail?.contentId {
-            userStateMutationGeneration += 1
-            watchedToggleGeneration += 1
-            isWatched = played
-        }
         invalidateRelatedCaches(contentId: contentId, seriesId: seriesId)
         if let seriesId, let affectedSeasonNumber {
             await refreshWatchedSeason(
@@ -2109,15 +2078,9 @@ class ItemDetailViewModel {
     func setEpisodeFavorite(contentId: String, isFavorite: Bool) async -> PersonalStateOutcome {
         let outcome = await dispatchPersonalState(.favorite, contentId: contentId, to: isFavorite)
         guard outcome == .applied else { return outcome }
-        if contentId == detail?.contentId {
-            userStateMutationGeneration += 1
-            self.isFavorite = isFavorite
-            writeBackUserState(contentId: contentId)
-        } else {
-            // Reload combined user state on the next visit rather than
-            // writing a potentially stale sibling flag to the cache.
-            ResponseCache.shared.remove(CacheKey.itemUserState(contentId))
-        }
+        // Reload combined user state on the next visit rather than
+        // writing a potentially stale sibling flag to the cache.
+        ResponseCache.shared.remove(CacheKey.itemUserState(contentId))
         episodePersonalListMutationVersions[contentId, default: 0] += 1
         episodeFavoriteStates[contentId] = isFavorite
         invalidateRelatedCaches(contentId: contentId)
@@ -2127,13 +2090,7 @@ class ItemDetailViewModel {
     func setEpisodeWatchlist(contentId: String, inWatchlist: Bool) async -> PersonalStateOutcome {
         let outcome = await dispatchPersonalState(.watchlist, contentId: contentId, to: inWatchlist)
         guard outcome == .applied else { return outcome }
-        if contentId == detail?.contentId {
-            userStateMutationGeneration += 1
-            self.inWatchlist = inWatchlist
-            writeBackUserState(contentId: contentId)
-        } else {
-            ResponseCache.shared.remove(CacheKey.itemUserState(contentId))
-        }
+        ResponseCache.shared.remove(CacheKey.itemUserState(contentId))
         episodePersonalListMutationVersions[contentId, default: 0] += 1
         episodeWatchlistStates[contentId] = inWatchlist
         invalidateRelatedCaches(contentId: contentId)
@@ -2157,19 +2114,6 @@ class ItemDetailViewModel {
     /// Watching and Next Up rows.
     private func invalidateRelatedCaches(contentId: String, seriesId: String? = nil) {
         PersonalStateSync.invalidateItemState(contentId: contentId, seriesId: seriesId ?? detail?.seriesId)
-    }
-}
-
-/// Failures raised by the view model's own coordinator wiring rather than by
-/// the API layer.
-enum ItemDetailViewModelError: LocalizedError {
-    case noItemLoaded
-
-    var errorDescription: String? {
-        switch self {
-        case .noItemLoaded:
-            return AppLanguage.string(.detailErrorNoItemLoaded)
-        }
     }
 }
 

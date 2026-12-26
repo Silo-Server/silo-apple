@@ -237,8 +237,7 @@ struct SearchResultSection: Identifiable {
     static func sections(for results: [BrowseItem]) -> [SearchResultSection] {
         let grouped = Dictionary(grouping: results) { Kind(type: $0.type) }
         return Kind.allCases.compactMap { kind in
-            guard let items = grouped[kind], !items.isEmpty else { return nil }
-            return SearchResultSection(kind: kind, items: items)
+            grouped[kind].map { SearchResultSection(kind: kind, items: $0) }
         }
     }
 
