@@ -1,3 +1,4 @@
+import os
 import XCTest
 @testable import Silo
 
@@ -72,6 +73,22 @@ final class ProfilePickSettingsTests: XCTestCase {
     }
     #endif
 
+    func testHeadStartEndsEvenWhenWorkCannotDispatch() async throws {
+        let gate = SettingsWriteGate()
+        await gate.block()
+        var elapsed: Duration?
+        let task = Task {
+            let start = ContinuousClock.now
+            await HTTPClient.startAhead { await gate.waitIfBlocked() }
+            elapsed = ContinuousClock.now - start
+        }
+        try await waitUntil("blocked before dispatch") { await gate.hasBlockedEntry }
+        try await waitUntil("head start timeout") { elapsed != nil }
+        await gate.release()
+        await task.value
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(elapsed), .milliseconds(100))
+    }
+
     /// Play pressed before the answer waits for the read under way. If that
     /// one fails, Play asks once more and then starts with what this device
     /// last saved for the new profile.
@@ -111,37 +128,46 @@ final class ProfilePickSettingsTests: XCTestCase {
 
     // MARK: - Helpers
 
+    private typealias DispatchTrace = OSAllocatedUnfairLock<[String]>
+
     private func pick(
         _ id: String, _ preferences: ProfileLaunchPreferences
-    ) -> (picker: ProfileSelectionViewModel, router: AppRouter, asked: Int) {
+    ) -> (picker: ProfileSelectionViewModel, router: AppRouter, asked: DispatchTrace) {
         let profile = UserProfile(id: id, name: id, avatarEmoji: nil, hasPin: false, isChild: false)
         let picker = ProfileSelectionViewModel(launchPreferences: preferences)
         picker.profiles = [profile]
         let router = AppRouter()
         router.setAuthState(.needsProfile, reason: "test")
-        let asked = server.requestLines().count
+        let asked = DispatchTrace(initialState: [])
         XCTAssertTrue(picker.beginSelection(profile))
-        Task { await picker.completeSelection(profile, router: router) }
+        Task {
+            // Give the dispatch test more time than its outer deadline.
+            // The separate timeout test uses the production limit.
+            await HTTPClient.$dispatchProbe.withValue((.seconds(10), { url in
+                if let url { asked.withLock { $0.append(url.absoluteString) } }
+            })) {
+                await picker.completeSelection(profile, router: router)
+            }
+        }
         return (picker, router, asked)
     }
 
-    /// Home's own requests start once the settings read has left. The server
-    /// holds every answer, so a request it has is unanswered.
+    /// URLSession can reorder deliveries after dispatch. The server holds
+    /// every response, so no answer can have opened Home.
     private func assertSettingsAskedFirstAndUnanswered(
-        after asked: Int, file: StaticString = #filePath, line: UInt = #line
+        after asked: DispatchTrace, file: StaticString = #filePath, line: UInt = #line
     ) async throws {
         let read = "/settings/values/effective?keys=\(SettingKey.playbackPreferredQuality.rawValue)"
         let content = ["/home/sections", "/recommendations/", "/user/libraries", "/settings/overlay-config", "keys=ui."]
-        let isContent = { (request: String) in content.contains { request.contains($0) } }
-        try await waitUntil("Home's requests", { [server] in
-            server!.requestLines().dropFirst(asked).contains(where: isContent)
+        try await waitUntil("settings and Home dispatch", {
+            asked.withLock { requests in
+                requests.contains { $0.contains(read) } && requests.contains { $0.contains("/home/sections") }
+            }
         }, file: file, line: line)
-        let requests = server.requestLines().dropFirst(asked)
-        let ahead = requests.prefix { !$0.contains(read) }
-        XCTAssertLessThan(ahead.count, requests.count, "the settings were not asked for", file: file, line: line)
-        XCTAssertFalse(ahead.contains(where: isContent), "\(ahead) went first", file: file, line: line)
-        XCTAssertEqual(requests.first(where: isContent)?.contains("/home/sections"), true,
-                       "Home's rows follow: \(requests)", file: file, line: line)
+        let requests = asked.withLock { $0 }
+        let filtered = requests.filter { url in url.contains(read) || content.contains { url.contains($0) } }
+        XCTAssertEqual(filtered.first?.contains(read), true, file: file, line: line)
+        XCTAssertEqual(filtered.dropFirst().first?.contains("/home/sections"), true, file: file, line: line)
         XCTAssertNotEqual(PlayerSettings.shared.preferredQualityResolution, "480p", file: file, line: line)
     }
 

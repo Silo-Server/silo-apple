@@ -106,12 +106,17 @@ struct HTTPIdentityTransitionLease: Hashable, Sendable {
 actor HTTPClient {
     static let shared = HTTPClient()
 
-    /// Called each time a request made under it is handed to the URL session.
+    /// Called after the dispatch check, just before the send.
     @TaskLocal private static var onDispatch: (@Sendable () -> Void)?
 
-    /// Gives `work` a head start: returns once its first request has been
-    /// handed to the URL session, so requests made next usually queue behind
-    /// it. The app keeps only a few connections to a server. Best effort: that
+    #if DEBUG
+    /// Observe dispatch independently of connection and server scheduling.
+    @TaskLocal static var dispatchProbe: (limit: Duration, record: @Sendable (URL?) -> Void)?
+    #endif
+
+    /// Gives `work` a head start: returns when its first request reaches
+    /// the send path, so requests made next usually queue behind it. The
+    /// app keeps only a few connections to a server. Best effort: that
     /// request can be one `work` needs first, such as saving a settings change
     /// still owed, and the wait ends after about 100 ms, as when a new access
     /// token has to be fetched, or when `work` ends without asking.
@@ -122,10 +127,16 @@ actor HTTPClient {
             await $onDispatch.withValue({ signal.finish() }, operation: work)
             signal.finish()
         }
-        Task {
-            try? await Task.sleep(for: .milliseconds(100))
+        #if DEBUG
+        let limit = dispatchProbe?.limit ?? .milliseconds(100)
+        #else
+        let limit = Duration.milliseconds(100)
+        #endif
+        let timeout = Task {
+            try? await Task.sleep(for: limit)
             signal.finish()
         }
+        defer { timeout.cancel() }
         for await _ in left {}
     }
 
@@ -1526,6 +1537,9 @@ actor HTTPClient {
         // Nothing suspends between the dispatch check and the send, so a
         // record left unset means this request never left the device.
         dispatchRecord?.markDispatched()
+        #if DEBUG
+        Self.dispatchProbe?.record(request.url)
+        #endif
         Self.onDispatch?()
         let data: Data
         let response: URLResponse

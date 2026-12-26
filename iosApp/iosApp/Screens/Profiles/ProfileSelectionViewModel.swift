@@ -196,7 +196,11 @@ class ProfileSelectionViewModel {
         // because until they arrive a title page picks its file with the
         // quality this device last saved for the profile. Home's rows come
         // next, because a profile new to this device has none to show.
-        await HTTPClient.startAhead { await PlayerSettings.shared.refreshFromServer() }
+        let finishCheck = profile.hasPin ? nil : router.beginPickedAccountCheck()
+        await HTTPClient.startAhead {
+            await PlayerSettings.shared.refreshFromServer()
+            finishCheck?()
+        }
         guard router.canOpenHome(fromPicker: picker) else { return }
         await HTTPClient.startAhead { _ = try? await StartupContentPrefetcher.fetchHomeSections() }
         guard router.canOpenHome(fromPicker: picker) else { return }

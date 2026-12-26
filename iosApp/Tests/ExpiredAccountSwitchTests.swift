@@ -172,6 +172,38 @@ final class ExpiredAccountSwitchTests: XCTestCase {
         }
     }
 
+    func testRefusedLoginAfterHomeOpensStillRenewsTheChosenAccount() async throws {
+        for notificationFirst in [true, false] {
+            let h = try await harness()
+            try await h.openSecond()
+            await h.stores.tokenStore.setProfileId("picked")
+            let finish = try XCTUnwrap(h.router.beginPickedAccountCheck())
+            h.router.resetToHome()
+            XCTAssertEqual(h.router.authState, .authenticated)
+
+            h.stub.reply(401, "{}")
+            _ = try? await h.stores.httpClient.requestData(method: "GET", path: "/api/v2/account/me")
+            if notificationFirst { h.router.expiredSession() }
+            finish()
+            h.router.expiredSession()
+            assertAtSignIn(h)
+        }
+    }
+
+    func testCompletedLoginCheckDoesNotChangeLaterExpiryOrAnotherPicker() async throws {
+        let h = try await harness()
+        try await h.openSecond()
+        let previous = try XCTUnwrap(h.router.beginPickedAccountCheck())
+        h.router.resetToHome()
+        try await h.openSecond()
+        let current = try XCTUnwrap(h.router.beginPickedAccountCheck())
+        h.router.resetToHome()
+        previous()
+        XCTAssertEqual(h.router.justOpenedAccount?.localAccountId, h.second.localAccountId)
+        current()
+        XCTAssertNil(h.router.justOpenedAccount)
+    }
+
     /// An unreachable server says nothing about the login.
     func testUnreachableServerOpensThePickerAndKeepsTheLogin() async throws {
         let h = try await harness()
