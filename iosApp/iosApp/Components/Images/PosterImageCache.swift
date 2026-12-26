@@ -70,7 +70,7 @@ enum PosterImageCache {
         var request = ImageRequest(artwork: url, priority: priority)
         request.thumbnail = displayThumbnail(pixelSize)
         #if os(tvOS)
-        if LargeDecodes.isLarge(pixelSize) { request.userInfo[.backdropPixelSize] = pixelSize }
+        request.userInfo[.artworkPixelSize] = pixelSize
         #endif
         ArtworkVariants.shared.record(request.imageID, pixelSize: pixelSize)
         LargeDecodes.shared.record(request, pixelSize: pixelSize)
@@ -311,14 +311,14 @@ enum PosterImageCache {
             memoryCache.countLimit = decodedImageCountLimit
             #if os(tvOS)
             // Nuke caches no image above a tenth of the budget by default:
-            // 10 MB on 3 GB Apple TVs, less than one 11 MB hero backdrop.
-            memoryCache.entryCostLimit = 0.15
+            // 10 MB on 3 GB Apple TVs, less than one 15 MB hero backdrop.
+            memoryCache.entryCostLimit = 0.2
             #endif
             config.imageCache = memoryCache
 
             #if os(tvOS)
             config.makeImageDecoder = {
-                BackdropDecoder(context: $0) ?? ImageDecoderRegistry.shared.decoder(for: $0)
+                ArtworkDecoder(context: $0) ?? ImageDecoderRegistry.shared.decoder(for: $0)
             }
             #endif
 
@@ -339,7 +339,10 @@ enum PosterImageCache {
 
     private static var decodedMemoryCacheBudgetBytes: Int {
         #if os(tvOS)
-        return isConstrainedMemoryDevice ? 96 * 1024 * 1024 : 160 * 1024 * 1024
+        // Three rows of Home fit in 96 MB, and five in 144 MB. The device says
+        // whether it has that much room to spare.
+        let hasRoom = availableMemory() >= 1_200 * 1024 * 1024
+        return (isConstrainedMemoryDevice ? hasRoom ? 144 : 96 : 160) * 1024 * 1024
         #else
         return 256 * 1024 * 1024
         #endif

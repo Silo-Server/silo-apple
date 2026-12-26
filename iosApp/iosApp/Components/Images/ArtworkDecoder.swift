@@ -3,20 +3,23 @@ import ImageIO
 import Nuke
 import UIKit
 
-/// Decodes a hero backdrop together with the small thumbnail its tint is
-/// sampled from.
+/// Decodes artwork for the size it is drawn at.
 ///
-/// Decoding the file is nearly all of the work, whatever the size asked for,
-/// and one image source does it once for both. Reducing the finished backdrop
-/// instead leaves a second full-size copy in memory.
-struct BackdropDecoder: ImageDecoding {
-    /// The pixel size to fill. The pipeline doesn't tell a decoder.
-    let pixelSize: CGSize
-    let scale: CGFloat
+/// Reducing a file costs more than decoding it. One that is hardly larger than
+/// asked for keeps its size, and the screen reduces it as it does any artwork.
+/// A hero backdrop also brings the small thumbnail its tint is sampled from,
+/// which would otherwise take a decode of its own.
+struct ArtworkDecoder: ImageDecoding {
+    /// How many times the pixels asked for a file may keep.
+    private static let keptExcess: CGFloat = 1.5
 
-    /// Nil for requests that aren't for a backdrop.
+    /// The pixel size to fill. The pipeline doesn't tell a decoder.
+    private let pixelSize: CGSize
+    private let scale: CGFloat
+
+    /// Nil for requests that don't say how large the artwork is drawn.
     init?(context: ImageDecodingContext) {
-        guard let pixelSize = context.request.userInfo[.backdropPixelSize] as? CGSize else { return nil }
+        guard let pixelSize = context.request.userInfo[.artworkPixelSize] as? CGSize else { return nil }
         self.pixelSize = pixelSize
         scale = CGFloat(context.request.scale)
     }
@@ -24,15 +27,20 @@ struct BackdropDecoder: ImageDecoding {
     func decode(_ data: Data) throws -> ImageContainer {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let size = Self.size(of: source) else { throw ImageDecodingError.unknown }
+        let isHero = LargeDecodes.isLarge(pixelSize)
         let fill = max(pixelSize.width / size.width, pixelSize.height / size.height)
-        guard let image = Self.thumbnail(of: source, longestEdge: max(size.width, size.height) * fill) else {
+        let ratio = fill * fill * Self.keptExcess < 1 ? fill : 1
+        let longestEdge = max(size.width, size.height) * ratio
+        guard let image = Self.thumbnail(of: source, longestEdge: longestEdge, keepsFile: isHero) else {
             throw ImageDecodingError.unknown
         }
         var container = ImageContainer(image: UIImage(cgImage: image, scale: scale, orientation: .up))
         container.type = AssetType(data)
-        container.userInfo[.paletteSample] = Self.thumbnail(
-            of: source, longestEdge: CGFloat(PosterImageCache.paletteSampleMaxPixelSize)
-        ).map { UIImage(cgImage: $0) }
+        if isHero {
+            container.userInfo[.paletteSample] = Self.thumbnail(
+                of: source, longestEdge: CGFloat(PosterImageCache.paletteSampleMaxPixelSize), keepsFile: true
+            ).map { UIImage(cgImage: $0) }
+        }
         return container
     }
 
@@ -47,12 +55,12 @@ struct BackdropDecoder: ImageDecoding {
         return orientation > 4 ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
     }
 
-    private static func thumbnail(of source: CGImageSource, longestEdge: CGFloat) -> CGImage? {
+    /// `keepsFile` holds on to the decoded file for another thumbnail.
+    private static func thumbnail(of source: CGImageSource, longestEdge: CGFloat, keepsFile: Bool) -> CGImage? {
         CGImageSourceCreateThumbnailAtIndex(source, 0, [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            // Keeps the decoded file for the second thumbnail.
-            kCGImageSourceShouldCache: true,
+            kCGImageSourceShouldCache: keepsFile,
             kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceThumbnailMaxPixelSize: longestEdge.rounded(),
         ] as CFDictionary)
@@ -60,8 +68,8 @@ struct BackdropDecoder: ImageDecoding {
 }
 
 extension ImageRequest.UserInfoKey {
-    /// Set on requests for artwork the size of a hero backdrop.
-    static let backdropPixelSize: Self = "org.siloserver.silo.backdropPixelSize"
+    /// The size artwork is drawn at.
+    static let artworkPixelSize: Self = "org.siloserver.silo.artworkPixelSize"
 }
 
 extension ImageContainer.UserInfoKey {

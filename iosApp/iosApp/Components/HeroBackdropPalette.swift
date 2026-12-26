@@ -122,7 +122,7 @@ enum HeroBackdropPalette {
     ///
     /// Pass the request a hero draws the artwork with as `backdrop`, where
     /// there is one. Even a 64 px thumbnail takes a full decode of the file,
-    /// and a backdrop's decode brings that thumbnail along (`BackdropDecoder`).
+    /// and a backdrop's decode brings that thumbnail along (`ArtworkDecoder`).
     static func tints(for url: URL, backdrop: ImageRequest? = nil) async -> Tints? {
         #if os(tvOS)
         if let backdrop {
