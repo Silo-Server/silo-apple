@@ -63,7 +63,8 @@ enum OfflinePlaybackBuilder {
     static func loadPreparedPlayback(
         downloadId: String,
         startFromBeginning: Bool,
-        resumePositionOverride: Double?
+        resumePositionOverride: Double?,
+        allowNearEndResume: Bool
     ) async throws -> OfflinePreparedPlayback {
         let manager = DownloadManager.shared
         guard let record = manager.record(id: downloadId), record.isPlayableOffline else {
@@ -101,7 +102,8 @@ enum OfflinePlaybackBuilder {
                 startFromBeginning: startFromBeginning,
                 explicitPosition: resumePositionOverride,
                 storedPosition: progress?.position,
-                duration: manifest.durationSeconds
+                duration: manifest.durationSeconds,
+                allowNearEndResume: allowNearEndResume
             ),
             episodeLabels: record.episodeLabels,
             airDate: record.airDate
@@ -167,12 +169,13 @@ enum OfflinePlaybackBuilder {
 
     /// Offline mirror of the session bridge's resume resolution: explicit
     /// "start over" wins, then the caller's position, then the stored local
-    /// resume point — with near-end positions restarting from zero.
-    private static func resolvedResumePosition(
+    /// resume point. A retry can resume inside the final five seconds.
+    static func resolvedResumePosition(
         startFromBeginning: Bool,
         explicitPosition: Double?,
         storedPosition: Double?,
-        duration: Double?
+        duration: Double?,
+        allowNearEndResume: Bool
     ) -> Double? {
         if startFromBeginning { return 0 }
         let candidate = [explicitPosition, storedPosition]
@@ -183,6 +186,9 @@ enum OfflinePlaybackBuilder {
             .first
         guard let candidate else { return nil }
         guard let duration, duration.isFinite, duration > 0 else { return candidate }
+        if allowNearEndResume, candidate == explicitPosition {
+            return candidate >= duration ? max(0, duration - 0.25) : candidate
+        }
         return candidate >= max(0, duration - nearEndResumeSuppressionSeconds) ? 0 : candidate
     }
 
