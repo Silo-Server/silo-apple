@@ -17,6 +17,8 @@ struct PhoneEpisodeCarousel: View {
     var watchlistStates: [String: Bool] = [:]
     var onSetFavorite: ((String, Bool) async -> PersonalStateOutcome)? = nil
     var onSetWatchlist: ((String, Bool) async -> PersonalStateOutcome)? = nil
+    /// Asks for an episode's favorite and watchlist state, as its menu opens.
+    var onOpenMenu: ((String) -> Void)? = nil
     /// Upcoming and missing episode cards merged into `episodes`, by id.
     var gapEntries: [String: EpisodeGapEntry] = [:]
     var gaps: EpisodeGapsStore? = nil
@@ -69,6 +71,7 @@ struct PhoneEpisodeCarousel: View {
                     watchlistStates: watchlistStates,
                     onSetFavorite: onSetFavorite,
                     onSetWatchlist: onSetWatchlist,
+                    onOpenMenu: onOpenMenu,
                     gapEntries: gapEntries,
                     gaps: gaps
                 )
@@ -86,6 +89,7 @@ struct PhoneEpisodeCarousel: View {
                     watchlistStates: watchlistStates,
                     onSetFavorite: onSetFavorite,
                     onSetWatchlist: onSetWatchlist,
+                    onOpenMenu: onOpenMenu,
                     gapEntries: gapEntries,
                     gaps: gaps
                 )

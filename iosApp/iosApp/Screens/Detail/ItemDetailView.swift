@@ -1224,6 +1224,9 @@ private struct ItemDetailPhoneContent: View {
                 onSetEpisodeWatchlist: { id, inWatchlist in
                     await viewModel.setEpisodeWatchlist(contentId: id, inWatchlist: inWatchlist)
                 },
+                onOpenEpisodeMenu: { id in
+                    Task { await viewModel.refreshSeriesEpisodePersonalLists(contentId: id) }
+                },
                 onPersonTap: { openPerson($0) },
                 onNavigateToItem: { router.openRelatedTitle(contentId: $0) },
                 onPlayExtra: { id in playExtra(contentId: id) },
