@@ -81,6 +81,13 @@ struct ProfileAllowances: View {
     @State private var busy = false
     @State private var saving = false
     @State private var error: String?
+    @FocusState private var focusedRow: Row?
+
+    /// The rows that can leave the list while they have focus.
+    private enum Row: Hashable {
+        case retry
+        case allowed(AllowanceKind, String)
+    }
 
     var body: some View {
         NavigationStack {
@@ -114,6 +121,7 @@ struct ProfileAllowances: View {
                     Section {
                         Text(verbatim: error)
                         Button(.commonRetry) { Task { await load() } }
+                            .focused($focusedRow, equals: .retry)
                     }
                 }
                 Section {
@@ -187,7 +195,20 @@ struct ProfileAllowances: View {
             }
         }
         .accessibilityLabel(.webProfilesAllowedTitlesStopAllowing(name))
-        .disabled(busy)
+        .disabledWhileBusy(busy)
+        .focused($focusedRow, equals: .allowed(kind, id))
+    }
+
+    /// Call before `row` leaves. A row that takes focus with it sends focus
+    /// to the top of the list on Apple TV, so its neighbor gets it first.
+    private func moveFocus(from row: Row) {
+        var rows: [Row] = error == nil ? [] : [.retry]
+        rows += titles.map { .allowed(.title, $0.id) }
+        rows += personal.map { .allowed(.personal, $0.id) }
+        rows += server.map { .allowed(.server, $0.id) }
+        guard focusedRow == row, let index = rows.firstIndex(of: row),
+              let neighbor = rows.dropFirst(index + 1).first ?? rows.prefix(index).last else { return }
+        focusedRow = neighbor
     }
 
     private func search() async {
@@ -212,19 +233,37 @@ struct ProfileAllowances: View {
         guard !busy else { return }
         busy = true
         defer { busy = false }
-        error = nil
         do {
-            let page = try await api.allowedTitles(edit, cursor: cursor)
-            if cursor == nil { titles = [] }
-            let seen = Set(titles.map(\.id))
-            titles.append(contentsOf: page.items.filter { !seen.contains($0.id) })
-            nextCursor = page.page?.hasMore == true ? page.page?.nextCursor : nil
+            // Reading the list again covers every page on screen, so the rows
+            // around the one just changed stay.
+            let shown = cursor == nil ? titles.count : 0
+            var rows = cursor == nil ? [] : titles
+            var next = cursor
+            repeat {
+                let page = try await api.allowedTitles(edit, cursor: next)
+                let seen = Set(rows.map(\.id))
+                rows.append(contentsOf: page.items.filter { !seen.contains($0.id) })
+                next = page.page?.hasMore == true ? page.page?.nextCursor : nil
+            } while next != nil && rows.count < shown
+            titles = rows
+            nextCursor = next
             loaded = true
             if cursor == nil {
                 personal = try await api.allowedCollections(edit, kind: .personal)
                 if includesServerCollections { server = try await api.allowedCollections(edit, kind: .server) }
             }
+            // Not before the read worked, because Retry leaves with it.
+            moveFocus(from: .retry)
+            error = nil
         } catch { self.error = ErrorState(error).message }
+    }
+
+    private func drop(_ kind: AllowanceKind, id: String) {
+        switch kind {
+        case .title: titles.removeAll { $0.id == id }
+        case .personal: personal.removeAll { $0.id == id }
+        case .server: server.removeAll { $0.id == id }
+        }
     }
 
     private func change(_ kind: AllowanceKind, id: String, allow: Bool) {
@@ -235,8 +274,11 @@ struct ProfileAllowances: View {
             defer { saving = false }
             do {
                 try await api.setAllowance(edit, kind: kind, id: id, allow: allow)
+                if !allow { moveFocus(from: .allowed(kind, id)) }
                 busy = false
                 await load()
+                // The server removed it, even if the list couldn't be read.
+                if !allow, error != nil { drop(kind, id: id) }
             } catch {
                 busy = false
                 self.error = ErrorState(error).message

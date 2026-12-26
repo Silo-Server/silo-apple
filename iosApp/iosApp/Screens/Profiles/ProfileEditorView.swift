@@ -1249,6 +1249,7 @@ private struct CategoryChip: View {
             .animation(.easeOut(duration: SiloTheme.fastDuration), value: isFocused)
             .animation(.easeOut(duration: SiloTheme.fastDuration), value: isSelected)
             .accessibilityLabel(category.label)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
             .accessibilityAddTraits(.isButton)
     }
 

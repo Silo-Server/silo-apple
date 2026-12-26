@@ -167,6 +167,54 @@ final class WatchPartyStateTests: XCTestCase {
         XCTAssertEqual(read.didRead(nil), .waiting, "Rejected signals must not schedule a retry")
     }
 
+    @MainActor
+    func testCountdownReleasesAtAnchorWithoutLocalPlayback() async throws {
+        let countdown = WatchPartyCountdown()
+        var (snapshot, _) = titleChangeRooms()
+        countdown.update(snapshot, newEpoch: true, serverNow: now)
+        snapshot.upNext = nil
+        snapshot.anchorUpdatedAt = now.addingTimeInterval(0.05)
+        countdown.update(snapshot, newEpoch: false, serverNow: now)
+        XCTAssertEqual(countdown.transition?.transitionId, "one")
+        snapshot.anchorUpdatedAt = now.addingTimeInterval(30)
+        countdown.update(snapshot, newEpoch: false, serverNow: now)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertNil(countdown.transition)
+    }
+
+    @MainActor
+    func testCountdownReleaseCannotDismissReplacement() async throws {
+        let countdown = WatchPartyCountdown()
+        var (snapshot, _) = titleChangeRooms()
+        countdown.update(snapshot, newEpoch: true, serverNow: now)
+        snapshot.upNext = nil
+        snapshot.anchorUpdatedAt = now.addingTimeInterval(0.05)
+        countdown.update(snapshot, newEpoch: false, serverNow: now)
+        snapshot.upNext = .init(transitionId: "two", startsAt: now, readyCount: 0, participantCount: 1)
+        countdown.update(snapshot, newEpoch: false, serverNow: now)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(countdown.transition?.transitionId, "two")
+        snapshot.upNext = nil
+        countdown.update(snapshot, newEpoch: true, serverNow: now)
+        XCTAssertNil(countdown.transition)
+    }
+
+    @MainActor
+    func testCountdownClearsImmediatelyForPauseOrPastAnchor() {
+        let countdown = WatchPartyCountdown()
+        let (pending, _) = titleChangeRooms()
+        var released = pending
+        released.upNext = nil
+        countdown.update(pending, newEpoch: true, serverNow: now)
+        countdown.update(released, newEpoch: false, serverNow: now)
+        XCTAssertNil(countdown.transition)
+        countdown.update(pending, newEpoch: false, serverNow: now)
+        released.playbackState = .paused
+        released.anchorUpdatedAt = now.addingTimeInterval(1)
+        countdown.update(released, newEpoch: false, serverNow: now)
+        XCTAssertNil(countdown.transition)
+    }
+
     private func titleChangeRooms() -> (WatchPartyRoom, WatchPartyRoom) {
         var preparing = room(revision: 4)
         preparing.selfCanManageRoom = true

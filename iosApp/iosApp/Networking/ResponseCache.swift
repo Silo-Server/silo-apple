@@ -309,9 +309,8 @@ enum CacheKey {
     static func tvLibrary(libraryId: Int, filterKey: String) -> String {
         "tvlibrary:v2:\(libraryId):\(filterKey)"
     }
-    static func collectionItems(_ collectionId: String) -> String { "collection:\(collectionId):items" }
-    /// First page of a collection's items from the v2 catalog, kept apart
-    /// from the raw collection-items list.
+    /// First page of a collection's items from the v2 catalog, never the
+    /// whole collection.
     static func catalogCollectionItems(_ collectionId: String) -> String {
         "collection:\(collectionId):catalog:v2"
     }
