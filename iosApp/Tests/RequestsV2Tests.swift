@@ -603,7 +603,9 @@ final class RequestsV2Tests: XCTestCase {
         let cache = RequestDetailCache()
         let model = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api, cache: cache)
         let mine = "/api/v2/requests/mine"
-        stub.reply(path: "/api/v2/requests/detail/movie/949", 200, Self.detail)
+        let pending = Self.detail.replacingOccurrences(of: #""request":{"requestable":true}"#,
+            with: #""request":{"requestable":false,"status":"pending","reason":"already_requested","request_id":"request-one"}"#)
+        stub.reply(path: "/api/v2/requests/detail/movie/949", 200, pending)
         stub.reply(path: mine, 200, #"{"items":[\#(Self.record)]}"#)
         await model.load()
         XCTAssertTrue(model.canCancel)
@@ -612,6 +614,7 @@ final class RequestsV2Tests: XCTestCase {
         let older = Task { await model.load() }
         await stub.waitUntilHeld()
         stub.sequence([.failure(URLError(.networkConnectionLost))])
+        stub.reply(path: "/api/v2/requests/detail/movie/949", 200, Self.detail)
         stub.reply(path: mine, 200, #"{"items":[]}"#)
         await model.cancel()
         XCTAssertNil(model.record)

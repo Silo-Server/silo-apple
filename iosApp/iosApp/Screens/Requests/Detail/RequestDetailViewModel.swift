@@ -403,11 +403,13 @@ final class RequestDetailViewModel {
             guard api.ownerSnapshot == owner, generation == loadGeneration else { return }
             detail = fresh
             hasFreshDetail = true
-            cache.store(fresh)
-            // A fresh /mine result can arrive before reopening, while the
-            // title refresh still hides it from the first frame.
-            if needsTitleRefresh, !needsOwnRecordRefresh, record == nil {
-                record = cache.ownRecord(.init(mediaType: mediaType, tmdbId: tmdbId))
+            cache.store(fresh, startedAt: startedAt)
+            // A title can contradict a cached record, or uncover a newer
+            // /mine answer that was hidden while awaiting the title.
+            if !needsOwnRecordRefresh {
+                let key = RequestDetailCache.Key(mediaType: mediaType, tmdbId: tmdbId)
+                record = cache.ownRecord(key)
+                needsOwnRecordRefresh = cache.needsOwnRecordRefresh(key)
             }
             needsTitleRefresh = false
             titleRefreshError = nil
@@ -435,15 +437,6 @@ final class RequestDetailViewModel {
                 applyOwnRecords(mine, startedAt: mineStartedAt)
             } catch {
                 guard api.ownerSnapshot == owner, generation == loadGeneration else { return }
-                // The title shows every request that hasn't finished
-                // downloading, so one it doesn't show, or shows as no longer
-                // pending, is out of date. Unless it shows someone else's,
-                // only the list knows what became of this one.
-                if let own = record, own.outcome == .active, own.status != .completed,
-                   fresh.request.requestId != own.id || (own.status == .pending && fresh.request.status != .pending) {
-                    record = nil
-                    if fresh.request.status == nil || fresh.request.requestId == own.id { needsOwnRecordRefresh = true }
-                }
                 if needsOwnRecordRefresh, primaryAction == .retry || primaryAction == .status(.pending) {
                     titleRefreshError = RequestErrorCopy.message(for: error)
                 }
@@ -506,7 +499,7 @@ final class RequestDetailViewModel {
             self.record = nil
             detail?.request = RequestState(from: updated)
             needsTitleRefresh = true
-            RequestsEventBus.shared.publish(updated)
+            RequestsEventBus.shared.publish(updated, cache: cache)
             await load()
         } catch where RequestMutationFailure.isUncertain(error) {
             // Never resend: hold Cancel until a fresh read shows the result.
@@ -529,7 +522,7 @@ final class RequestDetailViewModel {
             let created = try await api.createRequest(CreateRequestInput(detail: detail))
             // The answer stands when the read below fails.
             record = created
-            RequestsEventBus.shared.publish(created)
+            RequestsEventBus.shared.publish(created, cache: cache)
             submittedCount += 1
             // Re-fetch so `request` reflects authoritative server state
             // (id, status, quota effects) rather than a local guess.

@@ -12,6 +12,7 @@ final class RequestsAnswerTests: XCTestCase {
     private static let mine = "/api/v2/requests/mine"
     private static let detailPath = "/api/v2/requests/detail/movie/949"
     private static let offline = APIv2TestStub.Reply.failure(URLError(.notConnectedToInternet))
+    private static let pending = #"{"requestable":false,"status":"pending","state":"pending","reason":"already_requested","request_id":"own"}"#
     private static let requestable = #"{"requestable":true}"#
 
     override func setUp() async throws {
@@ -37,7 +38,7 @@ final class RequestsAnswerTests: XCTestCase {
     }
 
     private static func list(_ records: String...) -> APIv2TestStub.Reply {
-        .json(200, #"{"items":[\#(records.joined(separator: ","))]}"#)
+        .json(200, #"{"items":[\#(records.joined(separator: ","))],"page":{"has_more":false}}"#)
     }
 
     private static func detail(request: String) -> String {
@@ -70,8 +71,7 @@ final class RequestsAnswerTests: XCTestCase {
     }
 
     func testAnAcceptedCancelStaysOnThePageWhenTheNextReadFails() async throws {
-        let pending = #"{"requestable":false,"status":"pending","state":"pending","reason":"already_requested","request_id":"own"}"#
-        let model = try await page(request: pending, own: Self.list(Self.record()))
+        let model = try await page(request: Self.pending, own: Self.list(Self.record()))
         XCTAssertTrue(model.canCancel)
 
         stub.reply(path: "/api/v2/requests/own/cancel", 200, Self.record(outcome: "cancelled"))
@@ -87,6 +87,62 @@ final class RequestsAnswerTests: XCTestCase {
         stub.reply(path: Self.mine, Self.list(Self.record(outcome: "cancelled")))
         await model.load()
         XCTAssertEqual(model.primaryAction, .status(.unavailable(reason: "quota_exceeded")))
+    }
+
+    func testReopeningOfflineAfterCancelCannotRestorePendingOrSendAgain() async throws {
+        let api = try await api()
+        let cache = RequestDetailCache()
+        let model = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api, cache: cache)
+        stub.reply(path: Self.detailPath, 200, Self.detail(request: Self.pending))
+        stub.reply(path: Self.mine, Self.list(Self.record()))
+        await model.load()
+        XCTAssertTrue(model.canCancel)
+
+        stub.reply(path: "/api/v2/requests/own/cancel", 200, Self.record(outcome: "cancelled"))
+        stub.reply(path: Self.detailPath, Self.offline)
+        stub.reply(path: Self.mine, Self.offline)
+        await model.cancel()
+        let reopened = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api, cache: cache)
+        XCTAssertEqual(reopened.primaryAction, .retry)
+        XCTAssertNil(reopened.record)
+        XCTAssertNil(reopened.progress)
+        await reopened.load()
+        XCTAssertEqual(reopened.primaryAction, .retry)
+        XCTAssertFalse(reopened.canCancel)
+        await reopened.cancel()
+        await reopened.submitRequest()
+        XCTAssertEqual(stub.requests.filter { $0.method == "POST" }.count, 1)
+    }
+
+    func testReopeningAfterApprovalDropsPendingEvenWhileOwnReadIsOutstanding() async throws {
+        let api = try await api()
+        let cache = RequestDetailCache()
+        let model = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api, cache: cache)
+        stub.reply(path: Self.detailPath, 200, Self.detail(request: Self.pending))
+        stub.reply(path: Self.mine, Self.list(Self.record()))
+        await model.load()
+        XCTAssertTrue(model.canCancel)
+
+        let approved = Self.pending.replacingOccurrences(of: "pending", with: "approved")
+        stub.reply(path: Self.detailPath, 200, Self.detail(request: approved))
+        stub.reply(path: Self.mine, Self.offline)
+        stub.hold(path: Self.mine)
+        let refresh = Task { await model.load() }
+        await stub.waitUntilHeld()
+        XCTAssertFalse(model.canCancel)
+        XCTAssertFalse(RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api, cache: cache).canCancel)
+        stub.release()
+        await refresh.value
+
+        stub.reply(path: Self.detailPath, Self.offline)
+        let reopened = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api, cache: cache)
+        XCTAssertEqual(reopened.primaryAction, .status(.onTheWay))
+        XCTAssertNil(reopened.record)
+        await reopened.load()
+        XCTAssertEqual(reopened.progress?.display, .onTheWay)
+        XCTAssertFalse(reopened.canCancel)
+        await reopened.cancel()
+        XCTAssertFalse(stub.methods.contains("POST"))
     }
 
     /// An auto-approved request can fail before the create is answered.
@@ -129,14 +185,27 @@ final class RequestsAnswerTests: XCTestCase {
     }
 
     func testAnAcceptedCancelDropsOnlyItsRowWhenTheNextReadFails() async throws {
-        let model = MyRequestsViewModel(api: try await api())
+        let api = try await api()
+        let model = MyRequestsViewModel(api: api)
+        let cache = RequestDetailCache.shared
+        let key = RequestDetailCache.Key(mediaType: .movie, tmdbId: 949)
+        let detail = try HTTPClient.makeJSONDecoder().decode(
+            RequestMediaDetail.self, from: Data(Self.detail(request: Self.pending).utf8)
+        )
+        cache.store(detail)
         stub.sequence(path: Self.mine, [Self.list(Self.record(), Self.record("other", tmdbId: 1)), Self.offline])
         stub.reply(path: "/api/v2/requests/own/cancel", 200, Self.record(outcome: "cancelled"))
         await model.load()
         let own = try XCTUnwrap(model.buckets.flatMap(\.requests).first { $0.id == "own" })
 
+        let lookup = RequestsEventBus.shared.beginTitleLookup(key)
+        defer { RequestsEventBus.shared.finishTitleLookup(lookup) }
         await model.cancel(own)
 
+        XCTAssertFalse(RequestsEventBus.shared.isTitleLookupCurrent(lookup))
+        let reopened = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api)
+        XCTAssertEqual(reopened.primaryAction, .retry)
+        XCTAssertNil(reopened.record)
         XCTAssertEqual(model.buckets.flatMap(\.requests).map(\.id), ["other"])
         XCTAssertNil(model.actionErrorMessage)
     }
