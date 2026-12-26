@@ -316,6 +316,14 @@ final class PlayerSettings {
 
     static let shared = PlayerSettings()
 
+    // Local to this display, scoped like the other hardware preferences.
+    var channelMatchFrameRate = true {
+        didSet { cache(channelMatchFrameRate, for: Keys.channelMatchFrameRate) }
+    }
+    var channelMatchDynamicRange = true {
+        didSet { cache(channelMatchDynamicRange, for: Keys.channelMatchDynamicRange) }
+    }
+
     /// The resolution half of the quality preference: a member of the
     /// contract's `playback.preferred_quality` enum.
     ///
@@ -1710,6 +1718,8 @@ final class PlayerSettings {
             !losslessAudioEnabled,
             !backgroundPlaybackEnabled,
             bufferAhead != .automatic,
+            !channelMatchFrameRate,
+            !channelMatchDynamicRange,
             deinterlaceMode != .automatic,
             deinterlaceFieldRate != .deviceDefault,
             // A build without the object-audio components hides this setting.
@@ -2335,6 +2345,8 @@ final class PlayerSettings {
         )
         bufferAhead = cachedChoice(Keys.bufferAhead, default: .automatic)
         migrateLegacySeekCacheToBufferAheadIfNeeded()
+        channelMatchFrameRate = Self.cachedBool(defaults, key: Keys.channelMatchFrameRate, defaultValue: true)
+        channelMatchDynamicRange = Self.cachedBool(defaults, key: Keys.channelMatchDynamicRange, defaultValue: true)
         deinterlaceMode = cachedChoice(Keys.deinterlaceMode, default: .automatic)
         deinterlaceFieldRate = cachedChoice(Keys.deinterlaceFieldRate, default: .deviceDefault)
         trueHDAtmosEnabled = Self.cachedBool(
@@ -2944,6 +2956,8 @@ final class PlayerSettings {
         static let losslessAudioEnabled = "player.losslessAudioEnabled"
         static let backgroundPlaybackEnabled = "player.backgroundPlaybackEnabled"
         static let bufferAhead = "player.bufferAhead"
+        static let channelMatchFrameRate = "virtualChannels.matchFrameRate"
+        static let channelMatchDynamicRange = "virtualChannels.matchDynamicRange"
         static let deinterlaceMode = "player.deinterlaceMode"
         static let deinterlaceFieldRate = "player.deinterlaceFieldRate"
         static let trueHDAtmosEnabled = "player.trueHDAtmosEnabled"
