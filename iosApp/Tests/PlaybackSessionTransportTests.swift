@@ -740,6 +740,63 @@ final class PlaybackSessionTransportTests: XCTestCase {
         }
     }
 
+    func testSwitchingChannelsWaitsForTheAbandonedStartToReleaseItsStream() async throws {
+        let h = try await makeHarness()
+        let bridge = PlaybackSessionBridge()
+        let owner = authority(h)
+        let request = channelStartRequest()
+        let path = "/api/v2/playback/start"
+        h.stub.hold(path: path)
+        h.stub.reply(path: path, 201, try fixture("playback_start_opaque_ids"))
+        h.stub.reply(200, #"{"outcome":"replayed","stop_id":"55555555-5555-4555-8555-555555555555"}"#)
+
+        let first = Task { try await bridge.allocateStart(request, authority: owner, remote: false, api: h.api) }
+        await h.stub.waitUntilHeld()
+        first.cancel()
+        _ = await first.result
+
+        // Switch back while the first POST is still starting a transcode.
+        let next = Task {
+            await bridge.stopSession(position: 0, isPaused: true)
+            return try await bridge.allocateStart(request, authority: owner, remote: false, api: h.api)
+        }
+        let sentEarly = await eventually(timeout: .milliseconds(200)) { h.stub.requests.count > 1 }
+        h.stub.release()
+        _ = try await next.value
+        try await waitUntil("abandoned session stopped") { h.stub.methods.contains("DELETE") }
+        XCTAssertFalse(sentEarly)
+        XCTAssertEqual(h.stub.methods, ["POST", "DELETE", "POST"])
+    }
+
+    func testSwitchingChannelsWaitsForTheStopOfAnUnadoptedPlan() async throws {
+        let h = try await makeHarness()
+        let bridge = PlaybackSessionBridge()
+        let owner = authority(h)
+        let request = channelStartRequest()
+        h.stub.reply(path: "/api/v2/playback/start", 201, try fixture("playback_start_opaque_ids"))
+        h.stub.reply(200, #"{"outcome":"replayed","stop_id":"55555555-5555-4555-8555-555555555555"}"#)
+        let started = try await bridge.allocateStart(request, authority: owner, remote: false, api: h.api)
+        let allocated = try XCTUnwrap(PlaybackSessionBridge.allocatedSessionId(in: started.decision))
+
+        // The response arrived, but the viewer left while the route was opening.
+        h.stub.hold()
+        let cancelled = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await bridge.checkStartCancellation(allocated, route: nil, authority: owner, api: h.api)
+        }
+        _ = await cancelled.result
+        await h.stub.waitUntilHeld()
+        let next = Task {
+            await bridge.stopSession(position: 0, isPaused: true)
+            return try await bridge.allocateStart(request, authority: owner, remote: false, api: h.api)
+        }
+        let sentEarly = await eventually(timeout: .milliseconds(200)) { h.stub.requests.count > 2 }
+        h.stub.release()
+        _ = try await next.value
+        XCTAssertFalse(sentEarly)
+        XCTAssertEqual(h.stub.methods, ["POST", "DELETE", "POST"])
+    }
+
     func testCancelledRemoteStartHoldsRestorationUntilItsAllocatedSessionStops() async throws {
         for confirmed in [true, false] {
             let h = try await makeHarness()
