@@ -25,7 +25,6 @@ final class DiagnosticsCaptureGateCacheTests: XCTestCase {
         DiagnosticsConsentStore.shared.remove(binding: binding)
         DiagnosticsCoordinator.installBreadcrumbConsentContextForTests(nil)
         DiagnosticsCoordinator.installActiveProfileBreadcrumbEligibilityForTests(false)
-        DiagnosticsCoordinator.resetCaptureGateCacheForTests()
         super.tearDown()
     }
 
@@ -33,7 +32,7 @@ final class DiagnosticsCaptureGateCacheTests: XCTestCase {
 
     func testRepeatedGateReadsEvaluateTheAuthoritativePathOnce() {
         XCTAssertTrue(DiagnosticsCoordinator.isDiagnosticsCaptureEnabled)
-        let afterWarmUp = DiagnosticsCoordinator.captureGateAuthoritativeEvaluationCountForTests
+        let afterWarmUp = DiagnosticsCoordinator.captureGateCache.authoritativeEvaluationCountForTests
 
         for _ in 0..<500 {
             XCTAssertTrue(DiagnosticsCoordinator.isDiagnosticsCaptureEnabled)
@@ -53,7 +52,7 @@ final class DiagnosticsCaptureGateCacheTests: XCTestCase {
         DiagnosticsCoordinator.installActiveProfileBreadcrumbEligibilityForTests(false)
 
         XCTAssertFalse(DiagnosticsCoordinator.isDiagnosticsCaptureEnabled)
-        let afterWarmUp = DiagnosticsCoordinator.captureGateAuthoritativeEvaluationCountForTests
+        let afterWarmUp = DiagnosticsCoordinator.captureGateCache.authoritativeEvaluationCountForTests
         for _ in 0..<500 {
             XCTAssertFalse(DiagnosticsCoordinator.isDiagnosticsCaptureEnabled)
         }
@@ -84,8 +83,8 @@ final class DiagnosticsCaptureGateCacheTests: XCTestCase {
         // app before still resolves a real snapshot for the active server and
         // the gate legitimately stays open. Empty the fallback too, so this
         // asserts the unresolved case rather than the machine's leftover state.
-        let previousIndex = DiagnosticsCoordinator.takeLastKnownStatusIndexForTests()
-        defer { DiagnosticsCoordinator.restoreLastKnownStatusIndexForTests(previousIndex) }
+        let previousIndex = DiagnosticsCoordinator.LastKnownStatusStore.takeIndexForTests()
+        defer { DiagnosticsCoordinator.LastKnownStatusStore.restoreIndexForTests(previousIndex) }
 
         XCTAssertTrue(DiagnosticsCoordinator.isDiagnosticsCaptureEnabled)
 
@@ -222,48 +221,6 @@ final class DiagnosticsCaptureGateCacheTests: XCTestCase {
         }
     }
 
-    // MARK: - The memo never disagrees with the authoritative gate
-
-    func testMemoizedAnswerAlwaysMatchesTheUncachedGate() {
-        // The cache is a memo of the authoritative path, so at every state
-        // these two must agree. Asserting against the real predicate rather
-        // than a literal keeps the memo honest if the gating logic changes.
-        let states: [(String, () -> Void)] = [
-            ("open", { self.openGate() }),
-            ("child profile", {
-                DiagnosticsCoordinator.installActiveProfileBreadcrumbEligibilityForTests(false)
-            }),
-            ("no context", {
-                DiagnosticsCoordinator.installBreadcrumbConsentContextForTests(nil)
-            }),
-            ("reopened", { self.openGate() }),
-            ("consent never", {
-                DiagnosticsConsentStore.shared.setMode(.never, for: self.binding, noticeVersion: 1)
-            }),
-            ("consent ask again", {
-                DiagnosticsConsentStore.shared.setMode(.ask, for: self.binding, noticeVersion: 1)
-            }),
-            ("status unavailable", {
-                DiagnosticsCoordinator.installBreadcrumbConsentContextForTests(
-                    DiagnosticsCoordinator.BreadcrumbConsentContext(
-                        binding: self.binding,
-                        noticeVersion: 1,
-                        isAvailable: false
-                    )
-                )
-            })
-        ]
-
-        for (label, transition) in states {
-            transition()
-            XCTAssertEqual(
-                DiagnosticsCoordinator.isDiagnosticsCaptureEnabled,
-                DiagnosticsCoordinator.uncachedCaptureEnabledForTests,
-                "memo disagreed with the authoritative gate after: \(label)"
-            )
-        }
-    }
-
     // MARK: - Cache mechanics in isolation
 
     func testInFlightComputationCannotPublishAcrossAnInvalidation() {
@@ -347,7 +304,7 @@ final class DiagnosticsCaptureGateCacheTests: XCTestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
-        let growth = DiagnosticsCoordinator.captureGateAuthoritativeEvaluationCountForTests - baseline
+        let growth = DiagnosticsCoordinator.captureGateCache.authoritativeEvaluationCountForTests - baseline
         XCTAssertLessThan(
             growth,
             10,
@@ -387,6 +344,5 @@ final class DiagnosticsCaptureGateCacheTests: XCTestCase {
             )
         )
         DiagnosticsCoordinator.installActiveProfileBreadcrumbEligibilityForTests(true)
-        DiagnosticsCoordinator.resetCaptureGateCacheForTests()
     }
 }

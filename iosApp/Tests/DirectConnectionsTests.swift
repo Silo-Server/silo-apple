@@ -2574,7 +2574,7 @@ final class DirectConnectionsPlanTests: XCTestCase {
         await settled({ reading.isSet }, "the account read has captured its token")
         session = auth(token: "latest")
         let opening = Task { try await client.openPlan(serverPlan("plan-2")) }
-        await settled({ client.holdsPlanForTesting("plan-2") }, "the coordinator registered the new route")
+        await settled({ client.holds("plan-2") }, "the coordinator registered the new route")
         release.finish()
         _ = await refresh.value
         _ = try await opening.value

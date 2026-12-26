@@ -136,6 +136,10 @@ final class DiagnosticsViewModelTests: XCTestCase {
         fixture.destinations.select(.selfHosted)
         try await finishCapture()
         XCTAssertEqual(fixture.pending.listReports().count, 1)
+        // Without this empty file the report would carry the relaunched
+        // process's own log.
+        let report = try XCTUnwrap(fixture.pending.listReports().first)
+        XCTAssertEqual(try Data(contentsOf: report.directoryURL.appendingPathComponent("logs.jsonl")), Data())
         fixture.consent.setMode(.never, for: binding, noticeVersion: 1)
         let erased = await coordinator.turnOffAndDelete(binding: binding)
         XCTAssertTrue(erased)

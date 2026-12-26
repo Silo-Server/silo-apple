@@ -205,11 +205,6 @@ private enum RuntimeConfiguration {
     }()
 
     static let usesUserIndependentKeychain: Bool = {
-        if let value = Bundle.main.object(
-            forInfoDictionaryKey: "SiloUsesUserIndependentKeychain"
-        ) as? Bool {
-            return value
-        }
         guard let value = Bundle.main.object(
             forInfoDictionaryKey: "SiloUsesUserIndependentKeychain"
         ) as? String else {

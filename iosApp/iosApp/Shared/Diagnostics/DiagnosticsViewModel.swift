@@ -55,12 +55,8 @@ final class DiagnosticsViewModel {
         return .diagnosticsDisclosureHosted(retentionDays)
     }
 
-    var selfHostedPrivacyDisclosure: LocalizedStringResource {
-        .diagnosticsDisclosureSelfHosted
-    }
-
     var privacyDisclosure: LocalizedStringResource {
-        selectedDestination == .hosted ? hostedPrivacyDisclosure : selfHostedPrivacyDisclosure
+        selectedDestination == .hosted ? hostedPrivacyDisclosure : .diagnosticsDisclosureSelfHosted
     }
 
     private let coordinator: DiagnosticsCoordinator

@@ -1072,7 +1072,7 @@ final class AddToCollectionModel {
                     return
                 }
                 if nextIn {
-                    try await self.api.addItemToCollection(collectionId: collectionId, itemId: self.contentId, position: 0, auth: auth)
+                    try await self.api.addItemToCollection(collectionId: collectionId, itemId: self.contentId, auth: auth)
                 } else {
                     try await self.api.removeItemFromCollection(collectionId: collectionId, itemId: self.contentId, auth: auth)
                 }
@@ -1267,7 +1267,7 @@ final class AddToCollectionModel {
             let result: CreateResult
             var addError: String?
             do {
-                try await self.api.addItemToCollection(collectionId: created.id, itemId: self.contentId, position: 0, auth: mutationAuth)
+                try await self.api.addItemToCollection(collectionId: created.id, itemId: self.contentId, auth: mutationAuth)
                 guard self.requestIdentity() == startIdentity else {
                     releaseMutationAccounting()
                     return .failed

@@ -219,13 +219,6 @@ final class ProgressSyncV2Tests: XCTestCase {
             XCTAssertTrue(OfflineProgressQueue.held(queue, inFlight: []).isEmpty, "\(code) left batch held")
         }
 
-        guard case .deferred = APIv2Client.progressSyncFailure(
-            HTTPError.network(underlying: URLError(.timedOut), duringRefresh: true),
-            dispatched: true
-        ) else {
-            return XCTFail("expected deferred for post-401 refresh timeout")
-        }
-
         guard case .notSent = APIv2Client.progressSyncFailure(CancellationError(), dispatched: false) else {
             return XCTFail("expected notSent for pre-dispatch cancellation")
         }

@@ -324,7 +324,6 @@ final class SectionCollectionRowsTests: XCTestCase {
         XCTAssertEqual(drawnLibrary.posterUrl, "https://s3.example.test/p.jpg")
         XCTAssertEqual(drawnLibrary.posterThumbhash, "hash")
         XCTAssertEqual(drawnLibrary.kind, .regular)
-        XCTAssertNil(drawnLibrary.creatorProfileId)
 
         let personal = userCard("mine", creator: "p-owner")
         XCTAssertEqual(personal.route(), .collectionDetail(collectionId: "mine", title: personal.title))
@@ -333,7 +332,6 @@ final class SectionCollectionRowsTests: XCTestCase {
         let drawnPersonal = personal.libraryCollection
         XCTAssertEqual(drawnPersonal.name, "Title mine")
         XCTAssertEqual(drawnPersonal.kind, .userCollections)
-        XCTAssertEqual(drawnPersonal.creatorProfileId, "p-owner")
         XCTAssertNil(drawnPersonal.posterUrl)
 
         // A server and a personal collection sharing an id stay apart in a row.

@@ -74,7 +74,6 @@ final class ExternalSignInTests: XCTestCase {
         let identity = try XCTUnwrap(identities.items.first)
         XCTAssertEqual(identity.providerName, "Company SSO")
         XCTAssertEqual(identity.accountLabel, "alice")
-        XCTAssertNotNil(identity.lastSignInAt)
         XCTAssertEqual(identities.canUnlink, false)
         XCTAssertFalse(try decode(APIv2IdentityLinkTicket.self, "create_account_identity_link_ticket_ok").ticket.isEmpty)
 
@@ -1081,7 +1080,7 @@ final class ExternalSignInTests: XCTestCase {
         XCTAssertTrue(AccountSignInModel.connectable(providers: [oidc, ldap], oauth: nil, credentialsLinking: false,
             linked: []).isEmpty)
 
-        let linked = APIv2AccountIdentity(id: "4", installationId: "3", providerId: oidc.id, providerName: "Example SSO",
+        let linked = APIv2AccountIdentity(id: "4", installationId: "3", providerName: "Example SSO",
             username: "alice", email: "", displayName: "", linkedAt: Date())
         XCTAssertEqual(AccountSignInModel.connectable(providers: [oidc, ldap], oauth: Self.native,
             credentialsLinking: true, linked: [linked]).map(\.id),
@@ -1128,7 +1127,6 @@ final class ExternalSignInTests: XCTestCase {
             directoryPassword: "dir", expectedAccount: account)
         XCTAssertEqual(linked.installationId, "4")
         XCTAssertEqual(linked.accountLabel, "alice")
-        XCTAssertNil(linked.lastSignInAt)
         let request = try XCTUnwrap(stub.requests.last)
         XCTAssertEqual(request.method, "POST")
         XCTAssertEqual(request.header("authorization"), "Bearer acc")

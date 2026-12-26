@@ -655,7 +655,7 @@ final class ASSSubtitleRendererTests: XCTestCase {
         model.installPlayingProtocolV3(
             watchDetail: WatchDetail(
                 contentId: "movie-1", type: "movie", title: "Movie", year: nil, overview: nil,
-                versions: [], subtitles: nil, intro: nil, credits: nil, userData: nil,
+                versions: [], userData: nil,
                 seriesId: nil, seriesTitle: nil, seasonNumber: nil, episodeNumber: nil,
                 effectiveSubtitleLanguage: nil, effectiveSubtitleMode: nil,
                 effectiveShowForcedSubtitles: nil, effectiveSubtitleTrackSignature: nil),

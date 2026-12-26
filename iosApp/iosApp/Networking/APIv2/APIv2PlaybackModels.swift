@@ -66,55 +66,6 @@ struct APIv2PlaybackStartBody: Encodable {
     }
 }
 
-struct APIv2PlaybackSource: Decodable {
-    let mediaFileId: String
-    let durationSeconds: Double?
-    let container: String?
-    let videoCodec: String?
-    let videoProfile: String?
-    let videoLevel: Int?
-    let bitDepth: Int?
-    let colorRange: String?
-    let width: Int?
-    let height: Int?
-    let frameRate: Double?
-    let bitrateKbps: Int?
-    let dynamicRange: String?
-    let hdr10Plus: Bool
-    let dolbyVisionProfile: Int?
-    let dvBlCompatId: Int?
-    let dvEnhancementLayer: String
-    let audioCodec: String?
-    let audioChannels: Int?
-    let audioLayout: String?
-    let videoCopyUnsafe: Bool?
-
-    func legacy() throws -> PlaybackV3SourceDescriptor {
-        PlaybackV3SourceDescriptor(
-            mediaFileId: try APIv2PlaybackID.legacy(mediaFileId),
-            durationSeconds: durationSeconds,
-            container: container,
-            videoCodec: videoCodec,
-            videoProfile: videoProfile,
-            videoLevel: videoLevel,
-            bitDepth: bitDepth,
-            colorRange: colorRange,
-            width: width,
-            height: height,
-            frameRate: frameRate,
-            bitrateKbps: bitrateKbps,
-            dynamicRange: dynamicRange,
-            hdr10Plus: hdr10Plus,
-            dolbyVisionProfile: dolbyVisionProfile,
-            dvBlCompatId: dvBlCompatId,
-            dvEnhancementLayer: dvEnhancementLayer,
-            audioCodec: audioCodec,
-            audioChannels: audioChannels,
-            audioLayout: audioLayout,
-            videoCopyUnsafe: videoCopyUnsafe)
-    }
-}
-
 struct APIv2PlaybackPlan: Decodable {
     let protocolVersion: Int
     let planId: String
@@ -135,7 +86,7 @@ struct APIv2PlaybackPlan: Decodable {
     let decisionReason: String
     let requestedMediaFileId: String
     let effectiveMediaFileId: String
-    let source: APIv2PlaybackSource
+    let source: PlaybackV3SourceDescriptor
     let subtitleFidelityPolicy: String
     let availableQualities: [PlaybackV3AvailableQuality]
     let bandwidthLimit: PlaybackV3BandwidthLimit?
@@ -163,7 +114,7 @@ struct APIv2PlaybackPlan: Decodable {
             decisionReason: decisionReason,
             requestedMediaFileId: try APIv2PlaybackID.legacy(requestedMediaFileId),
             effectiveMediaFileId: try APIv2PlaybackID.legacy(effectiveMediaFileId),
-            source: try source.legacy(),
+            source: source,
             subtitleFidelityPolicy: subtitleFidelityPolicy,
             availableQualities: availableQualities,
             bandwidthLimit: bandwidthLimit,
@@ -264,7 +215,6 @@ struct APIv2PlaybackConnection: Decodable, Equatable, Sendable {
     struct LearnedLimit: Decodable, Equatable, Sendable {
         let kbps: Int
         let observedAt: Date
-        let expiresAt: Date
     }
 
     struct Probe: Decodable, Equatable, Sendable {
@@ -471,17 +421,9 @@ struct APIv2PlaybackStopBody: Encodable {
     }
 }
 
-/// The receipt for a progress or stop mutation. `accepted` is the latest
-/// sample the server committed for the attempt, when there is one.
+/// The receipt for a progress or stop mutation.
 struct APIv2PlaybackMutation: Decodable, Equatable {
-    struct Accepted: Decodable, Equatable {
-        let sequence: Int64
-        let position: Double
-        let isPaused: Bool
-    }
-
     let outcome: String
-    let accepted: Accepted?
     let stopId: String?
 
     /// Progress: a newer or equal-and-identical sample was recorded, or the

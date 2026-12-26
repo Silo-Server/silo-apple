@@ -93,8 +93,8 @@ final class SettingValuesAPITests: XCTestCase {
         // value and must not collapse into "nothing stored".
         let encoded = try SettingsWireCoding.makeEncoder().encode(SettingJSONValue.null)
         XCTAssertEqual(String(data: encoded, encoding: .utf8), "null")
-        XCTAssertTrue(try SettingsWireCoding.makeDecoder()
-            .decode(SettingJSONValue.self, from: encoded).isNull)
+        XCTAssertEqual(try SettingsWireCoding.makeDecoder()
+            .decode(SettingJSONValue.self, from: encoded), .null)
     }
 
     func testWriteRequestWrapsTheValueUnderValue() throws {
@@ -156,7 +156,6 @@ final class SettingValuesAPITests: XCTestCase {
             .decode(StoredSettingValue.self, from: payload)
         XCTAssertEqual(correct.profileId, "p1")
         XCTAssertEqual(correct.deviceId, "d1")
-        XCTAssertEqual(correct.updatedAt, "2026-07-01T00:00:00Z")
 
         let viaSharedCoder = try HTTPClient.makeJSONDecoder()
             .decode(StoredSettingValue.self, from: payload)
@@ -204,13 +203,12 @@ final class SettingValuesAPITests: XCTestCase {
          "series_id":"s-101","value":"ja","revision":7,"updated_at":"2026-07-01T12:00:00Z"}
         """.utf8))
 
-        XCTAssertEqual(stored.settingKey, .playbackSubtitleLanguage)
+        XCTAssertEqual(stored.key, SettingKey.playbackSubtitleLanguage.rawValue)
         XCTAssertEqual(stored.scope, .profileSeries)
         XCTAssertEqual(stored.profileId, "p1")
         XCTAssertEqual(stored.seriesId, "s-101")
         XCTAssertEqual(stored.value, .string("ja"))
         XCTAssertEqual(stored.revision, 7)
-        XCTAssertEqual(stored.updatedAt, "2026-07-01T12:00:00Z")
     }
 
     // MARK: - Effective resolution
@@ -232,37 +230,16 @@ final class SettingValuesAPITests: XCTestCase {
         let series = try XCTUnwrap(response.value(for: .playbackSubtitleLanguage))
         XCTAssertEqual(series.source, .scope(.profileSeries))
         XCTAssertEqual(series.value, .string("ja"))
-        XCTAssertEqual(series.storedAt, .profileSeries(seriesId: "s-101"))
         XCTAssertEqual(series.suggestedValues, ["en", "ja", "pt-BR"])
 
         let fromDefault = try XCTUnwrap(response.value(for: .playbackAutoPlayNext))
         XCTAssertEqual(fromDefault.source, .contractDefault)
         XCTAssertEqual(fromDefault.value, .bool(true))
-        XCTAssertNil(fromDefault.storedAt, "a contract default has no row to reset")
         XCTAssertFalse(fromDefault.constrained)
         XCTAssertNil(fromDefault.storedValue)
     }
 
-    func testEffectiveLibraryIdArrivesAsAStringAndStillAddressesTheRow() throws {
-        let decoder = SettingsWireCoding.makeDecoder()
-        let library = try decoder.decode(EffectiveSettingValue.self, from: Data("""
-            {"key":"playback.preferred_quality","value":"auto","source":"profile_library",
-             "scope":"profile_library","profile_id":"p1","library_id":"7","definition_revision":3}
-            """.utf8))
-        XCTAssertEqual(library.libraryId, 7)
-        XCTAssertEqual(library.storedAt, .profileLibrary(libraryId: 7))
-
-        // An opaque id this build cannot address degrades to "no reset
-        // target" for that row instead of failing the whole batch.
-        let opaque = try decoder.decode(EffectiveSettingValue.self, from: Data("""
-            {"key":"playback.preferred_quality","value":"auto","source":"profile_library",
-             "scope":"profile_library","profile_id":"p1","library_id":"lib-a","definition_revision":3}
-            """.utf8))
-        XCTAssertNil(opaque.libraryId)
-        XCTAssertNil(opaque.storedAt)
-    }
-
-    func testProfileClientEnvelopeKeepsTheResolvedFamily() throws {
+    func testProfileClientEnvelopeKeepsItsScope() throws {
         let effective = try SettingsWireCoding.makeDecoder()
             .decode(EffectiveSettingValue.self, from: Data("""
             {"key":"ui.card_presentation",
@@ -273,8 +250,6 @@ final class SettingValuesAPITests: XCTestCase {
 
         XCTAssertEqual(effective.source, .scope(.profileClient))
         XCTAssertEqual(effective.scope, .profileClient)
-        XCTAssertEqual(effective.clientFamily, "tv")
-        XCTAssertEqual(effective.storedAt, .profileClient)
     }
 
     func testConstrainedValueKeepsTheAuthoredChoice() throws {
@@ -291,8 +266,6 @@ final class SettingValuesAPITests: XCTestCase {
         XCTAssertEqual(effective.value, .string("1080p"))
         XCTAssertEqual(effective.storedValue, .string("2160p"))
         XCTAssertTrue(effective.constrained)
-        XCTAssertEqual(effective.constraintKind, .ceiling)
-        XCTAssertEqual(effective.storedAt, .profile)
     }
 
     func testConstrainedWithNullStoredValueMeansNothingWasAuthored() throws {
@@ -330,26 +303,17 @@ final class SettingValuesAPITests: XCTestCase {
         XCTAssertEqual(response.settings.count, 2)
         XCTAssertEqual(response.byKey.count, 1, "unknown keys drop out of the typed map")
         XCTAssertEqual(response.settings[1].scope, .other("profile_household"))
-        XCTAssertNil(response.settings[1].storedAt, "an unknown scope has no identity to reset")
     }
 
     // MARK: - Scope identities
 
-    func testScopeIdentitiesCarryTheirIdsInTheQuery() {
+    func testScopeIdentitiesNameTheirScopeInTheQuery() {
         XCTAssertEqual(SettingScopeIdentity.account.queryItems, ["scope": "account"])
         XCTAssertEqual(SettingScopeIdentity.profile.queryItems, ["scope": "profile"])
         XCTAssertEqual(SettingScopeIdentity.profileClient.queryItems, ["scope": "profile_client"])
         // The device half comes from the X-Silo-Device-Id header the client
         // already attaches, never the query — sending it twice is the bug.
         XCTAssertEqual(SettingScopeIdentity.profileDevice.queryItems, ["scope": "profile_device"])
-        XCTAssertEqual(
-            SettingScopeIdentity.profileLibrary(libraryId: 7).queryItems,
-            ["scope": "profile_library", "library_id": "7"]
-        )
-        XCTAssertEqual(
-            SettingScopeIdentity.profileSeries(seriesId: "s-101").queryItems,
-            ["scope": "profile_series", "series_id": "s-101"]
-        )
     }
 
     func testCapabilitiesKeepTheOpaqueRevisionApartFromTheManifestRevision() throws {
@@ -400,7 +364,6 @@ final class SettingValuesAPITests: XCTestCase {
 
         let result = await api.getContractCapabilities()
         XCTAssertEqual(result, .serverUpgradeRequired)
-        XCTAssertNil(result.capabilities)
         XCTAssertEqual(stub.requests.last?.path, "/api/v2/settings/contract/capabilities")
     }
 
@@ -1901,8 +1864,12 @@ final class SettingValuesAPITests: XCTestCase {
     }
 
     func testScopedRefreshPersistsServerAccountRotationAcrossProfileChange() async throws {
-        let (tokenStore, identity) = try await makeRefreshAccount(testName: "RefreshProfile")
+        let (tokenStore, _) = try await makeRefreshAccount(testName: "RefreshProfile")
         await tokenStore.setProfileToken("example")
+        let accountValue = await tokenStore.refreshAccountIdentity()
+        let account = try XCTUnwrap(accountValue)
+        let refreshValue = await tokenStore.captureRefreshCredential(expected: account)
+        let refresh = try XCTUnwrap(refreshValue)
 
         // The account refresh began under profile A, but profile B became
         // active before the server returned its rotated account credentials.
@@ -1911,9 +1878,7 @@ final class SettingValuesAPITests: XCTestCase {
         let stored = await tokenStore.saveRefreshedTokens(
             "placeholder",
             "redacted",
-            replacing: "dummy",
-            expected: identity,
-            credentialOwner: .persistentServer(serverId: identity.serverId)
+            replacing: refresh
         )
 
         XCTAssertTrue(stored)
@@ -1939,9 +1904,7 @@ final class SettingValuesAPITests: XCTestCase {
         let wrongURLStored = await tokenStore.saveRefreshedTokens(
             "example",
             "sample",
-            replacing: "dummy",
-            expected: identity,
-            credentialOwner: .persistentServer(serverId: identity.serverId)
+            replacing: originalRefresh
         )
         let refreshAfterWrongURL = await tokenStore.getRefreshToken()
         XCTAssertFalse(wrongURLStored)
@@ -1970,9 +1933,7 @@ final class SettingValuesAPITests: XCTestCase {
         let staleStored = await tokenStore.saveRefreshedTokens(
             "not-a-real",
             "changeme",
-            replacing: "dummy",
-            expected: identity,
-            credentialOwner: .persistentServer(serverId: identity.serverId)
+            replacing: afterReturnCredential
         )
         let refreshAfterStale = await tokenStore.getRefreshToken()
         XCTAssertFalse(staleStored)
@@ -2006,9 +1967,9 @@ final class SettingValuesAPITests: XCTestCase {
         let temporaryStored = await tokenStore.saveRefreshedTokens(
             "test-token-placeholder",
             "token-oversized",
-            replacing: "redacted",
-            expected: temporaryIdentity,
-            credentialOwner: capturedTemporary.credentialOwner
+            replacing: CapturedRefreshCredential(
+                account: capturedTemporary.account, refreshToken: "redacted", owner: capturedTemporary.credentialOwner
+            )
         )
         let refreshAfterTemporary = await tokenStore.getRefreshToken()
         XCTAssertFalse(temporaryStored)
@@ -2031,9 +1992,7 @@ final class SettingValuesAPITests: XCTestCase {
         let crossServerStored = await tokenStore.saveRefreshedTokens(
             "clawrouter-e2e-secret",
             "very-long-browser-token-0123456789",
-            replacing: "redacted",
-            expected: identity,
-            credentialOwner: .persistentServer(serverId: identity.serverId)
+            replacing: serverARefresh
         )
         let crossServerDisposition = await tokenStore.invalidateRejectedRefresh(serverARefresh)
         let serverBAccess = await tokenStore.getAccessToken()
@@ -2049,9 +2008,7 @@ final class SettingValuesAPITests: XCTestCase {
         let api = await makeStubbedAPI()
 
         let response = try await api.getEffectiveValues(
-            keys: [.playbackSubtitleLanguage, .playbackAutoPlayNext],
-            libraryIds: [7, 9],
-            seriesIds: ["s-101"]
+            keys: [.playbackSubtitleLanguage, .playbackAutoPlayNext]
         )
         XCTAssertEqual(response.revision, SettingKey.revision)
         XCTAssertEqual(response.value(for: .playbackAutoPlayNext)?.value, .bool(true))
@@ -2062,9 +2019,6 @@ final class SettingValuesAPITests: XCTestCase {
         XCTAssertEqual(recorded.queryItems, [
             URLQueryItem(name: "keys", value: "playback.subtitle_language"),
             URLQueryItem(name: "keys", value: "playback.auto_play_next"),
-            URLQueryItem(name: "library_ids", value: "7"),
-            URLQueryItem(name: "library_ids", value: "9"),
-            URLQueryItem(name: "series_ids", value: "s-101"),
         ])
         XCTAssertEqual(recorded.header("X-Profile-Id"), Self.stubProfileId)
         XCTAssertEqual(recorded.header("X-Silo-Client-Family"), AppleDeviceIdentity.current.clientFamily)

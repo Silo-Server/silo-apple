@@ -566,12 +566,6 @@ actor TokenStore {
         return value
     }
 
-    /// An approved handoff must still belong to the owner captured before polling.
-    func beginTemporaryScope(_ scope: TemporaryAuthScope, expected: AccountInstallationExpectation) -> TemporaryAuthScopeSnapshot? {
-        guard captureAccountInstallationExpectation() == expected else { return nil }
-        return beginTemporaryScope(scope)
-    }
-
     @discardableResult
     func beginTemporaryScope(_ scope: TemporaryAuthScope) -> TemporaryAuthScopeSnapshot {
         let previous = TemporaryAuthScopeSnapshot(
@@ -644,20 +638,12 @@ actor TokenStore {
             )
             throw HTTPError.requestIdentityChanged
         }
-        let currentServerId = temporaryScope?.serverId ?? activeServerId
-        let currentURL = ServerRegistry.normalize(
-            url: temporaryScope?.serverURL
-                ?? defaults.string(forKey: serverUrlDefaultsKey)
-                ?? ""
-        )
         let currentProfileId = temporaryScope?.profileId
             ?? defaults.string(forKey: profileIdDefaultsKey)
 
         guard !expected.serverId.isEmpty,
               !expectedURL.isEmpty,
               !expected.profileId.isEmpty,
-              currentServerId == expected.serverId,
-              currentURL == expectedURL,
               account.serverId == expected.serverId,
               account.serverURL == expectedURL,
               currentProfileId == expected.profileId else {
@@ -673,10 +659,8 @@ actor TokenStore {
                     hasExpectedServerId: !expected.serverId.isEmpty,
                     hasExpectedServerURL: !expectedURL.isEmpty,
                     hasExpectedProfileId: !expected.profileId.isEmpty,
-                    serverIdMatches: currentServerId == expected.serverId,
-                    serverURLMatches: currentURL == expectedURL,
-                    accountServerIdMatches: account.serverId == expected.serverId,
-                    accountServerURLMatches: account.serverURL == expectedURL,
+                    serverIdMatches: account.serverId == expected.serverId,
+                    serverURLMatches: account.serverURL == expectedURL,
                     profileMatches: currentProfileId == expected.profileId
                 )
             )
@@ -714,54 +698,17 @@ actor TokenStore {
         )
     }
 
-    /// Store a scoped refresh only if the same server account and refresh
-    /// value are still active. Access/refresh credentials belong to the
-    /// server account, not one selected profile, so a profile switch must not
-    /// discard a successful rotation and strand that server's slot.
-    func saveRefreshedTokens(
-        _ accessValue: String,
-        _ value: String,
-        replacing previousValue: String?,
-        expected: HTTPRequestIdentity,
-        credentialOwner: CapturedHTTPRequestCredentialOwner
-    ) -> Bool {
-        let expectedURL = ServerRegistry.normalize(url: expected.serverURL)
-        guard credentialOwner == .persistentServer(serverId: expected.serverId),
-              !expected.serverId.isEmpty,
-              !expectedURL.isEmpty,
-              let previousValue,
-              !previousValue.isEmpty else { return false }
-        guard let account = refreshAccountIdentity(),
-              account.serverId == expected.serverId,
-              account.serverURL == expectedURL,
-              // A rotation captured for one account never lands on another.
-              expected.localAccountId == nil || expected.localAccountId == account.localAccountId else { return false }
-        return saveRefreshedTokens(
-            accessValue,
-            value,
-            replacing: CapturedRefreshCredential(
-                account: RefreshAccountIdentity(
-                    serverId: expected.serverId,
-                    serverURL: expectedURL,
-                    credentialGenerationID: account.credentialGenerationID,
-                    localAccountId: account.localAccountId
-                ),
-                refreshToken: previousValue,
-                owner: credentialOwner
-            )
-        )
-    }
-
     /// Store rotated credentials only if the exact account, credential owner,
     /// and refresh token captured before the network call are still current.
+    /// Credentials belong to the server account, not one selected profile, so
+    /// a profile switch must not discard a successful rotation.
     func saveRefreshedTokens(
         _ accessValue: String,
         _ value: String,
         replacing captured: CapturedRefreshCredential
     ) -> Bool {
-        // Both `saveRefreshedTokens` overloads land here, so this is the one
-        // place a successful rotation is committed — and the only place the
-        // success/discard split needs to be recorded. A discarded rotation is
+        // The one place a successful rotation is committed, so the only place
+        // the success/discard split is recorded. A discarded rotation is
         // benign on its own (a server switch raced the response) but shows up
         // in reports as an unexplained re-login, so it is worth a line.
         guard refreshAccountIdentity() == captured.account else {
@@ -982,11 +929,7 @@ actor TokenStore {
                 && rejectedTemporaryCredentialGenerations.contains(generationID)
 
         case .persistentSessionCleared:
-            guard temporaryScope == nil,
-                  activeServerId == event.account.serverId,
-                  persistentCredentialGenerationID == event.account.credentialGenerationID else {
-                return false
-            }
+            guard temporaryScope == nil else { return false }
             ensureLoaded()
             return activeAccount == nil && cachedProfileToken == nil
         }
@@ -1159,15 +1102,6 @@ actor TokenStore {
         }
     }
 
-    struct AccountInstallationExpectation: Equatable, Sendable {
-        let account: RefreshAccountIdentity?
-        let generation: UUID
-    }
-
-    func captureAccountInstallationExpectation() -> AccountInstallationExpectation {
-        AccountInstallationExpectation(account: refreshAccountIdentity(), generation: persistentCredentialGenerationID)
-    }
-
     /// Serialize the account write, proof deletion, selection and any
     /// restoration. An earlier snapshot must never cross a suspension.
     private func commitSignIn<T>(
@@ -1205,32 +1139,6 @@ actor TokenStore {
                 }
                 throw error
             }
-        }
-    }
-
-    /// Explicit receiver targets are persisted without changing the active owner.
-    /// Comparison and checked keychain publication occur in one actor turn.
-    @discardableResult
-    func installAccountSessionForServer(serverID: String, origin: String, accessToken: String,
-        refreshToken: String, accountID: String, username: String? = nil,
-        expected: AccountInstallationExpectation) throws -> AccountSignInResult {
-        guard captureAccountInstallationExpectation() == expected, temporaryScope == nil else {
-            throw HTTPError.requestIdentityChanged
-        }
-        let origin = ServerRegistry.normalize(url: origin)
-        guard !serverID.isEmpty, !origin.isEmpty, !accountID.isEmpty,
-              !accessToken.isEmpty, !refreshToken.isEmpty else { throw AccountStoreError.invalidIdentity }
-        return try commitSignIn(serverID: serverID, origin: origin, accessToken: accessToken,
-            refreshToken: refreshToken, accountID: accountID, username: username, replacingOtherAccounts: true,
-            clearProfile: true, select: serverID == activeServerId) { result, _ in
-            if serverID == activeServerId {
-                publishInstalledAccount(result, clearProfile: true)
-            } else {
-                // An inactive installation consumes this expectation too.
-                runtimeBlockedServers.remove(serverID)
-                persistentCredentialGenerationID = UUID()
-            }
-            return result
         }
     }
 
@@ -1638,13 +1546,6 @@ actor TokenStore {
         return AccountSignOutResult(serverId: serverId, localAccountId: localAccountId, durable: true)
     }
 
-    /// Delete every account on an arbitrary server. Used by the registry
-    /// when removing a server.
-    @discardableResult
-    func deleteTokens(for serverId: String) -> Bool {
-        removeAccounts(onServer: serverId) != nil
-    }
-
     /// Signs out of every account on `serverId` and returns their
     /// `localAccountId`s, or nil when the removal could not be saved.
     func removeAccounts(onServer serverId: String) -> [String]? {
@@ -1748,20 +1649,11 @@ actor TokenStore {
     }
 
     /// The active account's sign-in epoch, which remembered profiles are
-    /// bound to. Every saved account has one; the name predates accounts,
-    /// when a session could lack it.
+    /// bound to.
     func getOrCreateAccountEpoch() -> String? {
         guard temporaryScope == nil else { return nil }
-        return getOrCreateAccountEpoch(for: activeServerId)
-    }
-
-    func getOrCreateAccountEpoch(for serverID: String) -> String? {
-        guard !serverID.isEmpty else { return nil }
-        if serverID == activeServerId {
-            ensureLoaded()
-            return activeAccount?.epoch?.uuidString
-        }
-        return savedAccount(onServer: serverID)?.epoch?.uuidString
+        ensureLoaded()
+        return activeAccount?.epoch?.uuidString
     }
 
     /// Commits profile ID and verification proof in one actor turn after the
@@ -1894,8 +1786,6 @@ actor TokenStore {
         hasExpectedProfileId: Bool,
         serverIdMatches: Bool,
         serverURLMatches: Bool,
-        accountServerIdMatches: Bool,
-        accountServerURLMatches: Bool,
         profileMatches: Bool
     ) -> String {
         if !hasExpectedServerId { return "missingServerId" }
@@ -1903,12 +1793,6 @@ actor TokenStore {
         if !hasExpectedProfileId { return "missingProfileId" }
         if !serverIdMatches { return "serverIdChanged" }
         if !serverURLMatches { return "serverURLChanged" }
-        if !accountServerIdMatches || !accountServerURLMatches {
-            // The active-server mirror and the refresh account disagree: the
-            // registry and TokenStore are mid-retarget or one of them failed
-            // to commit. Rare, and worth its own token when it happens.
-            return "accountIdentityChanged"
-        }
         if !profileMatches { return "profileChanged" }
         return "unknown"
     }

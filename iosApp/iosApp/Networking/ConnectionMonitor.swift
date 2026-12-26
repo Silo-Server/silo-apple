@@ -49,7 +49,7 @@ final class ConnectionMonitor {
     private(set) var contractStatus: ServerContractStatus = .unknown {
         didSet {
             let updateRequired = contractStatus == .updateRequired
-            Self.requestPathSnapshot.withLock { $0.hasUpdateRequiredVerdict = updateRequired }
+            Self.updateRequiredVerdict.withLock { $0 = updateRequired }
         }
     }
     /// Registry id of the server `contractStatus` describes. A verdict is
@@ -94,18 +94,14 @@ final class ConnectionMonitor {
     /// Lock-protected mirror of the state every request consults, so the
     /// request path can skip a main-actor hop in the common case. Written
     /// from the `didSet` above.
-    private struct RequestPathSnapshot {
-        var hasUpdateRequiredVerdict = false
-    }
-
-    private nonisolated static let requestPathSnapshot = Mutex(RequestPathSnapshot())
+    private nonisolated static let updateRequiredVerdict = Mutex(false)
 
     /// Whether any `.updateRequired` verdict is recorded. While false,
     /// `isServerUpdateRequired` is false too; while true, read that property
     /// on the main actor, because it also checks that the verdict's server is
     /// the active one.
     nonisolated static var hasUpdateRequiredVerdict: Bool {
-        requestPathSnapshot.withLock { $0.hasUpdateRequiredVerdict }
+        updateRequiredVerdict.withLock { $0 }
     }
 
     /// `isServerUpdateRequired` for callers off the main actor. Hops only

@@ -18,8 +18,6 @@ final class TokenStoreDiagnosticsTests: XCTestCase {
         hasExpectedProfileId: Bool = true,
         serverIdMatches: Bool = true,
         serverURLMatches: Bool = true,
-        accountServerIdMatches: Bool = true,
-        accountServerURLMatches: Bool = true,
         profileMatches: Bool = true
     ) -> String {
         TokenStore.requestIdentityMismatchReason(
@@ -28,8 +26,6 @@ final class TokenStoreDiagnosticsTests: XCTestCase {
             hasExpectedProfileId: hasExpectedProfileId,
             serverIdMatches: serverIdMatches,
             serverURLMatches: serverURLMatches,
-            accountServerIdMatches: accountServerIdMatches,
-            accountServerURLMatches: accountServerURLMatches,
             profileMatches: profileMatches
         )
     }
@@ -40,8 +36,6 @@ final class TokenStoreDiagnosticsTests: XCTestCase {
         XCTAssertEqual(reason(hasExpectedProfileId: false), "missingProfileId")
         XCTAssertEqual(reason(serverIdMatches: false), "serverIdChanged")
         XCTAssertEqual(reason(serverURLMatches: false), "serverURLChanged")
-        XCTAssertEqual(reason(accountServerIdMatches: false), "accountIdentityChanged")
-        XCTAssertEqual(reason(accountServerURLMatches: false), "accountIdentityChanged")
         XCTAssertEqual(reason(profileMatches: false), "profileChanged")
     }
 
@@ -57,10 +51,6 @@ final class TokenStoreDiagnosticsTests: XCTestCase {
         XCTAssertEqual(
             reason(serverIdMatches: false, profileMatches: false),
             "serverIdChanged"
-        )
-        XCTAssertEqual(
-            reason(accountServerIdMatches: false, profileMatches: false),
-            "accountIdentityChanged"
         )
     }
 

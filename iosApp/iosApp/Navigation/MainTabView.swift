@@ -916,7 +916,7 @@ struct MainTabView: View {
         // The router owns the stacks, and iPhone/Duo keep a single controller.
         .id(compactPad)
         .siloTabBarMinimizeOnScroll(isEnabled: tabBarExpansionHost.tabBarMinimizesOnScroll)
-        .modifier(NowPlayingShelfAttachment(showsCard: false))
+        .modifier(NowPlayingShelfAttachment())
         .environment(tabBarExpansionHost)
     }
 

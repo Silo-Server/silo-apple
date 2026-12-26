@@ -161,7 +161,6 @@ enum ProfileHomeLayout {
             itemLimit: itemLimit,
             hidden: false,
             isCustom: true,
-            customized: true,
             position: position,
             config: [key: .string(collectionId)]
         )

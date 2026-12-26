@@ -23,10 +23,6 @@
 //  badges. The rendered prefs keep only the image refs that list has, so
 //  a deleted image costs no request per card.
 //
-//  A `@MainActor` observable singleton, idempotent hydration, and a
-//  `clear()` hook for sign-out and profile switches so the next
-//  profile doesn't briefly see the previous profile's badge layout.
-//
 
 import Foundation
 import SwiftUI
@@ -253,9 +249,6 @@ final class OverlayPrefsStore: ObservableObject {
         // After both halves: either one changes which image refs draw.
         let resolvedPrefs = OverlaySchema.withoutUnlistedImages(storedPrefs, listed: Set(images.keys))
         if prefs != resolvedPrefs { prefs = resolvedPrefs }
-        // Only complete hydration when BOTH endpoints gave a definitive
-        // answer. Either failure leaves `hasHydrated` false so the
-        // next `.task { await hydrateIfNeeded() }` retries.
         if !configFetchFailed && !userFetchFailed {
             self.hasHydrated = true
             confirmedAt = .now

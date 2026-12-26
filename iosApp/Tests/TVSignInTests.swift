@@ -570,7 +570,7 @@ private final class FakeTVApprovalAPI: TVApprovalAPI, @unchecked Sendable {
     private(set) var approved: [String] = []
     private(set) var denied: [String] = []
 
-    func bearer(serverId: String) async -> ApproverBearer {
+    func bearer(serverId: String, localAccountId: String?) async -> ApproverBearer {
         bearerRequests.append(serverId)
         return bearerValue
     }

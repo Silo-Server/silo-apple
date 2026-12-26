@@ -52,7 +52,7 @@ final class BoxSetTests: XCTestCase {
         XCTAssertEqual(request.header("x-profile-id"), "profile-one")
         XCTAssertEqual(detail.items.map(\.contentId), ["hp1", "hp2", "hp3"])
         XCTAssertEqual(detail.nextMovie?.contentId, "hp2")
-        XCTAssertEqual(detail.playLabel, "Continue · Chamber of Secrets")
+        XCTAssertTrue(detail.isStarted)
         XCTAssertEqual(detail.factTokens, ["8 films", "2001 – 2011", "3 of 8 watched"])
     }
 
@@ -107,7 +107,7 @@ final class BoxSetTests: XCTestCase {
             BrowseItem(boxSetTestMovie: "b", played: true),
         ])
         XCTAssertEqual(detail.nextMovie?.contentId, "a")
-        XCTAssertEqual(detail.playVerb, "Play", "a finished box set plays from the start")
+        XCTAssertFalse(detail.isStarted, "a finished box set plays from the start")
     }
 
     func testUnavailableBoxSetExplainsWhy() async throws {

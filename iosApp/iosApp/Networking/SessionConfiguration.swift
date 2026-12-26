@@ -457,7 +457,6 @@ final class SessionConfiguration {
         #endif
     }
 
-    @MainActor
     private func hydrateOverlayPrefs(phase: String) async {
         #if os(iOS) || os(tvOS)
         let mark = LaunchTimeline.mark()

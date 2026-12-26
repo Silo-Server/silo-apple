@@ -96,13 +96,13 @@ enum WatchPartyServerMessage: Decodable {
     /// `receivedAt` is this device's clock when the frame was decoded, before
     /// it queues behind other room frames for the session.
     case pong(client: Date, received: Date, sent: Date, receivedAt: Date)
-    case closed(String)
-    case connectionReplaced(reason: String?)
+    case closed
+    case connectionReplaced
     case error(code: String, message: String)
     case unknown
 
     private enum CodingKeys: String, CodingKey {
-        case type, room, command, suggestions, clientSentAt, serverReceivedAt, serverSentAt, reason, code, message
+        case type, room, command, suggestions, clientSentAt, serverReceivedAt, serverSentAt, code, message
     }
 
     init(from decoder: Decoder) throws {
@@ -116,8 +116,8 @@ enum WatchPartyServerMessage: Decodable {
         case "pong": self = .pong(client: try c.decode(Date.self, forKey: .clientSentAt),
                                   received: try c.decode(Date.self, forKey: .serverReceivedAt),
                                   sent: try c.decode(Date.self, forKey: .serverSentAt), receivedAt: Date())
-        case "room_closed": self = .closed(try c.decodeIfPresent(String.self, forKey: .reason) ?? "ended")
-        case "connection_replaced": self = .connectionReplaced(reason: try c.decodeIfPresent(String.self, forKey: .reason))
+        case "room_closed": self = .closed
+        case "connection_replaced": self = .connectionReplaced
         case "error": self = .error(code: try c.decode(String.self, forKey: .code), message: try c.decode(String.self, forKey: .message))
         default: self = .unknown
         }

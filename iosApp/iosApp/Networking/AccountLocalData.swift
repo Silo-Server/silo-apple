@@ -7,7 +7,6 @@ extension HTTPRequestIdentity {
     /// profile or no account on the active server is selected.
     static func activeProfile() -> HTTPRequestIdentity? {
         guard let server = ServerRegistry.shared.activeServer,
-              ServerRegistry.shared.activeServerId == server.id,
               let profileId = AuthService.shared.profileId,
               !profileId.isEmpty,
               let localAccountId = AccountScope.localAccountId(onServer: server.id) else { return nil }

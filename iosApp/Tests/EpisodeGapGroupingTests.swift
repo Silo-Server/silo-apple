@@ -20,7 +20,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
     ) -> EpisodeListItem {
         EpisodeListItem(
             contentId: id, seasonNumber: season, episodeNumber: number, title: nil, overview: nil,
-            airDate: airDate, runtime: nil, imdbId: nil, tmdbId: nil, tvdbId: nil,
+            airDate: airDate, runtime: nil,
             stillIsEpisodeStill: isEpisodeStill, stillUrl: still, stillThumbhash: nil,
             userData: nil, files: nil
         )

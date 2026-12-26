@@ -63,10 +63,6 @@ struct ApplePushDisplayAuthState: Equatable {
         self.displayToken = displayToken
     }
 
-    var isUsable: Bool {
-        missingParts.isEmpty
-    }
-
     /// The pieces that keep this state from authenticating a fetch, named
     /// for diagnostics: the extension cannot report anything else about why
     /// a notification kept the generic text.

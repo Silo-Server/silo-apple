@@ -332,8 +332,7 @@ final class SeriesPlaybackReturnTests: XCTestCase {
     private func watchDetail() throws -> WatchDetail {
         WatchDetail(
             contentId: "s1e1", type: "episode", title: "Episode", year: nil, overview: nil,
-            versions: [try fileVersion(fileId: 1, credits: nil)], subtitles: nil,
-            intro: nil, credits: nil, userData: nil,
+            versions: [try fileVersion(fileId: 1, credits: nil)], userData: nil,
             seriesId: seriesId, seriesTitle: nil, seasonNumber: 1, episodeNumber: 1,
             effectiveSubtitleLanguage: nil, effectiveSubtitleMode: nil,
             effectiveShowForcedSubtitles: nil, effectiveSubtitleTrackSignature: nil

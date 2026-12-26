@@ -18,7 +18,6 @@ enum RemotePlaybackIdentityEndPolicy {
         }
 
         guard let currentGenerationID = activeIdentityGenerationID ?? scopeGenerationID,
-              activeIdentityGenerationID == nil || activeIdentityGenerationID == currentGenerationID,
               scopeGenerationID == nil || scopeGenerationID == currentGenerationID else {
             return nil
         }
@@ -190,7 +189,7 @@ final class RemotePlaybackIdentityManager {
                 requestId: offer.requestId,
                 serverId: activeIdentity.serverId,
                 profileId: activeIdentity.profileId,
-                sessionExpiresAt: Self.iso8601(activeIdentity.sessionExpiresAt),
+                sessionExpiresAt: activeIdentity.sessionExpiresAt.ISO8601Format(),
                 reused: true
             )
         }
@@ -222,7 +221,7 @@ final class RemotePlaybackIdentityManager {
             requestId: offer.requestId,
             userCode: started.userCode,
             matchCode: started.matchCode,
-            expiresAt: Self.iso8601(started.expiresAt)
+            expiresAt: started.expiresAt.ISO8601Format()
         ))
 
         let poll = try await Self.awaitApproval(of: started, approvalSignal: approvalSignal) { [api] in
@@ -260,7 +259,7 @@ final class RemotePlaybackIdentityManager {
             requestId: offer.requestId,
             serverId: offer.serverId,
             profileId: offer.profileId,
-            sessionExpiresAt: Self.iso8601(expiresAt),
+            sessionExpiresAt: expiresAt.ISO8601Format(),
             reused: false
         )
     }
@@ -435,20 +434,15 @@ final class RemotePlaybackIdentityManager {
             verifiedServerId: ServerRegistry.shared.activeServer?.verifiedServerId
         )
         await HTTPClient.shared.cancelInFlightRequests()
-        guard activationGenerationPending == generationID,
-              !Task.isCancelled else {
-            if activationGenerationPending == generationID {
-                activationGenerationPending = nil
-            }
+        guard !Task.isCancelled else {
+            activationGenerationPending = nil
             return await releaseIdentityTransition(transitionLease, returning: false)
         }
         AuthService.shared.clearCachesForTemporaryIdentityChange(temporaryIdentityActive: true)
         let previousScope = await TokenStore.shared.beginTemporaryScope(scope)
         let previousOwnersAligned = previousIdentity?.generationID
             == previousScope.scope?.credentialGenerationID
-        guard activationGenerationPending == generationID,
-              !Task.isCancelled,
-              previousOwnersAligned else {
+        guard !Task.isCancelled, previousOwnersAligned else {
             let restored = await TokenStore.shared.restoreTemporaryScope(
                 previousScope,
                 replacingGenerationID: generationID
@@ -461,9 +455,7 @@ final class RemotePlaybackIdentityManager {
                     activeIdentity = nil
                 }
             }
-            if activationGenerationPending == generationID {
-                activationGenerationPending = nil
-            }
+            activationGenerationPending = nil
             // Snapshots stay off only while a handoff identity remains: a
             // rollback to no handoff gets no later `end()` to resume them.
             let handoffRemains = await TokenStore.shared.getTemporaryScope() != nil
@@ -516,10 +508,6 @@ final class RemotePlaybackIdentityManager {
     ) async -> Bool {
         await HTTPClient.shared.endIdentityTransition(lease)
         return result
-    }
-
-    private static func iso8601(_ date: Date) -> String {
-        date.ISO8601Format()
     }
 }
 #endif

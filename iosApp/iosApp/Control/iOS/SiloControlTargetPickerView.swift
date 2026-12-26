@@ -4,7 +4,7 @@ import SwiftUI
 struct SiloControlTargetPickerView: View {
     let request: SiloControlPlaybackRequest?
     let controller: SiloControlClient
-    /// When provided for a play request, called synchronously on tap before
+    /// Required with a play request: called synchronously on tap before
     /// dismissing so the caller can open the remote sheet cleanly once the
     /// picker sheet finishes dismissing while connect + handoff run in parallel.
     var onStartPlay: ((SiloControlTarget, SiloControlPlaybackRequest) -> Void)? = nil
@@ -182,13 +182,8 @@ struct SiloControlTargetPickerView: View {
     private func targetRow(_ target: SiloControlTarget, in targets: [SiloControlTarget]) -> some View {
         Button {
             if let request {
-                if let onStartPlay {
-                    onStartPlay(target, request)
-                    dismiss()
-                } else {
-                    controller.startPlay(on: target, request: request, presentRemote: true)
-                    dismiss()
-                }
+                onStartPlay?(target, request)
+                dismiss()
             } else if target.isPlaying || controller.activeTarget?.id == target.id {
                 showRemote(for: target)
             } else {
@@ -249,7 +244,7 @@ struct SiloControlTargetPickerView: View {
         if let tv {
             showRemote(for: tv, otherwise: source.sessionId)
         } else {
-            SiloRemotePickerPresenter.present(replacing: dismiss, session: source.sessionId)
+            SiloRemotePickerPresenter.close(dismiss) { SiloRemotePickerPresenter.present(session: source.sessionId) }
         }
     }
 

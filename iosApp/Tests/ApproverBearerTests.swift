@@ -9,6 +9,7 @@ import XCTest
 /// rejected bearer.
 final class ApproverBearerTests: XCTestCase {
     private var stub = APIv2TestStub()
+    private var accounts: AccountStore!
     private static let refreshPath = "/api/v2/auth/refresh"
 
     override func setUp() {
@@ -20,18 +21,19 @@ final class ApproverBearerTests: XCTestCase {
         let name = "ApproverBearerTests.\(UUID().uuidString)"
         let suite = try XCTUnwrap(UserDefaults(suiteName: name))
         addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
-        let tokens = TokenStore(keychain: SharedKeychain(service: name, accessGroup: nil),
-            defaults: SharedDefaults(suite: suite, standard: suite))
+        let keychain = SharedKeychain(service: name, accessGroup: nil)
+        let defaults = SharedDefaults(suite: suite, standard: suite)
+        accounts = AccountStore(keychain: keychain, defaults: defaults)
+        let tokens = TokenStore(keychain: keychain, defaults: defaults, accounts: accounts)
         await tokens.switchActiveServer(serverId: Self.active)
         await tokens.setServerUrl("https://active.example")
-        try await install(access: access, refresh: "refresh-1", in: tokens)
+        try install(access: access, refresh: "refresh-1")
         return (HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokens)
     }
 
-    private func install(access: String, refresh: String, in tokens: TokenStore) async throws {
-        let expected = await tokens.captureAccountInstallationExpectation()
-        try await tokens.installAccountSessionForServer(serverID: Self.other, origin: "https://other.example",
-            accessToken: access, refreshToken: refresh, accountID: "7", expected: expected)
+    private func install(access: String, refresh: String, origin: String = "https://other.example") throws {
+        _ = try accounts.saveSignIn(serverId: Self.other, origin: origin, serverUserId: "7", username: nil,
+            accessToken: access, refreshToken: refresh, replacingOtherAccounts: true)
     }
 
     /// A JWT-shaped token whose `exp` is `expiresIn` seconds from now,
@@ -212,7 +214,7 @@ final class ApproverBearerTests: XCTestCase {
         let pending = Task { await http.freshAccessToken(serverId: Self.other) }
         await stub.waitUntilHeld()
         let newer = Self.token("newer", expiresIn: 3600)
-        try await install(access: newer, refresh: "refresh-newer", in: tokens)
+        try install(access: newer, refresh: "refresh-newer")
         stub.release()
 
         let bearer = await pending.value
@@ -247,9 +249,7 @@ final class ApproverBearerTests: XCTestCase {
     /// inactive slot, and not from the active one.
     func testASessionBoundElsewhereIsNeverReleased() async throws {
         let (http, tokens) = try await harness(access: Self.token("fresh", expiresIn: 3600))
-        let expected = await tokens.captureAccountInstallationExpectation()
-        try await tokens.installAccountSessionForServer(serverID: Self.other, origin: "https://elsewhere.example",
-            accessToken: Self.token("elsewhere", expiresIn: 3600), refreshToken: "r", accountID: "7", expected: expected)
+        try install(access: Self.token("elsewhere", expiresIn: 3600), refresh: "r", origin: "https://elsewhere.example")
         var bearer = await http.freshAccessToken(serverId: Self.other)
         XCTAssertEqual(bearer, .rejected)
         let otherAccess = await tokens.getAccessToken(for: Self.other)

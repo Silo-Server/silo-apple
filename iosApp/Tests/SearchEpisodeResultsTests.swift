@@ -12,7 +12,6 @@ final class SearchEpisodeResultsTests: XCTestCase {
         XCTAssertEqual(SearchMediaType.all.queryValue(audiobooksEnabled: false, includesEpisodes: true),
                        "video_with_episodes")
         XCTAssertEqual(SearchMediaType.all.queryValue(audiobooksEnabled: false, includesEpisodes: false), "video")
-        XCTAssertEqual(SearchMediaType.all.queryValue(audiobooksEnabled: false), "video")
     }
 
     func testAllWithAudiobooksSearchesEveryType() {

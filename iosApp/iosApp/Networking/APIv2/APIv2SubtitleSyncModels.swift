@@ -26,19 +26,14 @@ struct SubtitleTiming: Decodable, Equatable, Sendable {
 /// projection's `SubtitleSyncJob`, which adds `subtitle_id`).
 struct SubtitleSyncJob: Decodable, Equatable, Sendable {
     let id: String
-    /// The stored subtitle's ID; absent for a sidecar.
-    let subtitleId: String?
     /// `pending`, `running`, `synced`, `already_synced`, `no_match`, or
     /// `failed`. Kept as the wire string so a status added later reads as
     /// "not in progress" instead of failing the whole listing.
     let status: String
     let trigger: String
-    /// Share of sampled audio windows that agree, once finished.
-    let confidence: Double?
     /// The correction found, once finished.
     let result: SubtitleTiming?
     let createdAt: String
-    let finishedAt: String?
     /// While active: `queued`, `analyzing` (reading the file's speech), or
     /// `matching` (aligning cues with it).
     var phase: String? = nil

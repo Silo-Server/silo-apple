@@ -116,8 +116,7 @@ final class PlayerNextUpFinishedTests: XCTestCase {
         let isEpisode = SiloMediaType.isEpisode(type)
         let detail = WatchDetail(
             contentId: "playing", type: type, title: title, year: nil, overview: nil,
-            versions: [try fileVersion()], subtitles: nil,
-            intro: nil, credits: nil, userData: nil,
+            versions: [try fileVersion()], userData: nil,
             seriesId: isEpisode ? "series" : nil, seriesTitle: seriesTitle,
             seasonNumber: isEpisode ? 2 : nil, episodeNumber: isEpisode ? 12 : nil,
             effectiveSubtitleLanguage: nil, effectiveSubtitleMode: nil,

@@ -40,9 +40,6 @@ final class ThemeSongsV2Tests: XCTestCase {
         let themes = try XCTUnwrap(detail().themes)
         XCTAssertEqual(themes.ownerId, "movie:heat-1995")
         XCTAssertEqual(themes.items.map { $0.id }, ["7"])
-        XCTAssertEqual(themes.items.first?.title, "Opening")
-        XCTAssertEqual(themes.items.first?.durationSeconds, 60)
-        XCTAssertEqual(themes.items.first?.container, "mp3")
     }
 
     func testItemDetailWithoutThemesStillProjects() throws {
@@ -66,7 +63,6 @@ final class ThemeSongsV2Tests: XCTestCase {
         XCTAssertEqual(stub.requests.last?.path, "/base/api/v2/catalog/themes/capabilities")
         XCTAssertEqual(stub.requests.last?.header("x-profile-id"), "profile-one")
         XCTAssertTrue(capability.isAvailable)
-        XCTAssertTrue(capability.transcode ?? false)
     }
 
     func testCapabilityIsUnavailableWhenRefusedOrUnconfigured() async throws {

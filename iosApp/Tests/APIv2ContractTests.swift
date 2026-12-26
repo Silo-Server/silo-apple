@@ -92,13 +92,11 @@ final class APIv2ContractTests: XCTestCase {
 
         let capability = try decoder.decode(APIv2DeviceCapability.self, from: fixture("get_device_login_capability_ok"))
         XCTAssertTrue(capability.supportsCancel)
-        XCTAssertTrue(capability.supportsOpenedSignal)
-        // Older servers omit both flags: no cancel, no opened signal.
+        // Older servers omit the flag: no cancel.
         let older = try decoder.decode(APIv2DeviceCapability.self, from: Data(
             #"{"revision":"r","state":"available","remote_playback_handoff":true,"protocol_versions":[2]}"#.utf8))
         XCTAssertTrue(older.offersDeviceSignIn)
         XCTAssertFalse(older.supportsCancel)
-        XCTAssertFalse(older.supportsOpenedSignal)
     }
 
     // MARK: getSetupStatus
@@ -123,26 +121,8 @@ final class APIv2ContractTests: XCTestCase {
         let account = try decoder.decode(APIv2Account.self, from: fixture("get_current_user_ok"))
         XCTAssertEqual(account.id, "1")
         XCTAssertEqual(account.username, "laura")
-        XCTAssertEqual(account.email, "laura@example.test")
         XCTAssertEqual(account.role, .user)
         XCTAssertEqual(account.permissions, ["marker_edit"])
-        XCTAssertTrue(account.downloadAllowed)
-        XCTAssertNil(account.impersonation, "impersonation is absent outside an impersonation session")
-    }
-
-    func testCurrentUserImpersonationDecodesWhenPresent() throws {
-        let data = try Support.mutatedBody(named: "get_current_user_ok", bundleClass: Self.self) {
-            $0["impersonation"] = [
-                "active": true,
-                "impersonator_user_id": "7",
-                "impersonator_username": "root",
-            ]
-        }
-        let account = try decoder.decode(APIv2Account.self, from: data)
-        XCTAssertEqual(
-            account.impersonation,
-            APIv2Impersonation(active: true, impersonatorUserId: "7", impersonatorUsername: "root")
-        )
     }
 
     func testCurrentUserToleratesUnknownMemberAndUnknownRole() throws {
@@ -235,23 +215,18 @@ final class APIv2ContractTests: XCTestCase {
         XCTAssertFalse(profile.isChild)
         XCTAssertTrue(profile.isPrimary)
         XCTAssertEqual(profile.allowedLibraryIds, ["3"])
-        XCTAssertEqual(profile.avatarSource, .preset)
         XCTAssertEqual(profile.avatarUrl, "/avatars/presets/fox.png")
         XCTAssertEqual(profile.maxContentRating, "", "cleared string member is emitted empty")
-        XCTAssertEqual(profile.updatedAt.timeIntervalSince1970, 1_767_323_045, accuracy: 0.0005)
-        XCTAssertEqual(profile.createdAt, profile.updatedAt)
     }
 
     func testUpdateProfileToleratesUnknownMembersAndEnums() throws {
         let data = try Support.mutatedBody(named: "update_profile_ok", bundleClass: Self.self) {
             $0["theme"] = "midnight"
             $0["subtitle_mode"] = "forced_only"
-            $0["avatar_source"] = "gravatar"
             $0.removeValue(forKey: "avatar_url")
         }
         let profile = try decoder.decode(APIv2Profile.self, from: data)
-        XCTAssertEqual(profile.avatarSource, .unknown("gravatar"))
-        XCTAssertEqual(APIv2SubtitleMode(wireValue: profile.subtitleMode), .unknown("forced_only"))
+        XCTAssertEqual(profile.subtitleMode, "forced_only")
         XCTAssertNil(profile.avatarUrl, "avatar_url is the one member the server may omit")
     }
 
@@ -265,9 +240,9 @@ final class APIv2ContractTests: XCTestCase {
     func testUpdateProfilePatchEncodesOmittedVersusNull() throws {
         var patch = APIv2ProfilePatch()
         patch.name = "Laura"
-        patch.subtitleMode = .always
+        patch.subtitleMode = "always"
         patch.subtitleLanguage = .clear
-        patch.maxPlaybackQuality = .set(.p2160)
+        patch.maxPlaybackQuality = .set("2160p")
         patch.autoSkipIntro = false
         patch.allowedLibraryIds = []
 
@@ -281,7 +256,7 @@ final class APIv2ContractTests: XCTestCase {
         XCTAssertEqual(object["max_playback_quality"] as? String, "2160p")
         XCTAssertEqual(object["auto_skip_intro"] as? Bool, false)
         XCTAssertEqual(object["allowed_library_ids"] as? [String], [])
-        for omitted in ["avatar", "pin", "is_child", "language", "quality_preference",
+        for omitted in ["avatar", "pin", "is_child", "quality_preference",
                         "preferred_metadata_language", "max_content_rating", "auto_skip_credits"] {
             XCTAssertNil(object[omitted], "\(omitted) must be absent, not null")
         }
@@ -354,11 +329,7 @@ final class APIv2ContractTests: XCTestCase {
         XCTAssertEqual(try entry("get_catalog_search_capabilities_ok").operationId, "getCatalogSearchCapabilities")
         let capabilities = try decoder.decode(APIv2CatalogSearchCapabilities.self,
                                               from: fixture("get_catalog_search_capabilities_ok"))
-        XCTAssertTrue(capabilities.isAvailable)
-        XCTAssertEqual(capabilities.provider, "meilisearch")
-        XCTAssertEqual(capabilities.resultWindowLimit, 1000)
         XCTAssertEqual(capabilities.peopleMediaScope, true)
-        XCTAssertEqual(capabilities.personPrefetch, true)
         XCTAssertEqual(capabilities.videoWithEpisodesScope, true)
 
         // Only revision, state and allowed are required: an unconfigured
@@ -371,14 +342,8 @@ final class APIv2ContractTests: XCTestCase {
             $0["state"] = "not_configured"
         }
         let minimal = try decoder.decode(APIv2CatalogSearchCapabilities.self, from: unconfigured)
-        XCTAssertNil(minimal.provider)
         XCTAssertNil(minimal.videoWithEpisodesScope)
-        XCTAssertFalse(minimal.isAvailable)
 
-        let denied = try Support.mutatedBody(named: "get_catalog_search_capabilities_ok", bundleClass: Self.self) {
-            $0["allowed"] = false
-        }
-        XCTAssertFalse(try decoder.decode(APIv2CatalogSearchCapabilities.self, from: denied).isAvailable)
         let missingAllowed = try Support.mutatedBody(named: "get_catalog_search_capabilities_ok", bundleClass: Self.self) {
             $0.removeValue(forKey: "allowed")
         }

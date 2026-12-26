@@ -77,23 +77,13 @@ enum APIv2AccountRole: APIv2StringEnum {
 struct APIv2Account: Decodable, Hashable, Sendable {
     let id: String
     let username: String
-    let email: String?
     let role: APIv2AccountRole
     let permissions: [String]?
-    let downloadAllowed: Bool
-    /// Present only while an administrator impersonates this account.
-    let impersonation: APIv2Impersonation?
     /// The account holds a temporary password an administrator set. Read
     /// from the account, not the session: right after the change it is
     /// false while the access token still carries the restriction. Absent
     /// from servers that predate it.
     var passwordChangeRequired: Bool? = nil
-}
-
-struct APIv2Impersonation: Decodable, Hashable, Sendable {
-    let active: Bool
-    let impersonatorUserId: String
-    let impersonatorUsername: String
 }
 
 // MARK: Progress
@@ -121,24 +111,6 @@ struct APIv2Page: Decodable, Hashable, Sendable {
 
 // MARK: Profiles
 
-enum APIv2AvatarSource: APIv2StringEnum {
-    case none
-    case preset
-    case upload
-    case unknown(String)
-
-    static let known: [String: Self] = ["none": .none, "preset": .preset, "upload": .upload]
-
-    var wireValue: String {
-        switch self {
-        case .none: return "none"
-        case .preset: return "preset"
-        case .upload: return "upload"
-        case .unknown(let value): return value
-        }
-    }
-}
-
 enum APIv2QualityPreference: APIv2StringEnum {
     case auto
     case unknown(String)
@@ -155,40 +127,6 @@ enum APIv2QualityPreference: APIv2StringEnum {
     }
 }
 
-enum APIv2SubtitleMode: APIv2StringEnum {
-    case auto
-    case always
-    case off
-    case unknown(String)
-
-    static let known: [String: Self] = ["auto": .auto, "always": .always, "off": .off]
-
-    var wireValue: String {
-        switch self {
-        case .auto: return "auto"
-        case .always: return "always"
-        case .off: return "off"
-        case .unknown(let value): return value
-        }
-    }
-}
-
-enum APIv2PlaybackQuality: APIv2StringEnum {
-    case p1080
-    case p2160
-    case unknown(String)
-
-    static let known: [String: Self] = ["1080p": .p1080, "2160p": .p2160]
-
-    var wireValue: String {
-        switch self {
-        case .p1080: return "1080p"
-        case .p2160: return "2160p"
-        case .unknown(let value): return value
-        }
-    }
-}
-
 /// A household profile (`GET /api/v2/profiles` rows, `PATCH` response).
 ///
 /// Every string member is always emitted; the empty string means "unset".
@@ -200,7 +138,6 @@ struct APIv2Profile: Decodable, Hashable, Sendable {
     let name: String
     let avatar: String
     @ArtworkURL var avatarUrl: String?
-    let avatarSource: APIv2AvatarSource?
     let hasPin: Bool
     let isChild: Bool
     let isPrimary: Bool
@@ -218,8 +155,6 @@ struct APIv2Profile: Decodable, Hashable, Sendable {
     /// requests and request discovery. Absent on a server that predates the
     /// switch, which means allowed.
     let requestsAllowed: Bool?
-    let createdAt: Date?
-    let updatedAt: Date
 }
 
 /// `GET /api/v2/profiles` response. Besides the rows, the envelope reports
@@ -267,20 +202,14 @@ struct APIv2ProfilePatch: Encodable, Sendable, Equatable {
     var requireAdvisoryAge: Bool?
     var requestsAllowed: Bool?
     var qualityPreference: APIv2QualityPreference?
-    var language: APIv2Patch<String> = .unchanged
     var preferredMetadataLanguage: APIv2Patch<String> = .unchanged
     var subtitleLanguage: APIv2Patch<String> = .unchanged
-    var subtitleMode: APIv2SubtitleMode?
+    var subtitleMode: String?
     var autoSkipIntro: Bool?
     var autoSkipCredits: Bool?
-    var autoSkipRecap: Bool?
-    var autoPlayNextPreview: Bool?
-    var showForcedSubtitles: Bool?
     var libraryRestrictionsEnabled: Bool?
     var allowedLibraryIds: [String]?
-    var maxPlaybackQuality: APIv2Patch<APIv2PlaybackQuality> = .unchanged
-
-    init() {}
+    var maxPlaybackQuality: APIv2Patch<String> = .unchanged
 
     // Wire keys are spelled out so the body is correct under any key strategy:
     // `.convertToSnakeCase` leaves an already-snake_case key untouched.
@@ -294,15 +223,11 @@ struct APIv2ProfilePatch: Encodable, Sendable, Equatable {
         case requireAdvisoryAge = "require_advisory_age"
         case requestsAllowed = "requests_allowed"
         case qualityPreference = "quality_preference"
-        case language
         case preferredMetadataLanguage = "preferred_metadata_language"
         case subtitleLanguage = "subtitle_language"
         case subtitleMode = "subtitle_mode"
         case autoSkipIntro = "auto_skip_intro"
         case autoSkipCredits = "auto_skip_credits"
-        case autoSkipRecap = "auto_skip_recap"
-        case autoPlayNextPreview = "auto_play_next_preview"
-        case showForcedSubtitles = "show_forced_subtitles"
         case libraryRestrictionsEnabled = "library_restrictions_enabled"
         case allowedLibraryIds = "allowed_library_ids"
         case maxPlaybackQuality = "max_playback_quality"
@@ -319,15 +244,11 @@ struct APIv2ProfilePatch: Encodable, Sendable, Equatable {
         try container.encodeIfPresent(requireAdvisoryAge, forKey: .requireAdvisoryAge)
         try container.encodeIfPresent(requestsAllowed, forKey: .requestsAllowed)
         try container.encodeIfPresent(qualityPreference, forKey: .qualityPreference)
-        try container.encodePatch(language, forKey: .language)
         try container.encodePatch(preferredMetadataLanguage, forKey: .preferredMetadataLanguage)
         try container.encodePatch(subtitleLanguage, forKey: .subtitleLanguage)
         try container.encodeIfPresent(subtitleMode, forKey: .subtitleMode)
         try container.encodeIfPresent(autoSkipIntro, forKey: .autoSkipIntro)
         try container.encodeIfPresent(autoSkipCredits, forKey: .autoSkipCredits)
-        try container.encodeIfPresent(autoSkipRecap, forKey: .autoSkipRecap)
-        try container.encodeIfPresent(autoPlayNextPreview, forKey: .autoPlayNextPreview)
-        try container.encodeIfPresent(showForcedSubtitles, forKey: .showForcedSubtitles)
         try container.encodeIfPresent(libraryRestrictionsEnabled, forKey: .libraryRestrictionsEnabled)
         try container.encodeIfPresent(allowedLibraryIds, forKey: .allowedLibraryIds)
         try container.encodePatch(maxPlaybackQuality, forKey: .maxPlaybackQuality)
@@ -430,7 +351,7 @@ extension UpdateProfileBody {
         var patch = APIv2ProfilePatch()
         patch.qualityPreference = qualityPreference.map(APIv2QualityPreference.init(wireValue:))
         if let subtitleLanguage { patch.subtitleLanguage = Self.languagePatch(subtitleLanguage) }
-        patch.subtitleMode = subtitleMode.map(APIv2SubtitleMode.init(wireValue:))
+        patch.subtitleMode = subtitleMode
         if let preferredMetadataLanguage {
             patch.preferredMetadataLanguage = Self.languagePatch(preferredMetadataLanguage)
         }

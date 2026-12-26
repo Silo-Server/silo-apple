@@ -214,8 +214,6 @@ extension Season {
         seasonNumber = season.seasonNumber
         isSpecials = false
         title = season.title
-        overview = nil
-        airDate = season.firstAirDate
         episodeCount = 0
         posterThumbhash = season.posterThumbhash
         userData = nil
@@ -344,7 +342,7 @@ struct SeasonGapMarker: Hashable {
     static func railItem(id: String, seasonNumber: Int) -> EpisodeListItem {
         EpisodeListItem(
             contentId: id, seasonNumber: seasonNumber, episodeNumber: 0, title: nil, overview: nil,
-            airDate: nil, runtime: nil, imdbId: nil, tmdbId: nil, tvdbId: nil,
+            airDate: nil, runtime: nil,
             stillUrl: nil, stillThumbhash: nil, userData: nil, files: nil
         )
     }

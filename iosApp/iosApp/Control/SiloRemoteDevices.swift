@@ -24,7 +24,7 @@ final class SiloRemoteDevices {
     @ObservationIgnored private var anchor = ContinuousClock.now
     @ObservationIgnored private var pacer: Task<Void, Never>?
     /// The group's leader, and how this screen keeps up with it.
-    @ObservationIgnored private var leader: (id: String, session: String?, file: String?)?
+    @ObservationIgnored private(set) var leader: (id: String, session: String?, file: String?)?
     @ObservationIgnored private var line = SiloRemoteLine()
     @ObservationIgnored private var following = SiloRemoteFollowing()
     /// What this screen last told the server: its line while it plays, its
@@ -249,9 +249,6 @@ final class SiloRemoteDevices {
     /// The server has Remote and this profile may use it.
     var isAvailable: Bool { snapshot != nil }
 
-    /// Internal for tests.
-    var followsAnyone: Bool { leader != nil }
-
     /// A player is open here or about to be.
     var hasPlayer: Bool { joining != nil || router?.presentedPlayer != nil }
 
@@ -372,7 +369,7 @@ final class SiloRemoteDevices {
     }
 
     private func source(in snapshot: SiloRemoteSnapshot) -> SiloRemoteDevice? {
-        guard let selected = snapshot.selectedDevice(selection, preferredSession: nil) else { return nil }
+        guard let selected = snapshot.selectedDevice(selection) else { return nil }
         return snapshot.sources.first { $0.id == selected.id || ($0.groupId != nil && $0.groupId == selected.groupId) }
     }
 

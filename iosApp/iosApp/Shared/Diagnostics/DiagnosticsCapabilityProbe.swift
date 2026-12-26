@@ -19,20 +19,6 @@ enum DiagnosticsCapabilityProbe {
         let channels: Int?
     }
 
-    struct AudioOutputSnapshot: Equatable {
-        let outputs: [DiagnosticsJSONValue]
-        let passthrough: DiagnosticsJSONValue
-        let suppressions: DiagnosticsJSONValue
-
-        var jsonValue: DiagnosticsJSONValue {
-            .object([
-                "outputs": .array(outputs),
-                "passthrough": passthrough,
-                "suppressions": suppressions,
-            ])
-        }
-    }
-
     static func snapshot(
         displayCapabilities: ApplePlaybackDisplayCapabilities = .probe(),
         videoCapabilityMode requestedMode: AppleDecodeCapabilities.StreamingVideoCapabilityMode? = nil
@@ -48,7 +34,7 @@ enum DiagnosticsCapabilityProbe {
         )
     }
 
-    internal static func audioOutputSnapshot() -> AudioOutputSnapshot {
+    internal static func audioOutputSnapshot() -> DiagnosticsJSONValue {
         let outputs = AVAudioSession.sharedInstance().currentRoute.outputs.map {
             AudioRouteOutput(
                 portType: $0.portType.rawValue,
@@ -59,9 +45,9 @@ enum DiagnosticsCapabilityProbe {
         return audioOutputSnapshot(outputs: outputs)
     }
 
-    internal static func audioOutputSnapshot(outputs: [AudioRouteOutput]) -> AudioOutputSnapshot {
-        AudioOutputSnapshot(
-            outputs: outputs.map { output in
+    internal static func audioOutputSnapshot(outputs: [AudioRouteOutput]) -> DiagnosticsJSONValue {
+        .object([
+            "outputs": .array(outputs.map { output in
                 var payload: [String: DiagnosticsJSONValue] = [
                     "type": .string(output.portType),
                     "uid_hash": .string(hashedRouteUID(output.rawUID)),
@@ -70,10 +56,10 @@ enum DiagnosticsCapabilityProbe {
                     payload["channels"] = .int(channels)
                 }
                 return .object(payload)
-            },
-            passthrough: .string("unknown"),
-            suppressions: .string("not_collected")
-        )
+            }),
+            "passthrough": .string("unknown"),
+            "suppressions": .string("not_collected"),
+        ])
     }
 
     private static func displaySnapshot(_ capabilities: ApplePlaybackDisplayCapabilities) -> DiagnosticsJSONValue {

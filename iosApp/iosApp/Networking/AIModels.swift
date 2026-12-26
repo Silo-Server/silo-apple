@@ -144,9 +144,7 @@ struct DownloadedSubtitle: Identifiable, Equatable {
     /// Stored format (`srt`/`subrip`/`ass`/`ssa`/`webvtt`/`vtt`/`pgs`/…).
     let format: String
     let releaseName: String
-    let score: Double?
     let hearingImpaired: Bool?
-    let createdAt: String?
     /// The stored timing correction every delivery path applies.
     let timing: SubtitleTiming
     /// The latest sync job, when the row was ever synced.
@@ -160,9 +158,7 @@ struct DownloadedSubtitle: Identifiable, Equatable {
         language: String = "",
         format: String = "",
         releaseName: String = "",
-        score: Double? = nil,
         hearingImpaired: Bool? = nil,
-        createdAt: String? = nil,
         timing: SubtitleTiming = .identity,
         sync: SubtitleSyncJob? = nil
     ) {
@@ -172,9 +168,7 @@ struct DownloadedSubtitle: Identifiable, Equatable {
         self.language = language
         self.format = format
         self.releaseName = releaseName
-        self.score = score
         self.hearingImpaired = hearingImpaired
-        self.createdAt = createdAt
         self.timing = timing
         self.sync = sync
     }

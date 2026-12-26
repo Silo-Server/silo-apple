@@ -108,33 +108,32 @@ final class StandardAppLanguageSystem: AppLanguageSystem {
     ///   none). Without a baseline Silo only owns the value by writing it, so
     ///   that record is from the write.
     nonisolated static func deviceLanguages(
-        defaults: UserDefaults = .standard,
         global: [String]? = UserDefaults.standard.persistentDomain(forName: UserDefaults.globalDomain)?["AppleLanguages"] as? [String]
     ) -> [String] {
-        guard let ledger = storedLedger(defaults), storedAppValue(defaults) == [ledger.applied] else {
+        guard let ledger = storedLedger(), storedAppValue() == [ledger.applied] else {
             return Locale.preferredLanguages
         }
         if let baseline = ledger.baseline { return baseline }
         if let global, !global.isEmpty { return global }
-        return defaults.stringArray(forKey: deviceListKey) ?? []
+        return UserDefaults.standard.stringArray(forKey: deviceListKey) ?? []
     }
 
-    private nonisolated static func storedAppValue(_ defaults: UserDefaults) -> [String]? {
-        Bundle.main.bundleIdentifier.flatMap { defaults.persistentDomain(forName: $0)?[key] as? [String] }
+    private nonisolated static func storedAppValue() -> [String]? {
+        Bundle.main.bundleIdentifier.flatMap { UserDefaults.standard.persistentDomain(forName: $0)?[key] as? [String] }
     }
 
-    private nonisolated static func storedLedger(_ defaults: UserDefaults) -> AppLanguageLedger? {
-        defaults.data(forKey: ledgerKey).flatMap { try? JSONDecoder().decode(AppLanguageLedger.self, from: $0) }
+    private nonisolated static func storedLedger() -> AppLanguageLedger? {
+        UserDefaults.standard.data(forKey: ledgerKey).flatMap { try? JSONDecoder().decode(AppLanguageLedger.self, from: $0) }
     }
 
-    var appValue: [String]? { Self.storedAppValue(defaults) }
+    var appValue: [String]? { Self.storedAppValue() }
 
     var effectiveList: [String] {
         defaults.stringArray(forKey: Self.key) ?? Locale.preferredLanguages
     }
 
     var ledger: AppLanguageLedger? {
-        get { Self.storedLedger(defaults) }
+        get { Self.storedLedger() }
         set {
             if let newValue, let data = try? JSONEncoder().encode(newValue) {
                 defaults.set(data, forKey: Self.ledgerKey)
@@ -372,14 +371,6 @@ final class AppLanguagePreferences {
 
     var selectedLabel: LocalizedStringResource {
         currentChoice?.tag.map { .verbatim(AppLanguage.endonym($0)) } ?? Self.matchDeviceLabel
-    }
-
-    /// Footer text for the picker.
-    var footer: LocalizedStringResource {
-        if let stored = currentChoice?.tag, AppLanguage.match(stored, shipped: shipped) == nil {
-            return .settingsAppLanguageUnshippedFooter(AppLanguage.endonym(stored))
-        }
-        return .settingsAppLanguageFooter
     }
 
     /// Saves the profile's language (nil: Match Device) and clears this

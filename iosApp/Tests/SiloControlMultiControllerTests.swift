@@ -467,22 +467,6 @@ final class SiloControlMultiControllerTests: XCTestCase {
         XCTAssertEqual(try roundTrip(.handoffOffer(offer)), .handoffOffer(offer))
     }
 
-    #if os(tvOS)
-    // MARK: - Standby screen
-
-    func testStandbyLabelCountsOtherWaitingControllers() {
-        XCTAssertEqual(TVControlStandbyState(controllerName: "Sam's Pixel").controllerLabel, "Sam's Pixel")
-        XCTAssertEqual(
-            TVControlStandbyState(controllerName: "Sam's Pixel", otherControllerCount: 1).controllerLabel,
-            "Sam's Pixel and 1 other device"
-        )
-        XCTAssertEqual(
-            TVControlStandbyState(controllerName: nil, otherControllerCount: 2).controllerLabel,
-            "iPhone and 2 other devices"
-        )
-    }
-    #endif
-
     // MARK: - Helpers
 
     private func summary(
@@ -634,38 +618,37 @@ extension SiloControlMultiControllerTests {
         let other = device("b", "other", content: "documentary", file: "99")
         let stopped = roster(idle, other)
         let previous = roster(a, other).selection(for: a)
-        XCTAssertNil(stopped.selectedDevice(previous, preferredSession: "old"))
-        XCTAssertNil(stopped.selectedDevice(nil, preferredSession: "old"))
-        XCTAssertEqual(stopped.selectedDevice(nil, preferredSession: nil)?.id, "b")
+        XCTAssertNil(stopped.selectedDevice(previous))
+        XCTAssertEqual(stopped.selectedDevice(nil)?.id, "b")
         XCTAssertEqual(roster(device("a", "next", content: "episode", file: "7"), other)
-            .selectedDevice(previous, preferredSession: "old")?.id, "a")
+            .selectedDevice(previous)?.id, "a")
 
         let ready = roster(a, device("b", nil), device("c", nil))
         let move = SiloRemoteOperation(action: "move", sourceId: "a", sessionId: "old", targetIds: ["b"])
         let moving = ready.selection(for: a, pending: move)
         let moved = device("b", "new")
-        XCTAssertNil(roster(idle, device("b", nil)).selectedDevice(moving, preferredSession: nil))
-        XCTAssertEqual(roster(idle, moved).selectedDevice(moving, preferredSession: nil)?.id, "b")
-        XCTAssertEqual(roster(moved).selectedDevice(ready.selection(for: a), preferredSession: nil)?.id, "b")
+        XCTAssertNil(roster(idle, device("b", nil)).selectedDevice(moving))
+        XCTAssertEqual(roster(idle, moved).selectedDevice(moving)?.id, "b")
+        XCTAssertEqual(roster(moved).selectedDevice(ready.selection(for: a))?.id, "b")
         let stop = SiloRemoteOperation(action: "stop_all", sourceId: "a", sessionId: "old")
-        XCTAssertNil(roster(moved).selectedDevice(ready.selection(for: a, pending: stop), preferredSession: nil))
-        XCTAssertNil(roster(device("c", "new")).selectedDevice(moving, preferredSession: nil))
-        XCTAssertNil(roster(device("b", "new", file: "43")).selectedDevice(moving, preferredSession: nil))
+        XCTAssertNil(roster(moved).selectedDevice(ready.selection(for: a, pending: stop)))
+        XCTAssertNil(roster(device("c", "new")).selectedDevice(moving))
+        XCTAssertNil(roster(device("b", "new", file: "43")).selectedDevice(moving))
         // Another TV plays something else, or the same title for itself.
         for busy in [other, device("c", "second")] {
             let c = SiloRemoteDevice(id: "c", name: "c", platform: "tvos", sessionId: "c", contentId: busy.contentId,
                                      fileId: busy.fileId, position: nil, paused: nil, groupId: nil, leader: nil)
-            XCTAssertEqual(roster(idle, moved, c).selectedDevice(moving, preferredSession: nil)?.id, "b")
-            XCTAssertNil(roster(idle, device("b", nil), c).selectedDevice(moving, preferredSession: nil), "still on its way")
-            XCTAssertNil(roster(idle, moved, c).selectedDevice(nil, preferredSession: nil), "the viewer chooses")
+            XCTAssertEqual(roster(idle, moved, c).selectedDevice(moving)?.id, "b")
+            XCTAssertNil(roster(idle, device("b", nil), c).selectedDevice(moving), "still on its way")
+            XCTAssertNil(roster(idle, moved, c).selectedDevice(nil), "the viewer chooses")
         }
         // An existing independent session is not a move, even on the exact same file.
-        XCTAssertNil(roster(moved).selectedDevice(roster(a, moved).selection(for: a), preferredSession: nil))
+        XCTAssertNil(roster(moved).selectedDevice(roster(a, moved).selection(for: a)))
 
         let group = roster(device("a", "old", group: "g"), device("b", "new", group: "g", leader: true))
-        XCTAssertEqual(group.selectedDevice(previous, preferredSession: nil)?.id, "a")
+        XCTAssertEqual(group.selectedDevice(previous)?.id, "a")
         let member = group.selection(for: group.devices[0])
-        XCTAssertEqual(roster(idle, moved).selectedDevice(member, preferredSession: nil)?.id, "b")
+        XCTAssertEqual(roster(idle, moved).selectedDevice(member)?.id, "b")
     }
 
     /// The command does not say which group it is for.

@@ -52,8 +52,7 @@ enum AccountScopedKeyAdoption {
         localAccountId: String,
         profileId: String,
         suffix: String? = nil,
-        defaults: SharedDefaults,
-        legacyOwner: LegacyOwner = LegacyLocalDataOwner.localAccountId(forServer:)
+        defaults: SharedDefaults
     ) -> String {
         let key = key(prefix, serverId: serverId, localAccountId: localAccountId, profileId: profileId, suffix: suffix)
         adoptValue(
@@ -61,8 +60,7 @@ enum AccountScopedKeyAdoption {
             to: key,
             serverId: serverId,
             localAccountId: localAccountId,
-            defaults: defaults,
-            legacyOwner: legacyOwner
+            defaults: defaults
         )
         return key
     }
@@ -87,31 +85,28 @@ enum AccountScopedKeyAdoption {
     /// Moves the value under `legacyKey` to `key` when `localAccountId` owns
     /// `serverId`'s old data and `key` holds nothing. The old key is deleted
     /// only after the copy reads back; a failed copy leaves both as they
-    /// were, and the next read tries again. Returns whether a value moved.
-    @discardableResult
+    /// were, and the next read tries again.
     static func adoptValue(
         from legacyKey: String,
         to key: String,
         serverId: String,
         localAccountId: String,
-        defaults: SharedDefaults,
-        legacyOwner: LegacyOwner = LegacyLocalDataOwner.localAccountId(forServer:)
-    ) -> Bool {
+        defaults: SharedDefaults
+    ) {
         // The owner check comes before any read of the old key, and costs no
         // defaults read for every other account.
         guard legacyKey != key,
-              legacyOwner(serverId) == localAccountId,
+              LegacyLocalDataOwner.localAccountId(forServer: serverId) == localAccountId,
               !defaults.containsObject(forKey: key),
-              let value = defaults.object(forKey: legacyKey) else { return false }
+              let value = defaults.object(forKey: legacyKey) else { return }
         defaults.setObject(value, forKey: key)
         guard let copied = defaults.object(forKey: key) as? NSObject,
               let original = value as? NSObject,
               copied.isEqual(original) else {
             defaults.removeObject(forKey: key)
-            return false
+            return
         }
         defaults.removeObject(forKey: legacyKey)
-        return true
     }
 
     // MARK: - Purge
@@ -134,24 +129,21 @@ enum AccountScopedKeyAdoption {
     /// data. When `url` already exists, everything in `legacy` it lacks
     /// moves in, directory by directory; where both hold the same file, the
     /// new one stays and the old one is deleted, since nothing reads the old
-    /// place for this account again. An emptied `legacy` is removed. Returns
-    /// false when something `url` lacks could not move.
-    @discardableResult
+    /// place for this account again. An emptied `legacy` is removed.
     static func adoptDirectory(
         from legacy: URL,
         to url: URL,
         serverId: String,
-        localAccountId: String,
-        fileManager: FileManager = .default,
-        legacyOwner: LegacyOwner = LegacyLocalDataOwner.localAccountId(forServer:)
-    ) -> Bool {
+        localAccountId: String
+    ) {
+        let fileManager = FileManager.default
         guard legacy.standardizedFileURL.path != url.standardizedFileURL.path,
-              legacyOwner(serverId) == localAccountId,
-              fileManager.fileExists(atPath: legacy.path) else { return true }
-        return merge(legacy, into: url, fileManager: fileManager)
+              LegacyLocalDataOwner.localAccountId(forServer: serverId) == localAccountId,
+              fileManager.fileExists(atPath: legacy.path) else { return }
+        merge(legacy, into: url, fileManager: fileManager)
     }
 
-    private static func merge(_ source: URL, into destination: URL, fileManager: FileManager) -> Bool {
+    private static func merge(_ source: URL, into destination: URL, fileManager: FileManager) {
         var destinationIsDirectory: ObjCBool = false
         guard fileManager.fileExists(atPath: destination.path, isDirectory: &destinationIsDirectory) else {
             do {
@@ -160,38 +152,34 @@ enum AccountScopedKeyAdoption {
                     withIntermediateDirectories: true
                 )
                 try fileManager.moveItem(at: source, to: destination)
-                return true
             } catch {
                 // Created meanwhile: merge into it instead.
-                guard fileManager.fileExists(atPath: destination.path) else { return false }
-                return merge(source, into: destination, fileManager: fileManager)
+                guard fileManager.fileExists(atPath: destination.path) else { return }
+                merge(source, into: destination, fileManager: fileManager)
             }
+            return
         }
         var sourceIsDirectory: ObjCBool = false
-        guard fileManager.fileExists(atPath: source.path, isDirectory: &sourceIsDirectory) else { return true }
+        guard fileManager.fileExists(atPath: source.path, isDirectory: &sourceIsDirectory) else { return }
         switch (sourceIsDirectory.boolValue, destinationIsDirectory.boolValue) {
         case (false, false):
             // The same file in both places: the new copy wins.
             try? fileManager.removeItem(at: source)
-            return true
+            return
         case (true, true):
             break
         default:
             // A file where the other place has a directory: nothing merges.
-            return true
+            return
         }
-        guard let children = try? fileManager.contentsOfDirectory(at: source, includingPropertiesForKeys: nil) else {
-            return false
-        }
-        var complete = true
+        guard let children = try? fileManager.contentsOfDirectory(at: source, includingPropertiesForKeys: nil) else { return }
         for child in children {
             let target = destination.appendingPathComponent(child.lastPathComponent)
-            complete = merge(child, into: target, fileManager: fileManager) && complete
+            merge(child, into: target, fileManager: fileManager)
         }
         if (try? fileManager.contentsOfDirectory(atPath: source.path))?.isEmpty == true {
             try? fileManager.removeItem(at: source)
         }
-        return complete
     }
 }
 

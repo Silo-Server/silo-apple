@@ -308,10 +308,6 @@ struct CompanionPairingCard: View {
     }
 
     /// "Continue — 3 accounts".
-    static func continueTitle(count: Int) -> String {
-        AppLanguage.string(continueTitleResource(count: count))
-    }
-
     static func continueTitleResource(count: Int) -> LocalizedStringResource {
         count == 0 ? LocalizedStringResource.companionContinue : .companionContinueCount(count)
     }

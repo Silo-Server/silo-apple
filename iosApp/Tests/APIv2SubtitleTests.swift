@@ -90,14 +90,14 @@ final class APIv2SubtitleTests: XCTestCase {
                 do { _ = try await api.createSubtitle(body, auth: auth); XCTFail("Accepted empty job ID") }
                 catch SubtitleCreationError.outcomeUnknown { }
                 let count = stub.requests.count
-                do { try await api.cancelSubtitleJob(id: id); XCTFail("Dispatched empty job ID") }
+                do { try await api.cancelSubtitleJob(id: id, auth: auth); XCTFail("Dispatched empty job ID") }
                 catch APIv2Error.invalidSubtitleResponse { }
                 XCTAssertEqual(stub.requests.count, count)
             } else {
                 let created = try await api.createSubtitle(body, auth: auth)
-                XCTAssertEqual(created.job.id, id)
+                XCTAssertEqual(created.id, id)
                 stub.reply(204, "")
-                try await api.cancelSubtitleJob(id: id)
+                try await api.cancelSubtitleJob(id: id, auth: auth)
                 let request = try XCTUnwrap(stub.requests.last)
                 let components = try XCTUnwrap(URLComponents(url: XCTUnwrap(request.url), resolvingAgainstBaseURL: false))
                 XCTAssertNil(components.query)
@@ -281,8 +281,8 @@ final class APIv2SubtitleTests: XCTestCase {
         let auth = try await owner(tokens)
         stub.reply(202, Self.receipt())
         let created = try await ai.translateSubtitle(Self.translate(), auth: auth)
-        XCTAssertEqual(created.job.id, "77")
-        XCTAssertEqual(created.job.mediaFileId, 42)
+        XCTAssertEqual(created.id, "77")
+        XCTAssertEqual(created.mediaFileId, 42)
         let request = try XCTUnwrap(stub.requests.first)
         XCTAssertEqual(request.method, "POST")
         XCTAssertEqual(request.path, "/api/v2/subtitles/ai/translate")
@@ -300,8 +300,7 @@ final class APIv2SubtitleTests: XCTestCase {
         stub.reply(202, Self.receipt(Self.aiJob(kind: "transcribe", sourceIndex: -1), attached: true))
         let transcribe = TranslateSubtitleBody(mediaFileId: 42, kind: .transcribe, sourceIndex: -1, sourceLanguage: nil,
                                                targetLanguage: nil, sessionId: "session-1", startPosition: 0)
-        let live = try await ai.translateSubtitle(transcribe, auth: auth)
-        XCTAssertTrue(live.liveDeliveryAttached)
+        _ = try await ai.translateSubtitle(transcribe, auth: auth)
         let liveBody = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(stub.requests.first?.body)) as? [String: Any])
         XCTAssertEqual(liveBody["source_language"] as? String, "")
         XCTAssertEqual(liveBody["target_language"] as? String, "")
@@ -798,7 +797,6 @@ final class APIv2SubtitleTests: XCTestCase {
         XCTAssertTrue(states[1].isExternal)
         XCTAssertNil(states[1].storedSubtitleId)
         let job = try XCTUnwrap(states[1].sync)
-        XCTAssertNil(job.subtitleId)
         XCTAssertEqual(job.phase, "analyzing")
         XCTAssertEqual(job.progress, 0.4)
         XCTAssertTrue(job.isInProgress)
@@ -1049,7 +1047,6 @@ final class APIv2SubtitleTests: XCTestCase {
         let response = try HTTPClient.makeJSONDecoder().decode(APIv2SubtitleSearchResponse.self,
             from: fixture("subtitles_search_partial")).playerValue
         XCTAssertEqual(response.results.first?.id, "opaque-result")
-        XCTAssertNil(response.results.first?.uploadDate)
         XCTAssertEqual(response.warnings, ["One or more subtitle providers could not complete the search."])
         assertDecodingFails(APIv2SubtitleSearchResponse.self, from: Data(#"{"results":null,"warnings":[]}"#.utf8),
                             "results must be an array")

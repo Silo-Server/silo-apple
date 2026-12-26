@@ -768,7 +768,7 @@ final class LiveTVStreamTests: XCTestCase {
     }
 
     func testPausedStreamKeepsOtherPlayersFromReleasingAudioUntilClosed() async {
-        let other = AetherAudioSessionOwnership.Claim()
+        let other = AetherAudioSessionOwnership.Claim(isHoldingAudio: { true })
         let stream = LiveTVStreamPlayer { throw CancellationError() }
         var channel = LiveTVChannel(id: "live", name: "Cinema")
         channel.mode = "live"

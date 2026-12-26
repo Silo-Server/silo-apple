@@ -170,7 +170,6 @@ struct SignInTVView: View {
 /// finds the saved server with that verified identity, or offers to add it
 /// from the link's address, then shows the approval card.
 struct DeviceLinkApprovalView: View {
-    @Environment(\.locale) private var locale
     let link: DeviceApprovalLink
     /// Add the server (prefilled) and come back to the link after signing in.
     var onAddServer: (String) -> Void

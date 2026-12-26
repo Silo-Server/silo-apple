@@ -710,6 +710,33 @@ final class AccountSessionPersistenceTests: XCTestCase {
     }
 
     @MainActor
+    func testRestartRestoresTheSavedServerAndItsRotatedProfileSession() async throws {
+        let h = try await lifecycleHarness()
+        defer { _ = try? h.accounts.removeServer("server") }
+        let original = try XCTUnwrap(h.auth.activeAccount)
+        try await rotateAccessToken(to: "rotated", in: h.store)
+
+        // Resolve the server from the persisted registry, as cold launch does.
+        let store = TokenStore(keychain: h.keys, defaults: h.defaults)
+        let registry = ServerRegistry(defaults: h.defaults, keychain: h.keys,
+            launchPreferences: ProfileLaunchPreferences(defaults: h.defaults),
+            tokenStore: store, httpClient: HTTPClient(session: h.stub.makeSession(), tokenStore: store))
+        let server = try XCTUnwrap(registry.activeServer)
+        XCTAssertEqual(server.id, original.serverId)
+        XCTAssertEqual(server.url, original.origin)
+        let signedIn = await store.hasAccessTokenForActiveServer(serverId: server.id)
+        XCTAssertTrue(signedIn)
+        let request = try await store.captureRequestAuth(expected: HTTPRequestIdentity(
+            serverId: server.id, serverURL: server.url, profileId: "profile",
+            clientFamily: "apple", localAccountId: original.localAccountId))
+        XCTAssertEqual(request.accessToken, "rotated")
+        XCTAssertEqual(request.refreshToken, "refresh-two")
+        XCTAssertEqual(request.profileToken, "proof")
+        let epoch = await store.getOrCreateAccountEpoch()
+        XCTAssertEqual(epoch, original.epoch?.uuidString)
+    }
+
+    @MainActor
     func testRemovingLastServerSurvivesRestartAndReaddingRequiresLogin() async throws {
         let h = try await lifecycleHarness()
         let removed = await h.registry.remove(serverId: "server")
@@ -741,9 +768,8 @@ final class AccountSessionPersistenceTests: XCTestCase {
         let h = try await lifecycleHarness()
         XCTAssertNotNil(h.registry.addOrUpdate(ServerEntry(id: "fallback", url: "https://fallback.example",
             fetchedName: nil, lastUsedAt: .distantPast)))
-        let before = await h.store.captureAccountInstallationExpectation()
-        try await h.store.installAccountSessionForServer(serverID: "fallback", origin: "https://fallback.example",
-            accessToken: "fallback-access", refreshToken: "fallback-refresh", accountID: "34", expected: before)
+        _ = try h.accounts.saveSignIn(serverId: "fallback", origin: "https://fallback.example", serverUserId: "34",
+            username: nil, accessToken: "fallback-access", refreshToken: "fallback-refresh", replacingOtherAccounts: true)
         let removed = await h.registry.remove(serverId: "server")
         XCTAssertTrue(removed)
         XCTAssertEqual(h.registry.activeServerId, "fallback")
@@ -776,16 +802,11 @@ final class AccountSessionPersistenceTests: XCTestCase {
                                                               accountID: "12").account
         await store.setProfileId("profile")
         _ = await store.setProfileToken("proof")
-        for explicit in [false, true] {
-            let expected = await store.captureAccountInstallationExpectation()
+        for replacing in [false, true] {
+            let expected = await store.refreshAccountIdentity()
             do {
-                if explicit {
-                    try await store.installAccountSessionForServer(serverID: "server", origin: original.origin,
-                        accessToken: "rejected", refreshToken: "new-refresh", accountID: "34", expected: expected)
-                } else {
-                    try await store.installAccountSession(accessToken: "rejected", refreshToken: "new-refresh",
-                        accountID: "34", replacingOtherAccounts: false, expectedAccount: expected.account)
-                }
+                try await store.installAccountSession(accessToken: "rejected", refreshToken: "new-refresh",
+                    accountID: "34", replacingOtherAccounts: replacing, expectedAccount: expected)
                 XCTFail("Sign-in succeeded without selecting the new viewer")
             } catch AccountStoreError.writeFailed {}
             XCTAssertEqual(accounts.selection()?.localAccountId, original.id)
@@ -798,24 +819,6 @@ final class AccountSessionPersistenceTests: XCTestCase {
                 XCTAssertEqual(auth?.profileToken, "proof")
             }
         }
-    }
-
-    func testRefreshingInactiveServerDoesNotClearActiveProfile() async throws {
-        let (store, _, _, accounts) = try await harness()
-        defer { _ = try? accounts.removeServer("server"); _ = try? accounts.removeServer("other") }
-        try await store.installAccountSession(accessToken: "current", refreshToken: "current-refresh", accountID: "12")
-        await store.setProfileId("profile")
-        _ = await store.setProfileToken("active-proof")
-        let other = try accounts.saveSignIn(serverId: "other", origin: "https://other.example", serverUserId: "34",
-            username: nil, accessToken: "old", refreshToken: "old-refresh", replacingOtherAccounts: false).account
-        XCTAssertTrue(accounts.setProfileToken("other-proof", for: other.id, onServer: "other"))
-        let expected = await store.captureAccountInstallationExpectation()
-        try await store.installAccountSessionForServer(serverID: "other", origin: other.origin, accessToken: "new",
-                                                      refreshToken: "new-refresh", accountID: "34", expected: expected)
-        XCTAssertNil(try accounts.checkedProfileToken(for: other.id, onServer: "other"))
-        let capture = await store.captureOrdinaryRequestAuth()
-        XCTAssertEqual(capture?.profileId, "profile")
-        XCTAssertEqual(capture?.profileToken, "active-proof")
     }
 
     func testFailedInstallationPreservesBlockedServer() async throws {
@@ -862,32 +865,25 @@ final class AccountSessionPersistenceTests: XCTestCase {
             return false
         })
         await store.switchActiveServer(serverId: "server")
-        for explicit in [false, true] {
-            let expected = await store.captureAccountInstallationExpectation()
-            do {
-                if explicit {
-                    try await store.installAccountSessionForServer(serverID: "server", origin: "https://session.example",
-                        accessToken: "rejected", refreshToken: "rejected-refresh", accountID: "12", expected: expected)
-                } else {
-                    try await store.installAccountSession(accessToken: "rejected", refreshToken: "rejected-refresh",
-                                                          accountID: "12", expectedAccount: expected.account)
-                }
-                XCTFail("A stale proof survived sign-in")
-            } catch AccountStoreError.writeFailed {}
-            XCTAssertEqual(try accounts.account(login.account.id, onServer: "server")?.credentials, login.account.credentials)
-            XCTAssertEqual(accounts.selection()?.localAccountId, login.account.id)
-            let access = await store.getAccessToken()
-            let profile = await store.getProfileId()
-            let proof = await store.getProfileToken()
-            XCTAssertEqual(access, "original")
-            XCTAssertEqual(profile, "profile")
-            XCTAssertEqual(proof, "proof")
-        }
-        let reopened = await restarted(keys, defaults)
-        let proof = await reopened.getProfileToken()
-        let access = await reopened.getAccessToken()
-        XCTAssertEqual(proof, "proof")
+        let expected = await store.refreshAccountIdentity()
+        do {
+            try await store.installAccountSession(accessToken: "rejected", refreshToken: "rejected-refresh",
+                                                  accountID: "12", expectedAccount: expected)
+            XCTFail("A stale proof survived sign-in")
+        } catch AccountStoreError.writeFailed {}
+        XCTAssertEqual(try accounts.account(login.account.id, onServer: "server")?.credentials, login.account.credentials)
+        XCTAssertEqual(accounts.selection()?.localAccountId, login.account.id)
+        let access = await store.getAccessToken()
+        let profile = await store.getProfileId()
+        let proof = await store.getProfileToken()
         XCTAssertEqual(access, "original")
+        XCTAssertEqual(profile, "profile")
+        XCTAssertEqual(proof, "proof")
+        let reopened = await restarted(keys, defaults)
+        let reopenedProof = await reopened.getProfileToken()
+        let reopenedAccess = await reopened.getAccessToken()
+        XCTAssertEqual(reopenedProof, "proof")
+        XCTAssertEqual(reopenedAccess, "original")
     }
 
     func testDelayedLoginInstallRejectsSameAccountReloginInsideActor() async throws {
@@ -908,62 +904,14 @@ final class AccountSessionPersistenceTests: XCTestCase {
         XCTAssertEqual(persisted, "new-login")
     }
 
-    func testReceiverExpectationFencesSwitchAwayAndBackAndConsumesSuccess() async throws {
-        let (store, _, _, accounts) = try await harness()
-        let expected = await store.captureAccountInstallationExpectation()
-        await store.switchActiveServer(serverId: "other")
-        await store.switchActiveServer(serverId: "server")
-        do {
-            try await store.installAccountSessionForServer(serverID: "candidate", origin: "https://candidate.example",
-                accessToken: "delayed", refreshToken: "delayed-refresh", accountID: "12", expected: expected)
-            XCTFail("Changed owner accepted")
-        } catch HTTPError.requestIdentityChanged {}
-        let fresh = await store.captureAccountInstallationExpectation()
-        try await store.installAccountSessionForServer(serverID: "candidate", origin: "https://candidate.example",
-            accessToken: "new", refreshToken: "new-refresh", accountID: "12", expected: fresh)
-        let active = await store.getActiveServerId()
-        XCTAssertEqual(active, "server", "Persisting an explicit candidate does not retarget active credentials")
-        do {
-            try await store.installAccountSessionForServer(serverID: "candidate", origin: "https://candidate.example",
-                accessToken: "duplicate", refreshToken: "duplicate-refresh", accountID: "12", expected: fresh)
-            XCTFail("Successful installation must consume its expectation")
-        } catch HTTPError.requestIdentityChanged {}
-        let value = try XCTUnwrap(accounts.accounts(onServer: "candidate").first)
-        XCTAssertEqual(value.accessToken, "new")
-    }
-
-    func testTemporaryHandoffCannotReplaceNewerLogin() async throws {
+    func testSigningInAsAnotherAccountClearsTheProfileProof() async throws {
         let (store, _, _, _) = try await harness()
-        let expected = await store.captureAccountInstallationExpectation()
-        try await store.installAccountSession(accessToken: "new-login", refreshToken: "new-refresh", accountID: "12")
-        let scope = TemporaryAuthScope(serverId: "candidate", serverURL: "https://candidate.example",
-            accessToken: "temporary", refreshToken: "temporary-refresh", profileId: "profile",
-            profileToken: "proof", controllerDeviceId: "controller", expiresAt: Date().addingTimeInterval(600))
-        let installed = await store.beginTemporaryScope(scope, expected: expected)
-        XCTAssertNil(installed)
-        let current = await store.getAccessToken()
-        XCTAssertEqual(current, "new-login")
-    }
-
-    func testReceiverInitialSetupAndExistingProfileProofBoundary() async throws {
-        let (store, keys, defaults, _) = try await harness()
         try await store.installAccountSession(accessToken: "old", refreshToken: "old-refresh", accountID: "12")
         await store.setProfileId("old-profile")
         _ = await store.setProfileToken("old-proof")
-        let expected = await store.captureAccountInstallationExpectation()
-        try await store.installAccountSessionForServer(serverID: "server", origin: "https://session.example",
-            accessToken: "new", refreshToken: "new-refresh", accountID: "13", expected: expected)
+        try await store.installAccountSession(accessToken: "new", refreshToken: "new-refresh", accountID: "13")
         let proof = await store.getProfileToken()
         XCTAssertNil(proof)
-        let fresh = TokenStore(keychain: keys, defaults: defaults)
-        let blankExpected = await fresh.captureAccountInstallationExpectation()
-        XCTAssertNil(blankExpected.account)
-        try await fresh.installAccountSessionForServer(serverID: "candidate", origin: "https://candidate.example",
-            accessToken: "setup", refreshToken: "setup-refresh", accountID: "14", expected: blankExpected)
-        await fresh.setServerUrl("https://candidate.example")
-        await fresh.switchActiveServer(serverId: "candidate")
-        let access = await fresh.getAccessToken()
-        XCTAssertEqual(access, "setup")
     }
 
     @MainActor

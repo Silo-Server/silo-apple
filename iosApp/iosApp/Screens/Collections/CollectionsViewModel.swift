@@ -346,14 +346,12 @@ class CollectionsViewModel {
                     id: c.id,
                     name: c.name,
                     collectionType: c.collectionType,
-                    createdAt: c.createdAt,
                     description: c.description,
                     groupId: nil,
                     sortOrder: c.sortOrder,
                     itemCount: c.itemCount,
                     posterUrl: c.posterUrl,
-                    posterThumbhash: c.posterThumbhash,
-                    includeInServerCollections: c.includeInServerCollections
+                    posterThumbhash: c.posterThumbhash
                 )
             }
             rebuildSections()

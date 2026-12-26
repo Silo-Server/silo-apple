@@ -211,7 +211,7 @@ extension AppleDecodeCapabilities {
     /// model. Keeping this adapter beside the model lets shared capability code
     /// compile in extensions that do not carry the playback protocol.
     static func playbackV3VideoDecodeAttestation() -> [PlaybackV3VideoDecodeCapability] {
-        playbackV3VideoDecode(videoDecodeAttestation())
+        playbackV3VideoDecode(videoDecodeAttestation)
     }
 
     static func playbackV3VideoDecode(
@@ -603,38 +603,21 @@ struct PlaybackV3EffectiveRecipe: Codable, Equatable {
     let audioLayout: String?
 }
 
+/// What the player reads of a plan's `source`. The server sends more.
 struct PlaybackV3SourceDescriptor: Codable, Equatable {
-    let mediaFileId: Int
     /// Full runtime of the source, or nil when the server does not know it.
     ///
-    /// Optional so a server predating the field still decodes: every
-    /// non-Optional property here is a required key, and a `keyNotFound`
-    /// would fail the whole plan.
+    /// Optional so a server predating the field still decodes.
     ///
     /// This is the whole file, never `total - sourceStartSeconds` and never
     /// adjusted by `timelineOffsetSeconds`. Do not substitute the player's
     /// reported duration: on an HLS copy remux that is the window produced so
     /// far, not the runtime.
     let durationSeconds: Double?
-    let container: String?
     let videoCodec: String?
-    let videoProfile: String?
-    let videoLevel: Int?
-    let bitDepth: Int?
-    let colorRange: String?
-    let width: Int?
-    let height: Int?
-    let frameRate: Double?
     let bitrateKbps: Int?
     let dynamicRange: String?
-    let hdr10Plus: Bool
     let dolbyVisionProfile: Int?
-    let dvBlCompatId: Int?
-    let dvEnhancementLayer: String
-    let audioCodec: String?
-    let audioChannels: Int?
-    let audioLayout: String?
-    let videoCopyUnsafe: Bool?
 }
 
 struct PlaybackV3VideoClaims: Codable, Equatable {

@@ -119,10 +119,6 @@ struct LocalRoute: Sendable, Equatable {
 
     /// `scheme://host[:port]`, the form saved servers are compared in
     /// (`NativeSignIn.origin(of:)`). Nil for anything but an http(s) URL.
-    static func origin(of url: URL) -> String? {
-        NativeSignIn.origin(of: url)
-    }
-
     static func origin(of string: String) -> String? {
         URL(string: string.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap(NativeSignIn.origin(of:))
     }
@@ -151,7 +147,7 @@ struct LocalRoute: Sendable, Equatable {
     }
 
     private static func replacingOrigin(of url: URL, from: String, to: String) -> URL? {
-        guard origin(of: url) == from,
+        guard NativeSignIn.origin(of: url) == from,
               var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let target = URLComponents(string: to) else { return nil }
         components.scheme = target.scheme

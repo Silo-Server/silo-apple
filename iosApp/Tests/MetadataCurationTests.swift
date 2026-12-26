@@ -298,7 +298,7 @@ final class MetadataCurationTests: XCTestCase {
         """.utf8)
         let decoder = HTTPClient.makeJSONDecoder()
         let succeeded = try decoder.decode(AdminTaskJob.self, from: succeededJSON)
-        XCTAssertTrue(succeeded.isTerminal)
+        XCTAssertTrue(succeeded.terminal)
         XCTAssertTrue(succeeded.isSuccess)
         XCTAssertEqual(succeeded.itemResult?.detailContentId, "movie:99")
 
@@ -317,7 +317,7 @@ final class MetadataCurationTests: XCTestCase {
         }
         """.utf8)
         let failed = try decoder.decode(AdminTaskJob.self, from: failedJSON)
-        XCTAssertTrue(failed.isTerminal)
+        XCTAssertTrue(failed.terminal)
         XCTAssertFalse(failed.isSuccess)
         XCTAssertEqual(failed.failure?.displayMessage, "TMDB timed out")
     }
@@ -595,7 +595,7 @@ final class MetadataCurationTests: XCTestCase {
         ]}
         """.utf8)
         let jobs = try HTTPClient.makeJSONDecoder().decode(AdminMetadataTranslationJobsResponse.self, from: json).jobs
-        XCTAssertEqual(MetadataRefreshCenter.match(jobs[1], in: jobs)?.fieldsDone, 3)
+        XCTAssertEqual(MetadataRefreshCenter.match(jobs[1], in: jobs)?.status, "completed")
         XCTAssertNil(MetadataRefreshCenter.match(jobs[1], in: [jobs[0]]))
     }
 
@@ -649,11 +649,8 @@ final class MetadataCurationTests: XCTestCase {
         APIv2Account(
             id: id,
             username: username,
-            email: nil,
             role: role,
-            permissions: permissions,
-            downloadAllowed: true,
-            impersonation: nil
+            permissions: permissions
         )
     }
 

@@ -166,7 +166,7 @@ final class SiloControlWireCompatibilityTests: XCTestCase {
         let commands: [SiloControlCommand] = [
             .play,
             .pause,
-            .playPause,
+            SiloControlCommand(name: .playPause),
             .stop,
             .playNext,
             .seek(seconds: 42.5),

@@ -466,13 +466,13 @@ final class SubtitleAIController {
             // submission before anything is sent.
             guard gen == self.generation else { return }
             do {
-                let result = try await self.api.translateSubtitle(body, auth: auth)
+                let job = try await self.api.translateSubtitle(body, auth: auth)
                 // A reset (sign-out / profile or session switch) while the POST
                 // was in flight invalidates this submission.
                 guard gen == self.generation else { return }
                 self.activeJobAuth = auth
-                self.onJobAccepted(result.job)
-                await self.drainPoll(jobId: result.job.id, isASR: kind != .translate, auth: auth, generation: gen)
+                self.onJobAccepted(job)
+                await self.drainPoll(jobId: job.id, isASR: kind != .translate, auth: auth, generation: gen)
             } catch {
                 // `SiloAI` keeps the hold even when this submission was
                 // superseded; the controller only needs it to offer the discard.

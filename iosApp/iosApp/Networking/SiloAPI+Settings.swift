@@ -2,16 +2,6 @@ import Foundation
 
 // MARK: - Canonical settings API
 
-/// The typed settings endpoints: the v2 contract capabilities and effective
-/// reads, and the `/settings/values/*` writes. All of them go through the
-/// shared ``APIv2Client`` (`APIv2Client+Settings.swift`).
-///
-/// Values are typed JSON, the scope is explicit and validated against the
-/// manifest, and a key that is not in the manifest cannot be named because
-/// ``SettingKey`` is generated from it.
-///
-/// Coding lives in `APIv2Client+Settings.swift`; setting values decode through
-/// ``SettingsWireCoding`` so their object keys survive verbatim.
 struct SettingsContractRead {
     let id: UUID
     let owner: CredentialOwnerSnapshot
@@ -20,21 +10,21 @@ struct SettingsContractRead {
     var callers: [UUID: CheckedContinuation<SettingsCapabilitiesResult, Never>]
 }
 
+/// The typed settings endpoints: the v2 contract capabilities and effective
+/// reads, and the `/settings/values/*` writes. All of them go through the
+/// shared ``APIv2Client`` (`APIv2Client+Settings.swift`).
+///
+/// Values are typed JSON, the scope is explicit and validated against the
+/// manifest, and a key that is not in the manifest cannot be named because
+/// ``SettingKey`` is generated from it.
 extension SiloAPI {
 
     // MARK: Contract
 
     /// What the connected server's settings contract supports.
     ///
-    /// Returns a typed result rather than throwing, because the interesting
-    /// failure is not an error: a server may be v1-only or serve a manifest
-    /// revision below ``SettingKey/minimumServerRevision``. The UI must say
-    /// "this server needs an upgrade" rather than render an empty or
-    /// incomplete settings screen, so that case is
-    /// ``SettingsCapabilitiesResult/serverUpgradeRequired`` instead of
-    /// dissolving into the generic error path. A server at or above the
-    /// minimum but behind this build is still `available`; features built on
-    /// newer keys check ``APIv2SettingsContractCapabilities/supports(_:)``.
+    /// Returns a typed result rather than throwing; see
+    /// ``SettingsCapabilitiesResult``.
     ///
     /// Needs no profile: the contract is the same for every profile on the
     /// server, so it can be probed before profile selection.
@@ -107,20 +97,15 @@ extension SiloAPI {
     /// Resolve settings the way the server does, including the scope each
     /// answer came from, for the session's selected profile.
     ///
-    /// Batched on purpose: a settings screen wants every key at once and a
-    /// season view wants several keys across many series, and the server
-    /// answers either in one store read. Passing no `keys` resolves every
+    /// Batched on purpose: a settings screen wants every key at once, and the
+    /// server answers that in one store read. Passing no `keys` resolves every
     /// remote definition in the server's contract.
     ///
-    /// `libraryIds` and `seriesIds` widen the resolution context to those
-    /// content scopes — a key stored at `profile_library` only surfaces when
-    /// its library is named here. The profile and device halves of the context
-    /// come from the session headers. `requestIdentity`, when given, pins the
+    /// The profile and device halves of the context come from the session
+    /// headers. `requestIdentity`, when given, pins the
     /// read to that server and profile: it fails rather than follow a switch.
     func getEffectiveValues(
         keys: [SettingKey] = [],
-        libraryIds: [Int] = [],
-        seriesIds: [String] = [],
         requestIdentity: HTTPRequestIdentity? = nil
     ) async throws -> EffectiveSettingValuesResponse {
         // Resolved here so a call made before profile selection fails locally
@@ -136,8 +121,6 @@ extension SiloAPI {
         do {
             let decoded = try await apiV2Client.effectiveSettings(
                 keys: keys,
-                libraryIds: libraryIds,
-                seriesIds: seriesIds,
                 profileID: profile,
                 expectedIdentity: requestIdentity
             )
@@ -167,7 +150,7 @@ extension SiloAPI {
     /// A value that exceeds a policy restriction is stored, not rejected: the
     /// restriction filters what the preference does at resolution time, so a
     /// successful write does not mean playback will use this value. Call
-    /// ``getEffectiveValues(keys:libraryIds:seriesIds:requestIdentity:)``
+    /// ``getEffectiveValues(keys:requestIdentity:)``
     /// for that.
     @discardableResult
     func putValue(

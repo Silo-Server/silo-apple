@@ -118,13 +118,14 @@ final class ServerIdentityMatchingTests: XCTestCase {
         SharedDefaults.shared.set(Data(#"{"\#(pair)":{"outcome":"proven","epochs":{"\#(account.localAccountId)":"\#(epoch)"},"provenAt":0}}"#.utf8),
                                   forKey: proofsKey)
         // Cold-boot gate state, so a breadcrumb would evaluate the gate.
-        let decisionWasInEffect = DiagnosticsCoordinator.breadcrumbDecisionInEffectForTests
+        let decisionWasInEffect = DiagnosticsCoordinator.breadcrumbDecisionIsInEffect
         DiagnosticsCoordinator.installBreadcrumbDecisionInEffectForTests(false)
-        DiagnosticsCoordinator.resetCaptureGateCacheForTests()
+        DiagnosticsCoordinator.captureGateCache.invalidate()
         addTeardownBlock {
             DiagnosticsCoordinator.installBreadcrumbDecisionInEffectForTests(decisionWasInEffect)
-            DiagnosticsCoordinator.resetCaptureGateCacheForTests()
+            DiagnosticsCoordinator.captureGateCache.invalidate()
         }
+        let evaluations = DiagnosticsCoordinator.captureGateCache.authoritativeEvaluationCountForTests
 
         let registry = ServerRegistry(
             defaults: defaults,
@@ -135,7 +136,7 @@ final class ServerIdentityMatchingTests: XCTestCase {
         )
 
         XCTAssertEqual(registry.entries.map(\.id), [survivor.id], "the proven duplicate merged in init")
-        XCTAssertEqual(DiagnosticsCoordinator.captureGateAuthoritativeEvaluationCountForTests, 0)
+        XCTAssertEqual(DiagnosticsCoordinator.captureGateCache.authoritativeEvaluationCountForTests, evaluations)
     }
 
     func testConnectionsDocumentOffersOnlyAddressesWithURLs() throws {

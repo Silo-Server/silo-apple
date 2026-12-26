@@ -296,7 +296,7 @@ struct SupportAndAboutSettingsView: View {
                         .foregroundStyle(Color.siloSettingsTextPrimary)
                         .textSelection(.enabled)
                     Spacer(minLength: 8)
-                    Text(DiagnosticsDates.date(from: item.sentAt) ?? .distantPast,
+                    Text(DateFormatters.parseRFC3339(item.sentAt) ?? .distantPast,
                          format: .dateTime.month().day().hour().minute())
                         .font(.subheadline)
                         .foregroundStyle(Color.siloSettingsTextSecondary)

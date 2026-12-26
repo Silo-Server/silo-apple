@@ -85,7 +85,6 @@ struct SyncProgressRequest: Encodable, Sendable {
 /// `ProgressSyncBatchResult`: one result per request item, always HTTP 200.
 struct APIv2ProgressSyncBatchResult: Decodable, Sendable {
     let items: [APIv2ProgressSyncItemResult]
-    let summary: APIv2BulkSummary
 }
 
 /// `ProgressSyncSuccess | ProgressSyncFailure`, discriminated by `status`.
@@ -106,15 +105,7 @@ struct APIv2ProgressSyncItemResult: Decodable, Equatable, Sendable {
 /// `BulkItemFailure`: why the server did not apply one item.
 struct APIv2BulkItemFailure: Decodable, Equatable, Sendable {
     let type: String
-    let title: String
     let status: Int
-    let detail: String
-}
-
-struct APIv2BulkSummary: Decodable, Equatable, Sendable {
-    let total: Int
-    let succeeded: Int
-    let failed: Int
 }
 
 /// What one syncProgress dispatch established. The operation is

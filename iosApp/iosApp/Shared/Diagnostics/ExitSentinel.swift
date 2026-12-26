@@ -52,7 +52,7 @@ struct ExitSentinelMarker: Codable, Equatable {
     }
 
     var startedAtDate: Date {
-        DiagnosticsDates.date(from: startedAt) ?? .distantPast
+        DateFormatters.parseRFC3339(startedAt) ?? .distantPast
     }
 
     /// A copy re-attributed to another binding/profile and evidence window,
@@ -179,12 +179,11 @@ enum ExitSentinelLeftoverPolicy {
 struct ExitSentinelMarkerStore {
     let currentURL: URL
     let leftoverURL: URL
-    private let fileManager: FileManager
+    private let fileManager = FileManager.default
 
-    init(currentURL: URL, fileManager: FileManager = .default) {
+    init(currentURL: URL) {
         self.currentURL = currentURL
         self.leftoverURL = Self.leftoverURL(for: currentURL)
-        self.fileManager = fileManager
     }
 
     func readCurrent() -> ExitSentinelMarker? { read(at: currentURL) }
@@ -362,14 +361,13 @@ final class ExitSentinel {
 
     init(
         markerURL: URL? = nil,
-        fileManager: FileManager = .default,
         environment: @escaping () -> ExitSentinelEnvironment = { .current() }
     ) {
         self.environment = environment
-        let resolvedMarkerURL = markerURL ?? DiagnosticsStorageRoot.baseDirectory(fileManager: fileManager)
+        let resolvedMarkerURL = markerURL ?? DiagnosticsStorageRoot.baseDirectory(fileManager: .default)
             .appendingPathComponent("Diagnostics", isDirectory: true)
             .appendingPathComponent("exit-sentinel.json", isDirectory: false)
-        self.store = ExitSentinelMarkerStore(currentURL: resolvedMarkerURL, fileManager: fileManager)
+        self.store = ExitSentinelMarkerStore(currentURL: resolvedMarkerURL)
     }
 
     func appDidEnterForeground(now: Date = Date()) {

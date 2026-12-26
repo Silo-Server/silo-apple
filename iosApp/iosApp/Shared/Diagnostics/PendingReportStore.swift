@@ -63,7 +63,7 @@ struct PendingReportBinding: Codable, Equatable {
     }
 
     var capturedAtDate: Date {
-        DiagnosticsDates.date(from: capturedAt) ?? .distantPast
+        DateFormatters.parseRFC3339(capturedAt) ?? .distantPast
     }
 }
 
@@ -88,35 +88,35 @@ struct PendingReport: Identifiable, Equatable {
 /// `loadReport(from:)`, and change only the fields it owns. Writing a caller's
 /// `report.state` back would undo whatever was persisted since it was loaded.
 struct PendingReportState: Codable, Equatable {
-    var needsServerUpdate: Bool
+    var needsServerUpdate = false
     /// The generated bundle exceeds the server's size limit. Like
     /// `needsServerUpdate`, this is a permanent local failure: retrying the
     /// same oversized payload will always be rejected, so it is excluded from
     /// auto-upload and prompting.
-    var tooLarge: Bool
+    var tooLarge = false
     /// The self-hosted server refused the report as invalid (400 or 422)
     /// without a problem type that says why. Like `needsServerUpdate`, it is
     /// kept and sendable manually but never auto-uploaded or prompted.
-    var serverRejected: Bool
+    var serverRejected = false
     /// A self-hosted upload request that may deliver the report was, or is
     /// being, sent without a definite answer. Set before the first request of
     /// an attempt leaves the device and cleared only by a definite failure;
     /// success deletes the report. While set, the report is never sent again:
     /// report upload, chunked create and complete are `non_retryable`.
-    var deliveryUncertain: Bool
+    var deliveryUncertain = false
     /// The user tapped "Don't Send" on this report's Ask-mode prompt. Unlike a
     /// permanent failure the report stays visible and sendable from settings;
     /// this only suppresses re-prompting for the report's remaining lifetime.
     /// The auto-upload throttle alone can't do this — it expires in 24h while
     /// reports live 7 days, so the same crash would re-prompt on a later
     /// foreground.
-    var promptDeclined: Bool
+    var promptDeclined = false
     var hostedEnvelopeGeneration: String?
-    var hostedConsentRefreshRequired: Bool
+    var hostedConsentRefreshRequired = false
     var hostedRemoteShortID: String?
     var hostedRejectionCode: String?
 
-    static let empty = PendingReportState(needsServerUpdate: false)
+    static let empty = PendingReportState()
 
     /// A permanent failure the client cannot resolve by retrying. Such reports
     /// are kept locally (for visibility) but never auto-uploaded or prompted.
@@ -144,27 +144,7 @@ struct PendingReportState: Codable, Equatable {
         case hostedRejectionCode = "hosted_rejection_code"
     }
 
-    init(
-        needsServerUpdate: Bool,
-        tooLarge: Bool = false,
-        serverRejected: Bool = false,
-        deliveryUncertain: Bool = false,
-        promptDeclined: Bool = false,
-        hostedEnvelopeGeneration: String? = nil,
-        hostedConsentRefreshRequired: Bool = false,
-        hostedRemoteShortID: String? = nil,
-        hostedRejectionCode: String? = nil
-    ) {
-        self.needsServerUpdate = needsServerUpdate
-        self.tooLarge = tooLarge
-        self.serverRejected = serverRejected
-        self.deliveryUncertain = deliveryUncertain
-        self.promptDeclined = promptDeclined
-        self.hostedEnvelopeGeneration = hostedEnvelopeGeneration
-        self.hostedConsentRefreshRequired = hostedConsentRefreshRequired
-        self.hostedRemoteShortID = hostedRemoteShortID
-        self.hostedRejectionCode = hostedRejectionCode
-    }
+    init() {}
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -198,7 +178,6 @@ enum HostedEnvelopeLoadResult {
 struct HostedDeletionRetryBatch {
     let reportIDs: [UUID]
     let hasBlockedLocalEvidence: Bool
-    let hasCorruptLedger: Bool
 }
 
 private struct HostedReadyReceipt: Codable, Equatable {
@@ -350,20 +329,18 @@ final class PendingReportStore {
     private static let hostedEnvelopeStagingPrefix = ".hosted-envelope-staging-"
 
     private let rootDirectory: URL
-    private let fileManager: FileManager
+    private let fileManager = FileManager.default
     private let hostedDeletionRemover: (URL) throws -> Void
     private let lock = NSLock()
 
     init(
         rootDirectory: URL? = nil,
-        fileManager: FileManager = .default,
         hostedDeletionRemover: ((URL) throws -> Void)? = nil
     ) {
-        self.fileManager = fileManager
         self.hostedDeletionRemover = hostedDeletionRemover ?? { url in
-            try fileManager.removeItem(at: url)
+            try FileManager.default.removeItem(at: url)
         }
-        self.rootDirectory = rootDirectory ?? DiagnosticsStorageRoot.baseDirectory(fileManager: fileManager)
+        self.rootDirectory = rootDirectory ?? DiagnosticsStorageRoot.baseDirectory(fileManager: .default)
             .appendingPathComponent("Diagnostics", isDirectory: true)
     }
 
@@ -702,8 +679,7 @@ final class PendingReportStore {
         } catch {
             return HostedDeletionRetryBatch(
                 reportIDs: [],
-                hasBlockedLocalEvidence: true,
-                hasCorruptLedger: true
+                hasBlockedLocalEvidence: true
             )
         }
         let reportIDs = erasureState.deletionIntents.keys.compactMap(UUID.init(uuidString:))
@@ -728,8 +704,7 @@ final class PendingReportStore {
         }
         return HostedDeletionRetryBatch(
             reportIDs: ready,
-            hasBlockedLocalEvidence: blocked,
-            hasCorruptLedger: false
+            hasBlockedLocalEvidence: blocked
         )
     }
 
@@ -1081,7 +1056,7 @@ final class PendingReportStore {
         report: PendingReport
     ) throws {
         try bundle.manifest.validate()
-        try DiagnosticsBundleBuilder(fileManager: fileManager).validateCachedHostedEnvelope(bundle)
+        try DiagnosticsBundleBuilder().validateCachedHostedEnvelope(bundle)
         guard report.binding.binding.destinationChoice == .hosted,
               bundle.manifest.report.capturedAt == report.binding.capturedAt,
               bundle.manifest.report.type == report.binding.type else {
@@ -1160,10 +1135,6 @@ final class PendingReportStore {
                 }
                 continue
             }
-            // Without trustworthy erasure state an unreadable directory could
-            // be the only surviving copy of a report already marked READY or
-            // deleting. Preserve every hosted directory; self-hosted expiry
-            // remains independent of this collector-local state.
             if report.binding.binding.destinationChoice == .hosted,
                !hostedErasureStateIsReadable {
                 continue
@@ -1243,8 +1214,7 @@ final class PendingReportStore {
         saveDateMap(state, fileName: Self.seenFingerprintsFile)
     }
 
-    /// Rewrites each file only when an entry expired: this runs on every
-    /// list, lookup, save and fingerprint check.
+    /// Rewrites each file only when an entry expired.
     private func pruneFingerprintStateLocked(now: Date) {
         for fileName in [Self.seenFingerprintsFile, Self.throttleFile] {
             let entries = loadDateMap(fileName)
@@ -1267,7 +1237,7 @@ final class PendingReportStore {
               let strings = try? DiagnosticsJSONCoding.makeDecoder().decode([String: String].self, from: data) else {
             return [:]
         }
-        return strings.compactMapValues(DiagnosticsDates.date(from:))
+        return strings.compactMapValues(DateFormatters.parseRFC3339)
     }
 
     private func saveDateMap(_ map: [String: Date], fileName: String) {
@@ -1301,7 +1271,7 @@ final class PendingReportStore {
            intents.count <= Self.maxHostedDeletionIntents,
            intents.allSatisfy({ reportID, createdAt in
                Self.isCanonicalHostedReportID(reportID)
-                   && DiagnosticsDates.date(from: createdAt) != nil
+                   && DateFormatters.parseRFC3339(createdAt) != nil
            }) else {
             throw corruption
         }
@@ -1312,7 +1282,7 @@ final class PendingReportStore {
         guard intents.count <= Self.maxHostedDeletionIntents,
               intents.allSatisfy({ reportID, createdAt in
                   Self.isCanonicalHostedReportID(reportID)
-                      && DiagnosticsDates.date(from: createdAt) != nil
+                      && DateFormatters.parseRFC3339(createdAt) != nil
               }) else {
             throw DiagnosticsStoreError.invalidHostedDeletionIntent
         }
@@ -1343,7 +1313,7 @@ final class PendingReportStore {
            receipts.allSatisfy({ reportID, receipt in
                Self.isCanonicalHostedReportID(reportID)
                    && receipt.binding.destinationChoice == .hosted
-                   && DiagnosticsDates.date(from: receipt.readyAt) != nil
+                   && DateFormatters.parseRFC3339(receipt.readyAt) != nil
            }) else {
             throw corruption
         }
@@ -1357,7 +1327,7 @@ final class PendingReportStore {
               receipts.keys.allSatisfy(Self.isCanonicalHostedReportID),
               receipts.values.allSatisfy({
                   $0.binding.destinationChoice == .hosted
-                      && DiagnosticsDates.date(from: $0.readyAt) != nil
+                      && DateFormatters.parseRFC3339($0.readyAt) != nil
               }) else {
             throw DiagnosticsStoreError.invalidHostedReadyReceipt
         }
@@ -1404,7 +1374,7 @@ final class PendingReportStore {
                 // exclusion marker until the directory is actually absent.
                 return true
             }
-            guard let readyAt = DiagnosticsDates.date(from: receipt.readyAt) else {
+            guard let readyAt = DateFormatters.parseRFC3339(receipt.readyAt) else {
                 return deletionIntents.contains(reportID)
             }
             return deletionIntents.contains(reportID)
@@ -1507,12 +1477,6 @@ enum DiagnosticsStoreError: Error, Equatable {
     case invalidHostedReadyReceipt
     case corruptHostedDeletionIntents
     case corruptHostedReadyReceipts
-}
-
-enum DiagnosticsDates {
-    static func date(from value: String) -> Date? {
-        DateFormatters.parseRFC3339(value)
-    }
 }
 
 #endif

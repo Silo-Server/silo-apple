@@ -396,7 +396,7 @@ final class DetailVersionSelectionTests: XCTestCase {
             "codec_audio": "eac3",
             "hdr": true,
             "video_tracks": [
-              { "dolby_vision": "Profile 8.1", "color_range": "tv" }
+              { "dolby_vision": "Profile 8.1" }
             ]
           }
         ]
@@ -414,7 +414,6 @@ final class DetailVersionSelectionTests: XCTestCase {
             DetailPlaybackFormatting.versionPrimaryText(version),
             "2160p · HEVC · DV · EAC3"
         )
-        XCTAssertEqual(version.videoTracks?.first?.colorRange, "tv")
     }
 
     private func decodedVersions(_ json: String) -> [FileVersion] {

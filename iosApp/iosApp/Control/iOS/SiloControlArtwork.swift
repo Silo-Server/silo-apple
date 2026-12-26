@@ -13,7 +13,6 @@ final class SiloControlArtworkResolver {
     /// so episodes use the series poster when one is available.
     private(set) var tilePosterSlot: SiloControlArtworkSlot?
     var posterURL: String? { posterSlot?.url }
-    var backdropURL: String? { backdropSlot?.url }
     var tilePosterURL: String? { tilePosterSlot?.url }
     /// Natural display aspect ratio for the remote's foreground artwork (2:3
     /// for movie posters, 16:9 for episodes and backdrop fallbacks).
@@ -27,16 +26,14 @@ final class SiloControlArtworkResolver {
     /// Set once both item detail and the optional series-poster lookup finish,
     /// so an interrupted lookup runs again when the task restarts.
     private(set) var resolvedContentId: String?
-    /// Tracked independently of `resolvedContentId` and bumped on every call
-    /// so returning to a retained item always invalidates any superseded load.
-    private var requestedContentId: String?
+    /// Bumped on every call, so returning to a retained item always
+    /// invalidates any superseded load.
     private var resolveGeneration: Int = 0
 
     func resolve(contentId: String?) async {
         resolveGeneration &+= 1
         let generation = resolveGeneration
         let normalizedId = contentId?.isEmpty == false ? contentId : nil
-        requestedContentId = normalizedId
         let capturedServerId = ServerRegistry.shared.activeServer?.id
         let capturedAccountId = AuthService.shared.accountID
         let capturedOwner = TokenStore.shared.ownerSnapshot
@@ -46,7 +43,6 @@ final class SiloControlArtworkResolver {
         func isStillCurrent() -> Bool {
             !Task.isCancelled
                 && resolveGeneration == generation
-                && requestedContentId == normalizedId
                 && ServerRegistry.shared.activeServer?.id == capturedServerId
                 && AuthService.shared.accountID == capturedAccountId
                 && TokenStore.shared.ownerSnapshot == capturedOwner
@@ -79,7 +75,6 @@ final class SiloControlArtworkResolver {
             resolvedContentId = nil
             do {
                 detail = try await SiloAPI.shared.itemDetail(contentId: contentId)
-                guard isStillCurrent() else { return }
             } catch {
                 // Degrade silently: the remote simply shows the flat background.
                 return

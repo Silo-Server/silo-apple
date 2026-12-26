@@ -202,7 +202,6 @@ final class HomeSectionsEditorModel {
                 itemLimit: section.items.count,
                 hidden: false,
                 isCustom: false,
-                customized: false,
                 position: index,
                 config: nil
             )
@@ -893,7 +892,6 @@ final class HomeSectionsEditorModel {
                 itemLimit: itemLimit,
                 hidden: false,
                 isCustom: true,
-                customized: true,
                 position: ProfileHomeLayout.nextAppendPosition(after: rows),
                 config: nonEmptyConfig
             )
@@ -986,7 +984,6 @@ final class HomeSectionsEditorModel {
                 itemLimit: 20,
                 hidden: false,
                 isCustom: true,
-                customized: true,
                 position: ProfileHomeLayout.nextAppendPosition(after: rows),
                 config: ["collections": .array(entries)]
             )

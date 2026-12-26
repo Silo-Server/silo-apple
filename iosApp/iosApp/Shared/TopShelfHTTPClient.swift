@@ -122,12 +122,7 @@ struct TopShelfHTTPClient {
     /// a profile switch mid-request cannot publish the previous profile's shelf.
     var isCurrentScope: Bool {
         guard let credentials, isPersonalizedContentAllowed else { return false }
-        return currentScope() == credentials.scope
-    }
-
-    private func currentScope() -> Scope? {
-        guard let account = activeAccount() else { return nil }
-        return scope(of: account)
+        return activeAccount().map(scope(of:)) == credentials.scope
     }
 
     private func scope(of account: Account) -> Scope {

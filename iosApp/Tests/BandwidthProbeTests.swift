@@ -1924,7 +1924,7 @@ final class ConnectionSpeedTextTests: XCTestCase {
     func testTheLimitRowSaysTheRateAndTheDay() throws {
         let observed = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-10-17T12:00:00Z"))
         let limit = APIv2PlaybackConnection.LearnedLimit(
-            kbps: 44_100, observedAt: observed, expiresAt: observed.addingTimeInterval(7 * 86_400)
+            kbps: 44_100, observedAt: observed
         )
         XCTAssertEqual(
             VM.learnedLimitText(limit, locale: Locale(identifier: "en_US"), timeZone: TimeZone(identifier: "UTC")!),

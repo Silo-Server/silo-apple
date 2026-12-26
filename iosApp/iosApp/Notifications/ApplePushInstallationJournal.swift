@@ -171,12 +171,9 @@ struct ApplePushRegistrationCommand: Equatable, Sendable {
 /// proves itself with this key alone.
 struct ApplePushInstallationJournal: Sendable {
     let keychain: SharedKeychain
-    let makeInstallationKey: @Sendable () -> String?
 
-    init(keychain: SharedKeychain = SharedKeychain(audience: .userIndependent),
-         makeInstallationKey: @escaping @Sendable () -> String? = { randomInstallationKey() }) {
+    init(keychain: SharedKeychain = SharedKeychain(audience: .userIndependent)) {
         self.keychain = keychain
-        self.makeInstallationKey = makeInstallationKey
     }
 
     enum JournalError: Error, Equatable {
@@ -344,7 +341,7 @@ struct ApplePushInstallationJournal: Sendable {
     /// allocated intent.
     func loadOrCreate(serverID: String) throws -> ApplePushInstallationRecord {
         if let record = try load(serverID: serverID) { return record }
-        guard let key = makeInstallationKey(), Self.isInstallationKey(key) else {
+        guard let key = Self.randomInstallationKey() else {
             throw JournalError.keyUnavailable
         }
         return ApplePushInstallationRecord(installationKey: key, generation: 0, latest: nil)
@@ -423,11 +420,6 @@ struct ApplePushInstallationJournal: Sendable {
 
     /// 43 characters of unpadded base64url that decode to 32 bytes.
     static func isInstallationKey(_ key: String) -> Bool {
-        guard key.utf8.count == 43,
-              key.utf8.allSatisfy({ byte in
-                  (byte >= 0x41 && byte <= 0x5A) || (byte >= 0x61 && byte <= 0x7A)
-                      || (byte >= 0x30 && byte <= 0x39) || byte == 0x2D || byte == 0x5F
-              }) else { return false }
         let standard = key.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/") + "="
         guard let bytes = Data(base64Encoded: standard), bytes.count == 32 else { return false }
         return base64URL(bytes) == key

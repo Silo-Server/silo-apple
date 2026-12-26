@@ -21,11 +21,6 @@ enum SiloRemotePickerPresenter {
         return top
     }
 
-    /// The same, from a sheet that gives way to the picker.
-    static func present(replacing dismiss: DismissAction, session: String?) {
-        close(dismiss) { present(session: session) }
-    }
-
     /// Closes the sheet on top, then lets `next` present something.
     static func close(_ dismiss: DismissAction, then next: @escaping @MainActor () async -> Void) {
         let sheet = top

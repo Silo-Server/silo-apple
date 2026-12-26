@@ -78,8 +78,6 @@ struct AppleDeviceIdentity: Sendable {
         return UIDevice.current.name
         #elseif canImport(AppKit)
         return Host.current().localizedName ?? "Mac"
-        #else
-        return "Apple Device"
         #endif
     }
 
@@ -90,8 +88,6 @@ struct AppleDeviceIdentity: Sendable {
         return "iOS"
         #elseif os(macOS)
         return "macOS"
-        #else
-        return "Apple"
         #endif
     }
 
@@ -102,8 +98,6 @@ struct AppleDeviceIdentity: Sendable {
         return "desktop"
         #elseif os(iOS)
         return UIDevice.current.userInterfaceIdiom == .pad ? "tablet" : "mobile"
-        #else
-        return "desktop"
         #endif
     }
 
@@ -116,20 +110,12 @@ struct AppleDeviceIdentity: Sendable {
         return "Silo Mac"
         #elseif os(iOS)
         return UIDevice.current.userInterfaceIdiom == .pad ? "Silo iPad" : "Silo iPhone"
-        #else
-        return "Silo"
         #endif
     }
 
     /// `CFBundleShortVersionString` (marketing version), or `unknown`.
-    ///
-    /// Exposed apart from ``current`` because it reads nothing but the bundle.
-    /// Callers that want the app version but have no use for the rest of the
-    /// identity — diagnostics report headers, playback capability snapshots —
-    /// should use this rather than `current`, whose initializer additionally
-    /// resolves the keychain-backed device id. Both routes funnel through the
-    /// same reader, so a version reported in a request body can never disagree
-    /// with the one reported in the headers of the same running binary.
+    /// Use this instead of ``current`` when only the version is needed:
+    /// `current` also resolves the keychain-backed device id.
     static var bundleAppVersion: String { bundleString("CFBundleShortVersionString") }
 
     /// `CFBundleVersion` (build number), or `unknown`. See ``bundleAppVersion``.

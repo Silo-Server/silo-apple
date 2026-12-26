@@ -74,7 +74,7 @@ final class ThemeMusicControllerTests: XCTestCase {
 
     private func set(_ owner: String = "series:alpha", _ ids: String...) -> ThemeSongSet {
         ThemeSongSet(ownerId: owner, items: (ids.isEmpty ? ["7"] : ids).map {
-            ThemeSong(id: $0, title: nil, durationSeconds: nil, container: "mp3")
+            ThemeSong(id: $0)
         })
     }
 

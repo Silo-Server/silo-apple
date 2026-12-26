@@ -3768,27 +3768,11 @@ final class PlaybackProtocolV3Tests: XCTestCase {
             requestedMediaFileId: 42,
             effectiveMediaFileId: 42,
             source: PlaybackV3SourceDescriptor(
-                mediaFileId: 42,
                 durationSeconds: sourceDurationSeconds,
-                container: container,
                 videoCodec: videoCodec,
-                videoProfile: "high",
-                videoLevel: 41,
-                bitDepth: sourceDynamicRange == "sdr" ? 8 : 10,
-                colorRange: "tv",
-                width: width,
-                height: height,
-                frameRate: 23.976,
                 bitrateKbps: bitrateKbps,
                 dynamicRange: sourceDynamicRange,
-                hdr10Plus: false,
-                dolbyVisionProfile: sourceDynamicRange == "dolby_vision" ? 7 : nil,
-                dvBlCompatId: nil,
-                dvEnhancementLayer: "none",
-                audioCodec: audioCodec,
-                audioChannels: 2,
-                audioLayout: "stereo",
-                videoCopyUnsafe: false
+                dolbyVisionProfile: sourceDynamicRange == "dolby_vision" ? 7 : nil
             ),
             subtitleFidelityPolicy: "allow_simplified_rendering",
             availableQualities: [

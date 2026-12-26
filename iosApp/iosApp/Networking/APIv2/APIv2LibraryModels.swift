@@ -31,7 +31,6 @@ extension LibraryCollectionsResponse {
                     posterUrl: $0.posterUrl.isEmpty ? nil : $0.posterUrl,
                     posterThumbhash: $0.posterThumbhash,
                     kind: kind,
-                    creatorProfileId: $0.creatorProfileId,
                     libraryIds: definitions[$0.id]?.libraryIds
                 )
             }
@@ -39,11 +38,11 @@ extension LibraryCollectionsResponse {
 
         var sections = tab.groups.map { group -> LibraryCollectionSection in
             let kind: LibraryCollectionKind = group.kind == "user_collections" ? .userCollections : .regular
-            return LibraryCollectionSection(id: group.id, name: group.name, kind: kind,
+            return LibraryCollectionSection(id: group.id, name: group.name,
                                             collections: cards(group.collections, kind: kind))
         }
         if let ungrouped = tab.ungrouped, !ungrouped.collections.isEmpty {
-            let section = LibraryCollectionSection(id: "__ungrouped__", name: "", kind: .regular,
+            let section = LibraryCollectionSection(id: "__ungrouped__", name: "",
                                                    collections: cards(ungrouped.collections, kind: .regular))
             let position = tab.groups.filter { $0.sortOrder <= ungrouped.sortOrder }.count
             sections.insert(section, at: position)

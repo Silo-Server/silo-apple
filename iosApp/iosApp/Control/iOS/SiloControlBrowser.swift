@@ -107,15 +107,11 @@ final class SiloControlBrowser {
     private var browsers: [NWBrowser] = []
     private var foundByType: [String: [SiloControlTarget]] = [:]
     private nonisolated static let serviceTypes = [SiloControlProtocol.serviceType, SiloControlProtocol.rokuServiceType]
-    private let selfHeal: BonjourSelfHeal
+    private let selfHeal = BonjourSelfHeal()
     private nonisolated static let logger = Logger(
         subsystem: Bundle.main.bundleIdentifier ?? "org.siloserver.silo",
         category: "control.browser"
     )
-
-    init(selfHeal: BonjourSelfHeal = BonjourSelfHeal()) {
-        self.selfHeal = selfHeal
-    }
 
     func start() {
         guard browsers.isEmpty else { return }

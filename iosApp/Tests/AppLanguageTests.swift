@@ -253,10 +253,9 @@ final class AppLanguagePreferencesTests: XCTestCase {
         XCTAssertEqual(Set(tags.dropFirst().dropLast()), ["en", "es", "fr", "ar"])
         XCTAssertEqual(tags.last, "it")
         XCTAssertEqual(AppLanguage.string(store.selectedLabel), "Italiano")
-        XCTAssertTrue(AppLanguage.string(store.footer).contains("isn’t available in Italiano"))
     }
 
-    func testRegionalTagIsAppliedWithoutTheUnavailableFooter() async {
+    func testRegionalTagIsAppliedAndStaysSelectable() async {
         let transport = FakeAppLanguageTransport()
         transport.profileValues["A"] = "es-MX"
         let store = makeStore(transport: transport, system: FakeAppLanguageSystem()) { self.profileA }
@@ -264,7 +263,6 @@ final class AppLanguagePreferencesTests: XCTestCase {
         await store.refresh()
         XCTAssertEqual(store.displayed, "es")
         XCTAssertTrue(store.options.contains { $0.tag == "es-MX" }, "the stored tag stays selectable")
-        XCTAssertFalse(AppLanguage.string(store.footer).contains("isn’t available"))
     }
 
     /// D18: the user picked French in system settings after Silo applied

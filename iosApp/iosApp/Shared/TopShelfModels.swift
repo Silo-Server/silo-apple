@@ -43,7 +43,6 @@ struct TopShelfHomeLayout: Decodable {
 struct TopShelfSection: Decodable {
     let id: String
     let sectionType: String
-    let title: String
     let items: [TopShelfItem]
 }
 

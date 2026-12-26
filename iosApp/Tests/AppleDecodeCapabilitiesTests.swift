@@ -9,9 +9,10 @@ final class AppleDecodeCapabilitiesTests: XCTestCase {
 
     func testV3SnapshotReportsTheSharedVocabulary() {
         let capabilities = ApplePlaybackV3Capabilities.snapshot().capabilities
-        XCTAssertEqual(capabilities.codecsAudio, AppleDecodeCapabilities.streamingAudioCodecs)
-        XCTAssertEqual(capabilities.containers, AppleDecodeCapabilities.streamingContainers)
-        XCTAssertEqual(capabilities.codecsVideo, AppleDecodeCapabilities.streamingVideoCodecs)
+        let mode = AppleDecodeCapabilities.streamingVideoCapabilityMode
+        XCTAssertEqual(capabilities.codecsAudio, AppleDecodeCapabilities.streamingAudioCodecs(for: mode))
+        XCTAssertEqual(capabilities.containers, AppleDecodeCapabilities.streamingContainers(for: mode))
+        XCTAssertEqual(capabilities.codecsVideo, AppleDecodeCapabilities.streamingVideoCodecs(for: mode))
     }
 
     func testDownloadCapsReportTheSharedVocabulary() {
@@ -481,7 +482,7 @@ final class AppleDecodeCapabilitiesTests: XCTestCase {
     }
 
     func testDecodeEntriesNameTheDecoderTheyActuallyUse() {
-        for entry in AppleDecodeCapabilities.videoDecodeAttestation() {
+        for entry in AppleDecodeCapabilities.videoDecodeAttestation {
             XCTAssertEqual(entry.hardware ? "VideoToolbox" : (entry.codec == "av1" ? "dav1d" : "libavcodec"), entry.decoderName)
         }
     }

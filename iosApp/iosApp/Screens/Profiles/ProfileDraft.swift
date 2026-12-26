@@ -99,7 +99,7 @@ struct ProfileDraft {
                 patch.maxContentRating = maxContentRating.isEmpty ? .clear : .set(maxContentRating)
             }
             if maxPlaybackQuality != initial.maxPlaybackQuality {
-                patch.maxPlaybackQuality = maxPlaybackQuality.isEmpty ? .clear : .set(.init(wireValue: maxPlaybackQuality))
+                patch.maxPlaybackQuality = maxPlaybackQuality.isEmpty ? .clear : .set(maxPlaybackQuality)
             }
             if edit.household.maxAdvisoryAgeSupported == true {
                 if maxAdvisoryAge != initial.maxAdvisoryAge {

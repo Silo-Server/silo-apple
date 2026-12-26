@@ -94,14 +94,6 @@ struct CatalogBoxSetDetail: Decodable {
         boxSet.playedCount > 0 && boxSet.playedCount < boxSet.movieCount
     }
 
-    var playVerb: String { isStarted ? "Continue" : "Play" }
-
-    /// "Play <title>" or "Continue · <title>"; nil without movies.
-    var playLabel: String? {
-        guard let nextMovie else { return nil }
-        return isStarted ? "Continue · \(nextMovie.title)" : "Play \(nextMovie.title)"
-    }
-
     /// Hero facts: film count, year range, and watched progress once started.
     var factTokens: [String] {
         var tokens = [boxSet.filmCountText]

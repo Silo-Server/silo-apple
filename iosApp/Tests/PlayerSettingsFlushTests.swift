@@ -1037,8 +1037,7 @@ final class PlayerSettingsFlushTests: XCTestCase {
             value: .string("720p"),
             source: .contractDefault,
             storedValue: .string("2160p"),
-            constrained: true,
-            constraintKind: .ceiling
+            constrained: true
         )
 
         let imported = await harness.settings.importLegacySettingsIfNeeded(

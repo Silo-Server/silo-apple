@@ -3,35 +3,7 @@ import XCTest
 
 /// The shared two-tier verbosity predicate every instrumented subsystem
 /// (playback, focus, network, lifecycle) routes through.
-///
-/// These cases cover the distinct capture and breadcrumb gates.
 final class DiagTraceTests: XCTestCase {
-    func testRingCaptureRequiresBothTheCaptureGateAndTheVerboseOptIn() {
-        // Verbatim the historical cmpLog truth table:
-        // captureEnabled && (!verbose || debugLoggingEnabled).
-        XCTAssertFalse(DiagTrace.shouldCapture(.essential, debugLoggingEnabled: false, captureEnabled: false))
-        XCTAssertFalse(DiagTrace.shouldCapture(.essential, debugLoggingEnabled: true, captureEnabled: false))
-        XCTAssertFalse(DiagTrace.shouldCapture(.verbose, debugLoggingEnabled: false, captureEnabled: false))
-        XCTAssertFalse(DiagTrace.shouldCapture(.verbose, debugLoggingEnabled: true, captureEnabled: false))
-
-        XCTAssertTrue(DiagTrace.shouldCapture(.essential, debugLoggingEnabled: false, captureEnabled: true))
-        XCTAssertTrue(DiagTrace.shouldCapture(.essential, debugLoggingEnabled: true, captureEnabled: true))
-        XCTAssertFalse(DiagTrace.shouldCapture(.verbose, debugLoggingEnabled: false, captureEnabled: true))
-        XCTAssertTrue(DiagTrace.shouldCapture(.verbose, debugLoggingEnabled: true, captureEnabled: true))
-    }
-
-    func testTierPredicateIgnoresTheCaptureGate() {
-        // The breadcrumb journal applies consent itself inside
-        // appendRenderedLine — and purges the journal when capture is off.
-        // Pre-checking capture here would skip that purge, so this predicate is
-        // deliberately the verbosity half only. Do not "unify" it with
-        // shouldCapture.
-        XCTAssertTrue(DiagTrace.isTierEnabled(.essential, debugLoggingEnabled: false))
-        XCTAssertTrue(DiagTrace.isTierEnabled(.essential, debugLoggingEnabled: true))
-        XCTAssertFalse(DiagTrace.isTierEnabled(.verbose, debugLoggingEnabled: false))
-        XCTAssertTrue(DiagTrace.isTierEnabled(.verbose, debugLoggingEnabled: true))
-    }
-
     func testSuppressedVerboseLineDoesNotEvaluateItsMessage() {
         // Verbose call sites are high-frequency by definition; the autoclosure
         // is what keeps a disabled tier free, so its laziness is behavior.

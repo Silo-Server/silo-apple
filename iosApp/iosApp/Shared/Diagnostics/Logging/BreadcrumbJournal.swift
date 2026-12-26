@@ -9,7 +9,7 @@ final class BreadcrumbJournal {
 
     private let directory: URL
     private let isEnabled: () -> Bool
-    private let fileManager: FileManager
+    private let fileManager = FileManager.default
     private let segmentByteLimit: Int
     private var activeIndex: Int
     private let lock = NSLock()
@@ -17,18 +17,15 @@ final class BreadcrumbJournal {
     init(
         directory: URL? = nil,
         segmentByteLimit: Int = BreadcrumbJournal.defaultSegmentByteLimit,
-        fileManager: FileManager = .default,
         isEnabled: @escaping () -> Bool
     ) {
         precondition(segmentByteLimit > 0, "Breadcrumb segment size must be positive")
-        self.directory = directory ?? BreadcrumbJournal.defaultDirectory(fileManager: fileManager)
+        self.directory = directory ?? BreadcrumbJournal.defaultDirectory()
         self.segmentByteLimit = segmentByteLimit
-        self.fileManager = fileManager
         self.isEnabled = isEnabled
         self.activeIndex = BreadcrumbJournal.initialActiveIndex(
             directory: self.directory,
-            segmentByteLimit: segmentByteLimit,
-            fileManager: fileManager
+            segmentByteLimit: segmentByteLimit
         )
     }
 
@@ -42,12 +39,6 @@ final class BreadcrumbJournal {
         timestamp: Date = Date(),
         captureSessionID: String = DiagLog.captureSessionID
     ) -> Bool {
-        guard Self.isBreadcrumbCategory(category) else {
-            #if DEBUG
-            assertionFailure("Breadcrumb category must be lifecycle, playback, or focus")
-            #endif
-            return false
-        }
         guard let rendered = DiagLog.renderedLine(
             level: level,
             category: category,
@@ -60,27 +51,6 @@ final class BreadcrumbJournal {
             return false
         }
         return appendRenderedLine(rendered)
-    }
-
-    @discardableResult
-    func append(_ line: DiagnosticsLogLine) -> Bool {
-        guard Self.isBreadcrumbCategory(line.cat) else {
-            #if DEBUG
-            assertionFailure("Breadcrumb category must be lifecycle, playback, or focus")
-            #endif
-            return false
-        }
-        do {
-            try line.validate()
-            let data = try DiagnosticsJSONCoding.makeEncoder().encode(line)
-            guard let rendered = String(data: data, encoding: .utf8) else {
-                return false
-            }
-            return appendRenderedLine(rendered)
-        } catch {
-            assertionFailure("Invalid breadcrumb line: \(error)")
-            return false
-        }
     }
 
     func readAll() -> [DiagnosticsLogLine] {
@@ -96,7 +66,8 @@ final class BreadcrumbJournal {
         }
     }
 
-    private func appendRenderedLine(_ line: String) -> Bool {
+    /// Appends one line `DiagLog.renderedLine` produced.
+    func appendRenderedLine(_ line: String) -> Bool {
         let data = Data((line + "\n").utf8)
         lock.lock()
         defer { lock.unlock() }
@@ -121,7 +92,7 @@ final class BreadcrumbJournal {
         }
 
         ensureDirectory()
-        if currentSegmentSize() + data.count > segmentByteLimit {
+        if segmentSize(index: activeIndex) + data.count > segmentByteLimit {
             rotateSegment()
         }
         return writeSingleLine(data, to: segmentURL(index: activeIndex))
@@ -140,10 +111,6 @@ final class BreadcrumbJournal {
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try? mutableDirectory.setResourceValues(values)
-    }
-
-    private func currentSegmentSize() -> Int {
-        segmentSize(index: activeIndex)
     }
 
     private func segmentSize(index: Int) -> Int {
@@ -220,24 +187,19 @@ final class BreadcrumbJournal {
         return written == data.count
     }
 
-    private static func isBreadcrumbCategory(_ category: DiagnosticsLogCategory) -> Bool {
-        category == .lifecycle || category == .playback || category == .focus
-    }
-
-    private static func defaultDirectory(fileManager: FileManager) -> URL {
-        DiagnosticsStorageRoot.baseDirectory(fileManager: fileManager)
+    private static func defaultDirectory() -> URL {
+        DiagnosticsStorageRoot.baseDirectory(fileManager: .default)
             .appendingPathComponent("Diagnostics", isDirectory: true)
             .appendingPathComponent("breadcrumbs", isDirectory: true)
     }
 
     private static func initialActiveIndex(
         directory: URL,
-        segmentByteLimit: Int,
-        fileManager: FileManager
+        segmentByteLimit: Int
     ) -> Int {
         let candidates = (0..<Self.segmentCount).compactMap { index -> (Int, Date, Int)? in
             let url = directory.appendingPathComponent("breadcrumbs-\(index).jsonl", isDirectory: false)
-            guard let attributes = try? fileManager.attributesOfItem(atPath: url.path) else {
+            guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path) else {
                 return nil
             }
             let modifiedAt = attributes[.modificationDate] as? Date ?? .distantPast

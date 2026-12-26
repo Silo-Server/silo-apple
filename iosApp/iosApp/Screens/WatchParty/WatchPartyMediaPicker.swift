@@ -1523,7 +1523,7 @@ private struct WatchPartyMediaChoiceView: View {
         if purpose == .suggest {
             succeeded = await session.addSuggestion(WatchPartyNewSuggestion(contentId: choice.contentId,
                 contentType: choice.type, title: choice.title, subtitle: choice.subtitle,
-                posterUrl: choice.posterURL, note: nil))
+                posterUrl: choice.posterURL))
         } else {
             succeeded = await session.select(WatchPartySelection(contentId: choice.contentId), preview: choice.lobbyPreview)
         }

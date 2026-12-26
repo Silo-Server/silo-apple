@@ -1464,7 +1464,7 @@ final class HostedDiagnosticsAPITests: XCTestCase {
             reportID: fixture.report.id,
             statusCode: 204
         )
-        _ = await coordinator.retryHostedDeletions()
+        _ = await coordinator.drainHostedDeletionIntents()
         XCTAssertTrue(try fixture.store.hostedDeletionIntents().isEmpty)
     }
 
@@ -1505,7 +1505,7 @@ final class HostedDiagnosticsAPITests: XCTestCase {
             pendingStore: fixture.store
         )
 
-        let completedAll = await coordinator.retryHostedDeletions(maximumAttempts: 2)
+        let completedAll = await coordinator.drainHostedDeletionIntents(maximumAttempts: 2)
 
         XCTAssertFalse(completedAll)
         XCTAssertEqual(
@@ -1912,13 +1912,12 @@ final class HostedDiagnosticsAPITests: XCTestCase {
             let retryBatch = restoredStore.prepareHostedDeletionRetries()
             XCTAssertTrue(retryBatch.reportIDs.isEmpty)
             XCTAssertTrue(retryBatch.hasBlockedLocalEvidence)
-            XCTAssertTrue(retryBatch.hasCorruptLedger)
             let coordinator = DiagnosticsCoordinator(
                 hostedAPI: try makeHostedUploadAPI(),
                 pendingStore: restoredStore
             )
             let uploadDecision = await coordinator.upload(report: fixture.report)
-            let drained = await coordinator.retryHostedDeletions()
+            let drained = await coordinator.drainHostedDeletionIntents()
             let turnedOff = await coordinator.turnOffAndDelete(
                 binding: fixture.report.binding.binding
             )
@@ -2341,9 +2340,7 @@ final class HostedDiagnosticsAPITests: XCTestCase {
             let capabilities = try await api.capabilities()
 
             XCTAssertEqual(capabilities.status, status)
-            XCTAssertFalse(DiagnosticsCoordinator.canBeginUpload(status: capabilities.status))
         }
-        XCTAssertTrue(DiagnosticsCoordinator.canBeginUpload(status: .available))
     }
 
     func testHostedCredentialGateRejectsSameServerAccountReplacementButAllowsTokenRefresh() {
@@ -2629,8 +2626,7 @@ final class HostedDiagnosticsAPITests: XCTestCase {
         let retryBatch = restoredStore.prepareHostedDeletionRetries()
         XCTAssertTrue(retryBatch.reportIDs.isEmpty)
         XCTAssertTrue(retryBatch.hasBlockedLocalEvidence)
-        XCTAssertTrue(retryBatch.hasCorruptLedger)
-        let drained = await coordinator.retryHostedDeletions()
+        let drained = await coordinator.drainHostedDeletionIntents()
         XCTAssertFalse(drained)
         XCTAssertTrue(hostedStub.requests().isEmpty)
 

@@ -7,38 +7,17 @@ struct APIv2CatalogPage: Decodable {
     let page: APIv2Page
     let total: Int
     let totalExact: Bool
-    let effectiveSort: APIv2CatalogEffectiveSort?
-    let searchDiagnostics: APIv2CatalogSearchDiagnostics?
-}
-
-struct APIv2CatalogEffectiveSort: Decodable, Hashable {
-    let field: String
-    let order: String
-}
-
-struct APIv2CatalogSearchDiagnostics: Decodable {
-    let provider: String
-    let mode: String
-    let semanticUsed: Bool
-    let fallbackReason: String?
-    let indexPendingUpdates: Int?
-    let resultWindowLimit: Int?
-    let sessionExpiresAt: Date?
 }
 
 /// `GET /api/v2/catalog/search/capabilities`. Only `revision`, `state` and
-/// `allowed` are required; the provider and its limits are absent when search
-/// is not configured.
+/// `allowed` are required; the feature flags are absent when search is not
+/// configured.
 struct APIv2CatalogSearchCapabilities: Decodable {
     let revision: String
     let state: String
     let allowed: Bool
-    let provider: String?
-    let resultWindowLimit: Int?
     /// People search accepts `media_scope` and filters credits by access.
     let peopleMediaScope: Bool?
-    /// Person reads accept `prefetch=true` without queueing a refresh.
-    let personPrefetch: Bool?
     /// Text search accepts `type=video_with_episodes` (movies, series, and
     /// episodes) on the query source, and people search accepts it as
     /// `media_scope`. Older servers omit it and ignore or reject the value.
@@ -49,8 +28,6 @@ struct APIv2CatalogSearchCapabilities: Decodable {
     /// Reading the collections that hold a title (`GET /api/v2/catalog/items/{id}/collections`)
     /// is supported. Older servers omit it.
     let itemCollections: Bool?
-
-    var isAvailable: Bool { allowed && state == "available" }
 }
 
 /// What the Search screen may ask of this server, read once from
@@ -435,7 +412,6 @@ struct APIv2LibraryCollectionCard: Decodable {
     @RequiredArtworkURL var posterUrl: String
     let posterThumbhash: String?
     let itemCount: Int
-    let creatorProfileId: String?
 }
 struct APIv2LibraryCollectionGroup: Decodable {
     let id: String

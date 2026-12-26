@@ -166,8 +166,7 @@ final class DiagnosticsConsentStore {
     /// `record(for:)` while leaving the durable write to explicit call sites.
     func resolvedRecord(
         for binding: DiagnosticsBinding,
-        currentNoticeVersion: Int,
-        now: Date = Date()
+        currentNoticeVersion: Int
     ) -> DiagnosticsConsentRecord {
         lock.lock()
         defer { lock.unlock() }
@@ -175,7 +174,7 @@ final class DiagnosticsConsentStore {
             stored: loadRecords()[binding.storageKey],
             binding: binding,
             currentNoticeVersion: currentNoticeVersion,
-            now: now
+            now: Date()
         )
     }
 
@@ -253,23 +252,13 @@ final class DiagnosticsConsentStore {
         return true
     }
 
-    /// Whether stored consent permits capture for `binding`. Deliberately reads
-    /// through `resolvedRecord`, not `record(for:)`: this is the predicate the
-    /// synchronous log gate ends up calling, and evaluating "should I log?"
-    /// must never mutate persisted consent. The notice-version migration it
-    /// skips is performed by the explicit diagnostics call sites (status
-    /// refresh, capture-context build, settings screen) and cannot change this
-    /// answer anyway — it only rewrites `.always` to `.ask`.
+    /// Whether stored consent permits capture for `binding`. Reads through
+    /// `resolvedRecord`, so the log gate that calls this never writes consent.
     func persistentCaptureEnabled(
         for binding: DiagnosticsBinding,
-        currentNoticeVersion: Int,
-        now: Date = Date()
+        currentNoticeVersion: Int
     ) -> Bool {
-        resolvedRecord(
-            for: binding,
-            currentNoticeVersion: currentNoticeVersion,
-            now: now
-        ).mode != .never
+        resolvedRecord(for: binding, currentNoticeVersion: currentNoticeVersion).mode != .never
     }
 
     #if DEBUG

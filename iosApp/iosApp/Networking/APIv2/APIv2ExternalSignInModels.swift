@@ -100,16 +100,12 @@ struct APIv2ExternalSignInCapabilities: Decodable, Equatable, Sendable {
 struct APIv2AccountIdentity: Decodable, Hashable, Sendable, Identifiable {
     let id: String
     let installationId: String
-    /// Empty while that provider is not enabled. Unread by the app, so
-    /// optional: its absence must not fail the identity list.
-    let providerId: String?
     /// Empty while that provider is not enabled.
     let providerName: String
     let username: String
     let email: String
     let displayName: String
     let linkedAt: Date
-    var lastSignInAt: Date? = nil
 
     /// What the account screen shows for who this identity is at the
     /// provider: the username, else the email, else the display name.

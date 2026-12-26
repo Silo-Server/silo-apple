@@ -660,7 +660,7 @@ final class ApplePushOrderedRegistrationTests: XCTestCase {
         XCTAssertEqual(removed, .retirement(.retired))
         await h.tokens.switchActiveServer(serverId: Self.serverID)
         await h.tokens.setServerUrl(Self.serverURL)
-        await h.tokens.deleteTokens(for: Self.otherServerID)
+        _ = await h.tokens.removeAccounts(onServer: Self.otherServerID)
 
         await registrar.registerSavedServers(Self.body(), among: [Self.serverID], skipping: nil)
 
@@ -1020,7 +1020,7 @@ final class ApplePushOrderedRegistrationTests: XCTestCase {
         _ = await registrar.unregister(serverID: Self.otherServerID, activeOwner: try await h.owner())
         await h.tokens.switchActiveServer(serverId: Self.serverID)
         await h.tokens.setServerUrl(Self.serverURL)
-        await h.tokens.deleteTokens(for: Self.otherServerID)
+        _ = await h.tokens.removeAccounts(onServer: Self.otherServerID)
         await registrar.registerSavedServers(Self.body(), among: [Self.serverID], skipping: nil)
 
         let renewed = try XCTUnwrap(h.server.registrations.last)
@@ -1776,7 +1776,7 @@ final class ApplePushOrderedRegistrationTests: XCTestCase {
         XCTAssertTrue(activated)
         XCTAssertEqual(h.targets.targets(), [Self.target(), other])
 
-        await h.tokens.deleteTokens(for: Self.otherServerID)
+        _ = await h.tokens.removeAccounts(onServer: Self.otherServerID)
         XCTAssertEqual(h.targets.targets(), [Self.target()])
         await h.tokens.clearTokens()
         XCTAssertEqual(h.targets.targets(), [])
@@ -1853,7 +1853,7 @@ final class ApplePushOrderedRegistrationTests: XCTestCase {
         h.server.enqueue(.transportFailure)
         let first = await registrar.unregister(serverID: Self.serverID, activeOwner: owner)
         XCTAssertEqual(first, .uncertain)
-        await h.tokens.deleteTokens(for: Self.serverID)
+        _ = await h.tokens.removeAccounts(onServer: Self.serverID)
         let queued = try h.retirementStore.load()
         XCTAssertEqual(queued.map(\.generation), [4])
 
@@ -1953,7 +1953,7 @@ final class ApplePushOrderedRegistrationTests: XCTestCase {
         h.server.enqueueRetirement(.transportFailure)
         h.server.enqueue(.transportFailure)
         _ = await registrar.unregister(serverID: Self.serverID, activeOwner: owner)
-        await h.tokens.deleteTokens(for: Self.serverID)
+        _ = await h.tokens.removeAccounts(onServer: Self.serverID)
         try await h.signInAgain()
 
         let result = await registrar.register(Self.body(), owner: try await h.owner())

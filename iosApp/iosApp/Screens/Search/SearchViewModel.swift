@@ -26,7 +26,7 @@ enum SearchMediaType: String, CaseIterable, Identifiable {
     /// (movies and series). Pass `includesEpisodes` only for a text search on
     /// a server that advertises the scope; older servers ignore the value
     /// and search every type.
-    func queryValue(audiobooksEnabled: Bool, includesEpisodes: Bool = false) -> String? {
+    func queryValue(audiobooksEnabled: Bool, includesEpisodes: Bool) -> String? {
         switch self {
         case .all: audiobooksEnabled ? nil : (includesEpisodes ? "video_with_episodes" : "video")
         case .movie: "movie"

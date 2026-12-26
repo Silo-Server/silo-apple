@@ -79,12 +79,11 @@ extension APIv2Client {
     func addItemToCollection(
         collectionId: String,
         itemId: String,
-        position: Int = 0,
         auth: CapturedOrdinaryRequestAuth
     ) async throws {
         struct AddItemBody: Encodable { let position: Int }
         let path = "/api/v2/collections/\(try catalogPathSegment(collectionId))/items/\(try catalogPathSegment(itemId))"
-        let body = try Self.sortedSnakeCaseEncoder.encode(AddItemBody(position: position))
+        let body = try Self.sortedSnakeCaseEncoder.encode(AddItemBody(position: 0))
         _ = try await collectionRequest("PUT", path: path, body: body, status: 204, auth: auth)
     }
 

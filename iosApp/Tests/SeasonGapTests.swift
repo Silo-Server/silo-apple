@@ -664,7 +664,7 @@ final class SeasonGapTests: XCTestCase {
     private static func episode(_ id: String, season: Int, number: Int, airDate: String) -> EpisodeListItem {
         EpisodeListItem(
             contentId: id, seasonNumber: season, episodeNumber: number, title: nil, overview: nil,
-            airDate: airDate, runtime: nil, imdbId: nil, tmdbId: nil, tvdbId: nil,
+            airDate: airDate, runtime: nil,
             stillUrl: nil, stillThumbhash: nil, userData: nil, files: nil
         )
     }
@@ -1187,7 +1187,7 @@ final class SeasonGapTests: XCTestCase {
         EpisodesResponse(episodes: numbers.map {
             EpisodeListItem(
                 contentId: "s\(season)e\($0)", seasonNumber: season, episodeNumber: $0, title: nil, overview: nil,
-                airDate: nil, runtime: nil, imdbId: nil, tmdbId: nil, tvdbId: nil,
+                airDate: nil, runtime: nil,
                 stillUrl: nil, stillThumbhash: nil, userData: nil, files: nil
             )
         })

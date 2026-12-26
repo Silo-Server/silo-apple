@@ -44,7 +44,7 @@ final class MetadataRefreshCenter {
             var job = try await self.client.refreshAdminItemMetadata(id: target.contentId, mode: mode,
                                                                      libraryId: target.libraryId, auth: access.auth)
             let id = job.id
-            while !job.isTerminal {
+            while !job.terminal {
                 job = try await self.poll(after: job.retryAfter ?? 5, access: access) {
                     try await self.client.adminJob(id: id, auth: access.auth)
                 }

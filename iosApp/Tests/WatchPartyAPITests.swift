@@ -234,10 +234,9 @@ final class WatchPartyAPITests: XCTestCase {
     func testReplacementIsTerminalMessageRatherThanRoomClosure() throws {
         let decoder = HTTPClient.makeJSONDecoder()
         let data = Data(#"{"type":"connection_replaced","reason":"This profile joined the Watch Party on another device."}"#.utf8)
-        guard case .connectionReplaced(let reason) = try decoder.decode(WatchPartyServerMessage.self, from: data) else {
+        guard case .connectionReplaced = try decoder.decode(WatchPartyServerMessage.self, from: data) else {
             return XCTFail("Expected the deployed replacement message")
         }
-        XCTAssertEqual(reason, "This profile joined the Watch Party on another device.")
         let caps = try decoder.decode(WatchPartyCapabilities.self,
             from: Data(#"{"state":"available","allowed":true,"connection_replaced":true,"socket_protocol":"silo.room.v2"}"#.utf8))
         XCTAssertTrue(caps.connectionReplaced)

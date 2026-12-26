@@ -6,8 +6,6 @@ import Foundation
 ///
 /// Follows the `RequestsFeatureStore` precedent: a `@MainActor` `@Observable`
 /// singleton, loaded once per session and reset on profile/server switch.
-/// Reset + refresh hooks live in `AuthService`/`ServerRegistry`/`ContentView`
-/// next to the existing capability-store calls.
 @MainActor
 @Observable
 final class CurrentProfileStore {

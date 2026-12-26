@@ -22,12 +22,11 @@ final class EarlyBootBufferTests: XCTestCase {
             ))
         }
 
-        let snapshot = buffer.snapshot()
-        XCTAssertEqual(snapshot.lines.count, 3)
-        XCTAssertEqual(snapshot.droppedCount, 2)
+        let staged = buffer.stagedLines
+        XCTAssertEqual(staged.count, 3)
         // Oldest-first eviction: the two earliest lines are gone, the newest
         // three survive in order.
-        XCTAssertEqual(tags(snapshot.lines), ["Boot2", "Boot3", "Boot4"])
+        XCTAssertEqual(tags(staged), ["Boot2", "Boot3", "Boot4"])
     }
 
     func testStagedLinesAreRenderedThroughDiagLog() throws {
@@ -42,7 +41,7 @@ final class EarlyBootBufferTests: XCTestCase {
             captureSessionID: "run-render"
         ))
 
-        let rendered = try XCTUnwrap(buffer.snapshot().lines.first)
+        let rendered = try XCTUnwrap(buffer.stagedLines.first)
         let line = try DiagnosticsJSONCoding.makeDecoder().decode(
             DiagnosticsLogLine.self,
             from: Data(rendered.utf8)
@@ -66,23 +65,9 @@ final class EarlyBootBufferTests: XCTestCase {
             captureSessionID: "run-redact"
         ))
 
-        let rendered = try XCTUnwrap(buffer.snapshot().lines.first)
+        let rendered = try XCTUnwrap(buffer.stagedLines.first)
         XCTAssertFalse(rendered.contains("user@example.com"))
         XCTAssertTrue(rendered.contains("[redacted_email]"))
-    }
-
-    func testNonBreadcrumbCategoriesAreNotStaged() {
-        let buffer = makeBuffer()
-
-        // The journal only accepts lifecycle/playback/focus, so staging a
-        // network line would only burn a slot on a line that can never flush.
-        XCTAssertFalse(buffer.record(
-            category: .network,
-            tag: "API",
-            message: "request failed",
-            captureSessionID: "run-category"
-        ))
-        XCTAssertTrue(buffer.snapshot().lines.isEmpty)
     }
 
     func testDrainClearsAndSealsAgainstLaterStaging() {
@@ -90,13 +75,13 @@ final class EarlyBootBufferTests: XCTestCase {
         XCTAssertTrue(buffer.record(category: .lifecycle, tag: "Boot", message: "started"))
 
         XCTAssertEqual(buffer.drain().count, 1)
-        XCTAssertTrue(buffer.snapshot().lines.isEmpty)
+        XCTAssertTrue(buffer.stagedLines.isEmpty)
         XCTAssertTrue(buffer.isSealed)
 
         // After the launch's consent decision, later lines belong to an
         // established account and go through the journal's own gate.
         XCTAssertFalse(buffer.record(category: .lifecycle, tag: "Later", message: "state changed"))
-        XCTAssertTrue(buffer.snapshot().lines.isEmpty)
+        XCTAssertTrue(buffer.stagedLines.isEmpty)
     }
 
     func testDiscardDropsLinesWithoutFlushingAndSeals() {
@@ -105,7 +90,7 @@ final class EarlyBootBufferTests: XCTestCase {
 
         buffer.discard()
 
-        XCTAssertTrue(buffer.snapshot().lines.isEmpty)
+        XCTAssertTrue(buffer.stagedLines.isEmpty)
         XCTAssertTrue(buffer.isSealed)
         XCTAssertTrue(buffer.drain().isEmpty)
     }
@@ -119,12 +104,12 @@ final class EarlyBootBufferTests: XCTestCase {
         }
 
         XCTAssertTrue(buffer.record(category: .lifecycle, tag: "Boot", message: "started"))
-        XCTAssertFalse(buffer.snapshot().lines.isEmpty)
+        XCTAssertFalse(buffer.stagedLines.isEmpty)
 
         let fireExpiration = try? XCTUnwrap(expiration)
         fireExpiration?()
 
-        XCTAssertTrue(buffer.snapshot().lines.isEmpty)
+        XCTAssertTrue(buffer.stagedLines.isEmpty)
         XCTAssertTrue(buffer.isSealed)
     }
 
@@ -141,10 +126,9 @@ final class EarlyBootBufferTests: XCTestCase {
             )
         }
 
-        let snapshot = buffer.snapshot()
-        XCTAssertEqual(snapshot.lines.count, iterations)
-        XCTAssertEqual(Set(snapshot.lines).count, iterations)
-        XCTAssertEqual(snapshot.droppedCount, 0)
+        let staged = buffer.stagedLines
+        XCTAssertEqual(staged.count, iterations)
+        XCTAssertEqual(Set(staged).count, iterations)
     }
 
     // MARK: - Consent decision at the first establish
@@ -346,7 +330,7 @@ final class EarlyBootBufferTests: XCTestCase {
         XCTAssertTrue(buffer.record(category: .lifecycle, tag: "Boot", message: "started"))
         DiagnosticsCoordinator.diagnosticsDestinationWillChange()
 
-        XCTAssertTrue(buffer.snapshot().lines.isEmpty)
+        XCTAssertTrue(buffer.stagedLines.isEmpty)
         XCTAssertTrue(buffer.isSealed)
     }
 
@@ -367,7 +351,7 @@ final class EarlyBootBufferTests: XCTestCase {
         XCTAssertTrue(buffer.record(category: .lifecycle, tag: "Boot", message: "started"))
         DiagnosticsCoordinator.activeProfileWillChange()
 
-        XCTAssertTrue(buffer.snapshot().lines.isEmpty)
+        XCTAssertTrue(buffer.stagedLines.isEmpty)
         XCTAssertTrue(buffer.isSealed)
     }
 
@@ -396,7 +380,7 @@ final class EarlyBootBufferTests: XCTestCase {
             message: "app launched",
             attrs: ["state": .string("launch")]
         ))
-        XCTAssertEqual(tags(buffer.snapshot().lines), ["App"])
+        XCTAssertEqual(tags(buffer.stagedLines), ["App"])
     }
 
     // MARK: - The previous run's journal survives a pre-consent launch
@@ -435,7 +419,7 @@ final class EarlyBootBufferTests: XCTestCase {
             attrs: ["state": .string("launch"), "launch_type": .string("cold")]
         ))
 
-        XCTAssertEqual(tags(EarlyBootBuffer.shared.snapshot().lines), ["App"])
+        XCTAssertEqual(tags(EarlyBootBuffer.shared.stagedLines), ["App"])
         XCTAssertTrue(
             journalTags().contains("PreviousRun"),
             "the crashed run's breadcrumbs must still be readable when captureAbnormalExit runs"
@@ -470,7 +454,7 @@ final class EarlyBootBufferTests: XCTestCase {
         // this launch is still resolving — so discarding would seal the buffer
         // before any consent context exists to decide their fate, on every
         // authenticated cold launch.
-        XCTAssertEqual(tags(EarlyBootBuffer.shared.snapshot().lines), ["App"])
+        XCTAssertEqual(tags(EarlyBootBuffer.shared.stagedLines), ["App"])
         XCTAssertFalse(EarlyBootBuffer.shared.isSealed)
     }
 
@@ -495,14 +479,14 @@ final class EarlyBootBufferTests: XCTestCase {
         // `ContentView.checkInitialState` → `resolveActiveProfileForSession`.
         DiagnosticsCoordinator.activeProfileWillChange()
         XCTAssertEqual(
-            tags(EarlyBootBuffer.shared.snapshot().lines),
+            tags(EarlyBootBuffer.shared.stagedLines),
             ["ProcessStart", "RootView", "InitialState"]
         )
 
         // Authentication lands: consent permits, and the async child-profile
         // check resolves the active profile as an adult.
         openProcessCaptureGate(for: binding)
-        DiagnosticsCoordinator.applyEarlyBootStagingForTests(
+        DiagnosticsCoordinator.applyEarlyBootStaging(
             previousBinding: nil,
             binding: binding,
             noticeVersion: 1,
@@ -514,7 +498,7 @@ final class EarlyBootBufferTests: XCTestCase {
             ["ProcessStart", "RootView", "InitialState"],
             "the launch breadcrumbs the buffer exists to preserve must reach disk"
         )
-        XCTAssertTrue(EarlyBootBuffer.shared.snapshot().lines.isEmpty)
+        XCTAssertTrue(EarlyBootBuffer.shared.stagedLines.isEmpty)
         XCTAssertTrue(EarlyBootBuffer.shared.isSealed)
     }
 
@@ -533,14 +517,13 @@ final class EarlyBootBufferTests: XCTestCase {
 
         // Restoration: kept, and the allowance is now spent.
         DiagnosticsCoordinator.activeProfileWillChange()
-        XCTAssertEqual(tags(EarlyBootBuffer.shared.snapshot().lines), ["App"])
-        XCTAssertTrue(DiagnosticsCoordinator.launchProfileRestorationPassSpentForTests)
+        XCTAssertEqual(tags(EarlyBootBuffer.shared.stagedLines), ["App"])
 
         // The user picks a different profile. One allowance per launch, so this
         // is unambiguously a switch.
         DiagnosticsCoordinator.activeProfileWillChange()
 
-        XCTAssertTrue(EarlyBootBuffer.shared.snapshot().lines.isEmpty)
+        XCTAssertTrue(EarlyBootBuffer.shared.stagedLines.isEmpty)
         XCTAssertTrue(EarlyBootBuffer.shared.isSealed)
     }
 
@@ -556,7 +539,7 @@ final class EarlyBootBufferTests: XCTestCase {
             message: "app launched"
         )
         DiagnosticsCoordinator.activeProfileWillChange()
-        XCTAssertFalse(tags(EarlyBootBuffer.shared.snapshot().lines).isEmpty)
+        XCTAssertFalse(tags(EarlyBootBuffer.shared.stagedLines).isEmpty)
 
         // The user switches to a child profile. `activeProfileWillChange` fails
         // closed synchronously and `activeProfileDidChange`'s async lookup
@@ -574,7 +557,7 @@ final class EarlyBootBufferTests: XCTestCase {
             )
         )
         DiagnosticsCoordinator.installActiveProfileBreadcrumbEligibilityForTests(false)
-        DiagnosticsCoordinator.applyEarlyBootStagingForTests(
+        DiagnosticsCoordinator.applyEarlyBootStaging(
             previousBinding: nil,
             binding: binding,
             noticeVersion: 1,
@@ -589,7 +572,7 @@ final class EarlyBootBufferTests: XCTestCase {
             journalTags().isEmpty,
             "a child profile must not inherit the launch's staged breadcrumbs"
         )
-        XCTAssertTrue(EarlyBootBuffer.shared.snapshot().lines.isEmpty)
+        XCTAssertTrue(EarlyBootBuffer.shared.stagedLines.isEmpty)
         XCTAssertTrue(EarlyBootBuffer.shared.isSealed)
     }
 
@@ -606,7 +589,7 @@ final class EarlyBootBufferTests: XCTestCase {
         )
 
         DiagnosticsCoordinator.activeProfileWillChange()
-        XCTAssertEqual(tags(EarlyBootBuffer.shared.snapshot().lines), ["App"])
+        XCTAssertEqual(tags(EarlyBootBuffer.shared.stagedLines), ["App"])
 
         // Consent permits, so `applyEarlyBootStaging` arms the flush — but the
         // child check resolves ineligible, so the live gate stays closed and
@@ -620,7 +603,7 @@ final class EarlyBootBufferTests: XCTestCase {
             )
         )
         DiagnosticsCoordinator.installActiveProfileBreadcrumbEligibilityForTests(false)
-        DiagnosticsCoordinator.applyEarlyBootStagingForTests(
+        DiagnosticsCoordinator.applyEarlyBootStaging(
             previousBinding: nil,
             binding: binding,
             noticeVersion: 1,
@@ -631,7 +614,7 @@ final class EarlyBootBufferTests: XCTestCase {
             journalTags().isEmpty,
             "a restored child profile must not have the launch's lines written for it"
         )
-        XCTAssertEqual(tags(EarlyBootBuffer.shared.snapshot().lines), ["App"])
+        XCTAssertEqual(tags(EarlyBootBuffer.shared.stagedLines), ["App"])
     }
 
     // MARK: - A decided refusal still purges
@@ -651,7 +634,7 @@ final class EarlyBootBufferTests: XCTestCase {
             tag: "App",
             message: "app launched"
         )
-        XCTAssertFalse(EarlyBootBuffer.shared.snapshot().lines.isEmpty)
+        XCTAssertFalse(EarlyBootBuffer.shared.stagedLines.isEmpty)
 
         // Authentication resolves and the account's stored choice turns out to
         // be "Never". Reopen every *other* gate input first, so consent is the
@@ -674,7 +657,7 @@ final class EarlyBootBufferTests: XCTestCase {
             noticeVersion: 1,
             purgeImmediately: false
         )
-        DiagnosticsCoordinator.applyEarlyBootStagingForTests(
+        DiagnosticsCoordinator.applyEarlyBootStaging(
             previousBinding: nil,
             binding: binding,
             noticeVersion: 1,
@@ -682,8 +665,8 @@ final class EarlyBootBufferTests: XCTestCase {
         )
 
         XCTAssertTrue(journalTags().isEmpty, "a Never account must be left with no on-disk trail")
-        XCTAssertTrue(EarlyBootBuffer.shared.snapshot().lines.isEmpty)
-        XCTAssertTrue(DiagnosticsCoordinator.breadcrumbDecisionInEffectForTests)
+        XCTAssertTrue(EarlyBootBuffer.shared.stagedLines.isEmpty)
+        XCTAssertTrue(DiagnosticsCoordinator.breadcrumbDecisionIsInEffect)
 
         // Post-decision, a refusal is a denial: the line is neither written nor
         // re-staged in memory.
@@ -692,7 +675,7 @@ final class EarlyBootBufferTests: XCTestCase {
             tag: "AfterDenial",
             message: "state changed"
         ))
-        XCTAssertTrue(EarlyBootBuffer.shared.snapshot().lines.isEmpty)
+        XCTAssertTrue(EarlyBootBuffer.shared.stagedLines.isEmpty)
         XCTAssertTrue(journalTags().isEmpty)
     }
 
@@ -707,7 +690,7 @@ final class EarlyBootBufferTests: XCTestCase {
             tag: "ThisRun",
             message: "app launched"
         ))
-        XCTAssertTrue(DiagnosticsCoordinator.breadcrumbDecisionInEffectForTests)
+        XCTAssertTrue(DiagnosticsCoordinator.breadcrumbDecisionIsInEffect)
 
         DiagnosticsCoordinator.activeProfileWillChange()
 
@@ -737,7 +720,6 @@ final class EarlyBootBufferTests: XCTestCase {
             DiagnosticsCoordinator.installActiveProfileBreadcrumbEligibilityForTests(false)
             DiagnosticsCoordinator.installBreadcrumbDecisionInEffectForTests(false)
             DiagnosticsCoordinator.installLaunchProfileRestorationPassSpentForTests(false)
-            DiagnosticsCoordinator.resetCaptureGateCacheForTests()
             DiagnosticsCoordinator.purgeBreadcrumbJournal()
             EarlyBootBuffer.shared.resetForTests()
         }
@@ -756,7 +738,6 @@ final class EarlyBootBufferTests: XCTestCase {
             )
         )
         DiagnosticsCoordinator.installActiveProfileBreadcrumbEligibilityForTests(true)
-        DiagnosticsCoordinator.resetCaptureGateCacheForTests()
     }
 
     /// Return the process-wide breadcrumb state to what it looks like at
@@ -769,9 +750,9 @@ final class EarlyBootBufferTests: XCTestCase {
     /// a machine that has run the app before resolves a real snapshot and the
     /// gate never reaches the unresolved state under test.
     private func simulateColdLaunch() {
-        let previousIndex = DiagnosticsCoordinator.takeLastKnownStatusIndexForTests()
+        let previousIndex = DiagnosticsCoordinator.LastKnownStatusStore.takeIndexForTests()
         addTeardownBlock {
-            DiagnosticsCoordinator.restoreLastKnownStatusIndexForTests(previousIndex)
+            DiagnosticsCoordinator.LastKnownStatusStore.restoreIndexForTests(previousIndex)
         }
         DiagnosticsCoordinator.installBreadcrumbConsentContextForTests(nil)
         DiagnosticsCoordinator.installActiveProfileBreadcrumbEligibilityForTests(false)
@@ -781,7 +762,6 @@ final class EarlyBootBufferTests: XCTestCase {
         // as a switch. Without this a test's cold launch would inherit a spent
         // allowance from whatever ran before.
         DiagnosticsCoordinator.installLaunchProfileRestorationPassSpentForTests(false)
-        DiagnosticsCoordinator.resetCaptureGateCacheForTests()
         EarlyBootBuffer.shared.resetForTests()
         XCTAssertFalse(
             DiagnosticsCoordinator.isDiagnosticsCaptureEnabled,
@@ -792,21 +772,7 @@ final class EarlyBootBufferTests: XCTestCase {
     /// Tags currently readable from the *process* breadcrumb journal — the same
     /// read `captureAbnormalExit` performs when it builds the report.
     private func journalTags() -> [String] {
-        let data = DiagnosticsCoordinator.shared.breadcrumbsData()
-        let decoder = DiagnosticsJSONCoding.makeDecoder()
-        // Failable on purpose: `String(decoding:as:)` substitutes U+FFFD for
-        // invalid bytes, so a corrupt journal would surface as a per-line JSON
-        // decode failure that `compactMap` swallows — reported as a missing
-        // breadcrumb rather than as the encoding bug it actually is.
-        guard let text = String(bytes: data, encoding: .utf8) else {
-            XCTFail("breadcrumb journal is not valid UTF-8")
-            return []
-        }
-        return text
-            .split(separator: "\n")
-            .compactMap { line in
-                try? decoder.decode(DiagnosticsLogLine.self, from: Data(line.utf8)).tag
-            }
+        DiagnosticsCoordinator.breadcrumbJournal.readAll().map(\.tag)
     }
 
     private func makeBuffer(capacity: Int = 32) -> EarlyBootBuffer {

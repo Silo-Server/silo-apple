@@ -118,7 +118,7 @@ private final class FakePairingAPI: PairingDeviceAuthorizing, @unchecked Sendabl
 
     func capability(serverURL: String) async throws -> APIv2DeviceCapability {
         APIv2DeviceCapability(revision: "r", state: "available", remotePlaybackHandoff: false, protocolVersions: [2],
-            allowed: nil, cancel: supportsCancel, openedSignal: true, sessionBinding: supportsBinding)
+            allowed: nil, cancel: supportsCancel, sessionBinding: supportsBinding)
     }
 
     private(set) var approveAttempts = 0
@@ -147,8 +147,8 @@ private func devicePoll(_ status: String, tokens: APIv2LoginTokens? = nil) -> AP
 
 private let approvedPoll = devicePoll("approved", tokens: APIv2LoginTokens(
     accessToken: "ACCESS", refreshToken: "REFRESH", expiresIn: 3600,
-    user: APIv2Account(id: "account-1", username: "laura", email: "laura@example.test",
-        role: .user, permissions: [], downloadAllowed: true, impersonation: nil)
+    user: APIv2Account(id: "account-1", username: "laura",
+        role: .user, permissions: [])
 ))
 
 private let pendingPoll = devicePoll("pending")
@@ -1595,8 +1595,8 @@ private func option(_ server: ServerEntry, _ id: String, _ name: String,
 private func approvedPoll(accountID: String, username: String) -> APIv2DevicePoll {
     devicePoll("approved", tokens: APIv2LoginTokens(
         accessToken: "ACCESS-\(accountID)", refreshToken: "REFRESH", expiresIn: 3600,
-        user: APIv2Account(id: accountID, username: username, email: "\(username)@example.test",
-            role: .user, permissions: [], downloadAllowed: true, impersonation: nil)
+        user: APIv2Account(id: accountID, username: username,
+            role: .user, permissions: [])
     ))
 }
 
@@ -1696,8 +1696,8 @@ final class CompanionAccountChooserTests: XCTestCase {
             Target(server: work),
         ])
         XCTAssertEqual(lines, ["Home — alex, sam", "Lake House — alex", "Work"])
-        XCTAssertEqual(CompanionPairingCard.continueTitle(count: 3), "Continue — 3 accounts")
-        XCTAssertEqual(CompanionPairingCard.continueTitle(count: 1), "Continue — 1 account")
+        XCTAssertEqual(AppLanguage.string(CompanionPairingCard.continueTitleResource(count: 3)), "Continue — 3 accounts")
+        XCTAssertEqual(AppLanguage.string(CompanionPairingCard.continueTitleResource(count: 1)), "Continue — 1 account")
     }
 }
 
@@ -2216,7 +2216,6 @@ final class ReceiverMultiAccountTests: XCTestCase {
         let sam = ReceiverPairingCoordinator.CommittedAccount(serverId: "lake", localAccountId: "sam")
         XCTAssertEqual(PairingSessionEnd(committed: []), .nothingSignedIn)
         XCTAssertEqual(PairingSessionEnd(committed: [alex]), .openPicker(alex))
-        XCTAssertEqual(PairingSessionEnd(committed: [alex, alex]), .openPicker(alex))
         XCTAssertEqual(PairingSessionEnd(committed: [sam, alex]), .changeAccount(first: sam))
     }
 }

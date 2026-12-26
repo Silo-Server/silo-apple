@@ -614,7 +614,7 @@ private enum PrewarmFixtures {
     static func watchDetail(_ id: String) -> WatchDetail {
         WatchDetail(
             contentId: id, type: "movie", title: "Fetched", year: nil, overview: nil,
-            versions: [], subtitles: nil, intro: nil, credits: nil, userData: nil,
+            versions: [], userData: nil,
             seriesId: nil, seriesTitle: nil, seasonNumber: nil, episodeNumber: nil,
             effectiveSubtitleLanguage: nil, effectiveSubtitleMode: nil,
             effectiveShowForcedSubtitles: nil, effectiveSubtitleTrackSignature: nil

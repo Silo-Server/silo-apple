@@ -109,13 +109,12 @@ final class LibraryBrowseV2Tests: XCTestCase {
 
         let sections = response.resolvedSections
         XCTAssertEqual(sections.map(\.id), ["g-admin", "__ungrouped__", "g-personal", "g-future"])
-        XCTAssertEqual(sections.map(\.kind), [.regular, .regular, .userCollections, .regular])
+        XCTAssertEqual(sections.map { $0.collections.first?.kind }, [.regular, .regular, .userCollections, .regular])
         XCTAssertEqual(sections[0].collections.first?.name, "Franchise A")
         XCTAssertEqual(sections[0].collections.first?.collectionType, "smart")
         XCTAssertEqual(sections[0].collections.first?.posterUrl, "https://library.example/img/c1.jpg")
         XCTAssertNil(sections[1].collections.first?.posterUrl, "an empty poster means none")
         XCTAssertEqual(sections[2].collections.first?.kind, .userCollections)
-        XCTAssertEqual(sections[2].collections.first?.creatorProfileId, "profile-two")
         XCTAssertEqual(response.collections.map(\.id), ["c1", "c2", "u1", "f1"])
     }
 
@@ -130,7 +129,6 @@ final class LibraryBrowseV2Tests: XCTestCase {
         XCTAssertTrue(response.sections.isEmpty)
         let sections = response.resolvedSections
         XCTAssertEqual(sections.count, 1)
-        XCTAssertEqual(sections.first?.kind, .regular)
         XCTAssertEqual(sections.first?.collections.map(\.name), ["Oscar Winners"])
         XCTAssertEqual(sections.first?.collections.first?.kind, .regular)
     }

@@ -25,7 +25,6 @@ enum OfflinePlaybackError: LocalizedError {
 /// session.
 struct OfflinePreparedPlayback {
     let prepared: PreparedPlayback
-    let downloadId: String
     /// Leaf media item id progress is keyed by — the episode id for an
     /// episode download, otherwise the movie content id.
     let mediaItemId: String
@@ -108,7 +107,6 @@ enum OfflinePlaybackBuilder {
         )
         return OfflinePreparedPlayback(
             prepared: prepared,
-            downloadId: record.id,
             mediaItemId: leafId,
             posterFileURL: posterFileURL(
                 type: manifest.type, progress: progress, spoilers: EpisodeSpoilerPreferences.shared.settings,
@@ -336,10 +334,6 @@ extension WatchDetail {
         year = manifest.year
         overview = manifest.overview
         versions = [version]
-        subtitles = nil
-        intro = manifest.intro
-        credits = manifest.credits
-        recap = manifest.recap
         userData = nil
         seriesId = manifest.seriesId
         seriesTitle = manifest.seriesTitle

@@ -119,8 +119,5 @@ struct LibraryCollectionSection: Identifiable, Hashable {
     let id: String
     /// Display name. Empty for the anonymous Ungrouped bucket.
     let name: String
-    /// Defaults to [LibraryCollectionKind.regular] for the flat-fallback
-    /// and Ungrouped sections.
-    let kind: LibraryCollectionKind
     let collections: [LibraryCollection]
 }

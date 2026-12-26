@@ -47,7 +47,6 @@ final class ItemVideosDecodingTests: XCTestCase {
                     "site": "youtube",
                     "site_key": "tFMo3UJ4B4g",
                     "name": "Official Trailer",
-                    "language": "en",
                     "is_official": true,
                 ],
                 ["kind": "featurette", "site": "youtube", "site_key": "abc123", "is_official": false],
@@ -58,7 +57,6 @@ final class ItemVideosDecodingTests: XCTestCase {
                     "kind": "behind_the_scenes",
                     "title": "Making Of",
                     "duration_seconds": 412,
-                    "file_id": 77,
                 ],
                 ["content_id": "extra:10", "kind": "deleted_scene"],
             ],
@@ -70,14 +68,10 @@ final class ItemVideosDecodingTests: XCTestCase {
         XCTAssertEqual(first.site, "youtube")
         XCTAssertEqual(first.siteKey, "tFMo3UJ4B4g")
         XCTAssertEqual(first.name, "Official Trailer")
-        XCTAssertEqual(first.language, "en")
-        XCTAssertTrue(first.isOfficial)
 
         let second = try XCTUnwrap(detail.videos?.last)
-        // Optional on the server: absent name/language must be nil, not "".
+        // Optional on the server: an absent name must be nil, not "".
         XCTAssertNil(second.name)
-        XCTAssertNil(second.language)
-        XCTAssertFalse(second.isOfficial)
 
         XCTAssertEqual(detail.extras?.count, 2)
         let extra = try XCTUnwrap(detail.extras?.first)
@@ -85,13 +79,11 @@ final class ItemVideosDecodingTests: XCTestCase {
         XCTAssertEqual(extra.kind, "behind_the_scenes")
         XCTAssertEqual(extra.title, "Making Of")
         XCTAssertEqual(extra.durationSeconds, 412)
-        XCTAssertEqual(extra.fileId, 77)
         XCTAssertEqual(extra.id, "extra:9")
 
         let bare = try XCTUnwrap(detail.extras?.last)
         XCTAssertNil(bare.title)
         XCTAssertNil(bare.durationSeconds)
-        XCTAssertNil(bare.fileId)
     }
 
     func testUnknownKindProjectsVerbatimRatherThanFailing() throws {

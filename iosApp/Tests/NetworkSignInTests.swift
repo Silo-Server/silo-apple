@@ -319,7 +319,7 @@ final class NetworkSignInTests: XCTestCase {
         XCTAssertEqual(offered.first?.name, "Tailscale")
         XCTAssertTrue(AccountSignInModel.connectable(providers: [network], oauth: nil, credentialsLinking: true,
             linked: []).isEmpty, "a server without network_sign_in offers no network link")
-        let linked = APIv2AccountIdentity(id: "8", installationId: "5", providerId: network.id, providerName: "Tailscale",
+        let linked = APIv2AccountIdentity(id: "8", installationId: "5", providerName: "Tailscale",
             username: "alice@example.test", email: "", displayName: "", linkedAt: Date())
         XCTAssertTrue(AccountSignInModel.connectable(providers: [network], oauth: nil, credentialsLinking: false,
             networkLinking: true, linked: [linked]).isEmpty, "a linked installation is not offered again")

@@ -9,7 +9,6 @@ struct WatchPartyRecentRoom: Codable, Equatable, Sendable {
 
 struct WatchPartySelectedItem: Equatable, Sendable {
     let contentId: String
-    let type: String
     let title: String
     let subtitle: String?
     /// D44: the subtitle a suggestion sends to the server, which stays English.
@@ -26,14 +25,12 @@ struct WatchPartySelectedItem: Equatable, Sendable {
     var episodeWatchState: EpisodeWatchState?
     let year: Int?
     let runtimeMinutes: Int?
-    let contentRating: String?
     /// Outlined quality chips for the hero facts line ("4K", "HDR").
     let qualityChips: [String]
     let overview: String?
 
     init(_ item: APIv2CatalogRead.CatalogItemDetail) {
         contentId = item.contentId
-        type = item.type
         title = item.title
         if let season = item.seasonNumber, let episode = item.episodeNumber {
             let code = { Self.episodeCode(season: Int(season), episode: Int(episode), labels: item.episodeLabels, airDate: item.airDate) }
@@ -63,7 +60,6 @@ struct WatchPartySelectedItem: Equatable, Sendable {
         ) : nil
         year = item.year.flatMap { Int(exactly: $0) }
         runtimeMinutes = item.runtime.flatMap { Int(exactly: $0) }
-        contentRating = item.contentRating?.trimmingCharacters(in: .whitespaces).nilIfEmpty
         var chips: [String] = []
         if let resolution = item.effectiveVersionResolution?.lowercased() {
             if resolution.contains("2160") || resolution.contains("4k") { chips.append("4K") }
@@ -83,7 +79,6 @@ struct WatchPartySelectedItem: Equatable, Sendable {
          posterIsEpisodeStill: Bool? = nil, backdropIsEpisodeStill: Bool? = nil,
          episodeWatchState: EpisodeWatchState? = nil) {
         self.contentId = contentId
-        self.type = type
         self.title = title
         self.subtitle = subtitle
         self.suggestionSubtitle = suggestionSubtitle
@@ -96,7 +91,6 @@ struct WatchPartySelectedItem: Equatable, Sendable {
         self.episodeWatchState = SiloMediaType.isEpisode(type) ? (episodeWatchState ?? EpisodeWatchState(played: false)) : nil
         self.year = year
         self.runtimeMinutes = runtimeMinutes
-        contentRating = nil
         qualityChips = []
         self.overview = overview
     }

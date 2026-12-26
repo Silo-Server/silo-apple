@@ -28,9 +28,6 @@ enum SiloControlSealed {
     struct SessionKeys: Equatable, Sendable {
         let encryption: Data
         let authentication: Data
-        /// Derived for the Roku's deterministic IVs; the phone sends random
-        /// ones and never uses it.
-        let iv: Data
     }
 
     /// The key's ID, as TXT `kid` and `sealed_hello` carry it: the first 8
@@ -48,7 +45,7 @@ enum SiloControlSealed {
                 outputByteCount: count
             ).withUnsafeBytes { Data($0) }
         }
-        return SessionKeys(encryption: expand("enc", 16), authentication: expand("mac", 32), iv: expand("iv", 16))
+        return SessionKeys(encryption: expand("enc", 16), authentication: expand("mac", 32))
     }
 
     /// The sealed body of `plaintext` as frame `seq` sent in `direction`.

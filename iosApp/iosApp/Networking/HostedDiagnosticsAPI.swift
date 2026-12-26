@@ -508,13 +508,11 @@ private struct HostedCreateReportResponse: Decodable {
     let reportID: String
     let shortID: String
     let uploadToken: String
-    let expiresAt: String
 
     enum CodingKeys: String, CodingKey {
         case reportID = "report_id"
         case shortID = "short_id"
         case uploadToken = "upload_token"
-        case expiresAt = "expires_at"
     }
 }
 

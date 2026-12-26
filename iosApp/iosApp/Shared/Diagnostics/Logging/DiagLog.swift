@@ -12,8 +12,6 @@ enum DiagLogAttributeValue {
 }
 
 enum DiagLog {
-    typealias Category = DiagnosticsLogCategory
-
     static let captureSessionID = UUID().uuidString.lowercased()
     static let ring = LogRing()
 
@@ -32,7 +30,7 @@ enum DiagLog {
 
     static func renderedLine(
         level: DiagnosticsLogLevel,
-        category: Category,
+        category: DiagnosticsLogCategory,
         tag: String,
         message: String,
         attrs: [String: DiagLogAttributeValue] = [:],
@@ -58,15 +56,15 @@ enum DiagLog {
         }
     }
 
-    private static func renderAttrs(_ attrs: [String: DiagLogAttributeValue], category: Category) -> [String: DiagnosticsJSONValue] {
+    private static func renderAttrs(_ attrs: [String: DiagLogAttributeValue], category: DiagnosticsLogCategory) -> [String: DiagnosticsJSONValue] {
         var rendered: [String: DiagnosticsJSONValue] = [:]
         for (key, value) in attrs {
             guard let expectedType = DiagLogAttributeRegistry.type(for: key, category: category) else {
-                DiagLogAttributeRegistry.reject("Unregistered diagnostics attribute \(category.rawValue).\(key)")
+                assertionFailure("Unregistered diagnostics attribute \(category.rawValue).\(key)")
                 continue
             }
             guard expectedType.accepts(value) else {
-                DiagLogAttributeRegistry.reject("Diagnostics attribute \(category.rawValue).\(key) has wrong value type")
+                assertionFailure("Diagnostics attribute \(category.rawValue).\(key) has wrong value type")
                 continue
             }
             rendered[key] = value.diagnosticsJSONValue
@@ -150,12 +148,6 @@ enum DiagLogAttributeRegistry {
 
     static func type(for key: String, category: DiagnosticsLogCategory) -> ValueType? {
         registry[category]?[key]
-    }
-
-    static func reject(_ message: String) {
-        #if DEBUG
-        assertionFailure(message)
-        #endif
     }
 }
 

@@ -8,8 +8,8 @@ import Synchronization
 /// into the URLs it returns.
 ///
 /// The probe runs once per session and is reset on sign-out and on server or
-/// profile switches. A generation counter makes a probe still in flight across
-/// a reset discard its result. A failed probe leaves the feature off.
+/// profile switches. A probe still in flight across a reset discards its
+/// result. A failed probe leaves the feature off.
 ///
 /// The last answer is remembered per server, so a launch sends the right size
 /// immediately instead of holding its first requests behind the probe.
@@ -57,7 +57,6 @@ final class ImageSizeCapability: Sendable {
 
     private struct Probe {
         let id: Int
-        let generation: Int
         let serverID: String?
         let task: Task<ImageSizeCapabilityResponse?, Never>
     }
@@ -67,7 +66,6 @@ final class ImageSizeCapability: Sendable {
         /// Server ID → remembered capability, read from `memory` once per server.
         var remembered: (serverID: String, capability: ImageSizeCapabilityResponse?)?
         var hasAttemptedProbe = false
-        var generation = 0
         var nextProbeID = 0
         var inFlightProbe: Probe?
     }
@@ -142,15 +140,12 @@ final class ImageSizeCapability: Sendable {
         let serverID = memory?.activeServerID()
         guard let probe = state.withLock({ state -> Probe? in
             if state.probedCapability != nil { return nil }
-            if let inFlight = state.inFlightProbe, inFlight.generation == state.generation {
-                return inFlight
-            }
+            if let inFlight = state.inFlightProbe { return inFlight }
             if state.hasAttemptedProbe && !retryFailed { return nil }
             state.hasAttemptedProbe = true
             state.nextProbeID &+= 1
             let probe = Probe(
                 id: state.nextProbeID,
-                generation: state.generation,
                 serverID: serverID,
                 task: Task { [fetchCapability] in try? await fetchCapability() }
             )
@@ -160,8 +155,7 @@ final class ImageSizeCapability: Sendable {
 
         let probed = await probe.task.value
         let accepted = state.withLock { state -> Bool in
-            guard state.generation == probe.generation,
-                  state.inFlightProbe?.id == probe.id else { return false }
+            guard state.inFlightProbe?.id == probe.id else { return false }
             state.inFlightProbe = nil
             state.probedCapability = probed
             return true
@@ -172,11 +166,9 @@ final class ImageSizeCapability: Sendable {
     }
 
     /// Drop this session's probe so capabilities don't leak across accounts or
-    /// servers. Bumps `generation` first so an in-flight refresh discards its
-    /// result.
+    /// servers. An in-flight refresh then discards its result.
     func reset() {
         let task = state.withLock { state -> Task<ImageSizeCapabilityResponse?, Never>? in
-            state.generation &+= 1
             state.probedCapability = nil
             state.remembered = nil
             state.hasAttemptedProbe = false

@@ -66,8 +66,8 @@ struct APIv2StoredSubtitle: Decodable {
     func playerValue(mediaFileID: Int) throws -> DownloadedSubtitle {
         guard !id.isEmpty, mediaFileId == String(mediaFileID) else { throw APIv2Error.invalidSubtitleResponse }
         return DownloadedSubtitle(id: id, mediaFileId: mediaFileID, provider: provider,
-            language: language, format: format, releaseName: releaseName, score: score,
-            hearingImpaired: hearingImpaired, createdAt: createdAt,
+            language: language, format: format, releaseName: releaseName,
+            hearingImpaired: hearingImpaired,
             timing: timing ?? .identity, sync: sync)
     }
 }

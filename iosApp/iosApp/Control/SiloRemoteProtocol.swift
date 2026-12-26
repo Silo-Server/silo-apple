@@ -92,10 +92,9 @@ struct SiloRemoteSnapshot: Decodable, Sendable {
         return Selection(id: device.id, contentId: device.contentId, fileId: device.fileId, destinations: destinations)
     }
 
-    func selectedDevice(_ selection: Selection?, preferredSession: String?) -> SiloRemoteDevice? {
+    func selectedDevice(_ selection: Selection?) -> SiloRemoteDevice? {
         if let selection, let current = devices.first(where: { $0.id == selection.id }),
            !current.isIdle || current.groupId != nil { return current }
-        if selection == nil, let preferredSession { return devices.first { $0.sessionId == preferredSession } }
         var active = sources
         if let selection {
             // Other screens may play something else in the meantime.

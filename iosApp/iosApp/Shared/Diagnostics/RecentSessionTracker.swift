@@ -60,7 +60,6 @@ final class RecentSessionTracker {
     /// report bound elsewhere.
     func recentSessionIDs(
         for binding: DiagnosticsBinding,
-        limit: Int = 10,
         now: Date = Date()
     ) -> [String] {
         lock.lock()
@@ -69,7 +68,7 @@ final class RecentSessionTracker {
         let entries = load()
         let cutoff = now.addingTimeInterval(-Self.retentionInterval)
         let retained = entries.filter { entry in
-            guard let recordedAt = DiagnosticsDates.date(from: entry.recordedAt) else {
+            guard let recordedAt = DateFormatters.parseRFC3339(entry.recordedAt) else {
                 return false
             }
             return recordedAt >= cutoff
@@ -80,7 +79,6 @@ final class RecentSessionTracker {
 
         return retained
             .filter { $0.binding == binding }
-            .suffix(max(0, limit))
             .reversed()
             .map(\.sessionID)
     }
@@ -92,13 +90,6 @@ final class RecentSessionTracker {
         var entries = load()
         entries.removeAll { $0.binding == binding }
         save(entries)
-    }
-
-    func resetForTests() {
-        lock.lock()
-        defer { lock.unlock() }
-
-        defaults.removeObject(forKey: Self.defaultsKey)
     }
 
     private func load() -> [RecentPlaybackSessionEntry] {

@@ -221,7 +221,6 @@ struct AdminMatchCandidate: Decodable, Equatable, Hashable, Sendable, Identifiab
     let originalTitle: String?
     let matchedTitle: String?
     let titleIsFallback: Bool?
-    let titleLanguage: String?
     let year: Int
     let contentType: String
     let overview: String?
@@ -229,7 +228,6 @@ struct AdminMatchCandidate: Decodable, Equatable, Hashable, Sendable, Identifiab
     let matchScore: Double?
     let matchReasons: [String]?
     let sources: [String]
-    let agreementHints: [String]?
     let providerIds: [String: String]
 
     var id: String {
@@ -531,19 +529,13 @@ struct AdminRefreshItemMetadataRequest: Encodable, Sendable {
 }
 
 struct AdminTaskJobItemResult: Decodable, Equatable, Sendable {
-    let requestedContentId: String?
     let refreshContentId: String?
     let detailContentId: String?
-    let matchedFiles: Int?
-    let newFiles: Int?
-    let artworkCacheIncomplete: Bool?
 }
 
 struct AdminTaskJobFailure: Decodable, Equatable, Sendable {
-    let type: String?
     let title: String?
     let detail: String?
-    let retryable: Bool?
 
     var displayMessage: String? {
         if let detail, !detail.isEmpty { return detail }
@@ -554,22 +546,11 @@ struct AdminTaskJobFailure: Decodable, Equatable, Sendable {
 
 struct AdminTaskJob: Decodable, Equatable, Sendable {
     let id: String
-    let kind: String
     let state: String
     let terminal: Bool
     var retryAfter: TimeInterval? = nil
     let itemResult: AdminTaskJobItemResult?
     let failure: AdminTaskJobFailure?
-
-    var isTerminal: Bool {
-        if terminal { return true }
-        switch state {
-        case "completed", "succeeded", "failed", "canceled", "cancelled", "interrupted":
-            return true
-        default:
-            return false
-        }
-    }
 
     var isSuccess: Bool {
         state == "completed" || state == "succeeded"
@@ -582,9 +563,6 @@ struct AdminItemFile: Decodable, Equatable, Sendable, Identifiable {
     let id: String
     let libraryId: String
     let filePath: String
-    let observedRootPath: String
-    let seasonNumber: Int?
-    let episodeNumber: Int?
 }
 
 struct AdminItemFilesPageWire: Decodable, Sendable {

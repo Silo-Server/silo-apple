@@ -699,10 +699,6 @@ final class ServerRegistry {
         return committed
     }
 
-    func refreshFeaturesAfterGatedServerSwitch() async {
-        await refreshFeaturesAfterServerSwitch()
-    }
-
     private func commitSwitchTo(serverId: String) async -> Bool {
         await AuthService.shared.clearCachesForServerChange()
         guard !Task.isCancelled, publishSwitch(serverId) else { return false }
@@ -776,7 +772,7 @@ final class ServerRegistry {
         return true
     }
 
-    private func refreshFeaturesAfterServerSwitch() async {
+    func refreshFeaturesAfterServerSwitch() async {
         // Switching between already-added servers is a per-server boundary too:
         // drop the previous server's AI capability/quota probes after the URL,
         // profile, active id, and token slot have all been retargeted so any
