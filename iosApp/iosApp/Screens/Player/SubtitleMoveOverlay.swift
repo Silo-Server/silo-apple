@@ -35,13 +35,18 @@ struct SubtitleMoveOverlay: View {
             SubtitleMoveBar(session: session, onDone: { viewModel.endMovingSubtitles() })
                 .padding(Self.barPadding)
                 .frame(maxWidth: .infinity, maxHeight: .infinity,
-                       alignment: barStaysBelow || session.placement.isHigh ? .bottom : .top)
+                       alignment: Self.barIsAbove(session, staysBelow: barStaysBelow) ? .top : .bottom)
         }
         #if !os(tvOS)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape) { viewModel.endMovingSubtitles() }
         #endif
+    }
+
+    /// The bar is in the half without the text.
+    static func barIsAbove(_ session: SubtitleMoveSession, staysBelow: Bool) -> Bool {
+        !staysBelow && !session.placement.isHigh
     }
 
     #if os(tvOS)
