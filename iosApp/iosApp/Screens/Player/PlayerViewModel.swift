@@ -2101,13 +2101,17 @@ class PlayerViewModel {
         /// item. Keeps the viewer's choices about it; a failure surfaces like
         /// a user pick.
         case resumeAfterEnd
+        /// The title starts again for another screen or for its subtitles
+        /// there: timeout-bounded like a recovery, but the viewer caused it,
+        /// so a failure offers Retry.
+        case handoff
 
         /// A Play, a Resume or an autoplay, as opposed to the app starting
         /// the same viewing again on its own.
         var isCommittedPlay: Bool {
             switch self {
             case .userInitiated, .autoplay, .resumeAfterEnd: true
-            case .recovery, .reconnect: false
+            case .recovery, .reconnect, .handoff: false
             }
         }
     }
@@ -7321,7 +7325,7 @@ class PlayerViewModel {
         // A reconnect or renewal of a Keep Watching remount that has not
         // played yet continues that remount: same choices, same retry.
         let continuesResumeAfterEnd = pendingResumeAfterEndPosition != nil
-            && (origin == .reconnect || origin == .recovery)
+            && (origin == .reconnect || origin == .recovery || origin == .handoff)
             && lastLoadRequest?.contentId == request.contentId
         let resumesAfterEnd = origin == .resumeAfterEnd || continuesResumeAfterEnd
         let carriedViewerChoices = resumesAfterEnd ? viewerChoices : nil
@@ -8080,7 +8084,7 @@ class PlayerViewModel {
 
         let offersAutomatic = self.offersAutomatic(after: error)
         switch origin {
-        case .userInitiated, .resumeAfterEnd, .autoplay where offersAutomatic, .recovery where offersAutomatic:
+        case .userInitiated, .resumeAfterEnd, .handoff, .autoplay where offersAutomatic, .recovery where offersAutomatic:
             if origin == .autoplay {
                 // No countdown may start another episode behind the error.
                 cancelNextUpFlow()
@@ -10370,20 +10374,29 @@ class PlayerViewModel {
             showUnsupportedSubtitleNotice()
             return
         }
-        // The server puts only a file's own tracks in a stream. Any other is
-        // drawn on this device, where the AirPlay viewer is not looking.
-        if let playing = activePreparedProtocolV3, playing.isForReceiver,
-           ProtocolV3SubtitleSelection(track: track, plan: playing.plan)?
-            .inventoryItem(in: playing.plan)?.source != "embedded" {
-            showNotice(
-                title: AppLanguage.string(.playerNoticeSubtitleChangeFailedTitle),
-                message: AppLanguage.string(.playerNoticeSubtitleChangeFailed),
-                tone: .warning,
-                duration: 5
-            )
+        if receiverCannotShow(track) {
+            showSubtitleChangeFailedNotice()
             return
         }
         choosePrimarySubtitle(track, savesPreference: savesPreference)
+    }
+
+    /// Whether an AirPlay receiver has the picture and `track` cannot reach
+    /// it. The server puts only a file's own tracks in a stream. Any other is
+    /// drawn on this device, where the viewer is not looking.
+    private func receiverCannotShow(_ track: PlayerTrack) -> Bool {
+        guard let playing = activePreparedProtocolV3, playing.isForReceiver else { return false }
+        return ProtocolV3SubtitleSelection(track: track, plan: playing.plan)?
+            .inventoryItem(in: playing.plan)?.source != "embedded"
+    }
+
+    private func showSubtitleChangeFailedNotice() {
+        showNotice(
+            title: AppLanguage.string(.playerNoticeSubtitleChangeFailedTitle),
+            message: AppLanguage.string(.playerNoticeSubtitleChangeFailed),
+            tone: .warning,
+            duration: 5
+        )
     }
 
     func disableSubtitles(savesPreference: Bool = true) {
@@ -10743,8 +10756,10 @@ class PlayerViewModel {
                 ) else {
                     return self.replanOntoStoredSubtitle(listing[position], ordinal: ordinal)
                 }
-                self.registerCompletedAISubtitle(descriptor, autoSelect: true)
-                return true
+                // A receiver cannot show it: the search says it is saved.
+                let selects = self.activePreparedProtocolV3?.isForReceiver != true
+                self.registerCompletedAISubtitle(descriptor, autoSelect: selects)
+                return selects
             }
         )
     }
@@ -11044,7 +11059,12 @@ class PlayerViewModel {
         // track as selectable WITHOUT hijacking the viewer's current choice.
         let trackId = SubtitleTrackIdSpace.makeSidecarTrackId(urlIndex: descriptor.index)
         if autoSelect {
-            pendingSidecarSubtitleTrackId = trackId
+            if activePreparedProtocolV3?.isForReceiver == true {
+                // The receiver cannot show it, so it keeps the track it has.
+                showSubtitleChangeFailedNotice()
+            } else {
+                pendingSidecarSubtitleTrackId = trackId
+            }
         }
 
         Self.logger.info(
@@ -12243,7 +12263,7 @@ class PlayerViewModel {
             finalizeCurrentSession: true,
             resumePositionOverride: sourcePlayhead,
             allowNearEndResume: true,
-            origin: .recovery
+            origin: .handoff
         )
         return true
     }
@@ -13214,6 +13234,7 @@ class PlayerViewModel {
                 applySubtitleTrackSelection(nil, reason: "auto_preference")
             }
         case .select(let track):
+            guard !receiverCannotShow(track) else { return }
             if replanAutomaticProtocolV3SubtitleSelection(track) { return }
             if selectedSubtitleId != track.trackId {
                 selectedSubtitleId = track.trackId
@@ -13273,6 +13294,12 @@ class PlayerViewModel {
 
         selectedSubtitleId = track?.trackId
         lastLoadRequest?.preferredProtocolV3SubtitleIndex = combinedIndex
+        if track != nil, activePreparedProtocolV3.isForReceiver, !activePreparedProtocolV3.carriesReceiverSubtitles {
+            // As for an explicit pick: the receiver's HDR stream has no room
+            // for subtitles, and a replan keeps that stream.
+            _ = startAgainInPlace()
+            return true
+        }
         attemptProtocolV3Replan(
             position: currentTime,
             classification: "subtitle_track_changed",

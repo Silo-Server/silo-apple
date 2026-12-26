@@ -505,6 +505,26 @@ final class PlaybackMediaTransportTests: XCTestCase {
                        "a session an administrator ended stays ended")
     }
 
+    /// The start for the other screen fails, here for want of a server. The
+    /// old stream is gone by then, so the viewer needs a way to start again.
+    @MainActor
+    func testAFailedReceiverHandoffOffersRetry() async throws {
+        for playingOnReceiver in [false, true] {
+            let model = PlayerViewModel()
+            defer { model.cleanup() }
+            model.lastLoadRequest = .init(
+                contentId: "title", preferredFileId: nil, preferredAudioTrackIndex: nil,
+                preferredSubtitleTrackIndex: nil, preferredSidecarSubtitleTrackId: nil, startFromBeginning: false)
+            try playPlan(on: model, gateway: !playingOnReceiver, accountSetTo: .automatic, forReceiver: playingOnReceiver)
+            XCTAssertTrue(model.followReceiver(airPlayRoute: !playingOnReceiver))
+            for _ in 0..<1_800 where model.error == nil {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertNotNil(model.error)
+            XCTAssertTrue(model.errorIsRetryable)
+        }
+    }
+
     /// A receiver fetches the media itself: the account's credential stays
     /// here, and an address only this device can reach is refused.
     func testAReceiversMediaCarriesNoCredentialAndNeverComesFromThisDevice() throws {
