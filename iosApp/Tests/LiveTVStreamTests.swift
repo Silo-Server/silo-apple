@@ -877,8 +877,10 @@ final class LiveTVStreamTests: XCTestCase {
         var hasCaptions = false
         var showsCaptions = false
         private(set) var log: [String] = []
-        func open(_ url: URL, window: Int, plays: Bool) {
+        private(set) var switched: [Bool] = []
+        func open(_ url: URL, window: Int, plays: Bool, switchesScreen: Bool) {
             log.append("open \(url.lastPathComponent) \(window) \(plays)")
+            switched.append(switchesScreen)
             motion = .waiting
         }
         func close() { log.append("close") }
@@ -888,12 +890,42 @@ final class LiveTVStreamTests: XCTestCase {
         func report(_ next: LiveTVMotion) { motion = next; onChange() }
     }
 
-    private func directPlayer(_ picture: DirectPictureStub, window: Int) async throws -> LiveTVStreamPlayer {
+    func testTheDirectFormNamesItsOwnHDR() {
+        let forms = LiveTVForms(hevc: LiveTVHEVC(maxWidth: 3840, maxHeight: 2160, dynamicRanges: ["hdr10"]),
+                                direct: LiveTVDirect(videoCodecs: ["hevc"], dynamicRanges: ["hdr10", "hlg"]))
+        let direct = forms.capabilities["direct"] as? [String: Any]
+        XCTAssertEqual(direct?["dynamic_ranges"] as? [String], ["hdr10", "hlg"])
+        XCTAssertEqual(forms.capabilities["dynamic_ranges"] as? [String], ["hdr10"])
+    }
+
+    #if os(tvOS)
+    /// The TV is asked for the channel's range, and gets its own mode back.
+    func testTheScreenMatchesTheChannelsRange() async throws {
+        let tv = try StandInTV()
+        defer { tv.remove() }
+        let picture = DirectPictureStub()
+        let stream = try await directPlayer(picture, window: 0, range: "hlg")
+        XCTAssertEqual(picture.switched, [true])
+        try await waitUntil { tv.requests == [true] }
+        stream.stop()
+        XCTAssertEqual(tv.requests, [true, false])
+    }
+
+    func testAnSDRChannelDoesNotWaitForTheScreen() async throws {
+        let picture = DirectPictureStub()
+        let stream = try await directPlayer(picture, window: 0)
+        XCTAssertEqual(picture.switched, [false])
+        stream.stop()
+    }
+    #endif
+
+    private func directPlayer(_ picture: DirectPictureStub, window: Int, range: String? = nil) async throws -> LiveTVStreamPlayer {
         func session(_ id: String, direct: Bool) -> LiveTVStreamSession {
             LiveTVStreamSession(
                 id: id, channelId: "live", state: "ready", heartbeatIntervalSeconds: 15, timeshiftWindowSeconds: window,
                 masterUrl: direct ? "" : "/api/v2/tv/live/s/\(id)/master.m3u8", delivery: direct ? "direct" : "hls",
-                streamUrl: direct ? "/api/v2/tv/live/s/\(id)/stream.ts" : nil)
+                streamUrl: direct ? "/api/v2/tv/live/s/\(id)/stream.ts" : nil,
+                playback: .init(source: .init(dynamicRange: range)))
         }
         let service = LiveTVStreamService(server: Self.silentServer, start: { _, _, _, forms in
             session(forms.direct == nil ? "hls" : "own", direct: forms.direct != nil)
@@ -931,6 +963,20 @@ final class LiveTVStreamTests: XCTestCase {
         stream.reset()
         XCTAssertEqual(picture.log.last, "close")
         XCTAssertNil(stream.direct)
+    }
+
+    /// Nothing the device keeps is dropped before the window is full, so the first
+    /// picture can be reached until then.
+    func testTheChannelsOwnStreamRewindsToItsFirstPicture() async throws {
+        let picture = DirectPictureStub()
+        let stream = try await directPlayer(picture, window: 300)
+        defer { stream.reset() }
+        picture.timeline = (100, 2...108)
+        picture.report(.moving)
+        stream.skip(by: -1000)
+        try await waitUntil { picture.log.last == "seek 2" }
+        XCTAssertEqual(LiveTVRewind.room(kept: 295, of: 300), 5)
+        XCTAssertEqual(LiveTVRewind.room(kept: 301, of: 300), LiveTVRewind.margin)
     }
 
     func testAPauseWithoutRewindGoesOnWhereTheChannelIs() async throws {

@@ -32,6 +32,11 @@ final class LiveTVStreamPlayer {
     /// Kept between channels: a new one takes longer to make.
     @ObservationIgnored private var directPicture: (any LiveTVDirectPicture)?
     private let makeDirect: @MainActor () throws -> any LiveTVDirectPicture
+    #if os(tvOS)
+    @ObservationIgnored private let display = ChannelDisplay()
+    /// The dynamic range last asked for.
+    @ObservationIgnored private var shownRange = "sdr"
+    #endif
     private(set) var showsDirectCaptions = false
     /// What a live channel can be rewound through; nil for one with no
     /// rewind. It moves every second, so only a time line reads it.
@@ -580,6 +585,7 @@ final class LiveTVStreamPlayer {
     }
 
     private func openPlaylist(_ url: URL) {
+        releaseScreen()
         let item = AVPlayerItem(url: url)
         lastItem = item
         // Remove the tuning card as playback starts, and notice a stall,
@@ -607,7 +613,28 @@ final class LiveTVStreamPlayer {
             moved()
         }
         showsDirectCaptions = picture.showsCaptions
-        picture.open(url, window: live.session?.timeshiftWindowSeconds ?? 0, plays: !livePaused)
+        picture.open(url, window: live.session?.timeshiftWindowSeconds ?? 0, plays: !livePaused, switchesScreen: matchScreen())
+    }
+
+    /// Asks the TV for the channel's dynamic range, before its picture is
+    /// opened. The frame rate is left alone. True when it was another before.
+    private func matchScreen() -> Bool {
+        #if os(tvOS)
+        let range = live.session?.playback?.source?.dynamicRange ?? "sdr"
+        display.configure(rate: false, range: PlayerSettings.shared.channelMatchDynamicRange, fps: nil, format: range)
+        defer { shownRange = range }
+        return range != shownRange
+        #else
+        return false
+        #endif
+    }
+
+    /// The TV goes back to its own picture mode.
+    private func releaseScreen() {
+        #if os(tvOS)
+        display.clear()
+        shownRange = "sdr"
+        #endif
     }
 
     private func closePlaylist() {
@@ -850,7 +877,7 @@ final class LiveTVStreamPlayer {
             }
             if let direct, let load, rewind == nil, loadPlayed {
                 loadPlayed = false
-                direct.open(load.url, window: 0, plays: true)
+                direct.open(load.url, window: 0, plays: true, switchesScreen: false)
             } else if let direct {
                 direct.play()
             } else {
@@ -975,6 +1002,7 @@ final class LiveTVStreamPlayer {
         }
         audioHold.isOn = false
         clearPicture()
+        releaseScreen()
         live.leave()
         #if os(tvOS)
         pendingRetirements += 1

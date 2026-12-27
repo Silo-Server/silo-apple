@@ -30,8 +30,9 @@ protocol LiveTVDirectPicture: AnyObject {
     /// The video carries closed captions.
     var hasCaptions: Bool { get }
     var showsCaptions: Bool { get set }
-    /// `window`: how many seconds to keep for rewind.
-    func open(_ url: URL, window: Int, plays: Bool)
+    /// `window`: how many seconds to keep for rewind. `switchesScreen`: the TV
+    /// was asked for another picture mode and is dark meanwhile.
+    func open(_ url: URL, window: Int, plays: Bool, switchesScreen: Bool)
     func close()
     func play()
     func pause()
@@ -111,7 +112,7 @@ final class LiveTVEnginePicture: LiveTVDirectPicture {
         return (engine.currentTime, range)
     }
 
-    func open(_ url: URL, window: Int, plays: Bool) {
+    func open(_ url: URL, window: Int, plays: Bool, switchesScreen: Bool) {
         number += 1
         let current = number
         isLoaded = false
@@ -126,7 +127,7 @@ final class LiveTVEnginePicture: LiveTVDirectPicture {
         engine.backgroundPlaybackEnabled = PlayerSettings.shared.backgroundPlaybackEnabled
         #endif
         engine.deactivatesAudioSessionOnStop = false
-        let options = Self.options(window: window, plays: plays)
+        let options = Self.options(window: window, plays: plays, switchesScreen: switchesScreen)
         loading = Task { [weak self, engine] in
             do {
                 try await engine.load(url: url, options: options)
@@ -137,7 +138,7 @@ final class LiveTVEnginePicture: LiveTVDirectPicture {
         }
     }
 
-    static func options(window: Int, plays: Bool) -> LoadOptions {
+    static func options(window: Int, plays: Bool, switchesScreen: Bool) -> LoadOptions {
         var options = LoadOptions()
         options.isLive = true
         options.autoplay = plays
@@ -154,8 +155,10 @@ final class LiveTVEnginePicture: LiveTVDirectPicture {
         options.probesize = 8 << 20
         options.maxAnalyzeDuration = 3_000_000
         options.generatesBackgroundScrubPreviews = false
-        // Channels change often, and the screen must not go dark each time.
-        options.suppressDisplayCriteria = true
+        // Channels change often, and the screen must not go dark for each frame
+        // rate. LiveTVStreamPlayer asks for the range, and the engine then holds
+        // picture and sound until the screen is back.
+        if switchesScreen { options.displayCriteriaOwner = .host } else { options.suppressDisplayCriteria = true }
         options.deinterlaceMode = PlayerSettings.shared.deinterlaceMode == .software ? .software : .auto
         options.deinterlaceFieldRate = PlayerSettings.shared.deinterlaceFieldRate == .film ? .frame : .field
         return options
@@ -192,7 +195,7 @@ final class LiveTVEnginePicture: LiveTVDirectPicture {
     func play() {
         // Outside the app the engine can have given up its picture.
         if engine.needsForegroundVideoRestore, let opened {
-            return open(opened.url, window: opened.window, plays: true)
+            return open(opened.url, window: opened.window, plays: true, switchesScreen: false)
         }
         plays = true
         engine.play()

@@ -4,6 +4,14 @@ struct LiveTVStreamSession: Decodable, Sendable {
     struct Inventory: Decodable, Sendable {
         let captions: [String]
     }
+    /// What the source sends, once the session is ready.
+    struct Playback: Decodable, Sendable {
+        struct Source: Decodable, Sendable {
+            /// `hdr10` or `hlg`; nil for SDR.
+            var dynamicRange: String?
+        }
+        var source: Source?
+    }
     /// What a start was refused for after it was answered `starting`: the
     /// problem its request would have been answered with.
     struct Refusal: Decodable, Sendable {
@@ -24,6 +32,7 @@ struct LiveTVStreamSession: Decodable, Sendable {
     var endReason: String?
     var refusal: Refusal?
     var inventory: Inventory?
+    var playback: Playback?
 
     /// The server closes the session of a pause that lasts longer: than the
     /// channel keeps, or than half an hour where it keeps nothing.
