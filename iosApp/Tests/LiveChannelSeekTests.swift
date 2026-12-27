@@ -72,6 +72,27 @@ final class LiveChannelSeekTests: XCTestCase {
         assertAtLivePoint(player.currentTime)
     }
 
+    /// The server swapped in a version 100 seconds longer, which it starts
+    /// 100 seconds further in. A new tune for the same play keeps that.
+    func testTheLivePointMovesWithTheVersionTheServerPlays() throws {
+        let player = try channelPlayer()
+        let versions = try HTTPClient.makeJSONDecoder().decode([FileVersion].self, from: Data(
+            #"[{"file_id":4217,"duration":3600},{"file_id":2,"duration":3700}]"#.utf8))
+        let detail = WatchDetail(
+            contentId: "item", type: "movie", title: "Film", year: nil, overview: nil,
+            versions: versions, subtitles: nil, intro: nil, credits: nil, userData: nil,
+            seriesId: nil, seriesTitle: nil, seasonNumber: nil, episodeNumber: nil,
+            effectiveSubtitleLanguage: nil, effectiveSubtitleMode: nil,
+            effectiveShowForcedSubtitles: nil, effectiveSubtitleTrackSignature: nil
+        )
+        player.bindMarkerReconciliationForTesting(sessionId: "s", detail: detail, version: versions[1])
+        player.duration = 3700
+        player.updateLiveChannelTune(try tune(position: live), playKey: "tv:ch:p:1")
+
+        player.seekTo(seconds: 3000)
+        XCTAssertEqual(player.currentTime, live + 100, accuracy: 5)
+    }
+
     func testSkippingForwardStopsAtTheLivePoint() async throws {
         // The skip buttons, the remote's right press, a keyboard arrow and
         // the Now Playing skip command.

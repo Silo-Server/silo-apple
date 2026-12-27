@@ -174,15 +174,13 @@ enum DetailVersionSelection {
     /// The file a channel starts for the program on air: Auto within the
     /// scheduled file's edition, among the versions as long as that file. The
     /// slot was laid out for its length, so a longer or shorter one is left
-    /// for the server to fall back to. A version that is over at `position`,
-    /// where the channel is, has nothing to show. Nil when the item doesn't
-    /// list the scheduled file.
+    /// for the server to fall back to. Nil when the item doesn't list the
+    /// scheduled file.
     static func channelVersion(
         scheduledFileId: Int,
         in versions: [FileVersion],
         variants: [PlaybackVariant]? = nil,
-        preferredQualityId: String?,
-        position: Double
+        preferredQualityId: String?
     ) -> FileVersion? {
         guard let scheduled = versions.first(where: { $0.fileId == scheduledFileId }) else { return nil }
         let edition = PlaybackEditions.editions(from: versions, variants: variants)
@@ -190,7 +188,7 @@ enum DetailVersionSelection {
         guard let edition, let slotLength = scheduled.duration, slotLength > 0 else { return scheduled }
         let sameLength = edition.versions.filter { version in
             guard let length = version.duration, (version.presentationPartTotal ?? 0) <= 1 else { return false }
-            return length > position && abs(length - slotLength) <= slotLengthToleranceSeconds
+            return length > 0 && abs(length - slotLength) <= slotLengthToleranceSeconds
         }
         return autoFile(in: sameLength, cap: qualityCap(preferredQualityId)) ?? scheduled
     }

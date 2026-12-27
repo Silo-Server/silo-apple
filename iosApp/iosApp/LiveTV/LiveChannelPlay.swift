@@ -95,7 +95,7 @@ enum LiveChannelRestore {
 
 /// What a channel's playback start needs from its tune.
 struct LiveChannelStart: Equatable, Sendable {
-    let tune: LiveTVOnAir
+    var tune: LiveTVOnAir
     /// The start names no position of its own: it begins where the channel
     /// is. False for a reload that keeps the viewer's place (a reconnect, a
     /// seek that needs a new stream), which may be behind the channel.

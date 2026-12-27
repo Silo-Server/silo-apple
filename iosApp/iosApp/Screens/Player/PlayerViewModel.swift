@@ -1814,7 +1814,13 @@ class PlayerViewModel {
     private var resolvedServerUrl: String = ""
     private var currentWatchDetail: WatchDetail?
     private var currentSelectedVersion: FileVersion? {
-        didSet { refreshStreamBadges() }
+        didSet {
+            refreshStreamBadges()
+            if let currentSelectedVersion, let currentWatchDetail, liveChannelPlay != nil {
+                liveChannelPlay?.tune.play(currentSelectedVersion, of: currentWatchDetail.versions, at: Date())
+                lastLoadRequest?.liveChannel = liveChannelPlay?.tune
+            }
+        }
     }
     private var activePreparedProtocolV3: PreparedPlaybackV3? {
         didSet {
@@ -14853,7 +14859,9 @@ extension PlayerViewModel {
     /// a newer measure of where the channel is.
     func updateLiveChannelTune(_ tune: LiveTVOnAir, playKey: String) {
         guard liveChannelPlay?.playKey == playKey, var play = liveChannelPlay else { return }
+        let playing = play.tune.playing
         play.tune = tune
+        play.tune.playing = playing
         liveChannelPlay = play
         // The tune is asked again when the app comes back in front. A stream
         // the system took away meanwhile comes back with it, at the viewer's

@@ -1195,9 +1195,11 @@ actor PlaybackSessionBridge {
             startsAtFirstPart: startsAtFirstPart || startFromBeginning,
             preferredQualityOverride: preferredQualityOverride,
             settingsQuality: PlayerSettings.shared.playbackQualityAxes(for: networkTier),
-            channel: liveChannel.map { ($0.tune.fileId, $0.startPosition(requested: resumePosition, at: Date())) }
+            scheduledFileId: liveChannel?.tune.fileId
         )
         let selectedVersion = start.version
+        var liveChannel = liveChannel
+        liveChannel?.tune.play(selectedVersion, of: watchDetail.versions, at: Date())
         await onVersionSelected?(selectedVersion)
         if let preferredFileId, start.source != .requested {
             logger.warning(
@@ -3100,7 +3102,7 @@ actor PlaybackSessionBridge {
         startsAtFirstPart: Bool,
         preferredQualityOverride: String?,
         settingsQuality: AppleQualityAxes,
-        channel: (scheduledFileId: Int, position: Double)? = nil
+        scheduledFileId: Int? = nil
     ) -> StartSelection {
         let quality = startQuality(
             preferredQualityOverride: preferredQualityOverride,
@@ -3111,9 +3113,9 @@ actor PlaybackSessionBridge {
         if let requestedFileId, let requested = versions.first(where: { $0.fileId == requestedFileId }) {
             version = requested
             source = .requested
-        } else if let channel, let picked = DetailVersionSelection.channelVersion(
-            scheduledFileId: channel.scheduledFileId, in: versions, variants: variants,
-            preferredQualityId: quality.preferredQuality, position: channel.position
+        } else if let scheduledFileId, let picked = DetailVersionSelection.channelVersion(
+            scheduledFileId: scheduledFileId, in: versions, variants: variants,
+            preferredQualityId: quality.preferredQuality
         ) {
             version = picked
             source = .ranked
