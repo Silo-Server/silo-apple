@@ -79,7 +79,7 @@ final class LibraryCollectionDetailViewModel {
 
             // Cached rows have no live cursor. Their next load starts at page one.
             let nextPage = resetsPage ? nil : continuation
-            let page: CatalogListPage
+            var page: CatalogListPage
             if let nextPage {
                 page = try await api.nextCatalogPage(nextPage)
             } else {
@@ -97,11 +97,26 @@ final class LibraryCollectionDetailViewModel {
             if nextPage != nil, !page.startsOver {
                 items.append(contentsOf: page.response.items)
             } else {
-                items = page.response.items
                 ResponseCache.shared.set(CachedPage(owner: requestOwner, response: page.response),
                                          for: requested.cacheKey)
+                var cards = page.response.items
+                // Not when the server refused the cursor: it needs the new one.
+                if resetsPage, laterPagesStillStand(after: page) {
+                    items.replaceSubrange(0..<cards.count, with: cards)
+                    return
+                }
+                // Coming back from a title further down reads the top again.
+                // A shorter list would leave the viewer scrolled past its end.
+                while cards.count < items.count, let next = page.continuation {
+                    page = try await api.nextCatalogPage(next)
+                    let stillOwnsRequest = await api.isCurrentOwner(requestOwner)
+                    guard requestGeneration == generation, !Task.isCancelled else { return }
+                    guard stillOwnsRequest else { throw HTTPError.requestIdentityChanged }
+                    cards = page.startsOver ? page.response.items : cards + page.response.items
+                }
+                items = cards
             }
-            totalItems = page.response.totalExact == false ? nil : page.response.total
+            totalItems = Self.exactTotal(page)
             continuation = page.continuation
             hasMore = page.continuation != nil
         } catch {
@@ -110,6 +125,19 @@ final class LibraryCollectionDetailViewModel {
             if case HTTPError.authorityChanged = error { clearPage() }
             if items.isEmpty { self.error = ErrorState(error) }
         }
+    }
+
+    /// `first` is the first page again and nothing in it or in the total has
+    /// changed, so the pages read after it need no second read.
+    private func laterPagesStillStand(after first: CatalogListPage) -> Bool {
+        let cards = first.response.items
+        guard cards.count < items.count, first.continuation != nil,
+              let total = Self.exactTotal(first), total == totalItems else { return false }
+        return cards.map(\.contentId) == items.prefix(cards.count).map(\.contentId)
+    }
+
+    private static func exactTotal(_ page: CatalogListPage) -> Int? {
+        page.response.totalExact == false ? nil : page.response.total
     }
 
     private func clearPage() {

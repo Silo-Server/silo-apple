@@ -42,7 +42,7 @@ final class CollectionDetailViewModel {
     private var owner: CapturedOrdinaryRequestAuth?
     private var continuation: APIv2CatalogContinuation?
     /// The collection's size, if the server gave an exact one.
-    private var total: Int?
+    private(set) var total: Int?
     /// How many of `items` came with the first page.
     private var firstPageCount = 0
     private var generation = 0

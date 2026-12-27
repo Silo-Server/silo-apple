@@ -157,4 +157,44 @@ final class LibraryCollectionDetailViewModelTests: XCTestCase {
         XCTAssertFalse(model.hasMore)
         XCTAssertEqual(handler.requests.count, 3)
     }
+
+    func testComingBackToAnUnchangedCollectionKeepsItsLaterPages() async throws {
+        let handler = StubURLProtocol.Handler()
+        handler.route(StubURLProtocol.any) { request in
+            request.query["cursor"] == nil
+                ? Self.page("first", type: "movie", cursor: "second-page")
+                : Self.page("second", type: "movie")
+        }
+        let (api, tokens) = try await client(handler)
+        let model = LibraryCollectionDetailViewModel(api: api, tokens: tokens)
+        await load(model, scope: .movie)
+        await load(model, scope: .movie, reset: false)
+
+        await load(model, scope: .movie)
+
+        XCTAssertEqual(model.items.map(\.contentId), ["first", "second"])
+        XCTAssertFalse(model.hasMore)
+        XCTAssertEqual(handler.requests.count, 3, "an unchanged first page needs no later page again")
+    }
+
+    func testAChangedCollectionIsReadAgainAsFarAsItWasShown() async throws {
+        let handler = StubURLProtocol.Handler()
+        handler.expect(StubURLProtocol.any) { _ in Self.page("first", type: "movie", cursor: "a") }
+        handler.expect(StubURLProtocol.any) { _ in Self.page("second", type: "movie", cursor: "b") }
+        handler.expect(StubURLProtocol.any) { _ in Self.page("new", type: "movie", cursor: "c") }
+        handler.expect(StubURLProtocol.any) { _ in Self.page("first", type: "movie", cursor: "d") }
+        handler.expect(StubURLProtocol.any) { _ in Self.page("second", type: "movie") }
+        let (api, tokens) = try await client(handler)
+        let model = LibraryCollectionDetailViewModel(api: api, tokens: tokens)
+        await load(model, scope: .movie)
+        await load(model, scope: .movie, reset: false)
+
+        await load(model, scope: .movie)
+        XCTAssertEqual(model.items.map(\.contentId), ["new", "first"])
+        XCTAssertTrue(model.hasMore)
+
+        await load(model, scope: .movie, reset: false)
+        XCTAssertEqual(model.items.map(\.contentId), ["new", "first", "second"])
+        XCTAssertEqual(handler.requests.last?.query["cursor"], "d")
+    }
 }
