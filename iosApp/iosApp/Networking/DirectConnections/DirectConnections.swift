@@ -482,10 +482,12 @@ final class DirectConnections {
     }
 
     /// The regular path stalls as well, so it is no better here and the next
-    /// start may take the direct one again.
+    /// start may take the direct one again. The note holds without a client,
+    /// so forgetting it asks for none.
     func noteRegularStalled(for owner: CapturedOrdinaryRequestAuth) {
-        guard let coordinator = coordinator(serving: owner) else { return }
-        environment.saveDirectStalled(false, coordinator.pair.account, environment.network())
+        guard owner.credentialOwner != .temporary, let localAccountID = owner.account.localAccountId else { return }
+        let account = AccountSelection(serverId: owner.account.serverId, localAccountId: localAccountID)
+        environment.saveDirectStalled(false, account, environment.network())
     }
 
     /// Keeps what a test as `owner` measured on both paths over `network`.

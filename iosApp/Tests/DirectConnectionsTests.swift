@@ -1858,12 +1858,16 @@ extension DirectConnectionsTests {
         await settled({ asked == 1 && !model.isLoading }, "the replan ends")
         XCTAssertNil(model.error)
         XCTAssertEqual(stalled, ["home"])
-        XCTAssertEqual(model.mediaTransportChoice, .fixed(.regular), "a track change does not go back")
+        XCTAssertEqual(model.mediaTransportChoice, .advised, "it still plays on the direct path")
         XCTAssertFalse(model.leaveStallingDirectPath(), "once per title")
+
+        try play(on: model, over: .regular)
+        XCTAssertEqual(model.mediaTransportChoice, .fixed(.regular), "a track change does not go back")
     }
 
+    /// The note holds with no Direct client, so it is forgotten without one.
     func testAStallOnTheRegularPathForgetsTheNetwork() async throws {
-        await direct.refresh(reason: "test")
+        XCTAssertNil(direct.coordinator)
         stalled = ["home", "office"]
         let model = PlayerViewModel()
         defer { model.cleanup() }

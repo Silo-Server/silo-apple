@@ -893,6 +893,40 @@ extension BufferingQualityControllerTests {
         XCTAssertTrue(asked)
     }
 
+    /// A start whose media arrives too slowly changes the route as well,
+    /// without waiting for its deadline.
+    func testAStartThatArrivesTooSlowlyChangesTheRoute() {
+        let h = Harness(mode: .always)
+        h.measuredKbps = 1_000
+        var asked = 0
+        h.controller.changesRoute = { asked += 1; return true }
+        h.at(0) { $0.planAdopted(Self.plan("p1")); $0.waiting() }
+        h.clock.advance(to: 20_000)
+        XCTAssertEqual(asked, 1)
+        XCTAssertEqual(h.shown, [])
+    }
+
+    /// A pill on screen is the viewer's to answer first. One hidden behind
+    /// another pill, or by Picture in Picture, is not.
+    func testOnlyAPillOnScreenHoldsTheRoute() {
+        for hidden in [false, true] {
+            let h = Harness(mode: .always)
+            h.lowerAutomatically()
+            XCTAssertEqual(h.controller.pill?.kind, .undo)
+            var asked = 0
+            h.controller.changesRoute = { asked += 1; return true }
+            if hidden { h.at(135_000) { $0.setCompetingPillVisible(true) } }
+            // A pause holds the pill past the new plan's grace.
+            h.at(135_000) { $0.paused() }
+            h.at(150_000) { $0.playing() }
+            h.at(151_000) { $0.waiting() }
+            h.at(152_500) { $0.playing() }
+            h.at(153_000) { $0.waiting() }
+            h.at(154_500) { $0.playing() }
+            XCTAssertEqual(asked, hidden ? 1 : 0, "hidden: \(hidden)")
+        }
+    }
+
     /// Where no other route helps, the stall lowers the quality as before.
     func testAStallLowersWhereNoOtherRouteHelps() {
         let h = Harness(mode: .always)

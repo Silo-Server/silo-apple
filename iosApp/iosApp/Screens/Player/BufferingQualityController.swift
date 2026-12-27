@@ -736,9 +736,10 @@ final class BufferingQualityController {
         guard attemptStage == .played || arrivesSlowly(state.plan) else { return }
 
         // A route change keeps the quality, so neither the mode nor an
-        // answer about quality holds it back. A pill the viewer can still
-        // answer does.
-        if !pickPending, rearmTimer == nil, presented == nil, changesRoute() {
+        // answer about quality holds it back. A pill on screen, which the
+        // viewer can still answer, does.
+        if !pickPending, rearmTimer == nil, pill == nil, changesRoute() {
+            withdrawPill()
             holdTriggersUntilAdoption(at: now)
             return
         }

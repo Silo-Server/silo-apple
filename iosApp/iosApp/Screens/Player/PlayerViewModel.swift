@@ -983,8 +983,6 @@ class PlayerViewModel {
         /// Active session and connection/route when this plan was adopted, so its
         /// recovery headroom cannot invalidate a probe loaded for another route.
         let recoveryScope: BandwidthProbeScheduler.RecoveryScope?
-        /// The network it was adopted on (``BandwidthProbeNetwork/key``).
-        let networkKey: String
         /// Its summary's `event_id`, the same for every copy the device
         /// keeps and sends, so the server takes it once.
         let summaryEventId = UUID().uuidString.lowercased()
@@ -5593,6 +5591,7 @@ class PlayerViewModel {
         // From here the outgoing plan's source is being replaced: its waits
         // are a source reload, not stalls.
         bufferingSourceSwapGeneration = expectedStreamLoadGeneration
+        sourceNetworkKey = BandwidthProbeScheduler.shared.network.key
         // A plan's source opens within the start budget or fails, so the
         // server can offer another route. AetherEngine bounds server HLS
         // itself; nothing else bounds direct play or the software route
@@ -12103,9 +12102,11 @@ class PlayerViewModel {
     /// The transport a start, or a replan the viewer asked for, may take
     /// (``PlaybackTransportChoice/forStart(watchParty:airPlayRoute:directOnly:channel:)``).
     /// A title that left the direct path because it kept stalling does not go
-    /// back for a track or quality change. Internal for tests.
+    /// back for a track or quality change. One whose move got no plan still
+    /// plays on that path, and asks. Internal for tests.
     var mediaTransportChoice: PlaybackTransportChoice {
-        if leftStallingDirectPath, DirectConnections.shared.connectionPath != .directOnly { return .fixed(.regular) }
+        if leftStallingDirectPath, activePreparedProtocolV3?.route?.mediaTransport == .regular,
+           DirectConnections.shared.connectionPath != .directOnly { return .fixed(.regular) }
         return .forStart(
             watchParty: isWatchPartyPlayback, airPlayRoute: airPlayRouteID() != nil,
             directOnly: DirectConnections.shared.connectionPath == .directOnly, channel: isLiveChannelPlayback)
@@ -12306,6 +12307,8 @@ class PlayerViewModel {
     /// does so once: where both paths stall, lowering the quality is what is
     /// left.
     @ObservationIgnored private var leftStallingDirectPath = false
+    /// The network the playing source was opened on (``BandwidthProbeNetwork/key``).
+    @ObservationIgnored private var sourceNetworkKey: String?
     /// Settable for tests.
     @ObservationIgnored var stallingPathConnections = DirectConnections.shared
 
@@ -12321,9 +12324,10 @@ class PlayerViewModel {
         let kbps = prepared.plan.effectiveRecipe.bitrateKbps ?? prepared.plan.source.bitrateKbps
         // A server that encodes slower than real time stalls on every path, so
         // only the original file, or a measured slow arrival, blames this one.
-        // Stalls from before a change of network say nothing about the new one.
+        // A source opened before a change of network says nothing about the new one.
         let arrivesSlowly = if let kbps, let arrival = bufferingPlanArrivalKbps { arrival < kbps } else { false }
-        let blamesPath = bufferingPlan?.networkKey == BandwidthProbeScheduler.shared.network.key
+        let networkKey = BandwidthProbeScheduler.shared.network.key
+        let blamesPath = (sourceNetworkKey ?? networkKey) == networkKey
             && (prepared.plan.delivery == PlaybackProtocolV3.PlanDelivery.originalHTTP || arrivesSlowly)
         guard let route = prepared.route, route.mediaTransport == .direct else {
             if streamLocalRoute == nil, blamesPath { stallingPathConnections.noteRegularStalled(for: owner) }
@@ -14444,8 +14448,7 @@ extension PlayerViewModel {
             usesRelayHLS: aetherPlaybackController.activeSpec?.options.nativeRemoteHLS == true,
             recoveryScope: BandwidthProbeScheduler.shared.recoveryScope(
                 overLocalRoute: streamLocalRoute != nil
-            ),
-            networkKey: BandwidthProbeScheduler.shared.network.key
+            )
         )
         if v3.plan.bandwidthLimit != nil {
             BandwidthProbeScheduler.shared.noteConstrainedPlayback()
