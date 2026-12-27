@@ -1465,7 +1465,8 @@ struct TVMainTabView: View {
     private func reconcileVisibleRootsChange(from previous: [TVRootDestination]) {
         let menuOwnedFocus = !isTopMenuFocusSuppressed || panelEntersFocus
         let isShowingRoot = router.path.isEmpty
-        let selectedRootWasRemoved = !visibleRoots.contains(selectedRoot)
+        // A personal page covers its tab, so it keeps focus when the tab goes.
+        let selectedRootWasRemoved = personalRoot == nil && !visibleRoots.contains(selectedRoot)
         let focusRearm = tvVisibleRootsFocusRearm(
             menuOwnedFocus: menuOwnedFocus,
             isShowingRoot: isShowingRoot,
