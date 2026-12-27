@@ -138,6 +138,9 @@ enum ProfileSettingKeys {
 struct ProfilePreferences: Equatable, Sendable {
     var subtitleLanguage: String?
     var subtitleFallbackLanguage: String? = nil
+    /// Whether the server defines `subtitleFallbackLanguage`. Nil when its
+    /// own read failed, so nothing is known about it.
+    var offersSubtitleFallbackLanguage: Bool? = false
     var subtitleMode: String
     var showForcedSubtitles: Bool
     var metadataLanguage: String?
@@ -219,11 +222,13 @@ final class ProfileSettingsWriter: Sendable {
     func load() async throws -> (preferences: ProfilePreferences, byKey: [SettingKey: EffectiveSettingValue]) {
         let response = try await transport.effectiveValues(keys: ProfileSettingKeys.all)
         var byKey = response.byKey
-        if ProfileSettingKeys.subtitleFallbackLanguage.isServed(atRevision: response.revision) {
-            let fallback = try await transport.effectiveValues(keys: [ProfileSettingKeys.subtitleFallbackLanguage])
-            byKey.merge(fallback.byKey) { current, _ in current }
-        }
         var preferences = ProfilePreferences.contractDefaults
+        if ProfileSettingKeys.subtitleFallbackLanguage.isServed(atRevision: response.revision) {
+            // Its failure must not cost the settings already read.
+            let fallback = try? await transport.effectiveValues(keys: [ProfileSettingKeys.subtitleFallbackLanguage])
+            byKey.merge(fallback?.byKey ?? [:]) { current, _ in current }
+            preferences.offersSubtitleFallbackLanguage = fallback == nil ? nil : true
+        }
 
         // Each falls back to the contract default only when the server sent no
         // row at all — a server whose contract predates the key. A row with

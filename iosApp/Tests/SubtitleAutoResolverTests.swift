@@ -561,9 +561,13 @@ final class SubtitleAutoResolverTests: XCTestCase {
                 showForced: tc.showForced, trackSignature: tc.trackSignature, availableSubtitles: tracks,
                 currentAudioLanguage: tc.audioLanguage
             ))
-            // `.noChange` leaves the file's default track, which no case has.
-            var got: Int?
-            if case .select(let selected) = result { got = Int(selected.trackId) }
+            // `.noChange` starts the file's default track, which no case has,
+            // or else its first forced one.
+            let got: Int? = switch result {
+            case .select(let selected): Int(selected.trackId)
+            case .disable: nil
+            case .noChange: tracks.first { $0.isForced && !$0.hasUnsupportedFormat }.map { Int($0.trackId) }
+            }
             if let reason = knownDifferences[tc.name] {
                 XCTExpectFailure(reason) { XCTAssertEqual(got, tc.expectedIndex, tc.name) }
             } else {

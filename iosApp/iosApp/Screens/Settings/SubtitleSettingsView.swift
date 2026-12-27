@@ -58,6 +58,7 @@ struct SubtitleSettingsView: View {
             #endif
         }
         .background { SettingsBackdrop() }
+        .task { await viewModel.prefs.loadIfNeeded() }
         .settingsPage(title: .settingsCategorySubtitles)
         .siloNavigationTitleDisplayMode(.inline)
         .siloToolbarColorSchemeDark()

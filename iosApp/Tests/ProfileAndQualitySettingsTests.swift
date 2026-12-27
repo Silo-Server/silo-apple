@@ -1279,10 +1279,30 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         XCTAssertEqual(transport.writes().map(\.value), [.string("fr"), .null])
         XCTAssertEqual(editor.saveState, .saved)
 
-        // Another profile's screen must not show this one's choice.
+        // The fallback's own read failing keeps the row and the other settings.
+        transport.effective.append(.init(key: SettingKey.playbackSubtitleMode.rawValue, value: .string("always"),
+                                         source: .scope(.profile), scope: .profile))
+        transport.failReadsOf = .playbackSubtitleFallbackLanguage
+        await editor.load()
+        XCTAssertTrue(editor.offersSubtitleFallbackLanguage)
+        XCTAssertEqual(editor.subtitleMode, "always")
+        XCTAssertFalse(editor.serverUpgradeRequired)
+
+        // Another profile's screen must not show this one's choice, nor take
+        // the answer of a read that began for it.
+        transport.failReadsOf = nil
+        transport.effectiveDelay = .milliseconds(50)
+        let stale = Task { @MainActor in await editor.load() }
+        await Task.yield()
         editor.bindProfile(id: "other")
         XCTAssertEqual(editor.subtitleFallbackLanguage, PlaybackPrefSentinel.none)
+        await stale.value
         XCTAssertFalse(editor.offersSubtitleFallbackLanguage)
+        await editor.loadIfNeeded()
+        XCTAssertTrue(editor.offersSubtitleFallbackLanguage)
+        let reads = transport.effectiveCalls().count
+        await editor.loadIfNeeded()
+        XCTAssertEqual(transport.effectiveCalls().count, reads, "a loaded screen isn't read again")
     }
 
     // MARK: - Reads
@@ -2213,6 +2233,7 @@ final class FakeProfileSettingsTransport: ProfileSettingsTransport, @unchecked S
     var effective: [EffectiveSettingValue] = []
     var revision = SettingKey.revision
     var failReadsWith: SettingsAPIError?
+    var failReadsOf: SettingKey?
     var failWritesWith: SettingsAPIError?
     var failDeviceDeletesWith: SettingsAPIError?
     var failWritesByKey: [SettingKey: SettingsAPIError] = [:]
@@ -2276,6 +2297,7 @@ final class FakeProfileSettingsTransport: ProfileSettingsTransport, @unchecked S
         }
         if let delay { try? await Task.sleep(for: delay) }
         if let failure { throw failure }
+        if let failReadsOf, keys.contains(failReadsOf) { throw SettingsAPIError.transport(description: "offline") }
         return EffectiveSettingValuesResponse(settings: settings, revision: revision)
     }
 

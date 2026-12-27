@@ -38,6 +38,8 @@ final class ProfilePrefsEditor {
     /// Whether the server defines the fallback language; false until a read
     /// says so, and the screens hide the control.
     private(set) var offersSubtitleFallbackLanguage = false
+    /// Whether every value here was read for the bound profile.
+    @ObservationIgnored private var isLoaded = false
     private(set) var subtitleMode: String = SubtitleMode.auto.rawValue
     /// Stored as "on" / "off" so it can share the picker plumbing on tvOS.
     private(set) var showForcedSubtitles: String = "on"
@@ -248,6 +250,7 @@ final class ProfilePrefsEditor {
             subtitleFallbackLanguage = PlaybackPrefSentinel.none
             serverValues.subtitleFallbackLanguage = nil
             offersSubtitleFallbackLanguage = false
+            isLoaded = false
         }
         boundProfileId = next
         boundOwner = owner
@@ -255,14 +258,25 @@ final class ProfilePrefsEditor {
 
     // MARK: - Load
 
-    /// Read the profile preferences from the batched effective endpoint.
+    /// Opening Subtitles on iPhone cancels the overview's `load()`, which
+    /// would leave its controls unread.
+    @MainActor
+    func loadIfNeeded() async {
+        if !isLoaded { await load() }
+    }
+
+    /// Read the profile preferences from the effective endpoint.
     @MainActor
     func load() async {
         let generations = editGenerations
+        let owner = boundOwner
+        let profileId = boundProfileId
         do {
             let (preferences, byKey) = try await writer.load()
+            guard boundOwner == owner, boundProfileId == profileId else { return }
             serverUpgradeRequired = false
-            offersSubtitleFallbackLanguage = byKey[ProfileSettingKeys.subtitleFallbackLanguage] != nil
+            adoptSubtitleFallbackOffer(preferences)
+            isLoaded = preferences.offersSubtitleFallbackLanguage != nil
             apply(preferences, editedSince: generations)
             showHeldValues()
             resolvedSources = byKey.compactMapValues { $0.source }
@@ -279,8 +293,8 @@ final class ProfilePrefsEditor {
     private func apply(_ preferences: ProfilePreferences, editedSince generations: [SettingKey: Int]) {
         paintServerValues(ServerValues(
             subtitleLanguage: preferences.subtitleLanguage ?? PlaybackPrefSentinel.none,
-            subtitleFallbackLanguage: offersSubtitleFallbackLanguage
-                ? preferences.subtitleFallbackLanguage ?? PlaybackPrefSentinel.none : nil,
+            subtitleFallbackLanguage: preferences.offersSubtitleFallbackLanguage == true
+                ? preferences.subtitleFallbackLanguage ?? PlaybackPrefSentinel.none : serverValues.subtitleFallbackLanguage,
             subtitleMode: preferences.subtitleMode,
             showForcedSubtitles: preferences.showForcedSubtitles ? "on" : "off",
             metadataLanguage: preferences.metadataLanguage ?? PlaybackPrefSentinel.none
@@ -416,6 +430,11 @@ final class ProfilePrefsEditor {
         heldMetadataWrite = nil
         saveState = nil
         await load()
+    }
+
+    @MainActor
+    private func adoptSubtitleFallbackOffer(_ preferences: ProfilePreferences) {
+        if let offered = preferences.offersSubtitleFallbackLanguage { offersSubtitleFallbackLanguage = offered }
     }
 
     @MainActor
@@ -815,13 +834,14 @@ final class ProfilePrefsEditor {
             subtitleMode = preferences.subtitleMode
             showForcedSubtitles = preferences.showForcedSubtitles ? "on" : "off"
             serverValues.subtitleLanguage = subtitleLanguage
-            offersSubtitleFallbackLanguage = byKey[ProfileSettingKeys.subtitleFallbackLanguage] != nil
-            if offersSubtitleFallbackLanguage {
+            adoptSubtitleFallbackOffer(preferences)
+            if preferences.offersSubtitleFallbackLanguage == true {
                 subtitleFallbackLanguage = preferences.subtitleFallbackLanguage ?? PlaybackPrefSentinel.none
                 serverValues.subtitleFallbackLanguage = subtitleFallbackLanguage
             }
             serverValues.subtitleMode = subtitleMode
             serverValues.showForcedSubtitles = showForcedSubtitles
+            showHeldValues()
             for key in Self.subtitleKeys {
                 resolvedSources[key] = byKey[key]?.source
             }

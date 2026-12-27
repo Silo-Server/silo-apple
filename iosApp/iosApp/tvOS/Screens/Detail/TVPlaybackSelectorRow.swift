@@ -287,7 +287,8 @@ struct TVPlaybackActionSelectors: View {
             version: currentVersion,
             selectedAudioTrackIndex: selectedAudioTrackIndex,
             preferredLanguage: preferredSubtitleLanguage,
-            fallbackLanguage: subtitleFallbackLanguage,
+            // Device captions don't use Silo's fallback.
+            fallbackLanguage: PlayerSettings.shared.subtitleMatchesSystemAppearance ? nil : subtitleFallbackLanguage,
             mode: subtitleMode,
             signature: subtitleSignature,
             showForced: showForcedSubtitles
@@ -346,7 +347,8 @@ struct TVPlaybackSelectionSummary: Equatable {
             version: currentVersion,
             selectedAudioTrackIndex: selectedAudioTrackIndex,
             preferredLanguage: preferredSubtitleLanguage,
-            fallbackLanguage: subtitleFallbackLanguage,
+            // Device captions don't use Silo's fallback.
+            fallbackLanguage: PlayerSettings.shared.subtitleMatchesSystemAppearance ? nil : subtitleFallbackLanguage,
             mode: subtitleMode,
             signature: subtitleSignature,
             showForced: showForcedSubtitles
