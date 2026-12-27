@@ -899,6 +899,7 @@ struct PlayerView: View {
             // The channel list cuts off the picture's sides, corners included.
             isClearForLogo: !showsChannelList && !viewModel.showControls && !viewModel.isHUDPresented
                 && !viewModel.isHoldSeeking && !isTimelinePreviewVisible
+                && viewModel.channelControlsFade == nil && timelinePreviewFade == nil
         )
         #else
         PlayerVideoSurface(viewModel: viewModel, bottomObstruction: mobileBottomInset)

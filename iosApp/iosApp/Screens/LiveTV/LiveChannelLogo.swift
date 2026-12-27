@@ -12,8 +12,8 @@ struct LiveChannelLogo: View {
     let isClear: Bool
     /// The one showing for coming to the channel is on.
     @State private var showsForTune = false
-    /// The channel whose logo has loaded: until then there is nothing to show.
-    @State private var loadedChannelId: String?
+    /// The logo that has loaded: until then there is nothing to show.
+    @State private var loadedURL: String?
 
     private struct TuneShowing: Equatable {
         let channelId: String
@@ -28,7 +28,7 @@ struct LiveChannelLogo: View {
             let quiet = logo.avoidCredits ? viewModel.fileMarkers.occurrences.map(\.range) : []
             let canShow = isClear && viewModel.showsCurrentChannelPicture
                 && !LiveTVOnScreenLogo.isQuiet(position, in: quiet)
-            let canShowForTune = logo.showOnTune && canShow && viewModel.isPlaying && loadedChannelId == channel.id
+            let canShowForTune = logo.showOnTune && canShow && viewModel.isPlaying && loadedURL == url
             GeometryReader { geometry in
                 if let box = logo.box(
                     in: geometry.size, pictureAspect: viewModel.aetherEngine.pictureAspect,
@@ -37,7 +37,7 @@ struct LiveChannelLogo: View {
                     LiveChannelLogoImage(
                         logo: logo, url: url, box: box,
                         isUp: canShow && (showsForTune || logo.isUp(at: position, quiet: quiet)),
-                        leavesAtOnce: !canShow, channelId: channel.id, loadedChannelId: $loadedChannelId
+                        leavesAtOnce: !canShow, loadedURL: $loadedURL
                     )
                 }
             }
@@ -67,8 +67,7 @@ private struct LiveChannelLogoImage: View {
     let isUp: Bool
     /// Something else takes the corner now, so the logo does not fade slowly.
     let leavesAtOnce: Bool
-    let channelId: String
-    @Binding var loadedChannelId: String?
+    @Binding var loadedURL: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -102,8 +101,10 @@ private struct LiveChannelLogoImage: View {
         AsyncImageView(
             url: url, contentMode: .fit, contentAlignment: alignment,
             placeholderStyle: .clear, placeholderSymbol: nil,
-            onImageLoaded: { loadedChannelId = channelId }
+            onImageLoaded: { loadedURL = url }
         )
+        // Two cached images can share one view, which then appears only once.
+        .id(url)
     }
 
     private var alignment: Alignment {
