@@ -67,7 +67,7 @@ struct CalendarDayShelf: View {
 
     private var shelfContent: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(alignment: HorizontalMediaRailLayout.cardAlignment, spacing: cardSpacing) {
+            LazyHStack(alignment: .top, spacing: cardSpacing) {
                 ForEach(events) { event in
                     CalendarEventCard(
                         event: event,
