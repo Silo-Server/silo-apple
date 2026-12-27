@@ -32,9 +32,11 @@ struct LiveTVFormat: Equatable {
         locale.language.characterDirection == .rightToLeft ? "\u{200F}\(range)" : range
     }
 
-    /// "Up next · 9:00 PM · Title". A line may break after a dot, not before it.
-    func upNext(_ next: LiveTVOnNowCard.UpNext) -> String {
-        AppLanguage.string(.tvOnNowNext(zonedTime(next.start), AppLanguage.isolated(next.title)), locale: locale)
+    /// "Up next · 9:00 PM · Title", with the day when `now` is given and it is
+    /// not today. A line may break after a dot, not before it.
+    func upNext(_ next: LiveTVOnNowCard.UpNext, now: Date? = nil) -> String {
+        let time = now.map { start(of: next, now: $0) } ?? zonedTime(next.start)
+        return AppLanguage.string(.tvOnNowNext(time, AppLanguage.isolated(next.title)), locale: locale)
             .replacingOccurrences(of: " ·", with: "\u{00A0}·")
     }
 
@@ -258,6 +260,14 @@ extension LiveTVStore {
     /// The guide's format for the language on screen.
     func format(locale: Locale) -> LiveTVFormat {
         LiveTVFormat(zone: displayTimeZone, locale: locale)
+    }
+
+    /// What a channel without a picture waits for: nil when `phase` waits for
+    /// no program, or the schedule here doesn't name the next one.
+    func awaited(on channelId: String, in phase: LiveChannelSession.Phase, locale: Locale) -> LiveTVOnNowCard.UpNext? {
+        guard phase.waitsForNextProgram, let next = nowAndNext(for: channelId).next,
+              let title = next.gridTitle(locale: locale) else { return nil }
+        return .init(start: next.shownRange.start, title: title)
     }
 }
 

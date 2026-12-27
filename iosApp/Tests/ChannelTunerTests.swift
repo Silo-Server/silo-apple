@@ -106,13 +106,14 @@ final class ChannelTunerTests: XCTestCase {
         tuner.start(channelId: "ch")
         let firstKey = try XCTUnwrap(last.playKey)
 
-        scheduler.advance(by: 59.7)
+        // A version 5 seconds shorter than the slot fills it too.
+        scheduler.advance(by: 55)
         tuner.programEnded(playKey: firstKey)
         // No "nothing playing" card for the moment before the next program.
         XCTAssertEqual(last.playKey, firstKey)
         XCTAssertEqual(stub.calls.count, 1)
 
-        scheduler.advance(by: 5)
+        scheduler.advance(by: 6)
 
         XCTAssertEqual(fileId(last), 4218)
         XCTAssertEqual(stub.calls.count, 2)
@@ -504,5 +505,37 @@ final class ChannelTunerTests: XCTestCase {
         XCTAssertEqual(tune.livePosition(at: t0.addingTimeInterval(12.5)), 2057.5)
         // A clock that stepped back never puts the channel before its tune.
         XCTAssertEqual(tune.livePosition(at: t0.addingTimeInterval(-30)), 2045)
+    }
+
+    /// Every version ends with the slot. The server starts them that way.
+    func testTheLivePositionFollowsTheVersionThatPlays() throws {
+        let versions = try HTTPClient.makeJSONDecoder().decode([FileVersion].self, from: Data("""
+        [
+          { "file_id": 4217, "duration": 5000 }, { "file_id": 2, "duration": 5100 },
+          { "file_id": 3, "duration": 2900 }, { "file_id": 4 }
+        ]
+        """.utf8))
+        var tune = try XCTUnwrap(LiveTVOnAir(
+            answer: LiveTVFixtures.onAir("p", fileId: "4217", slotEnd: t0.addingTimeInterval(2955), scheduler: scheduler),
+            receivedAt: t0
+        ))
+        tune.play(versions[1], of: versions, at: t0)
+        XCTAssertEqual(tune.livePosition(at: t0), 2145, "A longer version joins further in")
+        tune.play(versions[0], of: [versions[0]], at: t0)
+        XCTAssertEqual(tune.livePosition(at: t0), 2045, "Also when the longer one is gone from the title")
+
+        // 2100 seconds shorter, so not due for another 55: it starts at once
+        // and the channel stays ahead with it, also when its stream reloads.
+        tune.play(versions[2], of: versions, at: t0)
+        XCTAssertEqual(tune.livePosition(at: t0), 0)
+        tune.play(versions[2], of: versions, at: t0.addingTimeInterval(100))
+        XCTAssertEqual(tune.livePosition(at: t0.addingTimeInterval(100)), 100)
+        XCTAssertEqual(tune.livePosition(at: t0.addingTimeInterval(-30)), 0)
+        // The server moves the place by the difference in length, so the
+        // channel stays ahead in the next version too.
+        tune.play(versions[0], of: versions, at: t0.addingTimeInterval(100))
+        XCTAssertEqual(tune.livePosition(at: t0.addingTimeInterval(100)), 2200)
+        tune.play(versions[3], of: versions, at: t0.addingTimeInterval(100))
+        XCTAssertEqual(tune.livePosition(at: t0.addingTimeInterval(100)), 2200, "Without its length nothing is known to differ")
     }
 }
