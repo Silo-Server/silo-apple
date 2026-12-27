@@ -39,7 +39,8 @@ struct LiveChannelLogo: View {
                     LiveChannelLogoImage(
                         logo: logo, url: url, box: box,
                         isUp: canShow && ((showsForTune && canShowForTune) || logo.isUp(at: position, quiet: quiet)),
-                        leavesAtOnce: !canShow, loadedURL: $loadedURL
+                        leavesAtOnce: !canShow, brightnessPercent: viewModel.activeSubtitleBrightness,
+                        loadedURL: $loadedURL
                     )
                 }
             }
@@ -69,6 +70,9 @@ private struct LiveChannelLogoImage: View {
     let isUp: Bool
     /// Something else takes the corner now, so the logo does not fade slowly.
     let leavesAtOnce: Bool
+    /// The viewer's subtitle brightness for this picture's dynamic range: white
+    /// over HDR glares the same in both.
+    let brightnessPercent: Int
     @Binding var loadedURL: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -85,6 +89,9 @@ private struct LiveChannelLogoImage: View {
                 .frame(width: box.width, height: box.height)
                 .shadow(color: .black.opacity(0.45), radius: percent * 0.15)
                 .compositingGroup()
+                // Always applied, unlike `subtitleBrightnessDimming`, which would
+                // load the image again on reaching or leaving 100%.
+                .colorMultiply(Color(.sRGB, white: SubtitleBrightness.scale(forPercent: brightnessPercent)))
                 .opacity(isUp ? logo.opacityPercent / 100 : 0)
                 .animation(reduceMotion ? nil : .easeInOut(duration: leavesAtOnce ? 0.2 : 1), value: isUp)
                 .position(x: box.midX + shift.dx * step, y: box.midY + shift.dy * step)
