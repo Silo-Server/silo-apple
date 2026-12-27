@@ -533,7 +533,6 @@ final class SubtitleAutoResolverTests: XCTestCase {
         let knownDifferences = [
             "auto_no_preferred_match_ignores_unrelated_forced_track": "a forced track in any language still starts",
             "auto_no_preferred_match_keeps_audio_language_forced_track": "a forced track in any language still starts",
-            "fallback_regional_variant_of_preferred_has_no_effect": "file order, not a bare tag, decides between variants",
         ]
 
         let url = try XCTUnwrap(
