@@ -989,6 +989,74 @@ final class LiveTVOnNowTests: XCTestCase {
         store.deactivate()
     }
 
+    func testChannelListFollowsTheWatchedProgramBeforeTheLineupCanRefresh() async throws {
+        let server = Server()
+        let first = item("a", endsIn: 4)
+        let boundary = scheduler.now.addingTimeInterval(4)
+        var adjacent = item("b", endsIn: 4)
+        adjacent.next = LiveTVOnNowSlot(program: LiveTVProgram(
+            id: "b-next", channelId: "b", startAt: boundary,
+            endAt: boundary.addingTimeInterval(32), title: "Next on b"
+        ))
+        server.items = { [first, adjacent] }
+        let store = await opened(server)
+        defer { store.deactivate() }
+        store.openChannelList()
+        try await waitUntil("player list loaded") { store.lineupOnNow != nil }
+
+        // Only the station read has the upcoming clips.
+        var watched = first
+        watched.upcoming = [0, 1].map { index in
+            LiveTVOnNowSlot(program: LiveTVProgram(
+                id: "clip-\(index)", channelId: "a", startAt: boundary.addingTimeInterval(Double(index * 32)),
+                endAt: boundary.addingTimeInterval(Double(index * 32 + 32)), title: "Clip \(index)"
+            ))
+        }
+        watched.next = watched.upcoming?.first
+        server.items = { [watched] }
+        store.watchChannel("a")
+        try await waitUntil("station loaded") { store.nowAndNext(for: "a").next?.program?.id == "clip-0" }
+        let reads = server.onNowQueries.count
+        XCTAssertEqual(store.channelBrowserItems(search: "")?.first?.now?.program.id, "a-now")
+
+        scheduler.advance(by: 4)
+        XCTAssertEqual(store.channelBrowserItems(search: "")?.compactMap { $0.now?.program.id }, ["clip-0", "b-next"])
+        XCTAssertEqual(server.onNowQueries.count, reads)
+    }
+
+    func testNewerLineupWinsWhenTheStationReadFailsAfterAScheduleChange() async throws {
+        let server = Server()
+        let original = item("a")
+        server.items = { [original] }
+        let store = await opened(server)
+        defer { store.deactivate() }
+        store.watchChannel("a")
+        await settle()
+        server.onNowFailure = LiveTVFixtures.unreachable
+        store.refreshWatchedChannel()
+        scheduler.advance(by: 1)
+        await settle()
+
+        let boundary = scheduler.now.addingTimeInterval(4)
+        var rebuilt = item("a")
+        rebuilt.now = LiveTVOnNowSlot(program: LiveTVProgram(
+            id: "changed", channelId: "a", startAt: scheduler.now, endAt: boundary,
+            title: "Changed"
+        ))
+        rebuilt.next = LiveTVOnNowSlot(program: LiveTVProgram(
+            id: "changed-next", channelId: "a", startAt: boundary,
+            endAt: boundary.addingTimeInterval(32), title: "Changed next"
+        ))
+        server.onNowFailure = nil
+        server.items = { [rebuilt] }
+        store.openChannelList()
+        try await waitUntil("new lineup loaded") { store.lineupOnNow != nil }
+        XCTAssertEqual(store.channelBrowserItems(search: "")?.first?.now?.program.id, "changed")
+
+        scheduler.advance(by: 4)
+        XCTAssertEqual(store.channelBrowserItems(search: "")?.first?.now?.program.id, "changed-next")
+    }
+
     func testOpenChannelListRefreshesOutsideFavoritesAtTheReadFloorAndStopsOnClose() async {
         let server = Server()
         server.items = { [self.item("a")] }

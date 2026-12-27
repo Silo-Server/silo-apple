@@ -450,7 +450,11 @@ final class PlaybackCancellationShieldGate<Value>: Sendable {
     }
 }
 
-enum PlaybackCancellationShield {
+struct PlaybackCancellationShield<Value> {
+    private let gate: PlaybackCancellationShieldGate<Value>
+    /// Includes reclaiming a late allocation after the caller has gone away.
+    let completion: Task<Void, Never>
+
     /// Runs a server-allocating request so caller-side cancellation cannot
     /// orphan what it allocated.
     ///
@@ -462,12 +466,13 @@ enum PlaybackCancellationShield {
     /// that abort. The caller still observes its own cancellation and throws
     /// promptly, because the autoplay start timeout has to fire on time; the
     /// child then reclaims the result the caller never saw.
-    static func run<Value>(
+    init(
         operation: @escaping @Sendable () async throws -> Value,
         reclaim: @escaping @Sendable (Value) async -> Void
-    ) async throws -> Value {
+    ) {
         let gate = PlaybackCancellationShieldGate<Value>()
-        Task {
+        self.gate = gate
+        completion = Task {
             let outcome: Result<Value, Error>
             do {
                 outcome = .success(try await operation())
@@ -479,7 +484,10 @@ enum PlaybackCancellationShield {
             guard !gate.deliver(outcome), case .success(let value) = outcome else { return }
             await reclaim(value)
         }
-        return try await withTaskCancellationHandler {
+    }
+
+    func value() async throws -> Value {
+        try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 gate.attachCaller(continuation)
             }
@@ -692,7 +700,11 @@ actor PlaybackSessionBridge {
         api: APIv2Client = SiloAPI.shared.apiV2Client
     ) -> Task<Void, Never>? {
         guard let allocated else { return nil }
-        return Task {
+        // Cancellation can also land after the POST, during route opening
+        // or while the player is rolling back an uncommitted plan.
+        let earlier = channelCleanup
+        let retirement = Task {
+            await earlier?.value
             guard Self.shouldRetireStaleSession(
                 allocated, replacing: original, current: sessionId,
                 pending: pendingProtocolV3Transition?.candidateSessionId,
@@ -700,6 +712,8 @@ actor PlaybackSessionBridge {
             ) else { return }
             await retireAbandonedSession(allocated, reason: reason, authority: authority, api: api)
         }
+        if earlier != nil { channelCleanup = retirement }
+        return retirement
     }
 
     // A cancelled start can finish after the player's normal stop. Keep
@@ -753,6 +767,21 @@ actor PlaybackSessionBridge {
         if remoteAllocation?.sessionId == session { finishRemoteAllocation(confirmed: confirmed) }
     }
 
+    // A cancelled channel POST can still hold the account's only stream.
+    // Track cleanup on this player's bridge, leaving other players independent.
+    private var channelCleanup: Task<Void, Never>?
+
+    /// Cancelling a waiter must leave cleanup running for the next tune.
+    /// A failed stop still leaves admission to the server.
+    private func waitForChannelCleanup() async throws {
+        try Task.checkCancellation()
+        guard let channelCleanup else { return }
+        try await PlaybackCancellationShield {
+            await channelCleanup.value
+        } reclaim: { _ in }.value()
+        try Task.checkCancellation()
+    }
+
     /// Sends a prepared start (``PlaybackV2SessionAuthority/prepareStart(_:transport:advice:)``)
     /// shielded from cancellation, and retires what it allocated if the caller
     /// has walked away.
@@ -760,7 +789,7 @@ actor PlaybackSessionBridge {
                        api: APIv2Client = SiloAPI.shared.apiV2Client) async throws -> PlaybackV2SessionAuthority.Start {
         try Task.checkCancellation()
         if remote { remoteAllocation = RemoteAllocation() }
-        return try await PlaybackCancellationShield.run { [self] in
+        let shield = PlaybackCancellationShield { [self] in
             var retried = false
             do {
                 let started = try await authority.send(request, api: api) { retried = true }
@@ -774,6 +803,8 @@ actor PlaybackSessionBridge {
             guard let orphaned = Self.allocatedSessionId(in: abandoned.decision) else { return }
             await retireAbandonedSession(orphaned, reason: "cancelled_start", authority: authority, api: api)
         }
+        if request.origin == "tv" { channelCleanup = shield.completion }
+        return try await shield.value()
     }
 
     /// Retires a server session this client allocated but will never execute.
@@ -1438,6 +1469,11 @@ actor PlaybackSessionBridge {
         forReceiver: Bool = false,
         remoteStart: SiloRemoteStart?
     ) async throws -> PreparedPlayback {
+        if liveChannel != nil {
+            // A slot boundary may replace a start without an explicit stop.
+            // Wait before computing the new live position.
+            try await waitForChannelCleanup()
+        }
         let resolvedSubtitleCombinedIndex = subtitleCombinedIndex ?? subtitleTrackIndex.flatMap {
             ApplePlaybackV3PlanAdapter.serverCombinedSubtitleIndex(
                 ffmpegStreamIndex: $0,
@@ -2868,7 +2904,11 @@ actor PlaybackSessionBridge {
     /// late clears from wiping a *new* session adopted while these awaits were
     /// still in flight.
     func stopSession(position: Double, isPaused: Bool) async {
-        guard let sid = sessionId else { return }
+        guard let sid = sessionId else {
+            // A channel change can arrive before the POST has returned an ID.
+            try? await waitForChannelCleanup()
+            return
+        }
         let stoppingProtocolV3 = activeProtocolV3
         let stoppingAuthority = authority
         let supersededSessionId = pendingProtocolV3Transition?.priorSessionId
