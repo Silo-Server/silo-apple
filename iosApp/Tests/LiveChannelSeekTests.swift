@@ -72,6 +72,27 @@ final class LiveChannelSeekTests: XCTestCase {
         assertAtLivePoint(player.currentTime)
     }
 
+    /// The server swapped in a version 100 seconds longer, which it starts
+    /// 100 seconds further in. A new tune for the same play keeps that.
+    func testTheLivePointMovesWithTheVersionTheServerPlays() throws {
+        let player = try channelPlayer()
+        let versions = try HTTPClient.makeJSONDecoder().decode([FileVersion].self, from: Data(
+            #"[{"file_id":4217,"duration":3600},{"file_id":2,"duration":3700}]"#.utf8))
+        let detail = WatchDetail(
+            contentId: "item", type: "movie", title: "Film", year: nil, overview: nil,
+            versions: versions, subtitles: nil, intro: nil, credits: nil, userData: nil,
+            seriesId: nil, seriesTitle: nil, seasonNumber: nil, episodeNumber: nil,
+            effectiveSubtitleLanguage: nil, effectiveSubtitleMode: nil,
+            effectiveShowForcedSubtitles: nil, effectiveSubtitleTrackSignature: nil
+        )
+        player.bindMarkerReconciliationForTesting(sessionId: "s", detail: detail, version: versions[1])
+        player.duration = 3700
+        player.updateLiveChannelTune(try tune(position: live), playKey: "tv:ch:p:1")
+
+        player.seekTo(seconds: 3000)
+        XCTAssertEqual(player.currentTime, live + 100, accuracy: 5)
+    }
+
     func testSkippingForwardStopsAtTheLivePoint() async throws {
         // The skip buttons, the remote's right press, a keyboard arrow and
         // the Now Playing skip command.
@@ -153,6 +174,23 @@ final class LiveChannelSeekTests: XCTestCase {
     }
 
     // MARK: A start that fails
+
+    func testOnlyAChannelWhoseTitleIsAll4KSaysSo() throws {
+        func shown(_ resolutions: [String], reason: String = "no_alternate_version", channel: Bool = true) throws -> String {
+            let rows = resolutions.enumerated().map { #"{"file_id":\#($0 + 1),"resolution":"\#($1)"}"# }
+            return PlaybackSessionBridge.terminalFailure(
+                PlaybackV3Terminal(reason: reason, message: "Server text", retryable: false), onChannel: channel,
+                versions: try HTTPClient.makeJSONDecoder().decode(
+                    [FileVersion].self, from: Data("[\(rows.joined(separator: ","))]".utf8))
+            ).localizedDescription
+        }
+        let only4K = AppLanguage.string(.tvPlayerStartFailedOnly4K)
+        XCTAssertEqual(try shown(["2160p"]), only4K)
+        XCTAssertEqual(try shown(["2160p", "4320p"]), only4K)
+        XCTAssertEqual(try shown(["2160p", "1080p"]), "Server text")
+        XCTAssertEqual(try shown(["2160p"], reason: "transcoding_disabled"), "Server text")
+        XCTAssertEqual(try shown(["2160p"], channel: false), "Server text")
+    }
 
     func testARefusalIsNotRetriedAndAPassingFailureIs() {
         XCTAssertFalse(LiveChannelPlay.isTransientStartFailure(
@@ -563,6 +601,11 @@ final class LiveChannelSeekTests: XCTestCase {
         // The file ended at its own end: the next program is the tuner's.
         XCTAssertEqual(
             LiveChannelRestore.goLive(livePosition: 3599, duration: 3600, transportReady: true, fileEnded: true),
+            .nothing
+        )
+        // Paused in a version shorter than its slot, which the channel is past.
+        XCTAssertEqual(
+            LiveChannelRestore.goLive(livePosition: 3700, duration: 3600, transportReady: true, fileEnded: false),
             .nothing
         )
     }

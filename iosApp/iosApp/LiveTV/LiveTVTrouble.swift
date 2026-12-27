@@ -87,6 +87,8 @@ enum LiveTVTrouble: Equatable {
 /// What the player says in place of the picture, or over it as a notice.
 struct LiveTVMessage: Equatable {
     var title: LocalizedStringResource
+    /// Why, above `detail`, in the viewer's language or the server's words.
+    var reason: String?
     var detail: LocalizedStringResource?
     /// Silo is working on it: show progress, and no button is needed.
     var busy = false
