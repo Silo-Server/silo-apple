@@ -17,6 +17,14 @@ final class WatchCompanionSpendingTests: XCTestCase {
     private static let failed = #"{"state":"failed"}"#
     private static let empty = #"{"state":"empty"}"#
 
+    /// So far without text, in the language the server means to write it in.
+    private static func unwritten(_ state: String, _ language: String) -> String {
+        #"{"state":"\#(state)","language":"\#(language)"}"#
+    }
+
+    private static let noSubtitles = #"{"state":"empty","reason":"no_subtitles","language":"en"}"#
+    private static let spanishUntranslated = #"{"state":"ready","language":"es","up_to_seconds":750,"exact":true,"events":[{"text":"Hola."}],"translation":{"language":"en","state":"not_started"}}"#
+
     /// So far, stored up to a point, with its translation in some state.
     private static func stored(_ upTo: Int = 750, _ text: String = "Stored.", translation: String? = nil) -> String {
         let note = translation.map { #","translation":{"language":"de","state":"\#($0)"}"# } ?? ""
@@ -74,6 +82,12 @@ final class WatchCompanionSpendingTests: XCTestCase {
             stub.requests.prefix { $0.method != "POST" }.filter { $0.path == path }.count
         }
 
+        /// How often `path` was read before the second request for a recap.
+        func readsBeforeSecondRequest(_ path: String) -> Int {
+            let second = stub.requests.indices.filter { stub.requests[$0].method == "POST" }.dropFirst().first
+            return stub.requests.prefix(second ?? 0).filter { $0.path == path && $0.method != "POST" }.count
+        }
+
         /// What each request asked for, in order.
         var asked: [[String: Any]] {
             stub.requests.filter { $0.method == "POST" }.map { request in
@@ -86,6 +100,7 @@ final class WatchCompanionSpendingTests: XCTestCase {
 
     // MARK: Requests nobody chose
 
+    @MainActor
     private struct Sequence {
         let name: String
         let reads: [String]
@@ -119,6 +134,127 @@ final class WatchCompanionSpendingTests: XCTestCase {
             .init(name: "a file it had left",
                   reads: [Self.page(Self.preparing), Self.page(Self.preparing, file: 49), Self.page(Self.untranslated)], file: nil),
         ]
+        try await run(sequences)
+    }
+
+    /// A recap that turns to another language before it is written, because the
+    /// server could not read the subtitles it meant to use, is asked for once
+    /// more in the new one.
+    func testARecapThatChangesLanguageIsAskedForOncePerLanguage() async throws {
+        let missing = { Self.page(Self.unwritten("not_started", $0)) }
+        let preparing = { Self.page(Self.unwritten("preparing", $0)) }
+        try await run([
+            .init(name: "asked for, then another language",
+                  reads: [missing("en"), preparing("en"), missing("es"), preparing("es")],
+                  asks: ["so_far", "so_far"], status: .writing),
+            .init(name: "back to the first language",
+                  reads: [missing("en"), missing("es"), missing("en")],
+                  asks: ["so_far", "so_far"], status: .failed(canRetry: true)),
+            .init(name: "a third language", reads: [missing("en"), missing("es"), missing("fr"), preparing("fr")],
+                  asks: ["so_far", "so_far", "so_far"], status: .writing),
+            .init(name: "being written when it opened", reads: [preparing("en"), missing("es"), preparing("es")],
+                  asks: ["so_far"], status: .writing),
+            .init(name: "the same language", reads: [missing("en"), preparing("en"), missing("en")],
+                  asks: ["so_far"], status: .failed(canRetry: true)),
+            .init(name: "a language that was not named", reads: [Self.page(Self.preparing), missing("es")],
+                  status: .failed(canRetry: true)),
+            .init(name: "failed in the first language",
+                  reads: [Self.page(Self.unwritten("failed", "en")), missing("es"), preparing("es")],
+                  asks: ["so_far"], status: .writing),
+            .init(name: "the new one's translation",
+                  reads: [missing("en"), missing("es"), Self.page(Self.spanishUntranslated),
+                          Self.page(Self.stored(translation: "preparing"))],
+                  asks: ["so_far", "so_far", "so_far"], status: .ready),
+            .init(name: "another point", reads: [preparing("en"), Self.page(Self.unwritten("not_started", "es"), at: 300)],
+                  status: .failed(canRetry: true)),
+            .init(name: "written before the language changed",
+                  reads: [Self.page(Self.stored()), missing("es")], status: .failed(canRetry: true)),
+            .init(name: "nothing left to read", reads: [missing("en"), preparing("en"), Self.page(Self.noSubtitles)],
+                  asks: ["so_far"], status: .noSubtitles),
+            .init(name: "no subtitles from the start", reads: [Self.page(Self.noSubtitles)], status: .noSubtitles),
+        ])
+    }
+
+    /// A refusal is for the language it was in.
+    func testARefusalDoesNotCountForAnotherLanguage() async throws {
+        let bench = try await Bench(self)
+        bench.reads([
+            Self.page(Self.unwritten("not_started", "en")), Self.page(Self.unwritten("not_started", "en")),
+            Self.page(Self.unwritten("not_started", "es")), Self.page(Self.unwritten("preparing", "es")),
+        ])
+        bench.stub.sequence(path: Self.recaps, [.json(503, #"{"type":"x","title":"T","status":503,"detail":"d"}"#)])
+        let recap = bench.recap()
+        recap.want([.previously, .soFar])
+        try await waitUntil("the refusal") { recap.status(.soFar) == .failed(canRetry: false) }
+        try await waitUntil("the new language", timeout: .seconds(20)) { bench.count(Self.companion) >= 4 }
+        XCTAssertEqual(bench.kinds, ["so_far", "so_far"])
+        try await waitUntil("the recap being written") { recap.status(.soFar) == .writing }
+        recap.stop()
+    }
+
+    /// The answer to a request can already name the language the server turned to.
+    func testTheLanguageAnAnswerNamesIsUsedUp() async throws {
+        let bench = try await Bench(self)
+        bench.stub.reply(path: Self.recaps, 202, Self.unwritten("preparing", "es"))
+        bench.reads([Self.page(Self.unwritten("not_started", "en")), Self.page(Self.unwritten("not_started", "es"))])
+        let recap = bench.recap()
+        recap.want([.previously, .soFar])
+        try await waitUntil("two more reads", timeout: .seconds(12)) { bench.count(Self.companion) >= 3 }
+        XCTAssertEqual(bench.kinds, ["so_far"])
+        recap.stop()
+    }
+
+    /// Recaps that were only read, as when the page never learned its file.
+    func testARecapNobodyChoseIsNotAskedForInAnotherLanguage() async throws {
+        let bench = try await Bench(self)
+        bench.reads([Self.page(Self.unwritten("preparing", "en")), Self.page(Self.unwritten("not_started", "es"))])
+        let recap = bench.recap()
+        recap.want([.previously, .soFar], mayAsk: false)
+        try await waitUntil("two more reads", timeout: .seconds(12)) { bench.count(Self.companion) >= 3 }
+        XCTAssertEqual(bench.kinds, [])
+        recap.stop()
+    }
+
+    /// The original's read asks for nothing, and takes nothing away.
+    func testTheOriginalsReadLeavesTheNewLanguageToTheNextRead() async throws {
+        let bench = try await Bench(self)
+        let waiting = Self.page(Self.unwritten("preparing", "en"))
+        bench.reads([waiting, waiting, Self.page(Self.unwritten("not_started", "es"))])
+        let recap = bench.recap()
+        recap.want([.previously, .soFar])
+        try await waitUntil("the first read") { recap.status(.soFar) == .writing }
+        recap.showOriginal(true)
+        try await waitUntil("the request", timeout: .seconds(12)) { bench.kinds == ["so_far"] }
+        XCTAssertGreaterThanOrEqual(bench.originalReads, 1)
+        recap.stop()
+    }
+
+    /// The film can play on for minutes while the server reads its subtitles,
+    /// and it takes no request for a position playback has left.
+    func testANewLanguageIsAskedForWherePlaybackIsNow() async throws {
+        let bench = try await Bench(self)
+        bench.reads([
+            Self.page(Self.unwritten("not_started", "en")), Self.page(Self.unwritten("not_started", "es")),
+            Self.page(Self.unwritten("not_started", "es")), Self.page(Self.unwritten("preparing", "es")),
+        ])
+        var position = 766.0
+        let recap = RecapModel(
+            source: .player(contentId: "episode:s1e4", fileId: 48, attemptId: "a"), api: bench.api,
+            reportProgress: { position }
+        )
+        recap.want([.soFar])
+        try await waitUntil("the first request") { bench.kinds.count == 1 }
+        position = 900
+        try await waitUntil("the second request", timeout: .seconds(15)) { bench.kinds.count == 2 }
+        XCTAssertEqual(bench.asked.map { $0["at_seconds"] as? Int }, [766, 900])
+        XCTAssertEqual(bench.readsBeforeSecondRequest(Self.companion), 3, "Not read again at the new position")
+        try await waitUntil("a read after it", timeout: .seconds(6)) { bench.count(Self.companion) >= 4 }
+        XCTAssertEqual(recap.status(.soFar), .writing)
+        XCTAssertEqual(bench.kinds.count, 2)
+        recap.stop()
+    }
+
+    private func run(_ sequences: [Sequence]) async throws {
         var running: [(Sequence, Bench, RecapModel)] = []
         for sequence in sequences {
             let bench = try await Bench(self)
@@ -130,7 +266,7 @@ final class WatchCompanionSpendingTests: XCTestCase {
         for (sequence, bench, recap) in running {
             // Previously on keeps being read, so one more read means that the
             // app is done with the answers before it.
-            try await waitUntil("the reads: \(sequence.name)", timeout: .seconds(20)) {
+            try await waitUntil("the reads: \(sequence.name)", timeout: .seconds(30)) {
                 bench.count(Self.companion) > sequence.reads.count
             }
             XCTAssertEqual(bench.kinds, sequence.asks, sequence.name)
@@ -313,6 +449,8 @@ final class WatchCompanionSpendingTests: XCTestCase {
         recap.want([.soFar])
         try await waitUntil("the request") { bench.kinds == ["so_far"] }
         XCTAssertEqual(bench.asked.first?["file_id"] as? String, "48")
+        // The server takes the resume point, and refuses a request that names one.
+        XCTAssertNil(bench.asked.first?["at_seconds"])
         recap.stop()
     }
 

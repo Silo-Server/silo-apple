@@ -9,8 +9,15 @@ import Observation
 /// and only the viewer gives one: by opening a recap or an episode, or with Try
 /// again. The next read ties it to the file and the point it finds, and drops
 /// it unless the recap is missing or being written then. What a later read
-/// finds missing waits for the viewer. One request runs at a time, and all of
-/// them stop with `stop()`.
+/// finds missing waits for the viewer.
+///
+/// One change does not wait: a recap that turns to another language before it
+/// is written. The server could not read the subtitles it meant to use, so what
+/// was asked for will never come. What the viewer did then covers one request
+/// in the new language too, and never two in the same one. Android and Roku
+/// follow the same rule.
+///
+/// One request runs at a time, and all of them stop with `stop()`.
 @MainActor
 @Observable
 final class RecapModel {
@@ -53,6 +60,8 @@ final class RecapModel {
         case ready
         case tooEarly
         case empty
+        /// The video has no subtitles the server can read.
+        case noSubtitles
         case off
         /// `canRetry` once the server would try again.
         case failed(canRetry: Bool)
@@ -81,6 +90,28 @@ final class RecapModel {
         case recap(Place, again: Bool)
         /// The recap is there or on its way. Its translation comes with it.
         case translation(Place)
+
+        /// Nothing was sent for it yet.
+        var asksForRecap: Bool {
+            switch self {
+            case .given, .recap: true
+            case .translation: false
+            }
+        }
+    }
+
+    /// A recap the viewer chose that is not written yet, and the languages that
+    /// choice has used up. It outlives the permission, so that a refusal or a
+    /// lost writer counts only for the language it was in.
+    private struct Choice {
+        var place: Place
+        var used: Set<String> = []
+
+        /// Only a language the server names, after another it named, is a new one.
+        func isNew(_ language: String?) -> Bool {
+            guard let language, !used.isEmpty else { return false }
+            return !used.contains(language)
+        }
     }
 
     /// The least a video must have played for So far, and the step its points
@@ -120,6 +151,7 @@ final class RecapModel {
     private var originals: [Kind: WatchRecapSection]?
     @ObservationIgnored private var reading: Set<Kind> = []
     @ObservationIgnored private var permissions: [Kind: Permission] = [:]
+    @ObservationIgnored private var choices: [Kind: Choice] = [:]
     /// The episode the viewer opened whose translation may be asked for.
     @ObservationIgnored private(set) var episodeToTranslate: String?
     /// A request for a recap is on its way, and cutting it off could lose it.
@@ -168,6 +200,7 @@ final class RecapModel {
             if !mayAsk { permissions[kind] = nil }
         }
         permissions = permissions.filter { kinds.contains($0.key) }
+        choices = choices.filter { kinds.contains($0.key) }
         if opened.contains(.soFar), isPlayer { point = nil }
         if opened.contains(.lastSeason) || opened.contains(.soFar) { originals = nil }
         wanted = kinds
@@ -196,6 +229,7 @@ final class RecapModel {
 
     private func permit(_ kind: Kind, again: Bool) {
         permissions[kind] = .given(again: again)
+        choices[kind] = nil
         refused.remove(kind)
     }
 
@@ -243,7 +277,7 @@ final class RecapModel {
         source = .titlePage(contentId: source.contentId, fileId: fileId)
         guard !wanted.isEmpty, target?.fileId != String(fileId) else { return false }
         target = nil
-        permissions = [:]
+        withdrawAll()
         forgetFile()
         return true
     }
@@ -272,7 +306,13 @@ final class RecapModel {
             return false
         }
         permissions[.soFar] = nil
+        choices[.soFar] = nil
         return true
+    }
+
+    private func withdrawAll() {
+        permissions = [:]
+        choices = [:]
     }
 
     private func forgetSoFar() {
@@ -301,7 +341,7 @@ final class RecapModel {
             return wanted.contains(kind) ? .writing : .loading
         case .failed: return .failed(canRetry: canAskAgain(kind))
         case .off: return .off
-        case .empty: return .empty
+        case .empty: return section.hasNoSubtitles ? .noSubtitles : .empty
         // Last season sends its text only once it is opened.
         case .ready: return section.sentences.isEmpty ? .loading : .ready
         }
@@ -344,6 +384,16 @@ final class RecapModel {
         case .notStarted: return refused.contains(kind) || isUnreachable ? .failed : .translating
         case .empty, .off: return nil
         }
+    }
+
+    /// The recaps that speak for a title page's translation. One can still be
+    /// translating, or have failed, beside one that is translated: each says so.
+    var translatedKinds: [Kind] {
+        let notes = [Kind.previously, .soFar].compactMap { kind in translationNote(kind).map { (kind, $0) } }
+        let waiting = notes.first { $0.1 == .translating }
+        let failed = notes.first { $0.1 == .failed }
+        let translated = notes.first { $0.1 != .translating && $0.1 != .failed }
+        return [waiting, failed, translated].compactMap { $0?.0 }
     }
 
     // MARK: Requests
@@ -394,7 +444,7 @@ final class RecapModel {
                 hasAnswered = true
                 guard failures < 4 else {
                     isUnreachable = true
-                    permissions = [:]
+                    withdrawAll()
                     episodeToTranslate = nil
                     return
                 }
@@ -413,7 +463,7 @@ final class RecapModel {
         shown = [:]
         sections = [:]
         originals = nil
-        permissions = [:]
+        withdrawAll()
         episodeToTranslate = nil
         hasAnswered = true
         onLost?(error)
@@ -526,6 +576,10 @@ final class RecapModel {
             case .recap(let place, _), .translation(let place): place == self.place(of: kind)
             }
         }
+        choices = choices.filter { kind, choice in
+            if case .given = permissions[kind] { return true }
+            return choice.place == place(of: kind)
+        }
     }
 
     private func apply(_ answer: WatchCompanionRead) {
@@ -583,7 +637,10 @@ final class RecapModel {
     /// missing without one waits for the viewer, whoever left it unwritten.
     private func settlePermission(_ kind: Kind) {
         let section = sections[kind]
+        settleChoice(kind, section)
         permissions[kind] = section.flatMap { permission(for: kind, after: $0) }
+        // A recap that is still to be asked for uses its language up then.
+        if permissions[kind]?.asksForRecap != true { useUp(section?.language, kind) }
         let isMissing = section?.state == .notStarted
             || (section?.state == .ready && section?.translation?.state == .notStarted)
         if isMissing, permissions[kind] == nil {
@@ -591,6 +648,34 @@ final class RecapModel {
         } else {
             refused.remove(kind)
         }
+    }
+
+    private func useUp(_ language: String?, _ kind: Kind) {
+        if let language { choices[kind]?.used.insert(language) }
+    }
+
+    /// Gives the permission again when the recap has turned to another language,
+    /// and takes it away for one it was already asked for in.
+    private func settleChoice(_ kind: Kind, _ section: WatchRecapSection?) {
+        let here = place(of: kind)
+        var choice: Choice
+        if case .given = permissions[kind] {
+            choice = choices[kind] ?? Choice(place: here)
+            choice.place = here
+        } else if let known = choices[kind], known.place == here {
+            choice = known
+        } else {
+            choices[kind] = nil
+            return
+        }
+        if choice.isNew(section?.language) {
+            if permissions[kind]?.asksForRecap != true { permissions[kind] = .recap(here, again: false) }
+        } else if !choice.used.isEmpty, section?.state == .notStarted {
+            permissions[kind] = nil
+        }
+        // Written, or with nothing to write, the recap is what the viewer chose.
+        let isUnwritten = [.notStarted, .preparing, .failed].contains(section?.state)
+        choices[kind] = isUnwritten ? choice : nil
     }
 
     private func permission(for kind: Kind, after section: WatchRecapSection) -> Permission? {
@@ -627,8 +712,11 @@ final class RecapModel {
             let body = try await prepare(kind)
             // From here it may have been sent, so it is not sent again.
             permissions[kind] = next
+            useUp(sections[kind]?.language, kind)
             do {
                 let answer = try await send(body)
+                // The server may have turned to another one since the read.
+                if permissions[kind]?.asksForRecap != true { useUp(answer.section.language, kind) }
                 // An answer can say that it failed, like a read.
                 if next != nil, case .translation = permissions[kind] {
                     permissions[kind] = permission(for: kind, after: answer.section)
@@ -677,6 +765,9 @@ final class RecapModel {
         if kind == .soFar {
             guard let point, abs(position - Double(point)) < 25 else {
                 // Playback has moved on. Nothing was sent: read for the new point.
+                // A film that plays while the server reads its subtitles always
+                // has, so a new language is asked for where playback is now.
+                if choices[.soFar]?.used.isEmpty == false { permissions[.soFar] = .given(again: false) }
                 self.point = nil
                 throw WatchCompanionError.busy(retryAfter: 1)
             }

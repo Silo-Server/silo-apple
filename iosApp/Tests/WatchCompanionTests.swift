@@ -513,6 +513,74 @@ final class WatchCompanionTests: XCTestCase {
         XCTAssertEqual(model.sections, [.justSaid])
     }
 
+    /// A server that restarts as the film starts must not cost the viewer the
+    /// recaps for all of it.
+    func testRecapsAppearOnceTheServerAnswersAgain() async throws {
+        let (api, _) = try await client()
+        stub.reply(path: Self.companion, .failure(URLError(.networkConnectionLost)))
+        let model = PlayerCompanionModel(
+            api: api, moment: { .init(position: 40, isPaused: true) }, reportProgress: { 40 }
+        )
+        model.offerRetryStep = 0.05
+        model.playbackChanged(to: Self.playback, capability: Self.allRecaps)
+        try await waitUntil("the lines alone") { model.offer == .justSaid }
+        stub.reply(path: Self.companion, 200, read(previously: #"{"state":"not_started"}"#))
+        try await waitUntil("the recaps") { model.offer == .recaps(hasEarlier: true) }
+        XCTAssertEqual(posts, 0)
+    }
+
+    func testTheTitlePageReadsAgainAfterAFailedRead() async throws {
+        let (api, _) = try await client()
+        let offers = CatchMeUpOffers(api: api, capability: { Self.allRecaps })
+        offers.retryStep = 0.05
+        let title = CatchMeUpOffers.Title(contentId: "episode:s1e4", fileId: 48)
+        stub.reply(path: Self.companion, .failure(URLError(.networkConnectionLost)))
+        let reading = Task { await offers.read(title) }
+        try await waitUntil("a failed read") { self.stub.requests.count >= 2 }
+        XCTAssertFalse(offers.offersInMore(title))
+        stub.reply(path: Self.companion, 200, read(previously: #"{"state":"not_started"}"#))
+        await reading.value
+        XCTAssertTrue(offers.offersInMore(title))
+    }
+
+    /// A movie whose subtitles can't be read has nothing to offer, and says why
+    /// where it was opened before that was known.
+    func testAMovieWithoutSubtitlesOffersNothingAndSaysWhy() async throws {
+        let (api, _) = try await client()
+        let empty = #"{"state":"empty","reason":"not_an_episode"}"#
+        stub.reply(path: Self.companion, 200, read(
+            previously: empty, lastSeason: empty, soFar: #"{"state":"empty","reason":"no_subtitles","language":"en"}"#
+        ))
+        let offers = CatchMeUpOffers(api: api, capability: { Self.allRecaps })
+        let title = CatchMeUpOffers.Title(contentId: "episode:s1e4", fileId: 48, position: 766)
+        await offers.read(title)
+        XCTAssertFalse(offers.offersInMore(title))
+
+        let model = CatchMeUpModel(subject: .init(contentId: "episode:s1e4", fileId: 48, title: "The Kestrel"), api: api)
+        model.open()
+        try await waitUntil("the answer") { model.recap.status(.soFar) == .noSubtitles }
+        XCTAssertTrue(model.stops.isEmpty)
+        XCTAssertEqual(
+            RecapNotice(model.recap.status(.soFar), kind: .soFar)?.title, .watchCompanionJustSaidNoSubtitles
+        )
+        XCTAssertEqual(posts, 0)
+    }
+
+    /// One part of a title page's recap can be translated while another waits.
+    func testEachStateOfATranslationIsSaid() async throws {
+        let (api, _) = try await client()
+        func part(_ field: String, _ state: String) -> String {
+            #"{"state":"ready","language":"en","\#(field)":[{"text":"T."}],"translation":{"language":"de","state":"\#(state)"}}"#
+        }
+        stub.reply(path: Self.companion, 200, read(previously: part("bullets", "ready"), soFar: part("events", "preparing")))
+        let recap = RecapModel(source: .titlePage(contentId: "episode:s1e4", fileId: 48), api: api)
+        recap.want([.previously, .soFar])
+        try await waitUntil("both") { recap.translatedKinds == [.soFar, .previously] }
+        stub.reply(path: Self.companion, 200, read(previously: part("bullets", "ready"), soFar: part("events", "ready")))
+        try await waitUntil("one row", timeout: .seconds(6)) { recap.translatedKinds == [.previously] }
+        recap.stop()
+    }
+
     func testWhatOpensFirst() {
         func first(_ position: Double, paused: Bool, earlier: Bool = true) -> PlayerCompanionModel.Section {
             PlayerCompanionModel.firstSection(

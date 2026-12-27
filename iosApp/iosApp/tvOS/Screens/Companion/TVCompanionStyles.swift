@@ -153,10 +153,11 @@ struct TVTranslationRow: View {
                 switch note {
                 case .translating: Text(.watchCompanionTranslationTranslating).modifier(Note())
                 case .failed: Text(.watchCompanionTranslationFailed).modifier(Note())
-                case .translated, .original: toggle(note)
-                }
-                if recap.originalFailed {
-                    Text(.watchCompanionTranslationOriginalFailed).modifier(Note())
+                case .translated, .original:
+                    toggle(note)
+                    if recap.originalFailed {
+                        Text(.watchCompanionTranslationOriginalFailed).modifier(Note())
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

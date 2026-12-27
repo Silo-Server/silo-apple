@@ -193,6 +193,8 @@ struct RecapNotice: Equatable {
             case .previously: .watchCompanionStateNothingEarlier
             case .lastSeason: .watchCompanionStateNoEarlierSeason
             }
+        case .noSubtitles:
+            title = .watchCompanionJustSaidNoSubtitles
         case .off:
             title = .watchCompanionStateOff
         case .failed(let canRetry):

@@ -115,6 +115,9 @@ struct WatchRecapSection: Decodable, Equatable, Sendable {
     var events: [WatchRecapSentence]?
 
     var sentences: [WatchRecapSentence] { events ?? bullets ?? [] }
+    /// So far: the video has no subtitles the server can read, so there never
+    /// will be a recap of it.
+    var hasNoSubtitles: Bool { state == .empty && reason == "no_subtitles" }
     /// Neither empty nor off: there is something to say about it.
     var isOffered: Bool { state != .empty && state != .off }
 }

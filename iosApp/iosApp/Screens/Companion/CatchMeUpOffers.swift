@@ -25,6 +25,8 @@ final class CatchMeUpOffers {
 
     private var answers: [Title: Bool] = [:]
     private var isLibraryOff = false
+    /// How many seconds each failed read adds to the wait before the next.
+    @ObservationIgnored var retryStep = 3.0
     @ObservationIgnored private let api: APIv2Client
     @ObservationIgnored private let capability: @MainActor () -> WatchCompanionCapability?
 
@@ -63,22 +65,33 @@ final class CatchMeUpOffers {
         // Focus running along the episodes changes the title with every step.
         try? await Task.sleep(for: .milliseconds(350))
         guard !Task.isCancelled else { return }
-        do {
-            let answer = try await api.watchCompanion(
-                contentId: title.contentId, fileId: title.fileId, titlePage: true,
-                language: AppLanguage.displayedLanguage, auth: api.captureRequestOwner()
-            )
-            guard !Task.isCancelled else { return }
-            if answer.isOff {
-                isLibraryOff = true
-            } else {
-                answers[title] = answer.previously.isOffered || answer.lastSeason.isOffered
-                    || (title.savedPositionApplies && answer.soFar?.isOffered == true)
+        var failures = 0
+        while !Task.isCancelled {
+            failures += 1
+            var wait = min(Double(failures) * retryStep, 60)
+            do {
+                let answer = try await api.watchCompanion(
+                    contentId: title.contentId, fileId: title.fileId, titlePage: true,
+                    language: AppLanguage.displayedLanguage, auth: api.captureRequestOwner()
+                )
+                guard !Task.isCancelled else { return }
+                if answer.isOff {
+                    isLibraryOff = true
+                } else {
+                    answers[title] = answer.previously.isOffered || answer.lastSeason.isOffered
+                        || (title.savedPositionApplies && answer.soFar?.isOffered == true)
+                }
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                if let loss = WatchCompanionError.loss(error) {
+                    if loss == .off { isLibraryOff = true }
+                    return
+                }
+                if case WatchCompanionError.busy(let seconds) = error { wait = max(wait, seconds) }
             }
-        } catch WatchCompanionError.off {
-            isLibraryOff = true
-        } catch {
-            // More goes without the row. The next change of the title reads again.
+            // More goes without the row until the server answers.
+            try? await Task.sleep(for: .seconds(wait))
         }
     }
 }

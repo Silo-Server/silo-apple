@@ -111,14 +111,11 @@ struct PhoneCatchMeUpSheet: View {
         if stops.isEmpty, previously == nil, let empty = RecapNotice(recap.status(.soFar), kind: .soFar) {
             notice(empty, .soFar).padding(.vertical, 48)
         }
-        PhoneTranslationRow(recap: recap, kind: translatedKind)
-            .padding(.leading, 26)
-            .padding(.top, 6)
-    }
-
-    /// One row speaks for the whole recap: its parts share a language.
-    private var translatedKind: RecapModel.Kind {
-        recap.translationNote(.previously) == nil ? .soFar : .previously
+        ForEach(recap.translatedKinds, id: \.self) { kind in
+            PhoneTranslationRow(recap: recap, kind: kind)
+                .padding(.leading, 26)
+                .padding(.top, 6)
+        }
     }
 
     private func notice(_ notice: RecapNotice, _ kind: RecapModel.Kind) -> some View {
@@ -196,6 +193,10 @@ struct PhoneCatchMeUpSheet: View {
     private func read(_ stop: CatchMeUpStop) -> some View {
         if stop.kind == .current, let upTo = recap.writesSoFarUpTo {
             Text(.watchCompanionSoFarWritingUpTo(CompanionText.time(upTo, locale)))
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(.white.opacity(0.65))
+        } else if stop.kind == .current, recap.newerSoFarFailed {
+            Text(.watchCompanionStateFailed)
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(.white.opacity(0.65))
         }

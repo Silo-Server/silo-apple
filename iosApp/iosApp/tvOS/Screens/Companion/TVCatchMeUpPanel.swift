@@ -305,9 +305,12 @@ struct TVCatchMeUpPanel: View {
         if stops.isEmpty, previously == nil, let empty = RecapNotice(recap.status(.soFar), kind: .soFar) {
             notice(empty, .soFar, alignment: .center)
         }
-        TVTranslationRow(recap: recap, kind: recap.translationNote(.previously) == nil ? .soFar : .previously)
-            .focused($focus, equals: .translation)
-            .padding(.leading, 44)
+        // At most one of them is a button, and only that one takes focus.
+        ForEach(recap.translatedKinds, id: \.self) { kind in
+            TVTranslationRow(recap: recap, kind: kind)
+                .focused($focus, equals: .translation)
+                .padding(.leading, 44)
+        }
     }
 
     private func row(_ stop: CatchMeUpStop, isLast: Bool) -> some View {
@@ -350,6 +353,8 @@ struct TVCatchMeUpPanel: View {
                 .opacity(0.72)
             if stop.kind == .current, let upTo = recap.writesSoFarUpTo {
                 Text(.watchCompanionSoFarWritingUpTo(CompanionText.time(upTo, locale))).font(TVCompanionMetrics.footnote)
+            } else if stop.kind == .current, recap.newerSoFarFailed {
+                Text(.watchCompanionStateFailed).font(TVCompanionMetrics.footnote)
             }
             if stop.kind == .lastSeason {
                 if let meta = CompanionText.lastSeasonMeta(recap.sections[.lastSeason], isOpen: false) { Text(meta) }

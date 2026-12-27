@@ -78,6 +78,9 @@ final class PlayerCompanionModel {
     private(set) var opening = 0
     /// How long a section's text may take and still count as there at once.
     @ObservationIgnored var textLimit: Duration = .milliseconds(450)
+    /// How many seconds each failed read of what the library offers adds to the
+    /// wait before the next.
+    @ObservationIgnored var offerRetryStep = 3.0
     /// Until when text moves focus. Nil once the viewer pressed a key.
     @ObservationIgnored private var textDeadline: ContinuousClock.Instant?
 
@@ -127,9 +130,13 @@ final class PlayerCompanionModel {
         offerTask = Task { [weak self] in await self?.readOffer(for: playback) }
     }
 
+    /// Reads until the server answers, so that one restarting doesn't take the
+    /// recaps away for the rest of the film.
     private func readOffer(for playback: Playback) async {
-        for failure in 1...3 {
-            var wait = Double(failure) * 3
+        var failures = 0
+        while !Task.isCancelled {
+            failures += 1
+            var wait = min(Double(failures) * offerRetryStep, 60)
             do {
                 let answer = try await api.watchCompanion(
                     contentId: playback.contentId, fileId: playback.fileId, titlePage: false,
@@ -145,11 +152,10 @@ final class PlayerCompanionModel {
                 if let loss = WatchCompanionError.loss(error) { return setOffer(loss == .off ? .justSaid : .none) }
                 if case WatchCompanionError.busy(let seconds) = error { wait = max(wait, seconds) }
             }
+            // The library may have recaps off, so none are offered meanwhile.
+            if failures == 3 { setOffer(.justSaid) }
             try? await Task.sleep(for: .seconds(wait))
-            guard !Task.isCancelled else { return }
         }
-        // The library may have recaps off, so none are asked for.
-        setOffer(.justSaid)
     }
 
     private func setOffer(_ offer: Offer) {

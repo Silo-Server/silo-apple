@@ -122,11 +122,11 @@ struct PhoneTranslationRow: View {
                         HStack(spacing: 12) { translated(from: language) }
                         VStack(alignment: .leading, spacing: 0) { translated(from: language) }
                     }
+                    if recap.originalFailed {
+                        Text(.watchCompanionTranslationOriginalFailed)
+                    }
                 case .original:
                     toggle(.watchCompanionTranslationShowTranslation, original: false)
-                }
-                if recap.originalFailed {
-                    Text(.watchCompanionTranslationOriginalFailed)
                 }
             }
             .font(.footnote)
