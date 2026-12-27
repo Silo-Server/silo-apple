@@ -34,6 +34,17 @@ enum SearchMediaType: String, CaseIterable, Identifiable {
         case .audiobook: "audiobook"
         }
     }
+
+    /// What the request search looks for under this filter. Nil when there is
+    /// nothing to request: only movies and series can be.
+    var requestMediaType: RequestMediaType? {
+        switch self {
+        case .all: .all
+        case .movie: .movie
+        case .series: .series
+        case .audiobook: nil
+        }
+    }
 }
 
 /// What the Search screen shows under the filters.
