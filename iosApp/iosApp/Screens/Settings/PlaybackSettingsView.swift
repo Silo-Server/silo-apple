@@ -264,6 +264,20 @@ struct PlaybackSettingsView: View {
                 isCustom: !viewModel.usesProfileSetting(.channelLogos),
                 isOn: $viewModel.showsChannelLogos
             )
+
+            if viewModel.showsChannelLogos {
+                TheatreGlassDivider()
+
+                TheatreGlassPickerRow(
+                    title: .settingsPlaybackVirtualChannelsLogoHdrBrightness,
+                    subtitle: .settingsPlaybackVirtualChannelsLogoHdrBrightnessHelp,
+                    value: SettingsViewModel.channelLogoHDRBrightnessLabel(viewModel.playerSettings.channelLogoHDRBrightness),
+                    options: PlayerSettings.channelLogoHDRBrightnessChoices.map {
+                        SettingsChoice(id: String($0), label: SettingsViewModel.channelLogoHDRBrightnessLabel($0))
+                    },
+                    selection: $viewModel.channelLogoHDRBrightnessTag
+                )
+            }
         }
     }
 

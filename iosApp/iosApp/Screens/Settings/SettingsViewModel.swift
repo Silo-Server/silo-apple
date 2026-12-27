@@ -189,6 +189,19 @@ final class SettingsViewModel {
         set { playerSettings.setShowsChannelLogos(newValue) }
     }
 
+    /// The picker tag: the percentage, 0 for Off.
+    var channelLogoHDRBrightnessTag: String {
+        get { String(playerSettings.channelLogoHDRBrightness) }
+        set {
+            guard let percent = Int(newValue) else { return }
+            playerSettings.channelLogoHDRBrightness = percent
+        }
+    }
+
+    static func channelLogoHDRBrightnessLabel(_ percent: Int) -> LocalizedStringResource {
+        percent == 0 ? .settingsOff : .verbatim(LocaleFormat.percent(percent))
+    }
+
     var skipCredits: Bool {
         get { PlayerSettings.shared.autoSkipCredits }
         set { PlayerSettings.shared.setAutoSkipCredits(newValue) }

@@ -961,13 +961,37 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         XCTAssertFalse(settings.hasDeviceOverride(.channelLogos))
         XCTAssertFalse(PlayerSettings(defaults: harness.defaults).showsChannelLogos, "The next launch has not read it")
 
+    }
+
+    /// The switch counts everywhere, so a value this device has goes with it.
+    func testTheChannelLogoSwitchIsSavedForTheProfile() async throws {
+        let harness = try PlayerSettingsHarness()
+        let settings = harness.settings
+        harness.transport.effective = [.init(
+            key: SettingKey.tvOnScreenLogos.rawValue, value: .bool(true), source: .scope(.profileDevice), scope: .profileDevice
+        )]
+        await settings.refreshFromServer()
+        XCTAssertTrue(settings.hasDeviceOverride(.channelLogos))
+
         settings.setShowsChannelLogos(false)
         await settings.flushPendingDeviceSettings()
         XCTAssertEqual(harness.transport.writes(), [
-            .init(key: .tvOnScreenLogos, value: .bool(false), profileId: nil, scope: .profileDevice),
+            .init(key: .tvOnScreenLogos, value: .bool(false), profileId: nil, scope: .profile),
         ])
-        XCTAssertTrue(settings.hasDeviceOverride(.channelLogos))
-        XCTAssertFalse(settings.hasDeviceOverride(.liveBuffer))
+        XCTAssertEqual(harness.transport.scopedDeletes(), [.init(key: .tvOnScreenLogos, scope: .profileDevice)])
+        XCTAssertFalse(settings.hasDeviceOverride(.channelLogos))
+    }
+
+    func testTheLogoIsDimmedOnlyOverHDRAndDolbyVision() throws {
+        let harness = try PlayerSettingsHarness()
+        let settings = harness.settings
+        for (percent, brightness) in [(60, 0.6), (100, 1), (0, nil)] as [(Int, Double?)] {
+            if percent != 60 { settings.channelLogoHDRBrightness = percent }
+            XCTAssertEqual(settings.channelLogoBrightness(for: .sdr), 1)
+            XCTAssertEqual(settings.channelLogoBrightness(for: .hdr), brightness)
+            XCTAssertEqual(settings.channelLogoBrightness(for: .dolbyVision), brightness)
+        }
+        XCTAssertEqual(PlayerSettings(defaults: harness.defaults).channelLogoHDRBrightness, 0, "Kept for the next launch")
     }
 
     // MARK: - Buffering quality mode

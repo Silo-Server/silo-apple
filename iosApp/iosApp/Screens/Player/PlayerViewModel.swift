@@ -296,7 +296,7 @@ class PlayerViewModel {
     private var mountedPlannedDynamicRange: (source: String?, output: String?) = (nil, nil)
     @ObservationIgnored
     private var latestEngineDynamicRangeState: VideoDynamicRangeState = .confirmed(.sdr)
-    /// The dynamic range bucket currently driving subtitle brightness.
+    /// The dynamic range bucket currently driving subtitle and channel logo brightness.
     /// Observed by SwiftUI overlays, player settings UI, and native HLS text
     /// style rules.
     private(set) var activeDynamicRange: SubtitleDynamicRange = .sdr

@@ -867223,6 +867223,486 @@
         }
       }
     },
+    "settings.playback.virtualChannels.logoHdrBrightness" : {
+      "comment" : "Settings > Playback > Virtual Channels: picker for how bright a channel's logo is drawn over HDR and Dolby Vision video. The choices are Off and percentages. Also the picker's title.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logo brightness in HDR"
+          }
+        }
+      }
+    },
+    "settings.playback.virtualChannels.logoHdrBrightnessHelp" : {
+      "comment" : "Settings > Playback > Virtual Channels: help text for the Logo brightness in HDR picker. 'Off' is the picker's Off choice. The logo is a TV channel's, shown in a corner of the picture.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        }
+      }
+    },
     "settings.playback.virtualChannels.matchDynamicRange" : {
       "comment" : "Apple TV Settings > Playback: switch to match the TV dynamic range (SDR, HDR or Dolby Vision) to the program on a virtual channel.",
       "extractionState" : "manual",
@@ -1212969,6 +1213449,246 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "頻道將接著播放下一個節目。"
+          }
+        }
+      }
+    },
+    "tv.player.startFailed.only4K" : {
+      "comment" : "Live TV player: text under “This program can’t be played right now” when every version of the program is 4K, this device can’t play them as they are, and the administrator turned off “Allow 4K transcoding”. The line “The channel continues with the next program.” follows it.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هذا البرنامج متاح بدقة 4K فقط ويجب تحويل ترميزه لتشغيله على هذا الجهاز، لكن تحويل ترميز 4K معطّل على هذا الخادم."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Това предаване е налично само в 4K и трябва да се транскодира за това устройство, но транскодирането на 4K е изключено на този сървър."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aquest programa només està disponible en 4K i cal transcodificar-lo per reproduir-lo en aquest dispositiu, però la transcodificació en 4K està desactivada en aquest servidor."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tento pořad je k dispozici jen ve 4K a pro přehrávání na tomto zařízení je nutné ho překódovat, ale překódování 4K je na tomto serveru vypnuté."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dette program findes kun i 4K og skal konverteres for at kunne afspilles på denne enhed, men 4K-konvertering er slået fra på denne server."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Sendung ist nur in 4K verfügbar und muss für dieses Gerät transkodiert werden, aber die 4K-Transkodierung ist auf diesem Server ausgeschaltet."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Αυτή η εκπομπή είναι διαθέσιμη μόνο σε 4K και πρέπει να διακωδικοποιηθεί για αυτή τη συσκευή, αλλά η διακωδικοποίηση 4K είναι απενεργοποιημένη σε αυτόν τον διακομιστή."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This program is only available in 4K and needs to be transcoded for this device, but 4K transcoding is turned off on this server."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este programa solo está disponible en 4K y se tiene que transcodificar para este dispositivo, pero la transcodificación 4K está desactivada en este servidor."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "See saade on saadaval ainult 4K-vormingus ja see tuleb selle seadme jaoks teisendada, kuid 4K-teisendamine on selles serveris välja lülitatud."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tämä ohjelma on saatavilla vain 4K-tarkkuudella, ja se on transkoodattava tätä laitetta varten, mutta 4K-transkoodaus on poistettu käytöstä tällä palvelimella."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce programme n’est disponible qu’en 4K et doit être transcodé pour cet appareil, mais le transcodage 4K est désactivé sur ce serveur."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "התוכנית הזו זמינה רק ב-4K, וכדי להפעיל אותה במכשיר הזה נדרשת המרת קידוד, אבל המרת קידוד של 4K כבויה בשרת הזה."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "यह प्रोग्राम सिर्फ़ 4K में उपलब्ध है और इस डिवाइस के लिए इसे ट्रांसकोड करना होगा, लेकिन इस सर्वर पर 4K ट्रांसकोडिंग बंद है।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ova emisija dostupna je samo u 4K rezoluciji i za ovaj je uređaj treba transkodirati, no transkodiranje 4K sadržaja isključeno je na ovom poslužitelju."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ez a műsor csak 4K felbontásban érhető el, és ehhez az eszközhöz át kell kódolni, de a 4K-s átkódolás ki van kapcsolva ezen a szerveren."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Acara ini hanya tersedia dalam 4K dan perlu ditranskode untuk perangkat ini, tetapi transkode 4K dinonaktifkan di server ini."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo programma è disponibile solo in 4K e deve essere transcodificato per questo dispositivo, ma la transcodifica 4K è disattivata su questo server."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この番組は4Kでのみ提供されています。このデバイスで再生するにはトランスコードが必要ですが、このサーバーでは4Kのトランスコードがオフになっています。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 프로그램은 4K로만 제공되어 이 기기에서 재생하려면 트랜스코딩해야 하는데, 이 서버에서 4K 트랜스코딩이 꺼져 있어요."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ši programa pasiekiama tik 4K raiška, o šiam įrenginiui ją reikia perkoduoti, tačiau 4K perkodavimas šiame serveryje išjungtas."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Šis raidījums ir pieejams tikai 4K izšķirtspējā, un šai ierīcei tas ir jāpārkodē, bet 4K pārkodēšana šajā serverī ir izslēgta."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rancangan ini hanya tersedia dalam 4K dan perlu ditranskod untuk peranti ini, tetapi transkod 4K dimatikan di pelayan ini."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dette programmet er bare tilgjengelig i 4K og må omkodes for denne enheten, men 4K-omkoding er slått av på denne serveren."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dit programma is alleen beschikbaar in 4K en moet voor dit apparaat worden geconverteerd, maar 4K-conversie staat uit op deze server."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ten program jest dostępny tylko w 4K i trzeba go transkodować na potrzeby tego urządzenia, ale transkodowanie 4K jest wyłączone na tym serwerze."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este programa só está disponível em 4K e precisa ser convertido para este dispositivo, mas a conversão de 4K está desativada neste servidor."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este programa só está disponível em 4K e tem de ser transcodificado para este dispositivo, mas a transcodificação 4K está desativada neste servidor."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Această emisiune este disponibilă doar în 4K și trebuie transcodată pentru acest dispozitiv, dar transcodarea 4K este dezactivată pe acest server."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Эта передача доступна только в 4K, и для этого устройства её нужно транскодировать, но транскодирование 4K выключено на этом сервере."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tento program je dostupný iba v rozlíšení 4K a pre toto zariadenie ho treba prekódovať, ale prekódovanie 4K je na tomto serveri vypnuté."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ta oddaja je na voljo samo v ločljivosti 4K in jo je treba za to napravo prekodirati, prekodiranje 4K pa je na tem strežniku izklopljeno."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Det här programmet finns bara i 4K och måste omkodas för den här enheten, men 4K-omkodning är avstängd på den här servern."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "รายการนี้มีให้ดูแบบ 4K เท่านั้น และต้องแปลงจึงจะเล่นในอุปกรณ์นี้ได้ แต่การแปลง 4K ปิดอยู่ในเซิร์ฟเวอร์นี้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu program yalnızca 4K olarak sunuluyor ve bu cihazda oynatılması için dönüştürülmesi gerekiyor, ancak bu sunucuda 4K dönüştürme kapalı."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ця програма доступна лише у 4K, і для цього пристрою її потрібно конвертувати, але конвертування 4K на цьому сервері вимкнено."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chương trình này chỉ có ở độ phân giải 4K và cần được chuyển mã cho thiết bị này, nhưng tính năng chuyển mã 4K đang tắt trên máy chủ này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此节目只有4K版本，需要转码后才能在此设备上播放，但此服务器已关闭4K转码。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此節目僅提供 4K 版本，必須經過轉碼才能在此裝置上播放，但這部伺服器已關閉 4K 轉碼。"
           }
         }
       }

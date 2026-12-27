@@ -28,7 +28,8 @@ struct LiveChannelLogo: View {
            let logo = channel.onScreenLogo, let url = channel.onScreenLogoUrl {
             let position = viewModel.currentTime
             let quiet = logo.avoidCredits ? viewModel.fileMarkers.occurrences.map(\.range) : []
-            let canShow = isClear && viewModel.showsCurrentChannelPicture
+            let brightness = viewModel.settings.channelLogoBrightness(for: viewModel.activeDynamicRange)
+            let canShow = isClear && brightness != nil && viewModel.showsCurrentChannelPicture
                 && !LiveTVOnScreenLogo.isQuiet(position, in: quiet)
             let canShowForTune = logo.showOnTune && canShow && viewModel.isPlaying && loadedURL == url
             GeometryReader { geometry in
@@ -39,7 +40,7 @@ struct LiveChannelLogo: View {
                     LiveChannelLogoImage(
                         logo: logo, url: url, box: box,
                         isUp: canShow && ((showsForTune && canShowForTune) || logo.isUp(at: position, quiet: quiet)),
-                        leavesAtOnce: !canShow, brightnessPercent: viewModel.activeSubtitleBrightness,
+                        leavesAtOnce: !canShow, brightness: brightness ?? 1,
                         loadedURL: $loadedURL
                     )
                 }
@@ -70,9 +71,7 @@ private struct LiveChannelLogoImage: View {
     let isUp: Bool
     /// Something else takes the corner now, so the logo does not fade slowly.
     let leavesAtOnce: Bool
-    /// The viewer's subtitle brightness for this picture's dynamic range: white
-    /// over HDR glares the same in both.
-    let brightnessPercent: Int
+    let brightness: Double
     @Binding var loadedURL: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -89,9 +88,7 @@ private struct LiveChannelLogoImage: View {
                 .frame(width: box.width, height: box.height)
                 .shadow(color: .black.opacity(0.45), radius: percent * 0.15)
                 .compositingGroup()
-                // Always applied, unlike `subtitleBrightnessDimming`, which would
-                // load the image again on reaching or leaving 100%.
-                .colorMultiply(Color(.sRGB, white: SubtitleBrightness.scale(forPercent: brightnessPercent)))
+                .colorMultiply(Color(.sRGB, white: brightness))
                 .opacity(isUp ? logo.opacityPercent / 100 : 0)
                 .animation(reduceMotion ? nil : .easeInOut(duration: leavesAtOnce ? 0.2 : 1), value: isUp)
                 .position(x: box.midX + shift.dx * step, y: box.midY + shift.dy * step)

@@ -327,6 +327,20 @@ final class PlayerSettings {
     var channelMatchDynamicRange = true {
         didSet { cache(channelMatchDynamicRange, for: Keys.channelMatchDynamicRange) }
     }
+    /// How bright a channel's logo is over HDR and Dolby Vision, in percent.
+    /// 0 is Off: no logo there.
+    var channelLogoHDRBrightness = defaultChannelLogoHDRBrightness {
+        didSet { cache(channelLogoHDRBrightness, for: Keys.channelLogoHDRBrightness) }
+    }
+    static let defaultChannelLogoHDRBrightness = 60
+    static let channelLogoHDRBrightnessChoices = [0, 20, 40, 60, 80, 100]
+
+    /// How bright to draw a channel's logo over `range`, up to 1, or nil for
+    /// no logo. SDR shows it as the administrator set it.
+    func channelLogoBrightness(for range: SubtitleDynamicRange) -> Double? {
+        guard range != .sdr else { return 1 }
+        return channelLogoHDRBrightness > 0 ? min(Double(channelLogoHDRBrightness) / 100, 1) : nil
+    }
 
     /// The resolution half of the quality preference: a member of the
     /// contract's `playback.preferred_quality` enum.
@@ -1304,9 +1318,10 @@ final class PlayerSettings {
         enqueueDeviceValue(.liveBuffer, value: .int(seconds))
     }
 
+    /// Saved for the profile, so it reaches the viewer's other devices.
     func setShowsChannelLogos(_ enabled: Bool) {
         showsChannelLogos = enabled
-        enqueueDeviceValue(.channelLogos, value: .bool(enabled))
+        enqueueProfileValue(.channelLogos, value: .bool(enabled))
     }
 
     func setAutoSkipCredits(_ enabled: Bool) {
@@ -1737,6 +1752,7 @@ final class PlayerSettings {
             bufferAhead != .automatic,
             !channelMatchFrameRate,
             !channelMatchDynamicRange,
+            channelLogoHDRBrightness != Self.defaultChannelLogoHDRBrightness,
             deinterlaceMode != .automatic,
             deinterlaceFieldRate != .deviceDefault,
             // A build without the object-audio components hides this setting.
@@ -2365,6 +2381,9 @@ final class PlayerSettings {
         migrateLegacySeekCacheToBufferAheadIfNeeded()
         channelMatchFrameRate = Self.cachedBool(defaults, key: Keys.channelMatchFrameRate, defaultValue: true)
         channelMatchDynamicRange = Self.cachedBool(defaults, key: Keys.channelMatchDynamicRange, defaultValue: true)
+        channelLogoHDRBrightness = Self.cachedInt(
+            defaults, key: Keys.channelLogoHDRBrightness, defaultValue: Self.defaultChannelLogoHDRBrightness
+        )
         deinterlaceMode = cachedChoice(Keys.deinterlaceMode, default: .automatic)
         deinterlaceFieldRate = cachedChoice(Keys.deinterlaceFieldRate, default: .deviceDefault)
         trueHDAtmosEnabled = Self.cachedBool(
@@ -2976,6 +2995,7 @@ final class PlayerSettings {
         static let bufferAhead = "player.bufferAhead"
         static let channelMatchFrameRate = "virtualChannels.matchFrameRate"
         static let channelMatchDynamicRange = "virtualChannels.matchDynamicRange"
+        static let channelLogoHDRBrightness = "virtualChannels.logoHDRBrightness"
         static let deinterlaceMode = "player.deinterlaceMode"
         static let deinterlaceFieldRate = "player.deinterlaceFieldRate"
         static let trueHDAtmosEnabled = "player.trueHDAtmosEnabled"
