@@ -1140,6 +1140,7 @@ struct LiveTVChannelBrowser: View {
             store.noteOnNowCard(item.id, visible: true)
             if store.onNow?.items.suffix(6).contains(where: { $0.id == item.id }) == true { store.loadMore(.onNow) }
         }
-        .onDisappear { if store.usesLiveGuide { store.noteOnNowCard(item.id, visible: false) } }
+        // Live channels can be switched off while the list is up.
+        .onDisappear { store.noteOnNowCard(item.id, visible: false) }
     }
 }
