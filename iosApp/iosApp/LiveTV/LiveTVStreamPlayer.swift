@@ -928,7 +928,9 @@ final class LiveTVStreamPlayer {
         if direct != nil, !isMoved, let undisturbedNow, undisturbedNow - position > LiveTVRewind.behindLive { isMoved = true }
         if !isMoved { undisturbed = (now, position) }
         let live = min(range.upperBound, isMoved ? undisturbedNow ?? position : position)
-        set(LiveTVRewind(start: min(range.lowerBound, live), live: live, position: position, length: Double(window)))
+        var next = LiveTVRewind(start: min(range.lowerBound, live), live: live, position: position, length: Double(window))
+        if direct != nil { next.room = LiveTVRewind.room(kept: range.upperBound - range.lowerBound, of: next.length) }
+        set(next)
     }
 
     private func set(_ next: LiveTVRewind?) {

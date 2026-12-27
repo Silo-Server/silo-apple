@@ -12,12 +12,20 @@ struct LiveTVRewind: Equatable {
     /// How much the server keeps for this viewer.
     var length: Double
 
+    /// How close to ``start`` the viewer can go.
+    var room: Double = Self.margin
+
     /// Room to load the first segment before the server drops it.
     static let margin: Double = 10
     /// Less than this is not worth a "Go to live".
     static let behindLive: Double = 5
 
-    var earliest: Double { min(live, start + Self.margin) }
+    var earliest: Double { min(live, start + room) }
+
+    /// The room on what this device keeps for itself: none until it is full, for
+    /// nothing is dropped before. Then the oldest goes as new comes.
+    static func room(kept: Double, of length: Double) -> Double { min(margin, max(0, margin - (length - kept))) }
+
     var behind: Double { max(0, live - position) }
     var isBehind: Bool { behind > Self.behindLive }
 
