@@ -521,8 +521,8 @@ final class ChannelTunerTests: XCTestCase {
         ))
         tune.play(versions[1], of: versions, at: t0)
         XCTAssertEqual(tune.livePosition(at: t0), 2145, "A longer version joins further in")
-        tune.play(versions[0], of: versions, at: t0)
-        XCTAssertEqual(tune.livePosition(at: t0), 2045)
+        tune.play(versions[0], of: [versions[0]], at: t0)
+        XCTAssertEqual(tune.livePosition(at: t0), 2045, "Also when the longer one is gone from the title")
 
         // 2100 seconds shorter, so not due for another 55: it starts at once
         // and the channel stays ahead with it, also when its stream reloads.

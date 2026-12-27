@@ -18,6 +18,8 @@ struct LiveTVOnAir: Equatable, Sendable {
 
     struct Version: Equatable {
         let fileId: Int
+        /// 0 when unknown.
+        let length: Double
         /// How much further into it the channel is than into the tuned file.
         let offset: Double
     }
@@ -38,10 +40,10 @@ struct LiveTVOnAir: Equatable, Sendable {
     /// one that isn't due yet starts at once, and stays that far ahead.
     mutating func play(_ version: FileVersion, of versions: [FileVersion], at now: Date) {
         guard version.fileId != playing?.fileId else { return }
-        let from = versions.first { $0.fileId == playing?.fileId ?? fileId }?.duration ?? 0
+        let from = playing?.length ?? versions.first { $0.fileId == fileId }?.duration ?? 0
         let to = version.duration ?? 0
         let offset = (playing?.offset ?? 0) + (from > 0 && to > 0 ? to - from : 0)
-        playing = Version(fileId: version.fileId, offset: max(offset, -scheduledPosition(at: now)))
+        playing = Version(fileId: version.fileId, length: to, offset: max(offset, -scheduledPosition(at: now)))
     }
 
     /// When the tuned slot is over, on this device's clock.
