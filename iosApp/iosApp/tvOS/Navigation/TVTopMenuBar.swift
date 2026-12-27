@@ -222,6 +222,9 @@ struct TVTopMenuBar: View {
     /// panel returns focus to the *panel's* tab/avatar (§7), not whatever
     /// root happens to be selected.
     var focusRequestTarget: TVTopMenuPanel? = nil
+    /// The tabs changed: focus moves to the selected tab only if the element
+    /// that had it is gone.
+    var focusRequestKeepsFocus = false
     /// The element focus is on its way back to after a menu closed. Until it
     /// lands, only that element draws focus: the engine first parks focus on
     /// another bar element (the selected tab, or Search), and drawing that
@@ -683,6 +686,7 @@ struct TVTopMenuBar: View {
             dwellSuppressedElement = .profile
             focusedItem = .profile
         case .none:
+            if focusRequestKeepsFocus, let focusedItem, isInBar(focusedItem) { return }
             focusedItem = .root(selectedRoot)
         }
         let item = focusedItem.map { String(describing: $0) } ?? "nil"
@@ -699,6 +703,11 @@ struct TVTopMenuBar: View {
                   focusedItem == nil else { return }
             requestMenuFocus(attempt: attempt + 1)
         }
+    }
+
+    private func isInBar(_ item: TVTopMenuFocus) -> Bool {
+        guard case .root(let root) = item else { return true }
+        return roots.contains(root)
     }
 
     // MARK: - Search

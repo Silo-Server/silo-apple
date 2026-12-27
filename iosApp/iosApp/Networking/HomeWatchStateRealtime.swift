@@ -39,6 +39,14 @@ enum HomeWatchStateRealtime {
                 && data?.profileID == profileID
         }
 
+        /// The profile may have gained or lost Live TV. The snapshot, sent on
+        /// every subscribe, covers a change made while the socket was away.
+        var isLiveTVChange: Bool {
+            guard channel == "tv" else { return false }
+            return type == "snapshot"
+                || type == "event" && (event == "tv.guide_changed" || event == "tv.collections_changed")
+        }
+
         func setting(profileID: String) -> SettingKey? {
             guard type == "event", channel == "user_settings", event == "user_settings.changed",
                   let key = data?.key, let scope = data?.scope else { return nil }
@@ -87,7 +95,7 @@ enum HomeWatchStateRealtime {
                     try await api.requestGet("/api/v2/events/capabilities")
                 }
                 guard capability.state == "available", capability.allowed != false else { return }
-                channels = ["user_state", "user_settings"].filter(capability.channels.contains)
+                channels = ["user_state", "user_settings", "tv"].filter(capability.channels.contains)
                 channels = Array(channels.prefix(max(0, capability.maxRequestedChannels)))
                 break
             } catch let error as APIv2Error where error.indicatesMissingEndpoint {
@@ -159,6 +167,8 @@ enum HomeWatchStateRealtime {
                     NotificationCenter.default.post(name: changed, object: nil)
                 } else if let key = frame.setting(profileID: profile) {
                     configuration.invalidateSettings(keys: [key])
+                } else if frame.isLiveTVChange {
+                    Task { await LiveTVFeatureStore.shared.refresh() }
                 }
             case .disconnected(let accessChanged):
                 reads[id] = nil
@@ -237,7 +247,7 @@ enum HomeWatchStateRealtime {
                         guard !active.isEmpty else { return }
                         subscribed = true
                         emit(.subscribed(active))
-                    } else if subscribed && frame.type == "event" {
+                    } else if subscribed && (frame.type == "event" || frame.type == "snapshot") {
                         emit(.event(frame))
                     }
                 }
