@@ -326,7 +326,9 @@ final class DirectConnectionsCoordinator {
                 switch action {
                 case .stopDirectOnly(let stop) where stop.planID == planID:
                     return .stop
-                case .replan(let replan) where replan.planID == planID:
+                // A player holds a slow path's replan while its buffer lasts.
+                // Direct only, chosen meanwhile, leaves no path to name.
+                case .replan(let replan) where replan.planID == planID && !(onlyDirect && replan.reason == .udpSlow):
                     return named(replan.mediaTransport == .direct ? .direct : .regular)
                 default:
                     continue
@@ -807,7 +809,9 @@ final class DirectConnectionsCoordinator {
         for action in actions {
             switch action {
             case .replan(let replan):
-                tellPlayer(of: replan.planID, .replan, for: action.id)
+                // Only a slow path still serves the plan. Requests on a lost
+                // one hang.
+                tellPlayer(of: replan.planID, replan.reason == .udpSlow ? .leaveSlowPath : .replan, for: action.id)
             case .stopDirectOnly(let stop):
                 tellPlayer(of: stop.planID, .stop, for: action.id)
             case .reopenPlans(let reopen):
