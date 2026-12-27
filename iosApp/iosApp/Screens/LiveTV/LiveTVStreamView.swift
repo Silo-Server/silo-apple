@@ -36,7 +36,7 @@ private struct LiveTVPicture: UIViewRepresentable {
 struct LiveTVVideo: View {
     let stream: LiveTVStreamPlayer
     var bottomObstruction: CGFloat = 0
-    var isClearForLogo = false
+    var isClearForLogo: Bool?
 
     var body: some View {
         if let scheduled = stream.scheduled {

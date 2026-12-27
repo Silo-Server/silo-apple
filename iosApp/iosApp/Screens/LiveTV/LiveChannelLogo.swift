@@ -4,13 +4,16 @@ import SwiftUI
 
 /// The logo of the scheduled channel being watched, over its picture and
 /// under the subtitles. It reads the playback clock, so clock ticks re-render
-/// this layer rather than the player.
+/// this layer rather than the player. Picture in Picture shows the video alone,
+/// without it.
 struct LiveChannelLogo: View {
     let viewModel: PlayerViewModel
     /// False while the player's controls show: they use the same corners.
     let isClear: Bool
     /// The one showing for coming to the channel is on.
     @State private var showsForTune = false
+    /// The channel whose logo has loaded: until then there is nothing to show.
+    @State private var loadedChannelId: String?
 
     private struct TuneShowing: Equatable {
         let channelId: String
@@ -18,14 +21,14 @@ struct LiveChannelLogo: View {
     }
 
     var body: some View {
-        if viewModel.isLiveChannelPlayback, viewModel.settings.showsChannelLogos,
-           let session = viewModel.liveChannelSession,
-           let logo = session.channel?.onScreenLogo, logo.enabled,
-           let url = session.channel?.onScreenLogoUrl, !url.isEmpty {
+        if viewModel.isLiveChannelPlayback, let session = viewModel.liveChannelSession,
+           let channel = LiveTVStore.shared.watchedChannel(session.channelId) ?? session.channel,
+           let (logo, url) = channel.logoOverPicture(isOn: viewModel.settings.showsChannelLogos) {
             let position = viewModel.currentTime
             let quiet = logo.avoidCredits ? viewModel.fileMarkers.occurrences.map(\.range) : []
             let canShow = isClear && viewModel.showsCurrentChannelPicture
                 && !LiveTVOnScreenLogo.isQuiet(position, in: quiet)
+            let canShowForTune = logo.showOnTune && canShow && viewModel.isPlaying && loadedChannelId == channel.id
             GeometryReader { geometry in
                 if let box = logo.box(
                     in: geometry.size, pictureAspect: viewModel.aetherEngine.pictureAspect,
@@ -33,7 +36,8 @@ struct LiveChannelLogo: View {
                 ) {
                     LiveChannelLogoImage(
                         logo: logo, url: url, box: box,
-                        isUp: canShow && (showsForTune || logo.isUp(at: position, quiet: quiet))
+                        isUp: canShow && (showsForTune || logo.isUp(at: position, quiet: quiet)),
+                        leavesAtOnce: !canShow, channelId: channel.id, loadedChannelId: $loadedChannelId
                     )
                 }
             }
@@ -41,12 +45,9 @@ struct LiveChannelLogo: View {
             .mediaLayoutDirection()
             .allowsHitTesting(false)
             .accessibilityHidden(true)
-            .task(id: TuneShowing(
-                channelId: session.channelId,
-                canBeSeen: logo.showOnTune && canShow && viewModel.isPlaying
-            )) {
+            .task(id: TuneShowing(channelId: session.channelId, canBeSeen: canShowForTune)) {
                 showsForTune = false
-                guard logo.showOnTune, canShow, viewModel.isPlaying else { return }
+                guard canShowForTune else { return }
                 let left = session.tuneLogoTimeLeft(of: logo.showSeconds)
                 guard left > 0 else { return }
                 showsForTune = true
@@ -64,6 +65,10 @@ private struct LiveChannelLogoImage: View {
     let url: String
     let box: CGRect
     let isUp: Bool
+    /// Something else takes the corner now, so the logo does not fade slowly.
+    let leavesAtOnce: Bool
+    let channelId: String
+    @Binding var loadedChannelId: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -71,14 +76,15 @@ private struct LiveChannelLogoImage: View {
             from: Date(timeIntervalSince1970: 0), by: LiveTVOnScreenLogo.shiftSeconds
         )) { context in
             let shift = LiveTVOnScreenLogo.shift(at: context.date)
-            // A fiftieth of the logo's width: seen by the screen, not the viewer.
-            let step = box.width / 50
+            let percent = logo.percent(of: box)
+            // Seen by the screen, not the viewer.
+            let step = percent * 0.2
             styled
                 .frame(width: box.width, height: box.height)
-                .shadow(color: .black.opacity(0.45), radius: box.width / 60)
+                .shadow(color: .black.opacity(0.45), radius: percent * 0.15)
                 .compositingGroup()
                 .opacity(isUp ? logo.opacityPercent / 100 : 0)
-                .animation(reduceMotion ? nil : .easeInOut(duration: 1), value: isUp)
+                .animation(reduceMotion ? nil : .easeInOut(duration: leavesAtOnce ? 0.2 : 1), value: isUp)
                 .position(x: box.midX + shift.dx * step, y: box.midY + shift.dy * step)
                 .animation(reduceMotion ? nil : .easeInOut(duration: 1), value: shift)
         }
@@ -95,7 +101,8 @@ private struct LiveChannelLogoImage: View {
     private var image: some View {
         AsyncImageView(
             url: url, contentMode: .fit, contentAlignment: alignment,
-            placeholderStyle: .clear, placeholderSymbol: nil
+            placeholderStyle: .clear, placeholderSymbol: nil,
+            onImageLoaded: { loadedChannelId = channelId }
         )
     }
 

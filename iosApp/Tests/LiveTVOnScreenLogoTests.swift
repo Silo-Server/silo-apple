@@ -80,4 +80,16 @@ final class LiveTVOnScreenLogoTests: XCTestCase {
         XCTAssertNil(unknown.onScreenLogo)
         XCTAssertEqual(unknown.name, "One")
     }
+
+    func testNoLogoIsDrawnWhenTheViewerTurnedThemOffOrThereIsNone() {
+        var channel = LiveTVChannel(id: "1", name: "One")
+        XCTAssertNil(channel.logoOverPicture(isOn: true))
+        channel.onScreenLogo = logo()
+        XCTAssertNil(channel.logoOverPicture(isOn: true), "It has no image")
+        channel.onScreenLogoUrl = "https://silo.example/logo.png"
+        XCTAssertEqual(channel.logoOverPicture(isOn: true)?.url, "https://silo.example/logo.png")
+        XCTAssertNil(channel.logoOverPicture(isOn: false))
+        channel.mode = "live"
+        XCTAssertNil(channel.logoOverPicture(isOn: true), "A tuner channel has its own")
+    }
 }

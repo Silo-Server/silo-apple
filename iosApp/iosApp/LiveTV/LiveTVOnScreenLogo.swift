@@ -78,6 +78,9 @@ struct LiveTVOnScreenLogo: Decodable, Hashable, Sendable {
         )
     }
 
+    /// One percent of the anchor's width, from the box of this logo.
+    func percent(of box: CGRect) -> CGFloat { widthPercent > 0 ? box.width / widthPercent : 0 }
+
     /// How often the logo moves a little, to spare the screen.
     static let shiftSeconds: TimeInterval = 180
     private static let shifts: [CGVector] = [
@@ -89,5 +92,16 @@ struct LiveTVOnScreenLogo: Decodable, Hashable, Sendable {
     /// short clips the logo would never move.
     static func shift(at date: Date) -> CGVector {
         shifts[Int(max(0, date.timeIntervalSince1970) / shiftSeconds) % shifts.count]
+    }
+}
+
+extension LiveTVChannel {
+    /// The logo to draw over the channel's picture and its image, or nil for
+    /// none. `isOn` is the viewer's own setting: some screens keep a trace of
+    /// a picture that stays.
+    func logoOverPicture(isOn: Bool) -> (logo: LiveTVOnScreenLogo, url: String)? {
+        guard isOn, !isLive, let onScreenLogo, onScreenLogo.enabled,
+              let onScreenLogoUrl, !onScreenLogoUrl.isEmpty else { return nil }
+        return (onScreenLogo, onScreenLogoUrl)
     }
 }

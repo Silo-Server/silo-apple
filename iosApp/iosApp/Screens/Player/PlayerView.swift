@@ -896,6 +896,7 @@ struct PlayerView: View {
         PlayerVideoSurface(
             viewModel: viewModel, showsPlayerControls: !showsChannelList,
             showsTimelinePreview: isTimelinePreviewVisible || timelinePreviewFade != nil,
+            // The channel list cuts off the picture's sides, corners included.
             isClearForLogo: !showsChannelList && !viewModel.showControls && !viewModel.isHUDPresented
                 && !viewModel.isHoldSeeking && !isTimelinePreviewVisible
         )
@@ -1283,13 +1284,16 @@ struct PlayerVideoSurface: View {
     var showsPlayerControls = false
     var showsTimelinePreview = false
     var bottomObstruction: CGFloat = 0
-    /// Nothing else is drawn over the picture, and it is not a small one.
-    var isClearForLogo = false
+    /// Whether nothing else is drawn over the picture, where a channel's logo
+    /// can stand. Nil for a small picture, which shows none.
+    var isClearForLogo: Bool?
 
     var body: some View {
         AetherPlayerSurface(engine: viewModel.aetherEngine)
             .background(Color.black)
-            .overlay { LiveChannelLogo(viewModel: viewModel, isClear: isClearForLogo) }
+            .overlay {
+                if let isClearForLogo { LiveChannelLogo(viewModel: viewModel, isClear: isClearForLogo) }
+            }
             .overlay {
                 PlayerSubtitleLayer(
                     viewModel: viewModel, showsPlayerControls: showsPlayerControls,
