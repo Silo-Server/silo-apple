@@ -14,17 +14,31 @@ extension LiveChannelSession.Phase {
             return (.tvPlayerUnreachableTitle, .tvPlayerUnreachableBody, true)
         case .channelGone:
             return (.tvPlayerChannelGoneTitle, .tvPlayerChannelGoneBody, false)
-        case .startFailed(transient: true):
+        case .startFailed(transient: true, _):
             // The connection or the server, not the program: it is tried again.
             return (.tvPlayerUnreachableTitle, .tvPlayerUnreachableBody, true)
-        case .startFailed(transient: false):
+        case .startFailed(transient: false, _):
             return (.tvPlayerStartFailedTitle, .tvPlayerStartFailedNextProgram, false)
+        }
+    }
+
+    /// Why the program doesn't play, above the card's own detail.
+    var reason: String? {
+        guard case .startFailed(_, let reason) = self else { return nil }
+        return reason
+    }
+
+    /// Nothing plays before the next program does.
+    var waitsForNextProgram: Bool {
+        switch self {
+        case .nothingPlaying, .startFailed(transient: false, _): true
+        default: false
         }
     }
 
     #if os(iOS) || os(tvOS)
     var message: LiveTVMessage? {
-        card.map { LiveTVMessage(title: $0.title, detail: $0.detail, busy: $0.busy) }
+        card.map { LiveTVMessage(title: $0.title, reason: reason, detail: $0.detail, busy: $0.busy) }
     }
     #endif
 }
@@ -48,11 +62,21 @@ struct LiveChannelCard: View {
     /// Changes the channel by this many places. Nil when there is no other.
     let onStep: ((Int) -> Void)?
     var channelsPresented = false
+    @Environment(\.locale) private var locale
+
+    private var upNext: LiveTVOnNowCard.UpNext? {
+        channel.flatMap { LiveTVStore.shared.awaited(on: $0.id, in: phase, locale: locale) }
+    }
 
     #if os(tvOS)
     private enum Control: Hashable { case guide, down, up, channels }
     @FocusState private var focused: Control?
-    @Environment(\.locale) private var locale
+
+    /// Too long to sit through: the card offers the guide first.
+    private static let longWait: TimeInterval = 10 * 60
+    private var isLongWait: Bool {
+        upNext.map { $0.start.timeIntervalSince(LiveTVStore.shared.serverNow) > Self.longWait } ?? false
+    }
 
     /// What the viewer picked, while it is on its way.
     private var program: String? {
@@ -96,10 +120,25 @@ struct LiveChannelCard: View {
                     #else
                     title(card.title)
                     #endif
-                    if let detail = card.detail {
+                    if let reason = phase.reason {
+                        Text(verbatim: reason)
+                            .font(Self.bodyFont)
+                            .foregroundStyle(Color.white.opacity(0.75))
+                            .multilineTextAlignment(.center)
+                    }
+                    // The time says more than "soon".
+                    if let detail = card.detail, upNext == nil || phase != .nothingPlaying(between: true) {
                         Text(detail)
                             .font(Self.bodyFont)
                             .foregroundStyle(Color.white.opacity(0.75))
+                            .multilineTextAlignment(.center)
+                    }
+                    if let upNext {
+                        Text(verbatim: LiveTVStore.shared.format(locale: locale)
+                            .upNext(upNext, now: LiveTVStore.shared.serverNow))
+                            .font(Self.bodyFont)
+                            .foregroundStyle(.white)
+                            .lineLimit(2)
                             .multilineTextAlignment(.center)
                     }
                     controls
@@ -143,6 +182,10 @@ struct LiveChannelCard: View {
             #endif
         }
         #if os(tvOS)
+        // The system style fills a button with the app's near-white tint and
+        // draws its label in it too.
+        .buttonStyle(TVBrowseControlPillStyle())
+        .fixedSize(horizontal: false, vertical: true)
         .focusSection()
         // Nothing sits above or below the row, so the channel keys work here
         // as they do over the picture.
@@ -150,11 +193,18 @@ struct LiveChannelCard: View {
             if direction == .down { onStep?(1) } else if direction == .up { onStep?(-1) }
         }
         // The card is the screen's only focus owner while it shows.
-        .defaultFocus($focused, .channels, priority: .userInitiated)
-        .onChange(of: channelsPresented) { _, open in
-            if !open { focused = .channels }
+        .defaultFocus($focused, isLongWait ? .guide : .channels, priority: .userInitiated)
+        // The card opens while the channel tunes. Once the wait turns out to be
+        // long, the button it landed on hands over, unless the viewer moved.
+        .onChange(of: isLongWait) { _, long in
+            if long, focused == .channels, !channelsPresented { focused = .guide }
         }
-        .modifier(LiveTVRowLanding(focus: $focused, entry: .channels))
+        .onChange(of: channelsPresented) { _, open in
+            // The row is still disabled in this update, and tvOS then picks its
+            // first button itself, which changes the channel.
+            if !open { DispatchQueue.main.async { focused = .channels } }
+        }
+        .modifier(LiveTVRowLanding(focus: $focused, entry: isLongWait ? .guide : .channels))
         #else
         .buttonStyle(.bordered)
         .buttonBorderShape(.capsule)
@@ -163,15 +213,23 @@ struct LiveChannelCard: View {
         #endif
     }
 
+    private func stepIcon(_ name: String) -> some View {
+        Image(systemName: name)
+            #if os(tvOS)
+            // As tall as the buttons with a name.
+            .frame(maxHeight: .infinity)
+            #endif
+    }
+
     @ViewBuilder
     private var stepButtons: some View {
         if let onStep {
-            Button { onStep(-1) } label: { Image(systemName: "chevron.up") }
+            Button { onStep(-1) } label: { stepIcon("chevron.up") }
                 .accessibilityLabel(Text(.tvPlayerChannelDown))
                 #if os(tvOS)
                 .focused($focused, equals: .down)
                 #endif
-            Button { onStep(1) } label: { Image(systemName: "chevron.down") }
+            Button { onStep(1) } label: { stepIcon("chevron.down") }
                 .accessibilityLabel(Text(.tvPlayerChannelUp))
                 #if os(tvOS)
                 .focused($focused, equals: .up)
