@@ -29,12 +29,14 @@ final class LiveTVMessageTests: XCTestCase {
         return try XCTUnwrap(LiveChannelSession.Phase.startFailed(transient: false, reason: String(localized: reason)).message)
     }
 
-    private func height(_ message: LiveTVMessage, in language: String, _ size: DynamicTypeSize) -> CGFloat {
+    private func height(
+        _ message: LiveTVMessage, upNext: String? = nil, in language: String, _ size: DynamicTypeSize
+    ) -> CGFloat {
         let locale = AppLanguage.locale(for: language)
         var message = message
         message.title.locale = locale
         message.detail?.locale = locale
-        let card = LiveTVMessageCard(message: message, retry: {})
+        let card = LiveTVMessageCard(message: message, upNext: upNext, retry: {})
             .environment(\.locale, locale)
             .environment(\.dynamicTypeSize, size)
         return UIHostingController(rootView: card).sizeThatFits(in: picture).height
@@ -47,6 +49,10 @@ final class LiveTVMessageTests: XCTestCase {
                 let height = height(message, in: language, .large)
                 XCTAssertLessThanOrEqual(height, picture.height, "\(language) \(message.title.key) \(message.detail?.key ?? "")")
             }
+            let upNext = LiveTVFormat(zone: .gmt, locale: AppLanguage.locale(for: language))
+                .upNext(.init(start: Date(timeIntervalSince1970: 0), title: "A title too long for one line of the picture"))
+            let full = try height(only4K(in: language), upNext: upNext, in: language, .large)
+            XCTAssertLessThanOrEqual(full, picture.height, "\(language) with the next program")
         }
     }
 

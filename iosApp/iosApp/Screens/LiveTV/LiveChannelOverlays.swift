@@ -28,6 +28,14 @@ extension LiveChannelSession.Phase {
         return reason
     }
 
+    /// Nothing plays before the next program does.
+    var waitsForNextProgram: Bool {
+        switch self {
+        case .nothingPlaying, .startFailed(transient: false, _): true
+        default: false
+        }
+    }
+
     #if os(iOS) || os(tvOS)
     var message: LiveTVMessage? {
         card.map { LiveTVMessage(title: $0.title, reason: reason, detail: $0.detail, busy: $0.busy) }
@@ -54,11 +62,21 @@ struct LiveChannelCard: View {
     /// Changes the channel by this many places. Nil when there is no other.
     let onStep: ((Int) -> Void)?
     var channelsPresented = false
+    @Environment(\.locale) private var locale
+
+    private var upNext: LiveTVOnNowCard.UpNext? {
+        channel.flatMap { LiveTVStore.shared.awaited(on: $0.id, in: phase, locale: locale) }
+    }
 
     #if os(tvOS)
     private enum Control: Hashable { case guide, down, up, channels }
     @FocusState private var focused: Control?
-    @Environment(\.locale) private var locale
+
+    /// Too long to sit through: the card offers the guide first.
+    private static let longWait: TimeInterval = 10 * 60
+    private var isLongWait: Bool {
+        upNext.map { $0.start.timeIntervalSince(LiveTVStore.shared.serverNow) > Self.longWait } ?? false
+    }
 
     /// What the viewer picked, while it is on its way.
     private var program: String? {
@@ -108,10 +126,19 @@ struct LiveChannelCard: View {
                             .foregroundStyle(Color.white.opacity(0.75))
                             .multilineTextAlignment(.center)
                     }
-                    if let detail = card.detail {
+                    // The time says more than "soon".
+                    if let detail = card.detail, upNext == nil || phase != .nothingPlaying(between: true) {
                         Text(detail)
                             .font(Self.bodyFont)
                             .foregroundStyle(Color.white.opacity(0.75))
+                            .multilineTextAlignment(.center)
+                    }
+                    if let upNext {
+                        Text(verbatim: LiveTVStore.shared.format(locale: locale)
+                            .upNext(upNext, now: LiveTVStore.shared.serverNow))
+                            .font(Self.bodyFont)
+                            .foregroundStyle(.white)
+                            .lineLimit(2)
                             .multilineTextAlignment(.center)
                     }
                     controls
@@ -162,11 +189,16 @@ struct LiveChannelCard: View {
             if direction == .down { onStep?(1) } else if direction == .up { onStep?(-1) }
         }
         // The card is the screen's only focus owner while it shows.
-        .defaultFocus($focused, .channels, priority: .userInitiated)
+        .defaultFocus($focused, isLongWait ? .guide : .channels, priority: .userInitiated)
+        // The card opens while the channel tunes. Once the wait turns out to be
+        // long, the button it landed on hands over, unless the viewer moved.
+        .onChange(of: isLongWait) { _, long in
+            if long, focused == .channels, !channelsPresented { focused = .guide }
+        }
         .onChange(of: channelsPresented) { _, open in
             if !open { focused = .channels }
         }
-        .modifier(LiveTVRowLanding(focus: $focused, entry: .channels))
+        .modifier(LiveTVRowLanding(focus: $focused, entry: isLongWait ? .guide : .channels))
         #else
         .buttonStyle(.bordered)
         .buttonBorderShape(.capsule)

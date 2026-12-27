@@ -90,6 +90,8 @@ private extension EnvironmentValues {
 /// One message of the player: what it is doing, or why it stopped.
 struct LiveTVMessageCard: View {
     let message: LiveTVMessage
+    /// The program the channel waits for, and when it starts.
+    var upNext: String?
     var retry: (() -> Void)?
 
     var body: some View {
@@ -111,7 +113,11 @@ struct LiveTVMessageCard: View {
             if message.busy { ProgressView().tint(.white) }
             Text(message.title).font(.headline)
             if let reason = message.reason { Text(verbatim: reason).font(.subheadline).opacity(0.8) }
-            if let detail = message.detail { Text(detail).font(.subheadline).opacity(0.8) }
+            // The time says more than "soon".
+            if let detail = message.detail, upNext == nil || detail.key != LocalizedStringResource.tvPlayerNothingPlayingBetween.key {
+                Text(detail).font(.subheadline).opacity(0.8)
+            }
+            if let upNext { Text(verbatim: upNext).font(.subheadline).lineLimit(1) }
             if message.canRetry, let retry {
                 Button(.commonTryAgain, action: retry)
                     .siloPrimaryButton()
@@ -521,15 +527,21 @@ struct LiveTVStreamView: View {
         }
     }
 
+    private var upNext: String? {
+        guard let session = stream.scheduled?.session,
+              let next = store.awaited(on: session.channelId, in: session.phase, locale: locale) else { return nil }
+        return store.format(locale: locale).upNext(next, now: store.serverNow)
+    }
+
     /// What stands in for the picture.
     @ViewBuilder
     private var playbackStatus: some View {
         if let status = stream.status {
             #if os(iOS)
-            LiveTVMessageCard(message: status, retry: stream.retry)
+            LiveTVMessageCard(message: status, upNext: upNext, retry: stream.retry)
             #else
             // The remote reaches "Try again" in the row of controls.
-            LiveTVMessageCard(message: status)
+            LiveTVMessageCard(message: status, upNext: upNext)
             #endif
         }
     }
