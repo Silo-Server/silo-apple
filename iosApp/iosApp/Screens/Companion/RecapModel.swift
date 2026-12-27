@@ -553,6 +553,10 @@ final class RecapModel {
                 if case .given = permissions[kind] { continue }
                 let section = asWritten[kind]
                 if section?.isUnwritten != true { choices[kind] = nil }
+                // Its translation comes with it, as after any other read.
+                if section?.state == .preparing, choices[kind]?.isNew(section?.language) == true {
+                    permissions[kind] = .translation(place(of: kind))
+                }
                 // One that is missing is still to be asked for by the next read.
                 if section?.state != .notStarted { useUp(section?.language, kind) }
             }
@@ -603,6 +607,7 @@ final class RecapModel {
     private func apply(_ answer: WatchCompanionRead) {
         takeTarget(answer.target)
         let before = outline
+        let languages = sections.compactMapValues(\.language)
         hasEarlierEpisodes = answer.earlierAvailable == true
         sections[.previously] = answer.previously
         // A closed Last season answers without its text.
@@ -612,6 +617,8 @@ final class RecapModel {
         if outline != before { originals = nil }
         for kind in wanted { settlePermission(kind) }
         for kind in Kind.allCases {
+            // Try again waited for the other language.
+            if let old = languages[kind], let new = sections[kind]?.language, new != old { startCooldown(kind, nil) }
             if let section = sections[kind], section.state == .failed { startCooldown(kind, section.retryAfterSeconds) }
             updateShown(kind)
         }
@@ -687,8 +694,6 @@ final class RecapModel {
             return
         }
         if choice.isNew(section?.language) {
-            // Try again waited for the other language.
-            startCooldown(kind, nil)
             if permissions[kind]?.asksForRecap != true { permissions[kind] = .recap(here, again: false) }
         } else if !choice.used.isEmpty, section?.state == .notStarted {
             permissions[kind] = nil
@@ -723,16 +728,15 @@ final class RecapModel {
         for kind in Kind.allCases where wanted.contains(kind) {
             let next: Permission?
             switch permissions[kind] {
-            case .recap(let place, _):
-                // The server was too busy for the last language. This one is
-                // read on until it may be asked for.
-                if let until = heldBack[kind], until > .now {
-                    wait = max(wait ?? 0, 3)
-                    continue
-                }
-                next = .translation(place)
+            case .recap(let place, _): next = .translation(place)
             case .translation where sections[kind]?.state == .ready: next = nil
             default: continue
+            }
+            // The server was too busy for the last language. This one is read
+            // on until it may be asked for.
+            if let until = heldBack[kind], until > .now {
+                wait = max(wait ?? 0, 3)
+                continue
             }
             let body = try await prepare(kind)
             // From here it may have been sent, so it is not sent again.

@@ -74,13 +74,14 @@ final class CatchMeUpOffers {
         try? await Task.sleep(for: .milliseconds(350))
         guard !Task.isCancelled else { return }
         var failures = 0
-        while !Task.isCancelled {
+        // An open panel may learn the answer first, and later than this asked.
+        while !Task.isCancelled, answers[title] == nil {
             do {
                 let answer = try await api.watchCompanion(
                     contentId: title.contentId, fileId: title.fileId, titlePage: true,
                     language: AppLanguage.displayedLanguage, auth: api.captureRequestOwner()
                 )
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, answers[title] == nil else { return }
                 if answer.isOff {
                     isLibraryOff = true
                 } else {

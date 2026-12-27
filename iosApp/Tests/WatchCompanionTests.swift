@@ -600,6 +600,15 @@ final class WatchCompanionTests: XCTestCase {
         XCTAssertTrue(older.offersInMore(title))
         older.learn(from: model, for: title)
         XCTAssertFalse(older.offersInMore(title))
+        // Also when its own read was sent before and answers after.
+        let slower = CatchMeUpOffers(api: api, capability: { Self.allRecaps })
+        stub.hold(path: Self.companion)
+        let reading = Task { await slower.read(title) }
+        await stub.waitUntilHeld()
+        slower.learn(from: model, for: title)
+        stub.release()
+        await reading.value
+        XCTAssertFalse(slower.offersInMore(title))
         stub.reply(path: Self.companion, 200, read(
             previously: empty, lastSeason: empty, soFar: #"{"state":"empty","reason":"no_subtitles","language":"en"}"#
         ))

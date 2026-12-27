@@ -218,6 +218,40 @@ final class WatchCompanionSpendingTests: XCTestCase {
         recap.stop()
     }
 
+    /// The wait holds for a translation as well.
+    func testABusyServerIsAskedForATranslationAfterItsWait() async throws {
+        let bench = try await Bench(self)
+        bench.reads([Self.page(Self.unwritten("not_started", "en")), Self.page(Self.spanishUntranslated)])
+        bench.stub.sequence(path: Self.recaps, [
+            .json(429, #"{"type":"x","title":"T","status":429,"detail":"d"}"#, headers: ["Retry-After": "5"]),
+        ])
+        let recap = bench.recap()
+        let start = ContinuousClock.now
+        recap.want([.previously, .soFar])
+        try await waitUntil("the translation", timeout: .seconds(30)) { bench.kinds == ["so_far", "so_far"] }
+        XCTAssertGreaterThanOrEqual(ContinuousClock.now - start, .seconds(5))
+        recap.stop()
+    }
+
+    /// A new language the original's read saw being written brings its translation.
+    func testARecapTheOriginalsReadSawBeingWrittenIsTranslated() async throws {
+        let bench = try await Bench(self)
+        let translated = #"{"state":"ready","language":"es","bullets":[{"text":"One."}],"translation":{"language":"en","state":"ready"}}"#
+        func page(_ soFar: String) -> String { Self.page(soFar, previously: translated) }
+        let missing = page(Self.unwritten("not_started", "en"))
+        bench.reads([missing, missing, page(Self.unwritten("preparing", "es")), page(Self.spanishUntranslated)])
+        bench.stub.sequence(path: Self.recaps, [.json(422, #"{"type":"x","title":"T","status":422,"detail":"d"}"#)])
+        let recap = bench.recap()
+        recap.want([.previously, .soFar])
+        try await waitUntil("the refusal") { recap.status(.soFar) == .failed(canRetry: true) }
+        recap.showOriginal(true)
+        try await waitUntil("the original") { bench.originalReads == 1 && recap.translationNote(.previously) == .original }
+        XCTAssertEqual(bench.kinds, ["so_far"])
+        recap.showOriginal(false)
+        try await waitUntil("the translation", timeout: .seconds(8)) { bench.kinds == ["so_far", "so_far"] }
+        recap.stop()
+    }
+
     /// Another client's recap in the new language is the viewer's too, with its
     /// translation.
     func testARecapAnotherClientWritesInTheNewLanguageIsFollowed() async throws {
@@ -242,14 +276,18 @@ final class WatchCompanionSpendingTests: XCTestCase {
         func failed(_ language: String, _ seconds: Int) -> String {
             Self.page(#"{"state":"failed","language":"\#(language)","retry_after_seconds":\#(seconds)}"#)
         }
-        let long = try await Bench(self), short = try await Bench(self)
+        let long = try await Bench(self), short = try await Bench(self), back = try await Bench(self)
+        // Spanish fails for good, and it turns back to English, which was used.
+        back.reads([Self.page(Self.unwritten("preparing", "en")), failed("es", 900), Self.page(Self.unwritten("not_started", "en"))])
         // English fails for good, and the Spanish writer is lost.
         long.reads([failed("en", 900)] + ["es", "es"].map { Self.page(Self.unwritten("not_started", $0)) })
         // English may be tried again soon, and Spanish not for long.
         short.reads([failed("en", 5), failed("es", 900)])
-        let recaps = [long.recap(), short.recap()]
+        let recaps = [long.recap(), short.recap(), back.recap()]
         for recap in recaps { recap.want([.previously, .soFar]) }
         try await waitUntil("Try again", timeout: .seconds(12)) { recaps[0].status(.soFar) == .failed(canRetry: true) }
+        try await waitUntil("Try again for English", timeout: .seconds(12)) { recaps[2].status(.soFar) == .failed(canRetry: true) }
+        XCTAssertEqual(back.kinds, [])
         try await waitUntil("three reads", timeout: .seconds(12)) { short.count(Self.companion) >= 3 }
         XCTAssertEqual(recaps[1].status(.soFar), .failed(canRetry: false))
         XCTAssertEqual(short.kinds, [])
