@@ -19,9 +19,8 @@ conformance.json blob=89aabdc87b8c7a4ac2d99803a9dae023634a8239
 manifest.json    blob=e44b77e764dd7eabd091063ab8f1e1f2c6dc622e
 settingsgen      blob=7713b5c04ed8191910f0e21e1a8d547046d91a01 (cmd/settingsgen -lang swift)
 
-Revision 39 adds tv.timezone, tv.last_channel, tv.on_screen_logos (which the Apple apps
-don't read yet), and tv.live_buffer_seconds (profiles and
-devices, with an administrator's default).
+Revision 39 adds tv.timezone, tv.last_channel, tv.on_screen_logos, and
+tv.live_buffer_seconds (profiles and devices, with an administrator's default).
 Revision 38 adds ui.custom_card_overlays, which the Apple apps don't read yet.
 
 manifest.json is vendored whole, including the maintainer `notes` the server

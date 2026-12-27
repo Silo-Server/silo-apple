@@ -422,6 +422,8 @@ final class SessionConfigurationTests: XCTestCase {
         let subtitle = SessionConfiguration.Changes(keys: [.playbackSubtitleLanguage], all: false)
         XCTAssertTrue(subtitle.profile && subtitle.player)
         XCTAssertFalse(subtitle.home)
+        XCTAssertTrue(SessionConfiguration.Changes(keys: [.tvOnScreenLogos], all: false).player)
+        XCTAssertFalse(SessionConfiguration.Changes(keys: [.tvLastChannel], all: false).player)
         let metadata = SessionConfiguration.Changes(keys: [.catalogMetadataLanguage], all: false)
         XCTAssertTrue(metadata.metadata && metadata.home && metadata.profile)
         let gap = SessionConfiguration.Changes(keys: [], all: true)
