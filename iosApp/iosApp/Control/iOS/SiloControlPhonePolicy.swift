@@ -129,24 +129,16 @@ struct SiloControlArtworkSlot: Equatable, Sendable {
         return settings.hidesImage(for: watchState, isEpisodeStill: isEpisodeStill)
     }
 
-    /// Foreground artwork for the full-screen TV remote: episodes prefer their
-    /// 16:9 backdrop (matching Continue Watching and Next Up) and fall back to
-    /// the episode still; movies and other items keep their poster and fall
-    /// back to the backdrop.
-    static func remoteForeground(
-        poster: SiloControlArtworkSlot?,
-        backdrop: SiloControlArtworkSlot?
-    ) -> SiloControlArtworkSlot? {
-        if backdrop?.isEpisode == true || poster?.isEpisode == true {
-            return backdrop ?? poster
-        }
-        return poster ?? backdrop
-    }
+    /// Portrait art for an episode: the series poster, never its 16:9 still.
+    var isEpisodePoster: Bool { isEpisode && isEpisodeStill == false }
 }
 
 /// Resolved foreground/background artwork and natural display aspect ratio for
 /// the full-screen TV remote, combining any in-flight `SiloControlPendingLaunch`
 /// with the asynchronously resolved `SiloControlArtworkResolver` slots.
+/// Episodes show the series poster over the blurred series backdrop, and fall
+/// back to the backdrop, then the still. Other items keep their own poster and
+/// fall back to the backdrop.
 struct SiloControlRemoteArtworkSelection: Equatable, Sendable {
     let background: SiloControlArtworkSlot?
     let foreground: SiloControlArtworkSlot?
@@ -161,6 +153,7 @@ struct SiloControlRemoteArtworkSelection: Equatable, Sendable {
         pending: SiloControlPendingLaunch?,
         resolvedPoster: SiloControlArtworkSlot?,
         resolvedBackdrop: SiloControlArtworkSlot?,
+        resolvedTilePoster: SiloControlArtworkSlot?,
         resolvedAspectRatio: Double,
         resolvedMatchesContent: Bool
     ) -> SiloControlRemoteArtworkSelection {
@@ -193,6 +186,17 @@ struct SiloControlRemoteArtworkSelection: Equatable, Sendable {
             }
 
         let background = backdrop?.slot ?? poster?.slot
+        let episodePoster = [pending?.tilePosterSlot, resolvedMatchesContent ? resolvedTilePoster : nil]
+            .compactMap { $0 }
+            .first(where: \.isEpisodePoster)
+        if let episodePoster {
+            return SiloControlRemoteArtworkSelection(
+                background: background ?? episodePoster,
+                foreground: episodePoster,
+                foregroundAspectRatio: 2.0 / 3.0
+            )
+        }
+
         let selectedForeground: (slot: SiloControlArtworkSlot, source: Source, isBackdrop: Bool)?
         if backdrop?.slot.isEpisode == true || poster?.slot.isEpisode == true {
             if let backdrop {

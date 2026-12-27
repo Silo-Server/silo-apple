@@ -268,7 +268,10 @@ final class AudioPlaybackStore {
         let wasPlaying = wasPlayingForAwayTracking
         wasPlayingForAwayTracking = playing
         // Here and not in a view: CarPlay can start a book on a locked phone.
-        if playing { LiveTVStore.shared.stream.stop() }
+        if playing {
+            LiveTVStore.shared.stream.stop()
+            AirPlayPlayback.shared.stop()
+        }
         guard AuthService.shared.profileId != nil else { return }
         if playing {
             ProfileLaunchPreferences.shared.holdAwayInterval()

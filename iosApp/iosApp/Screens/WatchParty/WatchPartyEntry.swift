@@ -17,6 +17,13 @@ enum WatchPartyEntry {
         }
     }
 
+    /// What turning Watch Party off does to the party this device is in. The
+    /// server closes a party two minutes after its host is gone.
+    static var turnOffMessage: LocalizedStringResource {
+        WatchPartySession.shared.room?.selfRole == .host
+            ? .settingsGeneralWatchPartyOffHostMessage : .settingsGeneralWatchPartyOffGuestMessage
+    }
+
     static var showsMenuEntry: Bool {
         isEnabled && (isAvailable || (WatchPartySession.shared.capabilities == nil
             && SessionConfiguration.shared.layout.watchParty == true))

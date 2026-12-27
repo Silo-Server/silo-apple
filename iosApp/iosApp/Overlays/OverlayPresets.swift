@@ -107,7 +107,7 @@ enum OverlayPresets {
         paint: { accent in
             OverlayBadgePaint(
                 background: accent ?? OverlayColor(rgb: 220, 220, 220, alpha: 0.95),
-                foreground: accent == nil ? .black : .white
+                foreground: accent?.readableText ?? .black
             )
         }
     )
@@ -242,6 +242,10 @@ extension OverlayPreset {
     /// From this opacity a fill, not the artwork, sits behind the text.
     private static let solidFillAlpha = 0.5
 
+    /// Lifts badge text off the artwork when a see-through fill leaves it
+    /// there, as `minimal` draws it.
+    private static let seeThroughTextShadow = OverlayShadow(y: 1, blur: 2, color: .black.opacity(0.85))
+
     /// The least contrast ratio at which accent-coloured text stays on a solid fill.
     private static let accentTextContrast = 3.0
 
@@ -253,9 +257,12 @@ extension OverlayPreset {
     /// is tinted by the accent in presets that fill with it, and a custom
     /// text or border colour yields to the accent in presets that paint the
     /// accent there. A solid fill without a chosen text colour gets black or
-    /// white text, since the preset's own colour was picked to read on the
-    /// artwork. An accent the preset writes as text that would not read on
-    /// that fill tints it instead.
+    /// white text, since the preset's own colour was picked for its own fill
+    /// or for the artwork. A see-through fill puts the text on the artwork: a
+    /// preset that fills with the accent draws it white, and one without a
+    /// text shadow gains one unless the viewer turned shadows off. An accent
+    /// the preset writes as text that would not read on a solid fill tints it
+    /// instead.
     func applying(_ style: OverlayStyle?) -> OverlayPreset {
         guard let style else { return self }
         var next = self
@@ -293,13 +300,19 @@ extension OverlayPreset {
         }
         let solidFill = fillAlpha >= Self.solidFillAlpha ? background : nil
         // A shadow drawn to lift text off the artwork only muddies it on a fill.
-        if solidFill != nil { next.textShadow = nil }
+        if solidFill != nil {
+            next.textShadow = nil
+        } else if background != nil, style.shadow != false {
+            next.textShadow = textShadow ?? Self.seeThroughTextShadow
+        }
 
         guard background != nil || textColor != nil || borderColor != nil || style.borderWidth != nil else {
             return next
         }
         let basePaint = paint
         let strategy = accentStrategy
+        let seeThroughText: OverlayColor? =
+            strategy == .background && background != nil && solidFill == nil ? .white : nil
         next.paint = { accent in
             var result = basePaint(accent)
             let accentText: Bool = {
@@ -311,7 +324,7 @@ extension OverlayPreset {
             if let background {
                 result.background = accentFill ? (accent ?? background).mixed(0.3, with: background) : background
             }
-            if let text = textColor ?? solidFill?.readableText, !accentText {
+            if let text = textColor ?? solidFill?.readableText ?? seeThroughText, !accentText {
                 result.foreground = text
             }
             if let borderColor, !(accent != nil && strategy == .border) {

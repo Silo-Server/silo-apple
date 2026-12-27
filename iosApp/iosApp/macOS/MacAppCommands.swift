@@ -1,4 +1,3 @@
-#if os(macOS)
 import SwiftUI
 
 /// What the menu bar can do in the key window's signed-in shell. The shell
@@ -109,4 +108,3 @@ struct MacAppCommands: Commands {
         }
     }
 }
-#endif

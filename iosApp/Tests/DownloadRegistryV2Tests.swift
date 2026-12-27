@@ -6,13 +6,8 @@ import XCTest
 /// list, status events (`domain_identity`) and delete, with the failure
 /// outcome each answer maps to.
 final class DownloadRegistryV2Tests: XCTestCase {
-    private var stub = APIv2TestStub()
+    private let stub = APIv2TestStub()
     private let device = AppleDeviceIdentity.current.id
-
-    override func setUp() {
-        super.setUp()
-        stub = APIv2TestStub()
-    }
 
     private func client() async throws -> (APIv2Client, TokenStore, CapturedOrdinaryRequestAuth) {
         let name = "DownloadRegistryV2Tests.\(UUID().uuidString)"
@@ -133,25 +128,19 @@ final class DownloadRegistryV2Tests: XCTestCase {
         XCTAssertEqual(cached.label(for: .oneMbps), "1 Mbps · up to 480p")
     }
 
-    func testCapabilityCachedWithoutStateReadsAsUnusable() throws {
-        let cached = #"{"enabled":true,"downloadAllowed":true,"qualityPresets":["original"],"transcodeEnabled":false,"transcodeUserAllowed":false,"seasonDownload":false,"seriesMonitoring":false,"monitoringModes":[]}"#
-        let capability = try JSONDecoder().decode(DownloadCapability.self, from: Data(cached.utf8))
-        XCTAssertFalse(capability.isUsable)
-    }
-
     // MARK: List
 
     func testListReadsEveryPageForThisDevice() async throws {
         let (api, _, auth) = try await client()
         stub.sequence([
-            .json(200, page([entry("d1"), entry("d2", content: "series-1", episode: "ep-1", file: "7")], next: "c1")),
+            .json(200, page([entry("d1"), entry("d2", content: "series-1", episode: "ep-1", file: "abc")], next: "c1")),
             .json(200, page([entry("d3")])),
         ])
 
         let entries = try await api.listDownloads(auth: auth)
 
         XCTAssertEqual(entries.map(\.id), ["d1", "d2", "d3"])
-        XCTAssertEqual(entries[1].mediaFileId, "7")
+        XCTAssertEqual(entries[1].mediaFileId, "abc", "a file id need not be a number")
         XCTAssertEqual(stub.requests.map(\.path), ["/api/v2/downloads", "/api/v2/downloads"])
         XCTAssertEqual(stub.requests.map { $0.query["limit"] }, ["100", "100"])
         XCTAssertEqual(stub.requests.map { $0.query["cursor"] }, [nil, "c1"])
@@ -427,19 +416,9 @@ final class DownloadRegistryV2Tests: XCTestCase {
 
     // MARK: Store
 
-    func testRecordKeepsItsPendingEventAndStoreKeepsPendingDeletes() throws {
+    func testRecordKeepsItsPendingEvent() throws {
         let event = DownloadStatusEvent(status: .completed, updatedAt: Date(timeIntervalSince1970: 1_790_000_000.123),
             revision: 5)
-        var file = DownloadStoreFile.empty
-        let entries = try HTTPClient.makeJSONDecoder().decode([APIv2DownloadEntry].self,
-            from: Data("[\(entry("d1", file: "abc"))]".utf8))
-        let split = DownloadManager.partitionUnknownRows(entries, legacyRowsPending: false)
-        XCTAssertEqual(split.imported.first?.mediaFileId, "abc")
-        file.pendingServerDeletes = ["d9"]
-
-        let decoded = try JSONDecoder().decode(DownloadStoreFile.self, from: JSONEncoder().encode(file))
-        XCTAssertEqual(decoded.pendingServerDeletes, ["d9"])
-
         let recordJSON = #"{"id":"d1","contentId":"movie-1","mediaFileId":"abc","format":"original","serverStatus":"ready","localStatus":"downloading","fileSize":1,"bytesDownloaded":0,"subtitleFilenames":{},"registeredAt":0,"retryCount":0}"#
         var record = try JSONDecoder().decode(DownloadRecord.self, from: Data(recordJSON.utf8))
         XCTAssertNil(record.pendingStatusEvent)

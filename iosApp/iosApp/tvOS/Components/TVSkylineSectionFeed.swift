@@ -20,9 +20,6 @@ struct TVSkylineSectionFeed: View {
     /// The app language, so a switch gives the marquee the row's current title.
     @Environment(\.locale) private var locale
     @Environment(\.displayScale) private var displayScale
-    /// Marquee scale. Every Skyline landing currently uses `.home` so the
-    /// pages render identically; kept as a parameter for explicit variants.
-    var marqueeScale: TVFocusMarquee.Scale = .home
     /// Focus hand-down token from the shell — claims the first card on entry.
     var focusRequest: Int = 0
     /// Return token from a card-pushed detail page. Every row receives it, but
@@ -35,7 +32,7 @@ struct TVSkylineSectionFeed: View {
     let onTopMenuFocusRequest: (() -> Void)?
     /// Open a content item (detail) in `libraryId`: the page's library, else
     /// the one library the item's row names.
-    let onItemTap: (_ destinationContentId: String, _ item: SectionItem, _ libraryId: Int?) -> Void
+    let onItemTap: (_ item: SectionItem, _ libraryId: Int?) -> Void
     /// Opens a row's full page from its trailing Explore all card. Home and
     /// library feeds supply it; feeds of rows without a page leave it nil.
     var onExploreAll: ((ResolvedSection) -> Void)? = nil
@@ -79,12 +76,11 @@ struct TVSkylineSectionFeed: View {
         tvRails: [LiveTVHomeRail] = [],
         onOpenTV: @escaping (LiveTVHomeDestination) -> Void = { _ in },
         libraryId: Int? = nil,
-        marqueeScale: TVFocusMarquee.Scale = .home,
         focusRequest: Int = 0,
         detailReturnFocusRequest: Int = 0,
         isTopMenuFocused: Bool = false,
         onTopMenuFocusRequest: (() -> Void)?,
-        onItemTap: @escaping (String, SectionItem, Int?) -> Void,
+        onItemTap: @escaping (SectionItem, Int?) -> Void,
         onExploreAll: ((ResolvedSection) -> Void)? = nil,
         onRemoveFromContinueWatching: ((SectionItem) -> Void)? = nil,
         onSetWatched: ((SectionItem, Bool) async -> Bool)? = nil
@@ -93,7 +89,6 @@ struct TVSkylineSectionFeed: View {
         self.tvRails = tvRails
         self.slots = HomeFeedSlot.layout(sections, with: tvRails)
         self.onOpenTV = onOpenTV
-        self.marqueeScale = marqueeScale
         self.focusRequest = focusRequest
         self.detailReturnFocusRequest = detailReturnFocusRequest
         self.isTopMenuFocused = isTopMenuFocused
@@ -117,7 +112,7 @@ struct TVSkylineSectionFeed: View {
                 .ignoresSafeArea(edges: .bottom)
 
             // Floats over the band above the row; never focusable or hit-testable.
-            TVSkylineMarquee(model: marqueeModel, scale: marqueeScale)
+            TVSkylineMarquee(model: marqueeModel)
             .offset(y: SiloTheme.Skyline.landingContentVerticalOffset)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -251,7 +246,7 @@ struct TVSkylineSectionFeed: View {
         let rowLibraryId = libraryId(of: section)
         SectionRow(
             section: section,
-            onItemTap: { destinationContentId, item in onItemTap(destinationContentId, item, rowLibraryId) },
+            onItemTap: { item in onItemTap(item, rowLibraryId) },
             onExploreAll: onExploreAll.map { open in { open(section) } },
             onRemoveFromContinueWatching: onRemoveFromContinueWatching,
             onSetWatched: onSetWatched,
@@ -716,7 +711,6 @@ struct TVSkylineBackdrop: View {
 
 struct TVSkylineMarquee: View {
     let model: TVFocusMarqueeModel
-    let scale: TVFocusMarquee.Scale
 
     /// How long a card must hold focus before its description is translated
     /// on view, so rolling across a row starts no jobs.
@@ -725,8 +719,7 @@ struct TVSkylineMarquee: View {
     var body: some View {
         TVFocusMarquee(
             content: displayedContent,
-            enrichment: model.enrichment,
-            scale: scale
+            enrichment: model.enrichment
         )
         .task(id: translationRequest) {
             // Featured cards in `auto` mode only. The marquee has no

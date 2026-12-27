@@ -7,7 +7,7 @@
 //  are opaque JSON whose object keys (camelCase in
 //  `playback.subtitle_appearance`) must survive byte for byte, and
 //  `.convertFromSnakeCase` would also make a `"profile_id"` CodingKey silently
-//  miss. SettingValuesAPITests pins this.
+//  miss.
 //
 
 import Foundation

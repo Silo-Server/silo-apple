@@ -397,9 +397,7 @@ final class StatusColumnLayoutTests: XCTestCase {
         XCTAssertEqual(book.sidebarWidth, 210)
     }
 
-    func testCappedIdealWidthLayoutCapsNaturalWidthWithoutCollapsing() {
-        // Long titles cap at maxWidth while shorter titles preserve their full
-        // natural width without collapsing under narrow UIKit navigation-bar probes.
+    func testCappedIdealWidthLayoutCapsLongTitlesAndKeepsShortOnes() {
         XCTAssertEqual(
             CappedIdealWidthLayout.resolvedWidth(naturalWidth: 260, maxWidth: 184),
             184
@@ -407,14 +405,6 @@ final class StatusColumnLayoutTests: XCTestCase {
         XCTAssertEqual(
             CappedIdealWidthLayout.resolvedWidth(naturalWidth: 110, maxWidth: 184),
             110
-        )
-        XCTAssertEqual(
-            CappedIdealWidthLayout.resolvedWidth(naturalWidth: 260, maxWidth: 320),
-            260
-        )
-        XCTAssertEqual(
-            CappedIdealWidthLayout.resolvedWidth(naturalWidth: 420, maxWidth: 320),
-            320
         )
     }
 

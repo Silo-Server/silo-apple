@@ -92,22 +92,6 @@ final class ProfileLaunchPreferences {
         return state.rememberedByAccountID[localAccountID]
     }
 
-    func resolution(
-        forAccount localAccountID: String,
-        accountEpoch: String?,
-        hasStoredProfileToken: Bool,
-        knownProfileIDs: Set<String>? = nil,
-        now: Date = .now
-    ) -> ProfileLaunchResolution {
-        state.resolution(
-            forAccount: localAccountID,
-            accountEpoch: accountEpoch,
-            hasStoredProfileToken: hasStoredProfileToken,
-            knownProfileIDs: knownProfileIDs,
-            now: now
-        )
-    }
-
     func requiresSelectionAfterBackground(at now: Date = .now) -> Bool {
         state.requiresSelectionAfterBackground(at: now)
     }
@@ -338,7 +322,7 @@ final class ProfileLaunchPreferences {
 
 #if os(iOS)
 extension ProfileLaunchPreferences {
-    /// A channel started or stopped, perhaps with the app in the background,
+    /// A channel, or a title on an AirPlay TV, started or stopped, perhaps with the app in the background,
     /// where views do not hear of it. Time spent playing is not time away.
     @MainActor
     func noteChannelPlayback(isPlaying: Bool) {

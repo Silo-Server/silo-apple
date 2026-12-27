@@ -55,7 +55,7 @@ final class RequestsScreensCloseTests: XCTestCase {
         XCTAssertTrue(store.showsEntry)
         XCTAssertFalse(store.isEnabled)
         let initial = Task { await store.ensureAccess() }
-        while resume == nil { await Task.yield() }
+        guard await eventually({ resume != nil }) else { return XCTFail("the access check never started") }
         let duplicate = Task { await store.ensureAccess() }
         await Task.yield()
         XCTAssertEqual(calls, 1)
@@ -125,7 +125,7 @@ final class RequestsScreensCloseTests: XCTestCase {
         }
         store.select(owner, hint: false)
         let task = Task { await store.ensureAccess() }
-        while resume == nil { await Task.yield() }
+        guard await eventually({ resume != nil }) else { return XCTFail("the access check never started") }
         let removal = AccountLocalData.beginRemoval(serverId: "s", localAccountId: "a")
         let other = HTTPRequestIdentity(serverId: "s", serverURL: "https://test.invalid",
                                         profileId: "p", clientFamily: "ios", localAccountId: "b")
@@ -256,7 +256,7 @@ final class RequestsScreensCloseTests: XCTestCase {
             return Self.status(available: true)
         })
         let older = Task { await store.refresh() }
-        while parked == nil { await Task.yield() }
+        guard await eventually({ parked != nil }) else { return XCTFail("the older probe never started") }
 
         await store.refresh()
         XCTAssertTrue(store.isKnownUnavailable)
@@ -276,7 +276,7 @@ final class RequestsScreensCloseTests: XCTestCase {
             return Self.status(available: false)
         })
         let older = Task { await store.refresh() }
-        while parked == nil { await Task.yield() }
+        guard await eventually({ parked != nil }) else { return XCTFail("the older probe never started") }
 
         await store.refresh()
         XCTAssertFalse(store.isResolved)
@@ -399,6 +399,20 @@ final class SessionConfigurationTests: XCTestCase {
         XCTAssertTrue(watch.isWatchStateChange(profileID: "a"))
         XCTAssertFalse(watch.isWatchStateChange(profileID: "b"))
         XCTAssertNil(watch.setting(profileID: "a"))
+    }
+
+    func testLiveTVFramesThatCanChangeAccess() throws {
+        func changes(_ payload: String) throws -> Bool {
+            try JSONDecoder().decode(HomeWatchStateRealtime.Frame.self, from: Data(payload.utf8)).isLiveTVChange
+        }
+        XCTAssertTrue(try changes(#"{"type":"snapshot","channel":"tv","data":{"lineup_revision":"a"}}"#))
+        XCTAssertTrue(try changes(#"{"type":"snapshot","channel":"tv","data":null}"#))
+        XCTAssertTrue(try changes(#"{"type":"event","channel":"tv","event":"tv.guide_changed","data":null}"#))
+        XCTAssertTrue(try changes(
+            #"{"type":"event","channel":"tv","event":"tv.collections_changed","data":{"lineup_revision":"a"}}"#))
+        XCTAssertFalse(try changes(
+            #"{"type":"event","channel":"tv","event":"tv.session_ended","data":{"session_id":"s"}}"#))
+        XCTAssertFalse(try changes(#"{"type":"snapshot","channel":"user_state","data":null}"#))
     }
 
     func testChangesInvalidateDependentDataWithoutRestartingUnrelatedWork() {

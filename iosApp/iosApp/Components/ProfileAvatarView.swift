@@ -45,7 +45,7 @@ struct ProfileAvatarView: View {
     private var fallbackAvatar: some View {
         if let displayAvatar = displayAvatarText {
             Text(displayAvatar)
-                .font(.system(size: fontSize))
+                .font(.system(size: size * 0.45))
         } else if !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             Text(String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1)).uppercased())
                 .font(.system(size: size * 0.34, weight: .semibold))
@@ -83,9 +83,5 @@ struct ProfileAvatarView: View {
         }
 
         return ProfileAvatarResolver.imageURL(for: trimmedAvatar)
-    }
-
-    private var fontSize: CGFloat {
-        size * 0.45
     }
 }

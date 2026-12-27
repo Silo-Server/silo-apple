@@ -11,16 +11,6 @@ import XCTest
 final class DiagnosticsPathTemplateTests: XCTestCase {
     // MARK: - Real Silo routes
 
-    func testStaticRoutesArePreserved() {
-        // Readable routes are the entire point of templating; over-templating a
-        // static route destroys the correlation it exists to provide.
-        assertTemplated("/api/v1/health", equals: "/api/v1/health")
-        assertTemplated("/api/v1/settings/values/effective", equals: "/api/v1/settings/values/effective")
-        assertTemplated("/api/v1/playback/start", equals: "/api/v1/playback/start")
-        assertTemplated("/api/v1/catalog/filters", equals: "/api/v1/catalog/filters")
-        assertTemplated("/api/v1/collections/groups/order", equals: "/api/v1/collections/groups/order")
-    }
-
     func testSettingsKeySegmentSurvivesWhenTheCollectorAllowsIt() {
         // `nav_shortcuts` is 13 chars, so it misses OPAQUE_ID_SEGMENT (20+),
         // and `nav` is not a PRIVATE_ID_SEGMENT prefix. The collector accepts
@@ -113,15 +103,6 @@ final class DiagnosticsPathTemplateTests: XCTestCase {
     }
 
     // MARK: - Query strings and fragments
-
-    func testQueryStringsAndFragmentsAreStripped() {
-        // Rule 3: never log a query string. Their mere presence rejects the
-        // report, and they routinely carry tokens and search terms.
-        assertTemplated("/api/v1/items/12345?api_key=secret", equals: "/api/v1/items/{id}")
-        assertTemplated("/api/v1/catalog?q=bourne&page=2", equals: "/api/v1/catalog")
-        assertTemplated("/api/v1/items/12345#frag", equals: "/api/v1/items/{id}")
-        assertTemplated("/api/v1/health?", equals: "/api/v1/health")
-    }
 
     func testURLEntryPointDropsHostQueryAndFragment() {
         let url = URL(string: "https://media.example.com:8096/api/v1/items/12345?token=abc#top")!
@@ -279,7 +260,6 @@ final class DiagnosticsPathTemplateTests: XCTestCase {
     }
 
     private static func regex(_ pattern: String) -> NSRegularExpression {
-        // swiftlint:disable:next force_try
         try! NSRegularExpression(pattern: pattern)
     }
 

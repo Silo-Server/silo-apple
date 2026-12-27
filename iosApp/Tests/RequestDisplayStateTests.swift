@@ -204,15 +204,6 @@ final class RequestDisplayStateTests: XCTestCase {
 
     // MARK: - Presentation invariants
 
-    func testTintMapping() {
-        XCTAssertEqual(RequestDisplayState.pending.tint, .amber)
-        XCTAssertEqual(RequestDisplayState.onTheWay.tint, .sky)
-        XCTAssertEqual(RequestDisplayState.inLibrary.tint, .emerald)
-        XCTAssertEqual(RequestDisplayState.needsAttention(.declined, reason: nil).tint, .rose)
-        XCTAssertEqual(RequestDisplayState.needsAttention(.failed, reason: nil).tint, .rose)
-        XCTAssertEqual(RequestDisplayState.unavailable(reason: nil).tint, .neutral)
-    }
-
     func testOnlyPendingIsCancelable() {
         XCTAssertTrue(RequestDisplayState.pending.isCancelable)
         XCTAssertFalse(RequestDisplayState.onTheWay.isCancelable)

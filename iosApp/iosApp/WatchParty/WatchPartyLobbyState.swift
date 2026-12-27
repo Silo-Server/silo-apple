@@ -23,6 +23,10 @@ struct WatchPartySelectedItem: Equatable, Sendable {
     let backdropUrl: String?
     let backdropThumbhash: String?
     let backdropIsEpisodeStill: Bool?
+    /// Artwork already on screen, shown while `backdropUrl` loads: on Apple
+    /// TV 4K the room's file is larger than the one a page drew before. A
+    /// preview names its series' backdrop here, never an episode's still.
+    private(set) var standInBackdropUrl: String?
     var episodeWatchState: EpisodeWatchState?
     let year: Int?
     let runtimeMinutes: Int?
@@ -81,7 +85,7 @@ struct WatchPartySelectedItem: Equatable, Sendable {
          suggestionSubtitle: String? = nil, posterUrl: String?, posterThumbhash: String? = nil, backdropUrl: String?, backdropThumbhash: String? = nil,
          year: Int? = nil, runtimeMinutes: Int? = nil, overview: String? = nil,
          posterIsEpisodeStill: Bool? = nil, backdropIsEpisodeStill: Bool? = nil,
-         episodeWatchState: EpisodeWatchState? = nil) {
+         standInBackdropUrl: String? = nil, episodeWatchState: EpisodeWatchState? = nil) {
         self.contentId = contentId
         self.type = type
         self.title = title
@@ -93,12 +97,21 @@ struct WatchPartySelectedItem: Equatable, Sendable {
         self.backdropUrl = backdropUrl
         self.backdropThumbhash = backdropThumbhash
         self.backdropIsEpisodeStill = backdropIsEpisodeStill
+        self.standInBackdropUrl = standInBackdropUrl
         self.episodeWatchState = SiloMediaType.isEpisode(type) ? (episodeWatchState ?? EpisodeWatchState(played: false)) : nil
         self.year = year
         self.runtimeMinutes = runtimeMinutes
         contentRating = nil
         qualityChips = []
         self.overview = overview
+    }
+
+    mutating func keepBackdrop(of preview: WatchPartySelectedItem) {
+        guard preview.contentId == contentId else { return }
+        // Spoiler protection blurs what `backdropIsEpisodeStill` describes, so
+        // an episode's still can't stand in for artwork that isn't one.
+        let isProtectedAlike = episodeWatchState == nil || preview.backdropIsEpisodeStill == backdropIsEpisodeStill
+        standInBackdropUrl = isProtectedAlike ? preview.backdropUrl : preview.standInBackdropUrl
     }
 
     func hidesPoster(with spoilers: EpisodeSpoilerSettings) -> Bool {

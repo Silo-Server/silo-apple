@@ -1,4 +1,3 @@
-#if os(macOS)
 import AppKit
 import SwiftUI
 
@@ -46,4 +45,3 @@ enum MacBackGesture {
             && modifiers.intersection([.command, .control, .option, .shift]) == .command
     }
 }
-#endif

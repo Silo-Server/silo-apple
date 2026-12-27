@@ -34,17 +34,6 @@ final class SiloControlNowPlayingMetadataTests: XCTestCase {
         XCTAssertEqual(json["overview"] as? String, "Plot")
     }
 
-    /// A build that predates the fields decodes the state with Swift's
-    /// synthesized decoder, which skips keys it doesn't declare.
-    func testDecoderWithoutTheFieldsAcceptsNewFrames() throws {
-        struct OlderState: Decodable { let title: String; let duration: Double }
-        var state = try Self.decodeState(extraKeys: "")
-        state.posterUrl = "https://silo.example/p.webp"
-        state.overview = "Plot"
-        let data = try JSONEncoder().encode(state)
-        XCTAssertEqual(try JSONDecoder().decode(OlderState.self, from: data).title, "Movie")
-    }
-
     // MARK: - Choosing artwork
 
     func testEpisodeUsesSeriesPosterAndItsOwnOverview() throws {

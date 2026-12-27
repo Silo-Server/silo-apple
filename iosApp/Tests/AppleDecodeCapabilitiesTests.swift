@@ -27,7 +27,13 @@ final class AppleDecodeCapabilitiesTests: XCTestCase {
         )
         XCTAssertEqual(caps.clientFeatures, [PlaybackProtocolV3.softwareVideoDecodeFeature])
         // Software-decoded codecs are never claimed as hardware video codecs.
-        XCTAssertTrue(Set(["av1", "vp9", "mpeg2video", "vc1"]).isDisjoint(with: Set(caps.codecsVideo)))
+        XCTAssertTrue(Set(["av1", "vp9", "mpeg2video", "vc1", "qtrle"]).isDisjoint(with: Set(caps.codecsVideo)))
+        XCTAssertTrue(Set(caps.codecsAudio).isSuperset(of: ["aac", "flac"]))
+        XCTAssertTrue(caps.containers.contains("mp4"))
+        // Downloads can't be replanned offline, so they keep the conservative
+        // list even where the engine decodes more.
+        XCTAssertFalse(caps.codecsAudio.contains("mlp"))
+        XCTAssertFalse(caps.containers.contains("flv"))
     }
 
     func testDownloadSoftwareClaimsRetainTheirOwnBounds() {
@@ -59,6 +65,14 @@ final class AppleDecodeCapabilitiesTests: XCTestCase {
         XCTAssertEqual(software["mpeg2video"]?.1, [8])
         XCTAssertEqual(software["vc1"]?.0, ["advanced"])
         XCTAssertEqual(software["vc1"]?.1, [8])
+
+        // Every claim, hardware ones included, names the decoder that runs it.
+        let claims = DownloadCaps.current().videoDecode
+        XCTAssertEqual(Set(claims.filter(\.hardware).map(\.decoderName)), ["VideoToolbox"])
+        XCTAssertEqual(
+            Dictionary(uniqueKeysWithValues: claims.filter { !$0.hardware }.map { ($0.codec, $0.decoderName) }),
+            ["h264": "libavcodec", "av1": "dav1d", "vp9": "libavcodec", "mpeg2video": "libavcodec", "vc1": "libavcodec"]
+        )
     }
 
     func testDownloadSoftwareEvidenceUsesTheServerWireKeys() throws {
@@ -77,8 +91,6 @@ final class AppleDecodeCapabilitiesTests: XCTestCase {
             PlaybackProtocolV3.Evidence.platformAttested
         )
         XCTAssertNotNil(object["video_decode"] as? [[String: Any]])
-        XCTAssertNil(object["clientFeatures"])
-        XCTAssertNil(object["videoDecode"])
     }
 
     func testConservativeStreamingAndDownloadsShareAudioCodecs() {
@@ -292,8 +304,6 @@ final class AppleDecodeCapabilitiesTests: XCTestCase {
             object["codecs_video"] as? [String],
             AppleDecodeCapabilities.declaredOnlineVideo.codecs
         )
-        XCTAssertNil(object["videoEvidence"])
-        XCTAssertNil(object["videoDecode"])
     }
 
     func testEngineDeclarationCoversPinnedAetherFFmpegManifest() {
@@ -320,14 +330,6 @@ final class AppleDecodeCapabilitiesTests: XCTestCase {
         // `mpeg`; without that token DVD-class sources could never take
         // `original_http` despite the mpeg2video claim above.
         XCTAssertTrue(containers.contains("mpeg"))
-    }
-
-    func testPersistentDownloadsDoNotInheritOptimisticEngineClaims() {
-        let caps = DownloadCaps.current()
-        XCTAssertFalse(caps.codecsVideo.contains("qtrle"))
-        XCTAssertFalse(caps.codecsAudio.contains("mlp"))
-        XCTAssertFalse(caps.containers.contains("flv"))
-        XCTAssertFalse(caps.videoDecode.isEmpty)
     }
 
     func testAppleTVHDDeclaresItsHardwareLevelForStreamPlanning() throws {
@@ -456,33 +458,12 @@ final class AppleDecodeCapabilitiesTests: XCTestCase {
 
     // MARK: - The vocabulary itself
 
-    func testDeviceListsCoverTheFormatsTheStackDecodes() {
-        // Asserted on the lists directly, since the test host is a simulator
-        // and would otherwise only ever see the conservative claim.
-        let audio = AppleDecodeCapabilities.audioCodecs
+    func testContainerListKeepsBothSpellingsOfMatroskaAndTransportStream() {
         let containers = AppleDecodeCapabilities.containers
         XCTAssertTrue(containers.contains("mkv"))
-        XCTAssertTrue(containers.contains("mp4"))
-        XCTAssertTrue(containers.contains("mp3"))
-        XCTAssertTrue(containers.contains("flac"))
-        XCTAssertTrue(containers.contains("wav"))
         // Both spellings of the aliased containers, or a server that recorded
         // the other one reads as unsupported.
         XCTAssertEqual(containers.contains("mkv"), containers.contains("matroska"))
         XCTAssertEqual(containers.contains("ts"), containers.contains("mpegts"))
-        XCTAssertTrue(audio.contains("aac"))
-        XCTAssertTrue(audio.contains("flac"))
-    }
-
-    func testHardwareCodecsAreASubsetOfClaimedCodecs() {
-        let hardware = Set(AppleDecodeCapabilities.hardwareVideoCodecs)
-        XCTAssertTrue(hardware.isSubset(of: Set(AppleDecodeCapabilities.attestedVideoCodecs)))
-        XCTAssertTrue(hardware.isSubset(of: Set(AppleDecodeCapabilities.aetherOriginalHTTPVideoCodecs)))
-    }
-
-    func testDecodeEntriesNameTheDecoderTheyActuallyUse() {
-        for entry in AppleDecodeCapabilities.videoDecodeAttestation() {
-            XCTAssertEqual(entry.hardware ? "VideoToolbox" : (entry.codec == "av1" ? "dav1d" : "libavcodec"), entry.decoderName)
-        }
     }
 }

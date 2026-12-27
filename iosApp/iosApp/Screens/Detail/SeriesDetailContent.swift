@@ -960,7 +960,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                 detailsSection
                     .padding(.horizontal, SiloTheme.safePadding)
             }
-            similarSection
+            PhoneSimilarRail(contentId: detail.contentId, onSelect: onNavigateToItem)
             PhoneMediaInfoSection(
                 version: mediaInfoVersion, episode: nextUpEpisode, episodeLabels: detail.episodeLabels,
                 isExpanded: $showsMediaInfo
@@ -995,15 +995,6 @@ struct SeriesDetailContent<BelowOverview: View>: View {
         if !entries.isEmpty {
             PhoneTrailersSection(entries: entries, onPlayExtra: onPlayExtra)
         }
-    }
-
-    private var similarSection: some View {
-        // Header lives inside the rail so it disappears with the cards when
-        // recommendations are disabled or empty.
-        PhoneSimilarRail(
-            contentId: detail.contentId,
-            onSelect: onNavigateToItem
-        )
     }
 
     // MARK: - Episodes

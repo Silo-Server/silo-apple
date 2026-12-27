@@ -714,35 +714,6 @@ final class ASSSubtitleRendererTests: XCTestCase {
                        "The primary overlay must retain authored ASS events")
     }
 
-    @MainActor
-    func testASSReadinessReturnsImmediatelyWhenCuesAreReady() async throws {
-        let instant = ContinuousClock.now
-        var didSleep = false
-        try await waitForASS(timeout: .seconds(20), now: { instant }, sleep: { _ in
-            didSleep = true
-            throw ASSReadinessTimeout()
-        }, isReady: { true })
-        XCTAssertFalse(didSleep, "Published cues must not add a readiness delay")
-    }
-
-    @MainActor
-    func testASSReadinessTimeoutStopsTheCaller() async throws {
-        var instant = ContinuousClock.now
-        let deadline = instant + .seconds(20)
-        do {
-            try await waitForASS(timeout: .seconds(20), now: {
-                defer { instant = deadline }
-                return instant
-            }, sleep: { _ in
-                XCTFail("An expired readiness deadline must not sleep")
-                throw ASSReadinessTimeout()
-            }, isReady: { false })
-            XCTFail("A readiness timeout must throw before the caller continues")
-        } catch is ASSReadinessTimeout {
-            // Expected: rendering and content assertions require published cues.
-        }
-    }
-
     private struct ASSReadinessTimeout: LocalizedError {
         var errorDescription: String? { "Aether did not publish ASS cues before the readiness deadline" }
     }

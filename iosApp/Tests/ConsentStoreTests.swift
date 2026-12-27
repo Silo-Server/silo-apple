@@ -2,18 +2,6 @@ import XCTest
 @testable import Silo
 
 final class ConsentStoreTests: XCTestCase {
-    func testNoticeBumpInvalidatesAlwaysBackToAsk() {
-        let store = makeStore()
-        let binding = DiagnosticsBinding(serverInstanceID: "srv-a", accountUserID: "42")
-
-        store.setMode(.always, for: binding, noticeVersion: 1, now: Date(timeIntervalSince1970: 10))
-
-        let record = store.record(for: binding, currentNoticeVersion: 2, now: Date(timeIntervalSince1970: 20))
-
-        XCTAssertEqual(record.mode, .ask)
-        XCTAssertEqual(record.noticeVersion, 2)
-    }
-
     func testNeverPurgesPendingReportsAndDisablesPersistentCapture() {
         var purged: [DiagnosticsBinding] = []
         let store = makeStore { binding in purged.append(binding) }

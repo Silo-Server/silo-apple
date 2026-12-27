@@ -52,7 +52,9 @@ done
   printf ',{"name":"not_selected"}]}\n'
 } > "$fixtures/index.json"
 printf '{"title":"fixtures"}\n' > "$server/contracts/api/v2/fixtures.schema.json"
-printf '{"title":"manifest"}\n' > "$server/docs/design/schemas/client-diagnostics/v1/manifest.schema.json"
+diagnostics="$server/docs/design/schemas/client-diagnostics/v1"
+printf '{"title":"registry"}\n' > "$diagnostics/attr-registry.json"
+printf '{"title":"manifest"}\n' > "$diagnostics/manifest.schema.json"
 base="$(commit base)"
 
 # Must fail and leave the fixture directory exactly as it was.
@@ -99,6 +101,11 @@ ok "SOURCE lists exactly the AUTHORED fixtures as client-authored"
 [ "$(jq '.fixtures | length' "$dest/index.json")" -eq "$(printf '%s\n' "$selected" | grep -c .)" ] \
   || fail "index.json is not filtered to SELECTED"
 ok "filters index.json to SELECTED"
+diag_dest="$apple/iosApp/Tests/Fixtures/DiagnosticsContract"
+cmp -s "$diagnostics/attr-registry.json" "$diag_dest/attr-registry.json" || fail "the attribute registry was not vendored"
+[ ! -e "$diag_dest/manifest.schema.json" ] || fail "a diagnostics JSON Schema was vendored"
+! grep -q 'schema\.json$' "$diag_dest/SOURCE" || fail "the diagnostics SOURCE lists a JSON Schema"
+ok "vendors the diagnostics contract without its JSON Schemas"
 
 printf '{}\n' > "$fixtures/$first_authored.json"
 shadowing="$(commit "publish $first_authored")"

@@ -34,6 +34,9 @@ struct PlaybackV2SessionAuthority: Sendable {
         if prepared.route?.usesGateway == true {
             return StreamRequest.gateway(rawURL: rawURL, serverURL: current.account.serverURL, capturedAuth: current)
         }
+        if prepared.isForReceiver {
+            return StreamRequest.receiver(rawURL: rawURL, serverURL: current.account.serverURL, capturedAuth: current)
+        }
         return StreamRequest.resolve(
             rawURL: rawURL, serverURL: current.account.serverURL,
             additionalHeaders: prepared.plan.stream.headers, accessToken: current.accessToken,

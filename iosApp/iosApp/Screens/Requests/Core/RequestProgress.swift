@@ -41,7 +41,7 @@ struct RequestProgress: Equatable {
 
     // MARK: - Derivation
 
-    /// From a full request record: My Requests, the hub strip, admin rows.
+    /// From a full request record: My Requests and the hub strip.
     init(record: MediaRequest) {
         self.init(
             display: RequestDisplayState(record: record),

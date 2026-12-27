@@ -22,11 +22,6 @@ enum PlaybackResumePoint {
 /// (`BookDetailPresentation`) route Resume / Play Again through these rules.
 enum AudiobookProgress {
 
-    /// The meaningful resume point, or nil when Resume should be suppressed.
-    static func resumePosition(position: Double?, totalDuration: Double) -> Double? {
-        PlaybackResumePoint.position(position, duration: totalDuration)
-    }
-
     /// Where the player opens a book saved at `position`: there, unless that
     /// is within 5 s of the (known, positive) end, which starts it over.
     static func playerStartPosition(_ position: Double, totalDuration: Double) -> Double {

@@ -1,8 +1,6 @@
 import SwiftUI
 #if os(iOS) || os(tvOS)
 import UIKit
-#elseif os(macOS)
-import AppKit
 #endif
 
 #if os(macOS)
@@ -317,8 +315,6 @@ struct MainTabView: View {
                     AudioFullPlayerView()
                         .frame(minWidth: 440, minHeight: 620)
                 }
-            #else
-            EmptyView()
             #endif
         }
         #if os(iOS)
@@ -470,6 +466,7 @@ struct MainTabView: View {
         .modifier(AudioPlayerPresentationModifier(router: router))
         .modifier(PlayerPresentationModifier(router: router))
         .modifier(LiveTVPlayerHost(router: router))
+        .modifier(AirPlayPlaybackHost())
         .modifier(ItemDetailPresentationModifier(router: router, zoomNamespace: detailZoomNamespace))
         .onGeometryChange(for: CGSize.self) { proxy in
             CGSize(width: proxy.size.width.rounded(), height: proxy.size.height.rounded())
@@ -561,6 +558,8 @@ struct MainTabView: View {
         router.pendingReplaceRemotePlayback = nil
         router.pendingOfflinePlayChoice = nil
         router.presentedPlayer = nil
+        router.cancelAddProfile()
+        router.isProfileSwitcherPresented = false
         audioStore.dismissFullPlayer()
         siloControl.hideRemoteControl()
         router.dismissItemDetail()
@@ -679,9 +678,6 @@ struct MainTabView: View {
         visibleRoutesOnActiveTab: [Route],
         visibleDestinations: [MainTabDestination]
     ) -> (destination: MainTabDestinationID, separatorRoute: Route, prefixCount: Int)? {
-        // Handle Search or Requests opened directly via the compact toolbar on
-        // any core tab: pick the topmost `.search` or `.requestsHub` route whose
-        // dedicated sidebar tab is visible at regular width.
         for (index, route) in visibleRoutesOnActiveTab.enumerated().reversed() {
             let target: MainTabDestinationID?
             switch route {
@@ -775,8 +771,6 @@ struct MainTabView: View {
             return all
         }
         return tabs
-        #else
-        projectedDestinations
         #endif
     }
 
@@ -1113,13 +1107,6 @@ struct MainTabView: View {
 
         case .requests:
             RequestsHubView(onBack: { currentDestinationID = .app(.home) })
-
-        case .settings:
-            SettingsView()
-
-        case .switchProfile, .switchServer:
-            // tvOS-only sidebar shortcuts; filtered out of iOS visibleCases.
-            EmptyView()
         }
     }
 

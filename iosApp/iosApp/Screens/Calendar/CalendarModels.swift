@@ -64,7 +64,6 @@ struct CalendarEvent: Codable, Identifiable {
     let airDate: String?
     let airTime: String?
     let airAt: String?
-    let airTimezone: String?
     let localAirDate: String?
     @ArtworkURL var posterUrl: String?
     let posterThumbhash: String?

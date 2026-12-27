@@ -139,6 +139,7 @@ struct SiloControlRemoteView: View {
             pending: controller.pendingLaunch,
             resolvedPoster: artwork.posterSlot,
             resolvedBackdrop: artwork.backdropSlot,
+            resolvedTilePoster: artwork.tilePosterSlot,
             resolvedAspectRatio: artwork.posterAspectRatio,
             resolvedMatchesContent: artworkMatchesDisplayedContent
         )
@@ -375,6 +376,26 @@ struct SiloControlRemoteView: View {
     }
 }
 
+/// The TV can offer either choice alone and in either order. Only a live
+/// play_next offer can advance from this panel, even if a next title is known.
+struct RemoteNextUp {
+    let title: String?
+    let seconds: Int?
+    let play: SiloControlCommand
+    let keepWatching: SiloControlCommand?
+
+    init?(actions: [SiloControlContextAction], title: String?) {
+        guard let next = actions.first(where: { $0.name == "play_next" }) else { return nil }
+        let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.title = trimmed?.isEmpty == false ? trimmed : nil
+        seconds = next.remainingSeconds.flatMap { $0 > 0 ? $0 : nil }
+        play = SiloControlCommand(name: .contextAction, value: next.id)
+        keepWatching = actions.first { $0.name == "keep_watching" }.map {
+            SiloControlCommand(name: .contextAction, value: $0.id)
+        }
+    }
+}
+
 /// Pure presentational now-playing layout — no controller dependency, so it
 /// previews and tests cleanly with mock `SiloControlPlaybackState`.
 struct RemoteNowPlayingContent: View {
@@ -402,6 +423,8 @@ struct RemoteNowPlayingContent: View {
     let onSetMuted: (Bool) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.locale) private var locale
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var scrubPreview: Double?
     @State private var scrubSettleTask: Task<Void, Never>?
     @State private var volumePreview: Double?
@@ -442,8 +465,17 @@ struct RemoteNowPlayingContent: View {
             if Self.splits(proxy.size, isPhoneIdiom: UIDevice.current.userInterfaceIdiom == .phone) {
                 splitLayout(in: proxy.size)
             } else {
-                stackedLayout
+                stackedLayout(in: proxy.size)
             }
+        }
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                playingOnPill
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .siloHorizontalOnlyAxis()
+            .siloHiddenToolbarBackground()
         }
         .animation(transitionAnimation, value: isTransitioning)
         .animation(transitionAnimation, value: activeContentId)
@@ -469,22 +501,46 @@ struct RemoteNowPlayingContent: View {
         posterAspectRatio > 0 ? posterAspectRatio : (2.0 / 3.0)
     }
 
-    private var stackedLayout: some View {
-        VStack(spacing: 0) {
-            artwork(maxWidth: nil, maxHeight: 300, cornerRadius: 16)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .overlay(alignment: .bottom) { contextualActions }
-                .padding(.vertical, 12)
-            titleBlock(alignment: .center)
-            playingOnPill.padding(.top, 10)
-            scrubber.padding(.top, 24)
-            transport.padding(.top, 20)
-            volumeRow(fullWidth: false).padding(.top, 20)
-            secondaryControls(inGlassDock: false).padding(.top, 20)
-            errorRow
+    private var nextUp: RemoteNextUp? {
+        guard !isTransitioning, let state else { return nil }
+        return RemoteNextUp(actions: state.contextActions ?? [], title: state.nextEpisodeTitle)
+    }
+
+    private func stackedLayout(in size: CGSize) -> some View {
+        let compact = size.height < 680
+        return ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: 0) {
+                artworkArea(maxWidth: nil, maxHeight: 300, cornerRadius: 16)
+                    .padding(.vertical, compact ? 6 : 12)
+                titleBlock(alignment: .center)
+                if let nextUp {
+                    nextUpPanel(nextUp)
+                        .padding(.top, compact ? 10 : 18)
+                }
+                scrubber.padding(.top, compact ? 12 : 24)
+                transport.padding(.top, compact ? 12 : 20)
+                volumeRow(fullWidth: false).padding(.top, compact ? 12 : 20)
+                secondaryControls(inGlassDock: false).padding(.top, compact ? 12 : 20)
+                errorRow
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 12)
+            .frame(minHeight: size.height)
         }
-        .padding(.horizontal, 24)
-        .padding(.bottom, 12)
+        .scrollBounceBehavior(.basedOnSize)
+    }
+
+    // The artwork takes the space left above the controls. Keeping its ideal
+    // height small lets the console scroll only when the controls need it.
+    private func artworkArea(maxWidth: CGFloat?, maxHeight: CGFloat, cornerRadius: CGFloat) -> some View {
+        Color.clear
+            .frame(minHeight: 72)
+            .overlay {
+                artwork(maxWidth: maxWidth, maxHeight: maxHeight, cornerRadius: cornerRadius)
+            }
+            .overlay(alignment: .bottom) {
+                if nextUp == nil { contextualActions }
+            }
     }
 
     private func splitLayout(in size: CGSize) -> some View {
@@ -506,13 +562,23 @@ struct RemoteNowPlayingContent: View {
         }
 
         return HStack(alignment: .center, spacing: columnSpacing) {
-            artwork(
-                maxWidth: artMaxWidth,
-                maxHeight: artMaxHeight,
-                cornerRadius: isCompactHeight ? 16 : 22
-            )
-            .frame(maxWidth: isNarrowLandscape ? artMaxWidth : .infinity, maxHeight: .infinity)
-            .overlay(alignment: .bottom) { contextualActions }
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 12) {
+                    artworkArea(
+                        maxWidth: artMaxWidth,
+                        maxHeight: artMaxHeight,
+                        cornerRadius: isCompactHeight ? 16 : 22
+                    )
+                    if let nextUp { nextUpPanel(nextUp) }
+                }
+                .frame(minHeight: max(0, size.height - 2 * verticalPadding))
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            // Let the artwork shadow fade past the column edges, but keep
+            // scrolled content inside the vertical bounds of the remote.
+            .scrollClipDisabled()
+            .clipShape(Rectangle().scale(x: 2, y: 1))
+            .frame(maxWidth: isNarrowLandscape ? artMaxWidth : .infinity)
 
             ViewThatFits(in: .vertical) {
                 splitControlsConsole(compact: isCompactHeight)
@@ -532,9 +598,7 @@ struct RemoteNowPlayingContent: View {
 
     private func splitControlsConsole(compact: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            playingOnPill
             titleBlock(alignment: .leading)
-                .padding(.top, compact ? 6 : 10)
             scrubber
                 .padding(.top, compact ? 12 : 24)
             transport
@@ -600,6 +664,71 @@ struct RemoteNowPlayingContent: View {
         .scaleEffect(isTransitioning && !reduceMotion ? 0.97 : 1.0)
         .shadow(color: .black.opacity(0.45), radius: 24, y: 12)
         .frame(maxWidth: maxWidth, maxHeight: maxHeight)
+    }
+
+    private func nextUpPanel(_ prompt: RemoteNextUp) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        return VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Group {
+                    if let seconds = prompt.seconds {
+                        Label {
+                            Text(.watchPartyNextCountdown(LocaleFormat.integer(seconds, locale: locale)))
+                                .monospacedDigit()
+                        } icon: {
+                            Image(systemName: "timer")
+                        }
+                    } else {
+                        Text(.upNextHeading)
+                    }
+                }
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Color.siloOnSurface.opacity(0.8))
+                if let title = prompt.title {
+                    Text(verbatim: title)
+                        .font(.title3.weight(.semibold))
+                        .lineLimit(2)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            ViewThatFits(in: .horizontal) {
+                if dynamicTypeSize < .xxLarge {
+                    HStack(spacing: 10) { nextUpButtons(prompt) }
+                }
+                VStack(spacing: 8) { nextUpButtons(prompt) }
+            }
+            .font(.subheadline.weight(.semibold))
+            .buttonStyle(.plain)
+        }
+        .foregroundStyle(Color.siloOnSurface)
+        .padding(14)
+        .frame(maxWidth: 480, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(Color.white.opacity(0.08), in: shape)
+        .overlay { shape.strokeBorder(.white.opacity(0.12), lineWidth: 1) }
+    }
+
+    @ViewBuilder
+    private func nextUpButtons(_ prompt: RemoteNextUp) -> some View {
+        Button {
+            onCommand(prompt.play)
+        } label: {
+            Label(.watchPartyNextPlayNow, systemImage: "play.fill")
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .foregroundStyle(Color.siloBackground)
+                .background(Color.siloOnSurface, in: Capsule())
+        }
+        if let keepWatching = prompt.keepWatching {
+            Button {
+                onCommand(keepWatching)
+            } label: {
+                Text(.upNextKeepWatching)
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(.white.opacity(0.12), in: Capsule())
+            }
+        }
     }
 
     private var contextualActions: some View {
@@ -700,8 +829,10 @@ struct RemoteNowPlayingContent: View {
             }
             .transition(.opacity)
         } else if let onRooms {
-            SiloRemoteRoomsButton(
-                label: targetName.map { Text(.castPlayingOn($0)) } ?? Text(.remoteDevicesTitle), action: onRooms)
+            let label = targetName.map { Text(.castPlayingOn($0)) } ?? Text(.remoteDevicesTitle)
+            let shortLabel = targetName.map { Text(verbatim: $0) } ?? label
+            SiloRemoteRoomsButton(label: dynamicTypeSize >= .xLarge ? shortLabel : label, action: onRooms)
+                .accessibilityLabel(label)
                 .transition(.opacity)
         } else if let targetName, !targetName.isEmpty {
             HStack(spacing: 6) {

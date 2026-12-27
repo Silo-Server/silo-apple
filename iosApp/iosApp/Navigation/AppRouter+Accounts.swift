@@ -251,7 +251,8 @@ extension AppRouter {
     func beginAddProfile(allowsSeveral: Bool = false) {
         guard addProfileRequest == nil, authState == .authenticated else { return }
         let session = AccountScope.current
-        Task { @MainActor in
+        addProfileLookup?.cancel()
+        addProfileLookup = Task { @MainActor in
             // A fresh list, so a PIN set on another device is asked for; the
             // cached one when the server can't be reached.
             let cached: [UserProfile]? = ResponseCache.shared.get(CacheKey.profiles)
@@ -260,7 +261,7 @@ extension AppRouter {
             // or profile can have changed meanwhile. The list, and a cached
             // one above all, then belongs to the session that was replaced.
             // Add Profile can also have been chosen again and be on screen.
-            guard authState == .authenticated,
+            guard !Task.isCancelled, authState == .authenticated,
                   AddProfileRequest.mayProceed(
                       startedIn: session, now: AccountScope.current, onScreen: addProfileRequest
                   ) else { return }
@@ -277,6 +278,13 @@ extension AppRouter {
                 accountActionError = AppLanguage.string(.profilesErrorNoPrimaryCreate)
             }
         }
+    }
+
+    /// Closes Add Profile for a screen that opens in its place, also before
+    /// the form shows and after it was sent.
+    func cancelAddProfile() {
+        addProfileLookup?.cancel()
+        addProfileRequest = nil
     }
 
     /// Whether `request` is the one on screen. False once its prompt was
@@ -306,10 +314,12 @@ extension AppRouter {
     /// while the session the request was made in is still the one open,
     /// and not over an Add Profile request that came up meanwhile.
     func finishAddProfile(_ request: AddProfileRequest) {
+        // Search took the form's place while the server was creating.
+        guard isPresenting(request) else { return }
         closeAddProfile(request)
-        Task { @MainActor in
+        addProfileLookup = Task { @MainActor in
             let fresh = (try? await StartupContentPrefetcher.fetchProfiles()).map { Set($0.map(\.id)) }
-            guard authState == .authenticated,
+            guard !Task.isCancelled, authState == .authenticated,
                   AddProfileRequest.mayProceed(
                       startedIn: request.session, now: AccountScope.current, onScreen: addProfileRequest
                   ),
@@ -485,7 +495,7 @@ extension AppRouter {
             resetAfterServerResolution(to: .needsLogin)
             accountSignIn = AccountSignInRequest(serverId: serverId, username: account?.username,
                                                  renewingAccountId: localAccountId, returnsToChangeAccount: true)
-            loginNotice = .sessionExpired
+            showsSessionExpired = true
         }
     }
 
@@ -558,7 +568,7 @@ extension AppRouter {
             } else if request.renewingAccountId == nil {
                 await AccountSessions.verifyActiveAccountIfNeeded()
             }
-            loginNotice = nil
+            showsSessionExpired = false
             accountSignIn = request
             recordScreenBreadcrumb(target: "login", action: request.renewingAccountId == nil ? "addAccount" : "signInAgain")
             withoutStackCrossfade {

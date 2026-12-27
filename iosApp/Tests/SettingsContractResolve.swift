@@ -79,6 +79,9 @@ struct SettingsContractDefinition: Decodable {
     let persistence: String
     let resolutionOrder: [String]
     let valueSchema: SettingsContractValueSchema
+    /// Required, and never optional: a definition whose default is JSON null
+    /// (every nullable language tag, and playback.max_bitrate_kbps) must decode
+    /// to `.null`, and an omitted default must fail rather than become one.
     let defaultValue: SettingJSONValue
     let constrainedBy: SettingsContractConstraint?
     let suggestedOptions: String?
@@ -93,23 +96,6 @@ struct SettingsContractDefinition: Decodable {
         case constrainedBy = "constrained_by"
         case suggestedOptions = "suggested_options"
         case unsetLabel = "unset_label"
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        key = try container.decode(String.self, forKey: .key)
-        persistence = try container.decode(String.self, forKey: .persistence)
-        resolutionOrder = try container.decode([String].self, forKey: .resolutionOrder)
-        valueSchema = try container.decode(SettingsContractValueSchema.self, forKey: .valueSchema)
-        // Not `decodeIfPresent`: a definition whose default is JSON null — every
-        // nullable language tag, and playback.max_bitrate_kbps — must decode to
-        // `.null`, and an omitted default must fail rather than become one.
-        defaultValue = try container.decode(SettingJSONValue.self, forKey: .defaultValue)
-        constrainedBy = try container.decodeIfPresent(
-            SettingsContractConstraint.self, forKey: .constrainedBy
-        )
-        suggestedOptions = try container.decodeIfPresent(String.self, forKey: .suggestedOptions)
-        unsetLabel = try container.decodeIfPresent(String.self, forKey: .unsetLabel)
     }
 
     /// Server-stored settings. `client_local` ones never have server rows.
@@ -168,17 +154,6 @@ struct SettingsContractConstraint: Decodable, Equatable {
     enum CodingKeys: String, CodingKey {
         case policyInput = "policy_input"
         case constraint
-    }
-
-    init(policyInput: String, constraint: SettingConstraintKind) {
-        self.policyInput = policyInput
-        self.constraint = constraint
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        policyInput = try container.decode(String.self, forKey: .policyInput)
-        constraint = try container.decode(SettingConstraintKind.self, forKey: .constraint)
     }
 }
 

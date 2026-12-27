@@ -546,9 +546,9 @@ struct TVLoginView: View {
 
     @ViewBuilder
     private var sessionExpiredChip: some View {
-        if let notice = router.loginNotice {
+        if router.showsSessionExpired {
             MarqueeTVStatusChip(
-                text: notice.message(serverName: server.serverName),
+                text: AppLanguage.string(.signInExpired(server.serverName)),
                 systemImage: "exclamationmark.circle"
             )
             .padding(.bottom, 30)

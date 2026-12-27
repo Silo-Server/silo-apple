@@ -56,8 +56,10 @@ final class DownloadCapabilityAccessTests: XCTestCase {
     /// A copy cached before `state` and `allowed` were stored can't say the
     /// server offers downloads, so it shows nothing until the next read.
     func testACopyCachedWithoutStateShowsNothing() throws {
-        let cached = #"{"enabled":true,"downloadAllowed":false,"qualityPresets":[],"transcodeEnabled":false,"transcodeUserAllowed":false,"seasonDownload":false,"seriesMonitoring":false,"monitoringModes":[]}"#
-        let capability = try JSONDecoder().decode(DownloadCapability.self, from: Data(cached.utf8))
-        XCTAssertEqual(capability.access, .hidden)
+        for downloadAllowed in [false, true] {
+            let cached = #"{"enabled":true,"downloadAllowed":\#(downloadAllowed),"qualityPresets":[],"transcodeEnabled":false,"transcodeUserAllowed":false,"seasonDownload":false,"seriesMonitoring":false,"monitoringModes":[]}"#
+            let capability = try JSONDecoder().decode(DownloadCapability.self, from: Data(cached.utf8))
+            XCTAssertEqual(capability.access, .hidden, "downloadAllowed \(downloadAllowed)")
+        }
     }
 }

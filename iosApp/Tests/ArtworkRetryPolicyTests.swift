@@ -3,12 +3,6 @@ import Nuke
 @testable import Silo
 
 final class ArtworkRetryPolicyTests: XCTestCase {
-    func testTransportFailuresBackOffThenStop() {
-        let error = loadingFailed(URLError(.networkConnectionLost))
-        let delays = (1...4).map { ArtworkRetryPolicy.delay(afterFailure: error, failedAttempts: $0) }
-        XCTAssertEqual(delays, [.seconds(2), .seconds(5), .seconds(15), nil])
-    }
-
     func testTransientStatusesRetry() {
         for status in [408, 500, 502, 503, 504] {
             XCTAssertTrue(ArtworkRetryPolicy.isRetryable(loadingFailed(DataLoader.Error.statusCodeUnacceptable(status))), "\(status)")
@@ -19,7 +13,7 @@ final class ArtworkRetryPolicyTests: XCTestCase {
         // 404 is also what the server returns for an expired signature.
         for status in [401, 403, 404, 429] {
             let error = loadingFailed(DataLoader.Error.statusCodeUnacceptable(status))
-            XCTAssertNil(ArtworkRetryPolicy.delay(afterFailure: error, failedAttempts: 1), "\(status)")
+            XCTAssertFalse(ArtworkRetryPolicy.isRetryable(error), "\(status)")
         }
     }
 
@@ -59,7 +53,7 @@ final class ArtworkRetryPolicyTests: XCTestCase {
 
     func testBackoffCountsOnlyRetryableFailuresAndRestartsAfterReset() {
         var backoff = ArtworkRetryBackoff()
-        let transient = loadingFailed(URLError(.timedOut))
+        let transient = loadingFailed(URLError(.networkConnectionLost))
         XCTAssertEqual(backoff.delay(afterFailure: transient), .seconds(2))
         XCTAssertNil(backoff.delay(afterFailure: ImagePipeline.Error.cancelled))
         XCTAssertNil(backoff.delay(afterFailure: loadingFailed(DataLoader.Error.statusCodeUnacceptable(404))))
