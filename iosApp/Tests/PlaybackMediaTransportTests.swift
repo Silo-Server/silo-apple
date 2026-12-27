@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import XCTest
 @testable import Silo
@@ -406,7 +407,8 @@ final class PlaybackMediaTransportTests: XCTestCase {
     @MainActor
     private func playPlan(
         on model: PlayerViewModel, gateway: Bool = false, localRoute: LocalRoute? = nil,
-        accountSetTo path: DirectConnectionPath = .directOnly
+        accountSetTo path: DirectConnectionPath = .directOnly, forReceiver: Bool = false,
+        awaitingFirstFrame: Bool = false
     ) throws {
         let account = AccountSelection(serverId: "server-\(UUID().uuidString)", localAccountId: "local")
         DirectConnectionPathStore().set(path, for: account)
@@ -423,12 +425,14 @@ final class PlaybackMediaTransportTests: XCTestCase {
             planAttemptKey: plan.planAttemptKey, outputContextId: nil, serverFeatures: [], plan: plan,
             route: PlaybackPlanRoute(
                 id: UUID(), planID: plan.planId, usesGateway: gateway, mediaTransport: gateway ? .direct : .regular,
-                requiresHTTP11: false))
+                requiresHTTP11: false),
+            isForReceiver: forReceiver)
         model.installPlayingProtocolV3(
-            watchDetail: try watchDetail(), prepared: prepared, owner: owner, localRoute: localRoute)
+            watchDetail: try watchDetail(), prepared: prepared, owner: owner, localRoute: localRoute,
+            awaitingFirstFrame: awaitingFirstFrame)
         model.adoptBufferingPlan(prepared, sessionId: "session", activeQualityId: "auto")
-        // This fixture skips the first frame that normally clears the loading indicator.
-        model.isLoading = false
+        // Most fixtures skip the first frame that clears the loading indicator.
+        model.isLoading = awaitingFirstFrame
     }
 
     /// The device is set to Direct only while a plan from the saved address
@@ -467,6 +471,417 @@ final class PlaybackMediaTransportTests: XCTestCase {
             XCTAssertFalse(model.isLoading, name)
             XCTAssertNil(model.error, name)
         }
+    }
+
+    /// Picking an AirPlay receiver, and coming back from one, starts the
+    /// title again: the server fixes how a session's media URLs sign in.
+    @MainActor
+    func testTheStreamFollowsAnAirPlayReceiverBothWays() throws {
+        func follows(
+            playingOnReceiver: Bool, airPlayRoute: Bool, ended: Bool = false, stopped: Bool = false
+        ) throws -> Bool {
+            let model = PlayerViewModel()
+            defer { model.cleanup() }
+            model.lastLoadRequest = .init(
+                contentId: "title", preferredFileId: nil, preferredAudioTrackIndex: nil,
+                preferredSubtitleTrackIndex: nil, preferredSidecarSubtitleTrackId: nil, startFromBeginning: false)
+            try playPlan(on: model, gateway: !playingOnReceiver, accountSetTo: .automatic, forReceiver: playingOnReceiver)
+            model.hasReachedEndOfFile = ended
+            if stopped { model.leaveServerEndedSession(reason: .administrator) }
+            model.airPlayRouteID = { airPlayRoute ? "tv" : nil }
+            return model.followReceiver()
+        }
+        XCTAssertTrue(try follows(playingOnReceiver: false, airPlayRoute: true))
+        XCTAssertTrue(try follows(playingOnReceiver: true, airPlayRoute: false))
+        XCTAssertFalse(try follows(playingOnReceiver: true, airPlayRoute: true))
+        XCTAssertFalse(try follows(playingOnReceiver: false, airPlayRoute: false))
+        XCTAssertFalse(try follows(playingOnReceiver: false, airPlayRoute: true, ended: true))
+        XCTAssertFalse(try follows(playingOnReceiver: false, airPlayRoute: true, stopped: true),
+                       "a session an administrator ended stays ended")
+    }
+
+    @MainActor
+    func testChannelDoesNotHandOffOrTeachTheNextFilmThatTheTVIsASpeaker() throws {
+        let route = UUID().uuidString
+        let request = PlayerViewModel.LoadRequest(
+            contentId: "movie-1", preferredFileId: nil, preferredAudioTrackIndex: nil,
+            preferredSubtitleTrackIndex: nil, preferredSidecarSubtitleTrackId: nil, startFromBeginning: false)
+        let channel = PlayerViewModel()
+        defer { channel.cleanup() }
+        let session = LiveChannelSession(channelId: "channel", dependencies: .init(
+            tune: LiveTVTuneStub([{ nil }]).tune, isNotFound: { _ in false },
+            channel: { _ in nil }, neighbour: { _, _ in nil },
+            storedLastChannelId: { nil }, rememberChannel: { _ in }, noteAnswer: { _ in },
+            scheduler: LiveTVManualScheduler()
+        ))
+        channel.prepareLiveChannel(session: session)
+        channel.lastLoadRequest = request
+        channel.airPlayRouteID = { route }
+        XCTAssertFalse(channel.playsOnReceiver)
+        try playPlan(on: channel, accountSetTo: .automatic)
+        XCTAssertFalse(channel.supportsExternalPlayback)
+        XCTAssertFalse(channel.followReceiver())
+
+        // Even a stale receiver plan must not train the shared speaker cache.
+        try playPlan(on: channel, accountSetTo: .automatic, forReceiver: true)
+        channel.isPlaying = true
+        let start = ContinuousClock.now
+        channel.leaveReceiverStreamOnSpeaker(at: start)
+        channel.leaveReceiverStreamOnSpeaker(at: start + .seconds(5))
+        XCTAssertFalse(channel.isLoading)
+
+        let film = PlayerViewModel()
+        defer { film.cleanup() }
+        film.lastLoadRequest = request
+        film.airPlayRouteID = { route }
+        XCTAssertTrue(film.playsOnReceiver)
+        try playPlan(on: film, gateway: true, accountSetTo: .automatic)
+        XCTAssertTrue(film.supportsExternalPlayback)
+        XCTAssertTrue(film.followReceiver())
+    }
+
+    @MainActor
+    func testSpeakerDetectionNeedsFourSecondsOnOneRoute() throws {
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        try playPlan(on: model, accountSetTo: .automatic, forReceiver: true)
+        model.isPlaying = true
+        let first = UUID().uuidString, second = UUID().uuidString
+        let start = ContinuousClock.now
+        model.airPlayRouteID = { first }
+        model.leaveReceiverStreamOnSpeaker(at: start)
+        model.airPlayRouteID = { second }
+        model.leaveReceiverStreamOnSpeaker(at: start + .seconds(5))
+        XCTAssertTrue(model.playsOnReceiver)
+        model.leaveReceiverStreamOnSpeaker(at: start + .seconds(9))
+        XCTAssertFalse(model.playsOnReceiver)
+        model.airPlayRouteID = { first }
+        XCTAssertTrue(model.playsOnReceiver)
+    }
+
+    @MainActor
+    func testHandoffKeepsNextUpChoicesThroughTheReplacementFirstFrame() throws {
+        for onReceiver in [false, true] {
+            let model = PlayerViewModel()
+            defer { model.cleanup() }
+            model.lastLoadRequest = .init(
+                contentId: "movie-1", preferredFileId: nil, preferredAudioTrackIndex: nil,
+                preferredSubtitleTrackIndex: nil, preferredSidecarSubtitleTrackId: nil, startFromBeginning: false)
+            try playPlan(on: model, accountSetTo: .automatic, forReceiver: onReceiver)
+            let controller = model.aetherPlaybackController
+            let spec = try AetherLoadSpec(offlineURL: URL(fileURLWithPath: "/tmp/movie.mkv"), startPosition: 0, audioOnly: false)
+            controller.beginLoad(spec)
+            model.duration = 3_600
+            model.currentTime = 3_599
+            model.isPlaying = true
+            if onReceiver {
+                model.cancelNextUpAutoPlay()
+            } else {
+                XCTAssertTrue(model.keepWatchingCurrentEpisode())
+            }
+            let choices = model.viewerChoices
+            XCTAssertTrue(choices.nextUpAutoplayCancelled)
+            XCTAssertEqual(choices.nextUpPromptDismissed, !onReceiver)
+            model.airPlayRouteID = { onReceiver ? nil : "tv" }
+            XCTAssertTrue(model.followReceiver())
+            XCTAssertEqual(model.viewerChoices, choices)
+
+            let epoch = controller.beginLoad(spec)
+            try playPlan(on: model, accountSetTo: .automatic, forReceiver: !onReceiver, awaitingFirstFrame: true)
+            controller.onEvent?(.init(epoch: epoch, event: .firstFrame))
+            XCTAssertFalse(model.isLoading)
+            XCTAssertTrue(model.isLoadingNextUpOnDeck)
+            XCTAssertEqual(model.viewerChoices, choices)
+            if PlayerSettings.shared.nextUpPromptSeconds > 0 {
+                model.isLoadingNextUpOnDeck = false
+                controller.onEvent?(.init(epoch: epoch, event: .playerTime(3_599)))
+                XCTAssertEqual(model.viewerChoices, choices)
+                model.isLoadingNextUpOnDeck = true
+                controller.onEvent?(.init(epoch: epoch, event: .playerTime(3_599)))
+                XCTAssertEqual(model.viewerChoices, choices)
+                XCTAssertEqual(model.showNextUpScreen, onReceiver && PlayerSettings.shared.showsNextUp)
+            }
+
+            model.loadAndPlay(contentId: "movie-2", startFromBeginning: false)
+            XCTAssertFalse(model.viewerChoices.nextUpAutoplayCancelled)
+            XCTAssertFalse(model.viewerChoices.nextUpPromptDismissed)
+        }
+    }
+
+    /// The device does not see a receiver's stream arrive, so it must not
+    /// lower the quality of one that plays well, nor tell the server of
+    /// stalls that only this device's player had.
+    @MainActor
+    func testAReceiversStreamIsNotJudgedByThisDevicesConnection() throws {
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        let axes = model.settings.playbackQualityAxes(for: .metered)
+        try playPlan(on: model, accountSetTo: .automatic)
+        XCTAssertNotNil(model.bufferingQuality.runningSummary)
+        try playPlan(on: model, accountSetTo: .automatic, forReceiver: true)
+        XCTAssertNil(model.bufferingQuality.runningSummary)
+        XCTAssertEqual(model.replanForConnectionChange(axes), .unavailable)
+    }
+
+    /// The TV's own remote moves a receiver's clock without a seek here.
+    @MainActor
+    func testGoingBackOnTheTVMovesThePositionAndAStrayTickDoesNot() throws {
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        try playPlan(on: model, accountSetTo: .automatic, forReceiver: true)
+        XCTAssertFalse(model.receiverWentBack(to: 100), "one tick may be stray")
+        XCTAssertTrue(model.receiverWentBack(to: 101))
+        XCTAssertFalse(model.receiverWentBack(to: 0), "a clock that starts over is not going on from there")
+        XCTAssertFalse(model.receiverWentBack(to: 0))
+
+        try playPlan(on: model, accountSetTo: .automatic)
+        XCTAssertFalse(model.receiverWentBack(to: 100))
+        XCTAssertFalse(model.receiverWentBack(to: 101), "here only a seek goes back")
+    }
+
+    /// The start for the other screen fails, here for want of a server. The
+    /// old stream is gone by then, so the viewer needs a way to start again.
+    @MainActor
+    func testAFailedReceiverHandoffOffersRetry() async throws {
+        for playingOnReceiver in [false, true] {
+            let model = PlayerViewModel()
+            defer { model.cleanup() }
+            model.lastLoadRequest = .init(
+                contentId: "title", preferredFileId: nil, preferredAudioTrackIndex: nil,
+                preferredSubtitleTrackIndex: nil, preferredSidecarSubtitleTrackId: nil, startFromBeginning: false)
+            try playPlan(on: model, gateway: !playingOnReceiver, accountSetTo: .automatic, forReceiver: playingOnReceiver)
+            model.airPlayRouteID = { playingOnReceiver ? nil : "tv" }
+            model.cancelNextUpAutoPlay()
+            XCTAssertTrue(model.followReceiver())
+            for _ in 0..<1_800 where model.error == nil {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertNotNil(model.error)
+            XCTAssertTrue(model.errorIsRetryable)
+            model.retry()
+            XCTAssertTrue(model.viewerChoices.nextUpAutoplayCancelled)
+        }
+    }
+
+    // AetherAudioSessionOwnership.stopMixing is declared under #if os(iOS).
+    #if os(iOS)
+    /// iOS keeps what mixes with other apps off the lock screen, and the
+    /// remotes leave the session mixing.
+    @MainActor
+    func testATitleStartedAfterARemoteDoesNotMix() async throws {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playback, mode: .moviePlayback, options: .mixWithOthers)
+
+        let controller = try AetherPlaybackController()
+        defer { controller.stop() }
+        let epoch = controller.beginLoad(try AetherLoadSpec(
+            offlineURL: URL(fileURLWithPath: "/tmp/none.mkv"), startPosition: 0, audioOnly: false))
+        try? await controller.finishLoad(epoch)
+        XCTAssertEqual(session.category, .playback)
+        XCTAssertFalse(session.categoryOptions.contains(.mixWithOthers))
+    }
+    #endif
+
+    /// A seek that needs a new stream brings that one's timeline first. The
+    /// outgoing stream's last tick, placed on it, showed a time far off.
+    @MainActor
+    func testTheOutgoingStreamsLastTickIsNotPlacedOnTheNextOne() async throws {
+        let video = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "authored", withExtension: "mkv"))
+        let controller = try AetherPlaybackController()
+        defer { controller.stop() }
+        var ticks: [Double] = []
+        controller.onEvent = { if case .playerTime(let time) = $0.event { ticks.append(time) } }
+
+        let epoch = controller.beginLoad(
+            try AetherLoadSpec(offlineURL: video, startPosition: 0, audioOnly: false), shouldPlayWhenReady: false)
+        controller.clockTicked(48)
+        XCTAssertEqual(ticks, [])
+        try await controller.finishLoad(epoch)
+        ticks = []
+        controller.clockTicked(0.5)
+        XCTAssertEqual(ticks, [0.5])
+    }
+
+    // AirPlayRoute and AirPlayPlayback are declared under #if os(iOS).
+    #if os(iOS)
+    /// With no other app playing, a device is chosen as one for films.
+    @MainActor
+    func testTheAirPlayListIsForFilmsWithNoOtherAppPlaying() async throws {
+        let session = AVAudioSession.sharedInstance()
+        try XCTSkipIf(session.isOtherAudioPlaying)
+        let claim = AetherAudioSessionOwnership.Claim(isHoldingAudio: { false })
+        try XCTSkipUnless(
+            AetherAudioSessionOwnership.canReleaseSharedSession(excluding: claim), "another engine holds the session")
+        try session.setCategory(.playback, mode: .default, options: .mixWithOthers)
+        await AirPlayRoute(current: { nil }).listOpened()
+        XCTAssertEqual(session.mode, .moviePlayback)
+        XCTAssertFalse(session.categoryOptions.contains(.mixWithOthers))
+        XCTAssertEqual(session.routeSharingPolicy, .longFormVideo)
+    }
+
+    /// Looking at the system's list with a TV already on starts nothing.
+    @MainActor
+    func testOnlyAnotherAirPlayDeviceCountsAsChosen() async {
+        func device(_ id: String, name: String = "TV") -> AirPlayRoute.Device { .init(id: id, name: name) }
+        func chooses(from before: AirPlayRoute.Device?, to after: AirPlayRoute.Device?) async -> Bool {
+            var now = before
+            let route = AirPlayRoute(current: { now })
+            await route.listOpened()
+            now = after
+            return await route.listClosed()
+        }
+        let fromHere = await chooses(from: nil, to: device("a"))
+        XCTAssertTrue(fromHere)
+        let another = await chooses(from: device("a"), to: device("b"))
+        XCTAssertTrue(another)
+        let same = await chooses(from: device("a"), to: device("a"))
+        XCTAssertFalse(same)
+        let renamed = await chooses(from: device("a"), to: device("a", name: "Den"))
+        XCTAssertFalse(renamed)
+        let back = await chooses(from: device("a"), to: nil)
+        XCTAssertFalse(back)
+        let none = await chooses(from: nil, to: nil)
+        XCTAssertFalse(none)
+    }
+
+    /// A player that closes while an AirPlay TV shows its title leaves the
+    /// title playing. Any other goes with its screen.
+    @MainActor
+    func testATitleOnAnAirPlayTVOutlivesItsPlayer() throws {
+        let playback = AirPlayPlayback.shared
+        func player(forReceiver: Bool = true) throws -> PlayerViewModel {
+            let model = PlayerViewModel()
+            model.lastLoadRequest = .init(
+                contentId: "title", preferredFileId: nil, preferredAudioTrackIndex: nil,
+                preferredSubtitleTrackIndex: nil, preferredSidecarSubtitleTrackId: nil, startFromBeginning: false)
+            try playPlan(on: model, gateway: !forReceiver, accountSetTo: .automatic, forReceiver: forReceiver)
+            addTeardownBlock { @MainActor in
+                playback.letGo(of: model)
+                model.cleanup()
+            }
+            return model
+        }
+
+        let onTV = try player()
+        XCTAssertTrue(playback.keep(onTV, onReceiver: true))
+        onTV.playerPresentationDidDisappear()
+        XCTAssertFalse(onTV.needsReplacementForPresentation, "it plays on")
+        playback.stop()
+        XCTAssertNil(playback.player)
+        XCTAssertTrue(onTV.needsReplacementForPresentation, "the bar's stop ends it")
+
+        let here = try player(forReceiver: false)
+        XCTAssertFalse(playback.keep(here, onReceiver: true))
+        let onSpeaker = try player()
+        XCTAssertFalse(playback.keep(onSpeaker, onReceiver: false))
+        let ended = try player()
+        ended.hasReachedEndOfFile = true
+        XCTAssertFalse(playback.keep(ended, onReceiver: true))
+        let stopped = try player()
+        stopped.leaveServerEndedSession(reason: .administrator)
+        XCTAssertFalse(playback.keep(stopped, onReceiver: true))
+        here.playerPresentationDidDisappear()
+        XCTAssertTrue(here.needsReplacementForPresentation)
+    }
+
+    /// A locked phone counts the time since the title paused or ended as time
+    /// away, so that the profile is asked for again.
+    @MainActor
+    func testAPausedOrEndedTitleOnTheTVIsTimeAwayFromTheProfile() async throws {
+        let playback = AirPlayPlayback.shared
+        let note = playback.notePlayback
+        defer { playback.notePlayback = note }
+        var noted: [Bool] = []
+        playback.notePlayback = { noted.append($0) }
+        func wait(for count: Int) async {
+            for _ in 0..<200 where noted.count < count { try? await Task.sleep(for: .milliseconds(10)) }
+        }
+
+        let model = PlayerViewModel()
+        try playPlan(on: model, accountSetTo: .automatic, forReceiver: true)
+        model.isPlaying = true
+        XCTAssertTrue(playback.keep(model, onReceiver: true))
+        await wait(for: 1)
+        model.isPlaying = false
+        await wait(for: 2)
+        model.isPlaying = true
+        await wait(for: 3)
+        playback.stop()
+        await wait(for: 4)
+        XCTAssertEqual(noted, [true, false, true, false])
+    }
+
+    /// The TV let go while no player was open. The title must not start to
+    /// play on a phone that shows none of it.
+    @MainActor
+    func testATitleWhoseTVLeavesWaitsPaused() throws {
+        let model = PlayerViewModel()
+        defer {
+            AirPlayPlayback.shared.letGo(of: model)
+            model.cleanup()
+        }
+        model.lastLoadRequest = .init(
+            contentId: "title", preferredFileId: nil, preferredAudioTrackIndex: nil,
+            preferredSubtitleTrackIndex: nil, preferredSidecarSubtitleTrackId: nil, startFromBeginning: false)
+        try playPlan(on: model, accountSetTo: .automatic, forReceiver: true)
+        model.aetherPlaybackController.playWhenReplacementLoads()
+        XCTAssertTrue(AirPlayPlayback.shared.keep(model, onReceiver: true))
+        model.airPlayRouteID = { nil }
+        XCTAssertTrue(model.followReceiver())
+        XCTAssertFalse(model.aetherPlaybackController.shouldPlayWhenReady)
+        XCTAssertTrue(AirPlayPlayback.shared.player === model, "the bar still offers it")
+    }
+    #endif
+
+    /// A receiver fetches the media itself: the account's credential stays
+    /// here, and an address only this device can reach is refused.
+    func testAReceiversMediaCarriesNoCredentialAndNeverComesFromThisDevice() throws {
+        func url(_ raw: String, server: String = "https://silo.example/") -> String? {
+            guard let request = StreamRequest.receiver(rawURL: raw, serverURL: server, capturedAuth: nil) else { return nil }
+            XCTAssertTrue(request.headers.isEmpty)
+            return request.url.absoluteString
+        }
+        let path = "/api/v2/playback/transcode/s1/st/token/master.m3u8"
+        XCTAssertEqual(url(path), "https://silo.example" + path)
+        let node = "https://node.example/stream/transcode/token/master.m3u8"
+        XCTAssertEqual(url(node), node, "a media node serves it on its own signed URL")
+        XCTAssertNil(url("http://node.example/stream/transcode/token/master.m3u8"), "never https to http")
+        XCTAssertNil(url("/playback/transcode/s1/master.m3u8"))
+        XCTAssertNil(url("http://127.0.0.1:54545/d/\(token)" + path, server: "http://silo.example"))
+    }
+
+    /// The server signs media URLs only for an attempt that does not claim
+    /// to send a header, and picks the route from what the receiver plays.
+    func testAReceiverStartAsksForServerHLSOnSignedURLs() {
+        let features = ApplePlaybackV3Capabilities.startFeatures(
+            authorizedMediaOrigins: true, subtitleRenditionsAll: true, forReceiver: true)
+        XCTAssertFalse(features.contains(PlaybackProtocolV3.headerAuthenticatedMediaFeature))
+        XCTAssertFalse(features.contains(PlaybackProtocolV3.authorizedMediaOriginsFeature))
+        XCTAssertTrue(features.contains(PlaybackProtocolV3.hlsSubtitleRenditionsAllFeature))
+        let snapshot = ApplePlaybackV3Capabilities.receiverSnapshot()
+        XCTAssertEqual(Array(snapshot.context.deliveries.keys), [PlaybackProtocolV3.DeliveryClass.hls])
+        XCTAssertEqual(snapshot.updatingOutput(from: ApplePlaybackV3Capabilities.snapshot()), snapshot,
+                       "a replan keeps asking for the receiver")
+    }
+
+    /// An Apple TV refuses the playlist an HDR title needs for subtitles, so
+    /// the title keeps its HDR only while the viewer wants none.
+    func testAReceiverGetsHDROrSubtitlesButNotBoth() {
+        func claims(hdr: Bool, subtitles: Bool) -> (hdr: Bool, subtitles: Bool) {
+            let snapshot = ApplePlaybackV3Capabilities.receiverSnapshot(sourceIsHDR: hdr, wantsSubtitles: subtitles)
+            let features = ApplePlaybackV3Capabilities.startFeatures(
+                authorizedMediaOrigins: false, subtitleRenditionsAll: true,
+                forReceiver: true, receiverSubtitles: snapshot.carriesReceiverSubtitles)
+            let inStream = [
+                PlaybackProtocolV3.hlsSubtitleRenditionsFeature, PlaybackProtocolV3.hlsRemuxSubtitleRenditionsFeature,
+                PlaybackProtocolV3.hlsSubtitleRenditionsAllFeature
+            ].filter(features.contains)
+            XCTAssertTrue(inStream.isEmpty || inStream.count == 3)
+            return (snapshot.capabilities.hdr, !inStream.isEmpty)
+        }
+        XCTAssertTrue(claims(hdr: true, subtitles: false) == (true, false))
+        XCTAssertTrue(claims(hdr: true, subtitles: true) == (false, true))
+        XCTAssertTrue(claims(hdr: false, subtitles: false) == (false, true), "an SDR title can turn them on later")
     }
 
     /// A title that has ended is not replanned, but one the player ended
@@ -667,7 +1082,8 @@ final class PlaybackMediaTransportTests: XCTestCase {
             .forStart(watchParty: false, airPlayRoute: airPlay, directOnly: false, channel: true)
         }
         XCTAssertEqual(start(), .advisedNow)
-        XCTAssertEqual(start(airPlay: true), .fixed(.regular))
+        XCTAssertEqual(start(airPlay: true), .advisedNow)
+        XCTAssertEqual(PlaybackTransportChoice.forReplan(viewerAsked: true, watchParty: false, start: start(airPlay: true)), .advisedNow)
         XCTAssertEqual(PlaybackTransportChoice.forReplan(viewerAsked: true, watchParty: false, start: start()), .advisedNow)
     }
 

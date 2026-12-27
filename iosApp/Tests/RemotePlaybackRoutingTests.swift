@@ -310,6 +310,30 @@ final class RemotePlaybackRoutingTests: XCTestCase {
         window.rootViewController = nil
     }
 
+    func testRemoteNextUpUsesBothOfferIDsRegardlessOfReceiverOrder() throws {
+        let keep = SiloControlContextAction(id: "stay-1", name: "keep_watching")
+        let play = SiloControlContextAction(id: "advance-2", name: "play_next", remainingSeconds: 2)
+        let prompt = try XCTUnwrap(RemoteNextUp(actions: [keep, play], title: "  Finale  "))
+        XCTAssertEqual(prompt.title, "Finale")
+        XCTAssertEqual(prompt.seconds, 2)
+        XCTAssertEqual(prompt.play, SiloControlCommand(name: .contextAction, value: play.id))
+        XCTAssertEqual(prompt.keepWatching, SiloControlCommand(name: .contextAction, value: keep.id))
+
+        // A known next title alone must not restore a dismissed offer.
+        XCTAssertNil(RemoteNextUp(actions: [keep], title: "Finale"))
+        XCTAssertNil(RemoteNextUp(actions: [.init(id: "skip", name: "skip_credits")], title: "Finale"))
+    }
+
+    func testRemoteNextUpAllowsManualPlayWithoutTitleOrKeepWatching() throws {
+        for seconds in [nil, 0, -1] as [Int?] {
+            let play = SiloControlContextAction(id: "advance", name: "play_next", remainingSeconds: seconds)
+            let prompt = try XCTUnwrap(RemoteNextUp(actions: [play], title: "  "))
+            XCTAssertNil(prompt.title)
+            XCTAssertNil(prompt.seconds)
+            XCTAssertNil(prompt.keepWatching)
+        }
+    }
+
     func testRemoteNowPlayingSplitsOnlyOnALandscapePhone() {
         // Layout split predicate: portrait stays stacked; open Duo landscape,
         // closed Duo landscape, and regular iPhone landscape split cleanly on

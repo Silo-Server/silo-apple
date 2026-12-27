@@ -145,8 +145,9 @@ extension PlaybackTransportChoice {
     /// the way to the next one. Its start takes the direct path when that is
     /// up and waits for none.
     static func forStart(watchParty: Bool, airPlayRoute: Bool, directOnly: Bool, channel: Bool = false) -> Self {
+        if channel { return .advisedNow }
         if watchParty || airPlayRoute, !directOnly { return .fixed(.regular) }
-        return channel ? .advisedNow : .advised
+        return .advised
     }
 
     /// The transport of a replan. One the viewer asked for (a track, a

@@ -32,7 +32,9 @@ struct LiveTVPlayerHost: ViewModifier {
             }
             .onChange(of: stream.channel?.id) { _, id in store.watchChannel(id) }
             .onChange(of: stream.channel == nil) { _, closed in
-                if !closed, audioStore.player.isPlaying { audioStore.player.pause() }
+                guard !closed else { return }
+                if audioStore.player.isPlaying { audioStore.player.pause() }
+                AirPlayPlayback.shared.stop()
             }
             .onChange(of: stream.scheduled?.model.remoteDismissToken) { _, token in
                 if token != nil { stream.stop() }
