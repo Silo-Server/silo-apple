@@ -126,9 +126,10 @@ struct TVLiveTVGuideView: View {
     @State private var following = Following()
     @State private var panelOrigin: Focus?
     @State private var panelScope: Scope?
-    /// Back led from the list to the view switch. What lies between the two
+    /// Where Back led from the list. What lies between the two in the guide
     /// steps aside until focus moves on, so Down returns to the same channel.
-    @State private var returnsToList = false
+    @State private var steppedBackTo: StepBack?
+    private enum StepBack { case picture, viewSwitch }
 
     /// What changes with each step of focus. It is not state of the page, whose
     /// body would run for every step then: only the hero reads it in its own.
@@ -349,10 +350,20 @@ struct TVLiveTVGuideView: View {
         .onDisappear { store.deactivate() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background {
-                if dockFocus != nil { pendingEntry = playerEntry }
+                // The picture goes, and the cards start over without it.
+                let inCards = shownView == .onNow && !isTopMenuFocused && (focus == nil || isInListing)
+                if store.stream.channel != nil, dockFocus != nil || inCards { pendingEntry = listingEntry }
                 store.stream.stop()
             }
             if phase == .active { store.cameToFront() }
+        }
+        // The small player is gone: closed here or stopped from another
+        // device. Go on from where the viewer was, also in the cards, which
+        // start over in four columns.
+        .onChange(of: store.stream.channel == nil) { _, isGone in
+            guard isGone, !store.stream.coverPresented,
+                  dockFocus != nil || (shownView == .onNow && isInListing) else { return }
+            restoreListingFocus()
         }
         .onChange(of: store.guide, initial: true) { _, guide in
             refreshOnNow()
@@ -429,8 +440,13 @@ struct TVLiveTVGuideView: View {
         let channel: String? = if case .channel(let id) = gridFocus.target { id } else { nil }
         if following.channel != channel { following.channel = channel }
         guard let next = focused else { return }
-        // On the way to the switch the grid can still say where focus was.
-        if case .view = focus {} else if case .view = next {} else if returnsToList { returnsToList = false }
+        // On the way out of the grid it can still say where focus was.
+        if dockFocus == nil {
+            if case .view = focus {
+                // Up from the picture, not Back.
+                if steppedBackTo == .picture { steppedBackTo = nil }
+            } else if case .view = next {} else if steppedBackTo != nil { steppedBackTo = nil }
+        }
         if case .grid(.block(let id)) = next, let item = block(id) {
             // A return brings its own time.
             let from = if let pendingEntry { pendingEntry.time.map(TVLiveTVTimeFocus.init(time:)) } else { gridFocus.time }
@@ -454,9 +470,10 @@ struct TVLiveTVGuideView: View {
 
     private var shownView: LiveTVGuideViewChoice { store.tvGuideView }
 
-    /// Back goes from the page to the view switch, which a long lineup leaves
-    /// too far up to reach with the arrows. The shell takes Back from there to
-    /// the top bar. Presented panels handle their own.
+    /// Back goes from the list to the small player while a channel plays, and
+    /// then to the view switch. In a long lineup the arrows take too long to
+    /// reach them. The shell takes Back from the switch to the top bar.
+    /// Presented panels handle their own.
     private var guideExit: (() -> Void)? {
         guard !showingPanel, !isBehindMenu, !isTopMenuFocused,
               !store.stream.expanded, !store.stream.coverPresented,
@@ -466,9 +483,16 @@ struct TVLiveTVGuideView: View {
         }
         // The switch is disabled while rows above the list are read.
         guard isBelowControls, !holdsUp else { return nil }
+        if isInListing, store.stream.channel != nil {
+            return {
+                pendingEntry = nil
+                steppedBackTo = .picture
+                dockFocus = .expand
+            }
+        }
         return {
             pendingEntry = nil
-            returnsToList = isInListing
+            steppedBackTo = isInListing || steppedBackTo == .picture ? .viewSwitch : nil
             focus = .view(shownView)
         }
     }
@@ -847,7 +871,7 @@ struct TVLiveTVGuideView: View {
             .frame(height: heroHeight)
             .overlay(alignment: .topLeading) { OwnBody { heroContent } }
             .padding(.horizontal, SiloTheme.safePadding)
-            .disabled(holdsUp || returnsToList)
+            .disabled(holdsUp || steppedBackTo == .viewSwitch)
     }
 
     /// Runs again for what `content` reads of an observable, and the page
@@ -951,7 +975,7 @@ struct TVLiveTVGuideView: View {
 
             if let tuned = store.stream.channel {
                 VStack(alignment: .leading, spacing: 5) {
-                    LiveTVDock(store: store, focus: $dockFocus, onClose: { pendingEntry = playerEntry })
+                    LiveTVDock(store: store, focus: $dockFocus)
                     // The hero follows focus. Keep the tuned title below
                     // the picture, clear of subtitles even on small previews.
                     LiveTVNow(store: store) { _ in
@@ -1006,7 +1030,7 @@ struct TVLiveTVGuideView: View {
             // or filter leaves no cards to describe beside it.
             if let playing = store.stream.channel {
                 VStack(alignment: .leading, spacing: 14) {
-                    LiveTVDock(store: store, large: true, focus: $dockFocus, onClose: { pendingEntry = playerEntry })
+                    LiveTVDock(store: store, large: true, focus: $dockFocus)
                     if let item = store.currentItem(for: playing.id, at: store.serverNow) {
                         preview(LiveTVOnNowCard(item))
                     } else if let title = store.nowAndNext(for: playing.id).now?.gridTitle(locale: locale) {
@@ -1055,6 +1079,9 @@ struct TVLiveTVGuideView: View {
                                 LiveTVPageEnd(store: store, view: .onNow, count: page.items.count)
                             }
                         }
+                        // Cards that move to other columns can stop telling
+                        // the page about their focus. Start with new ones.
+                        .id(columns.count)
                         .padding(.horizontal, 12)
                         .padding(.top, 12)
                         // A taller grid needs space to lift its last row
@@ -1259,7 +1286,7 @@ struct TVLiveTVGuideView: View {
                     .accessibilityHidden(true)
                 }
                 .focusSection()
-                .disabled(holdsUp || returnsToList)
+                .disabled(holdsUp || steppedBackTo != nil)
                 LiveTVNow(store: store) { now in
                     TVLiveTVGuideGrid(
                         guide: guide, store: store, format: format, now: now, onNow: onNow, scroll: scroll, focus: gridFocus,

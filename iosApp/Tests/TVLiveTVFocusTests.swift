@@ -160,7 +160,10 @@ final class TVLiveTVFocusTests: XCTestCase {
         for next in ahead where abs(next.frame.midY - line) < 60 {
             if row.last.map({ next.frame.midX - $0.frame.midX > 10 }) ?? true { row.append(next) }
         }
-        let target = try XCTUnwrap(row.dropFirst(cards - 1).first)
+        try await moveFocus(to: XCTUnwrap(row.dropFirst(cards - 1).first))
+    }
+
+    private func moveFocus(to target: (item: UIFocusItem, frame: CGRect)) async throws {
         let host = try XCTUnwrap(window?.rootViewController as? Host)
         let system = try XCTUnwrap(UIFocusSystem.focusSystem(for: host))
         host.target = target.item
@@ -297,6 +300,42 @@ final class TVLiveTVFocusTests: XCTestCase {
             XCTAssertEqual(store.tvPlace?.previousID, "c9")
             XCTAssertEqual(store.tvPlace?.onProgram, onProgram)
             XCTAssertEqual(try XCTUnwrap(focusFrame).minX < 200, !onProgram)
+        }
+    }
+
+    /// Closed there or stopped from another device, with focus on the picture
+    /// or in the list. On Now also goes from three columns to four.
+    func testStoppingTheSmallPlayerReturnsToTheViewersPlace() async throws {
+        for (view, onPicture) in [(LiveTVGuideViewChoice.fullGuide, true), (.onNow, true), (.onNow, false)] {
+            let store = makeStore()
+            defer { store.reset() }
+            store.selectTVView(view)
+            store.tvPlace = TVLiveTVListingEntry(previousID: "c30", position: 30)
+            var playing = lineup[2]
+            playing.mode = "live"
+            store.stream.tune(playing, store: store)
+            store.stream.expanded = false
+            try show(Guide(store: store, shell: shell))
+            try await wait("The list opens where the viewer left") { self.focusFrame != nil && store.tvPlace?.previousID == "c30" }
+            try await Task.sleep(for: .milliseconds(900))
+            let place = try XCTUnwrap(focusFrame)
+            if onPicture {
+                try await moveFocus(to: XCTUnwrap(targets.first {
+                    $0.frame.minX > 1000 && $0.frame.minY < 500 && abs($0.frame.width / $0.frame.height - 16 / 9) < 0.05
+                }))
+                XCTAssertEqual(store.tvPlace?.previousID, "c30")
+            }
+
+            store.stream.stop()
+            try await Task.sleep(for: .milliseconds(1200))
+            XCTAssertEqual(store.tvPlace?.previousID, "c30", "\(view)")
+            let after = try XCTUnwrap(focusFrame)
+            if view == .fullGuide { XCTAssertEqual(after.midY, place.midY, accuracy: 4, "The guide stays where it was") }
+            XCTAssertGreaterThan(after.midY, 400, "\(view): a channel, not a control above the list")
+            if view == .onNow {
+                try await moveFocus(right: 1)
+                XCTAssertEqual(store.tvPlace?.previousID, "c31", "The page still hears where focus goes")
+            }
         }
     }
 

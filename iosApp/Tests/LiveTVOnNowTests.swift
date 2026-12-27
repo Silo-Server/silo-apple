@@ -966,6 +966,22 @@ final class LiveTVOnNowTests: XCTestCase {
         store.deactivate()
     }
 
+    /// The cards start over when their number of columns changes.
+    func testACardReplacedByANewOneIsStillOnScreen() async {
+        let server = Server()
+        let opening = scheduler.now
+        server.items = { [self.item("a", endsIn: 30, at: opening)] }
+        let store = await opened(server)
+        store.noteOnNowCard("a", visible: true)
+        store.noteOnNowCard("a", visible: true)
+        store.noteOnNowCard("a", visible: false)
+
+        scheduler.advance(by: 31)
+        await settle()
+        XCTAssertEqual(server.onNowQueries.count, 2, "read again when its program ends")
+        store.deactivate()
+    }
+
     func testAFailedRefreshIsTriedAgainWhileItsCardsAreOnScreen() async {
         let server = Server()
         let opening = scheduler.now
