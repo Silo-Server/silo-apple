@@ -820,7 +820,7 @@ struct LibraryCollectionDetailView: View {
         // the web client.
         .environment(\.browseLibraryId, nil)
         .task(id: "\(libraryId)-\(collectionId)-\(mediaScope?.rawValue ?? "all")-\(kind?.rawValue ?? "regular")") {
-            await loadItems(reset: true)
+            await loadItems(reset: true, keepsLaterPages: true)
         }
         .shuffleFailureAlert(shuffleLauncher)
         .refreshable {
@@ -927,8 +927,9 @@ struct LibraryCollectionDetailView: View {
         await loadItems(reset: false)
     }
 
-    private func loadItems(reset: Bool) async {
+    private func loadItems(reset: Bool, keepsLaterPages: Bool = false) async {
         await viewModel.load(libraryId: libraryId, collectionId: collectionId,
-                             kind: kind ?? .regular, mediaScope: mediaScope, reset: reset)
+                             kind: kind ?? .regular, mediaScope: mediaScope, reset: reset,
+                             keepsLaterPages: keepsLaterPages)
     }
 }

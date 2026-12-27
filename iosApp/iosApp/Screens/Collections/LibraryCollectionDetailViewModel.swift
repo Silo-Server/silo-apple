@@ -39,8 +39,11 @@ final class LibraryCollectionDetailViewModel {
         self.tokens = tokens
     }
 
+    /// `keepsLaterPages` is for a page that comes back from a title: with
+    /// `reset`, it reads only the first page if nothing seems to have changed.
+    /// A refresh reads every page on screen again.
     func load(libraryId: Int, collectionId: String, kind: LibraryCollectionKind,
-              mediaScope: LibraryVideoScope?, reset: Bool) async {
+              mediaScope: LibraryVideoScope?, reset: Bool, keepsLaterPages: Bool = false) async {
         let requested = Selection(libraryId: libraryId, collectionId: collectionId,
                                   kind: kind, mediaScope: mediaScope)
         let selectionChanged = selection != requested
@@ -100,19 +103,27 @@ final class LibraryCollectionDetailViewModel {
                 ResponseCache.shared.set(CachedPage(owner: requestOwner, response: page.response),
                                          for: requested.cacheKey)
                 var cards = page.response.items
-                // Not when the server refused the cursor: it needs the new one.
-                if resetsPage, laterPagesStillStand(after: page) {
+                if resetsPage, keepsLaterPages, laterPagesStillStand(after: page) {
                     items.replaceSubrange(0..<cards.count, with: cards)
                     return
                 }
-                // Coming back from a title further down reads the top again.
-                // A shorter list would leave the viewer scrolled past its end.
+                // A list shorter than the one on screen would leave the viewer
+                // scrolled past its end.
+                var restarted = page.startsOver
                 while cards.count < items.count, let next = page.continuation {
                     page = try await api.nextCatalogPage(next)
                     let stillOwnsRequest = await api.isCurrentOwner(requestOwner)
                     guard requestGeneration == generation, !Task.isCancelled else { return }
                     guard stillOwnsRequest else { throw HTTPError.requestIdentityChanged }
-                    cards = page.startsOver ? page.response.items : cards + page.response.items
+                    if page.startsOver {
+                        // The collection was edited between two pages. Don't loop
+                        // forever if every fresh cursor is rejected.
+                        if restarted { throw APIv2Error.invalidCatalogContinuation }
+                        restarted = true
+                        cards = page.response.items
+                    } else {
+                        cards += page.response.items
+                    }
                 }
                 items = cards
             }
