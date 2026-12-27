@@ -941503,44 +941503,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "تُستخدم عندما لا تتوفر للعنوان ترجمة بلغتك المفضّلة."
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "Използва се, когато дадено заглавие няма субтитри на предпочитания от вас език."
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "S’utilitza quan un títol no té subtítols en l’idioma preferit."
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "Použije se, když titul nemá titulky ve vašem preferovaném jazyce."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "Bruges, når en titel ikke har undertekster på dit foretrukne sprog."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "Wird verwendet, wenn ein Titel keine Untertitel in deiner bevorzugten Sprache hat."
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "Χρησιμοποιείται όταν δεν υπάρχουν υπότιτλοι για έναν τίτλο στη γλώσσα που προτιμάτε."
           }
         },
         "en" : {
@@ -941551,188 +941551,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "Se usa cuando un título no tiene subtítulos en tu idioma preferido."
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "Kasutatakse, kui pealkirjal pole subtiitreid teie eelistatud keeles."
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "Käytetään, kun nimikkeessä ei ole tekstitystä ensisijaisella kielelläsi."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "Utilisée lorsqu’un titre n’a pas de sous-titres dans votre langue préférée."
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "משמשת כשאין לפריט כתוביות בשפה המועדפת שלך."
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "जब किसी टाइटल में आपकी पसंदीदा भाषा में सबटाइटल न हों, तब इसका इस्तेमाल होता है।"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "Koristi se kada naslov nema titlova na vašem željenom jeziku."
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "Akkor használatos, ha egy címhez nincs felirat az Ön által előnyben részesített nyelven."
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "Digunakan jika judul tidak memiliki subtitel dalam bahasa pilihan Anda."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "Usata quando un titolo non ha sottotitoli nella tua lingua preferita."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "優先言語の字幕がないタイトルで使用されます。"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "작품에 선호 언어로 된 자막이 없을 때 사용돼요."
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "Naudojama, kai kūrinyje nėra subtitrų jūsų pageidaujama kalba."
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "Tiek izmantota, ja vienumam nav subtitru jūsu vēlamajā valodā."
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "Digunakan apabila sesuatu tajuk tiada sari kata dalam bahasa pilihan anda."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "Brukes når en tittel ikke har undertekster på det foretrukne språket ditt."
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "Gebruikt als een titel geen ondertitels heeft in je voorkeurstaal."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "Używany, gdy tytuł nie ma napisów w preferowanym języku."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "Usado quando um título não tem legendas no seu idioma preferido."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "Usado quando um título não tem legendas no seu idioma preferido."
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "Se folosește când un titlu nu are subtitrări în limba preferată."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "Используется, если у фильма или сериала нет субтитров на предпочитаемом языке."
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "Použije sa, keď titul nemá titulky vo vašom preferovanom jazyku."
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "Uporablja se, kadar naslov nima podnapisov v vašem želenem jeziku."
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "Används när en titel saknar undertexter på ditt önskade språk."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "ใช้เมื่อเรื่องนั้นไม่มีคำบรรยายในภาษาที่คุณต้องการ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "Bir içerikte tercih ettiğiniz dilde altyazı yoksa kullanılır."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "Використовується, якщо для вмісту немає субтитрів бажаною мовою."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "Dùng khi tựa không có phụ đề bằng ngôn ngữ bạn ưu tiên."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "当作品没有你首选语言的字幕时使用。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Used when a title has no subtitles in your preferred language."
+            "state" : "translated",
+            "value" : "當作品沒有你偏好語言的字幕時使用。"
           }
         }
       }
@@ -941743,44 +941743,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "لغة الترجمة الاحتياطية"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "Резервен език на субтитрите"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "Idioma alternatiu dels subtítols"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "Záložní jazyk titulků"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "Reservesprog for undertekster"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "Ersatzsprache für Untertitel"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "Εναλλακτική γλώσσα υποτίτλων"
           }
         },
         "en" : {
@@ -941791,188 +941791,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "Idioma alternativo de subtítulos"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "Subtiitrite varukeel"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "Toissijainen tekstityskieli"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "Langue de sous-titres de secours"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "שפת כתוביות חלופית"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "वैकल्पिक सबटाइटल की भाषा"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "Rezervni jezik titlova"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "Tartalék feliratnyelv"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "Bahasa subtitel cadangan"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "Lingua alternativa dei sottotitoli"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "代替の字幕言語"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "대체 자막 언어"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "Atsarginė subtitrų kalba"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "Rezerves subtitru valoda"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "Bahasa sari kata alternatif"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "Reservespråk for undertekster"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "Alternatieve ondertiteltaal"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "Zapasowy język napisów"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "Idioma alternativo das legendas"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "Idioma alternativo das legendas"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "Limba de rezervă pentru subtitrări"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "Запасной язык субтитров"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "Záložný jazyk titulkov"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "Nadomestni jezik podnapisov"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "Reservspråk för undertexter"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "ภาษาคำบรรยายสำรอง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "Yedek altyazı dili"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "Резервна мова субтитрів"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "Ngôn ngữ phụ đề dự phòng"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "备用字幕语言"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fallback subtitle language"
+            "state" : "translated",
+            "value" : "備用字幕語言"
           }
         }
       }
@@ -941983,44 +941983,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "لا شيء"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "Няма"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "Cap"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "Žádný"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "Ingen"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "Keine"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "Καμία"
           }
         },
         "en" : {
@@ -942031,188 +942031,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "Ninguno"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "Puudub"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "Ei mitään"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "Aucune"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "ללא"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "कोई नहीं"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "Nijedan"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "Nincs"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "Tidak ada"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "Nessuna"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "なし"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "없음"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "Jokia"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "Nav"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "Tiada"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "Ingen"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "Geen"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "Brak"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "Nenhum"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "Nenhum"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "Niciuna"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "Нет"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "Žiadny"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "Brez"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "Inget"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "ไม่มี"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "Yok"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "Немає"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "Không có"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "无"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "None"
+            "state" : "translated",
+            "value" : "無"
           }
         }
       }

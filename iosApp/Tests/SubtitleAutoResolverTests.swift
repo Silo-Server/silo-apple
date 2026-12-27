@@ -533,7 +533,6 @@ final class SubtitleAutoResolverTests: XCTestCase {
         let knownDifferences = [
             "auto_no_preferred_match_ignores_unrelated_forced_track": "a forced track in any language still starts",
             "auto_no_preferred_match_keeps_audio_language_forced_track": "a forced track in any language still starts",
-            "fallback_ignored_without_preferred_language_in_always": "Always on without a language starts the best track",
         ]
 
         let url = try XCTUnwrap(
