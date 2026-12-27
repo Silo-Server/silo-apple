@@ -308,6 +308,9 @@ enum PosterImageCache {
 
             let memoryCache = ImageCache()
             memoryCache.costLimit = decodedMemoryCacheBudgetBytes
+            #if os(tvOS)
+            print("SILO TEST: picture memory \(memoryCache.costLimit >> 20) MB, \(availableMemory() >> 20) MB free")
+            #endif
             memoryCache.countLimit = decodedImageCountLimit
             #if os(tvOS)
             // Nuke caches no image above a tenth of the budget by default:

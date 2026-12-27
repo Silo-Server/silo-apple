@@ -548,7 +548,7 @@ schemes:
         SiloTV: all
         SiloTVTests: [test]
     run:
-      config: Debug
+      config: Release
     test:
       config: Debug
       targets:
