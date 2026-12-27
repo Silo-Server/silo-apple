@@ -40,8 +40,9 @@ final class LiveChannelSession {
         /// The channel is not in the profile's lineup.
         case channelGone
         /// The program did not start. `transient` tries the same program
-        /// again shortly; otherwise the channel continues with the next one.
-        case startFailed(transient: Bool)
+        /// again shortly; otherwise the channel continues with the next one,
+        /// and `reason` says why this one doesn't play, when that is known.
+        case startFailed(transient: Bool, reason: String? = nil)
 
         /// The tuner hands a program to the decoder before its picture moves.
         /// Keep the tuning feedback and the channel actions up until then.
@@ -82,9 +83,11 @@ final class LiveChannelSession {
     private(set) var phase: Phase = .tuning {
         didSet {
             guard phase != oldValue else { return }
+            // The reason is in the viewer's language, and logs are English.
+            let phase = if case .startFailed(let transient, _) = phase { Phase.startFailed(transient: transient) } else { phase }
             // One line per change of what the viewer sees, so a run can be
             // checked for a card between two programs.
-            Self.logger.info("[CMP-TV] phase=\(String(describing: self.phase), privacy: .public)")
+            Self.logger.info("[CMP-TV] phase=\(String(describing: phase), privacy: .public)")
         }
     }
     /// The play the player was last handed.
@@ -255,13 +258,13 @@ final class LiveChannelSession {
     }
 
     /// The play named `playKey` did not start, or stopped with an error.
-    func playerFailed(playKey: String, transient: Bool) {
+    func playerFailed(playKey: String, transient: Bool, reason: String? = nil) {
         guard let play, play.playKey == playKey else { return }
         let delay = Self.startRetry[min(startFailures, Self.startRetry.count - 1)]
         startFailures += 1
         startNotBefore = dependencies.scheduler.now.addingTimeInterval(delay)
         failure = (playKey, transient)
-        phase = .startFailed(transient: transient)
+        phase = .startFailed(transient: transient, reason: reason)
         Self.logger.info("[CMP-TV] start-failed play=\(playKey, privacy: .public) transient=\(transient)")
         clearRetry()
         // The same start may work in a moment. A refusal fails the same way
@@ -336,6 +339,8 @@ final class LiveChannelSession {
             begin(next)
             return
         }
+        // The card of the program before says nothing about this one.
+        phase = .tuning
         retryTimer = dependencies.scheduler.schedule(after: wait) { [weak self] in
             guard let self else { return }
             self.retryTimer = nil

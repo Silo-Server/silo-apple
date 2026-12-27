@@ -1745,6 +1745,21 @@ enum LibraryCollectionKind: String, Codable, Hashable {
     }
 }
 
+/// What a collection's own page shows beside its name. Empty strings from the
+/// server mean none.
+struct CollectionDetails: Hashable {
+    let description: String?
+    let backdropUrl: String?
+    let backdropThumbhash: String?
+
+    init(description: String?, backdropUrl: String? = nil, backdropThumbhash: String? = nil) {
+        let trimmed = description?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.description = trimmed?.isEmpty == false ? trimmed : nil
+        self.backdropUrl = backdropUrl?.isEmpty == false ? backdropUrl : nil
+        self.backdropThumbhash = backdropThumbhash
+    }
+}
+
 struct LibraryCollection: Codable, Identifiable, Hashable {
     let id: String
     let name: String
@@ -1759,6 +1774,8 @@ struct LibraryCollection: Codable, Identifiable, Hashable {
     let creatorProfileId: String?
     /// Library IDs that contain this curated server collection when reported by the server.
     let libraryIds: [String]?
+    /// Only the library's Collections tab sends these, for curated collections.
+    var details: CollectionDetails? = nil
 
     var parsedLibraryIds: Set<Int> {
         Set((libraryIds ?? []).compactMap(Int.init))
@@ -1790,8 +1807,10 @@ struct LibraryCollection: Codable, Identifiable, Hashable {
         posterThumbhash: String? = nil,
         kind: LibraryCollectionKind? = nil,
         creatorProfileId: String? = nil,
-        libraryIds: [String]? = nil
+        libraryIds: [String]? = nil,
+        details: CollectionDetails? = nil
     ) {
+        self.details = details
         self.id = id
         self.name = name
         self.collectionType = collectionType
