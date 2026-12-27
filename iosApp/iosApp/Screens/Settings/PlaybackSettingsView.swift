@@ -26,6 +26,7 @@ struct PlaybackSettingsView: View {
             }
 
             videoQualitySection
+            if LiveTVFeatureStore.shared.isEnabled { virtualChannelsSection }
             audioAndEpisodesSection
             skipIntervalsSection
             #if os(iOS)
@@ -251,6 +252,19 @@ struct PlaybackSettingsView: View {
         }
         .buttonStyle(.plain)
         .disabled(disabled)
+    }
+
+    // MARK: - Virtual channels
+
+    private var virtualChannelsSection: some View {
+        TheatreGlassSection(title: .settingsPlaybackVirtualChannelsSection) {
+            TheatreGlassToggleRow(
+                title: .settingsManifestTvOnScreenLogosLabel,
+                subtitle: .settingsManifestTvOnScreenLogosDescription,
+                isCustom: !viewModel.usesProfileSetting(.channelLogos),
+                isOn: $viewModel.showsChannelLogos
+            )
+        }
     }
 
     // MARK: - Audio & episodes

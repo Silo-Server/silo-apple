@@ -414,6 +414,7 @@ private struct MacPlayerScreen: View {
     private var playerSurface: some View {
         ZStack {
             AetherPlayerSurface(engine: viewModel.aetherEngine)
+            LiveChannelLogo(viewModel: viewModel, isClear: !shouldShowControls)
             // Subtitles rise above the control bar while it shows.
             MacSubtitleLayer(viewModel: viewModel, bottomObstruction: shouldShowControls ? controlBarHeight : 0)
         }

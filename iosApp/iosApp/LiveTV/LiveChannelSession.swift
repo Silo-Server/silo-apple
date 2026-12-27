@@ -108,6 +108,9 @@ final class LiveChannelSession {
     @ObservationIgnored private var preloadTimer: LiveTVTimer?
     @ObservationIgnored private var dwellTimer: LiveTVTimer?
     @ObservationIgnored private var dwellChannelId: String?
+    /// When the logo's showing for coming to this channel ends; nil until it
+    /// began. The next program, a retry and a pause are the same visit.
+    @ObservationIgnored private var tuneLogoEndsAt: Date?
     /// Undoes what `open` set up outside the session.
     @ObservationIgnored private var detach: (() -> Void)?
 
@@ -150,6 +153,7 @@ final class LiveChannelSession {
         guard next != channelId else { return }
         cancelPreload()
         channelId = next
+        tuneLogoEndsAt = nil
         channel = dependencies.channel(next)
         startFailures = 0
         failure = nil
@@ -197,6 +201,15 @@ final class LiveChannelSession {
 
     var canChangeChannel: Bool {
         dependencies.neighbour(channelId, 1) != nil
+    }
+
+    /// The channel's logo can be seen. What is left of the one showing of
+    /// `seconds` the viewer gets for coming to the channel, begun if it wasn't.
+    func tuneLogoTimeLeft(of seconds: TimeInterval) -> TimeInterval {
+        let now = dependencies.scheduler.now
+        let end = tuneLogoEndsAt ?? now.addingTimeInterval(seconds)
+        tuneLogoEndsAt = end
+        return max(0, end.timeIntervalSince(now))
     }
 
     // MARK: The world moved

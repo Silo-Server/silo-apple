@@ -43,6 +43,13 @@ struct TVPlaybackSettingsPane: View {
                     isOn: viewModel.playerSettings.channelMatchDynamicRange
                 ) { viewModel.playerSettings.channelMatchDynamicRange.toggle() }
                 .focused(detailFocus, equals: .channelMatchDynamicRange)
+
+                TVSettingsToggleRow(
+                    title: .settingsManifestTvOnScreenLogosLabel,
+                    isOn: viewModel.showsChannelLogos,
+                    isCustom: !viewModel.usesProfileSetting(.channelLogos)
+                ) { viewModel.showsChannelLogos.toggle() }
+                .focused(detailFocus, equals: .channelLogos)
             }
             audioAndEpisodesSection
             skipIntervalsSection

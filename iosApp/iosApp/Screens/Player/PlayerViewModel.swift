@@ -764,6 +764,9 @@ class PlayerViewModel {
     private(set) var hasStartedPlayback = false
     /// Whether a channel shows its picture; its card stands before that.
     var showsChannelPicture: Bool { channelPicture.isShown }
+    /// The channel's picture is up, and is of the program ``currentTime`` and
+    /// ``fileMarkers`` are of. The next program loads behind the last picture.
+    var showsCurrentChannelPicture: Bool { showsChannelPicture && !isAwaitingFirstFrame && error == nil }
     private var channelPicture = LiveChannelPicture()
     @ObservationIgnored private var channelPictureLimit: Task<Void, Never>?
     @ObservationIgnored var channelPictureWait: Duration = .seconds(LiveChannelPicture.limit)
@@ -926,7 +929,13 @@ class PlayerViewModel {
     /// language group to the top of the displayed track lists.
     private var subtitleOrderingLanguage: String?
     var chapters: [PlayerChapterInfo] = []
-    /// Every marker occurrence of the playing file. The three ranges below
+    /// Every marker occurrence of the playing file.
+    private(set) var fileMarkers: PlayerMarkerTimeline = .empty {
+        // A channel has no intro, recap or credits to skip: skipping would
+        // jump ahead of the channel.
+        didSet { markerTimeline = isLiveChannelPlayback ? .empty : fileMarkers }
+    }
+    /// The occurrences the viewer can see and skip. The three ranges below
     /// follow the playhead through it; see ``resolveMarkerOccurrences()``.
     private(set) var markerTimeline: PlayerMarkerTimeline = .empty {
         didSet { resolveMarkerOccurrences() }
@@ -7076,7 +7085,7 @@ class PlayerViewModel {
         livePrimarySubtitleCues = []
         liveSecondarySubtitleCues = []
         chapters = []
-        markerTimeline = .empty
+        fileMarkers = .empty
         markerReconcileTask?.cancel()
         markerReconcileTask = nil
         markerReconcileRequestId = nil
@@ -9746,11 +9755,8 @@ class PlayerViewModel {
     }
 
     private func applyMarkerTimeline(_ timeline: PlayerMarkerTimeline) {
-        // A channel has no intro, recap or credits to skip: skipping would
-        // jump ahead of the channel.
-        let timeline = isLiveChannelPlayback ? PlayerMarkerTimeline.empty : timeline
-        markerTimeline = timeline
-        for occurrence in timeline.occurrences {
+        fileMarkers = timeline
+        for occurrence in markerTimeline.occurrences {
             Self.logger.info(
                 "[CMP-MARKERS] \(occurrence.kind.rawValue, privacy: .public) range active start=\(occurrence.range.start, privacy: .public) end=\(occurrence.range.end, privacy: .public)"
             )
@@ -9779,14 +9785,14 @@ class PlayerViewModel {
                 : currentWatchDetail.map(serverSubtitlePrefsSnapshot)
             prefsResolvedForCurrentItem = false
         }
-        let replaced = markerTimeline
+        let replaced = fileMarkers
         applyMarkerTimeline(PlayerMarkerTimeline(version: version))
         return replaced
     }
 
     /// Puts back the markers ``adoptReplannedVersion(_:)`` replaced.
     func restoreReplacedMarkers(_ timeline: PlayerMarkerTimeline) {
-        markerTimeline = timeline
+        fileMarkers = timeline
     }
 
     /// Test seam: the playback identity a marker reconcile is fenced on.
@@ -11511,7 +11517,7 @@ class PlayerViewModel {
         currentWatchDetail = nil
         currentSelectedVersion = nil
         clearPlaybackStats()
-        markerTimeline = .empty
+        fileMarkers = .empty
         markerReconcileTask?.cancel()
         markerReconcileTask = nil
         markerReconcileRequestId = nil
@@ -11734,7 +11740,7 @@ class PlayerViewModel {
             guard payload.fileId == currentSelectedVersion?.fileId else {
                 return
             }
-            applyMarkerTimeline(markerTimeline.applying(payload))
+            applyMarkerTimeline(fileMarkers.applying(payload))
             // An in-flight reconcile snapshot may predate this event. Replace
             // it rather than drop it: the event can omit a kind whose update
             // was missed while the socket was down.

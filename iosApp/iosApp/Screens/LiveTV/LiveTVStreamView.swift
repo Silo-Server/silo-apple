@@ -36,10 +36,12 @@ private struct LiveTVPicture: UIViewRepresentable {
 struct LiveTVVideo: View {
     let stream: LiveTVStreamPlayer
     var bottomObstruction: CGFloat = 0
+    var isClearForLogo = false
 
     var body: some View {
         if let scheduled = stream.scheduled {
-            PlayerVideoSurface(viewModel: scheduled.model, bottomObstruction: bottomObstruction)
+            PlayerVideoSurface(viewModel: scheduled.model, bottomObstruction: bottomObstruction,
+                               isClearForLogo: isClearForLogo)
                 // The player keeps the picture of the channel before until the
                 // next one moves.
                 .overlay { if stream.phase == .tuning || stream.phase == .failed { Color.black } }
@@ -467,7 +469,7 @@ struct LiveTVStreamView: View {
         ZStack {
             #if os(iOS)
             let covered = isFullScreen && !drawer && (controls || fadingTransport)
-            LiveTVVideo(stream: stream, bottomObstruction: covered ? captionObstruction : 0)
+            LiveTVVideo(stream: stream, bottomObstruction: covered ? captionObstruction : 0, isClearForLogo: !covered)
                 .allowsHitTesting(false)
             if stream.paused && stream.phase == .playing && !drawer && !(isFullScreen && isDuo) {
                 if let model = stream.scheduled?.model,

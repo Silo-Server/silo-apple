@@ -895,7 +895,9 @@ struct PlayerView: View {
         #if os(tvOS)
         PlayerVideoSurface(
             viewModel: viewModel, showsPlayerControls: !showsChannelList,
-            showsTimelinePreview: isTimelinePreviewVisible || timelinePreviewFade != nil
+            showsTimelinePreview: isTimelinePreviewVisible || timelinePreviewFade != nil,
+            isClearForLogo: !showsChannelList && !viewModel.showControls && !viewModel.isHUDPresented
+                && !viewModel.isHoldSeeking && !isTimelinePreviewVisible
         )
         #else
         PlayerVideoSurface(viewModel: viewModel, bottomObstruction: mobileBottomInset)
@@ -1281,10 +1283,13 @@ struct PlayerVideoSurface: View {
     var showsPlayerControls = false
     var showsTimelinePreview = false
     var bottomObstruction: CGFloat = 0
+    /// Nothing else is drawn over the picture, and it is not a small one.
+    var isClearForLogo = false
 
     var body: some View {
         AetherPlayerSurface(engine: viewModel.aetherEngine)
             .background(Color.black)
+            .overlay { LiveChannelLogo(viewModel: viewModel, isClear: isClearForLogo) }
             .overlay {
                 PlayerSubtitleLayer(
                     viewModel: viewModel, showsPlayerControls: showsPlayerControls,

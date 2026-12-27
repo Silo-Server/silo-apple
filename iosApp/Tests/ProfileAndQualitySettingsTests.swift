@@ -945,6 +945,30 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         }
     }
 
+    // MARK: - Channel logos
+
+    /// A viewer turns logos off to spare their screen, so none shows until the
+    /// server has said they are on.
+    func testChannelLogosStayOffUntilTheServerSaysOtherwise() async throws {
+        let harness = try PlayerSettingsHarness()
+        let settings = harness.settings
+        XCTAssertFalse(settings.showsChannelLogos)
+        harness.transport.effective = [
+            .init(key: SettingKey.tvOnScreenLogos.rawValue, value: .bool(true), source: .contractDefault),
+        ]
+        await settings.refreshFromServer()
+        XCTAssertTrue(settings.showsChannelLogos)
+        XCTAssertFalse(settings.hasDeviceOverride(.channelLogos))
+
+        settings.setShowsChannelLogos(false)
+        await settings.flushPendingDeviceSettings()
+        XCTAssertEqual(harness.transport.writes(), [
+            .init(key: .tvOnScreenLogos, value: .bool(false), profileId: nil, scope: .profileDevice),
+        ])
+        XCTAssertTrue(settings.hasDeviceOverride(.channelLogos))
+        XCTAssertFalse(settings.hasDeviceOverride(.liveBuffer))
+    }
+
     // MARK: - Buffering quality mode
 
     private static func bufferingRow(_ mode: BufferingQualityMode, scope: SettingScope = .profile) -> EffectiveSettingValue {

@@ -208,9 +208,9 @@ extension SettingKey {
     /// ``SettingKey/nextUpEnabledRevision``.
     static let playerNextUpSettings: [SettingKey] = [.playbackNextUpEnabled]
 
-    /// `tv.live_buffer_seconds`, read in a batch of its own, so that a server
-    /// that does not define it cannot refuse another read over it.
-    static let playerLiveBufferSettings: [SettingKey] = [.tvLiveBufferSeconds]
+    /// The TV channel settings, read in a batch of their own, so that a server
+    /// that does not define them cannot refuse another read over them.
+    static let playerChannelSettings: [SettingKey] = [.tvLiveBufferSeconds, .tvOnScreenLogos]
 
     /// The Playback keys cleared by "Reset playback for this device".
     /// Strictly scoped to Playback overrides — never clears subtitle appearance,
@@ -229,6 +229,7 @@ extension SettingKey {
             .playbackNextUpEnabled,
             .playbackBufferingQualityMode,
             .tvLiveBufferSeconds,
+            .tvOnScreenLogos,
         ]
         if PlayerSettings.offersCellularQuality {
             keys.append(contentsOf: playerCellularQualitySettings)
@@ -257,6 +258,7 @@ enum ProfileBackedPlaybackSetting: CaseIterable {
     case nextUpPrompt
     case bufferingQualityMode
     case liveBuffer
+    case channelLogos
 
     var keys: [SettingKey] {
         switch self {
@@ -264,7 +266,8 @@ enum ProfileBackedPlaybackSetting: CaseIterable {
         case .maxBitrate: return [.playbackMaxBitrateKbps]
         case .cellularQuality: return SettingKey.playerCellularQualitySettings
         case .bufferingQualityMode: return SettingKey.playerBufferingQualitySettings
-        case .liveBuffer: return SettingKey.playerLiveBufferSettings
+        case .liveBuffer: return [.tvLiveBufferSeconds]
+        case .channelLogos: return [.tvOnScreenLogos]
         case .audioLanguage: return [.playbackAudioLanguage]
         case .introSkipMode: return [.playbackIntroSkipMode]
         case .autoSkipRecap: return [.playbackAutoSkipRecap]
@@ -290,6 +293,7 @@ private extension SettingKey {
     static var introSkipMode: SettingKey { .playbackIntroSkipMode }
     static var bufferingQualityMode: SettingKey { .playbackBufferingQualityMode }
     static var liveBuffer: SettingKey { .tvLiveBufferSeconds }
+    static var channelLogos: SettingKey { .tvOnScreenLogos }
     static var autoSkipCredits: SettingKey { .playbackAutoSkipCredits }
     static var autoSkipRecap: SettingKey { .playbackAutoSkipRecap }
     static var autoPlayNext: SettingKey { .playbackAutoPlayNext }
@@ -873,6 +877,12 @@ final class PlayerSettings {
     private(set) var liveBufferFollowsProfile = false {
         didSet { cache(liveBufferFollowsProfile, for: Keys.liveBufferFollowsProfile) }
     }
+    /// Whether the player draws a virtual channel's logo over its picture.
+    /// Off until the server has said so: a viewer who turned logos off to
+    /// spare their screen sees none because the setting could not be read.
+    private(set) var showsChannelLogos = false {
+        didSet { cache(showsChannelLogos, for: Keys.showsChannelLogos) }
+    }
 
     /// Whether to offer the subtitle text opacity control. Hidden only when the
     /// server is known to predate the member: such a server never receives it,
@@ -1028,7 +1038,7 @@ final class PlayerSettings {
             async let gatedTask = revisionGatedValues(atRevision: response.revision)
             async let bufferingTask = bufferingQualityValues()
             async let brightnessTask = subtitleBrightnessValues(atRevision: response.revision)
-            async let liveBufferTask = liveBufferValues(atRevision: response.revision)
+            async let channelTask = channelValues(atRevision: response.revision)
             let gatedRead = try? await gatedTask
             let gated = gatedRead ?? [:]
             let buffering = await bufferingTask
@@ -1040,8 +1050,8 @@ final class PlayerSettings {
             // Play skip its own.
             var readEverything = gatedRead != nil && brightnessReadFresh
             if case .unread = buffering { readEverything = false }
-            let liveBuffer = await liveBufferTask
-            if case .unread = liveBuffer { readEverything = false }
+            let channels = await channelTask
+            if case .unread = channels { readEverything = false }
             // Applying caches under the scope active now. If it changed while
             // any read awaited, no response belongs to it, so nothing is
             // adopted; that scope's own refresh paints its values.
@@ -1054,7 +1064,7 @@ final class PlayerSettings {
             }
             effectiveByKey.merge(gated) { _, value in value }
             effectiveByKey.merge(adopt(buffering) ?? [:]) { _, bufferingValue in bufferingValue }
-            effectiveByKey.merge(adoptLiveBuffer(liveBuffer) ?? [:]) { _, value in value }
+            effectiveByKey.merge(adoptChannelSettings(channels) ?? [:]) { _, value in value }
             if brightnessReadFresh {
                 effectiveByKey.merge(brightness) { _, brightnessValue in brightnessValue }
             }
@@ -1163,9 +1173,9 @@ final class PlayerSettings {
     }
 
     @MainActor
-    private func liveBufferValues(atRevision revision: Int) async -> SingleSettingRead {
+    private func channelValues(atRevision revision: Int) async -> SingleSettingRead {
         guard SettingKey.liveBuffer.isServed(atRevision: revision) else { return .notDefined }
-        return await values(of: SettingKey.playerLiveBufferSettings)
+        return await values(of: SettingKey.playerChannelSettings)
     }
 
     @MainActor
@@ -1195,9 +1205,9 @@ final class PlayerSettings {
         }
     }
 
-    /// The same for the live buffer.
+    /// The same for the TV channel settings.
     @MainActor
-    private func adoptLiveBuffer(_ read: SingleSettingRead) -> [SettingKey: EffectiveSettingValue]? {
+    private func adoptChannelSettings(_ read: SingleSettingRead) -> [SettingKey: EffectiveSettingValue]? {
         switch read {
         case .served(let rows):
             if let row = rows[.liveBuffer], row.scope != .profileDevice {
@@ -1207,7 +1217,8 @@ final class PlayerSettings {
         case .notDefined:
             liveBufferSeconds = 0
             liveBufferFollowsProfile = false
-            deviceOverriddenKeys.remove(.liveBuffer)
+            showsChannelLogos = false
+            deviceOverriddenKeys.subtract(SettingKey.playerChannelSettings)
             return [:]
         case .unread:
             return nil
@@ -1290,6 +1301,11 @@ final class PlayerSettings {
     func setLiveBufferSeconds(_ seconds: Int) {
         liveBufferSeconds = seconds
         enqueueDeviceValue(.liveBuffer, value: .int(seconds))
+    }
+
+    func setShowsChannelLogos(_ enabled: Bool) {
+        showsChannelLogos = enabled
+        enqueueDeviceValue(.channelLogos, value: .bool(enabled))
     }
 
     func setAutoSkipCredits(_ enabled: Bool) {
@@ -1904,9 +1920,9 @@ final class PlayerSettings {
             return false
         }
         let bufferingRead = await bufferingQualityValues()
-        let liveBufferRead = await liveBufferValues(atRevision: response.revision)
+        let channelRead = await channelValues(atRevision: response.revision)
         guard scopeIdentifier() == discardScopeID, let buffering = adopt(bufferingRead),
-              let liveBuffer = adoptLiveBuffer(liveBufferRead) else {
+              let channels = adoptChannelSettings(channelRead) else {
             return false
         }
         guard let subtitleBrightness = try? await subtitleBrightnessValues(atRevision: response.revision),
@@ -1921,7 +1937,7 @@ final class PlayerSettings {
         var merged = response.byKey
             .merging(gated) { _, value in value }
             .merging(buffering) { _, bufferingValue in bufferingValue }
-            .merging(liveBuffer) { _, value in value }
+            .merging(channels) { _, value in value }
         if brightnessReadFresh {
             merged.merge(subtitleBrightness) { _, brightnessValue in brightnessValue }
         }
@@ -2034,6 +2050,7 @@ final class PlayerSettings {
             bufferingQualityMode = BufferingQualityMode(wireValue: entry.value.stringValue) ?? .default
         }
         if let entry = effectiveByKey[.liveBuffer] { liveBufferSeconds = entry.value.intValue ?? 0 }
+        if let entry = effectiveByKey[.channelLogos] { showsChannelLogos = entry.value.boolValue ?? false }
         autoSkipCredits = effectiveBool(.autoSkipCredits, in: effectiveByKey, default: false)
         autoSkipRecap = effectiveBool(.autoSkipRecap, in: effectiveByKey, default: false)
         autoPlayNextEpisode = effectiveBool(.autoPlayNext, in: effectiveByKey, default: true)
@@ -2081,7 +2098,7 @@ final class PlayerSettings {
                 + SettingKey.playerBufferingQualitySettings
                 + SettingKey.playerNextUpSettings
                 + SettingKey.playerSubtitleBrightnessSettings
-                + SettingKey.playerLiveBufferSettings
+                + SettingKey.playerChannelSettings
         ).subtracting(effectiveByKey.keys)
         if serverLacksBufferingQualityMode {
             unreadGated.subtract(SettingKey.playerBufferingQualitySettings)
@@ -2311,6 +2328,7 @@ final class PlayerSettings {
         serverLacksBufferingQualityMode = defaults.bool(forKey: Self.cacheKey(Keys.bufferingQualityModeUndefined))
         liveBufferSeconds = Self.cachedInt(defaults, key: Keys.liveBufferSeconds, defaultValue: 0)
         liveBufferFollowsProfile = defaults.bool(forKey: Self.cacheKey(Keys.liveBufferFollowsProfile))
+        showsChannelLogos = Self.cachedBool(defaults, key: Keys.showsChannelLogos, defaultValue: false)
         autoSkipCredits = Self.cachedBool(defaults, key: Keys.autoSkipCredits, defaultValue: false)
         autoSkipRecap = Self.cachedBool(defaults, key: Keys.autoSkipRecap, defaultValue: false)
         autoPlayNextEpisode = Self.cachedBool(
@@ -2779,6 +2797,7 @@ final class PlayerSettings {
         reset(.introSkipMode, Keys.introSkipMode, to: IntroSkipMode.default.wireValue)
         reset(.bufferingQualityMode, Keys.bufferingQualityMode, to: BufferingQualityMode.default.wireValue)
         reset(.liveBuffer, Keys.liveBufferSeconds, to: 0)
+        reset(.channelLogos, Keys.showsChannelLogos)
         reset(.autoSkipCredits, Keys.autoSkipCredits, to: false)
         reset(.autoSkipRecap, Keys.autoSkipRecap, to: false)
         reset(.autoPlayNext, Keys.autoPlayNextEpisode, to: true)
@@ -2948,6 +2967,7 @@ final class PlayerSettings {
         static let bufferingQualityModeUndefined = "playback.bufferingQualityModeUndefined"
         static let liveBufferSeconds = "tv.liveBufferSeconds"
         static let liveBufferFollowsProfile = "tv.liveBufferFollowsProfile"
+        static let showsChannelLogos = "tv.onScreenLogos"
         static let autoSkipCredits = "skipCredits"
         static let autoSkipRecap = "player.autoSkipRecap"
         static let hdrEnabled = "player.hdrEnabled"
