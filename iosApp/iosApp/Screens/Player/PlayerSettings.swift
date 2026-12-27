@@ -1234,6 +1234,9 @@ final class PlayerSettings {
             liveBufferFollowsProfile = false
             showsChannelLogos = false
             deviceOverriddenKeys.subtract(SettingKey.playerChannelSettings)
+            // Kept, a profile edit would overwrite a newer one once the server
+            // is upgraded.
+            flusher.forgetPendingWrite(for: .channelLogos)
             return [:]
         case .unread:
             return nil

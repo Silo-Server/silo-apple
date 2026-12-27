@@ -982,6 +982,28 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         XCTAssertFalse(settings.hasDeviceOverride(.channelLogos))
     }
 
+    /// Kept, the edit would replace what the viewer chose elsewhere meanwhile.
+    func testAChannelLogoEditIsNotKeptForAnUpgradedServer() async throws {
+        let harness = try PlayerSettingsHarness()
+        let settings = harness.settings
+        let upgraded = harness.transport.revision
+        harness.transport.revision = SettingKey.liveBufferRevision - 1
+        await settings.refreshFromServer()
+        settings.setShowsChannelLogos(true)
+        await settings.flushPendingDeviceSettings()
+        await settings.refreshFromServer()
+        XCTAssertFalse(settings.showsChannelLogos)
+
+        harness.transport.revision = upgraded
+        harness.transport.effective = [.init(
+            key: SettingKey.tvOnScreenLogos.rawValue, value: .bool(false), source: .scope(.profile), scope: .profile
+        )]
+        await settings.refreshFromServer()
+        await settings.flushPendingDeviceSettings()
+        XCTAssertEqual(harness.transport.writes(), [])
+        XCTAssertFalse(settings.showsChannelLogos)
+    }
+
     func testTheLogoIsDimmedOnlyOverHDRAndDolbyVision() throws {
         let harness = try PlayerSettingsHarness()
         let settings = harness.settings
