@@ -35,10 +35,10 @@ struct SubtitleAutoResolver {
         /// means the user has no preference at any level. Empty
         /// string means "no subs" — distinct from no preference.
         let preferredLanguage: String?
-        /// `subtitle_fallback_language` from the cascade: tried only when the
-        /// file has no playable track at all in `preferredLanguage`. Unlike
-        /// `additionalPreferredLanguages`, it never competes with a
-        /// lower-ranked track in the preferred language.
+        /// `subtitle_fallback_language` from the cascade: tried when the file
+        /// has no playable track in `preferredLanguage`, or only forced ones.
+        /// Unlike `additionalPreferredLanguages`, it never competes with a
+        /// full track in the preferred language.
         let fallbackLanguage: String?
         /// Additional ordered language fallbacks. Used by Apple's caption
         /// profile, which exposes a stack rather than one server value.
@@ -241,7 +241,7 @@ struct SubtitleAutoResolver {
             preferAccessibility: inputs.preferAccessibilityTracks,
             sourceContainer: inputs.sourceContainer
         ) {
-            return .select(pick)
+            return .select(fullFallback(over: preferredLanguages, inputs, mode: mode) ?? pick)
         }
 
         // Nothing in the preferred language: the viewer's fallback language.
@@ -544,6 +544,29 @@ struct SubtitleAutoResolver {
         if preferForced { return [forced, accessible, plain, nonForced, { _ in true }] }
         if preferAccessibility { return [accessible, plain, nonForced, forced, { _ in true }] }
         return [plain, nonForced, forced, { _ in true }]
+    }
+
+    /// The full fallback-language track that replaces the preferred language's
+    /// when all of those are forced: signs alone don't carry the dialogue.
+    /// Nil in Auto when the audio is already in the fallback language.
+    private static func fullFallback(
+        over preferredLanguages: [String],
+        _ inputs: Inputs,
+        mode: SubtitleMode
+    ) -> PlayerTrack? {
+        guard let fallback = usableFallbackLanguage(inputs) else { return nil }
+        if mode == .auto, let audio = inputs.currentAudioLanguage, languagesMatch(audio, fallback) { return nil }
+        let full = inputs.availableSubtitles.filter { !$0.isForced }
+        guard !full.contains(where: { track in
+            track.lang.map { lang in preferredLanguages.contains { languagesMatch(lang, $0) } } == true
+        }) else { return nil }
+        return bestLanguageMatch(
+            fallback,
+            in: full,
+            preferForced: false,
+            preferAccessibility: inputs.preferAccessibilityTracks,
+            sourceContainer: inputs.sourceContainer
+        )
     }
 
     /// The fallback language when it can change the pick: both languages name

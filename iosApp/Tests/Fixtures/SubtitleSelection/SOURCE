@@ -1,5 +1,5 @@
 Source: silo-server contracts/playback/subtitle-selection-conformance.json
-Server commit: fd7e2f1b56d0170e1cb3909588eb63b26ce2f545
+Server commit: 9871bcd0a2e7a4decb460280fbac0919e74d637d
 
 A byte-identical copy of the subtitle selection cases web, Apple, Android and
 Roku share; do not hand-edit it. SubtitleAutoResolverTests runs every case and

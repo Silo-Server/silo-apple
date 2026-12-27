@@ -810,8 +810,14 @@ final class DetailVersionSelectionTests: XCTestCase {
         check(english, audio: "eng", starts: nil)
         check("\(frenchForced), \(english), \(englishForced)", showForced: true, audio: "eng", starts: 6)
         check(english, mode: .always, audio: "eng", starts: 3)
-        // Any Dutch track counts as having Dutch, a forced one included.
-        check("\(english), \(dutchForced)", audio: "kor", starts: 5)
+        // Dutch signs alone don't replace English dialogue the viewer needs.
+        check("\(english), \(dutchForced)", audio: "kor", starts: 3)
+        check("\(english), \(dutchForced)", audio: "eng", starts: 5)
+        check("\(englishForced), \(dutchForced)", audio: "kor", starts: 5)
+        // A full Dutch track counts even when a forced one ranks above it,
+        // as text does over one that needs a burn-in.
+        let dutchBurnIn = #"{ "index": 8, "codec": "xsub", "language": "dut" }"#
+        check("\(english), \(dutchForced), \(dutchBurnIn)", audio: "kor", starts: 5)
     }
 
     func testAutoSubtitlePreviewKeepsEmbeddedStreamZero() {
