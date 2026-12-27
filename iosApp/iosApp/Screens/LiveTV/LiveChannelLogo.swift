@@ -21,9 +21,11 @@ struct LiveChannelLogo: View {
     }
 
     var body: some View {
-        if viewModel.isLiveChannelPlayback, let session = viewModel.liveChannelSession,
+        // The session is not observed: channel playback, which begins with it, is.
+        if viewModel.settings.showsChannelLogos, viewModel.isLiveChannelPlayback,
+           let session = viewModel.liveChannelSession,
            let channel = LiveTVStore.shared.watchedChannel(session.channelId) ?? session.channel,
-           let (logo, url) = channel.logoOverPicture(isOn: viewModel.settings.showsChannelLogos) {
+           let logo = channel.onScreenLogo, let url = channel.onScreenLogoUrl {
             let position = viewModel.currentTime
             let quiet = logo.avoidCredits ? viewModel.fileMarkers.occurrences.map(\.range) : []
             let canShow = isClear && viewModel.showsCurrentChannelPicture
@@ -36,7 +38,7 @@ struct LiveChannelLogo: View {
                 ) {
                     LiveChannelLogoImage(
                         logo: logo, url: url, box: box,
-                        isUp: canShow && (showsForTune || logo.isUp(at: position, quiet: quiet)),
+                        isUp: canShow && ((showsForTune && canShowForTune) || logo.isUp(at: position, quiet: quiet)),
                         leavesAtOnce: !canShow, loadedURL: $loadedURL
                     )
                 }
@@ -48,7 +50,7 @@ struct LiveChannelLogo: View {
             .task(id: TuneShowing(channelId: session.channelId, canBeSeen: canShowForTune)) {
                 showsForTune = false
                 guard canShowForTune else { return }
-                let left = session.tuneLogoTimeLeft(of: logo.showSeconds)
+                let left = session.beginTuneLogo(for: logo.showSeconds)
                 guard left > 0 else { return }
                 showsForTune = true
                 try? await Task.sleep(for: .seconds(left))
@@ -75,7 +77,8 @@ private struct LiveChannelLogoImage: View {
             from: Date(timeIntervalSince1970: 0), by: LiveTVOnScreenLogo.shiftSeconds
         )) { context in
             let shift = LiveTVOnScreenLogo.shift(at: context.date)
-            let percent = logo.percent(of: box)
+            // One percent of what the logo's own size is a percentage of.
+            let percent = box.width / logo.widthPercent
             // Seen by the screen, not the viewer.
             let step = percent * 0.2
             styled

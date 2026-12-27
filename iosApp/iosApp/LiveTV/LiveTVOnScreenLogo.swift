@@ -20,7 +20,6 @@ struct LiveTVOnScreenLogo: Decodable, Hashable, Sendable {
 
     enum Style: String, Decodable, Sendable { case color, white }
 
-    var enabled: Bool
     var corner: Corner
     var anchor: Anchor
     var style: Style
@@ -43,7 +42,7 @@ struct LiveTVOnScreenLogo: Decodable, Hashable, Sendable {
     /// range comes up when that ends, unless its period is over by then.
     /// `quiet` is in order of start.
     func isUp(at position: Double, quiet: [TimeRange] = []) -> Bool {
-        guard enabled, position.isFinite, position >= 0, !Self.isQuiet(position, in: quiet) else { return false }
+        guard position.isFinite, position >= 0, !Self.isQuiet(position, in: quiet) else { return false }
         guard everySeconds > 0 else { return true }
         var start = (position / everySeconds).rounded(.down) * everySeconds
         for range in quiet where range.start <= start && start < range.end { start = range.end }
@@ -78,9 +77,6 @@ struct LiveTVOnScreenLogo: Decodable, Hashable, Sendable {
         )
     }
 
-    /// One percent of the anchor's width, from the box of this logo.
-    func percent(of box: CGRect) -> CGFloat { widthPercent > 0 ? box.width / widthPercent : 0 }
-
     /// How often the logo moves a little, to spare the screen.
     static let shiftSeconds: TimeInterval = 180
     private static let shifts: [CGVector] = [
@@ -92,16 +88,5 @@ struct LiveTVOnScreenLogo: Decodable, Hashable, Sendable {
     /// short clips the logo would never move.
     static func shift(at date: Date) -> CGVector {
         shifts[Int(max(0, date.timeIntervalSince1970) / shiftSeconds) % shifts.count]
-    }
-}
-
-extension LiveTVChannel {
-    /// The logo to draw over the channel's picture and its image, or nil for
-    /// none. `isOn` is the viewer's own setting: some screens keep a trace of
-    /// a picture that stays.
-    func logoOverPicture(isOn: Bool) -> (logo: LiveTVOnScreenLogo, url: String)? {
-        guard isOn, !isLive, let onScreenLogo, onScreenLogo.enabled,
-              let onScreenLogoUrl, !onScreenLogoUrl.isEmpty else { return nil }
-        return (onScreenLogo, onScreenLogoUrl)
     }
 }

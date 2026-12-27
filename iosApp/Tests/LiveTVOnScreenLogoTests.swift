@@ -7,7 +7,7 @@ import XCTest
 final class LiveTVOnScreenLogoTests: XCTestCase {
     private func logo(_ change: (inout LiveTVOnScreenLogo) -> Void = { _ in }) -> LiveTVOnScreenLogo {
         var logo = LiveTVOnScreenLogo(
-            enabled: true, corner: .bottomRight, anchor: .picture, style: .color,
+            corner: .bottomRight, anchor: .picture, style: .color,
             widthPercent: 10, marginXPercent: 4, marginYPercent: 2, opacityPercent: 60,
             everySeconds: 600, showSeconds: 20, avoidCredits: true, showOnTune: true
         )
@@ -18,8 +18,11 @@ final class LiveTVOnScreenLogoTests: XCTestCase {
     /// The seconds at which the logo comes up and goes.
     private func edges(_ logo: LiveTVOnScreenLogo, until length: Int, quiet: [TimeRange] = []) -> [Int] {
         var edges: [Int] = []
-        for second in 0..<length where logo.isUp(at: Double(second), quiet: quiet) != !edges.count.isMultiple(of: 2) {
-            edges.append(second)
+        var wasUp = false
+        for second in 0..<length {
+            let isUp = logo.isUp(at: Double(second), quiet: quiet)
+            if isUp != wasUp { edges.append(second) }
+            wasUp = isUp
         }
         return edges
     }
@@ -28,7 +31,6 @@ final class LiveTVOnScreenLogoTests: XCTestCase {
         XCTAssertEqual(edges(logo(), until: 1300), [0, 20, 600, 620, 1200, 1220])
         XCTAssertEqual(edges(logo { $0.everySeconds = 0 }, until: 200, quiet: [TimeRange(start: 50, end: 60)]), [0, 50, 60])
         XCTAssertFalse(logo().isUp(at: .nan))
-        XCTAssertFalse(logo { $0.enabled = false }.isUp(at: 5))
     }
 
     func testAShowingDueInCreditsWaitsForTheirEndWithinItsPeriod() {
@@ -79,17 +81,5 @@ final class LiveTVOnScreenLogoTests: XCTestCase {
         let unknown = try channel(corner: "center")
         XCTAssertNil(unknown.onScreenLogo)
         XCTAssertEqual(unknown.name, "One")
-    }
-
-    func testNoLogoIsDrawnWhenTheViewerTurnedThemOffOrThereIsNone() {
-        var channel = LiveTVChannel(id: "1", name: "One")
-        XCTAssertNil(channel.logoOverPicture(isOn: true))
-        channel.onScreenLogo = logo()
-        XCTAssertNil(channel.logoOverPicture(isOn: true), "It has no image")
-        channel.onScreenLogoUrl = "https://silo.example/logo.png"
-        XCTAssertEqual(channel.logoOverPicture(isOn: true)?.url, "https://silo.example/logo.png")
-        XCTAssertNil(channel.logoOverPicture(isOn: false))
-        channel.mode = "live"
-        XCTAssertNil(channel.logoOverPicture(isOn: true), "A tuner channel has its own")
     }
 }

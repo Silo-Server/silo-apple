@@ -931,15 +931,12 @@ class PlayerViewModel {
     var chapters: [PlayerChapterInfo] = []
     /// Every marker occurrence of the playing file.
     private(set) var fileMarkers: PlayerMarkerTimeline = .empty {
-        // A channel has no intro, recap or credits to skip: skipping would
-        // jump ahead of the channel.
-        didSet { markerTimeline = isLiveChannelPlayback ? .empty : fileMarkers }
-    }
-    /// The occurrences the viewer can see and skip. The three ranges below
-    /// follow the playhead through it; see ``resolveMarkerOccurrences()``.
-    private(set) var markerTimeline: PlayerMarkerTimeline = .empty {
         didSet { resolveMarkerOccurrences() }
     }
+    /// The occurrences the viewer can see and skip. A channel has none:
+    /// skipping would jump ahead of it. The three ranges below follow the
+    /// playhead through it; see ``resolveMarkerOccurrences()``.
+    var markerTimeline: PlayerMarkerTimeline { isLiveChannelPlayback ? .empty : fileMarkers }
     private(set) var introRange: TimeRange?
     private(set) var recapRange: TimeRange? {
         didSet { updateCreditsWindow() }

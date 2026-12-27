@@ -959,6 +959,7 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         await settings.refreshFromServer()
         XCTAssertTrue(settings.showsChannelLogos)
         XCTAssertFalse(settings.hasDeviceOverride(.channelLogos))
+        XCTAssertFalse(PlayerSettings(defaults: harness.defaults).showsChannelLogos, "The next launch has not read it")
 
         settings.setShowsChannelLogos(false)
         await settings.flushPendingDeviceSettings()

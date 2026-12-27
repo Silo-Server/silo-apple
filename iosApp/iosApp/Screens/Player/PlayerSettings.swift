@@ -878,11 +878,10 @@ final class PlayerSettings {
         didSet { cache(liveBufferFollowsProfile, for: Keys.liveBufferFollowsProfile) }
     }
     /// Whether the player draws a virtual channel's logo over its picture.
-    /// Off until the server has said so: a viewer who turned logos off to
-    /// spare their screen sees none because the setting could not be read.
-    private(set) var showsChannelLogos = false {
-        didSet { cache(showsChannelLogos, for: Keys.showsChannelLogos) }
-    }
+    /// Off until this scope's server has said so, and so not cached: a viewer
+    /// who turned logos off to spare their screen sees none because the
+    /// setting could not be read.
+    private(set) var showsChannelLogos = false
 
     /// Whether to offer the subtitle text opacity control. Hidden only when the
     /// server is known to predate the member: such a server never receives it,
@@ -992,6 +991,7 @@ final class PlayerSettings {
             flusher.forgetManifestRevision()
             knownManifestRevision = nil
             manifestRevisionScopeID = nil
+            showsChannelLogos = false
         }
 
         // Capture the pre-contract values before applying the normalized cache
@@ -1174,8 +1174,9 @@ final class PlayerSettings {
 
     @MainActor
     private func channelValues(atRevision revision: Int) async -> SingleSettingRead {
-        guard SettingKey.liveBuffer.isServed(atRevision: revision) else { return .notDefined }
-        return await values(of: SettingKey.playerChannelSettings)
+        let keys = SettingKey.playerChannelSettings
+        guard keys.allSatisfy({ $0.isServed(atRevision: revision) }) else { return .notDefined }
+        return await values(of: keys)
     }
 
     @MainActor
@@ -2328,7 +2329,6 @@ final class PlayerSettings {
         serverLacksBufferingQualityMode = defaults.bool(forKey: Self.cacheKey(Keys.bufferingQualityModeUndefined))
         liveBufferSeconds = Self.cachedInt(defaults, key: Keys.liveBufferSeconds, defaultValue: 0)
         liveBufferFollowsProfile = defaults.bool(forKey: Self.cacheKey(Keys.liveBufferFollowsProfile))
-        showsChannelLogos = Self.cachedBool(defaults, key: Keys.showsChannelLogos, defaultValue: false)
         autoSkipCredits = Self.cachedBool(defaults, key: Keys.autoSkipCredits, defaultValue: false)
         autoSkipRecap = Self.cachedBool(defaults, key: Keys.autoSkipRecap, defaultValue: false)
         autoPlayNextEpisode = Self.cachedBool(
@@ -2797,7 +2797,6 @@ final class PlayerSettings {
         reset(.introSkipMode, Keys.introSkipMode, to: IntroSkipMode.default.wireValue)
         reset(.bufferingQualityMode, Keys.bufferingQualityMode, to: BufferingQualityMode.default.wireValue)
         reset(.liveBuffer, Keys.liveBufferSeconds, to: 0)
-        reset(.channelLogos, Keys.showsChannelLogos)
         reset(.autoSkipCredits, Keys.autoSkipCredits, to: false)
         reset(.autoSkipRecap, Keys.autoSkipRecap, to: false)
         reset(.autoPlayNext, Keys.autoPlayNextEpisode, to: true)
@@ -2967,7 +2966,6 @@ final class PlayerSettings {
         static let bufferingQualityModeUndefined = "playback.bufferingQualityModeUndefined"
         static let liveBufferSeconds = "tv.liveBufferSeconds"
         static let liveBufferFollowsProfile = "tv.liveBufferFollowsProfile"
-        static let showsChannelLogos = "tv.onScreenLogos"
         static let autoSkipCredits = "skipCredits"
         static let autoSkipRecap = "player.autoSkipRecap"
         static let hdrEnabled = "player.hdrEnabled"
