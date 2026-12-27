@@ -1243,8 +1243,46 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
 
         await editor.load()
 
-        XCTAssertEqual(transport.effectiveCalls().count, 1, "the screen must not fan out one call per key")
-        XCTAssertEqual(Set(transport.effectiveCalls().first ?? []), Set(ProfileSettingKeys.all))
+        // The fallback subtitle language is newer than the oldest supported server.
+        XCTAssertEqual(transport.effectiveCalls(), [ProfileSettingKeys.all, [.playbackSubtitleFallbackLanguage]],
+                       "the screen must not fan out one call per key")
+    }
+
+    func testAnOlderServerHidesTheFallbackSubtitleLanguageAndKeepsTheRest() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.revision = SettingKey.playbackSubtitleFallbackLanguage.introducedIn - 1
+        transport.effective = [.init(key: SettingKey.playbackSubtitleLanguage.rawValue, value: .string("nl"),
+                                     source: .scope(.profile), scope: .profile)]
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+
+        await editor.load()
+
+        XCTAssertEqual(transport.effectiveCalls(), [ProfileSettingKeys.all], "an unknown key refuses its whole batch")
+        XCTAssertFalse(editor.offersSubtitleFallbackLanguage)
+        XCTAssertFalse(editor.serverUpgradeRequired)
+        XCTAssertEqual(editor.subtitleLanguage, "nl")
+    }
+
+    func testFallbackSubtitleLanguageIsReadAndWrittenAtProfileScope() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = [.init(key: SettingKey.playbackSubtitleFallbackLanguage.rawValue, value: .string("en"),
+                                     source: .scope(.profile), scope: .profile)]
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+        XCTAssertTrue(editor.offersSubtitleFallbackLanguage)
+        XCTAssertEqual(editor.subtitleFallbackLanguage, "en")
+
+        await editor.setSubtitleFallbackLanguage("fr")
+        await editor.setSubtitleFallbackLanguage(PlaybackPrefSentinel.none)
+
+        XCTAssertEqual(transport.writes().map(\.key), [.playbackSubtitleFallbackLanguage, .playbackSubtitleFallbackLanguage])
+        XCTAssertEqual(transport.writes().map(\.value), [.string("fr"), .null])
+        XCTAssertEqual(editor.saveState, .saved)
+
+        // Another profile's screen must not show this one's choice.
+        editor.bindProfile(id: "other")
+        XCTAssertEqual(editor.subtitleFallbackLanguage, PlaybackPrefSentinel.none)
+        XCTAssertFalse(editor.offersSubtitleFallbackLanguage)
     }
 
     // MARK: - Reads
@@ -2040,7 +2078,7 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
             "a subtitle track profile write must first attempt to clear any stale profile_device override"
         )
         XCTAssertEqual(
-            transport.effectiveCalls().count,
+            transport.effectiveCalls().filter { $0 == ProfileSettingKeys.all }.count,
             2,
             "when clearing the shadowing override fails, a profile write must refresh the shadowed effective value"
         )
@@ -2072,10 +2110,10 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
 
         let firstSave = Task { @MainActor in await editor.setSubtitleLanguage("ja") }
         for _ in 0..<100 {
-            if transport.effectiveCalls().count >= 2 { break }
+            if transport.effectiveCalls().filter({ $0 == ProfileSettingKeys.all }).count >= 2 { break }
             try await Task.sleep(for: .milliseconds(10))
         }
-        XCTAssertEqual(transport.effectiveCalls().count, 2, "the post-write resolution read must start")
+        XCTAssertEqual(transport.effectiveCalls().filter { $0 == ProfileSettingKeys.all }.count, 2, "the post-write resolution read must start")
 
         await editor.setSubtitleLanguage("ko")
         await firstSave.value
@@ -2173,6 +2211,7 @@ final class FakeProfileSettingsTransport: ProfileSettingsTransport, @unchecked S
     }
 
     var effective: [EffectiveSettingValue] = []
+    var revision = SettingKey.revision
     var failReadsWith: SettingsAPIError?
     var failWritesWith: SettingsAPIError?
     var failDeviceDeletesWith: SettingsAPIError?
@@ -2237,7 +2276,7 @@ final class FakeProfileSettingsTransport: ProfileSettingsTransport, @unchecked S
         }
         if let delay { try? await Task.sleep(for: delay) }
         if let failure { throw failure }
-        return EffectiveSettingValuesResponse(settings: settings, revision: SettingKey.revision)
+        return EffectiveSettingValuesResponse(settings: settings, revision: revision)
     }
 
     func putValue(key: SettingKey, value: SettingJSONValue, profileId: String?) async throws {

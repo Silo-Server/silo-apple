@@ -45,6 +45,25 @@ struct TVSubtitleSettingsPane: View {
         .disabled(tracksDisabled)
         .opacity(tracksDisabled ? 0.45 : 1)
 
+        if viewModel.prefs.offersSubtitleFallbackLanguage {
+            pickerRow(
+                .settingsManifestPlaybackSubtitleFallbackLanguageLabel,
+                focus: .subtitleFallbackLanguage,
+                selection: Binding(
+                    get: { viewModel.prefs.subtitleFallbackLanguage },
+                    set: { value in Task { await viewModel.prefs.setSubtitleFallbackLanguage(value) } }
+                )
+            ) {
+                TVSettingsOptions.subtitleLanguage(
+                    viewModel.subtitleFallbackLanguageOptions,
+                    language: AppLanguage.language(of: locale),
+                    key: .playbackSubtitleFallbackLanguage
+                )
+            }
+            .disabled(tracksDisabled)
+            .opacity(tracksDisabled ? 0.45 : 1)
+        }
+
         TVSettingsSegmentedCycleRow(
             title: .settingsControlBehavior,
             options: subtitleModeOptions,

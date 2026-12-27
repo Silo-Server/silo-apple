@@ -690,6 +690,8 @@ struct TVSettingsView: View {
             return AppLanguage.string(.settingsPlaybackAdvancedSubtitle, locale: locale)
         case .playbackResetForDevice:
             return AppLanguage.string(.settingsPlaybackResetForDeviceCaption, locale: locale)
+        case .subtitleFallbackLanguage:
+            return AppLanguage.string(.settingsManifestPlaybackSubtitleFallbackLanguageDescription, locale: locale)
         case .subtitleBehavior, .subtitleForced:
             return AppLanguage.string(.settingsSubtitlesLanguageFooter, locale: locale)
         case .subtitleUseDeviceSettings:
@@ -769,6 +771,7 @@ enum TVSettingsDetailFocus: Hashable {
     case playbackAudiobookSkipForward
     case playbackAdvanced
     case playbackResetForDevice
+    case subtitleFallbackLanguage
     case subtitleBehavior
     case subtitleForced
     case subtitleUseDeviceSettings

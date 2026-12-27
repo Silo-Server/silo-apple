@@ -107,7 +107,7 @@ struct SubtitleSettingsView: View {
         ) {
             TheatreGlassPickerRow(
                 title: .settingsControlLanguage,
-                value: .verbatim(selectedSubtitleLanguageLabel),
+                value: selectedLabel(viewModel.prefs.subtitleLanguage, in: subtitleLanguageChoices),
                 options: subtitleLanguageChoices,
                 selection: Binding(
                     get: { viewModel.prefs.subtitleLanguage },
@@ -116,6 +116,21 @@ struct SubtitleSettingsView: View {
             )
 
             TheatreGlassDivider()
+
+            if viewModel.prefs.offersSubtitleFallbackLanguage {
+                TheatreGlassPickerRow(
+                    title: .settingsManifestPlaybackSubtitleFallbackLanguageLabel,
+                    subtitle: .settingsManifestPlaybackSubtitleFallbackLanguageDescription,
+                    value: selectedLabel(viewModel.prefs.subtitleFallbackLanguage, in: subtitleFallbackLanguageChoices),
+                    options: subtitleFallbackLanguageChoices,
+                    selection: Binding(
+                        get: { viewModel.prefs.subtitleFallbackLanguage },
+                        set: { value in Task { await viewModel.prefs.setSubtitleFallbackLanguage(value) } }
+                    )
+                )
+
+                TheatreGlassDivider()
+            }
 
             TheatreGlassSegmentedRow(
                 title: .settingsControlBehavior,
@@ -397,27 +412,25 @@ struct SubtitleSettingsView: View {
     }
 
     private var subtitleLanguageChoices: [SettingsChoice] {
+        languageChoices(.playbackSubtitleLanguage, viewModel.subtitleLanguageOptions)
+    }
+
+    private var subtitleFallbackLanguageChoices: [SettingsChoice] {
+        languageChoices(.playbackSubtitleFallbackLanguage, viewModel.subtitleFallbackLanguageOptions)
+    }
+
+    private func languageChoices(_ key: SettingKey, _ options: [PlaybackLanguageOption]) -> [SettingsChoice] {
         let unsetLabel = SettingPresentationMetadata.unsetLabel(
-            for: .playbackSubtitleLanguage,
+            for: key,
             fallback: "None",
             language: AppLanguage.language(of: locale)
         )
         return [SettingsChoice(id: PlaybackPrefSentinel.none, label: .verbatim(unsetLabel))]
-            + viewModel.subtitleLanguageOptions.map {
-                SettingsChoice(id: $0.code, label: .verbatim($0.label))
-            }
+            + options.map { SettingsChoice(id: $0.code, label: .verbatim($0.label)) }
     }
 
-    private var selectedSubtitleLanguageLabel: String {
-        let current = viewModel.prefs.subtitleLanguage
-        if current == PlaybackPrefSentinel.none {
-            return SettingPresentationMetadata.unsetLabel(
-                for: .playbackSubtitleLanguage,
-                fallback: "None",
-                language: AppLanguage.language(of: locale)
-            )
-        }
-        return viewModel.subtitleLanguageOptions.first { $0.code == current }?.label ?? current
+    private func selectedLabel(_ code: String, in choices: [SettingsChoice]) -> LocalizedStringResource {
+        choices.first { $0.id == code }?.label ?? .verbatim(code)
     }
 
     private var subtitleModeOptions: [TheatreGlassSegmentedOption<SubtitleMode>] {
