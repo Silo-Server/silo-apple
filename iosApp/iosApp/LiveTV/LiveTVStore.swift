@@ -491,6 +491,7 @@ final class LiveTVStore {
     /// The channel a player is on, read by itself: what is on now and what
     /// follows, also for a channel the profile unlisted.
     private var watchedItem: LiveTVOnNowItem?
+    private var watchedReadAt = Date.distantPast
     private var refusedChannelId: String?
     /// What every channel of the filter has on now and next: the landing
     /// view's cards, and the player's channel list.
@@ -663,7 +664,7 @@ final class LiveTVStore {
             #if os(tvOS)
             if onNowLoad == .loading { return nil }
             #endif
-            return onNow?.items
+            return onNow.map { currentBrowserRows($0.items, readAt: $0.serverTime) }
         }
         let query = LiveTVChannelSearch(search)
         var members: Set<String>?
@@ -676,12 +677,37 @@ final class LiveTVStore {
         }
         if listing.group != nil && lineupOnNow == nil { return nil }
         let rows = lineupOnNow?.items ?? listedChannels.map { LiveTVOnNowItem(channel: $0) }
-        return rows.filter { item in
+        let filtered = rows.filter { item in
             let channel = item.channel
             return channel.listed && (!channel.isLive || usesLiveGuide)
                 && (filter != .favorites || channel.favorite) && (members?.contains(channel.id) ?? true)
                 && query.matches(channel)
         }
+        return currentBrowserRows(filtered, readAt: lineupOnNow?.serverTime)
+    }
+
+    /// The player can cross a boundary before the next lineup read is due.
+    /// Advance cached slots without changing list membership or channel metadata.
+    private func currentBrowserRows(_ rows: [LiveTVOnNowItem], readAt: Date?) -> [LiveTVOnNowItem] {
+        let now = serverNow
+        let watched = watchedItem
+        var result = rows
+        for (index, row) in rows.enumerated() {
+            let boundary = row.now?.program.endAt ?? row.next?.program.startAt
+            let expired = boundary.map { $0 <= now } ?? false
+            if expired { result[index] = row.at(now) }
+            guard let watched, watched.id == row.id else { continue }
+
+            // A newer lineup can still describe the next slot or a gap
+            // after its original program ends. Fall back only when exhausted.
+            let exhausted = expired && result[index].now == nil && result[index].next == nil
+            if exhausted || (readAt ?? .distantPast) <= watchedReadAt {
+                var current = watched.at(now)
+                current.channel = row.channel
+                result[index] = current
+            }
+        }
+        return result
     }
 
     func channel(_ id: String) -> LiveTVChannel? {
@@ -1269,7 +1295,12 @@ final class LiveTVStore {
     /// The channel item advances on its own clock, including live streams
     /// that never run the scheduled tuner. It is read again only if missing.
     func watchedProgramChanged() {
-        if watchedItem == nil { refreshWatchedChannel() }
+        if let watchedItem {
+            // A tune can beat the station timer when joining near a boundary.
+            self.watchedItem = watchedItem.at(serverNow)
+        } else {
+            refreshWatchedChannel()
+        }
     }
 
     /// A station read is independent of the guide's scroll position, query
@@ -1358,6 +1389,7 @@ final class LiveTVStore {
             clock.note(serverTime: page.serverTime, receivedAt: scheduler.now)
             zone = (page.timezone, page.utcOffsets?.first?.utcOffsetSeconds)
             refusedChannelId = nil
+            watchedReadAt = page.serverTime
             updateWatchedItem(item)
             note(lineupRevision: page.lineupRevision)
         } catch {

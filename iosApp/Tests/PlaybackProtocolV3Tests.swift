@@ -1589,14 +1589,14 @@ final class PlaybackProtocolV3Tests: XCTestCase {
         let (response, respond) = AsyncStream<Void>.makeStream()
 
         let caller = Task<String, Error> {
-            try await PlaybackCancellationShield.run {
+            try await PlaybackCancellationShield {
                 requestStarted.fulfill()
                 for await _ in response { break }
                 // The POST landed despite the caller's cancellation.
                 return "session-allocated"
             } reclaim: { allocated in
                 await reclaimed.set(allocated)
-            }
+            }.value()
         }
 
         await fulfillment(of: [requestStarted], timeout: 5)
@@ -1663,11 +1663,11 @@ final class PlaybackProtocolV3Tests: XCTestCase {
 
     func testUncancelledStartDeliversToTheCallerAndNeverReclaims() async throws {
         let reclaimed = PlaybackTestActorBox<String>()
-        let value = try await PlaybackCancellationShield.run {
+        let value = try await PlaybackCancellationShield {
             "session-allocated"
         } reclaim: { allocated in
             await reclaimed.set(allocated)
-        }
+        }.value()
 
         XCTAssertEqual(value, "session-allocated")
         try? await Task.sleep(nanoseconds: 50_000_000)

@@ -7360,6 +7360,7 @@ class PlayerViewModel {
         // The handle stays set: a stop made after this point chains to it,
         // so no earlier stop can land on the session this load allocates.
         let pendingLiveChannelStop = liveChannelStopTask
+        let previousChannelLoad = request.liveChannel == nil ? nil : freshLoadTask
         // The plan playing now ends with this start, whatever it loads.
         sendBufferingPlanSummaryNow()
         // Every other start is a new attempt, which drops a kept step-down
@@ -7525,7 +7526,9 @@ class PlayerViewModel {
             }
 
             await pendingNaturalEndProgressTask?.value
-            // A channel's last session is stopped before the next start.
+            // The outgoing load may still be handing a late plan back to
+            // the bridge for cleanup, even at a scheduled slot boundary.
+            await previousChannelLoad?.value
             await pendingLiveChannelStop?.value
             guard !Task.isCancelled,
                   !self.isDisposed,
@@ -7870,6 +7873,11 @@ class PlayerViewModel {
                     position: self.currentTime,
                     isPaused: true
                 )
+                // A switch during the stop must not report this failure
+                // against the replacement program or schedule its retry.
+                guard !Task.isCancelled, !self.isDisposed,
+                      currentFreshLoadGeneration == self.freshLoadGeneration,
+                      currentStreamLoadGeneration == self.streamLoadGeneration else { return }
                 Self.logger.error(
                     "Load failed: \(MediaLogRedactor.sanitize(error), privacy: .public)"
                 )
@@ -14905,9 +14913,10 @@ extension PlayerViewModel {
         seekReplanTask = nil
         cancelProtocolV3Replacement()
         cancelReconnect()
-        // The start in flight is abandoned; its cancellation retires the
-        // session it may have allocated.
-        freshLoadTask?.cancel()
+        // Let the cancelled load hand any provisional session back to the
+        // bridge before the next channel asks it to stop.
+        let cancelledLoad = freshLoadTask
+        cancelledLoad?.cancel()
         freshLoadTask = nil
         freshLoadOwnsFailureHandling = false
         freshLoadGeneration &+= 1
@@ -14926,17 +14935,18 @@ extension PlayerViewModel {
         isLoading = false
         isBuffering = false
         isPlaying = false
-        stopLiveChannelSession(at: position)
+        stopLiveChannelSession(at: position, after: cancelledLoad)
     }
 
     /// Stops the server session of the play that just ended or failed. The
     /// next start waits for it, so two sessions of one channel never overlap.
-    fileprivate func stopLiveChannelSession(at position: Double) {
+    fileprivate func stopLiveChannelSession(at position: Double, after load: Task<Void, Never>? = nil) {
         activePlaybackSessionId = nil
         activePreparedProtocolV3 = nil
         let earlier = liveChannelStopTask
         liveChannelStopTask = Task { [sessionBridge, realtimeClient] in
             await earlier?.value
+            await load?.value
             await realtimeClient?.unbind()
             await sessionBridge.stopSession(position: position, isPaused: true)
         }
