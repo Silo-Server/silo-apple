@@ -2228,6 +2228,7 @@ extension ItemDetail {
             intro: watchDetail.intro,
             credits: watchDetail.credits,
             effectiveSubtitleLanguage: watchDetail.effectiveSubtitleLanguage,
+            effectiveSubtitleFallbackLanguage: watchDetail.effectiveSubtitleFallbackLanguage,
             hasWatchDetailSubtitlePolicy: true,
             effectiveSubtitleMode: watchDetail.effectiveSubtitleMode,
             effectiveShowForcedSubtitles: watchDetail.effectiveShowForcedSubtitles,

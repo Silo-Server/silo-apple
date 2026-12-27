@@ -289,6 +289,7 @@ struct TVSeriesDetailView: View {
                     ? nil
                     : matchingPlaybackDetail?.effectiveSubtitleTrackSignature,
                 preferredSubtitleLanguage: profilePrefsStore.preferredSubtitleLanguage,
+                subtitleFallbackLanguage: matchingPlaybackDetail?.effectiveSubtitleFallbackLanguage,
                 showForcedSubtitles: matchingPlaybackDetail?.showsForcedSubtitles ?? true,
                 locale: locale
             ),
@@ -515,6 +516,7 @@ struct TVSeriesDetailView: View {
                         : matchingPlaybackDetail?.effectiveSubtitleTrackSignature,
                     showForcedSubtitles: matchingPlaybackDetail?.showsForcedSubtitles ?? true,
                     preferredSubtitleLanguage: profilePrefsStore.preferredSubtitleLanguage,
+                    subtitleFallbackLanguage: matchingPlaybackDetail?.effectiveSubtitleFallbackLanguage,
                     onSelectVersion: onSelectNextUpVersion,
                     onSelectEdition: onSelectNextUpEdition,
                     onSelectAudioTrack: onSelectNextUpAudioTrack,

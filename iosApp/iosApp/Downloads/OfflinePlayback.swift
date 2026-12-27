@@ -346,6 +346,7 @@ extension WatchDetail {
         seasonNumber = manifest.seasonNumber
         episodeNumber = manifest.episodeNumber
         effectiveSubtitleLanguage = subtitlePrefs?.language
+        effectiveSubtitleFallbackLanguage = subtitlePrefs?.fallbackLanguage
         effectiveSubtitleMode = subtitlePrefs?.mode
         effectiveShowForcedSubtitles = subtitlePrefs?.showForced
         effectiveSubtitleTrackSignature = subtitlePrefs?.signature

@@ -35,6 +35,11 @@ struct SubtitleAutoResolver {
         /// means the user has no preference at any level. Empty
         /// string means "no subs" — distinct from no preference.
         let preferredLanguage: String?
+        /// `subtitle_fallback_language` from the cascade: tried only when the
+        /// file has no playable track at all in `preferredLanguage`. Unlike
+        /// `additionalPreferredLanguages`, it never competes with a
+        /// lower-ranked track in the preferred language.
+        let fallbackLanguage: String?
         /// Additional ordered language fallbacks. Used by Apple's caption
         /// profile, which exposes a stack rather than one server value.
         let additionalPreferredLanguages: [String]
@@ -71,6 +76,7 @@ struct SubtitleAutoResolver {
 
         init(
             preferredLanguage: String?,
+            fallbackLanguage: String? = nil,
             additionalPreferredLanguages: [String] = [],
             mode: SubtitleMode?,
             showForced: Bool,
@@ -83,6 +89,7 @@ struct SubtitleAutoResolver {
             sourceContainer: String? = nil
         ) {
             self.preferredLanguage = preferredLanguage
+            self.fallbackLanguage = fallbackLanguage
             self.additionalPreferredLanguages = additionalPreferredLanguages
             self.mode = mode
             self.showForced = showForced
@@ -98,6 +105,7 @@ struct SubtitleAutoResolver {
         func with(availableSubtitles: [PlayerTrack]) -> Inputs {
             Inputs(
                 preferredLanguage: preferredLanguage,
+                fallbackLanguage: fallbackLanguage,
                 additionalPreferredLanguages: additionalPreferredLanguages,
                 mode: mode,
                 showForced: showForced,
@@ -234,6 +242,34 @@ struct SubtitleAutoResolver {
             sourceContainer: inputs.sourceContainer
         ) {
             return .select(pick)
+        }
+
+        // Nothing in the preferred language: the viewer's fallback language.
+        // In Auto, audio they already understand needs no full subtitles, so
+        // the file's default track must not start either.
+        if let fallback = usableFallbackLanguage(inputs) {
+            if mode == .auto, let audio = inputs.currentAudioLanguage, languagesMatch(audio, fallback) {
+                guard inputs.showForced,
+                      let forced = bestLanguageMatch(
+                          audio,
+                          in: inputs.availableSubtitles.filter(\.isForced),
+                          preferForced: true,
+                          preferAccessibility: inputs.preferAccessibilityTracks,
+                          sourceContainer: inputs.sourceContainer
+                      ) else {
+                    return .disable
+                }
+                return .select(forced)
+            }
+            if let pick = bestLanguageMatch(
+                fallback,
+                in: inputs.availableSubtitles,
+                preferForced: false,
+                preferAccessibility: inputs.preferAccessibilityTracks,
+                sourceContainer: inputs.sourceContainer
+            ) {
+                return .select(pick)
+            }
         }
 
         // No matching language. `always` could fall back to anything,
@@ -508,6 +544,22 @@ struct SubtitleAutoResolver {
         if preferForced { return [forced, accessible, plain, nonForced, { _ in true }] }
         if preferAccessibility { return [accessible, plain, nonForced, forced, { _ in true }] }
         return [plain, nonForced, forced, { _ in true }]
+    }
+
+    /// The fallback language when it can change the pick: both languages name
+    /// a real language, and not the same one.
+    private static func usableFallbackLanguage(_ inputs: Inputs) -> String? {
+        guard let preferred = concreteLanguage(inputs.preferredLanguage),
+              let fallback = concreteLanguage(inputs.fallbackLanguage),
+              !languagesMatch(preferred, fallback) else { return nil }
+        return fallback
+    }
+
+    private static func concreteLanguage(_ language: String?) -> String? {
+        guard let language = language?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !language.isEmpty, language.lowercased() != "und",
+              !PlaybackPrefSentinel.isOriginalLanguage(language) else { return nil }
+        return language
     }
 
     private static func orderedLanguages(from inputs: Inputs) -> [String] {

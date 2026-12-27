@@ -384,6 +384,8 @@ enum APIv2CatalogRead {
         let episodeLabels: String?
         let airDate: String?
         let effectiveSubtitleLanguage: String?
+        /// Absent from servers that predate it.
+        let effectiveSubtitleFallbackLanguage: String?
         let effectiveSubtitleMode: String?
         let effectiveShowForcedSubtitles: Bool?
         let effectiveSubtitleTrackSignature: WatchSubtitleSignature?

@@ -40,6 +40,7 @@ struct TrackPrefsStore: Codable, Equatable, Sendable {
         guard case .some(.some(let row)) = subtitle.current(key) else { return inherited }
         return EffectiveSubtitlePrefs(
             language: row.subtitleLanguage.isEmpty ? inherited?.language : row.subtitleLanguage,
+            fallbackLanguage: inherited?.fallbackLanguage,
             mode: row.subtitleMode.isEmpty ? inherited?.mode : row.subtitleMode,
             showForced: row.showForcedSubtitles ?? inherited?.showForced,
             signature: row.trackSignature
@@ -99,6 +100,8 @@ struct TrackPrefsStore: Codable, Equatable, Sendable {
 
 struct EffectiveSubtitlePrefs: Codable, Equatable, Sendable {
     var language: String?
+    /// Absent from stores written before the setting existed.
+    var fallbackLanguage: String? = nil
     var mode: String?
     var showForced: Bool?
     var signature: SubtitleTrackSignature?
@@ -106,7 +109,8 @@ struct EffectiveSubtitlePrefs: Codable, Equatable, Sendable {
 
 extension EffectiveSubtitlePrefs {
     init(_ detail: WatchDetail) {
-        self.init(language: detail.effectiveSubtitleLanguage, mode: detail.effectiveSubtitleMode,
+        self.init(language: detail.effectiveSubtitleLanguage,
+                  fallbackLanguage: detail.effectiveSubtitleFallbackLanguage, mode: detail.effectiveSubtitleMode,
                   showForced: detail.effectiveShowForcedSubtitles, signature: detail.effectiveSubtitleTrackSignature)
     }
 }

@@ -15,6 +15,7 @@ struct TVPlaybackActionSelectors: View {
     var showForcedSubtitles = false
     /// Read live from `ProfilePrefsStore` by the parent page.
     let preferredSubtitleLanguage: String?
+    var subtitleFallbackLanguage: String? = nil
     let onSelectVersion: (Int?) -> Void
     /// Takes a `PlaybackEditions.Edition.id`; Version stays on Auto.
     let onSelectEdition: (String) -> Void
@@ -286,6 +287,7 @@ struct TVPlaybackActionSelectors: View {
             version: currentVersion,
             selectedAudioTrackIndex: selectedAudioTrackIndex,
             preferredLanguage: preferredSubtitleLanguage,
+            fallbackLanguage: subtitleFallbackLanguage,
             mode: subtitleMode,
             signature: subtitleSignature,
             showForced: showForcedSubtitles
@@ -310,6 +312,7 @@ struct TVPlaybackSelectionSummary: Equatable {
         subtitleMode: String?,
         subtitleSignature: SubtitleTrackSignature?,
         preferredSubtitleLanguage: String?,
+        subtitleFallbackLanguage: String? = nil,
         showForcedSubtitles: Bool,
         locale: Locale = AppLanguage.displayedLocale
     ) -> TVPlaybackSelectionSummary {
@@ -343,6 +346,7 @@ struct TVPlaybackSelectionSummary: Equatable {
             version: currentVersion,
             selectedAudioTrackIndex: selectedAudioTrackIndex,
             preferredLanguage: preferredSubtitleLanguage,
+            fallbackLanguage: subtitleFallbackLanguage,
             mode: subtitleMode,
             signature: subtitleSignature,
             showForced: showForcedSubtitles

@@ -505,6 +505,7 @@ enum DetailPlaybackFormatting {
         let candidates = SubtitleTrackCandidates.playerTracks(from: ordered.map(\.element))
         let resolution = SubtitleAutoResolver.resolve(.init(
             preferredLanguage: context.preferredLanguage,
+            fallbackLanguage: context.fallbackLanguage,
             mode: SubtitleMode(rawValue: context.mode ?? ""),
             showForced: context.showForced,
             trackSignature: context.signature,
@@ -578,6 +579,7 @@ enum DetailPlaybackFormatting {
     /// subset the detail payload can supply.
     struct SubtitleAutoContext {
         var preferredLanguage: String?
+        var fallbackLanguage: String?
         var mode: String?
         var signature: SubtitleTrackSignature?
         var audioLanguage: String?
@@ -792,12 +794,14 @@ extension DetailPlaybackFormatting.SubtitleAutoContext {
         version: FileVersion?,
         selectedAudioTrackIndex: Int?,
         preferredLanguage: String?,
+        fallbackLanguage: String?,
         mode: String?,
         signature: SubtitleTrackSignature?,
         showForced: Bool
     ) {
         self.init(
             preferredLanguage: preferredLanguage,
+            fallbackLanguage: fallbackLanguage,
             mode: mode,
             signature: signature,
             audioLanguage: DetailPlaybackFormatting.resolvedAudioLanguage(

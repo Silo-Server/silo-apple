@@ -319,6 +319,7 @@ extension WatchDetail {
         episodeLabels = value.episodeLabels
         airDate = value.airDate
         effectiveSubtitleLanguage = value.effectiveSubtitleLanguage
+        effectiveSubtitleFallbackLanguage = value.effectiveSubtitleFallbackLanguage
         effectiveSubtitleMode = value.effectiveSubtitleMode
         effectiveShowForcedSubtitles = value.effectiveShowForcedSubtitles
         effectiveSubtitleTrackSignature = value.effectiveSubtitleTrackSignature.map(SubtitleTrackSignature.init(catalog:))

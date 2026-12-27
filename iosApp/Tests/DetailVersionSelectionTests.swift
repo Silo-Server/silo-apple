@@ -248,7 +248,7 @@ final class DetailVersionSelectionTests: XCTestCase {
                 autoContext: .init(
                     version: version,
                     selectedAudioTrackIndex: nil,
-                    preferredLanguage: "en",
+                    preferredLanguage: "en", fallbackLanguage: nil,
                     mode: SubtitleMode.off.rawValue,
                     signature: nil,
                     showForced: showForced
@@ -773,6 +773,45 @@ final class DetailVersionSelectionTests: XCTestCase {
             selectedSubtitleTrackIndex: 3
         )
         XCTAssertEqual(label, "Auto: \(french)")
+    }
+
+    func testFallbackSubtitleLanguagePreviewsAndStartsTheSameTrack() {
+        // Dutch preferred, English as the fallback.
+        func check(
+            _ tracks: String, mode: SubtitleMode = .auto, showForced: Bool = false, audio: String,
+            starts index: Int?, line: UInt = #line
+        ) {
+            let version = decodedVersions(#"[{ "file_id": 1, "subtitle_tracks": [\#(tracks)] }]"#)[0]
+            let intent = PlaybackSessionBridge.initialProtocolV3SubtitleIntent(
+                version: version, explicitFFmpegIndex: nil, explicitCombinedIndex: nil,
+                preferredLanguage: "nl", fallbackLanguage: "en", mode: mode, showForced: showForced,
+                trackSignature: nil, currentAudioLanguage: audio
+            )
+            XCTAssertEqual(intent.ffmpegStreamIndex, index, line: line)
+            let label = DetailPlaybackFormatting.subtitleValueLabel(
+                version: version, selectedSubtitleTrackIndex: nil,
+                autoContext: .init(preferredLanguage: "nl", fallbackLanguage: "en", mode: mode.rawValue,
+                                   audioLanguage: audio, showForced: showForced)
+            )
+            let expected = index.map {
+                DetailPlaybackFormatting.subtitleValueLabel(version: version, selectedSubtitleTrackIndex: $0)
+            } ?? "Off"
+            XCTAssertEqual(label, "Auto: \(expected)", line: line)
+        }
+        let english = #"{ "index": 3, "codec": "subrip", "language": "eng", "default": true }"#
+        let dutch = #"{ "index": 4, "codec": "subrip", "language": "dut" }"#
+        let dutchForced = #"{ "index": 5, "codec": "subrip", "language": "dut", "forced": true }"#
+        let englishForced = #"{ "index": 6, "codec": "subrip", "language": "eng", "forced": true }"#
+        let frenchForced = #"{ "index": 7, "codec": "subrip", "language": "fre", "forced": true }"#
+
+        check("\(english), \(dutch)", audio: "kor", starts: 4)
+        check(english, audio: "kor", starts: 3)
+        // English audio needs no English subtitles, even the file's default.
+        check(english, audio: "eng", starts: nil)
+        check("\(frenchForced), \(english), \(englishForced)", showForced: true, audio: "eng", starts: 6)
+        check(english, mode: .always, audio: "eng", starts: 3)
+        // Any Dutch track counts as having Dutch, a forced one included.
+        check("\(english), \(dutchForced)", audio: "kor", starts: 5)
     }
 
     func testAutoSubtitlePreviewKeepsEmbeddedStreamZero() {

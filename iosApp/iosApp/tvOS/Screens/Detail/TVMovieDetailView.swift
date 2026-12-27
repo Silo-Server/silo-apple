@@ -101,6 +101,7 @@ struct TVMovieDetailView: View {
                                 ? nil
                                 : detail.effectiveSubtitleTrackSignature,
                             preferredSubtitleLanguage: profilePrefsStore.preferredSubtitleLanguage,
+                            subtitleFallbackLanguage: detail.effectiveSubtitleFallbackLanguage,
                             showForcedSubtitles: detail.showsForcedSubtitles,
                             locale: locale
                         ),
@@ -210,6 +211,7 @@ struct TVMovieDetailView: View {
                         : detail.effectiveSubtitleTrackSignature,
                     showForcedSubtitles: detail.showsForcedSubtitles,
                     preferredSubtitleLanguage: profilePrefsStore.preferredSubtitleLanguage,
+                    subtitleFallbackLanguage: detail.effectiveSubtitleFallbackLanguage,
                     onSelectVersion: onSelectVersion,
                     onSelectEdition: onSelectEdition,
                     onSelectAudioTrack: onSelectAudioTrack,
