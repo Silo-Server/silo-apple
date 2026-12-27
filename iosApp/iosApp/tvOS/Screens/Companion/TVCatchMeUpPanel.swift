@@ -81,6 +81,9 @@ private struct TVCatchMeUpModifier: ViewModifier {
         let reads = page.offers.titleToRead(title)
         content
             .task(id: reads) { await page.offers.read(reads) }
+            .onChange(of: page.model?.recap.status(.soFar) == .noSubtitles) { _, _ in
+                page.offers.learn(from: page.model, for: title)
+            }
             .onChange(of: title) { _, title in page.playSettled(on: title) }
             .tvFocusCover(item: page.model, onDismiss: { page.dismissed() }) { model in
                 TVCatchMeUpPanel(

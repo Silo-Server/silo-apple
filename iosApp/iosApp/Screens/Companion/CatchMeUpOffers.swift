@@ -60,6 +60,14 @@ final class CatchMeUpOffers {
         return episode.userData?.played == true || (episode.userData?.positionSeconds ?? 0) > 0
     }
 
+    /// Takes over that the open panel found no subtitles to recap, so More
+    /// doesn't offer it again.
+    func learn(from panel: CatchMeUpModel?, for title: Title?) {
+        guard let title, let panel, title.contentId == panel.subject.contentId,
+              panel.recap.status(.soFar) == .noSubtitles else { return }
+        answers[title] = panel.recap.sections.values.contains(where: \.isOffered)
+    }
+
     func read(_ title: Title?) async {
         guard let title, answers[title] == nil else { return }
         // Focus running along the episodes changes the title with every step.

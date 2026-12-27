@@ -152,6 +152,8 @@ final class RecapModel {
     @ObservationIgnored private var reading: Set<Kind> = []
     @ObservationIgnored private var permissions: [Kind: Permission] = [:]
     @ObservationIgnored private var choices: [Kind: Choice] = [:]
+    /// Until when a busy server wants no request for a recap.
+    @ObservationIgnored private var heldBack: [Kind: ContinuousClock.Instant] = [:]
     /// The episode the viewer opened whose translation may be asked for.
     @ObservationIgnored private(set) var episodeToTranslate: String?
     /// A request for a recap is on its way, and cutting it off could lose it.
@@ -230,6 +232,7 @@ final class RecapModel {
     private func permit(_ kind: Kind, again: Bool) {
         permissions[kind] = .given(again: again)
         choices[kind] = nil
+        heldBack[kind] = nil
         refused.remove(kind)
     }
 
@@ -490,13 +493,21 @@ final class RecapModel {
         let wait = try await askForMissing()
         if startsOver { return startOver() }
         if showsOriginal, originals == nil, try await !loadOriginals() { return 1 }
-        let followUp = try await afterRead?()
+        let isWriting = wait != nil || wanted.contains { kind in
+            sections[kind]?.state == .preparing || sections[kind]?.translation?.state == .preparing
+        }
+        let followUp: Double?
+        do {
+            followUp = try await afterRead?()
+        } catch {
+            // The recap itself was read. One being written is waited for, whatever
+            // else fails meanwhile, and the next round tries the rest again.
+            guard isWriting, !Task.isCancelled, WatchCompanionError.loss(error) == nil else { throw error }
+            followUp = WatchCompanionError.wait(after: error, failures: 0, step: 3)
+        }
         hasAnswered = true
         if startsOver { return startOver() }
         if wait != nil || followUp != nil { return max(wait ?? 0, followUp ?? 0) }
-        let isWriting = wanted.contains { kind in
-            sections[kind]?.state == .preparing || sections[kind]?.translation?.state == .preparing
-        }
         return isWriting ? 3 : nil
     }
 
@@ -538,9 +549,12 @@ final class RecapModel {
                 if case .given = permissions[kind] { continue }
                 permissions[kind] = nil
             }
-            for kind in wanted where asWritten[kind]?.isUnwritten != true {
+            for kind in wanted {
                 if case .given = permissions[kind] { continue }
-                choices[kind] = nil
+                let section = asWritten[kind]
+                if section?.isUnwritten != true { choices[kind] = nil }
+                // One that is missing is still to be asked for by the next read.
+                if section?.state != .notStarted { useUp(section?.language, kind) }
             }
             guard place(of: .soFar) == before,
                   !wanted.contains(.soFar) || answer.soFar?.upToSeconds == sections[.soFar]?.upToSeconds else {
@@ -673,6 +687,8 @@ final class RecapModel {
             return
         }
         if choice.isNew(section?.language) {
+            // Try again waited for the other language.
+            startCooldown(kind, nil)
             if permissions[kind]?.asksForRecap != true { permissions[kind] = .recap(here, again: false) }
         } else if !choice.used.isEmpty, section?.state == .notStarted {
             permissions[kind] = nil
@@ -707,7 +723,14 @@ final class RecapModel {
         for kind in Kind.allCases where wanted.contains(kind) {
             let next: Permission?
             switch permissions[kind] {
-            case .recap(let place, _): next = .translation(place)
+            case .recap(let place, _):
+                // The server was too busy for the last language. This one is
+                // read on until it may be asked for.
+                if let until = heldBack[kind], until > .now {
+                    wait = max(wait ?? 0, 3)
+                    continue
+                }
+                next = .translation(place)
             case .translation where sections[kind]?.state == .ready: next = nil
             default: continue
             }
@@ -734,6 +757,7 @@ final class RecapModel {
                 if let loss = WatchCompanionError.loss(error) { throw loss }
                 if case WatchCompanionError.busy(let seconds) = error {
                     startCooldown(kind, Int(seconds.rounded(.up)))
+                    if permissions[kind]?.asksForRecap != true { heldBack[kind] = .now + .seconds(seconds) }
                 }
                 // Opened again meanwhile, it has a new permission.
                 if case .given = permissions[kind] {} else {

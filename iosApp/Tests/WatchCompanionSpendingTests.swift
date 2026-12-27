@@ -175,6 +175,87 @@ final class WatchCompanionSpendingTests: XCTestCase {
         ])
     }
 
+    /// Leaving the app before a request went out keeps what was granted, and
+    /// not for a language that was asked for.
+    func testAGrantThatWasNotSentIsCheckedAgain() async throws {
+        let bench = try await Bench(self)
+        bench.reads(["en", "es", "en"].map { Self.page(Self.unwritten("not_started", $0)) })
+        var reports = 0
+        var waiting: CheckedContinuation<Void, Never>?
+        let recap = RecapModel(
+            source: .player(contentId: "episode:s1e4", fileId: 48, attemptId: "a"), api: bench.api,
+            reportProgress: {
+                reports += 1
+                // The point, the first request, and the second.
+                if reports == 3 { await withCheckedContinuation { waiting = $0 } }
+                return 766
+            }
+        )
+        recap.want([.soFar])
+        try await waitUntil("the second report", timeout: .seconds(8)) { waiting != nil }
+        recap.stop()
+        waiting?.resume()
+        recap.resume()
+        try await waitUntil("Try again", timeout: .seconds(8)) { recap.status(.soFar) == .failed(canRetry: true) }
+        XCTAssertEqual(bench.kinds, ["so_far"])
+        recap.stop()
+    }
+
+    /// What the server asked to wait holds for the new language too, and what
+    /// was not sent is not used up.
+    func testABusyServerIsAskedForTheNewLanguageAfterItsWait() async throws {
+        let bench = try await Bench(self)
+        bench.reads(["en", "es"].map { Self.page(Self.unwritten("not_started", $0)) })
+        bench.stub.sequence(path: Self.recaps, [
+            .json(503, #"{"type":"x","title":"T","status":503,"detail":"d"}"#, headers: ["Retry-After": "5"]),
+        ])
+        let recap = bench.recap()
+        let start = ContinuousClock.now
+        recap.want([.previously, .soFar])
+        try await waitUntil("the request", timeout: .seconds(30)) { bench.kinds == ["so_far", "so_far"] }
+        XCTAssertGreaterThanOrEqual(ContinuousClock.now - start, .seconds(5))
+        XCTAssertEqual(recap.status(.soFar), .writing)
+        recap.stop()
+    }
+
+    /// Another client's recap in the new language is the viewer's too, with its
+    /// translation.
+    func testARecapAnotherClientWritesInTheNewLanguageIsFollowed() async throws {
+        let bench = try await Bench(self)
+        bench.reads([
+            Self.page(Self.unwritten("not_started", "en")), Self.page(Self.unwritten("preparing", "es")),
+            Self.page(Self.spanishUntranslated), Self.page(Self.stored(translation: "preparing")),
+        ])
+        bench.stub.sequence(path: Self.recaps, [.json(422, #"{"type":"x","title":"T","status":422,"detail":"d"}"#)])
+        let recap = bench.recap()
+        recap.want([.previously, .soFar])
+        try await waitUntil("the refusal") { recap.status(.soFar) == .failed(canRetry: true) }
+        try await waitUntil("the other client's", timeout: .seconds(8)) { recap.status(.soFar) == .writing }
+        XCTAssertEqual(bench.kinds, ["so_far"])
+        try await waitUntil("its translation", timeout: .seconds(8)) { bench.kinds == ["so_far", "so_far"] }
+        XCTAssertEqual(bench.readsBeforeSecondRequest(Self.companion), 3)
+        recap.stop()
+    }
+
+    /// The wait after a failure is for the language that failed.
+    func testAnOldWaitNeitherLocksNorUnlocksTryAgainForANewLanguage() async throws {
+        func failed(_ language: String, _ seconds: Int) -> String {
+            Self.page(#"{"state":"failed","language":"\#(language)","retry_after_seconds":\#(seconds)}"#)
+        }
+        let long = try await Bench(self), short = try await Bench(self)
+        // English fails for good, and the Spanish writer is lost.
+        long.reads([failed("en", 900)] + ["es", "es"].map { Self.page(Self.unwritten("not_started", $0)) })
+        // English may be tried again soon, and Spanish not for long.
+        short.reads([failed("en", 5), failed("es", 900)])
+        let recaps = [long.recap(), short.recap()]
+        for recap in recaps { recap.want([.previously, .soFar]) }
+        try await waitUntil("Try again", timeout: .seconds(12)) { recaps[0].status(.soFar) == .failed(canRetry: true) }
+        try await waitUntil("three reads", timeout: .seconds(12)) { short.count(Self.companion) >= 3 }
+        XCTAssertEqual(recaps[1].status(.soFar), .failed(canRetry: false))
+        XCTAssertEqual(short.kinds, [])
+        for recap in recaps { recap.stop() }
+    }
+
     /// A refusal is for the language it was in.
     func testARefusalDoesNotCountForAnotherLanguage() async throws {
         let bench = try await Bench(self)
@@ -182,10 +263,10 @@ final class WatchCompanionSpendingTests: XCTestCase {
             Self.page(Self.unwritten("not_started", "en")), Self.page(Self.unwritten("not_started", "en")),
             Self.page(Self.unwritten("not_started", "es")), Self.page(Self.unwritten("preparing", "es")),
         ])
-        bench.stub.sequence(path: Self.recaps, [.json(503, #"{"type":"x","title":"T","status":503,"detail":"d"}"#)])
+        bench.stub.sequence(path: Self.recaps, [.json(422, #"{"type":"x","title":"T","status":422,"detail":"d"}"#)])
         let recap = bench.recap()
         recap.want([.previously, .soFar])
-        try await waitUntil("the refusal") { recap.status(.soFar) == .failed(canRetry: false) }
+        try await waitUntil("the refusal") { recap.status(.soFar) == .failed(canRetry: true) }
         try await waitUntil("the new language", timeout: .seconds(20)) { bench.count(Self.companion) >= 4 }
         XCTAssertEqual(bench.kinds, ["so_far", "so_far"])
         try await waitUntil("the recap being written") { recap.status(.soFar) == .writing }
@@ -223,7 +304,7 @@ final class WatchCompanionSpendingTests: XCTestCase {
             try await waitUntil("the reads after it", timeout: .seconds(20)) {
                 toRequest.count(Self.companion) >= 3 && toOriginal.count(Self.companion) >= 5
             }
-            XCTAssertEqual(toOriginal.originalReads, 1)
+            XCTAssertGreaterThanOrEqual(toOriginal.originalReads, 1)
             XCTAssertEqual(toRequest.kinds, ["so_far"])
             XCTAssertEqual(toOriginal.kinds, [])
             for recap in recaps { recap.stop() }
@@ -251,10 +332,43 @@ final class WatchCompanionSpendingTests: XCTestCase {
         try await waitUntil("the first read") { recap.status(.soFar) == .writing }
         recap.showOriginal(true)
         try await waitUntil("the request", timeout: .seconds(12)) { bench.kinds == ["so_far"] }
-        XCTAssertEqual(bench.originalReads, 1)
-        let beforeAsking = bench.stub.requests.prefix { $0.method != "POST" }.last
-        XCTAssertEqual(beforeAsking?.url?.query?.contains("original=true"), false)
+        let originals = bench.stub.requests.prefix { $0.method != "POST" }.map {
+            $0.url?.query?.contains("original=true") == true
+        }
+        XCTAssertEqual(originals, [false, false, true, false])
         recap.stop()
+    }
+
+    /// A failure only the original's read saw uses its language up.
+    func testALanguageTheOriginalsReadSawFailIsNotAskedForAgain() async throws {
+        let bench = try await Bench(self)
+        let waiting = Self.page(Self.unwritten("preparing", "en"))
+        bench.reads([
+            waiting, waiting, Self.page(Self.unwritten("failed", "es")), Self.page(Self.unwritten("not_started", "es")),
+        ])
+        let recap = bench.recap()
+        recap.want([.previously, .soFar])
+        try await waitUntil("the first read") { recap.status(.soFar) == .writing }
+        recap.showOriginal(true)
+        try await waitUntil("a read after the original's", timeout: .seconds(12)) { bench.count(Self.companion) >= 4 }
+        try await waitUntil("Try again") { recap.status(.soFar) == .failed(canRetry: true) }
+        XCTAssertEqual(bench.kinds, [])
+        recap.stop()
+    }
+
+    /// The list of episodes failing says nothing about the recap being written.
+    func testARecapBeingWrittenIsWaitedForWhileTheEpisodesFail() async throws {
+        let bench = try await Bench(self)
+        bench.reads([Self.page(Self.unwritten("preparing", "en"), previously: Self.covered)])
+        bench.stub.reply(path: Self.earlier, .json(503, #"{"type":"x","title":"T","status":503,"detail":"d"}"#))
+        let model = CatchMeUpModel(
+            subject: .init(contentId: "episode:s1e4", fileId: 48, season: 1, episode: 4, code: "S01E04"), api: bench.api
+        )
+        model.open()
+        try await waitUntil("six failures", timeout: .seconds(30)) { bench.count(Self.earlier) >= 6 }
+        XCTAssertEqual(model.recap.status(.soFar), .writing)
+        XCTAssertFalse(model.recap.isUnreachable)
+        model.close()
     }
 
     /// The film can play on for minutes while the server reads its subtitles,

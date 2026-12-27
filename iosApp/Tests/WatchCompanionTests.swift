@@ -593,6 +593,16 @@ final class WatchCompanionTests: XCTestCase {
         let model = CatchMeUpModel(subject: .init(contentId: "episode:s1e4", fileId: 48, title: "The Kestrel"), api: api)
         model.open()
         try await waitUntil("the answer") { model.recap.status(.soFar) == .noSubtitles }
+        // A menu that offered it before learns that from the panel.
+        let older = CatchMeUpOffers(api: api, capability: { Self.allRecaps })
+        stub.reply(path: Self.companion, 200, read(previously: empty, soFar: #"{"state":"not_started","language":"en"}"#))
+        await older.read(title)
+        XCTAssertTrue(older.offersInMore(title))
+        older.learn(from: model, for: title)
+        XCTAssertFalse(older.offersInMore(title))
+        stub.reply(path: Self.companion, 200, read(
+            previously: empty, lastSeason: empty, soFar: #"{"state":"empty","reason":"no_subtitles","language":"en"}"#
+        ))
         XCTAssertTrue(model.stops.isEmpty)
         // A season's first episode says it too, over having nothing earlier.
         let first = CatchMeUpModel(

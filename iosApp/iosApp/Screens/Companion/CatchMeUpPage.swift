@@ -41,6 +41,9 @@ private struct CatchMeUpSheetModifier: ViewModifier {
         let reads = page.offers.titleToRead(title)
         content
             .task(id: reads) { await page.offers.read(reads) }
+            .onChange(of: page.model?.recap.status(.soFar) == .noSubtitles) { _, _ in
+                page.offers.learn(from: page.model, for: title)
+            }
             .onChange(of: title) { _, title in page.model?.playSettled(on: title) }
             .onChange(of: page.model != nil) { _, isOpen in
                 guard isOpen, !holdsRefit else { return }
