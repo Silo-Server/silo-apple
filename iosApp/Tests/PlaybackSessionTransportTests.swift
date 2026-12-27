@@ -102,7 +102,6 @@ final class PlaybackSessionTransportTests: XCTestCase {
     // MARK: Start and replan
 
     /// The server refuses `origin: "tv"` without client-owned progress.
-    /// Leaving `allow_alternate_versions` out lets it play another version.
     func testAChannelStartIsLabelledAndKeepsItsProgress() async throws {
         let h = try await makeHarness()
         h.stub.reply(201, try fixture("playback_start_opaque_ids"))
@@ -112,7 +111,6 @@ final class PlaybackSessionTransportTests: XCTestCase {
         let sent = try body(try XCTUnwrap(h.stub.requests.single))
         XCTAssertEqual(sent["origin"] as? String, "tv")
         XCTAssertEqual(sent["progress_persistence"] as? String, "client")
-        XCTAssertNil(sent["allow_alternate_versions"])
         XCTAssertTrue(Set(sent.keys).isSubset(of: Self.startMembers))
     }
 

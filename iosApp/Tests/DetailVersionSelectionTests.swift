@@ -448,15 +448,18 @@ final class DetailVersionSelectionTests: XCTestCase {
           { "file_id": 2, "resolution": "1080p", "duration": 7200 }
         ]
         """)
-        func start(_ fileId: Int?) -> Int {
+        func start(_ fileId: Int?) -> PlaybackSessionBridge.StartSelection {
             PlaybackSessionBridge.startSelection(
                 versions: versions, requestedFileId: fileId, lastFileId: 1, lastFileInProgress: true,
                 prefersLastUsedVersion: true, startsAtFirstPart: false, preferredQualityOverride: nil,
                 settingsQuality: AppleQualityAxes(resolution: "1080p", bitrateKbps: nil), scheduledFileId: 1
-            ).version.fileId
+            )
         }
-        XCTAssertEqual(start(nil), 2)
-        XCTAssertEqual(start(1), 1)
+        XCTAssertEqual(start(nil).version.fileId, 2)
+        XCTAssertEqual(start(1).version.fileId, 1)
+        // The server can still play another version than either.
+        XCTAssertFalse(start(nil).keepsVersion)
+        XCTAssertFalse(start(1).keepsVersion)
     }
 
     func testEditionsGroupVersionsByEditionLabel() {

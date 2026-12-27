@@ -169,7 +169,7 @@ enum DetailVersionSelection {
 
     /// How far apart two versions' lengths can be for either to fill the same
     /// slot of a channel. The server allows the same difference.
-    private static let slotLengthToleranceSeconds: Double = 5
+    static let slotLengthToleranceSeconds: Double = 5
 
     /// The file a channel starts for the program on air: Auto within the
     /// scheduled file's edition, among the versions as long as that file. The

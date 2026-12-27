@@ -3890,6 +3890,7 @@ class PlayerViewModel {
             let priorAetherLoadEpoch = self.activeAetherLoadEpoch
             let priorWatchDetail = self.currentWatchDetail
             let priorSelectedVersion = self.currentSelectedVersion
+            let priorChannelVersion = self.liveChannelPlay?.tune.playing
             let priorPreparedProtocolV3 = self.activePreparedProtocolV3
             let priorLocalSubtitleSelection = self.localProtocolV3SubtitleSelection
             let priorLastLoadRequest = self.lastLoadRequest
@@ -3918,6 +3919,7 @@ class PlayerViewModel {
                 self.activePlaybackSessionId = priorActivePlaybackSessionId
                 self.currentWatchDetail = priorWatchDetail
                 self.currentSelectedVersion = priorSelectedVersion
+                self.liveChannelPlay?.tune.playing = priorChannelVersion
                 if let replacedMarkers {
                     self.restoreReplacedMarkers(replacedMarkers)
                 }
@@ -4321,7 +4323,7 @@ class PlayerViewModel {
                                 )
                             }
                             chainedLoadFailureRecovery = (
-                                position,
+                                self.movieTime(for: uncommittedPrepared.session),
                                 loadFailure.classification,
                                 loadFailure.message
                             )
@@ -7983,7 +7985,7 @@ class PlayerViewModel {
         let bufferingQualityMode = forReceiver ? .never : settings.bufferingQualityMode
         let preparation = watchPartyAdapter?.preparation
         var requestedFileId: Int?
-        let start = { [sessionBridge] (request: LoadRequest) async throws -> PreparedPlayback in
+        let start = { [sessionBridge] (request: LoadRequest, resumePosition: Double?) async throws -> PreparedPlayback in
             let prefetchedDetail: WatchDetail?
             if let watchRead {
                 let candidate = try? await withTaskCancellationHandler {
@@ -8041,14 +8043,14 @@ class PlayerViewModel {
         }
         let startSession = { () async throws -> PreparedPlayback in
             do {
-                return try await start(request)
+                return try await start(request, resumePosition)
             } catch {
                 // The version picked for a channel is gone from disk. The
-                // scheduled file may be there. Tracks don't carry over.
+                // scheduled file may be there. Tracks and the place in the
+                // other file don't carry over.
                 guard let scheduledFileId = request.liveChannel?.fileId,
                       let requestedFileId, requestedFileId != scheduledFileId,
                       ErrorState(error).isNotFound else { throw error }
-                try Task.checkCancellation()
                 return try await start(request.copyForRecovery(
                     preferredFileId: scheduledFileId,
                     preferredAudioTrackIndex: nil,
@@ -8057,7 +8059,7 @@ class PlayerViewModel {
                     preferredSidecarSubtitleTrackId: nil,
                     offlineDownloadId: nil,
                     serverSubtitlesDisabled: true
-                ))
+                ), nil)
             }
         }
         guard let timeout else {

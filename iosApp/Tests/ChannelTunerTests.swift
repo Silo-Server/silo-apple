@@ -523,8 +523,6 @@ final class ChannelTunerTests: XCTestCase {
         XCTAssertEqual(tune.livePosition(at: t0), 2145, "A longer version joins further in")
         tune.play(versions[0], of: versions, at: t0)
         XCTAssertEqual(tune.livePosition(at: t0), 2045)
-        tune.play(versions[3], of: versions, at: t0)
-        XCTAssertEqual(tune.livePosition(at: t0), 2045, "Without its length nothing is known to differ")
 
         // 2100 seconds shorter, so not due for another 55: it starts at once
         // and the channel stays ahead with it, also when its stream reloads.
@@ -532,5 +530,12 @@ final class ChannelTunerTests: XCTestCase {
         XCTAssertEqual(tune.livePosition(at: t0), 0)
         tune.play(versions[2], of: versions, at: t0.addingTimeInterval(100))
         XCTAssertEqual(tune.livePosition(at: t0.addingTimeInterval(100)), 100)
+        XCTAssertEqual(tune.livePosition(at: t0.addingTimeInterval(-30)), 0)
+        // The server moves the place by the difference in length, so the
+        // channel stays ahead in the next version too.
+        tune.play(versions[0], of: versions, at: t0.addingTimeInterval(100))
+        XCTAssertEqual(tune.livePosition(at: t0.addingTimeInterval(100)), 2200)
+        tune.play(versions[3], of: versions, at: t0.addingTimeInterval(100))
+        XCTAssertEqual(tune.livePosition(at: t0.addingTimeInterval(100)), 2200, "Without its length nothing is known to differ")
     }
 }

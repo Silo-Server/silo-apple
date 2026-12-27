@@ -1198,8 +1198,6 @@ actor PlaybackSessionBridge {
             scheduledFileId: liveChannel?.tune.fileId
         )
         let selectedVersion = start.version
-        var liveChannel = liveChannel
-        liveChannel?.tune.play(selectedVersion, of: watchDetail.versions, at: Date())
         await onVersionSelected?(selectedVersion)
         if let preferredFileId, start.source != .requested {
             logger.warning(
@@ -1730,9 +1728,10 @@ actor PlaybackSessionBridge {
                 bandwidthEstimateSource: PlaybackProtocolV3.BandwidthEstimateSource.probe,
                 learnedLimit: learnedLimit
             )
-            let channel = Self.channelStartFields(
-                liveChannel, startPosition: startPosition, now: Date()
-            )
+            let now = Date()
+            var channelStart = liveChannel
+            channelStart?.tune.play(selectedVersion, of: watchDetail.versions, at: now)
+            let channel = Self.channelStartFields(channelStart, startPosition: startPosition, now: now)
             let request = PlaybackV3StartRequest(
                 protocolVersion: PlaybackProtocolV3.version,
                 clientFeatures: buffering.clientFeatures,
