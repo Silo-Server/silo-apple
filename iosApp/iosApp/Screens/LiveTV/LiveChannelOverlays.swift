@@ -182,6 +182,10 @@ struct LiveChannelCard: View {
             #endif
         }
         #if os(tvOS)
+        // The system style fills a button with the app's near-white tint and
+        // draws its label in it too.
+        .buttonStyle(TVBrowseControlPillStyle())
+        .fixedSize(horizontal: false, vertical: true)
         .focusSection()
         // Nothing sits above or below the row, so the channel keys work here
         // as they do over the picture.
@@ -196,7 +200,9 @@ struct LiveChannelCard: View {
             if long, focused == .channels, !channelsPresented { focused = .guide }
         }
         .onChange(of: channelsPresented) { _, open in
-            if !open { focused = .channels }
+            // The row is still disabled in this update, and tvOS then picks its
+            // first button itself, which changes the channel.
+            if !open { DispatchQueue.main.async { focused = .channels } }
         }
         .modifier(LiveTVRowLanding(focus: $focused, entry: isLongWait ? .guide : .channels))
         #else
@@ -207,15 +213,23 @@ struct LiveChannelCard: View {
         #endif
     }
 
+    private func stepIcon(_ name: String) -> some View {
+        Image(systemName: name)
+            #if os(tvOS)
+            // As tall as the buttons with a name.
+            .frame(maxHeight: .infinity)
+            #endif
+    }
+
     @ViewBuilder
     private var stepButtons: some View {
         if let onStep {
-            Button { onStep(-1) } label: { Image(systemName: "chevron.up") }
+            Button { onStep(-1) } label: { stepIcon("chevron.up") }
                 .accessibilityLabel(Text(.tvPlayerChannelDown))
                 #if os(tvOS)
                 .focused($focused, equals: .down)
                 #endif
-            Button { onStep(1) } label: { Image(systemName: "chevron.down") }
+            Button { onStep(1) } label: { stepIcon("chevron.down") }
                 .accessibilityLabel(Text(.tvPlayerChannelUp))
                 #if os(tvOS)
                 .focused($focused, equals: .up)
