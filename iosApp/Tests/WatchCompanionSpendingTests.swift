@@ -196,12 +196,38 @@ final class WatchCompanionSpendingTests: XCTestCase {
     func testTheLanguageAnAnswerNamesIsUsedUp() async throws {
         let bench = try await Bench(self)
         bench.stub.reply(path: Self.recaps, 202, Self.unwritten("preparing", "es"))
-        bench.reads([Self.page(Self.unwritten("not_started", "en")), Self.page(Self.unwritten("not_started", "es"))])
+        bench.reads(["en", "es", "fr"].map { Self.page(Self.unwritten("not_started", $0)) })
         let recap = bench.recap()
         recap.want([.previously, .soFar])
-        try await waitUntil("two more reads", timeout: .seconds(12)) { bench.count(Self.companion) >= 3 }
-        XCTAssertEqual(bench.kinds, ["so_far"])
+        try await waitUntil("a read after the third", timeout: .seconds(15)) { bench.count(Self.companion) >= 4 }
+        // For English and French, and not for the Spanish the first was answered in.
+        XCTAssertEqual(bench.kinds, ["so_far", "so_far"])
+        XCTAssertEqual(bench.readsBeforeSecondRequest(Self.companion), 3)
         recap.stop()
+    }
+
+    /// An answer that needs no writing is what the viewer asked for, whichever
+    /// call it comes to.
+    func testAnAnswerEndsTheChoice() async throws {
+        let turned = Self.page(Self.unwritten("not_started", "es"))
+        for answer in [Self.stored(), Self.noSubtitles] {
+            let toRequest = try await Bench(self), toOriginal = try await Bench(self)
+            toRequest.stub.reply(path: Self.recaps, 200, answer)
+            toRequest.reads([Self.page(Self.unwritten("not_started", "en")), turned])
+            let waiting = Self.page(Self.unwritten("preparing", "en"))
+            toOriginal.reads([waiting, waiting, Self.page(answer), turned])
+            let recaps = [toRequest.recap(), toOriginal.recap()]
+            for recap in recaps { recap.want([.previously, .soFar]) }
+            try await waitUntil("the first read") { recaps[1].status(.soFar) == .writing }
+            recaps[1].showOriginal(true)
+            try await waitUntil("the reads after it", timeout: .seconds(20)) {
+                toRequest.count(Self.companion) >= 3 && toOriginal.count(Self.companion) >= 5
+            }
+            XCTAssertEqual(toOriginal.originalReads, 1)
+            XCTAssertEqual(toRequest.kinds, ["so_far"])
+            XCTAssertEqual(toOriginal.kinds, [])
+            for recap in recaps { recap.stop() }
+        }
     }
 
     /// Recaps that were only read, as when the page never learned its file.
@@ -225,7 +251,9 @@ final class WatchCompanionSpendingTests: XCTestCase {
         try await waitUntil("the first read") { recap.status(.soFar) == .writing }
         recap.showOriginal(true)
         try await waitUntil("the request", timeout: .seconds(12)) { bench.kinds == ["so_far"] }
-        XCTAssertGreaterThanOrEqual(bench.originalReads, 1)
+        XCTAssertEqual(bench.originalReads, 1)
+        let beforeAsking = bench.stub.requests.prefix { $0.method != "POST" }.last
+        XCTAssertEqual(beforeAsking?.url?.query?.contains("original=true"), false)
         recap.stop()
     }
 
@@ -247,7 +275,10 @@ final class WatchCompanionSpendingTests: XCTestCase {
         position = 900
         try await waitUntil("the second request", timeout: .seconds(15)) { bench.kinds.count == 2 }
         XCTAssertEqual(bench.asked.map { $0["at_seconds"] as? Int }, [766, 900])
-        XCTAssertEqual(bench.readsBeforeSecondRequest(Self.companion), 3, "Not read again at the new position")
+        let positions = bench.stub.requests.filter { $0.path == Self.companion }.map { request in
+            URLComponents(string: request.url?.absoluteString ?? "")?.queryItems?.first { $0.name == "at" }?.value
+        }
+        XCTAssertEqual(positions.prefix(3), ["766", "766", "900"], "Not read at the new position before asking")
         try await waitUntil("a read after it", timeout: .seconds(6)) { bench.count(Self.companion) >= 4 }
         XCTAssertEqual(recap.status(.soFar), .writing)
         XCTAssertEqual(bench.kinds.count, 2)

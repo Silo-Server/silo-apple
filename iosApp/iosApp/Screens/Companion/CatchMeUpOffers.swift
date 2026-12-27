@@ -67,8 +67,6 @@ final class CatchMeUpOffers {
         guard !Task.isCancelled else { return }
         var failures = 0
         while !Task.isCancelled {
-            failures += 1
-            var wait = min(Double(failures) * retryStep, 60)
             do {
                 let answer = try await api.watchCompanion(
                     contentId: title.contentId, fileId: title.fileId, titlePage: true,
@@ -88,10 +86,11 @@ final class CatchMeUpOffers {
                     if loss == .off { isLibraryOff = true }
                     return
                 }
-                if case WatchCompanionError.busy(let seconds) = error { wait = max(wait, seconds) }
+                // More goes without the row until the server answers.
+                guard let wait = WatchCompanionError.wait(after: error, failures: failures, step: retryStep) else { return }
+                failures += 1
+                try? await Task.sleep(for: .seconds(wait))
             }
-            // More goes without the row until the server answers.
-            try? await Task.sleep(for: .seconds(wait))
         }
     }
 }

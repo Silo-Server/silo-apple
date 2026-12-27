@@ -529,6 +529,40 @@ final class WatchCompanionTests: XCTestCase {
         XCTAssertEqual(posts, 0)
     }
 
+    /// Nobody reads on for a player that closed or a viewer who may not ask.
+    func testReadingForTheOfferEnds() async throws {
+        let (api, _) = try await client()
+        stub.reply(path: Self.companion, .failure(URLError(.networkConnectionLost)))
+        func failing() async throws -> PlayerCompanionModel {
+            let model = PlayerCompanionModel(
+                api: api, moment: { .init(position: 40, isPaused: true) }, reportProgress: { 40 }
+            )
+            model.offerRetryStep = 0.05
+            model.playbackChanged(to: Self.playback, capability: Self.allRecaps)
+            try await waitUntil("the lines alone") { model.offer == .justSaid }
+            return model
+        }
+        func reads(after moment: () -> Void) async throws -> Int {
+            moment()
+            // One may be on its way.
+            try await Task.sleep(for: .milliseconds(200))
+            let count = stub.requests.count
+            try await Task.sleep(for: .milliseconds(900))
+            return stub.requests.count - count
+        }
+        let withdrawn = try await failing()
+        let afterWithdrawal = try await reads {
+            withdrawn.playbackChanged(to: Self.playback, capability: .init(justSaid: true, recaps: false))
+        }
+        XCTAssertEqual(afterWithdrawal, 0)
+        XCTAssertEqual(withdrawn.offer, .justSaid)
+
+        var closed: PlayerCompanionModel? = try await failing()
+        XCTAssertNotNil(closed)
+        let afterClosing = try await reads { closed = nil }
+        XCTAssertEqual(afterClosing, 0)
+    }
+
     func testTheTitlePageReadsAgainAfterAFailedRead() async throws {
         let (api, _) = try await client()
         let offers = CatchMeUpOffers(api: api, capability: { Self.allRecaps })
@@ -560,6 +594,13 @@ final class WatchCompanionTests: XCTestCase {
         model.open()
         try await waitUntil("the answer") { model.recap.status(.soFar) == .noSubtitles }
         XCTAssertTrue(model.stops.isEmpty)
+        // A season's first episode says it too, over having nothing earlier.
+        let first = CatchMeUpModel(
+            subject: .init(contentId: "episode:s1e4", fileId: 48, season: 1, episode: 1, code: "S01E01"), api: api
+        )
+        first.open()
+        try await waitUntil("the episode's answer") { first.recap.status(.soFar) == .noSubtitles }
+        XCTAssertNil(first.previouslyStatus)
         XCTAssertEqual(
             RecapNotice(model.recap.status(.soFar), kind: .soFar)?.title, .watchCompanionJustSaidNoSubtitles
         )

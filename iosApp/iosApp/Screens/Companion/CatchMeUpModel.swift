@@ -246,7 +246,8 @@ final class CatchMeUpModel: Identifiable {
         switch status {
         case .ready: return hasEpisodes ? nil : .loading
         // On a season's first episode Last season stands in for it.
-        case .empty: return stops.isEmpty ? .empty : nil
+        // A video without subtitles says that instead.
+        case .empty: return stops.isEmpty && recap.status(.soFar) != .noSubtitles ? .empty : nil
         default: return status
         }
     }

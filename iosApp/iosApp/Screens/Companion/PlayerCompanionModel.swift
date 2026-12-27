@@ -119,42 +119,47 @@ final class PlayerCompanionModel {
         }
         if let old, old.isSameVideo(as: playback) {
             recap?.sourceChanged(to: source(playback))
-            if case .recaps = offer, !capability.recaps { setOffer(.justSaid) }
-            if offer != .none, !(offer == .justSaid && capability.recaps) { return }
+            if case .recaps = offer, capability.recaps { return }
         } else {
             offer = .none
             close()
         }
         offerTask?.cancel()
         guard capability.recaps else { return setOffer(.justSaid) }
-        offerTask = Task { [weak self] in await self?.readOffer(for: playback) }
+        offerTask = Task { [weak self] in
+            // Until the server answers, so that one restarting doesn't take the
+            // recaps away for the rest of the film. It ends with the player.
+            var failures = 0
+            while let wait = await self?.readOffer(for: playback, failures: failures) {
+                failures += 1
+                try? await Task.sleep(for: .seconds(wait))
+            }
+        }
     }
 
-    /// Reads until the server answers, so that one restarting doesn't take the
-    /// recaps away for the rest of the film.
-    private func readOffer(for playback: Playback) async {
-        var failures = 0
-        while !Task.isCancelled {
-            failures += 1
-            var wait = min(Double(failures) * offerRetryStep, 60)
-            do {
-                let answer = try await api.watchCompanion(
-                    contentId: playback.contentId, fileId: playback.fileId, titlePage: false,
-                    language: AppLanguage.displayedLanguage, auth: api.captureRequestOwner()
-                )
-                guard !Task.isCancelled else { return }
-                return setOffer(answer.isOff ? .justSaid : .recaps(
-                    hasEarlier: answer.previously.isOffered || answer.lastSeason.isOffered
-                ))
-            } catch {
-                // Another video's answer by now, whatever it says.
-                guard !Task.isCancelled else { return }
-                if let loss = WatchCompanionError.loss(error) { return setOffer(loss == .off ? .justSaid : .none) }
-                if case WatchCompanionError.busy(let seconds) = error { wait = max(wait, seconds) }
+    /// Returns how long to wait before reading again, or nil once it is known.
+    private func readOffer(for playback: Playback, failures: Int) async -> Double? {
+        guard !Task.isCancelled else { return nil }
+        do {
+            let answer = try await api.watchCompanion(
+                contentId: playback.contentId, fileId: playback.fileId, titlePage: false,
+                language: AppLanguage.displayedLanguage, auth: api.captureRequestOwner()
+            )
+            guard !Task.isCancelled else { return nil }
+            setOffer(answer.isOff ? .justSaid : .recaps(
+                hasEarlier: answer.previously.isOffered || answer.lastSeason.isOffered
+            ))
+            return nil
+        } catch {
+            // Another video's answer by now, whatever it says.
+            guard !Task.isCancelled else { return nil }
+            if let loss = WatchCompanionError.loss(error) {
+                setOffer(loss == .off ? .justSaid : .none)
+                return nil
             }
             // The library may have recaps off, so none are offered meanwhile.
-            if failures == 3 { setOffer(.justSaid) }
-            try? await Task.sleep(for: .seconds(wait))
+            if failures >= 2 || error as? WatchCompanionError == .refused { setOffer(.justSaid) }
+            return WatchCompanionError.wait(after: error, failures: failures, step: offerRetryStep)
         }
     }
 

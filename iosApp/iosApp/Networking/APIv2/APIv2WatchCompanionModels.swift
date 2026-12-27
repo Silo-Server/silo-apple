@@ -220,6 +220,17 @@ enum WatchCompanionError: Error, Equatable {
         guard let error = error as? WatchCompanionError, error == .off || error == .denied else { return nil }
         return error
     }
+
+    /// How many seconds to wait before a free read is sent again, a little more
+    /// after each failure. Nil when the server would only say no again.
+    static func wait(after error: Error, failures: Int, step: Double) -> Double? {
+        let wait = min(Double(failures + 1) * step, 60)
+        return switch error as? WatchCompanionError {
+        case .busy(let seconds): max(wait, seconds)
+        case .off, .denied, .refused: nil
+        case nil: wait
+        }
+    }
 }
 
 struct APIv2WatchRecapRequest: Encodable {

@@ -538,6 +538,10 @@ final class RecapModel {
                 if case .given = permissions[kind] { continue }
                 permissions[kind] = nil
             }
+            for kind in wanted where asWritten[kind]?.isUnwritten != true {
+                if case .given = permissions[kind] { continue }
+                choices[kind] = nil
+            }
             guard place(of: .soFar) == before,
                   !wanted.contains(.soFar) || answer.soFar?.upToSeconds == sections[.soFar]?.upToSeconds else {
                 showsOriginal = false
@@ -673,9 +677,7 @@ final class RecapModel {
         } else if !choice.used.isEmpty, section?.state == .notStarted {
             permissions[kind] = nil
         }
-        // Written, or with nothing to write, the recap is what the viewer chose.
-        let isUnwritten = [.notStarted, .preparing, .failed].contains(section?.state)
-        choices[kind] = isUnwritten ? choice : nil
+        choices[kind] = section?.isUnwritten == true ? choice : nil
     }
 
     private func permission(for kind: Kind, after section: WatchRecapSection) -> Permission? {
@@ -715,8 +717,12 @@ final class RecapModel {
             useUp(sections[kind]?.language, kind)
             do {
                 let answer = try await send(body)
-                // The server may have turned to another one since the read.
-                if permissions[kind]?.asksForRecap != true { useUp(answer.section.language, kind) }
+                // Opened again meanwhile, it is another choice.
+                if permissions[kind]?.asksForRecap != true {
+                    // The server may have turned to another language since the read.
+                    useUp(answer.section.language, kind)
+                    if !answer.section.isUnwritten { choices[kind] = nil }
+                }
                 // An answer can say that it failed, like a read.
                 if next != nil, case .translation = permissions[kind] {
                     permissions[kind] = permission(for: kind, after: answer.section)
@@ -813,5 +819,7 @@ final class RecapModel {
 private extension WatchRecapSection {
     /// It is there, or being written.
     var isComing: Bool { state == .ready || state == .preparing }
+    /// There can still be something to ask for.
+    var isUnwritten: Bool { [.notStarted, .preparing, .failed].contains(state) }
 }
 #endif
