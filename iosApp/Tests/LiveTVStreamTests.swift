@@ -46,14 +46,14 @@ final class LiveTVStreamTests: XCTestCase {
         var session = LiveTVStreamSession(id: "a", channelId: "c", state: "ready",
                                           heartbeatIntervalSeconds: 15, timeshiftWindowSeconds: 0,
                                           masterUrl: "/api/v2/tv/live/s/demo/master.m3u8")
-        XCTAssertEqual(try session.playlist(on: "https://example.org:8443").absoluteString,
+        XCTAssertEqual(try session.media(on: "https://example.org:8443").absoluteString,
                        "https://example.org:8443/api/v2/tv/live/s/demo/master.m3u8")
         // Saved with the path a reverse proxy serves it under.
-        XCTAssertEqual(try session.playlist(on: "https://user@example.org/silo%20tv/").absoluteString,
+        XCTAssertEqual(try session.media(on: "https://user@example.org/silo%20tv/").absoluteString,
                        "https://example.org/silo%20tv/api/v2/tv/live/s/demo/master.m3u8")
         for invalid in ["//other.example/master.m3u8", "/api/v2/tv/live/s/../master.m3u8", ""] {
             session.masterUrl = invalid
-            XCTAssertThrowsError(try session.playlist(on: "https://example.org"))
+            XCTAssertThrowsError(try session.media(on: "https://example.org"))
         }
     }
 
@@ -95,7 +95,7 @@ final class LiveTVStreamTests: XCTestCase {
     func testReturningToLiveDuringHandoffRetiresTheGrantAndSkipsTheSupersededVirtualTune() async throws {
         var pending: CheckedContinuation<Void, Never>?
         var events: [String] = []
-        let service = LiveTVStreamService(server: "https://example.org", start: { id, replacing, _ in
+        let service = LiveTVStreamService(server: "https://example.org", start: { id, replacing, _, _ in
             XCTAssertNil(replacing)
             events.append("start " + id)
             if id == "one" { await withCheckedContinuation { pending = $0 } }
@@ -323,7 +323,7 @@ final class LiveTVStreamTests: XCTestCase {
     func testPhonePlayerWaitsForTheLiveGrantAndCoverToRetire() async throws {
         var stopping: CheckedContinuation<Void, Never>?
         var started = false
-        let service = LiveTVStreamService(server: "https://example.org", start: { id, _, _ in
+        let service = LiveTVStreamService(server: "https://example.org", start: { id, _, _, _ in
             started = true
             return LiveTVStreamSession(id: "s", channelId: id, state: "starting",
                                        heartbeatIntervalSeconds: 15, timeshiftWindowSeconds: 0)
@@ -477,7 +477,7 @@ final class LiveTVStreamTests: XCTestCase {
             return unavailable
         }
         let store = LiveTVStore(service: service)
-        let transport = LiveTVStreamService(server: "https://example.org", start: { id, _, _ in
+        let transport = LiveTVStreamService(server: "https://example.org", start: { id, _, _, _ in
             events.append("start " + id)
             return LiveTVStreamSession(id: "s", channelId: id, state: "starting",
                                        heartbeatIntervalSeconds: 15, timeshiftWindowSeconds: 0)
@@ -853,7 +853,7 @@ final class LiveTVStreamTests: XCTestCase {
     ) async throws -> LiveTVStreamPlayer {
         let session = LiveTVStreamSession(id: "s", channelId: "live", state: "ready", heartbeatIntervalSeconds: 15,
                                           timeshiftWindowSeconds: window, masterUrl: "/api/v2/tv/live/s/s/master.m3u8")
-        let service = LiveTVStreamService(server: Self.silentServer, start: { @MainActor _, _, _ in
+        let service = LiveTVStreamService(server: Self.silentServer, start: { @MainActor _, _, _, _ in
             starts()
             return session
         }, read: { _ in session }, heartbeat: { @MainActor _, beat in
@@ -866,6 +866,92 @@ final class LiveTVStreamTests: XCTestCase {
         stream.tune(channel)
         try await waitUntil { stream.lastItem != nil }
         return stream
+    }
+
+    private final class DirectPictureStub: LiveTVDirectPicture {
+        var onChange: () -> Void = {}
+        var motion = LiveTVMotion.waiting
+        var wasNotReached = false
+        var isPlaying: Bool { motion == .moving }
+        var timeline: (position: Double, seekable: ClosedRange<Double>)?
+        var hasCaptions = false
+        var showsCaptions = false
+        private(set) var log: [String] = []
+        func open(_ url: URL, window: Int, plays: Bool) {
+            log.append("open \(url.lastPathComponent) \(window) \(plays)")
+            motion = .waiting
+        }
+        func close() { log.append("close") }
+        func play() { log.append("play") }
+        func pause() { log.append("pause") }
+        func seek(to seconds: Double) async { log.append("seek \(Int(seconds))") }
+        func report(_ next: LiveTVMotion) { motion = next; onChange() }
+    }
+
+    private func directPlayer(_ picture: DirectPictureStub, window: Int) async throws -> LiveTVStreamPlayer {
+        func session(_ id: String, direct: Bool) -> LiveTVStreamSession {
+            LiveTVStreamSession(
+                id: id, channelId: "live", state: "ready", heartbeatIntervalSeconds: 15, timeshiftWindowSeconds: window,
+                masterUrl: direct ? "" : "/api/v2/tv/live/s/\(id)/master.m3u8", delivery: direct ? "direct" : "hls",
+                streamUrl: direct ? "/api/v2/tv/live/s/\(id)/stream.ts" : nil)
+        }
+        let service = LiveTVStreamService(server: Self.silentServer, start: { _, _, _, forms in
+            session(forms.direct == nil ? "hls" : "own", direct: forms.direct != nil)
+        }, read: { session($0, direct: $0 == "own") }, heartbeat: { id, _ in session(id, direct: id == "own") },
+           stop: { _ in }, forms: { LiveTVForms(direct: LiveTVDirect(videoCodecs: ["h264"])) })
+        let stream = LiveTVStreamPlayer(scheduler: clock, player: ObedientPlayer(), connect: { service }, makeDirect: { picture })
+        var channel = LiveTVChannel(id: "live", name: "Cinema")
+        channel.mode = "live"
+        stream.tune(channel)
+        try await waitUntil { stream.isOpen }
+        return stream
+    }
+
+    func testTheChannelsOwnStreamKeepsItsRewindInThePlayer() async throws {
+        let picture = DirectPictureStub()
+        let stream = try await directPlayer(picture, window: 300)
+        defer { stream.reset() }
+        XCTAssertEqual(picture.log, ["open stream.ts 300 true"])
+        XCTAssertNil(stream.lastItem)
+        XCTAssertEqual(stream.phase, .tuning)
+        picture.timeline = (100, 0...108)
+        picture.hasCaptions = true
+        picture.report(.moving)
+        XCTAssertEqual(stream.phase, .playing)
+        XCTAssertTrue(stream.hasCaptions)
+        XCTAssertEqual(stream.rewind?.live, 100, "The buffer ahead is not what live means")
+        stream.toggleDirectCaptions()
+        XCTAssertTrue(picture.showsCaptions && stream.showsDirectCaptions)
+        stream.skip(by: -30)
+        try await waitUntil { picture.log.last == "seek 70" }
+        stream.setPaused(true)
+        picture.report(.paused)
+        stream.setPaused(false)
+        XCTAssertEqual(picture.log.suffix(2), ["pause", "play"])
+        stream.reset()
+        XCTAssertEqual(picture.log.last, "close")
+        XCTAssertNil(stream.direct)
+    }
+
+    func testAPauseWithoutRewindGoesOnWhereTheChannelIs() async throws {
+        let picture = DirectPictureStub()
+        let stream = try await directPlayer(picture, window: 0)
+        defer { stream.reset() }
+        picture.report(.moving)
+        stream.setPaused(true)
+        picture.report(.paused)
+        stream.setPaused(false)
+        XCTAssertEqual(picture.log.suffix(2), ["pause", "open stream.ts 0 true"])
+    }
+
+    func testAStreamThePlayerCannotShowGoesOnInAPlaylist() async throws {
+        let picture = DirectPictureStub()
+        let stream = try await directPlayer(picture, window: 300)
+        defer { stream.reset() }
+        picture.report(.failed)
+        try await waitUntil { stream.lastItem != nil }
+        XCTAssertNil(stream.direct)
+        XCTAssertEqual(picture.log.last, "close")
     }
 
     /// The viewer pauses, goes back to the oldest picture and stays paused.
@@ -1185,7 +1271,7 @@ final class LiveTVStreamTests: XCTestCase {
         var answer: CheckedContinuation<Void, Never>?
         let session = LiveTVStreamSession(id: "s", channelId: "live", state: "ready", heartbeatIntervalSeconds: 15,
                                           timeshiftWindowSeconds: 300, masterUrl: "/api/v2/tv/live/s/s/master.m3u8")
-        let service = LiveTVStreamService(server: Self.silentServer, start: { @MainActor _, _, _ in
+        let service = LiveTVStreamService(server: Self.silentServer, start: { @MainActor _, _, _, _ in
             await withCheckedContinuation { answer = $0 }
             return session
         }, read: { _ in session }, heartbeat: { _, _ in session }, stop: { _ in })
@@ -1620,7 +1706,7 @@ final class LiveTVStreamTests: XCTestCase {
     func testProfileSwitchRejectsTunesWhileRetiringAndChangingProfiles() async throws {
         var pending: CheckedContinuation<Void, Never>?
         var starts: [String] = []
-        let service = LiveTVStreamService(server: "https://example.org", start: { id, _, _ in
+        let service = LiveTVStreamService(server: "https://example.org", start: { id, _, _, _ in
             starts.append(id)
             return LiveTVStreamSession(id: id, channelId: id, state: "starting",
                                        heartbeatIntervalSeconds: 15, timeshiftWindowSeconds: 0)
@@ -1656,7 +1742,7 @@ final class LiveTVStreamTests: XCTestCase {
         for answersStart in [true, false] {
             var pending: CheckedContinuation<Void, Never>?
             var stopped: [String] = []
-            let service = LiveTVStreamService(server: "https://example.org", start: { id, _, _ in
+            let service = LiveTVStreamService(server: "https://example.org", start: { id, _, _, _ in
                 if !answersStart { await withCheckedContinuation { pending = $0 } }
                 return LiveTVStreamSession(id: "s-" + id, channelId: id, state: "starting",
                                            heartbeatIntervalSeconds: 15, timeshiftWindowSeconds: 0)
@@ -1719,7 +1805,7 @@ final class LiveTVStreamTests: XCTestCase {
         let first = expectation(description: "start in flight")
         var pending: CheckedContinuation<Void, Never>?
         var stopped: [String] = []
-        let service = LiveTVStreamService(server: "https://example.org", start: { id, _, _ in
+        let service = LiveTVStreamService(server: "https://example.org", start: { id, _, _, _ in
             await withCheckedContinuation { pending = $0; first.fulfill() }
             return LiveTVStreamSession(id: "late", channelId: id, state: "starting",
                                        heartbeatIntervalSeconds: 15, timeshiftWindowSeconds: 0)
@@ -1743,7 +1829,7 @@ final class LiveTVStreamTests: XCTestCase {
         var pending: CheckedContinuation<Void, Never>?
         let first = expectation(description: "first start")
         let second = expectation(description: "replacement")
-        let service = LiveTVStreamService(server: "https://example.org", start: { channel, replacing, _ in
+        let service = LiveTVStreamService(server: "https://example.org", start: { channel, replacing, _, _ in
             events.append("start \(channel) replacing \(replacing ?? "-")")
             if channel == "one" {
                 await withCheckedContinuation { pending = $0; first.fulfill() }

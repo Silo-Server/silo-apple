@@ -149,6 +149,7 @@ final class PictureInPictureCoordinator {
         self.engine = engine
         lifecycleOwner = owner
         playsLinearly = (owner as? PlayerViewModel)?.isLiveChannelPlayback == true
+            || (owner as? LiveTVStreamPlayer)?.keepsRewind == false
         self.onEngagementEnded = retainedEngagementHandler
         self.onRestoreUserInterface = retainedRestoreHandler
         self.onStartFailure = retainedStartFailureHandler

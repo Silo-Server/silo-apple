@@ -17,6 +17,10 @@ struct LiveTVStreamSession: Decodable, Sendable {
     let heartbeatIntervalSeconds: Int
     let timeshiftWindowSeconds: Int
     var masterUrl: String?
+    /// What the session was given, once it is ready: `hls`, or `direct` with
+    /// `streamUrl` in place of `masterUrl`. Older servers leave it out.
+    var delivery: String?
+    var streamUrl: String?
     var endReason: String?
     var refusal: Refusal?
     var inventory: Inventory?
@@ -25,11 +29,13 @@ struct LiveTVStreamSession: Decodable, Sendable {
     /// channel keeps, or than half an hour where it keeps nothing.
     var pauseLimit: TimeInterval { timeshiftWindowSeconds > 0 ? TimeInterval(timeshiftWindowSeconds) : 30 * 60 }
 
-    /// Delivery has its own grant. Only pass the server's master path to AVPlayer.
+    var isDirect: Bool { delivery == "direct" }
+
+    /// Delivery has its own grant. Only pass the server's own path to a player.
     /// The path is rooted at the server, which may itself be saved with a path.
-    func playlist(on server: String) throws -> URL {
-        guard let path = masterUrl, path.hasPrefix("/api/v2/tv/live/s/"),
-              path.hasSuffix("/master.m3u8"), !path.contains(".."),
+    func media(on server: String) throws -> URL {
+        guard let path = isDirect ? streamUrl : masterUrl, path.hasPrefix("/api/v2/tv/live/s/"),
+              path.hasSuffix(isDirect ? "/stream.ts" : "/master.m3u8"), !path.contains(".."),
               var origin = URLComponents(string: server), origin.host != nil,
               ["http", "https"].contains(origin.scheme) else { throw URLError(.badURL) }
         origin.user = nil
@@ -89,11 +95,12 @@ struct LiveTVStreamService {
     let server: String
     /// The same attempt sent again answers the session it made, if any, and
     /// takes no second stream.
-    var start: (_ channel: String, _ replacing: String?, _ attempt: String) async throws -> LiveTVStreamSession
+    var start: (_ channel: String, _ replacing: String?, _ attempt: String, _ forms: LiveTVForms) async throws -> LiveTVStreamSession
     var read: (_ id: String) async throws -> LiveTVStreamSession
     var heartbeat: (_ id: String, _ beat: LiveTVHeartbeat) async throws -> LiveTVStreamSession
     var stop: (_ id: String) async throws -> Void
     var reportsStalls: @MainActor () -> Bool = { false }
+    var forms: @MainActor () -> LiveTVForms = { LiveTVForms() }
 
     /// Names this app's one live player, so that a new start cancels the
     /// unfinished one before it.
@@ -111,11 +118,11 @@ struct LiveTVStreamService {
             login = await api.tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: owner) ?? login
             return try HTTPClient.makeJSONDecoder().decode(LiveTVStreamSession.self, from: response.data)
         }
-        return Self(server: owner.account.serverURL, start: { channel, replacing, attempt in
+        return Self(server: owner.account.serverURL, start: { channel, replacing, attempt, forms in
             // No rewind length is asked for: the server gives all it allows.
             var payload: [String: Any] = [
                 "installation_id": installation, "player_instance_id": playerInstanceID,
-                "attempt_id": attempt, "client_capabilities": [String: String]()
+                "attempt_id": attempt, "client_capabilities": forms.capabilities
             ]
             payload["replace_session_id"] = replacing
             return try await session(
@@ -135,6 +142,6 @@ struct LiveTVStreamService {
                 guard await api.wasReplaced(owner, after: error) else { throw error }
                 try await api.http.finishOutgoing(method: "DELETE", path: path, auth: login)
             }
-        }, reportsStalls: { LiveTVFeatureStore.shared.reportsStalls })
+        }, reportsStalls: { LiveTVFeatureStore.shared.reportsStalls }, forms: LiveTVForms.now)
     }
 }
