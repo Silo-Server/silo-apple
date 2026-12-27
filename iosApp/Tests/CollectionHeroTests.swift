@@ -85,14 +85,20 @@ final class CollectionHeroTests: XCTestCase {
         let api = try await api(stub)
         stub.reply(path: "/api/v2/collections/capabilities", 200,
                    #"{"revision":"1","state":"available","allowed":true,"groups":false,"login_sharing":false}"#)
-        stub.sequence(path: "/api/v2/collections/p1", [
-            .json(200, #"{"id":"p1","name":"Mine","collection_type":"manual","description":"For rainy days."}"#,
-                  headers: ["ETag": #""v1""#]),
-        ])
+        let record = APIv2TestStub.Reply.json(
+            200, #"{"id":"p1","name":"Mine","collection_type":"manual","description":"For rainy days."}"#,
+            headers: ["ETag": #""v1""#]
+        )
+        stub.sequence(path: "/api/v2/collections/p1", [record, record])
         let model = CollectionPlacementModel(
             collectionId: "p1", title: "Mine", isUserCollection: true,
             api: api, loadLibraries: { LibrariesResponse(libraries: []) }, requestIdentity: { nil }
         )
+        await model.loadDetails()
+
+        XCTAssertEqual(model.details?.description, "For rainy days.")
+        XCTAssertEqual(stub.requests.count, 1, "a page without pinning reads nothing about where it shows")
+
         await model.load()
 
         XCTAssertEqual(model.details?.description, "For rainy days.")

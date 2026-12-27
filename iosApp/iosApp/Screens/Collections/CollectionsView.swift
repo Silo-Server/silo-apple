@@ -852,11 +852,10 @@ struct LibraryCollectionDetailView: View {
                     shuffleLauncher.start(ShuffleScopeRequest(kind: shuffleKind, id: collectionId), router: router)
                 }
                 : nil,
-            placement: isPinnable
-                ? CollectionPlacementModel(
-                    collectionId: collectionId, title: title, isUserCollection: false, sourceLibraryId: libraryId
-                )
-                : nil
+            offersPlacement: isPinnable,
+            placement: CollectionPlacementModel(
+                collectionId: collectionId, title: title, isUserCollection: !isPinnable, sourceLibraryId: libraryId
+            )
         ) {
             TVCatalogGrid(
                 items: viewModel.items,

@@ -17,12 +17,10 @@ struct CollectionHeroBackdrop: Equatable {
     /// Nil until the collection's own record has been read, so a title's
     /// artwork never shows first and is then replaced.
     @MainActor
-    static func resolve(placement: CollectionPlacementModel?, items: [BrowseItem]) -> CollectionHeroBackdrop? {
-        if let placement {
-            guard placement.hasResolvedDetails else { return nil }
-            if let url = placement.details?.backdropUrl {
-                return CollectionHeroBackdrop(url: url, thumbhash: placement.details?.backdropThumbhash)
-            }
+    static func resolve(placement: CollectionPlacementModel, items: [BrowseItem]) -> CollectionHeroBackdrop? {
+        guard placement.hasResolvedDetails else { return nil }
+        if let url = placement.details?.backdropUrl {
+            return CollectionHeroBackdrop(url: url, thumbhash: placement.details?.backdropThumbhash)
         }
         return items.lazy.compactMap { item in
             guard let url = item.backdropUrl, !url.isEmpty else { return nil }
@@ -105,6 +103,16 @@ final class CollectionPlacementModel {
         self.api = api
         self.loadLibraries = loadLibraries
         self.requestIdentity = requestIdentity
+    }
+
+    /// Reads only a personal collection's description, for a page that offers
+    /// no pinning.
+    func loadDetails() async {
+        let startIdentity = requestIdentity()
+        let editor = try? await api.collectionEditor(id: collectionId)
+        guard !Task.isCancelled, requestIdentity() == startIdentity else { return }
+        details = editor.map { CollectionDetails(description: $0.value.description) }
+        hasResolvedDetails = true
     }
 
     func load() async {

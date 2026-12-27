@@ -42,10 +42,12 @@ struct TVCollectionPage<Grid: View>: View {
     let isEmpty: Bool
     let emptySubtitle: String
     let shuffle: Shuffle?
+    /// Off where the collection can't be pinned: the page then only reads its
+    /// description and has no three-dot menu.
+    let offersPlacement: Bool
     let grid: () -> Grid
 
-    /// Nil for a collection that can't be pinned from this page.
-    @State private var placement: CollectionPlacementModel?
+    @State private var placement: CollectionPlacementModel
     @State private var pageScroller = TVDetailPageScroller()
     @Environment(\.locale) private var locale
 
@@ -56,7 +58,8 @@ struct TVCollectionPage<Grid: View>: View {
         isEmpty: Bool,
         emptySubtitle: String,
         shuffle: Shuffle?,
-        placement: @autoclosure () -> CollectionPlacementModel?,
+        offersPlacement: Bool = true,
+        placement: @autoclosure () -> CollectionPlacementModel,
         @ViewBuilder grid: @escaping () -> Grid
     ) {
         self.title = title
@@ -65,6 +68,7 @@ struct TVCollectionPage<Grid: View>: View {
         self.isEmpty = isEmpty
         self.emptySubtitle = emptySubtitle
         self.shuffle = shuffle
+        self.offersPlacement = offersPlacement
         self.grid = grid
         _placement = State(initialValue: placement())
     }
@@ -90,7 +94,13 @@ struct TVCollectionPage<Grid: View>: View {
             .ignoresSafeArea()
         }
         .onDisappear { pageScroller.detach() }
-        .task { await placement?.load() }
+        .task {
+            if offersPlacement {
+                await placement.load()
+            } else {
+                await placement.loadDetails()
+            }
+        }
         .collectionPlacementAlert(placement)
     }
 
@@ -103,7 +113,7 @@ struct TVCollectionPage<Grid: View>: View {
             eyebrow: AppLanguage.string(.collectionsCollection, locale: locale),
             sourceTokens: [],
             ratingChip: nil,
-            overview: placement?.details?.description,
+            overview: placement.details?.description,
             factsLine: facts,
             starringText: nil,
             playbackSummary: TVPlaybackSelectionSummary(version: nil, audio: nil, subtitles: nil),
@@ -115,7 +125,7 @@ struct TVCollectionPage<Grid: View>: View {
             actions: {
                 TVCollectionActionRow(
                     shuffle: isEmpty ? nil : shuffle.map { ($0.isStarting, $0.start) },
-                    placement: placement,
+                    placement: offersPlacement ? placement : nil,
                     onFocusEnter: { [pageScroller] in pageScroller.scrollToTop() }
                 )
             },
@@ -128,23 +138,23 @@ struct TVCollectionPage<Grid: View>: View {
 
     /// Without a description the title and buttons sit lower, nearer the posters.
     private var heroTopInset: CGFloat {
-        reservedDescriptionHeight == 0 && placement?.details?.description == nil ? 140 : 80
+        reservedDescriptionHeight == 0 && placement.details?.description == nil ? 140 : 80
     }
 
     /// A library collection's description arrives after the page. Its three
     /// lines are kept free so the buttons don't move when it does. Personal
     /// collections rarely have one.
     private var reservedDescriptionHeight: CGFloat {
-        placement?.isUserCollection == false ? 106 : 0
+        placement.isUserCollection ? 0 : 106
     }
 
     private var resolvedTitle: String {
-        title ?? placement?.collectionTitle ?? AppLanguage.string(.collectionsCollection, locale: locale)
+        title ?? placement.collectionTitle ?? AppLanguage.string(.collectionsCollection, locale: locale)
     }
 
     private var facts: [String] {
         var facts = [countText].compactMap { $0 }
-        if placement?.isPinnedOnHome == true {
+        if placement.isPinnedOnHome {
             facts.append(AppLanguage.string(.collectionsPinOnHome, locale: locale))
         }
         return facts
@@ -155,7 +165,7 @@ struct TVCollectionPage<Grid: View>: View {
         let title = AppLanguage.string(.collectionsEmptyItemsTitle, locale: locale)
         let state = EmptyStateView(icon: "square.stack", title: title, subtitle: emptySubtitle)
             .frame(maxWidth: .infinity)
-        if placement == nil {
+        if !offersPlacement {
             // Nothing in the hero can take focus either.
             state.tvPageFocusOwner(focusRequest: 1, isTopMenuFocused: false, accessibilityLabel: title, onMoveUp: nil)
         } else {
