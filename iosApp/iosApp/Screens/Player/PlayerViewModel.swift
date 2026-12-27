@@ -296,7 +296,7 @@ class PlayerViewModel {
     private var mountedPlannedDynamicRange: (source: String?, output: String?) = (nil, nil)
     @ObservationIgnored
     private var latestEngineDynamicRangeState: VideoDynamicRangeState = .confirmed(.sdr)
-    /// The dynamic range bucket currently driving subtitle brightness.
+    /// The dynamic range bucket currently driving subtitle and channel logo brightness.
     /// Observed by SwiftUI overlays, player settings UI, and native HLS text
     /// style rules.
     private(set) var activeDynamicRange: SubtitleDynamicRange = .sdr
@@ -764,6 +764,9 @@ class PlayerViewModel {
     private(set) var hasStartedPlayback = false
     /// Whether a channel shows its picture; its card stands before that.
     var showsChannelPicture: Bool { channelPicture.isShown }
+    /// The channel's picture is up, and is of the program ``currentTime`` and
+    /// ``fileMarkers`` are of. The next program loads behind the last picture.
+    var showsCurrentChannelPicture: Bool { showsChannelPicture && !isAwaitingFirstFrame && error == nil }
     private var channelPicture = LiveChannelPicture()
     @ObservationIgnored private var channelPictureLimit: Task<Void, Never>?
     @ObservationIgnored var channelPictureWait: Duration = .seconds(LiveChannelPicture.limit)
@@ -926,11 +929,14 @@ class PlayerViewModel {
     /// language group to the top of the displayed track lists.
     private var subtitleOrderingLanguage: String?
     var chapters: [PlayerChapterInfo] = []
-    /// Every marker occurrence of the playing file. The three ranges below
-    /// follow the playhead through it; see ``resolveMarkerOccurrences()``.
-    private(set) var markerTimeline: PlayerMarkerTimeline = .empty {
+    /// Every marker occurrence of the playing file.
+    private(set) var fileMarkers: PlayerMarkerTimeline = .empty {
         didSet { resolveMarkerOccurrences() }
     }
+    /// The occurrences the viewer can see and skip. A channel has none:
+    /// skipping would jump ahead of it. The three ranges below follow the
+    /// playhead through it; see ``resolveMarkerOccurrences()``.
+    var markerTimeline: PlayerMarkerTimeline { isLiveChannelPlayback ? .empty : fileMarkers }
     private(set) var introRange: TimeRange?
     private(set) var recapRange: TimeRange? {
         didSet { updateCreditsWindow() }
@@ -1814,7 +1820,13 @@ class PlayerViewModel {
     private var resolvedServerUrl: String = ""
     private var currentWatchDetail: WatchDetail?
     private var currentSelectedVersion: FileVersion? {
-        didSet { refreshStreamBadges() }
+        didSet {
+            refreshStreamBadges()
+            if let currentSelectedVersion, let currentWatchDetail, liveChannelPlay != nil {
+                liveChannelPlay?.tune.play(currentSelectedVersion, of: currentWatchDetail.versions, at: Date())
+                lastLoadRequest?.liveChannel = liveChannelPlay?.tune
+            }
+        }
     }
     private var activePreparedProtocolV3: PreparedPlaybackV3? {
         didSet {
@@ -3884,6 +3896,7 @@ class PlayerViewModel {
             let priorAetherLoadEpoch = self.activeAetherLoadEpoch
             let priorWatchDetail = self.currentWatchDetail
             let priorSelectedVersion = self.currentSelectedVersion
+            let priorChannelVersion = self.liveChannelPlay?.tune.playing
             let priorPreparedProtocolV3 = self.activePreparedProtocolV3
             let priorLocalSubtitleSelection = self.localProtocolV3SubtitleSelection
             let priorLastLoadRequest = self.lastLoadRequest
@@ -3912,6 +3925,7 @@ class PlayerViewModel {
                 self.activePlaybackSessionId = priorActivePlaybackSessionId
                 self.currentWatchDetail = priorWatchDetail
                 self.currentSelectedVersion = priorSelectedVersion
+                self.liveChannelPlay?.tune.playing = priorChannelVersion
                 if let replacedMarkers {
                     self.restoreReplacedMarkers(replacedMarkers)
                 }
@@ -4315,7 +4329,7 @@ class PlayerViewModel {
                                 )
                             }
                             chainedLoadFailureRecovery = (
-                                position,
+                                self.movieTime(for: uncommittedPrepared.session),
                                 loadFailure.classification,
                                 loadFailure.message
                             )
@@ -7076,7 +7090,7 @@ class PlayerViewModel {
         livePrimarySubtitleCues = []
         liveSecondarySubtitleCues = []
         chapters = []
-        markerTimeline = .empty
+        fileMarkers = .empty
         markerReconcileTask?.cancel()
         markerReconcileTask = nil
         markerReconcileRequestId = nil
@@ -7976,7 +7990,8 @@ class PlayerViewModel {
         // This device does not see how the receiver's own stream arrives.
         let bufferingQualityMode = forReceiver ? .never : settings.bufferingQualityMode
         let preparation = watchPartyAdapter?.preparation
-        let startSession = { [sessionBridge] () async throws -> PreparedPlayback in
+        var requestedFileId: Int?
+        let start = { [sessionBridge] (request: LoadRequest, resumePosition: Double?) async throws -> PreparedPlayback in
             let prefetchedDetail: WatchDetail?
             if let watchRead {
                 let candidate = try? await withTaskCancellationHandler {
@@ -8026,8 +8041,32 @@ class PlayerViewModel {
                 mediaTransport: self.mediaTransportChoice,
                 forReceiver: forReceiver,
                 remoteStart: remoteStart,
-                onVersionSelected: { [weak self] in self?.prepareDisplay(for: $0) }
+                onVersionSelected: { [weak self] in
+                    requestedFileId = $0.fileId
+                    self?.prepareDisplay(for: $0)
+                }
             )
+        }
+        let startSession = { () async throws -> PreparedPlayback in
+            do {
+                return try await start(request, resumePosition)
+            } catch {
+                // The version picked for a channel is gone from disk. The
+                // scheduled file may be there. Tracks and the place in the
+                // other file don't carry over.
+                guard let scheduledFileId = request.liveChannel?.fileId,
+                      let requestedFileId, requestedFileId != scheduledFileId,
+                      ErrorState(error).isNotFound else { throw error }
+                return try await start(request.copyForRecovery(
+                    preferredFileId: scheduledFileId,
+                    preferredAudioTrackIndex: nil,
+                    preferredSubtitleTrackIndex: DetailPlaybackFormatting.subtitleIndexAfterFileChange(
+                        request.preferredSubtitleTrackIndex) { nil },
+                    preferredSidecarSubtitleTrackId: nil,
+                    offlineDownloadId: nil,
+                    serverSubtitlesDisabled: true
+                ), nil)
+            }
         }
         guard let timeout else {
             return try await startSession()
@@ -8312,7 +8351,11 @@ class PlayerViewModel {
             // The next try has no picture yet.
             resetChannelPicture()
             stopLiveChannelSession(at: currentTime)
-            liveChannelSession?.playerFailed(playKey: play.playKey, transient: retryable)
+            // The words of a missing scheduled file are for the logs.
+            let hidesReason = retryable || message == PlaybackSessionBridge.channelSourceFailure().message
+            liveChannelSession?.playerFailed(
+                playKey: play.playKey, transient: retryable, reason: hidesReason ? nil : displayMessage
+            )
             return
         }
         // The server's own text for that failure is diagnostic English.
@@ -9746,11 +9789,8 @@ class PlayerViewModel {
     }
 
     private func applyMarkerTimeline(_ timeline: PlayerMarkerTimeline) {
-        // A channel has no intro, recap or credits to skip: skipping would
-        // jump ahead of the channel.
-        let timeline = isLiveChannelPlayback ? PlayerMarkerTimeline.empty : timeline
-        markerTimeline = timeline
-        for occurrence in timeline.occurrences {
+        fileMarkers = timeline
+        for occurrence in markerTimeline.occurrences {
             Self.logger.info(
                 "[CMP-MARKERS] \(occurrence.kind.rawValue, privacy: .public) range active start=\(occurrence.range.start, privacy: .public) end=\(occurrence.range.end, privacy: .public)"
             )
@@ -9779,14 +9819,14 @@ class PlayerViewModel {
                 : currentWatchDetail.map(serverSubtitlePrefsSnapshot)
             prefsResolvedForCurrentItem = false
         }
-        let replaced = markerTimeline
+        let replaced = fileMarkers
         applyMarkerTimeline(PlayerMarkerTimeline(version: version))
         return replaced
     }
 
     /// Puts back the markers ``adoptReplannedVersion(_:)`` replaced.
     func restoreReplacedMarkers(_ timeline: PlayerMarkerTimeline) {
-        markerTimeline = timeline
+        fileMarkers = timeline
     }
 
     /// Test seam: the playback identity a marker reconcile is fenced on.
@@ -11511,7 +11551,7 @@ class PlayerViewModel {
         currentWatchDetail = nil
         currentSelectedVersion = nil
         clearPlaybackStats()
-        markerTimeline = .empty
+        fileMarkers = .empty
         markerReconcileTask?.cancel()
         markerReconcileTask = nil
         markerReconcileRequestId = nil
@@ -11734,7 +11774,7 @@ class PlayerViewModel {
             guard payload.fileId == currentSelectedVersion?.fileId else {
                 return
             }
-            applyMarkerTimeline(markerTimeline.applying(payload))
+            applyMarkerTimeline(fileMarkers.applying(payload))
             // An in-flight reconcile snapshot may predate this event. Replace
             // it rather than drop it: the event can omit a kind whose update
             // was missed while the socket was down.
@@ -14791,14 +14831,13 @@ extension PlayerViewModel {
         displayedError = nil
         var request = LoadRequest(
             contentId: play.contentId,
-            preferredFileId: play.tune.fileId,
+            // The start picks the version (`DetailVersionSelection.channelVersion`).
+            preferredFileId: nil,
             preferredAudioTrackIndex: nil,
             preferredSubtitleTrackIndex: nil,
             preferredSidecarSubtitleTrackId: nil,
             startFromBeginning: false
         )
-        // The schedule was built from this file's length: no other version.
-        request.allowAlternateVersions = false
         request.liveChannel = play.tune
         // Only a fresh tune authorizes the handoff. The normal start checks
         // the read's owner and invalidation token again after the stop.
@@ -14828,7 +14867,9 @@ extension PlayerViewModel {
     /// a newer measure of where the channel is.
     func updateLiveChannelTune(_ tune: LiveTVOnAir, playKey: String) {
         guard liveChannelPlay?.playKey == playKey, var play = liveChannelPlay else { return }
+        let playing = play.tune.playing
         play.tune = tune
+        play.tune.playing = playing
         liveChannelPlay = play
         // The tune is asked again when the app comes back in front. A stream
         // the system took away meanwhile comes back with it, at the viewer's
@@ -15056,7 +15097,7 @@ extension PlayerViewModel {
         case .restart:
             restartLiveChannelPlay(play, at: nil, playing: true)
         case .nothing:
-            break
+            finishLiveChannelPlay(play)
         }
     }
 }

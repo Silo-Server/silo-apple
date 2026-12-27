@@ -1363,14 +1363,14 @@ final class PlayerSettingsFlushTests: XCTestCase {
             .init(key: SettingKey.playerHdrEnabled.rawValue, value: .bool(!initialHDR), source: .scope(.profile)),
         ]
 
-        // The player batch, the revision-gated batch, buffering, brightness and the live buffer.
+        // The player batch, the revision-gated batch, buffering, brightness and the TV channel settings.
         let cellular = PlayerSettings.offersCellularQuality ? SettingKey.playerCellularQualitySettings : []
         let switchingBatches = [
             SettingKey.playerReadSettings,
             cellular + SettingKey.playerNextUpSettings,
             SettingKey.playerBufferingQualitySettings,
             SettingKey.playerSubtitleBrightnessSettings,
-            SettingKey.playerLiveBufferSettings,
+            SettingKey.playerChannelSettings,
         ]
         for batch in switchingBatches {
             scope.value = "scope-a"
@@ -1415,14 +1415,14 @@ final class PlayerSettingsFlushTests: XCTestCase {
         await settings.flushPendingDeviceSettings()
         try await waitUntil("the change is held") { settings.heldDeviceSettingKeys == [.playerHdrEnabled] }
 
-        // The player batch, the revision-gated batch, buffering, brightness and the live buffer.
+        // The player batch, the revision-gated batch, buffering, brightness and the TV channel settings.
         let cellular = PlayerSettings.offersCellularQuality ? SettingKey.playerCellularQualitySettings : []
         let switchingBatches = [
             SettingKey.playerReadSettings,
             cellular + SettingKey.playerNextUpSettings,
             SettingKey.playerBufferingQualitySettings,
             SettingKey.playerSubtitleBrightnessSettings,
-            SettingKey.playerLiveBufferSettings,
+            SettingKey.playerChannelSettings,
         ]
         for batch in switchingBatches {
             scope.value = "scope-a"
@@ -2039,7 +2039,7 @@ final class PlayerSettingsFlushTests: XCTestCase {
 
         // One batch for the player's keys, one for the keys gated on the
         // manifest revision (Show Next Up Off, plus the cellular pair on
-        // iPhone and iPad) and separate buffering, brightness and live buffer reads. A server that
+        // iPhone and iPad) and separate buffering, brightness and TV channel reads. A server that
         // predates a newer key would refuse the whole first batch over it.
         let calls = harness.transport.effectiveCalls()
         let cellular = PlayerSettings.offersCellularQuality ? SettingKey.playerCellularQualitySettings : []
@@ -2047,7 +2047,7 @@ final class PlayerSettingsFlushTests: XCTestCase {
             cellular + SettingKey.playerNextUpSettings,
             SettingKey.playerBufferingQualitySettings,
             SettingKey.playerSubtitleBrightnessSettings,
-            SettingKey.playerLiveBufferSettings,
+            SettingKey.playerChannelSettings,
         ]
         XCTAssertEqual(calls.count, 1 + expectedFollowUps.count, "a refresh must be batched, not one call per key")
         XCTAssertEqual(Set(calls[0]), Set(SettingKey.playerReadSettings))

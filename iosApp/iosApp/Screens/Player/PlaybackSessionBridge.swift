@@ -513,9 +513,9 @@ actor PlaybackSessionBridge {
         }
     }
 
-    /// A channel's start must stay on the file its schedule names. When that
-    /// file is not there to play, the failure says so in its own words, so a
-    /// diagnostics report does not read as a Watch Party's.
+    /// The title no longer lists the file the channel's schedule names. The
+    /// failure says so in its own words, so a diagnostics report does not read
+    /// as a Watch Party's.
     nonisolated static func channelSourceFailure() -> PlaybackV3TerminalFailure {
         PlaybackV3TerminalFailure(
             reason: "channel_source_unavailable",
@@ -525,14 +525,26 @@ actor PlaybackSessionBridge {
     }
 
     /// What a channel start sends together. The server refuses `origin: "tv"`
-    /// without client-held progress, and a channel never plays another
-    /// version than the file its schedule was built from, whatever the
-    /// caller asked. A library start sends none of it.
+    /// without client-held progress. A library start sends none of it.
     nonisolated static func channelStartFields(
-        _ liveChannel: LiveChannelStart?, startPosition: Double?, allowAlternateVersions: Bool?, now: Date
-    ) -> (origin: String?, progressPersistence: String?, startPosition: Double?, allowAlternateVersions: Bool?) {
-        guard let liveChannel else { return (nil, nil, startPosition, allowAlternateVersions) }
-        return ("tv", "client", liveChannel.startPosition(requested: startPosition, at: now), false)
+        _ liveChannel: LiveChannelStart?, startPosition: Double?, now: Date
+    ) -> (origin: String?, progressPersistence: String?, startPosition: Double?) {
+        guard let liveChannel else { return (nil, nil, startPosition) }
+        return ("tv", "client", liveChannel.startPosition(requested: startPosition, at: now))
+    }
+
+    /// The failure for a refused plan. A channel whose title is only there in
+    /// 4K says so; any other reason shows as for a library title.
+    nonisolated static func terminalFailure(
+        _ terminal: PlaybackV3Terminal, onChannel: Bool, versions: [FileVersion]
+    ) -> PlaybackV3TerminalFailure {
+        let only4K = onChannel && terminal.reason == "no_alternate_version" && DetailVersionSelection.isOnly4K(versions)
+        return PlaybackV3TerminalFailure(
+            reason: terminal.reason,
+            message: terminal.message,
+            retryable: terminal.retryable,
+            displayMessage: only4K ? AppLanguage.string(.tvPlayerStartFailedOnly4K) : nil
+        )
     }
 
     nonisolated static func fixedSourceFailure() -> PlaybackV3TerminalFailure {
@@ -583,8 +595,7 @@ actor PlaybackSessionBridge {
         /// Attempt-sticky like the origin state.
         let negotiatedSubtitleRenditionsAll: Bool
         let fixedMediaFileId: Int?
-        /// The fixed file is a channel's, not a Watch Party's.
-        let fixedForChannel: Bool
+        let onChannel: Bool
         var plan: PlaybackV3Plan
         /// How the Direct connections client routes `plan`; nil when the
         /// account has no such client and the plan plays as it came.
@@ -615,7 +626,7 @@ actor PlaybackSessionBridge {
         let negotiatedAuthorizedMediaOrigins: Bool
         let negotiatedSubtitleRenditionsAll: Bool
         let fixedMediaFileId: Int?
-        let fixedForChannel: Bool
+        let onChannel: Bool
         let plan: PlaybackV3Plan
         let route: PlaybackPlanRoute?
         let rawPlan: Data?
@@ -1134,8 +1145,9 @@ actor PlaybackSessionBridge {
         // The viewer picked `preferredFileId` in a version picker.
         pinsVersion: Bool = false,
         startsAtFirstPart: Bool = false,
-        // A TV channel's play: the tuned file, labelled `origin: "tv"`, with
-        // progress the server does not keep.
+        // A TV channel's play, labelled `origin: "tv"`, with progress the
+        // server does not keep. Without `preferredFileId` the start picks the
+        // version.
         liveChannel: LiveChannelStart? = nil,
         prefetchedWatchDetail: WatchDetail? = nil,
         // `.fixed(.regular)` for a start that never takes the direct path: on
@@ -1163,7 +1175,7 @@ actor PlaybackSessionBridge {
         if allowAlternateVersions == false || liveChannel != nil {
             do {
                 try Self.validateFixedSource(
-                    requestedFileId: preferredFileId,
+                    requestedFileId: liveChannel?.tune.fileId ?? preferredFileId,
                     availableFileIds: watchDetail.versions.map(\.fileId),
                     position: resumePosition
                 )
@@ -1184,7 +1196,8 @@ actor PlaybackSessionBridge {
             // Start Over on a later part restarts its presentation.
             startsAtFirstPart: startsAtFirstPart || startFromBeginning,
             preferredQualityOverride: preferredQualityOverride,
-            settingsQuality: PlayerSettings.shared.playbackQualityAxes(for: networkTier)
+            settingsQuality: PlayerSettings.shared.playbackQualityAxes(for: networkTier),
+            scheduledFileId: liveChannel?.tune.fileId
         )
         let selectedVersion = start.version
         await onVersionSelected?(selectedVersion)
@@ -1245,7 +1258,8 @@ actor PlaybackSessionBridge {
                 : devicePreferences?.trackSignature,
             currentAudioLanguage: selectedAudioLanguage
         )
-        var effectiveStartPosition = allowAlternateVersions == false ? normalizedResumePosition : resolvedStartPosition(
+        let keepsPosition = allowAlternateVersions == false || liveChannel != nil
+        var effectiveStartPosition = keepsPosition ? normalizedResumePosition : resolvedStartPosition(
             startFromBeginning: startFromBeginning,
             explicitResumePosition: normalizedResumePosition,
             storedResumePosition: storedResumePosition,
@@ -1296,7 +1310,7 @@ actor PlaybackSessionBridge {
             learnedLimit: learnedLimit,
             allowAlternateVersions: start.keepsVersion ? false : allowAlternateVersions,
             watchPartyPreparation: watchPartyPreparation,
-            fixedSource: allowAlternateVersions == false || liveChannel != nil,
+            fixedSource: allowAlternateVersions == false,
             liveChannel: liveChannel,
             mediaTransport: mediaTransport,
             forReceiver: forReceiver,
@@ -1721,9 +1735,10 @@ actor PlaybackSessionBridge {
                 bandwidthEstimateSource: PlaybackProtocolV3.BandwidthEstimateSource.probe,
                 learnedLimit: learnedLimit
             )
-            let channel = Self.channelStartFields(
-                liveChannel, startPosition: startPosition, allowAlternateVersions: allowAlternateVersions, now: Date()
-            )
+            let now = Date()
+            var channelStart = liveChannel
+            channelStart?.tune.play(selectedVersion, of: watchDetail.versions, at: now)
+            let channel = Self.channelStartFields(channelStart, startPosition: startPosition, now: now)
             let request = PlaybackV3StartRequest(
                 protocolVersion: PlaybackProtocolV3.version,
                 clientFeatures: buffering.clientFeatures,
@@ -1750,7 +1765,7 @@ actor PlaybackSessionBridge {
                 bandwidthCapKbps: bandwidthCapKbps,
                 clientCapabilities: snapshot.capabilities,
                 clientPlaybackContext: snapshot.context,
-                allowAlternateVersions: channel.allowAlternateVersions,
+                allowAlternateVersions: allowAlternateVersions,
                 watchPartyPreparation: watchPartyPreparation,
                 bandwidthEstimateSource: buffering.bandwidthEstimateSource,
                 learnedLimit: buffering.learnedLimit,
@@ -1791,11 +1806,7 @@ actor PlaybackSessionBridge {
                     authority: authority
                 )
             }
-            throw PlaybackV3TerminalFailure(
-                reason: terminal.reason,
-                message: terminal.message,
-                retryable: terminal.retryable
-            )
+            throw Self.terminalFailure(terminal, onChannel: liveChannel != nil, versions: watchDetail.versions)
         case .incompatible(let allocatedSessionId):
             if let allocatedSessionId {
                 await retireAbandonedSession(
@@ -1814,10 +1825,9 @@ actor PlaybackSessionBridge {
             try checkStartCancellation(resolvedSessionId, route: nil, authority: authority)
             if fixedSource, serverPlan.effectiveMediaFileId != selectedVersion.fileId {
                 await retireAbandonedSession(
-                    resolvedSessionId, reason: liveChannel == nil ? "room_source_changed" : "channel_source_changed",
-                    authority: authority
+                    resolvedSessionId, reason: "room_source_changed", authority: authority
                 )
-                throw liveChannel == nil ? Self.fixedSourceFailure() : Self.channelSourceFailure()
+                throw Self.fixedSourceFailure()
             }
             // Confirm the server honored authenticated media before handing
             // the plan and the account's bearer to the Direct client.
@@ -1900,7 +1910,7 @@ actor PlaybackSessionBridge {
                 negotiatedSubtitleRenditionsAll: requestsSubtitleRenditionsAll
                     && response.serverFeatures.contains(PlaybackProtocolV3.hlsSubtitleRenditionsAllFeature),
                 fixedMediaFileId: fixedSource ? selectedVersion.fileId : nil,
-                fixedForChannel: liveChannel != nil,
+                onChannel: liveChannel != nil,
                 plan: plan,
                 route: route,
                 rawPlan: response.rawPlaybackPlan,
@@ -1940,7 +1950,7 @@ actor PlaybackSessionBridge {
             negotiatedAuthorizedMediaOrigins: staged.negotiatedAuthorizedMediaOrigins,
             negotiatedSubtitleRenditionsAll: staged.negotiatedSubtitleRenditionsAll,
             fixedMediaFileId: staged.fixedMediaFileId,
-            fixedForChannel: staged.fixedForChannel,
+            onChannel: staged.onChannel,
             plan: staged.plan,
             route: staged.route,
             rawPlan: staged.rawPlan
@@ -2359,11 +2369,7 @@ actor PlaybackSessionBridge {
                 reason: terminal.reason,
                 message: terminal.message
             )
-            throw PlaybackV3TerminalFailure(
-                reason: terminal.reason,
-                message: terminal.message,
-                retryable: terminal.retryable
-            )
+            throw Self.terminalFailure(terminal, onChannel: active.onChannel, versions: watchDetail.versions)
         case .incompatible(let allocatedSessionId):
             throw await failReplan(
                 active: active,
@@ -2375,7 +2381,7 @@ actor PlaybackSessionBridge {
             )
         case .playable(let serverPlan, let nextSessionId):
             if let fixedFileId = active.fixedMediaFileId, serverPlan.effectiveMediaFileId != fixedFileId {
-                let failure = active.fixedForChannel ? Self.channelSourceFailure() : Self.fixedSourceFailure()
+                let failure = Self.fixedSourceFailure()
                 throw await failReplan(
                     active: active,
                     sessionId: currentSessionId,
@@ -2604,7 +2610,6 @@ actor PlaybackSessionBridge {
     nonisolated static let replanRefusalsThatFailAFreshStart: Set<String> = [
         "server_upgrade_required",
         fixedSourceFailure().reason,
-        channelSourceFailure().reason,
     ]
 
     func reportProtocolV3FirstFrame(
@@ -3081,9 +3086,10 @@ actor PlaybackSessionBridge {
         let ignoresStoredPosition: Bool
     }
 
-    /// Picks the start version: the requested file, else on a resume the
-    /// last-played one, else the detail page's Auto for the start quality
-    /// (which for a resume whose file is gone stays in the last-played cut).
+    /// Picks the start version: the requested file, else a channel's version
+    /// for its slot, else on a resume the last-played one, else the detail
+    /// page's Auto for the start quality (which for a resume whose file is
+    /// gone stays in the last-played cut).
     ///
     /// The quality never comes from the version. `file_id` already pins the
     /// file and `allow_alternate_versions` governs fallback, so sending the
@@ -3101,7 +3107,8 @@ actor PlaybackSessionBridge {
         pinsRequestedVersion: Bool = false,
         startsAtFirstPart: Bool,
         preferredQualityOverride: String?,
-        settingsQuality: AppleQualityAxes
+        settingsQuality: AppleQualityAxes,
+        scheduledFileId: Int? = nil
     ) -> StartSelection {
         let quality = startQuality(
             preferredQualityOverride: preferredQualityOverride,
@@ -3112,6 +3119,12 @@ actor PlaybackSessionBridge {
         if let requestedFileId, let requested = versions.first(where: { $0.fileId == requestedFileId }) {
             version = requested
             source = .requested
+        } else if let scheduledFileId, let picked = DetailVersionSelection.channelVersion(
+            scheduledFileId: scheduledFileId, in: versions, variants: variants,
+            preferredQualityId: quality.preferredQuality
+        ) {
+            version = picked
+            source = .ranked
         } else if prefersLastUsedVersion,
                   let lastFileId,
                   let lastUsed = versions.first(where: { $0.fileId == lastFileId }) {

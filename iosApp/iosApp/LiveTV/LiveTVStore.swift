@@ -714,6 +714,12 @@ final class LiveTVStore {
         onNow?.item(for: id)?.channel ?? guide?.row(for: id)?.channel ?? channels.first { $0.id == id }
     }
 
+    /// The channel being watched as last read, which an administrator can have
+    /// changed since it was opened.
+    func watchedChannel(_ id: String) -> LiveTVChannel? {
+        watchedItem?.id == id ? watchedItem?.channel : nil
+    }
+
     /// Nothing narrows the lists, so they follow the lineup.
     private var listsEveryChannel: Bool { filter == .all && listing.search.isEmpty && listing.group == nil }
 

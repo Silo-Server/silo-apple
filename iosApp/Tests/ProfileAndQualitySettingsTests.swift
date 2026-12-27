@@ -945,6 +945,77 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         }
     }
 
+    // MARK: - Channel logos
+
+    /// A viewer turns logos off to spare their screen, so none shows until the
+    /// server has said they are on.
+    func testChannelLogosStayOffUntilTheServerSaysOtherwise() async throws {
+        let harness = try PlayerSettingsHarness()
+        let settings = harness.settings
+        XCTAssertFalse(settings.showsChannelLogos)
+        harness.transport.effective = [
+            .init(key: SettingKey.tvOnScreenLogos.rawValue, value: .bool(true), source: .contractDefault),
+        ]
+        await settings.refreshFromServer()
+        XCTAssertTrue(settings.showsChannelLogos)
+        XCTAssertFalse(settings.hasDeviceOverride(.channelLogos))
+        XCTAssertFalse(PlayerSettings(defaults: harness.defaults).showsChannelLogos, "The next launch has not read it")
+
+    }
+
+    /// The switch counts everywhere, so a value this device has goes with it.
+    func testTheChannelLogoSwitchIsSavedForTheProfile() async throws {
+        let harness = try PlayerSettingsHarness()
+        let settings = harness.settings
+        harness.transport.effective = [.init(
+            key: SettingKey.tvOnScreenLogos.rawValue, value: .bool(true), source: .scope(.profileDevice), scope: .profileDevice
+        )]
+        await settings.refreshFromServer()
+        XCTAssertTrue(settings.hasDeviceOverride(.channelLogos))
+
+        settings.setShowsChannelLogos(false)
+        await settings.flushPendingDeviceSettings()
+        XCTAssertEqual(harness.transport.writes(), [
+            .init(key: .tvOnScreenLogos, value: .bool(false), profileId: nil, scope: .profile),
+        ])
+        XCTAssertEqual(harness.transport.scopedDeletes(), [.init(key: .tvOnScreenLogos, scope: .profileDevice)])
+        XCTAssertFalse(settings.hasDeviceOverride(.channelLogos))
+    }
+
+    /// Kept, the edit would replace what the viewer chose elsewhere meanwhile.
+    func testAChannelLogoEditIsNotKeptForAnUpgradedServer() async throws {
+        let harness = try PlayerSettingsHarness()
+        let settings = harness.settings
+        let upgraded = harness.transport.revision
+        harness.transport.revision = SettingKey.liveBufferRevision - 1
+        await settings.refreshFromServer()
+        settings.setShowsChannelLogos(true)
+        await settings.flushPendingDeviceSettings()
+        await settings.refreshFromServer()
+        XCTAssertFalse(settings.showsChannelLogos)
+
+        harness.transport.revision = upgraded
+        harness.transport.effective = [.init(
+            key: SettingKey.tvOnScreenLogos.rawValue, value: .bool(false), source: .scope(.profile), scope: .profile
+        )]
+        await settings.refreshFromServer()
+        await settings.flushPendingDeviceSettings()
+        XCTAssertEqual(harness.transport.writes(), [])
+        XCTAssertFalse(settings.showsChannelLogos)
+    }
+
+    func testTheLogoIsDimmedOnlyOverHDRAndDolbyVision() throws {
+        let harness = try PlayerSettingsHarness()
+        let settings = harness.settings
+        for (percent, brightness) in [(60, 0.6), (100, 1), (0, nil)] as [(Int, Double?)] {
+            if percent != 60 { settings.channelLogoHDRBrightness = percent }
+            XCTAssertEqual(settings.channelLogoBrightness(for: .sdr), 1)
+            XCTAssertEqual(settings.channelLogoBrightness(for: .hdr), brightness)
+            XCTAssertEqual(settings.channelLogoBrightness(for: .dolbyVision), brightness)
+        }
+        XCTAssertEqual(PlayerSettings(defaults: harness.defaults).channelLogoHDRBrightness, 0, "Kept for the next launch")
+    }
+
     // MARK: - Buffering quality mode
 
     private static func bufferingRow(_ mode: BufferingQualityMode, scope: SettingScope = .profile) -> EffectiveSettingValue {
