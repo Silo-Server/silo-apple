@@ -48,8 +48,9 @@ final class AudioPlaybackStore {
         #endif
     }
 
-    /// `preview` is what the caller already knows about the book (title,
-    /// author, cover). The full player shows it immediately while the
+    /// `contentId` is an audiobook: an edition of a book, never the book.
+    /// `preview` is what the caller already knows about it (title, author,
+    /// cover). The full player shows it immediately while the
     /// session starts instead of opening on a blank loading screen.
     func play(
         contentId: String,

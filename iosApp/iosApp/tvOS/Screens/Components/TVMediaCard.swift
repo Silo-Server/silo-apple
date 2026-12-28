@@ -29,7 +29,6 @@ struct TVMediaCard: View {
     /// Override with a smaller value in space-constrained grids (e.g. the
     /// Library tab where the alphabet rail forces cards to shrink).
     var cardWidth: CGFloat = SiloTheme.posterCardWidth
-    var aspect: MediaCardAspect = .poster
     var prefersDefaultFocus: Bool = false
     var defaultFocusNamespace: Namespace.ID? = nil
     /// Focus visual. `.nativeCard` uses the shared card lift and outline
@@ -46,6 +45,8 @@ struct TVMediaCard: View {
     /// Catalog identity for the long-press favorite/watchlist menu.
     /// `nil` (or a nil `userState`) leaves the card without a menu.
     var contentId: String? = nil
+    /// Which IDs the menu sends, for a card that can be a book.
+    var identity: TitleIdentity? = nil
     /// Draws the card as this movie box set: its label, film count and
     /// watched progress over the poster. Leave `contentId` nil so the card
     /// has no title menu.
@@ -65,6 +66,7 @@ struct TVMediaCard: View {
     @State private var isMenuOpen = false
     @State private var personalState = MediaCardPersonalState()
     @EnvironmentObject private var overlayStore: OverlayPrefsStore
+    @Environment(\.browseLibraryId) private var browseLibraryId
 
     private static let captionSpacing: CGFloat = 16
 
@@ -73,7 +75,7 @@ struct TVMediaCard: View {
 
     private var resolvedCardWidth: CGFloat { artworkSize.width }
     private var cardHeight: CGFloat { artworkSize.height }
-    private var artworkSize: CGSize { Self.artworkSize(cardWidth: cardWidth, aspect: aspect) }
+    private var artworkSize: CGSize { Self.artworkSize(cardWidth: cardWidth) }
 
     /// How far the focused poster extends below its frame: half of what
     /// either style's scale adds.
@@ -86,9 +88,9 @@ struct TVMediaCard: View {
 
     /// The size a card of `cardWidth` draws its artwork at, at the current
     /// card-size setting.
-    static func artworkSize(cardWidth: CGFloat, aspect: MediaCardAspect) -> CGSize {
+    static func artworkSize(cardWidth: CGFloat) -> CGSize {
         let width = cardWidth * UICustomizationPreferences.shared.cardPresentation.posterSize.scale
-        return aspect.artworkSize(width: width)
+        return PosterShape.size(width: width)
     }
 
     var body: some View {
@@ -96,10 +98,9 @@ struct TVMediaCard: View {
             posterButton
                 .mediaCardMenu(isOpen: $isMenuOpen, locale: locale) {
                     personalState.menuItems(
-                        contentId: contentId,
+                        title: identity ?? contentId.map { TitleIdentity(type: mediaType ?? "", contentId: $0) },
+                        libraryId: browseLibraryId,
                         userState: userState,
-                        mediaType: mediaType,
-                        allowsWatched: aspect != .square,
                         onApplied: onUserStateChanged
                     )
                 }
@@ -180,7 +181,8 @@ struct TVMediaCard: View {
                 targetSize: CGSize(width: resolvedCardWidth, height: cardHeight),
                 contentMode: .fill,
                 placeholderStyle: .artwork,
-                placeholderSymbol: ArtworkPlaceholderSymbol.forMediaType(mediaType)
+                placeholderSymbol: ArtworkPlaceholderSymbol.forMediaType(mediaType),
+                showsWholeCover: mediaType.map(SiloMediaType.isBookOrAudiobook) ?? false
             )
             .episodeSpoilerBlur(hidesEpisodeStill)
             .frame(width: resolvedCardWidth, height: cardHeight)

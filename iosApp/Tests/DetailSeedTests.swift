@@ -57,9 +57,9 @@ final class DetailSeedTests: XCTestCase {
                 + #""userState":{"played":false,"isFavorite":true,"inWatchlist":true}}"#
         )
         let seed = try XCTUnwrap(ItemDetail.seed(from: card, opening: audiobookId))
-        // The page draws it as the audiobook page, as it will the fetched detail.
-        XCTAssertEqual(seed.type, "audiobook")
-        XCTAssertTrue(seed.isAudiobook)
+        // The page draws it as the book page, as it will the fetched detail.
+        XCTAssertEqual(seed.type, "book")
+        XCTAssertTrue(seed.isBookPage)
         XCTAssertEqual(seed.title, "Project Hail Mary")
         XCTAssertEqual(seed.year, 2021)
         XCTAssertEqual(seed.posterUrl, "https://example.test/cover.jpg")
@@ -81,7 +81,7 @@ final class DetailSeedTests: XCTestCase {
         let rail = SimilarPosterItem(audiobook: related)
         let card = try XCTUnwrap(rail.card)
         let seed = try XCTUnwrap(ItemDetail.seed(from: DetailSeedSource.browse(card).sectionItem, opening: audiobookId))
-        XCTAssertTrue(seed.isAudiobook)
+        XCTAssertTrue(seed.isBookPage)
         XCTAssertEqual(seed.title, "The Martian")
         XCTAssertEqual(seed.posterUrl, "https://example.test/martian.jpg")
     }

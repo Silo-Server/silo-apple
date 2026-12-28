@@ -14,7 +14,7 @@ final class BookDetailPresentationTests: XCTestCase {
             active: String?,
             playing: Bool = false,
             at time: Double = 120,
-            fallback: BookDetailPresentation.PrimaryAction = .resume(at: 120)
+            startsOver: Bool = false
         ) -> AudiobookPrimaryTapDecision {
             AudiobookPrimaryTapDecision.resolve(
                 contentId: "book-1",
@@ -22,14 +22,14 @@ final class BookDetailPresentationTests: XCTestCase {
                 isActivePlaying: playing,
                 activeCurrentTime: time,
                 activeDuration: 3_600,
-                fallbackAction: fallback
+                startsOver: startsOver
             )
         }
 
         XCTAssertEqual(decision(active: "book-1", playing: true), .showFullPlayer)
         XCTAssertEqual(decision(active: "book-1"), .resumeAndShowFullPlayer)
         XCTAssertEqual(decision(active: "book-1", at: 3_599), .startPlayback(restart: true))
-        XCTAssertEqual(decision(active: "book-2", playing: true, fallback: .playAgain), .startPlayback(restart: true))
+        XCTAssertEqual(decision(active: "book-2", playing: true, startsOver: true), .startPlayback(restart: true))
         XCTAssertEqual(decision(active: nil), .startPlayback(restart: false))
     }
     #endif

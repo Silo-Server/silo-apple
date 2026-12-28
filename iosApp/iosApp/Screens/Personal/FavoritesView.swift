@@ -21,7 +21,7 @@ enum PersonalMediaSection: CaseIterable, Identifiable {
         switch self {
         case .movies: "film"
         case .tvShows: "tv"
-        case .audiobooks: "book.closed"
+        case .audiobooks: LibraryIcon.books
         }
     }
 
@@ -36,7 +36,7 @@ enum PersonalMediaSection: CaseIterable, Identifiable {
         case .tvShows:
             return SiloMediaType.isSeries(type) || SiloMediaType.isEpisode(type)
         case .audiobooks:
-            return SiloMediaType.isAudiobook(type)
+            return SiloMediaType.isBookOrAudiobook(type)
         }
     }
 
@@ -120,14 +120,6 @@ struct PersonalListDockPage {
     let onCount: (Int?) -> Void
 }
 
-extension Array where Element == BrowseItem {
-    /// Square covers when every title shown is an audiobook; otherwise
-    /// posters, so a mixed grid keeps one card height and its rows line up.
-    var savedListCoverAspect: MediaCardAspect {
-        !isEmpty && allSatisfy(\.isAudiobook) ? .square : .poster
-    }
-}
-
 #if os(iOS)
 /// Shared iPhone/iPad picker used by Favorites and Watchlist, so both
 /// saved-list screens keep identical tabs.
@@ -165,7 +157,6 @@ struct IOSPersonalMediaPosterLayout: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     var body: some View {
-        let coverAspect = items.savedListCoverAspect
         let metrics = metrics
         let cardWidth = metrics.cardWidth / uiCustomization.cardPresentation.posterSize.scale
         LazyVGrid(columns: metrics.columns, spacing: 12) {
@@ -175,7 +166,6 @@ struct IOSPersonalMediaPosterLayout: View {
                     widthOverride: cardWidth,
                     onItemTap: { router.navigate(to: .itemDetail(browseItem: $0)) },
                     onUserStateChanged: { onUserStateChanged(item, $0) },
-                    aspectOverride: coverAspect,
                     states: states
                 )
                 .frame(maxWidth: .infinity)
@@ -471,7 +461,6 @@ struct SavedListView: View {
         #if os(tvOS)
         tvGridContent
         #else
-        let coverAspect = items.savedListCoverAspect
         ScrollView {
             LazyVGrid(columns: columns, spacing: 16) {
                 ForEach(items) { item in
@@ -480,7 +469,6 @@ struct SavedListView: View {
                         widthOverride: nil,
                         onItemTap: { router.navigate(to: .itemDetail(browseItem: $0)) },
                         onUserStateChanged: { updateMembership(item, $0) },
-                        aspectOverride: coverAspect,
                         states: cardStates
                     )
                     .frame(maxWidth: .infinity)
@@ -532,7 +520,6 @@ struct SavedListView: View {
                         onNearEnd: { _ in },
                         columnCount: 8,
                         cardWidth: SiloTheme.Skyline.densePosterCardWidth,
-                        aspectOverride: visibleItems.savedListCoverAspect,
                         onUserStateChanged: updateMembership
                     )
                     .opacity(!isFavorites && tvModel.isRearranging ? 0.5 : 1)

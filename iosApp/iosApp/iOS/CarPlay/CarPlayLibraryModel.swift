@@ -25,7 +25,11 @@ struct CarPlayAccountRow {
 /// One book as a CarPlay list shows it. Built from Silo's models without
 /// any CarPlay types, so the mapping can be tested on its own.
 struct CarPlayBookRow: Equatable, Identifiable {
+    /// The card's own ID: a book's, or an audiobook's in Continue Listening,
+    /// Resume and Downloads.
     let contentId: String
+    /// The audiobook the row plays, never a book's own ID.
+    let editionId: String
     let title: String
     /// The author, or the time left in a book being listened to.
     let detail: String?
@@ -36,6 +40,12 @@ struct CarPlayBookRow: Equatable, Identifiable {
     let libraryId: Int?
 
     var id: String { contentId }
+
+    /// Whether `context` is this row's book.
+    func isPlaying(_ context: AudiobookPlaybackContext?) -> Bool {
+        guard let context else { return false }
+        return context.contentId == editionId || context.workId == contentId
+    }
 }
 
 /// One of the server's rows for a library (Continue Listening, Next in Your
@@ -73,8 +83,8 @@ enum CarPlayLibraryModel {
         sections.compactMap { section in
             guard !section.holdsCollections else { return nil }
             let books = unique(section.items
-                .filter { SiloMediaType.isAudiobook($0.type) && $0.contentId != resumedContentId }
-                .map { row($0, libraryId: libraryId, locale: locale) })
+                .compactMap { row($0, libraryId: libraryId, locale: locale) }
+                .filter { $0.editionId != resumedContentId })
             guard !books.isEmpty else { return nil }
             return CarPlayHomeShelf(
                 sectionId: section.id,
@@ -99,22 +109,12 @@ enum CarPlayLibraryModel {
 
     /// Whether the server's rows list any book in progress.
     static func listsInProgress(_ sections: [ResolvedSection]) -> Bool {
-        sections.contains { $0.isContinueWatchingSection && $0.items.contains { SiloMediaType.isAudiobook($0.type) } }
+        sections.contains { $0.isContinueWatchingSection && $0.items.contains { SiloMediaType.isBookOrAudiobook($0.type) } }
     }
 
     /// A catalog page's books, in the order the server sorted them.
     static func libraryRows(_ items: [BrowseItem], libraryId: Int?, locale: Locale) -> [CarPlayBookRow] {
-        unique(items.filter { SiloMediaType.isAudiobook($0.type) }.map { item in
-            CarPlayBookRow(
-                contentId: item.contentId,
-                title: item.title,
-                detail: bookDetail(position: item.positionSeconds, duration: item.durationSeconds,
-                                   runtime: item.runtime, locale: locale),
-                progress: progress(position: item.positionSeconds, duration: item.durationSeconds),
-                artworkURL: item.posterUrl.flatMap(URL.init(string:)),
-                libraryId: libraryId
-            )
-        })
+        unique(items.compactMap { row($0, libraryId: libraryId, locale: locale) })
     }
 
     /// Downloaded audiobooks that can play from this device alone, as the
@@ -132,6 +132,7 @@ enum CarPlayLibraryModel {
             let progress = progress(position: saved?.position, duration: saved?.duration)
             return CarPlayBookRow(
                 contentId: record.contentId,
+                editionId: record.contentId,
                 title: record.title ?? "",
                 detail: HomeFeedMeta.remaining(position: saved?.position, duration: saved?.duration, locale: locale)
                     ?? record.subtitle,
@@ -156,6 +157,7 @@ enum CarPlayLibraryModel {
     static func resumeRow(_ book: LastPlayedAudiobook, posterURL: URL? = nil) -> CarPlayBookRow {
         CarPlayBookRow(
             contentId: book.contentId,
+            editionId: book.contentId,
             title: book.title,
             detail: book.author,
             progress: nil,
@@ -292,13 +294,17 @@ enum CarPlayLibraryModel {
         return MediaTextFormatting.runtime(minutes: runtime, locale: locale)
     }
 
-    private static func row(_ item: SectionItem, libraryId: Int, locale: Locale) -> CarPlayBookRow {
-        CarPlayBookRow(
+    /// The row of a book, or of an audiobook in Continue Listening. Nil for a
+    /// title without an audiobook to play: CarPlay has no page to open instead.
+    private static func row(_ item: some BookCardSource, libraryId: Int?, locale: Locale) -> CarPlayBookRow? {
+        guard case .audiobook(let editionId) = item.identity.playback else { return nil }
+        let place = item.resumePlace
+        return CarPlayBookRow(
             contentId: item.contentId,
+            editionId: editionId,
             title: item.title,
-            detail: bookDetail(position: item.positionSeconds, duration: item.durationSeconds,
-                               runtime: item.runtime, locale: locale),
-            progress: progress(position: item.positionSeconds, duration: item.durationSeconds),
+            detail: bookDetail(position: place.position, duration: place.duration, runtime: item.runtime, locale: locale),
+            progress: progress(position: place.position, duration: place.duration),
             artworkURL: item.posterUrl.flatMap(URL.init(string:)),
             libraryId: libraryId
         )

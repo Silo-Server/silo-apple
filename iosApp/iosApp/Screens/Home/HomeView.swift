@@ -12,9 +12,10 @@ enum HomePresentation: Equatable {
     case loading
     case empty
 
+    /// `sections` are the rows of `model` that Home shows.
     @MainActor
-    init(_ model: HomeViewModel, hasTVRows: Bool) {
-        if !model.sections.isEmpty {
+    init(_ model: HomeViewModel, sections: [ResolvedSection], hasTVRows: Bool) {
+        if !sections.isEmpty {
             self = .feed(catalogError: nil)
         } else if hasTVRows {
             self = .feed(catalogError: model.error)
@@ -72,7 +73,8 @@ struct HomeView: View {
     /// other rows of Home do.
     private var visibleTVRails: [LiveTVHomeRail] {
         guard let loadedTVScope, loadedTVScope == tvService.homeScope() else { return [] }
-        return liveRails
+        let shown = visibleSections
+        return liveRails.map { $0.placed(in: viewModel.sections, shown: shown) }
     }
 
     private var tvRead: TVRead {
@@ -101,6 +103,14 @@ struct HomeView: View {
         guard observesWatchState else { return nil }
         return WatchStateScope(serverID: ServerRegistry.shared.activeServerId, owner: SessionOwner.current(),
                                credential: TokenStore.shared.ownerSnapshot)
+    }
+
+    /// Home's rows. Turning Show Audiobooks off takes Continue Listening away
+    /// with the libraries.
+    private var visibleSections: [ResolvedSection] {
+        AppNavPreferences.shared.showAudiobooks
+            ? viewModel.sections
+            : viewModel.sections.compactMap { $0.hidingContinueListening() }
     }
 
     var body: some View {
@@ -295,13 +305,14 @@ struct HomeView: View {
 
     @ViewBuilder
     private var homeContent: some View {
+        let sections = visibleSections
         let rails = visibleTVRails
-        switch HomePresentation(viewModel, hasTVRows: !rails.isEmpty) {
+        switch HomePresentation(viewModel, sections: sections, hasTVRows: !rails.isEmpty) {
         case .feed(let catalogError):
             #if os(tvOS)
             VStack(spacing: 0) {
                 TVSkylineSectionFeed(
-                    sections: viewModel.sections,
+                    sections: sections,
                     tvRails: rails,
                     onOpenTV: openLiveTV,
                     focusRequest: homeFocusRequest,
@@ -476,7 +487,7 @@ struct HomeView: View {
     /// section as a hero at the top of the page wherever it sits in the Home
     /// order, as web does; any other featured section stays a row in place.
     private var feedSections: [ResolvedSection] {
-        var sections = viewModel.sections
+        var sections = visibleSections
         #if os(macOS)
         if let index = sections.firstIndex(where: \.isFeatured), index > 0 {
             sections.insert(sections.remove(at: index), at: 0)

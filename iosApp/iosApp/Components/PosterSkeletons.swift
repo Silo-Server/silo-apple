@@ -1,15 +1,12 @@
 import SwiftUI
 
 /// First-load placeholders in the geometry of poster grids and rows: quiet
-/// static fills, no shimmer, replaced in place by the real cards. `aspect`
-/// matches the cards that will replace them: square for audiobook covers.
-/// Each card keeps room for its title and year, so later rows sit where the
-/// real ones will.
+/// static fills, no shimmer, replaced in place by the real cards. Each card
+/// keeps room for its title and year, so later rows sit where the real ones
+/// will.
 struct PosterSkeletonCard: View {
-    var aspect: MediaCardAspect = .poster
-
     var body: some View {
-        let size = aspect.artworkSize(width: 1)
+        let size = PosterShape.size(width: 1)
         VStack(spacing: SkeletonCardCaption.artworkSpacing) {
             RoundedRectangle(cornerRadius: SiloTheme.cornerRadius, style: .continuous)
                 .fill(Color.white.opacity(0.09))
@@ -25,17 +22,16 @@ struct PosterSkeletonCard: View {
 struct PosterRowsSkeleton: View {
     var rowCount = 3
     var cardCount = 6
-    var aspect: MediaCardAspect = .poster
     #if os(iOS)
     @Environment(\.homeFeedCardWidths) private var cardWidths
     #endif
 
-    /// The size `SectionRow` gives its poster and square cards.
+    /// The size `SectionRow` gives its poster cards.
     private var cardSize: CGSize {
         #if os(iOS)
-        MediaCard.artworkSize(cardWidthOverride: cardWidths?.poster, aspect: aspect)
+        MediaCard.artworkSize(cardWidthOverride: cardWidths?.poster)
         #else
-        MediaCard.artworkSize(cardWidthOverride: nil, aspect: aspect)
+        MediaCard.artworkSize(cardWidthOverride: nil)
         #endif
     }
 

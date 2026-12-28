@@ -81,10 +81,10 @@ struct TVAudiobookViewModel {
     var position: Double { book.positionSeconds }
 
     /// Nil unless the primary action resumes, including right after Finished
-    /// was switched on from this page.
+    /// was switched on from this page and for a recording without a file.
     var resumePosition: Double? {
-        if case .resume(let position) = book.primaryAction { return position }
-        return nil
+        guard canPlay, case .resume(let position) = book.primaryAction else { return nil }
+        return position
     }
 
     var isFinished: Bool { book.isFinished }
@@ -135,6 +135,9 @@ struct TVAudiobookViewModel {
     }
 
     var state: State {
+        guard canPlay else {
+            return .notStarted(line1: AppLanguage.string(.detailBookEditionWithoutFile), line2: nil)
+        }
         if resumePosition != nil {
             return .inProgress(
                 fraction: fraction,
@@ -201,6 +204,9 @@ struct TVAudiobookViewModel {
     /// chapters, or more than one part to jump between.
     var showsChapters: Bool { !chapters.isEmpty || parts.count > 1 }
 
+    /// A recording whose file is gone stays on the page and can't play.
+    var canPlay: Bool { !parts.isEmpty }
+
     var primaryIcon: String { book.primaryIcon }
 
     /// Without the time left that the iPhone label adds: the TV pill keeps
@@ -215,15 +221,10 @@ struct TVAudiobookViewModel {
 
     @MainActor
     func performPrimary(_ store: AudioPlaybackStore, libraryId: Int? = nil) {
-        switch book.primaryAction {
-        case .playAgain:
-            store.play(contentId: detail.contentId, restart: true, libraryId: libraryId)
-        case .resume, .play:
-            // The player reads the saved position after any close still
-            // saving one, which this page's copy may predate. An explicit
-            // position is a chapter selection, including chapter one at zero.
-            store.play(contentId: detail.contentId, restart: false, libraryId: libraryId)
-        }
+        // The player reads the saved position after any close still saving
+        // one, which this page's copy may predate. An explicit position is a
+        // chapter selection, including chapter one at zero.
+        store.play(contentId: detail.contentId, restart: book.startsOver, libraryId: libraryId)
     }
 }
 

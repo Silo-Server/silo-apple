@@ -166,7 +166,7 @@ final class CardWatchStatusTests: XCTestCase {
         ))
         XCTAssertEqual(state.episodesLeft(base), 6)
 
-        state.toggleWatched(from: base, via: .catalog(contentId: "series-1"))
+        state.toggleWatched(from: base, via: .catalog(TitleIdentity(type: "series", contentId: "series-1")))
         // The change runs in a task of its own.
         for _ in 0..<1_000 where !state.isPlayed(base) { await Task.yield() }
         XCTAssertTrue(state.isPlayed(base))

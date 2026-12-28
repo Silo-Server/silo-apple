@@ -8,7 +8,6 @@ struct TVHeroAmbientWash: View {
     /// The framed cover the hero is showing.
     struct Cover: Equatable {
         let url: String
-        let aspect: MediaCardAspect
     }
 
     let tints: HeroBackdropPalette.Tints
@@ -43,7 +42,7 @@ struct TVHeroAmbientWash: View {
                 .animation(animatesChanges ? .easeInOut(duration: 0.24) : nil, value: isVisible)
 
                 if isVisible, let cover {
-                    let frame = TVRootHeroBackdrop.coverFrame(for: cover.aspect, canvas: geometry.size)
+                    let frame = TVRootHeroBackdrop.coverFrame(canvas: geometry.size)
                     let glowSize = CGSize(
                         width: frame.width * Self.glowScale,
                         height: frame.height * Self.glowScale

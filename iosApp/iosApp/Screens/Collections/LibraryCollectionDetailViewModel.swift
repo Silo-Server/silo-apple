@@ -14,7 +14,7 @@ final class LibraryCollectionDetailViewModel {
         let libraryId: Int
         let collectionId: String
         let kind: LibraryCollectionKind
-        let mediaScope: LibraryVideoScope?
+        let mediaScope: LibraryMediaScope?
 
         var cacheKey: String {
             CacheKey.catalogCollectionItems(collectionId)
@@ -32,6 +32,8 @@ final class LibraryCollectionDetailViewModel {
     private var selection: Selection?
     private var owner: CapturedOrdinaryRequestAuth?
     private var continuation: APIv2CatalogContinuation?
+    /// The exact size the server gave, with the books this app leaves out.
+    private var listSize: Int?
     private var generation = 0
 
     init(api: SiloAPI = .shared, tokens: TokenStore = .shared) {
@@ -43,7 +45,7 @@ final class LibraryCollectionDetailViewModel {
     /// `reset`, it reads only the first page if nothing seems to have changed.
     /// A refresh reads every page on screen again.
     func load(libraryId: Int, collectionId: String, kind: LibraryCollectionKind,
-              mediaScope: LibraryVideoScope?, reset: Bool, keepsLaterPages: Bool = false) async {
+              mediaScope: LibraryMediaScope?, reset: Bool, keepsLaterPages: Bool = false) async {
         let requested = Selection(libraryId: libraryId, collectionId: collectionId,
                                   kind: kind, mediaScope: mediaScope)
         let selectionChanged = selection != requested
@@ -77,6 +79,7 @@ final class LibraryCollectionDetailViewModel {
                cached.owner.sameCredentialIdentity(as: requestOwner) {
                 items = cached.response.items
                 totalItems = cached.response.totalExact == false ? nil : cached.response.total
+                listSize = cached.response.listSize
                 hasMore = cached.response.hasMore ?? false
             }
 
@@ -127,7 +130,8 @@ final class LibraryCollectionDetailViewModel {
                 }
                 items = cards
             }
-            totalItems = Self.exactTotal(page)
+            totalItems = page.response.totalExact == false ? nil : page.response.total
+            listSize = page.response.listSize
             continuation = page.continuation
             hasMore = page.continuation != nil
         } catch {
@@ -138,23 +142,20 @@ final class LibraryCollectionDetailViewModel {
         }
     }
 
-    /// `first` is the first page again and nothing in it or in the total has
+    /// `first` is the first page again and nothing in it or in the size has
     /// changed, so the pages read after it need no second read.
     private func laterPagesStillStand(after first: CatalogListPage) -> Bool {
         let cards = first.response.items
         guard cards.count < items.count, first.continuation != nil,
-              let total = Self.exactTotal(first), total == totalItems else { return false }
+              let size = first.response.listSize, size == listSize else { return false }
         return cards.map(\.contentId) == items.prefix(cards.count).map(\.contentId)
-    }
-
-    private static func exactTotal(_ page: CatalogListPage) -> Int? {
-        page.response.totalExact == false ? nil : page.response.total
     }
 
     private func clearPage() {
         items = []
         continuation = nil
         totalItems = nil
+        listSize = nil
         hasMore = true
     }
 }

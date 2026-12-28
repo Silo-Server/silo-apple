@@ -87,9 +87,11 @@ class HistoryViewModel {
     }
 
     /// Folds a later page into the paging state without discarding a
-    /// previously known-exact total.
+    /// previously known-exact total, unless it counted books left out.
     private func advance(with page: CatalogListPage) {
-        if page.response.totalExact != false {
+        if page.response.leavesOutBooks {
+            totalItems = nil
+        } else if page.response.totalExact != false {
             totalItems = page.response.total
         }
         continuation = page.continuation

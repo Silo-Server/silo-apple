@@ -7,15 +7,15 @@ struct TVHeroArtwork: Equatable {
     let url: String
     let thumbhash: String?
     /// Set when the artwork is a cover or poster standing in for a missing
-    /// backdrop. The hero draws it framed at this shape instead of
-    /// stretching it across the backdrop area.
-    var coverAspect: MediaCardAspect? = nil
+    /// backdrop. The hero draws it framed instead of stretching it across
+    /// the backdrop area.
+    var isCover = false
 
-    init?(url: String?, thumbhash: String?, coverAspect: MediaCardAspect? = nil) {
+    init?(url: String?, thumbhash: String?, isCover: Bool = false) {
         guard let url, !url.isEmpty else { return nil }
         self.url = url
         self.thumbhash = thumbhash
-        self.coverAspect = coverAspect
+        self.isCover = isCover
     }
 }
 
@@ -110,10 +110,10 @@ struct TVMarqueeContent: Equatable {
     let backdropThumbhash: String?
     let fallbackArtworkUrl: String?
     let fallbackArtworkThumbhash: String?
-    /// The fallback artwork's shape when the hero should frame it as a cover:
-    /// square for audiobooks, 2:3 for posters. Nil stretches it across the
-    /// backdrop area, as an episode still is.
-    var fallbackArtworkAspect: MediaCardAspect? = nil
+    /// The hero frames the fallback artwork as a cover, for posters and book
+    /// covers. False stretches it across the backdrop area, as an episode
+    /// still is.
+    var fallbackArtworkIsCover = false
     /// The item-level overlay bag is retained so Continue Watching can replace
     /// only file-specific values while preserving ratings and other card data.
     let baseOverlayData: OverlayData?
@@ -207,7 +207,7 @@ extension TVMarqueeContent {
         let runtimeMetaIndex = meta.count
         let runtimeText = Self.lengthText(
             runtimeMinutes: item.runtime,
-            durationSeconds: item.durationSeconds
+            durationSeconds: item.resumePlace.duration
         )
         if let runtimeText { meta.append(runtimeText) }
         let rating = isEpisode
@@ -220,7 +220,9 @@ extension TVMarqueeContent {
         if isContinueWatching,
            let timeLeft = Self.timeLeftText(
                position: item.positionSeconds,
-               duration: item.durationSeconds
+               duration: item.durationSeconds,
+               // As a book's card and page round it.
+               rounding: item.isBookOrAudiobook ? .down : .up
            ) {
             trailingMeta.append(timeLeft)
         }
@@ -230,7 +232,8 @@ extension TVMarqueeContent {
 
         self.init(
             id: "\(rowTitle)#\(item.contentId)",
-            contentId: item.contentId,
+            // The page Select opens: a Continue Listening card's book.
+            contentId: item.identity.pageId,
             rowId: rowId,
             eyebrow: rowTitle,
             // Episodes headline with their series (`SEVERANCE`); the
@@ -248,11 +251,11 @@ extension TVMarqueeContent {
             backdropThumbhash: backdrop.thumbhash,
             fallbackArtworkUrl: hidesPoster ? nil : Self.nonEmpty(item.posterUrl),
             fallbackArtworkThumbhash: hidesPoster ? nil : item.posterThumbhash,
-            fallbackArtworkAspect: Self.coverAspect(for: item, hidesPoster: hidesPoster),
+            fallbackArtworkIsCover: Self.posterIsCover(for: item, hidesPoster: hidesPoster),
             baseOverlayData: OverlayData.from(item),
             contentRatingBadge: contentRatingBadge,
             progressUpdatedAt: item.progressUpdatedAt,
-            prefersLastUsedPlaybackMetadata: isContinueWatching,
+            prefersLastUsedPlaybackMetadata: isContinueWatching && !item.isBookOrAudiobook,
             isEpisode: isEpisode,
             backdropIsSeriesArtwork: seriesBackdrop != nil,
             protectsEpisodeImages: isEpisode && spoilers.hidesImage(for: state),
@@ -318,13 +321,15 @@ extension TVMarqueeContent {
 
     /// `23m left` for items with a live resume point, mirroring the
     /// progress rules MediaRow uses for its bars.
-    private static func timeLeftText(position: Double?, duration: Double?) -> String? {
+    private static func timeLeftText(
+        position: Double?, duration: Double?, rounding: FloatingPointRoundingRule
+    ) -> String? {
         guard let position, let duration,
               duration > 0, position > 0, position < duration,
               position / duration < 0.95 else {
             return nil
         }
-        let remaining = max(Int(((duration - position) / 60).rounded(.up)), 1)
+        let remaining = max(Int(((duration - position) / 60).rounded(rounding)), 1)
         return MediaTextFormatting.runtime(minutes: remaining).map { AppLanguage.string(.homeTimeLeft($0)) }
     }
 
@@ -338,11 +343,8 @@ extension TVMarqueeContent {
 
     /// How the hero frames this item's poster when it has no backdrop. An
     /// episode's poster can be a landscape still, so it keeps the stretch.
-    private static func coverAspect(for item: SectionItem, hidesPoster: Bool) -> MediaCardAspect? {
-        guard !hidesPoster else { return nil }
-        if item.isAudiobook { return .square }
-        if item.isEpisodeItem || item.posterIsEpisodeStill == true { return nil }
-        return .poster
+    private static func posterIsCover(for item: SectionItem, hidesPoster: Bool) -> Bool {
+        !hidesPoster && !item.isEpisodeItem && item.posterIsEpisodeStill != true
     }
 
     private static func nonEmpty(_ value: String?) -> String? {
@@ -740,27 +742,27 @@ final class TVFocusMarqueeModel {
     /// prefers detail's sharper poster; the hero only falls back once detail
     /// has answered, so this never swaps one cover for another on screen.
     private func fallbackArtwork(for content: TVMarqueeContent) -> TVHeroArtwork? {
-        guard let aspect = content.fallbackArtworkAspect else {
+        guard content.fallbackArtworkIsCover else {
             return TVHeroArtwork(url: content.fallbackArtworkUrl, thumbhash: content.fallbackArtworkThumbhash)
         }
         if let detailPoster = TVHeroArtwork(
             url: enrichment?.posterUrl,
             thumbhash: enrichment?.posterThumbhash,
-            coverAspect: aspect
+            isCover: true
         ) {
             return detailPoster
         }
         return TVHeroArtwork(
             url: content.fallbackArtworkUrl,
             thumbhash: content.fallbackArtworkThumbhash,
-            coverAspect: aspect
+            isCover: true
         )
     }
 
     private var displayedArtwork: TVHeroArtwork?
     var backdropURL: String? { displayedArtwork?.url }
-    /// Non-nil when the hero shows a framed cover rather than a backdrop.
-    var backdropCoverAspect: MediaCardAspect? { displayedArtwork?.coverAspect }
+    /// Whether the hero shows a framed cover rather than a backdrop.
+    var backdropIsCover: Bool { displayedArtwork?.isCover == true }
 
     var backdropThumbhash: String? { displayedArtwork?.thumbhash }
 

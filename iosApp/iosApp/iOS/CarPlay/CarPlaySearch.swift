@@ -46,7 +46,7 @@ final class CarPlaySearch: NSObject {
         }
         let pending = PendingSearchCompletion(completion)
         pendingCompletion = pending
-        var query = APIv2CatalogQuery.search(trimmed, type: nil, limit: max(1, min(50, CPListTemplate.maximumItemCount)))
+        var query = APIv2CatalogQuery.search(trimmed, type: "audiobook", limit: max(1, min(50, CPListTemplate.maximumItemCount)))
         query.libraryId = libraryId.map(String.init)
         searchTask = Task { [weak self] in
             defer { pending.finish(with: []) }

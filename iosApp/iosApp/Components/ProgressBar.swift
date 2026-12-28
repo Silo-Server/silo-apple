@@ -3,9 +3,8 @@ import SwiftUI
 extension SectionItem {
     /// A positive resume point represents progress even on a rewatch.
     var cardProgress: Double? {
-        guard let positionSeconds, let durationSeconds,
-              durationSeconds > 0, positionSeconds > 0 else { return nil }
-        return positionSeconds / durationSeconds
+        guard case let (position?, duration?) = resumePlace, duration > 0, position > 0 else { return nil }
+        return position / duration
     }
 }
 

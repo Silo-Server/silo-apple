@@ -14,6 +14,7 @@ enum CatalogSortOrder: String, Codable, Hashable {
 enum BrowseMediaType: String, Codable, Hashable {
     case movie
     case series
+    /// A books library, of which the apps show the audiobooks.
     case audiobook
     /// Movies + series in one library. Browses merged; the user narrows via
     /// the Type facet (`CatalogFacet.itemType`), not navigation.
@@ -21,23 +22,27 @@ enum BrowseMediaType: String, Codable, Hashable {
 
     static func from(libraryType: String) -> BrowseMediaType {
         if SiloMediaType.isMixedLibrary(libraryType) { return .mixed }
-        if SiloMediaType.isAudiobook(libraryType) { return .audiobook }
+        if SiloMediaType.isBookOrAudiobook(libraryType) || SiloMediaType.isBooksLibrary(libraryType) { return .audiobook }
         if SiloMediaType.isSeries(libraryType) { return .series }
         return .movie
     }
 
-    /// The catalog `type` (media_scope) param. Audiobooks omit it — the
-    /// `library_id` already scopes the query, matching the existing browse
-    /// paths which never send `type` for audiobook/music libraries. Mixed
-    /// libraries omit it too so movies and series come back merged; the
-    /// Type facet supplies a grouped rule when the user narrows.
+    /// The catalog `type` (media_scope) param. Mixed libraries omit it so
+    /// movies and series come back merged; the Type facet supplies a grouped
+    /// rule when the user narrows.
     var catalogTypeParam: String? {
         switch self {
         case .movie: return "movie"
         case .series: return "series"
-        case .audiobook, .mixed: return nil
+        case .audiobook: return requiredTypeParam
+        case .mixed: return nil
         }
     }
+
+    /// The `type` every read of this library must send. A books library also
+    /// holds books that are only ebooks, which no app reads: without it they
+    /// would take up places in the list, its count and its letter index.
+    var requiredTypeParam: String? { self == .audiobook ? "audiobook" : nil }
 }
 
 /// One sortable field. The raw value is the canonical server `sort` field

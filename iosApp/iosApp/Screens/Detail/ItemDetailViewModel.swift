@@ -4,13 +4,19 @@ import Foundation
 @MainActor
 class ItemDetailViewModel {
     let libraryId: Int?
+    @ObservationIgnored private let api: SiloAPI
+    @ObservationIgnored private let tokenStore: TokenStore
 
     init(
         libraryId: Int? = nil,
+        api: SiloAPI = .shared,
+        tokenStore: TokenStore = .shared,
         descriptionTranslation: DescriptionTranslationCoordinator? = nil,
         seasonDescriptionTranslation: DescriptionTranslationCoordinator? = nil
     ) {
         self.libraryId = libraryId
+        self.api = api
+        self.tokenStore = tokenStore
         self.descriptionTranslation = descriptionTranslation ?? DescriptionTranslationCoordinator()
         self.seasonDescriptionTranslation = seasonDescriptionTranslation ?? DescriptionTranslationCoordinator()
     }
@@ -391,7 +397,8 @@ class ItemDetailViewModel {
         do {
             let userStateGeneration = userStateMutationGeneration
             let ratingGeneration = ratingMutationGeneration
-            personalStateOwner = await TokenStore.shared.captureOrdinaryRequestAuth()
+            let readAt = ContinuousClock.now
+            personalStateOwner = await tokenStore.captureOrdinaryRequestAuth()
 
             let item: ItemDetail
             if let fetchDetail {
@@ -399,7 +406,7 @@ class ItemDetailViewModel {
             } else if coalescesMetadataRequests {
                 item = try await MetadataRequestPool.shared.itemDetail(contentId: contentId, libraryId: libraryId)
             } else {
-                item = try await SiloAPI.shared.itemDetail(contentId: contentId, libraryId: libraryId)
+                item = try await api.itemDetail(contentId: contentId, libraryId: libraryId)
             }
             // The v2 detail carries the viewer's flags, so favorite and
             // watchlist need no extra round trips. Independent of the detail
@@ -423,7 +430,7 @@ class ItemDetailViewModel {
                 }
             }
             let enriched = await adoptDetail(
-                item,
+                followingPlayer(item, readAt: readAt),
                 contentId: contentId,
                 generation: generation,
                 coalescesMetadataRequest: coalescesMetadataRequests
@@ -434,11 +441,15 @@ class ItemDetailViewModel {
             // copy would undo parts of it (and re-run the season auto-select
             // under the user).
             guard let enriched else { return }
+            detailReadAt = readAt
 
             // A Watched tap or rating change made while this request was in
             // flight wins.
             if userStateMutationGeneration == userStateGeneration {
                 isWatched = enriched.userData?.played ?? false
+                // The book was read after its last mark was taken, so it is
+                // right, also when another device changed it since.
+                finishedMarks = finishedMarks.filter { $0.value.isSending }
             }
             if ratingMutationGeneration == ratingGeneration {
                 seedUserRating(from: enriched)
@@ -525,10 +536,10 @@ class ItemDetailViewModel {
         }
         let contentId = item.contentId
         boxSetTask?.cancel()
-        boxSetTask = Task { [weak self, libraryId] in
+        boxSetTask = Task { [weak self, api, libraryId] in
             let fresh: CatalogBoxSetDetail?
             do {
-                fresh = try await SiloAPI.shared.itemBoxSet(contentId: contentId, libraryId: libraryId)
+                fresh = try await api.itemBoxSet(contentId: contentId, libraryId: libraryId)
             } catch {
                 return
             }
@@ -554,10 +565,10 @@ class ItemDetailViewModel {
             return
         }
         let contentId = item.contentId
-        itemCollectionsTask = Task { [weak self, libraryId] in
+        itemCollectionsTask = Task { [weak self, api, libraryId] in
             let fresh: CatalogItemCollections?
             do {
-                fresh = try await SiloAPI.shared.itemCollections(contentId: contentId, libraryId: libraryId)
+                fresh = try await api.itemCollections(contentId: contentId, libraryId: libraryId)
             } catch {
                 return
             }
@@ -830,7 +841,7 @@ class ItemDetailViewModel {
             if coalescesMetadataRequest {
                 watchDetail = try await MetadataRequestPool.shared.watchDetail(contentId: contentId, libraryId: libraryId)
             } else {
-                watchDetail = try await SiloAPI.shared.watchDetail(contentId: contentId, libraryId: libraryId)
+                watchDetail = try await api.watchDetail(contentId: contentId, libraryId: libraryId)
             }
             ResponseCache.shared.set(watchDetail, for: CacheKey.itemWatchDetail(contentId, libraryId: libraryId))
             return item.applyingPlaybackMetadata(watchDetail)
@@ -866,15 +877,15 @@ class ItemDetailViewModel {
         // item can never address the old one — and the pin makes them fail
         // outright rather than quietly switch items mid-run.
         let coordinator = TrailerFetchCoordinator(
-            request: { [weak self] in
+            request: { [weak self, api] in
                 let contentId = try self?.pinnedTrailerFetchContentId()
                 guard let contentId else { throw CancellationError() }
-                return try await SiloAPI.shared.requestTrailersRefresh(contentId: contentId)
+                return try await api.requestTrailersRefresh(contentId: contentId)
             },
-            fetchDetail: { [weak self, libraryId] in
+            fetchDetail: { [weak self, api, libraryId] in
                 let contentId = try self?.pinnedTrailerFetchContentId()
                 guard let contentId else { throw CancellationError() }
-                return try await SiloAPI.shared.itemDetail(contentId: contentId, libraryId: libraryId)
+                return try await api.itemDetail(contentId: contentId, libraryId: libraryId)
             }
         )
         trailerFetchStorage = coordinator
@@ -1077,7 +1088,7 @@ class ItemDetailViewModel {
                     seriesId: seriesId, libraryId: libraryId, posters: true
                 )
             } else {
-                response = try await SiloAPI.shared.seasons(seriesId: seriesId, libraryId: libraryId, posters: true)
+                response = try await api.seasons(seriesId: seriesId, libraryId: libraryId, posters: true)
             }
             guard !Task.isCancelled, generation == seasonsLoadGeneration else { return }
             ResponseCache.shared.set(response, for: CacheKey.itemSeasons(seriesId, libraryId: libraryId))
@@ -1524,7 +1535,7 @@ class ItemDetailViewModel {
                     libraryId: libraryId
                 )
             } else {
-                response = try await SiloAPI.shared.episodes(
+                response = try await api.episodes(
                     seriesId: seriesId,
                     seasonNumber: seasonNumber,
                     libraryId: libraryId
@@ -1585,7 +1596,7 @@ class ItemDetailViewModel {
     func refreshSeriesEpisodePersonalLists(contentId: String) async {
         let mutationVersion = episodePersonalListMutationVersions[contentId, default: 0]
         let owner = await currentPersonalStateOwner()
-        let api = SiloAPI.shared.apiV2Client
+        let api = api.apiV2Client
         do {
             // Episodes carry `user_data` but no `user_state`, so each card
             // still reads its two memberships.
@@ -1633,7 +1644,7 @@ class ItemDetailViewModel {
         let generation = episodePersonalListRefreshGeneration
         let mutationVersionsAtStart = episodePersonalListMutationVersions
         let owner = await currentPersonalStateOwner()
-        let api = SiloAPI.shared.apiV2Client
+        let api = api.apiV2Client
         var states: [String: (favorite: Bool?, watchlist: Bool?)] = [:]
 
         // Query in small batches so a long season cannot fan out an
@@ -1689,7 +1700,7 @@ class ItemDetailViewModel {
     /// when the detail load began, or the current one before any load.
     private func currentPersonalStateOwner() async -> CapturedOrdinaryRequestAuth? {
         if let personalStateOwner { return personalStateOwner }
-        return await TokenStore.shared.captureOrdinaryRequestAuth()
+        return await tokenStore.captureOrdinaryRequestAuth()
     }
 
     /// Sends one favorite, watchlist or watched change under the page owner.
@@ -1702,7 +1713,8 @@ class ItemDetailViewModel {
         let owner = await currentPersonalStateOwner()
         return await PersonalStateSync.outcome {
             guard let owner else { throw HTTPError.requestIdentityChanged }
-            try await PersonalStateSync.set(target, contentId: contentId, to: included, owner: owner)
+            try await PersonalStateSync.set(target, contentId: contentId, to: included, owner: owner,
+                                            api: api.apiV2Client, tokens: tokenStore)
         }
     }
 
@@ -1831,7 +1843,8 @@ class ItemDetailViewModel {
         let owner = await currentPersonalStateOwner()
         return await PersonalStateSync.outcome {
             guard let owner else { throw HTTPError.requestIdentityChanged }
-            try await PersonalStateSync.setRating(contentId: contentId, to: score, owner: owner)
+            try await PersonalStateSync.setRating(contentId: contentId, to: score, owner: owner,
+                                                  api: api.apiV2Client, tokens: tokenStore)
         }
     }
 
@@ -1910,6 +1923,108 @@ class ItemDetailViewModel {
             }
             personalStateNotice = PersonalStateNotice(outcome)
         }
+    }
+
+    // MARK: - Book editions
+
+    /// The audiobook picked on this page, or the one it was opened for. Nil
+    /// shows the one the book's Play button opens.
+    var selectedEditionId: String?
+    /// A Finished mark made on this page that the loaded book may not show yet.
+    private struct FinishedMark {
+        /// The last tap, which the page shows.
+        var shown: Bool
+        /// The last mark the server took. Nil while the loaded book has it.
+        var confirmed: Bool?
+        var isSending = false
+    }
+    private var finishedMarks: [String: FinishedMark] = [:]
+
+    /// The audiobook the page shows. Only for showing: an action captures the
+    /// edition it was pressed for.
+    var shownEdition: BookEdition? {
+        detail?.book?.shownAudiobook(preferring: selectedEditionId)
+    }
+
+    /// The player's last save, while it stays open.
+    @ObservationIgnored private var playerPlace: AudiobookPlace?
+    /// When the read of the loaded page began; nil while a cached copy shows.
+    @ObservationIgnored private var detailReadAt: ContinuousClock.Instant?
+
+    /// Shows the place the open player saved, unless the page was read since.
+    func follow(_ place: AudiobookPlace?) {
+        playerPlace = place
+        guard place != nil, let detail else { return }
+        self.detail = followingPlayer(detail, readAt: detailReadAt)
+    }
+
+    private func followingPlayer(_ item: ItemDetail, readAt: ContinuousClock.Instant?) -> ItemDetail {
+        guard let playerPlace else { return item }
+        if let readAt, playerPlace.savedAt < readAt { return item }
+        var item = item
+        item.book?.follow(playerPlace)
+        return item
+    }
+
+    func isFinished(_ edition: BookEdition) -> Bool {
+        finishedMarks[edition.contentId]?.shown ?? edition.played
+    }
+
+    /// The page's Edition selector: the book's recordings, with `shown` chosen.
+    func editionPicker(shown: BookEdition, onSelect: @escaping (String) -> Void) -> BookEditionPicker {
+        BookEditionPicker(
+            editions: detail?.book?.audiobooks ?? [],
+            shownId: shown.contentId,
+            finishedMarks: finishedMarks.mapValues(\.shown),
+            onSelect: onSelect
+        )
+    }
+
+    /// Marks one audiobook finished or not. It stays with `editionId` when
+    /// the viewer picks another edition meanwhile. If the book was reloaded
+    /// without that edition, it ends with a message and changes nothing.
+    ///
+    /// Like a rating, marks of one edition go out one at a time: a tap while
+    /// one is sent goes out when that one answers. A mark that fails returns
+    /// the page to what the server last took and drops a waiting tap.
+    func setEditionFinished(_ finished: Bool, editionId: String) async {
+        guard let bookId = detail?.contentId else { return }
+        guard detail?.book?.editions.contains(where: { $0.contentId == editionId }) == true else {
+            personalStateNotice = PersonalStateNotice(.failed(nil))
+            return
+        }
+        // A read that began before this doesn't know the mark.
+        userStateMutationGeneration += 1
+        var mark = finishedMarks[editionId] ?? FinishedMark(shown: finished)
+        mark.shown = finished
+        let isSending = mark.isSending
+        mark.isSending = true
+        finishedMarks[editionId] = mark
+        guard !isSending else { return }
+
+        var sent = false
+        while let requested = finishedMarks[editionId]?.shown, requested != finishedMarks[editionId]?.confirmed {
+            let outcome = await dispatchPersonalState(.watched, contentId: editionId, to: requested)
+            guard outcome == .applied else {
+                if let confirmed = finishedMarks[editionId]?.confirmed {
+                    finishedMarks[editionId]?.shown = confirmed
+                } else {
+                    finishedMarks[editionId] = nil
+                }
+                personalStateNotice = PersonalStateNotice(outcome)
+                break
+            }
+            sent = true
+            finishedMarks[editionId]?.confirmed = requested
+            // Nor does one that began while this was sent.
+            userStateMutationGeneration += 1
+        }
+        finishedMarks[editionId]?.isSending = false
+        guard sent else { return }
+        // The book's cached page and cards show the edition's state too.
+        invalidateRelatedCaches(contentId: editionId, seriesId: bookId)
+        guard detail?.contentId == bookId else { return }
+        await loadDetail(contentId: bookId, coalescesMetadataRequests: false)
     }
 
     /// Capture the menu's season rather than consulting selection after the
@@ -2141,9 +2256,10 @@ private extension EpisodesResponse {
 
 extension ItemDetail {
     /// Whether `/watch` adds versions and tracks to this item's page. Series,
-    /// seasons and episodes carry theirs on the episode rows instead.
+    /// seasons and episodes carry theirs on the episode rows instead, and a
+    /// book on its editions: the server refuses `/watch` for a book.
     var supportsPlaybackMetadata: Bool {
-        type != "series" && type != "season" && type != "episode"
+        type != "series" && type != "season" && type != "episode" && !SiloMediaType.isBook(type)
     }
 
     /// The versions a detail page lists once `/watch` answers. `/watch`
@@ -2242,7 +2358,8 @@ extension ItemDetail {
             extras: extras,
             machineTranslatedFields: machineTranslatedFields,
             themes: themes,
-            userRating: userRating
+            userRating: userRating,
+            workId: workId
         )
     }
 }

@@ -261,18 +261,19 @@ struct TVItemDetailLoadingView: View {
                 AsyncImageView(
                     url: url,
                     thumbhash: seed?.posterThumbhash,
-                    targetSize: CGSize(width: 460, height: 460),
-                    contentMode: .fill
+                    targetSize: TVAudiobookDetailView.coverSize,
+                    contentMode: .fill,
+                    showsWholeCover: true
                 )
             } else {
                 placeholder(
-                    width: 460,
-                    height: 460,
+                    width: TVAudiobookDetailView.coverSize.width,
+                    height: TVAudiobookDetailView.coverSize.height,
                     cornerRadius: SiloTheme.cornerRadius
                 )
             }
         }
-        .frame(width: 460, height: 460)
+        .frame(width: TVAudiobookDetailView.coverSize.width, height: TVAudiobookDetailView.coverSize.height)
         .clipShape(
             RoundedRectangle(
                 cornerRadius: SiloTheme.cornerRadius,
@@ -341,7 +342,7 @@ struct TVItemDetailLoadingView: View {
     // MARK: - Derived presentation
 
     private var isAudiobook: Bool {
-        seed.map { SiloMediaType.isAudiobook($0.mediaType) } ?? false
+        seed.map { SiloMediaType.isBookOrAudiobook($0.mediaType) } ?? false
     }
 
     private var metadataTokens: [String] {

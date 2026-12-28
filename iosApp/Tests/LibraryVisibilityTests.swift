@@ -13,18 +13,12 @@ final class LibraryVisibilityTests: XCTestCase {
             (6, "Comics", "comics"),
             (7, "Podcasts", "podcasts"),
             (8, "Mixed Media", "mixed"),
+            (9, "Books", "books"),
         ].map { Library(id: $0.0, name: $0.1, type: $0.2, sortOrder: nil, posterUrl: nil) }
 
         let response = LibrariesResponse(libraries: libraries)
 
-        XCTAssertEqual(response.libraries.map(\.id), [1, 2, 3, 8])
-    }
-
-    func testLibraryVisibilityUsesExplicitAudiobookLibraryTypesOnly() {
-        XCTAssertTrue(SiloMediaType.isSupportedLibrary("audiobook"))
-        XCTAssertTrue(SiloMediaType.isSupportedLibrary("audiobooks"))
-        XCTAssertFalse(SiloMediaType.isSupportedLibrary("book"))
-        XCTAssertFalse(SiloMediaType.isSupportedLibrary("books"))
+        XCTAssertEqual(response.libraries.map(\.id), [1, 2, 3, 8, 9])
     }
 
     func testSectionsResponseStripsItemsFromHiddenLibraryTypes() {

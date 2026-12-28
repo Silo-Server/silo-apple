@@ -62,7 +62,7 @@ struct TVBoxSetRow: View {
             }
             if let route {
                 SectionExploreAllCard(
-                    size: TVMediaCard.artworkSize(cardWidth: cardWidth, aspect: .poster),
+                    size: TVMediaCard.artworkSize(cardWidth: cardWidth),
                     rowTitle: boxSet.boxSet.title,
                     focusedItemId: $focusedItemId,
                     action: { router.navigate(to: route) }
@@ -77,7 +77,7 @@ struct TVBoxSetRow: View {
     private func shownFilms(endsWithExploreAll: Bool) -> ArraySlice<BrowseItem> {
         let slots = BoxSetRowWindow.slots(
             width: rowWidth,
-            cardWidth: TVMediaCard.artworkSize(cardWidth: cardWidth, aspect: .poster).width,
+            cardWidth: TVMediaCard.artworkSize(cardWidth: cardWidth).width,
             spacing: cardSpacing
         )
         return BoxSetRowWindow.films(

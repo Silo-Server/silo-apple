@@ -12,6 +12,13 @@ enum DetailSeedSource: Hashable {
         case .browse(let item): SectionItem(browseItem: item)
         }
     }
+
+    var identity: TitleIdentity {
+        switch self {
+        case .section(let item): item.identity
+        case .browse(let item): item.identity
+        }
+    }
 }
 
 extension ItemDetail {
@@ -22,13 +29,14 @@ extension ItemDetail {
     /// and series) stay nil; the page shows those parts in their loading
     /// form while the detail is provisional.
     ///
-    /// A movie, series or audiobook card seeds its own page. An episode card
+    /// A movie, series or book card seeds its own page, and an audiobook card
+    /// that is an edition seeds its book's. An episode card
     /// that opens its series seeds a series page from the series' id, title
     /// and artwork only, never the episode's description, still, runtime or
     /// ratings. Anything else, or a card without a title, seeds nothing.
     static func seed(from item: SectionItem, opening contentId: String) -> ItemDetail? {
-        if item.contentId == contentId {
-            guard let type = pageType(ofCard: item.type),
+        if item.identity.pageId == contentId {
+            guard let type = item.identity.workId == nil ? pageType(ofCard: item.type) : "book",
                   let title = nonEmpty(item.title) else { return nil }
             return provisional(
                 contentId: contentId,
@@ -91,6 +99,7 @@ extension ItemDetail {
     private static func pageType(ofCard cardType: String) -> String? {
         if SiloMediaType.isMovieLibrary(cardType) { return "movie" }
         if SiloMediaType.isSeries(cardType) { return "series" }
+        if SiloMediaType.isBook(cardType) { return "book" }
         if SiloMediaType.isAudiobook(cardType) { return "audiobook" }
         return nil
     }

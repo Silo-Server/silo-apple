@@ -63,12 +63,11 @@ struct PhoneItemCollectionsRow: View {
                     overlayData: OverlayData.from(item),
                     action: {},
                     contentId: item.contentId,
-                    detailSeedSource: .browse(item),
-                    aspect: .poster
+                    detailSeedSource: .browse(item)
                 )
             }
             SectionExploreAllCard(
-                size: MediaCard.artworkSize(cardWidthOverride: nil, aspect: .poster),
+                size: MediaCard.artworkSize(cardWidthOverride: nil),
                 rowTitle: collection.title,
                 action: { router.navigate(to: collection.route()) }
             )

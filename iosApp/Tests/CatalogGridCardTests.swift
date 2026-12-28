@@ -112,7 +112,7 @@ final class CatalogGridCardTests: XCTestCase {
     /// The menu of the card a grid would build for `item` now.
     private func menu(_ item: BrowseItem, _ states: MediaCardStates) -> MediaStateMenuItems {
         states.state(for: item).personal.menuItems(
-            contentId: item.contentId, userState: item.userState, mediaType: item.type, allowsWatched: true
+            title: item.identity, userState: item.userState
         )!
     }
 

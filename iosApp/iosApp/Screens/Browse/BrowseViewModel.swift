@@ -75,7 +75,7 @@ class BrowseViewModel {
     }
     @ObservationIgnored private var cursorIDs = Set<String>()
     private var libraryId: Int?
-    private var mediaScope: LibraryVideoScope?
+    private var mediaScope: LibraryMediaScope?
     private var hasConfigured = false
     private var configurationGeneration = 0
     /// Bumped on every reset; a returning fetch from an older generation
@@ -83,7 +83,7 @@ class BrowseViewModel {
     private var generation = 0
 
     typealias FirstPageRead = @MainActor (
-        _ libraryId: Int?, _ state: CatalogFilterState, _ mediaScope: LibraryVideoScope?
+        _ libraryId: Int?, _ state: CatalogFilterState, _ mediaScope: LibraryMediaScope?
     ) async throws -> CatalogListPage
     typealias PageRead = @MainActor (_ query: APIv2CatalogQuery) async throws -> CatalogListPage
     typealias LettersRead = @MainActor (_ query: APIv2CatalogQuery) async throws -> APIv2CatalogLetters?
@@ -111,7 +111,7 @@ class BrowseViewModel {
     }
 
     @discardableResult
-    func configure(libraryId: Int?, libraryType: String? = nil, mediaScope: LibraryVideoScope? = nil) async -> Bool {
+    func configure(libraryId: Int?, libraryType: String? = nil, mediaScope: LibraryMediaScope? = nil) async -> Bool {
         configurationGeneration += 1
         let myConfiguration = configurationGeneration
         let libraryChanged = !hasConfigured || self.libraryId != libraryId || self.mediaScope != mediaScope
@@ -126,7 +126,7 @@ class BrowseViewModel {
         self.libraryId = libraryId
         self.mediaScope = mediaScope
         hasConfigured = true
-        mediaType = mediaScope.map { $0 == .movie ? .movie : .series } ?? resolvedMediaType
+        mediaType = mediaScope.map { BrowseMediaType.from(libraryType: $0.rawValue) } ?? resolvedMediaType
 
         if libraryChanged {
             // Another library may have a letter index where the last didn't.
@@ -211,7 +211,7 @@ class BrowseViewModel {
 
             if items.isEmpty {
                 let reason = await BrowseEmptyReason.classify(
-                    filter: filterState, libraryId: libraryId, mediaScope: mediaScope, api: api
+                    filter: filterState, libraryId: libraryId, mediaType: mediaType, mediaScope: mediaScope, api: api
                 )
                 guard myGeneration == generation else { return }
                 emptyReason = reason
@@ -471,7 +471,7 @@ class BrowseViewModel {
 
     private func titleQuery(limit: Int) -> APIv2CatalogQuery {
         CatalogQueryBuilder.build(
-            filterState, libraryId: libraryId, mediaType: .movie, limit: limit,
+            filterState, libraryId: libraryId, mediaType: mediaType, limit: limit,
             includeType: false, enforcedScope: mediaScope
         )
     }
@@ -560,23 +560,11 @@ class BrowseViewModel {
             return BrowseMediaType.from(libraryType: libraryType)
         }
 
-        guard let libraryId else { return .movie }
-
-        if let cached: LibrariesResponse = ResponseCache.shared.get(CacheKey.userLibraries),
-           let library = cached.libraries.first(where: { $0.id == libraryId }) {
-            return BrowseMediaType.from(libraryType: library.type)
-        }
-
-        if let response = try? await StartupContentPrefetcher.fetchUserLibraries(),
-           let library = response.libraries.first(where: { $0.id == libraryId }) {
-            return BrowseMediaType.from(libraryType: library.type)
-        }
-
-        return .movie
+        return await StartupContentPrefetcher.browseMediaType(libraryId: libraryId)
     }
 
     /// Refine the media family from the first loaded item so the sort/facet
-    /// vocabulary matches the library (audiobook vs video) without ever
+    /// vocabulary matches the library (books vs video) without ever
     /// sending a `type` scope that could filter the page empty.
     private func refineMediaType(from response: CatalogResponse) {
         // A mixed library was resolved from the library list in `configure`;

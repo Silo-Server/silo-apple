@@ -234,7 +234,7 @@ final class CarPlayHomeTab {
                     guard let image else { continue }
                     let elements = item.elements
                     guard elements.indices.contains(index) else { continue }
-                    elements[index].image = image
+                    elements[index].image = CarPlayCover.squared(image)
                     item.elements = elements
                 }
             }

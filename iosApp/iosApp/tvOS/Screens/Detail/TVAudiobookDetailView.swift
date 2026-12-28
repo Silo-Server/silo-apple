@@ -4,7 +4,7 @@ import SwiftUI
 /// The "Lounge" audiobook detail. The first screen is the hero — cover,
 /// identity, listening state and the action row — with the top of the About
 /// section showing beneath it so the page reads as scrollable. Below come
-/// About, alternate narrations and the discovery rails
+/// About and the discovery rails
 /// (`TVAudiobookDetailSections`). The **Chapters** picker stays behind a
 /// full-screen cover.
 ///
@@ -18,7 +18,12 @@ import SwiftUI
 /// focus and centers the focused section otherwise (`detailFocusScroll`), so
 /// a section's heading is always on screen with its content.
 struct TVAudiobookDetailView: View {
+    /// The recording on the page, under its book's title and text
+    /// (`ItemDetail.audiobookPage(of:)`). What plays and is marked finished
+    /// is this ID.
     let detail: ItemDetail
+    /// The book's recordings; nil for an audiobook that is in no book.
+    let editions: BookEditionPicker?
     let libraryId: Int?
     let isFavorite: Bool
     let isFinished: Bool
@@ -33,8 +38,8 @@ struct TVAudiobookDetailView: View {
     @FocusState private var focusedAction: Action?
     @FocusState private var focusedSection: TVAudiobookDetailSections.Section?
     /// The action focus returns to when the viewer comes back up from the
-    /// sections.
-    @State private var lastFocusedAction: Action = .primary
+    /// sections. Nil before the page had focus.
+    @State private var lastFocusedAction: Action?
     @State private var showChapters = false
     @State private var didClaimInitialActionFocus = false
 
@@ -43,8 +48,10 @@ struct TVAudiobookDetailView: View {
     /// enough that the About heading and its first lines show beneath it.
     /// The loading frame uses it too, so the loaded page does not jump.
     static let heroHeight: CGFloat = 860
+    /// Upright, as on every card. The loading frame draws it too.
+    static let coverSize = PosterShape.size(width: 380)
 
-    private enum Action: Hashable { case primary, chapters, startOver, favorite, finished }
+    private enum Action: Hashable { case primary, edition, chapters, startOver, favorite, finished }
 
     /// Stored, not computed: the model stitches the whole part/chapter
     /// timeline in its init, so building it per access would redo that work
@@ -53,6 +60,7 @@ struct TVAudiobookDetailView: View {
 
     init(
         detail: ItemDetail,
+        editions: BookEditionPicker? = nil,
         libraryId: Int? = nil,
         isFavorite: Bool,
         isFinished: Bool,
@@ -61,6 +69,7 @@ struct TVAudiobookDetailView: View {
         onNavigateToItem: @escaping (String) -> Void
     ) {
         self.detail = detail
+        self.editions = editions
         self.libraryId = libraryId
         self.isFavorite = isFavorite
         self.isFinished = isFinished
@@ -93,9 +102,9 @@ struct TVAudiobookDetailView: View {
                         .frame(height: Self.heroHeight)
                         .focusSection()
                         // Re-entry from below lands on the action the viewer
-                        // left, or on the primary action when that one is
-                        // gone (Chapters and Start Over come and go with the
-                        // book's state).
+                        // left, or on the first one when that one is gone
+                        // (Play, Chapters and Start Over come and go with
+                        // the book's state).
                         .defaultFocus($focusedAction, reentryAction, priority: .userInitiated)
                         .id(heroScrollId)
 
@@ -113,10 +122,10 @@ struct TVAudiobookDetailView: View {
                 }
             }
             .ignoresSafeArea()
-            // The page opens on the primary action. Without this the engine
+            // The page opens on the first action. Without this the engine
             // can pick the About block, which also shows on the first screen.
             .focusScope(pageFocusNamespace)
-            .defaultFocus($focusedAction, .primary, priority: .userInitiated)
+            .defaultFocus($focusedAction, firstAction, priority: .userInitiated)
             .detailFocusScroll(
                 proxy: proxy,
                 actionRowFocused: focusedAction != nil,
@@ -169,12 +178,13 @@ struct TVAudiobookDetailView: View {
         AsyncImageView(
             url: detail.posterUrl ?? "",
             thumbhash: detail.posterThumbhash,
-            targetSize: CGSize(width: 460, height: 460),
+            targetSize: Self.coverSize,
             contentMode: .fill,
             placeholderStyle: .artwork,
-            placeholderSymbol: ArtworkPlaceholderSymbol.audiobook
+            placeholderSymbol: ArtworkPlaceholderSymbol.audiobook,
+            showsWholeCover: true
         )
-        .frame(width: 460, height: 460)
+        .frame(width: Self.coverSize.width, height: Self.coverSize.height)
         .clipShape(RoundedRectangle(cornerRadius: SiloTheme.cornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: SiloTheme.cornerRadius, style: .continuous)
@@ -317,15 +327,21 @@ struct TVAudiobookDetailView: View {
         // pages: Play stays labeled and no pill scales, so moving along the
         // row never reflows it under the pill gaining focus.
         HStack(spacing: 18) {
-            TVPrimaryPillButton(
-                icon: model.primaryIcon,
-                title: AppLanguage.string(model.primaryLabel, locale: locale),
-                progress: model.book.resumeFraction
-            ) {
-                model.performPrimary(audioStore, libraryId: libraryId)
+            if model.canPlay {
+                TVPrimaryPillButton(
+                    icon: model.primaryIcon,
+                    title: AppLanguage.string(model.primaryLabel, locale: locale),
+                    progress: model.book.resumeFraction
+                ) {
+                    model.performPrimary(audioStore, libraryId: libraryId)
+                }
+                .focused($focusedAction, equals: .primary)
             }
-            .focused($focusedAction, equals: .primary)
-            .onAppear(perform: claimInitialActionFocus)
+
+            if let editions, editions.isOffered {
+                editionMenu(editions)
+                    .focused($focusedAction, equals: .edition)
+            }
 
             if model.showsChapters {
                 TVSecondaryPillButton(
@@ -381,27 +397,54 @@ struct TVAudiobookDetailView: View {
             )
             .focused($focusedAction, equals: .finished)
         }
+        .onAppear(perform: claimInitialActionFocus)
         .onChange(of: focusedAction) { _, action in
             if let action { lastFocusedAction = action }
         }
     }
 
+    /// The Edition menu that a movie with several cuts has, for a book with
+    /// several recordings.
+    private func editionMenu(_ editions: BookEditionPicker) -> some View {
+        let shown = editions.selected(locale: locale)?.spoken ?? ""
+        return TVCircleMenuButton(
+            icon: "rectangle.stack",
+            title: AppLanguage.string(.detailEdition, locale: locale),
+            accessibilityLabel: AppLanguage.string(.detailEditionSpoken(shown), locale: locale),
+            stabilizesFocusMotion: true,
+            items: {
+                editions.options(locale: locale).map {
+                    TVActionPopoverItem(id: $0.id, title: $0.title, detail: $0.detail, isSelected: $0.isSelected)
+                }
+            },
+            onSelect: { editions.onSelect($0.id) }
+        )
+    }
+
+    private var firstAction: Action {
+        if model.canPlay { return .primary }
+        return editions?.isOffered == true ? .edition : .favorite
+    }
+
     private var reentryAction: Action {
         switch lastFocusedAction {
-        case .chapters where !model.showsChapters: .primary
-        case .startOver where model.resumePosition == nil: .primary
-        default: lastFocusedAction
+        case .none: firstAction
+        case .primary where !model.canPlay: firstAction
+        case .edition where editions?.isOffered != true: firstAction
+        case .chapters where !model.showsChapters: firstAction
+        case .startOver where model.resumePosition == nil: firstAction
+        case .some(let action): action
         }
     }
 
     private func claimInitialActionFocus() {
         guard !didClaimInitialActionFocus else { return }
         didClaimInitialActionFocus = true
-        focusedAction = .primary
+        focusedAction = firstAction
     }
 }
 
-/// Quiet cover-tinted wash: the square art blurred and dimmed under a dark
+/// Quiet cover-tinted wash: the art blurred and dimmed under a dark
 /// teal radial glow and a fade to near-black (mockup `.oc-bd`). Shared with
 /// the loading frame so the loaded page replaces it without a jump.
 struct TVAudiobookBackdrop: View {
@@ -411,9 +454,9 @@ struct TVAudiobookBackdrop: View {
     var body: some View {
         ZStack {
             if let posterUrl, !posterUrl.isEmpty {
-                // The square art fills the space it is offered and no more.
-                // A flexible frame around it grew to the art's square (1760pt
-                // tall on a 1080pt screen) and stretched the whole page with it.
+                // The art fills the space it is offered and no more. A
+                // flexible frame around it grew to the art's own shape and
+                // stretched the whole page with it.
                 Color.clear
                     .overlay {
                         AsyncImageView(

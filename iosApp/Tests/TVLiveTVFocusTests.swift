@@ -113,7 +113,8 @@ final class TVLiveTVFocusTests: XCTestCase {
     private func show(_ view: some View) throws {
         let window = try makeTestWindow(frame: UIScreen.main.bounds)
         window.rootViewController = Host(rootView: AnyView(view
-            .environment(AppRouter()).environmentObject(OverlayPrefsStore.shared).environment(\.scenePhase, .active)))
+            .environment(AppRouter()).environment(AudioPlaybackStore())
+            .environmentObject(OverlayPrefsStore.shared).environment(\.scenePhase, .active)))
         window.windowLevel = .alert + 1
         window.makeKeyAndVisible()
         self.window = window

@@ -104,6 +104,9 @@ extension ItemDetail {
         self.seriesBackdropThumbhash = value.seriesBackdropThumbhash
         self.seasonPosterUrl = value.seasonPosterUrl
         self.seasonPosterThumbhash = value.seasonPosterThumbhash
+        self.workId = TitleIdentity.bookId(workId: value.workId, workTitle: value.workTitle)
+        self.playContentId = value.playContentId
+        self.book = value.book
     }
 }
 
@@ -405,7 +408,6 @@ extension AudiobookDetail {
         self.publisher = value.publisher
         self.totalDurationSeconds = try catalogLegacyInt(value.totalDurationSeconds)
         self.series = try value.series.map(AudiobookSeriesGroup.init(catalog:))
-        self.otherNarrations = try value.otherNarrations.map(AudiobookNarration.init(catalog:))
         self.related = try AudiobookRelatedContent(catalog: value.related)
     }
 }
@@ -533,16 +535,8 @@ extension AudiobookPerson {
 extension AudiobookSeriesGroup {
     init(catalog value: APIv2CatalogRead.AudiobookSeriesGroup) throws {
         self.name = value.name
+        self.index = nil
         self.entries = try value.entries.map(AudiobookRelatedItem.init(catalog:))
-    }
-}
-
-extension AudiobookNarration {
-    init(catalog value: APIv2CatalogRead.AudiobookNarration) throws {
-        self.contentId = value.contentId
-        self.title = value.title
-        self.year = try value.year.map(catalogLegacyInt)
-        self.narrators = value.narrators
     }
 }
 
@@ -558,7 +552,9 @@ extension AudiobookRelatedItem {
         self.contentId = value.contentId
         self.title = value.title
         self.year = try value.year.map(catalogLegacyInt)
-        self.seriesIndex = try value.seriesIndex.map(catalogLegacyInt)
+        self.seriesIndex = value.seriesIndex
+        self.durationSeconds = value.durationSeconds
+        self.posterThumbhash = value.posterThumbhash
         self.posterUrl = value.posterUrl
     }
 }
@@ -566,7 +562,8 @@ extension AudiobookRelatedItem {
 extension Library {
     init(v2 value: APIv2UserLibrary) throws {
         self.init(id: try catalogLegacyID(value.id), name: value.name, type: value.type,
-                  sortOrder: value.sortOrder, posterUrl: value.posterUrl)
+                  sortOrder: value.sortOrder, posterUrl: value.posterUrl,
+                  bookFormats: value.bookFormats?.compactMap(BookFormat.init(rawValue:)))
     }
 }
 

@@ -38,9 +38,9 @@ struct SimilarPosterItem: Identifiable, Hashable {
         self.contentId = item.contentId
         self.title = item.title
         self.posterUrl = item.posterUrl
-        self.posterThumbhash = nil
+        self.posterThumbhash = item.posterThumbhash
         self.year = item.year
-        self.subtitle = item.seriesIndex.map { AppLanguage.string(.detailAudiobookBookNumber($0)) }
+        self.subtitle = item.seriesIndex.map { AudiobookDetailFormatting.bookNumber($0) }
         self.placeholderSymbol = nil
         self.accessibilityDescription = audiobookRelatedItemAccessibilityLabel(item)
     }
@@ -52,7 +52,7 @@ extension BrowseItem {
     init(audiobook item: AudiobookRelatedItem) {
         self.init(
             contentId: item.contentId,
-            type: "audiobook",
+            type: "book",
             title: item.title,
             year: item.year,
             genres: nil,
@@ -71,7 +71,7 @@ extension BrowseItem {
             showStatus: nil,
             overview: nil,
             posterUrl: item.posterUrl,
-            posterThumbhash: nil,
+            posterThumbhash: item.posterThumbhash,
             backdropUrl: nil,
             backdropThumbhash: nil,
             addedAt: nil,

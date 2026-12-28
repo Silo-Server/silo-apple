@@ -50,7 +50,12 @@ final class ContentProvider: TVTopShelfContentProvider {
             return nil
         }
 
-        let cwItems = items(from: response, matching: TopShelfRow.isContinueWatching)
+        // As on Home, turning Show Audiobooks off takes what is being
+        // listened to away and leaves the other rows alone.
+        let showsAudiobooks = ShowAudiobooksSetting.isOn(
+            scope: AccountScope.current(defaults: SharedDefaults(suite: defaults)), in: defaults
+        )
+        let cwItems = items(from: response, matching: TopShelfRow.isContinueWatching) { showsAudiobooks || !$0.isBook }
         let nuItems = items(from: response, matching: TopShelfRow.isNextUp)
         let seriesPosters = await fetchSeriesPosters(
             for: cwItems + nuItems,
@@ -204,12 +209,14 @@ final class ContentProvider: TVTopShelfContentProvider {
 
     private func items(
         from response: TopShelfSectionsResponse,
-        matching predicate: (String) -> Bool
+        matching predicate: (String) -> Bool,
+        where isIncluded: (TopShelfItem) -> Bool = { _ in true }
     ) -> [TopShelfItem] {
         Array(
             response.sections
                 .filter { predicate($0.sectionType) }
                 .flatMap { $0.items }
+                .filter { $0.isOpenable && isIncluded($0) }
                 .sorted { lhs, rhs in
                     sortKey(lhs) > sortKey(rhs)
                 }

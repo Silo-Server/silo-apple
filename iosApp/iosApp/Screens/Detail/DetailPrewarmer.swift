@@ -32,7 +32,7 @@ struct DetailPrewarmTarget: Hashable, Sendable {
     /// (`MediaCard`, `EpisodeThumbCard`).
     static func rowCard(_ item: SectionItem, libraryId: Int?) -> Self? {
         guard !item.contentId.isEmpty else { return nil }
-        return Self(contentId: item.contentId, libraryId: libraryId)
+        return Self(contentId: item.identity.pageId, libraryId: libraryId)
     }
 }
 

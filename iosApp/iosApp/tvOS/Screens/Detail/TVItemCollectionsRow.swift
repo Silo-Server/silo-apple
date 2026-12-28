@@ -104,7 +104,7 @@ struct TVItemCollectionsRow: View {
             )
         }
         SectionExploreAllCard(
-            size: TVMediaCard.artworkSize(cardWidth: cardWidth, aspect: .poster),
+            size: TVMediaCard.artworkSize(cardWidth: cardWidth),
             rowTitle: collection.title,
             focusedItemId: $focusedItemId,
             action: { router.navigate(to: collection.route()) }

@@ -34,23 +34,17 @@ struct HomeFeedRow: View {
 
     private var isResume: Bool { HomeFeed.isResume(section) }
     private var usesStills: Bool { Self.usesStills(section) }
-    private var isAudiobookRow: Bool { Self.isAudiobookRow(section) }
 
     /// Resume rows render as 16:9 stills — showing where you are inside a
     /// runtime is the entire job of the row, and a 2:3 poster can't do it.
-    /// "Next Up" is episode-shaped for the same reason. Audiobook rows are
-    /// the exception: their art is square with no backdrop, so a still would
-    /// crop the cover — they keep the square poster card, which carries its
-    /// own progress rail on resume rows.
+    /// "Next Up" is episode-shaped for the same reason. Rows of books are
+    /// the exception: they have a cover and no backdrop, so they keep the
+    /// poster card, which carries its own progress rail on resume rows.
     private static func usesStills(_ section: ResolvedSection) -> Bool {
-        guard !isAudiobookRow(section) else { return false }
+        guard !section.holdsOnlyBooks else { return false }
         if HomeFeed.isResume(section) { return true }
         return section.isNextUpSection
             && section.items.contains { $0.type.lowercased() == "episode" }
-    }
-
-    private static func isAudiobookRow(_ section: ResolvedSection) -> Bool {
-        !section.items.isEmpty && section.items.allSatisfy(\.isAudiobook)
     }
 
     private static func stillWidth(_ cardWidths: HomeFeedCardWidths?) -> CGFloat {
@@ -80,9 +74,7 @@ struct HomeFeedRow: View {
         guard let url = item.posterUrl else { return nil }
         return CardArtwork(
             url: url,
-            pointSize: HomePosterCard.artworkSize(
-                width: posterWidth(cardWidths), aspect: isAudiobookRow(section) ? .square : .poster
-            )
+            pointSize: HomePosterCard.artworkSize(width: posterWidth(cardWidths))
         )
     }
 
@@ -161,7 +153,6 @@ struct HomeFeedRow: View {
                                 width: rowPosterWidth,
                                 showsProgress: isResume,
                                 opensResumeContext: isResume,
-                                aspect: isAudiobookRow ? .square : .poster,
                                 episodeAccessibilityLabel: EpisodeCardCaption.accessibilityLabel(for: item, locale: locale),
                                 onRemoveFromContinueWatching: removalAction(for: item),
                                 onSetWatched: watchedAction(for: item)
@@ -179,7 +170,7 @@ struct HomeFeedRow: View {
                     SectionExploreAllCard(
                         size: usesStills
                             ? HomeStillCard.artworkSize(width: rowStillWidth)
-                            : HomePosterCard.artworkSize(width: rowPosterWidth, aspect: isAudiobookRow ? .square : .poster),
+                            : HomePosterCard.artworkSize(width: rowPosterWidth),
                         cornerRadius: usesStills ? HomeFeedMetrics.stillRadius : HomeFeedMetrics.posterRadius,
                         rowTitle: section.displayTitle(in: locale),
                         action: exploreAll

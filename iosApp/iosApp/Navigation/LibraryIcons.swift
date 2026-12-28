@@ -7,7 +7,6 @@ enum LibraryIcon {
     static let movies = "film.stack"
     static let series = "tv"
     static let music = "music.note"
-    static let audiobooks = "book.closed"
     static let books = "books.vertical"
     static let mixed = "square.stack.3d.up"
     static let generic = "rectangle.stack"
@@ -18,12 +17,11 @@ enum LibraryIcon {
     static func forMediaType(_ rawType: String) -> String {
         let kind = rawType.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if SiloMediaType.isMixedLibrary(kind) { return mixed }
-        if SiloMediaType.isAudiobookLibrary(kind) { return audiobooks }
         if SiloMediaType.isSeries(kind) { return series }
         if SiloMediaType.isMovieLibrary(kind) { return movies }
         if kind == "music" { return music }
         switch kind {
-        case "book", "books", "ebook", "ebooks": return books
+        case "book", "books", "audiobook", "audiobooks", "ebook", "ebooks": return books
         default: return generic
         }
     }
@@ -37,13 +35,6 @@ extension Library {
     }
 
     var isMusicLibrary: Bool { normalizedKind == "music" }
-
-    var isBookLibrary: Bool {
-        switch normalizedKind {
-        case "book", "books", "ebook", "ebooks": return true
-        default: return false
-        }
-    }
 
     /// The library's media-type symbol. Mixed libraries match both the
     /// movie and series types, so they are checked first.

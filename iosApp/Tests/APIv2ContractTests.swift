@@ -27,7 +27,7 @@ final class APIv2ContractTests: XCTestCase {
     /// operation with.
     func testEveryVendoredFixtureDecodes() throws {
         let entries = try Support.index(bundleClass: Self.self)
-        XCTAssertEqual(entries.count, 65, "vendored index must list exactly the selected fixtures")
+        XCTAssertEqual(entries.count, 67, "vendored index must list exactly the selected fixtures")
         for entry in entries {
             let data = try fixture(entry.name)
             if (200..<300).contains(entry.expectedStatus) {

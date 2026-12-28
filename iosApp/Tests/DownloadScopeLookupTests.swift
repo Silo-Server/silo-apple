@@ -11,7 +11,7 @@ class DownloadScopeTestCase: XCTestCase {
     let profileOne = "profile-1"
     let profileTwo = "profile-2"
 
-    private func makeAudiobookRecord(contentId: String, revision: Int?) -> DownloadRecord {
+    private func makeAudiobookRecord(contentId: String, bookId: String?, revision: Int?) -> DownloadRecord {
         DownloadRecord(
             id: "dl-\(contentId)",
             contentId: contentId,
@@ -34,6 +34,7 @@ class DownloadScopeTestCase: XCTestCase {
             subtitle: "Author",
             type: "audiobook",
             seriesId: nil,
+            bookId: bookId,
             seriesTitle: nil,
             seasonNumber: nil,
             episodeNumber: nil,
@@ -70,6 +71,7 @@ class DownloadScopeTestCase: XCTestCase {
 
     func withLoadedScope(
         contentId: String,
+        bookId: String? = nil,
         includePlaybackData: Bool = true,
         revision: Int? = nil,
         serverId overrideServerId: String? = nil,
@@ -91,7 +93,7 @@ class DownloadScopeTestCase: XCTestCase {
 
         let serverId = overrideServerId ?? "scope-test-\(UUID().uuidString.lowercased())"
         let scopeAccountId = overrideAccountId ?? accountA
-        let record = makeAudiobookRecord(contentId: contentId, revision: revision)
+        let record = makeAudiobookRecord(contentId: contentId, bookId: bookId, revision: revision)
         var caughtError: Error?
         do {
             let server = ServerEntry(
@@ -256,14 +258,15 @@ final class DownloadScopeLookupTests: DownloadScopeTestCase {
             XCTAssertNil(downloads.localProgress(forMediaItemId: contentId, in: otherServer))
             XCTAssertNil(downloads.localProgress(forMediaItemId: contentId, in: otherProfile))
 
-            // Scoped author update must not mutate the loaded store for a mismatched or nil scope.
-            downloads.noteAudiobookAuthor(contentId: contentId, author: "Wrong Scope Author", in: otherAccount)
-            downloads.noteAudiobookAuthor(contentId: contentId, author: "Wrong Server Author", in: otherServer)
-            downloads.noteAudiobookAuthor(contentId: contentId, author: "Wrong Profile Author", in: otherProfile)
-            downloads.noteAudiobookAuthor(contentId: contentId, author: "Nil Scope Author", in: nil)
+            // A scoped note must not mutate the loaded store for a mismatched or nil scope.
+            downloads.noteAudiobook(contentId: contentId, bookId: "wrong-book", author: "Wrong Scope Author", in: otherAccount)
+            downloads.noteAudiobook(contentId: contentId, bookId: "wrong-book", author: "Wrong Server Author", in: otherServer)
+            downloads.noteAudiobook(contentId: contentId, bookId: "wrong-book", author: "Wrong Profile Author", in: otherProfile)
+            downloads.noteAudiobook(contentId: contentId, bookId: "wrong-book", author: "Nil Scope Author", in: nil)
             XCTAssertEqual(downloads.record(forContentId: contentId, in: matching)?.subtitle, "Author")
+            XCTAssertNil(downloads.record(forContentId: contentId, in: matching)?.bookId)
 
-            downloads.noteAudiobookAuthor(contentId: contentId, author: "Updated Author", in: matching)
+            downloads.noteAudiobook(contentId: contentId, bookId: "book-1", author: "Updated Author", in: matching)
             XCTAssertEqual(downloads.record(forContentId: contentId, in: matching)?.subtitle, "Updated Author")
 
             // Scoped manifest load and poster lookup succeed for the matching scope

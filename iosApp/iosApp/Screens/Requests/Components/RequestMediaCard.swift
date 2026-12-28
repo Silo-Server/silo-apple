@@ -76,7 +76,7 @@ struct RequestMediaCard: View {
     }
 
     private var height: CGFloat {
-        MediaCardAspect.poster.artworkSize(width: width).height
+        PosterShape.size(width: width).height
     }
 
     var body: some View {

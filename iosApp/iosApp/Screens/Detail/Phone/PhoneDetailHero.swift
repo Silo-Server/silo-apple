@@ -946,7 +946,8 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
                     contentMode: .fill,
                     placeholderStyle: .artwork,
                     placeholderSymbol: placeholderSymbol,
-                    fallbackUrl: resolvedFallbackArtworkURL
+                    fallbackUrl: resolvedFallbackArtworkURL,
+                    showsWholeCover: true
                 )
                 .frame(width: width, height: height)
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -1062,7 +1063,7 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     }
 
     /// Cover-forward variant of `paneDuoCanvas` for audiobooks without wide
-    /// backdrop art: crisp square cover beside the title, facts, synopsis, and
+    /// backdrop art: crisp cover beside the title, facts, synopsis, and
     /// Play control so Chapters begin cleanly above the fold.
     private func duoCanvasCoverHero(aspectRatio: CGFloat, placeholderSymbol: String) -> some View {
         let coverHeight: CGFloat = 156
@@ -1075,7 +1076,8 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
                 contentMode: .fill,
                 placeholderStyle: .artwork,
                 placeholderSymbol: placeholderSymbol,
-                fallbackUrl: resolvedFallbackArtworkURL
+                fallbackUrl: resolvedFallbackArtworkURL,
+                showsWholeCover: true
             )
             .frame(width: coverWidth, height: coverHeight)
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -1154,7 +1156,7 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     }
 
     /// Editorial cover-forward header for Open Duo Portrait (`669pt`) and
-    /// iPad portrait: square cover beside title/metadata/actions over a soft
+    /// iPad portrait: the cover beside title/metadata/actions over a soft
     /// cover wash so chapters start cleanly above the fold.
     private func expandedCoverHeader(aspectRatio: CGFloat, placeholderSymbol: String) -> some View {
         let coverHeight: CGFloat = layoutWidth >= 780 ? 210 : 172
@@ -1167,7 +1169,8 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
                 contentMode: .fill,
                 placeholderStyle: .artwork,
                 placeholderSymbol: placeholderSymbol,
-                fallbackUrl: resolvedFallbackArtworkURL
+                fallbackUrl: resolvedFallbackArtworkURL,
+                showsWholeCover: true
             )
             .frame(width: coverWidth, height: coverHeight)
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -1482,7 +1485,8 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
                 contentMode: .fill,
                 placeholderStyle: .artwork,
                 placeholderSymbol: artworkStyle.placeholderSymbol,
-                fallbackUrl: fallbackPosterUrl
+                fallbackUrl: fallbackPosterUrl,
+                showsWholeCover: isCoverArtwork
             )
             .frame(width: size.width, height: size.height)
             .clipShape(RoundedRectangle(cornerRadius: SiloTheme.cardCornerRadius, style: .continuous))
@@ -2003,7 +2007,8 @@ private struct PhoneDetailCoverArtwork: View {
             contentMode: .fill,
             placeholderStyle: .artwork,
             placeholderSymbol: placeholderSymbol,
-            fallbackUrl: fallbackUrl
+            fallbackUrl: fallbackUrl,
+            showsWholeCover: true
         )
         .frame(width: width, height: coverHeight)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))

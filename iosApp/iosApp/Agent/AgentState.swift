@@ -72,7 +72,7 @@ enum AgentState {
 
     private static func describe(_ route: Route) -> SettingJSONValue {
         let id: String? = switch route {
-        case .itemDetail(let id, _, _, _), .player(let id, _, _, _, _), .playerWithFile(let id, _, _, _, _, _, _, _): id
+        case .itemDetail(let id, _, _, _, _), .player(let id, _, _, _, _), .playerWithFile(let id, _, _, _, _, _, _, _): id
         case .personDetail(let id), .collectionDetail(let id, _), .libraryCollection(_, let id, _, _, _), .boxSet(let id, _): id
         default: nil
         }

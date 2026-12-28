@@ -133,7 +133,8 @@ struct TVAudiobookChaptersView: View {
                     url: url,
                     thumbhash: detail.posterThumbhash,
                     targetSize: CGSize(width: 146, height: 146),
-                    contentMode: .fill
+                    contentMode: .fill,
+                    showsWholeCover: true
                 )
             } else {
                 RoundedRectangle(cornerRadius: SiloTheme.cornerRadius, style: .continuous)

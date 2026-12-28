@@ -22,15 +22,15 @@ final class LibraryCollectionDetailViewModelTests: XCTestCase {
         super.tearDown()
     }
 
-    private func load(_ model: LibraryCollectionDetailViewModel, scope: LibraryVideoScope,
+    private func load(_ model: LibraryCollectionDetailViewModel, scope: LibraryMediaScope?,
                       reset: Bool = true, keepsLaterPages: Bool = false) async {
         await model.load(libraryId: 7, collectionId: "mixed-review", kind: .regular,
                          mediaScope: scope, reset: reset, keepsLaterPages: keepsLaterPages)
     }
 
-    nonisolated private static func page(_ id: String, type: String, cursor: String? = nil) -> StubURLProtocol.Response {
+    nonisolated private static func page(_ id: String, type: String, cursor: String? = nil, total: Int = 2) -> StubURLProtocol.Response {
         let paging = cursor.map { #""has_more":true,"next_cursor":"\#($0)""# } ?? #""has_more":false"#
-        let json = #"{"items":[{"content_id":"\#(id)","type":"\#(type)","title":"\#(id)"}],"total":2,"total_exact":true,"window_cursor":"window","page":{\#(paging)}}"#
+        let json = #"{"items":[{"content_id":"\#(id)","type":"\#(type)","title":"\#(id)"}],"total":\#(total),"total_exact":true,"window_cursor":"window","page":{\#(paging)}}"#
         return StubURLProtocol.Response(status: 200, headers: ["Content-Type": "application/json"], body: Data(json.utf8))
     }
 
@@ -175,6 +175,27 @@ final class LibraryCollectionDetailViewModelTests: XCTestCase {
         XCTAssertEqual(model.items.map(\.contentId), ["first", "second"])
         XCTAssertFalse(model.hasMore)
         XCTAssertEqual(handler.requests.count, 3, "an unchanged first page needs no later page again")
+    }
+
+    /// The server's number counts ebooks, which the app leaves out: it is not
+    /// shown, but it still tells whether the collection changed.
+    func testComingBackToACollectionWithAnEbookKeepsItsLaterPages() async throws {
+        let handler = StubURLProtocol.Handler()
+        let titles = (0..<8).map { #"{"content_id":"t\#($0)","type":"movie","title":"t\#($0)"}"# }.joined(separator: ",")
+        handler.route(StubURLProtocol.any) { request in
+            guard request.query["cursor"] == nil else { return Self.page("last", type: "movie", total: 10) }
+            return .json(#"{"items":[\#(titles),{"content_id":"e","type":"ebook","title":"e"}],"total":10,"total_exact":true,"window_cursor":"w","page":{"has_more":true,"next_cursor":"second-page"}}"#)
+        }
+        let (api, tokens) = try await client(handler)
+        let model = LibraryCollectionDetailViewModel(api: api, tokens: tokens)
+        await load(model, scope: nil)
+        await load(model, scope: nil, reset: false)
+
+        await load(model, scope: nil, keepsLaterPages: true)
+
+        XCTAssertEqual(model.items.map(\.contentId), (0..<8).map { "t\($0)" } + ["last"])
+        XCTAssertNil(model.totalItems)
+        XCTAssertEqual(handler.requests.count, 3)
     }
 
     func testARefreshFindsAChangeBelowAnUnchangedFirstPage() async throws {

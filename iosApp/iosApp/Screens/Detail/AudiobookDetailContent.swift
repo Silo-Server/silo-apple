@@ -1,17 +1,23 @@
 #if !os(tvOS)
 import SwiftUI
 
-/// Phone, iPad, and Mac audiobook detail, drawn on the same `PhoneDetailPage`
+/// Phone, iPad, and Mac book page, drawn on the same `PhoneDetailPage`
 /// as movies and series, with `PhoneDetailHero`, the named action row, and
 /// the shared section headers, rails, and Details list. Opened from a card,
 /// it draws the card's seed until the fetched detail replaces it, as they
 /// do. Book-specific pieces are the cover-forward hero, the listening
-/// controls (progress-aware Resume, start over), chapters and parts,
-/// the author/narrator rail, and the series rails.
+/// controls (progress-aware Resume, start over), the Edition selector of a
+/// book with several recordings, chapters and parts, the author/narrator
+/// rail, and the series rails.
 ///
 /// tvOS keeps its own audiobook page, `TVAudiobookDetailView`.
 struct AudiobookDetailContent<BelowOverview: View>: View {
+    /// The recording on the page, under its book's title and text
+    /// (`ItemDetail.audiobookPage(of:)`). What plays, downloads and is marked
+    /// finished is this ID.
     let detail: ItemDetail
+    /// The book's recordings; nil for an audiobook that is in no book.
+    var editions: BookEditionPicker? = nil
     var libraryId: Int? = nil
     let isFavorite: Bool
     let inWatchlist: Bool
@@ -59,7 +65,7 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
         ) { pane in
             hero(pane: pane)
         } sidebarExtras: {
-            EmptyView()
+            editionSelector
         } belowOverview: {
             belowOverview()
         } belowFold: {
@@ -75,11 +81,15 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
         #else
         .downloadActionsHost(downloads, target: downloadTarget)
         #endif
-        // A downloaded book imported from the registry has no author on its
-        // row until a detail names one.
+        // A download can lack its author and its book until a detail names
+        // them. The recording on this device need not be the one shown.
         .task(id: "\(detail.contentId)|\(isProvisional)") {
             guard !isProvisional else { return }
-            DownloadManager.shared.noteAudiobookAuthor(contentId: detail.contentId, author: presentation.playerSubtitle)
+            let downloads = DownloadManager.shared
+            downloads.noteAudiobook(contentId: detail.contentId, bookId: detail.workId, author: presentation.playerSubtitle)
+            for edition in editions?.editions ?? [] where edition.contentId != detail.contentId {
+                downloads.noteAudiobook(contentId: edition.contentId, bookId: detail.workId, author: nil)
+            }
         }
     }
 
@@ -120,18 +130,50 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
                             contentId: detail.contentId,
                             presentation: presentation,
                             isProvisional: isProvisional,
+                            canPlay: canPlay,
                             fullWidth: false,
                             startPlayback: { restart, position in
                                 startPlayback(restart: restart, startPosition: position)
                             }
                         )
+                    } selectors: {
+                        #if os(iOS)
+                        if let editions, editions.isOffered {
+                            PhonePlaybackSelectorPill(selection: .book(editions), isLoading: false)
+                        }
+                        #endif
                     }
                 } else {
                     actionStack(presentation)
                 }
             },
-            belowOverview: { belowOverview() }
+            belowOverview: {
+                VStack(spacing: 14) {
+                    belowOverview()
+                    if !canPlay {
+                        Text(.detailBookEditionWithoutFile)
+                            .font(.siloCaption)
+                            .foregroundStyle(Color.siloSecondaryText)
+                            .frame(maxWidth: .infinity)
+                    }
+                    if pane != .duoCanvas { editionSelector }
+                }
+            }
         )
+    }
+
+    /// The Edition row that a movie with several cuts has, for a book with
+    /// several recordings.
+    @ViewBuilder
+    private var editionSelector: some View {
+        if let editions, editions.isOffered {
+            PhonePlaybackSelectorRow(selection: .book(editions))
+        }
+    }
+
+    /// A recording whose file is gone stays on the page and can't play.
+    private var canPlay: Bool {
+        isProvisional || !AudiobookPlaybackContext.audioParts(of: detail).isEmpty
     }
 
     #if os(iOS)
@@ -143,12 +185,13 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
             scrollState: scrollState,
             playTitle: isActiveSession ? activeSessionPlayTitle : presentation.primaryLabel,
             playsOnTV: false,
+            offersPlay: isActiveSession || canPlay,
             canPlay: isActiveSession || !isProvisional,
             play: {
                 AudiobookPrimaryTapDecision.resolve(
                     contentId: detail.contentId,
                     player: audioStore.player,
-                    fallbackAction: presentation.primaryAction
+                    startsOver: presentation.startsOver
                 )
                 .perform(audioStore: audioStore) { restart, position in
                     startPlayback(restart: restart, startPosition: position)
@@ -227,6 +270,7 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
                 contentId: detail.contentId,
                 presentation: presentation,
                 isProvisional: isProvisional,
+                canPlay: canPlay,
                 startPlayback: { restart, position in
                     startPlayback(restart: restart, startPosition: position)
                 }
@@ -240,8 +284,10 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
                 } else if downloadablePart != nil, DownloadManager.shared.showsDownloads {
                     DownloadUnavailableButton().disabled(true)
                 }
-                PhoneLabeledMenu(label: AppLanguage.string(.detailMore, locale: locale)) {
-                    moreMenuItems
+                if canPlay {
+                    PhoneLabeledMenu(label: AppLanguage.string(.detailMore, locale: locale)) {
+                        moreMenuItems
+                    }
                 }
             }
             // Finished and Start Over act on state a seed lacks, and the
@@ -261,20 +307,11 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
 
     @ViewBuilder
     private var moreMenuItems: some View {
-        Button {
-            startPlayback(restart: true)
-        } label: {
-            Label(.detailStartOver, systemImage: "arrow.counterclockwise")
-        }
-        if !otherNarrations.isEmpty {
-            Menu {
-                ForEach(otherNarrations) { narration in
-                    Button(narrationLabel(narration)) {
-                        onNavigateToItem(narration.contentId)
-                    }
-                }
+        if canPlay {
+            Button {
+                startPlayback(restart: true)
             } label: {
-                Label(.detailAudiobookOtherNarrations, systemImage: "person.wave.2")
+                Label(.detailStartOver, systemImage: "arrow.counterclockwise")
             }
         }
     }
@@ -291,7 +328,7 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
                 contentId: detail.contentId,
                 title: presentation.title,
                 subtitle: presentation.playerSubtitle,
-                posterUrl: detail.posterUrl
+                posterUrl: detail.audiobook?.editionPosterUrl ?? detail.posterUrl
             )
         )
     }
@@ -325,11 +362,6 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
                 )
             }
 
-            if !otherNarrations.isEmpty {
-                narrationsSection
-                    .padding(.horizontal, SiloTheme.safePadding)
-            }
-
             if let alsoByAuthor = detail.audiobook?.related?.alsoByAuthor, !alsoByAuthor.isEmpty {
                 coverRail(title: moreByAuthorTitle, items: alsoByAuthor)
             }
@@ -350,7 +382,6 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
         PhonePosterRail(
             title: title,
             items: items.map(SimilarPosterItem.init(audiobook:)),
-            aspectRatio: BookDetailPresentation.coverAspectRatio,
             placeholderSymbol: ArtworkPlaceholderSymbol.audiobook,
             onSelect: onNavigateToItem
         )
@@ -536,58 +567,6 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
         }
     }
 
-    // MARK: - Narrations
-
-    private var narrationsSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            PhoneSectionHeader(title: AppLanguage.string(.detailAudiobookOtherNarrations, locale: locale))
-            VStack(spacing: 0) {
-                ForEach(Array(otherNarrations.enumerated()), id: \.element.id) { index, narration in
-                    Button {
-                        onNavigateToItem(narration.contentId)
-                    } label: {
-                        HStack(spacing: 13) {
-                            Image(systemName: "person.wave.2")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(Color.siloOnSurface)
-                                .frame(width: 26, height: 26)
-                                .background(Circle().fill(Color.white.opacity(0.10)))
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(narrationLabel(narration))
-                                    .font(.system(size: 15))
-                                    .foregroundStyle(Color.siloOnSurface)
-                                    .lineLimit(1)
-                                if let year = narration.year {
-                                    Text(LocaleFormat.integer(year, locale: locale))
-                                        .font(.system(size: 13))
-                                        .foregroundStyle(Color.siloOnSurface.opacity(0.6))
-                                }
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.forward")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(Color.siloOnSurface.opacity(0.4))
-                        }
-                        .padding(.vertical, 11)
-                        .contentShape(Rectangle())
-                        .overlay(alignment: .top) {
-                            if index > 0 {
-                                Rectangle()
-                                    .fill(Color.white.opacity(0.08))
-                                    .frame(height: 0.5)
-                            }
-                        }
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-    }
-
-    private func narrationLabel(_ narration: AudiobookNarration) -> String {
-        narration.narrators.isEmpty ? narration.title : narration.narrators.joined(separator: ", ")
-    }
-
     // MARK: - Details
 
     private var detailsSection: some View {
@@ -598,10 +577,6 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
     }
 
     // MARK: - Timeline data
-
-    private var otherNarrations: [AudiobookNarration] {
-        detail.audiobook?.otherNarrations ?? []
-    }
 
     private func displayChapters(in parts: [FileVersion]) -> [DisplayChapter] {
         var offset = 0.0
@@ -668,7 +643,7 @@ enum AudiobookPrimaryTapDecision: Equatable {
         isActivePlaying: Bool,
         activeCurrentTime: Double,
         activeDuration: Double,
-        fallbackAction: BookDetailPresentation.PrimaryAction
+        startsOver: Bool
     ) -> Self {
         if activeContentId == contentId {
             if isActivePlaying {
@@ -686,19 +661,14 @@ enum AudiobookPrimaryTapDecision: Equatable {
         // player picks the resume point: the server's, or this device's
         // newer one for a downloaded book whose listening hasn't reached the
         // server yet. The page's copy can be stale.
-        switch fallbackAction {
-        case .resume, .play:
-            return .startPlayback(restart: false)
-        case .playAgain:
-            return .startPlayback(restart: true)
-        }
+        return .startPlayback(restart: startsOver)
     }
 
     @MainActor
     static func resolve(
         contentId: String,
         player: AudioPlayerViewModel,
-        fallbackAction: BookDetailPresentation.PrimaryAction
+        startsOver: Bool
     ) -> Self {
         resolve(
             contentId: contentId,
@@ -706,7 +676,7 @@ enum AudiobookPrimaryTapDecision: Equatable {
             isActivePlaying: player.isPlaying,
             activeCurrentTime: player.currentTime,
             activeDuration: player.duration,
-            fallbackAction: fallbackAction
+            startsOver: startsOver
         )
     }
 
@@ -735,6 +705,8 @@ private struct AudiobookPrimaryButton: View {
     let presentation: BookDetailPresentation
     /// The page shows the card's seed, which has no listening progress.
     let isProvisional: Bool
+    /// A recording without a file has no Play.
+    let canPlay: Bool
     var fullWidth: Bool = true
     let startPlayback: (_ restart: Bool, _ startPosition: Double?) -> Void
 
@@ -746,7 +718,7 @@ private struct AudiobookPrimaryButton: View {
         let decision = AudiobookPrimaryTapDecision.resolve(
             contentId: contentId,
             player: player,
-            fallbackAction: presentation.primaryAction
+            startsOver: presentation.startsOver
         )
         let action = { decision.perform(audioStore: audioStore, startPlayback: startPlayback) }
         if player.context?.contentId == contentId {
@@ -786,7 +758,7 @@ private struct AudiobookPrimaryButton: View {
                 fullWidth: fullWidth
             )
             .disabled(true)
-        } else {
+        } else if canPlay {
             PhonePrimaryPillButton(
                 icon: presentation.primaryIcon,
                 title: presentation.primaryLabel,

@@ -461,9 +461,9 @@ final class CarPlayController: NSObject {
 
     // MARK: - Libraries
 
-    /// The profile's audiobook libraries. CarPlay lists them whether or not
-    /// the profile turned on the phone's experimental "Show Audiobooks"
-    /// setting: audiobooks are all CarPlay plays.
+    /// The profile's books libraries with audiobooks. CarPlay lists them
+    /// whether or not the profile turned on the phone's experimental "Show
+    /// Audiobooks" setting: audiobooks are all CarPlay plays.
     func loadLibraries() {
         librariesTask?.cancel()
         let expectedScope = builtIdentity
@@ -593,11 +593,11 @@ final class CarPlayController: NSObject {
         let expectedScope = builtIdentity
         let expectedGeneration = scopeGeneration
         let item = CPListItem(text: row.title, detailText: row.detail)
-        item.userInfo = row.contentId
+        item.userInfo = row
         if let progress = row.progress {
             item.playbackProgress = CGFloat(progress)
         }
-        item.isPlaying = player.context?.contentId == row.contentId && player.isPlaying
+        item.isPlaying = row.isPlaying(player.context) && player.isPlaying
         item.handler = { [weak self] _, completion in
             MainActor.assumeIsolated {
                 guard let self else { return completion() }
@@ -623,7 +623,7 @@ final class CarPlayController: NSObject {
               ) else { return }
         Task { [weak item] in
             guard let image = try? await ImagePipeline.shared.image(for: request) else { return }
-            item?.setImage(image)
+            item?.setImage(CarPlayCover.squared(image))
         }
     }
 
@@ -691,23 +691,13 @@ final class CarPlayController: NSObject {
         // Overlap the first stream's capability request with the book lookup.
         // The player joins the same request or uses its cached result. Leave
         // downloads free to open offline and let playback handle any failure.
-        if DownloadManager.shared.record(forContentId: row.contentId, in: expectedScope) == nil {
+        if DownloadManager.shared.record(forContentId: row.editionId, in: expectedScope) == nil {
             Task {
                 guard AccountScope.current == expectedScope else { return }
                 _ = try? await PlaybackV3CapabilityGate.shared.requireNeutralProtocolV3()
             }
         }
-        let outcome = await store.start(
-            contentId: row.contentId,
-            libraryId: row.libraryId,
-            preview: AudioPlaybackPreview(
-                contentId: row.contentId,
-                title: row.title,
-                subtitle: nil,
-                posterUrl: row.artworkURL?.absoluteString
-            ),
-            expectedScope: expectedScope
-        )
+        let outcome = await store.start(row, expectedScope: expectedScope)
         // A start that finished after an account or profile switch is closed
         // only if the player still owns this exact start's session generation;
         // a plain CarPlay disconnect leaves the driver's book playing.
@@ -749,7 +739,7 @@ final class CarPlayController: NSObject {
     private func playerDidChange(_ snapshot: PlayerSnapshot) {
         guard isConnected else { return }
         for item in bookItems.allObjects {
-            item.isPlaying = snapshot.isPlaying && (item.userInfo as? String) == snapshot.contentId
+            item.isPlaying = snapshot.isPlaying && (item.userInfo as? CarPlayBookRow)?.isPlaying(player.context) == true
         }
         // Listening in the car is using the profile, so it holds off the
         // profile's away timeout while the session is authenticated and not

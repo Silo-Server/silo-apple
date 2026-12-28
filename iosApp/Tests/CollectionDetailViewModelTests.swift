@@ -65,7 +65,7 @@ private final class CollectionServer: @unchecked Sendable {
             let limit = kind == .short ? 3 : Int(request.query["limit"] ?? "") ?? 0
             let end = min(offset + limit, ids.count)
             let cards = ids[offset..<(kind == .empty ? offset : end)]
-                .map { #"{"content_id":"\#($0)","type":"movie","title":"\#($0 + mark)"}"# }
+                .map { #"{"content_id":"\#($0)","type":"\#($0.hasPrefix("ebook") ? "ebook" : "movie")","title":"\#($0 + mark)"}"# }
             let page = end < ids.count && kind != .last ? #""has_more":true,"next_cursor":"\#(revision)-\#(end)""# : #""has_more":false"#
             return .json(#"{"items":[\#(cards.joined(separator: ","))],"page":{\#(page)},"total":\#(ids.count),"total_exact":\#(kind != .inexactTotal),"window_cursor":"w"}"#)
         }
@@ -250,6 +250,32 @@ final class CollectionDetailViewModelTests: XCTestCase {
         XCTAssertEqual(model.items.first?.title, "t0 new")
         await model.loadMore()
         XCTAssertEqual(model.items.count, 240)
+    }
+
+    /// The page names how many titles the collection has. The server's number
+    /// counts ebooks, which the app leaves out, so it can't be that one. It
+    /// still tells whether the collection changed.
+    func testEbooksAreNotCountedAndDoNotMakeAReturnReadEveryPage() async throws {
+        let server = CollectionServer(titles: 130)
+        server.edit { $0[70] = "ebook" }
+        let (model, _, _) = try await openedModel(server, pages: 2)
+        XCTAssertNil(model.total)
+
+        await model.open(id)
+        XCTAssertEqual(server.offsets, [0, 60, 0])
+        XCTAssertEqual(model.items.count, 119)
+
+        await model.loadMore()
+        XCTAssertEqual(model.items.count, 129)
+        XCTAssertFalse(model.hasMore)
+        XCTAssertNil(model.total)
+    }
+
+    func testAWholeCollectionIsCountedWithoutItsEbooks() async throws {
+        let server = CollectionServer(titles: 5)
+        server.edit { $0[2] = "ebook" }
+        let (model, _, _) = try await openedModel(server, pages: 1)
+        XCTAssertEqual(model.total, 4)
     }
 
     func testReturnAfterAChangeReadsEveryLoadedPageAgain() async throws {

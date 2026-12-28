@@ -2,7 +2,7 @@ import Foundation
 
 extension Route {
     var itemDetailContentId: String? {
-        if case .itemDetail(let contentId, _, _, _) = self { contentId } else { nil }
+        if case .itemDetail(let contentId, _, _, _, _) = self { contentId } else { nil }
     }
 
     var diagnosticsTarget: String {

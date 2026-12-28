@@ -91,7 +91,8 @@ class SearchViewModel {
     var error: ErrorState?
     var hasSearched = false
     var hasMore = false
-    var total = 0
+    /// Nil while the app can't know it (`CatalogResponse.total`).
+    var total: Int? = 0
 
     var contentState: SearchContentState {
         let hasNothing = results.isEmpty && people.isEmpty && boxSets.isEmpty
@@ -215,7 +216,7 @@ class SearchViewModel {
             }
 
             continuation = page.continuation
-            total = response.total ?? results.count
+            total = response.total ?? (page.continuation == nil ? results.count : nil)
             hasMore = page.continuation != nil
             hasSearched = true
         } catch let err {
