@@ -11578,7 +11578,7 @@ class PlayerViewModel {
     /// Plays from a line or a moment the viewer chose, through the ordinary
     /// seek, so a room or a group moves together.
     func playFromCompanion(at seconds: Double) {
-        guard canRequestSeek, !refusesSeekAtEndOfFile else { return }
+        guard canRequestSeek, !refusesSeekAtEndOfFile, !isClosingForRemoteStop, !serverEndedSessionHandled else { return }
         #if os(tvOS)
         // The panel's pause was the last command. A stream that reloads for
         // this seek must start playing.

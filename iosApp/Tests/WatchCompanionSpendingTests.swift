@@ -722,7 +722,10 @@ final class WatchCompanionSpendingTests: XCTestCase {
         bench.stub.reply(path: Self.earlier, 200, translated)
         try await waitUntil("the translation", timeout: .seconds(8)) { model.openStop.map(model.holdsBackText) == true }
         XCTAssertEqual(model.openStop?.sentences.map(\.text), ["E."])
-        model.setReading(nil)
+        // Closed and opened again without leaving it, as on Apple TV.
+        model.openStop(nil)
+        model.setReading("e1")
+        model.openStop("e1")
         XCTAssertEqual(model.openStop?.sentences.map(\.text), ["Ü."])
         model.close()
     }

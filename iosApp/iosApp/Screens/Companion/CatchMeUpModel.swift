@@ -233,6 +233,8 @@ final class CatchMeUpModel: Identifiable {
 
     func openStop(_ id: String?) {
         openStopId = id
+        // Opened again, an episode shows its newest text.
+        held = nil
         recap.want(wanted, mayAsk: subject.isFileSettled)
         // An episode the viewer opens is translated then, not before, and only
         // once it was read again.
