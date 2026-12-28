@@ -1104,7 +1104,7 @@ final class LiveTVStore {
         if (before == 0) != (after == 0) { armOnNowTimer() }
     }
 
-    /// Whether the card is loaded, so that focus can reach it.
+    /// Whether a list has the card loaded. The player's own list counts too.
     func hasOnNowCard(_ channelId: String) -> Bool { onNowVisible[channelId] != nil }
 
     /// A list of On Now rows began to move, or came to rest.

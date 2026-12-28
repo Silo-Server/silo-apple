@@ -399,7 +399,16 @@ struct TVSkylineSectionFeed: View {
             hasJustEntered: enteredAt.map { Date.now.timeIntervalSince($0) < TVFeedRowChange.entryLimit } == true
         ) {
         case .none: break
-        case .enterAgain: claimEntryFocus(lastAppliedRequest)
+        case .showTop: heldRow = TVHeldRow(id: nil)
+        case .enterAgain:
+            heldRow = TVHeldRow(id: nil)
+            claimEntryFocus(lastAppliedRequest)
+            // tvOS 27 can still scroll one row down after focus has landed.
+            let first = newIds.first
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                guard focusedRowSectionId == first, !isTopMenuFocused else { return }
+                heldRow = TVHeldRow(id: nil)
+            }
         case .hold(let row): heldRow = TVHeldRow(id: row)
         }
     }
@@ -578,6 +587,9 @@ struct TVSkylineSectionFeed: View {
 /// What happens to the row with focus when rows come or go around it.
 enum TVFeedRowChange: Equatable {
     case none
+    /// The page is at its top and stays there. Left alone, the scroll view
+    /// would keep the old first row in view and the new one out of it.
+    case showTop
     /// Focus goes to the first card.
     case enterAgain
     /// This row stays at the top of the band.
@@ -593,7 +605,7 @@ enum TVFeedRowChange: Equatable {
         }
         guard let now = new.firstIndex(of: focused) else {
             // The first row is gone, and focus with it. The next one is first.
-            self = before == 0 && !menuHasFocus && !new.isEmpty ? .enterAgain : .none
+            self = before > 0 || new.isEmpty ? .none : menuHasFocus ? .showTop : .enterAgain
             return
         }
         if before == now {
@@ -601,8 +613,7 @@ enum TVFeedRowChange: Equatable {
         } else if before > 0 {
             self = .hold(focused)
         } else if menuHasFocus {
-            // The page is at its top, and shows the new row there.
-            self = .none
+            self = .showTop
         } else {
             self = hasJustEntered ? .enterAgain : .hold(focused)
         }

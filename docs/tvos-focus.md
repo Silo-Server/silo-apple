@@ -75,6 +75,9 @@ actionable item can be a real focus target.
   its new first card.
   Pass `holdsRows` to `TVMenuEntryScroll` on such a page: without it, tvOS 26
   can stop beside the held row or unload it, and focus goes to another card.
+  It needs `.scrollTargetLayout()` on the rows and a `String` for each `.id`.
+  The scroll view then holds its top row by itself, also while the menu has
+  focus, so scroll back to the top when a new row should show there.
 
 Good local examples:
 

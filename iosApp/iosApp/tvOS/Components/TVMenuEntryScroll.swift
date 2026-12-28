@@ -25,9 +25,10 @@ struct TVMenuEntryFocusState {
 #if os(tvOS)
 import SwiftUI
 
-/// A row to hold in place. Each one is a new request, also for the same row.
+/// A row to hold in place, or nil for the top of the page. Each one is a new
+/// request, also for the same row.
 struct TVHeldRow: Equatable {
-    let id: String
+    let id: String?
     private let request = UUID()
 }
 
@@ -39,6 +40,7 @@ struct TVMenuEntryScroll: ViewModifier {
     /// The page can hold a row in place. The scroll view then keeps the row it
     /// shows at the top there while the heights of new rows are still estimates.
     /// tvOS 26 otherwise lands beside a held row, or unloads it with its focus.
+    /// The rows must be its scroll targets, with a `String` for their `id`.
     let holdsRows: Bool
     /// Kept at the top when rows came or went above it.
     let heldRow: TVHeldRow?
@@ -81,7 +83,10 @@ struct TVMenuEntryScroll: ViewModifier {
                 if isAtTop { forwardPendingRequest() }
             }
             .onChange(of: heldRow) { _, row in
-                if let row { withoutAnimation { position.scrollTo(id: row.id, anchor: .top) } }
+                guard let row else { return }
+                withoutAnimation {
+                    if let id = row.id { position.scrollTo(id: id, anchor: .top) } else { position.scrollTo(edge: .top) }
+                }
             }
     }
 
