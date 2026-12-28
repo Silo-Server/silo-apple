@@ -11,12 +11,16 @@ final class CatchMeUpPage {
     /// The page's Play for the title the sheet is about.
     @ObservationIgnored fileprivate var play: (() -> Void)?
     @ObservationIgnored fileprivate var playsOnDismiss = false
+    /// The title the page would play now.
+    @ObservationIgnored fileprivate var title: CatchMeUpOffers.Title?
 
     func open(_ subject: CatchMeUpSubject, play: @escaping () -> Void) {
         let model = CatchMeUpModel(subject: subject)
         self.play = play
         playsOnDismiss = false
         self.model = model
+        // The menu was built before the page learned the file.
+        model.playSettled(on: title)
         model.open()
     }
 }
@@ -40,7 +44,10 @@ private struct CatchMeUpSheetModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .catchMeUpOffers(page.offers, panel: page.model, title: title)
-            .onChange(of: title) { _, title in page.model?.playSettled(on: title) }
+            .onChange(of: title, initial: true) { _, title in
+                page.title = title
+                page.model?.playSettled(on: title)
+            }
             .onChange(of: page.model != nil) { _, isOpen in
                 guard isOpen, !holdsRefit else { return }
                 holdsRefit = true

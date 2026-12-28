@@ -13,6 +13,8 @@ final class TVCatchMeUpPage {
     @ObservationIgnored private var opening: Task<Void, Never>?
     /// The model being read before the panel shows.
     @ObservationIgnored private var pending: CatchMeUpModel?
+    /// The title the page would play now.
+    @ObservationIgnored fileprivate var title: CatchMeUpOffers.Title?
 
     /// `play` is the page's own Play for the title.
     func open(_ subject: CatchMeUpSubject, play: @escaping () -> Void) {
@@ -21,6 +23,8 @@ final class TVCatchMeUpPage {
         self.play = play
         playsOnDismiss = false
         let model = CatchMeUpModel(subject: subject)
+        // The menu was built before the page learned the file.
+        model.playSettled(on: title)
         pending = model
         opening = Task { [weak self] in
             // With stored text at hand, focus opens on it.
@@ -82,7 +86,10 @@ private struct TVCatchMeUpModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .catchMeUpOffers(page.offers, panel: page.model, title: title)
-            .onChange(of: title) { _, title in page.playSettled(on: title) }
+            .onChange(of: title, initial: true) { _, title in
+                page.title = title
+                page.playSettled(on: title)
+            }
             .tvFocusCover(item: page.model, onDismiss: { page.dismissed() }) { model in
                 TVCatchMeUpPanel(
                     model: model, onPlay: { page.close(playing: true) }, onClose: { page.close(playing: false) }
@@ -114,7 +121,7 @@ struct TVCatchMeUpPanel: View {
         /// What a stop's text goes on with, too long for one row.
         case part(String, Int)
         case sentence(Int)
-        case retry
+        case retry(RecapModel.Kind)
         case translation
     }
 
@@ -176,13 +183,12 @@ struct TVCatchMeUpPanel: View {
     private func focusMoved(to target: Target?) {
         if let target, target != .play { lastRead = target }
         // New text waits while the viewer is on the text it would replace.
-        let isCurrent = target == .stop(CatchMeUpModel.currentId) || model.openStopId == CatchMeUpModel.currentId
-        let isReading = switch target {
-        case .stop, .part, .sentence: true
-        case .play, .retry, .translation, nil: false
+        let stopId: String? = switch target {
+        case .stop(let id), .part(let id, _): id
+        case .sentence: model.openStopId
+        case .play, .retry, .translation, nil: nil
         }
-        recap.setReading(.soFar, isReading && isCurrent)
-        recap.setReading(.previously, isReading && !isCurrent)
+        model.setReading(stopId)
     }
 
     private func open(_ stop: CatchMeUpStop) {
@@ -504,7 +510,7 @@ struct TVCatchMeUpPanel: View {
             recap.retry(kind)
         } label: { Text(.shellErrorViewTryAgain) }
             .buttonStyle(TVCompanionPillStyle(isSelected: true))
-            .focused($focus, equals: .retry)
+            .focused($focus, equals: .retry(kind))
             .accessibilityIdentifier("catch-me-up.retry")
     }
 }

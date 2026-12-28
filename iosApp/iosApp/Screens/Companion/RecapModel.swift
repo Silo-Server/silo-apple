@@ -168,7 +168,7 @@ final class RecapModel {
     @ObservationIgnored private var cooldowns: [Kind: Task<Void, Never>] = [:]
     @ObservationIgnored private var auth: CapturedOrdinaryRequestAuth?
     @ObservationIgnored private let api: APIv2Client
-    @ObservationIgnored private let language: String
+    @ObservationIgnored let language: String
     /// Reports the player's position and returns the one the server accepted.
     @ObservationIgnored private let reportProgress: (@MainActor () async -> Double?)?
     /// Runs after each read, as part of the same round. Returns how long to
@@ -232,7 +232,6 @@ final class RecapModel {
     private func permit(_ kind: Kind, again: Bool) {
         permissions[kind] = .given(again: again)
         choices[kind] = nil
-        heldBack[kind] = nil
         refused.remove(kind)
     }
 
@@ -243,6 +242,11 @@ final class RecapModel {
             for kind in Kind.allCases { updateShown(kind, viewerAsked: true) }
         }
         run()
+    }
+
+    /// The viewer is on this recap's text, or on none.
+    func setReading(only kind: Kind?) {
+        for each in Kind.allCases { setReading(each, each == kind) }
     }
 
     /// While the viewer reads a recap its text stays as it is.
@@ -748,8 +752,8 @@ final class RecapModel {
             case .translation where sections[kind]?.state == .ready: next = nil
             default: continue
             }
-            // The server was too busy for the last language. This one is read
-            // on until it may be asked for.
+            // The server was too busy a moment ago. Another language, or the
+            // recap opened again, is read on until it may be asked for.
             if let until = heldBack[kind], until > .now {
                 wait = max(wait ?? 0, 3)
                 continue
@@ -777,7 +781,7 @@ final class RecapModel {
                 if let loss = WatchCompanionError.loss(error) { throw loss }
                 if case WatchCompanionError.busy(let seconds) = error {
                     startCooldown(kind, Int(seconds.rounded(.up)))
-                    if permissions[kind]?.asksForRecap != true { heldBack[kind] = .now + .seconds(seconds) }
+                    heldBack[kind] = .now + .seconds(seconds)
                 }
                 // Opened again meanwhile, it has a new permission.
                 if case .given = permissions[kind] {} else {

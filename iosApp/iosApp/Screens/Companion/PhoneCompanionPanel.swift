@@ -38,10 +38,9 @@ struct PhoneCompanionPanel: View {
         .background(Color.black.opacity(0.3).ignoresSafeArea())
         .recapWaits(companion.waits(locale))
         .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: companion.openRowId)
-        .onChange(of: companion.openRowId) { _, row in
+        .onChange(of: companion.openRowId) { _, _ in
             // Text is not swapped while the viewer checks one of its lines.
-            guard let kind = companion.section.recapKind else { return }
-            companion.recap?.setReading(kind, row != nil)
+            companion.recap?.setReading(only: companion.openRowKind)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(.watchCompanionTitle))
@@ -214,7 +213,7 @@ struct PhoneCompanionPanel: View {
         .padding(.top, 8)
         .accessibilityIdentifier("companion.last-season")
         if isOpen {
-            rows(recap.sentences(.lastSeason), prefix: "last-season", showsSeason: true)
+            rows(recap.sentences(.lastSeason), prefix: PlayerCompanionModel.lastSeasonRow, showsSeason: true)
             notice(recap, .lastSeason)
             PhoneTranslationRow(recap: recap, kind: .lastSeason).padding(.horizontal, 8)
         }

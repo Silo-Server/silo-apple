@@ -93,7 +93,8 @@ extension CatchMeUpModel {
         if recap.wanted.contains(.lastSeason) { waits.append(recap.wait(for: .lastSeason, locale)) }
         if let stop = openStop, stop.kind == .episode {
             var wait = RecapWait(
-                id: stop.id, title: CompanionText.heading(stop, in: self, locale), texts: stop.sentences.map(\.text)
+                id: stop.id, title: CompanionText.heading(stop, in: self, locale), texts: stop.sentences.map(\.text),
+                isHeldBack: holdsBackText(stop)
             )
             switch translationState(stop) {
             case nil: break
@@ -282,7 +283,9 @@ struct RecapWaitRows: View {
         VStack(alignment: .leading, spacing: Self.rowSpacing) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(notice.title).font(Self.titleFont).waitSweep()
-                if let help = notice.help { Text(help).font(Self.helpFont).opacity(0.66) }
+                // Taken over from another wait that ended, it comes once the rows
+                // have made room.
+                if let help = notice.help { Text(help).font(Self.helpFont).opacity(0.66).arrives(5) }
             }
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)

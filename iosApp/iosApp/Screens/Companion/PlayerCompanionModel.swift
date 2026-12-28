@@ -95,6 +95,7 @@ final class PlayerCompanionModel {
     @ObservationIgnored private var linesTask: Task<Void, Never>?
     @ObservationIgnored private var earlierTask: Task<Void, Never>?
     @ObservationIgnored private var lastPosition: Double = 0
+    @ObservationIgnored private var isSuspended = false
     @ObservationIgnored private let moment: @MainActor () -> Moment
     @ObservationIgnored private let reportProgress: @MainActor () async -> Double?
     /// Asks the server again what it offers.
@@ -188,6 +189,8 @@ final class PlayerCompanionModel {
     /// Off can mean the library or the whole feature, which only the server's
     /// capability tells apart.
     private func lost(_ error: WatchCompanionError, keeps offer: Offer = .justSaid) {
+        // An older read must not bring back what is gone.
+        offerTask?.cancel()
         setOffer(error == .off ? offer : .none, after: error)
         if error == .off { Task { [recheck] in await recheck() } }
     }
@@ -244,7 +247,7 @@ final class PlayerCompanionModel {
 
     private func show(_ section: Section) {
         // The row that was open there is closed.
-        if let kind = self.section.recapKind { recap?.setReading(kind, false) }
+        recap?.setReading(only: nil)
         self.section = section
         openRowId = nil
         linesTask?.cancel()
@@ -335,12 +338,22 @@ final class PlayerCompanionModel {
         recap?.want(isLastSeasonOpen ? [.previously, .lastSeason] : [.previously])
     }
 
+    /// What the IDs of Last season's rows begin with, which are listed among
+    /// Previously on's.
+    static let lastSeasonRow = "last-season"
+
+    /// The recap the open row belongs to.
+    var openRowKind: RecapModel.Kind? {
+        openRowId.flatMap { $0.hasPrefix(Self.lastSeasonRow) ? .lastSeason : section.recapKind }
+    }
+
     func toggleRow(_ id: String) {
         openRowId = openRowId == id ? nil : id
     }
 
     /// The app left the screen: nothing asks while nobody looks.
     func suspend() {
+        isSuspended = true
         textDeadline = nil
         recap?.stop()
         linesTask?.cancel()
@@ -348,6 +361,7 @@ final class PlayerCompanionModel {
     }
 
     func resume() {
+        isSuspended = false
         guard isOpen else { return }
         if section == .justSaid {
             if justSaid == .loading { readLines() }
@@ -381,6 +395,8 @@ final class PlayerCompanionModel {
         justSaidLanguage = nil
         justSaidPoint = Int(WatchCompanionNumber.position(now.position))
         linesTask?.cancel()
+        // The film can move from the Lock Screen. `resume()` reads then.
+        guard !isSuspended else { return }
         linesTask = Task { [weak self] in
             await self?.followLines(playback, language: now.subtitleLanguage)
         }

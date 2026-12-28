@@ -218,6 +218,25 @@ final class WatchCompanionSpendingTests: XCTestCase {
         recap.stop()
     }
 
+    /// Closing and opening a recap again is another choice, but the server's
+    /// wait stands.
+    func testOpeningAgainKeepsTheWaitTheServerAskedFor() async throws {
+        let bench = try await Bench(self)
+        bench.reads([Self.page(Self.missing)])
+        bench.stub.sequence(path: Self.recaps, [
+            .json(429, #"{"type":"x","title":"T","status":429,"detail":"d"}"#, headers: ["Retry-After": "5"]),
+        ])
+        let recap = bench.recap()
+        let start = ContinuousClock.now
+        recap.want([.previously, .soFar])
+        try await waitUntil("the refusal") { recap.status(.soFar) == .failed(canRetry: false) }
+        recap.want([.previously])
+        recap.want([.previously, .soFar])
+        try await waitUntil("the request", timeout: .seconds(30)) { bench.kinds == ["so_far", "so_far"] }
+        XCTAssertGreaterThanOrEqual(ContinuousClock.now - start, .seconds(5))
+        recap.stop()
+    }
+
     /// The wait holds for a translation as well.
     func testABusyServerIsAskedForATranslationAfterItsWait() async throws {
         let bench = try await Bench(self)
@@ -686,6 +705,25 @@ final class WatchCompanionSpendingTests: XCTestCase {
         model.openStop(nil)
         model.openStop("e1")
         try await waitUntil("the viewer's request") { bench.kinds == ["episode"] }
+        model.close()
+    }
+
+    /// A translation that comes while the viewer checks a line of the episode
+    /// waits, as a recap's does.
+    func testAnOpenedEpisodeKeepsItsTextWhileItIsRead() async throws {
+        let bench = try await Bench(self)
+        let model = catchMeUp(bench)
+        bench.stub.reply(path: Self.earlier, 200, Self.episodes("preparing", "ready"))
+        model.open()
+        try await waitUntil("the episodes") { !model.episodes.isEmpty }
+        model.openStop("e1")
+        model.setReading("e1")
+        let translated = Self.episodes("ready", "ready").replacingOccurrences(of: #""text":"E.""#, with: #""text":"Ü.""#)
+        bench.stub.reply(path: Self.earlier, 200, translated)
+        try await waitUntil("the translation", timeout: .seconds(8)) { model.openStop.map(model.holdsBackText) == true }
+        XCTAssertEqual(model.openStop?.sentences.map(\.text), ["E."])
+        model.setReading(nil)
+        XCTAssertEqual(model.openStop?.sentences.map(\.text), ["Ü."])
         model.close()
     }
 

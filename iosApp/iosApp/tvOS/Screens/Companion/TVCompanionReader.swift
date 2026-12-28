@@ -53,10 +53,10 @@ struct TVCompanionReader: View {
         .onChange(of: focusedPill) { _, pill in
             // A swipe moves focus without a move command.
             if pill != companion.section { companion.viewerPressedKey() }
-            // Text is not swapped under the viewer's focus.
-            guard let kind = companion.section.recapKind else { return }
-            companion.recap?.setReading(kind, pill == nil)
+            noteReading()
         }
+        .onChange(of: focusedRow) { _, _ in noteReading() }
+        .onChange(of: companion.openRowId) { _, _ in noteReading() }
         .onChange(of: companion.earlier != nil) { _, isPaging in
             // The button that turned the page is gone with it.
             Task {
@@ -81,6 +81,20 @@ struct TVCompanionReader: View {
         .onExitCommand(perform: back)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(.watchCompanionTitle))
+    }
+
+    /// Text is not swapped under the viewer's focus. Last season's rows are
+    /// listed below Previously on's, and their text waits only for themselves.
+    private func noteReading() {
+        guard let kind = companion.section.recapKind else { return }
+        companion.recap?.setReading(kind, focusedPill == nil)
+        guard kind == .previously else { return }
+        let isOnLastSeason = if case .text(let id) = focusedRow {
+            id.hasPrefix(PlayerCompanionModel.lastSeasonRow)
+        } else {
+            companion.openRowKind == .lastSeason
+        }
+        companion.recap?.setReading(.lastSeason, isOnLastSeason)
     }
 
     /// Where the text starts, or the newest line, which is the one the viewer
@@ -236,7 +250,7 @@ struct TVCompanionReader: View {
             }
             .focused($focusedRow, equals: .lastSeason)
             if companion.isLastSeasonOpen {
-                rows(recap.sentences(.lastSeason), prefix: "last-season", showsSeason: true)
+                rows(recap.sentences(.lastSeason), prefix: PlayerCompanionModel.lastSeasonRow, showsSeason: true)
                 notice(recap, .lastSeason)
                 TVTranslationRow(recap: recap, kind: .lastSeason)
             }

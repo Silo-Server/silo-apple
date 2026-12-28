@@ -126,6 +126,8 @@ final class CatchMeUpModel: Identifiable {
     /// Opened episodes whose translation won't come.
     private(set) var untranslated: Set<String> = []
     @ObservationIgnored private var episodesOriginal = false
+    /// The opened episode's text while the viewer is on one of its sentences.
+    private var held: (id: String, sentences: [WatchRecapSentence])?
     /// The opened episode whose translation is being written.
     @ObservationIgnored private var awaited: String?
     /// How long the page may take to learn which file Play starts.
@@ -142,7 +144,10 @@ final class CatchMeUpModel: Identifiable {
         recap = RecapModel(source: .titlePage(contentId: subject.contentId, fileId: subject.fileId), api: api)
         recap.afterRead = { [weak self] in try await self?.readEpisodes() }
         recap.onOtherFile = { [weak self] in self?.forgetEpisodes() }
-        recap.onLost = { [weak self] _ in self?.episodes = [] }
+        recap.onLost = { [weak self] _ in
+            self?.episodes = []
+            self?.held = nil
+        }
     }
 
     func open() {
@@ -245,8 +250,30 @@ final class CatchMeUpModel: Identifiable {
         recap.wantTranslation(ofEpisode: id)
     }
 
+    /// The viewer is on the text of this stop, or on none. It stays as it is
+    /// meanwhile.
+    func setReading(_ stopId: String?) {
+        recap.setReading(only: stopId.map { id in
+            switch id {
+            case Self.currentId: .soFar
+            case Self.lastSeasonId: .lastSeason
+            default: .previously
+            }
+        })
+        guard stopId != held?.id else { return }
+        held = nil
+        if let stop = openStop, stop.id == stopId, stop.kind == .episode { held = (stop.id, stop.sentences) }
+    }
+
+    /// Newer text of the opened episode waits until the viewer has read the old.
+    func holdsBackText(_ stop: CatchMeUpStop) -> Bool {
+        guard let held, held.id == stop.id, let new = episodes.first(where: { $0.id == stop.id }) else { return false }
+        return new.sentences != held.sentences
+    }
+
     private func forgetEpisodes() {
         episodes = []
+        held = nil
         hasEpisodes = false
         untranslated = []
         awaited = nil
@@ -300,9 +327,11 @@ final class CatchMeUpModel: Identifiable {
         guard recap.status(.previously) == .ready, hasEpisodes else { return [] }
         var stops: [String: CatchMeUpStop] = [:]
         for item in episodes {
+            let heldSentences = held?.id == item.id ? held?.sentences : nil
             stops[item.id] = CatchMeUpStop(
                 id: item.id, kind: .episode, season: item.episode.season, number: item.episode.number,
-                title: item.episode.title, sentences: item.sentences, translation: item.translation
+                title: item.episode.title, sentences: heldSentences ?? item.sentences,
+                translation: item.translation
             )
         }
         for sentence in recap.sentences(.previously) {
@@ -384,10 +413,12 @@ final class CatchMeUpModel: Identifiable {
         do {
             let page = try await api.watchCompanionEarlier(
                 contentId: subject.contentId, fileId: fileId, recapped: true, original: original,
-                language: AppLanguage.displayedLanguage, auth: recap.owner()
+                language: recap.language, auth: recap.owner()
             )
             try Task.checkCancellation()
             episodes = page.items
+            // The viewer asked for the other language.
+            if episodesOriginal != original { held = nil }
             episodesOriginal = original
         } catch {
             // The recap's own sentences make a timeline until a later round

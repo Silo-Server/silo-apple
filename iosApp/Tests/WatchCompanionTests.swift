@@ -467,6 +467,60 @@ final class WatchCompanionTests: XCTestCase {
         XCTAssertTrue(offers.offersInMore(title))
     }
 
+    /// The film can move from the Lock Screen while nobody looks at the panel.
+    func testLinesAreNotReadWhileTheAppIsAway() async throws {
+        stub.reply(path: Self.companion, 200, read())
+        stub.reply(path: Self.lines, 200, #"{"state":"ready","lines":[],"language":"en","fallback":false}"#)
+        let model = try await player(at: { 300 }, isPaused: false)
+        model.open()
+        try await waitUntil("the lines") { model.justSaid == .lines([]) }
+        func reads() -> Int { stub.requests.filter { $0.path == Self.lines }.count }
+        model.suspend()
+        model.positionChanged(to: 200)
+        XCTAssertEqual(model.justSaid, .loading)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(reads(), 1)
+        model.resume()
+        try await waitUntil("the lines for the new point") { model.justSaid == .lines([]) }
+        XCTAssertEqual(reads(), 2)
+        model.close()
+    }
+
+    /// The player still tries for the recaps when the lines say that the title
+    /// is gone. The older read must not bring the button back.
+    func testAnOlderReadBringsNothingBackAfterALoss() async throws {
+        let (api, _) = try await client()
+        stub.reply(path: Self.companion, .failure(URLError(.networkConnectionLost)))
+        stub.reply(path: Self.lines, 200, #"{"state":"preparing","lines":[],"language":"en","fallback":false}"#)
+        let model = PlayerCompanionModel(
+            api: api, moment: { .init(position: 300, isPaused: false) }, reportProgress: { 300 }
+        )
+        model.offerRetryStep = 0.05
+        model.playbackChanged(to: Self.playback, capability: Self.allRecaps)
+        try await waitUntil("the lines alone") { model.offer == .justSaid }
+        model.open()
+        stub.reply(path: Self.lines, 404, Self.problem(404, "not_found"))
+        try await waitUntil("the loss", timeout: .seconds(8)) { model.offer == .none }
+        stub.reply(path: Self.companion, 200, read())
+        try await Task.sleep(for: .seconds(1.5))
+        XCTAssertEqual(model.offer, .none)
+    }
+
+    /// Last season's rows are listed among Previously on's. An open one holds
+    /// its own text.
+    func testAnOpenRowBelongsToItsOwnRecap() async throws {
+        stub.reply(path: Self.companion, 200, read())
+        let model = try await player(at: { 40 })
+        model.open()
+        XCTAssertEqual(model.section, .previously)
+        XCTAssertNil(model.openRowKind)
+        model.toggleRow("previously-0")
+        XCTAssertEqual(model.openRowKind, .previously)
+        model.toggleRow("\(PlayerCompanionModel.lastSeasonRow)-0")
+        XCTAssertEqual(model.openRowKind, .lastSeason)
+        model.close()
+    }
+
     // MARK: Waiting
 
     /// VoiceOver hears a wait begin once, and what came of it.

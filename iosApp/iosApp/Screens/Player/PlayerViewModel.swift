@@ -11624,7 +11624,8 @@ class PlayerViewModel {
         companionPause = nil
         guard pause.commandCount == viewerTransportCommand.count, pause.sessionId == activePlaybackSessionId,
               pause.contentId == lastLoadRequest?.contentId, !isWatchPartyPlayback, !remoteGroupActive,
-              !hasReachedEndOfFile, !showNextUpScreen, !serverEndedSessionHandled, error == nil else { return }
+              !hasReachedEndOfFile, !showNextUpScreen, !serverEndedSessionHandled, !isClosingForRemoteStop,
+              error == nil else { return }
         noteViewerTransportCommand(play: true)
         if !holdPlayIntentForFreshLoad(true) { aetherPlaybackController.play() }
     }
@@ -11655,6 +11656,10 @@ class PlayerViewModel {
         watchPartyAdapter = nil
         partyAdapter?.playerDidExit()
         Self.logger.info("PlayerViewModel.cleanup()")
+        #if !os(macOS)
+        // Nothing else closes an open panel on Apple TV when a stop ends the player.
+        companion.playbackChanged(to: nil, capability: nil)
+        #endif
         // Resolve the credits latch against the current position now: the
         // teardown below clears `creditsRange` before the final progress
         // flush reads the latch.

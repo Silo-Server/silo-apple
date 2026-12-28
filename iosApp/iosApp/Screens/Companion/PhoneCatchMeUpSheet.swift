@@ -51,8 +51,7 @@ struct PhoneCatchMeUpSheet: View {
         .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: chosen)
         .onChange(of: chosen) { _, chosen in
             // The text stays while the viewer checks one of its lines.
-            recap.setReading(.soFar, chosen?.stopId == CatchMeUpModel.currentId)
-            recap.setReading(.previously, chosen != nil && chosen?.stopId != CatchMeUpModel.currentId)
+            model.setReading(chosen?.stopId)
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
@@ -246,6 +245,7 @@ struct PhoneCatchMeUpSheet: View {
                 .font(.footnote)
                 .foregroundStyle(.white.opacity(0.65))
             }
+            if stop.kind == .lastSeason { PhoneTranslationRow(recap: recap, kind: .lastSeason).padding(.top, 6) }
         } else if stop.kind != .episode {
             let kind: RecapModel.Kind = stop.kind == .current ? .soFar : .lastSeason
             if let notice = model.notice(kind) {
