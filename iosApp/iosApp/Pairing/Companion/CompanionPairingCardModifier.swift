@@ -29,6 +29,9 @@ struct CompanionPairingCardModifier: ViewModifier {
     @State private var signedIn: [ServerEntry] = []
     /// True once the active offer's TV no longer advertises that offer.
     @State private var offerWithdrawn = false
+    /// A TV waiting for a profile's PIN (`st=pin`), once its server confirms
+    /// the request to an account on this device.
+    @State private var pinOffers = PhonePINOfferModel()
     @Environment(\.scenePhase) private var scenePhase
 
     /// When the signed-in servers are re-read: auth changes, a return to the
@@ -94,7 +97,19 @@ struct CompanionPairingCardModifier: ViewModifier {
                 // next undismissed TV, if any.
                 if old != nil, new == nil, let tv = candidate { latch(tv) }
             }
+            .task(id: pinSignature) {
+                guard browser.isBrowsing else { return }
+                await pinOffers.follow(browser.found, servers: signedIn)
+            }
             .overlay {
+                if active == nil, enabled, let offer = pinOffers.offer {
+                    PhonePINCard(offer: offer, onEnter: {
+                        pinOffers.dismiss(offer)
+                        PhonePINPresenter.present(serverURL: offer.serverURL,
+                            target: .request(id: offer.requestID, account: offer.account))
+                    }, onDismiss: { pinOffers.dismiss(offer) })
+                    .id(offer.id)
+                }
                 if let offer = active {
                     let tv = offer.tv
                     CompanionPairingCard(tv: tv, server: offer.server, onDismiss: {
@@ -118,6 +133,12 @@ struct CompanionPairingCardModifier: ViewModifier {
         let offer = active.map { "\($0.tv.id)|\($0.tv.state.rawValue)|\($0.tv.sid ?? "")" } ?? ""
         let adverts = browser.found.map { "\($0.id)|\($0.state.rawValue)|\($0.sid ?? "")" }
         return ([browser.isBrowsing ? "browsing" : "paused", offer] + adverts).joined(separator: ",")
+    }
+
+    /// Changes with the TVs waiting for a PIN and the servers signed in to.
+    private var pinSignature: [String] {
+        guard browser.isBrowsing else { return [] }
+        return ["browsing"] + browser.found.compactMap(\.requestID) + ["|"] + signedIn.map { "\($0.id) \($0.verifiedServerId ?? "")" }
     }
 
     enum AdvertStatus: Equatable { case same, changed, gone }
@@ -167,6 +188,8 @@ struct CompanionPairingOffer: Equatable {
             return signedIn.isEmpty ? nil : CompanionPairingOffer(tv: tv, server: nil)
         case .login:
             return server(for: tv, among: signedIn).map { CompanionPairingOffer(tv: tv, server: $0) }
+        case .pin:
+            return nil // `PhonePINOfferModel` asks the server first.
         }
     }
 

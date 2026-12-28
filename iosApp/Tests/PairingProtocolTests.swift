@@ -84,6 +84,25 @@ final class PairingProtocolTests: XCTestCase {
         #endif
     }
 
+    /// A TV at its PIN prompt names the request, which goes into a path.
+    func testTXTRecordReadsAPINRequest() {
+        #if os(iOS)
+        let endpoint = NWEndpoint.hostPort(host: "tv.local", port: 9)
+        func tv(_ request: String?) -> DiscoveredTV? {
+            var txt = ["st": "pin", "srv": "srv-1"]
+            txt["req"] = request
+            return TVPairingBrowser.makeTV(txt: txt, endpoint: endpoint, serviceType: PairingProtocol.serviceType)
+        }
+        let id = "0b9c1c9e-6a77-4d0a-9d55-1d2f3a4b5c6d"
+        XCTAssertEqual(tv(id)?.state, .pin)
+        XCTAssertEqual(tv(id)?.requestID, id, "kept as announced")
+        XCTAssertNil(tv(nil))
+        XCTAssertNil(tv("../auth/me"))
+        // The setup and sign-in card never takes it.
+        XCTAssertNil(tv(id).flatMap { CompanionPairingOffer.make(for: $0, signedIn: []) })
+        #endif
+    }
+
     /// The session binding is base64url without padding: the 32-byte secret
     /// and its SHA-256, 43 characters each, as the server checks them.
     func testSessionBindingEncodesTheSecretAndItsHash() throws {

@@ -48,6 +48,8 @@ struct ContentView: View {
     #if os(iOS)
     /// A TV sign-in link being approved (`silo://device?…`).
     @State private var deviceApprovalLink: DeviceApprovalLink?
+    /// Finds the server of the newest `silo://pin` link.
+    @State private var phonePINLinkTask: Task<Void, Never>?
     #endif
     /// Monotonically identifies the newest accepted external navigation
     /// intent. Async play lookups must still own this revision before they can
@@ -1061,6 +1063,13 @@ struct ContentView: View {
         case .drop:
             return
         }
+        // A waiting TV's PIN request, from the server's PIN page. The code in
+        // the link is the permission, so it needs no sign-in or profile.
+        if let link = PhonePINLink(url: url) {
+            phonePINLinkTask?.cancel()
+            phonePINLinkTask = Task { await PhonePINPresenter.open(link) }
+            return
+        }
         // A TV sign-in code from the web approval page. Approval is
         // account-level: it waits for a signed-in session, not a profile.
         if let link = DeviceApprovalLink(url: url) {
@@ -1375,6 +1384,9 @@ struct ContentView: View {
             drainPendingDeepLinkIfReady()
         #if os(iOS)
         case .needsProfile where DeviceApprovalLink(url: url) != nil:
+            pendingDeepLink = nil
+            handleDeepLink(url, revision: deepLinkRevision)
+        case _ where PhonePINLink(url: url) != nil:
             pendingDeepLink = nil
             handleDeepLink(url, revision: deepLinkRevision)
         #endif

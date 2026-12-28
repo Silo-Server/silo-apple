@@ -64,27 +64,15 @@ struct CompanionPairingCard: View {
     // MARK: - Card shell
 
     private var card: some View {
-        VStack(spacing: 0) {
-            Capsule()
-                .fill(Color.white.opacity(0.25))
-                .frame(width: 38, height: 5)
-                .padding(.top, 10)
-                .padding(.bottom, 18)
-            // The step as laid out when it fits. Otherwise (large text, a
-            // short screen, a long summary) the whole step scrolls, so its
-            // actions stay reachable.
-            ViewThatFits(in: .vertical) {
-                paddedStep(scrollsWhole: false)
-                ScrollView { paddedStep(scrollsWhole: true) }
-                    .scrollBounceBehavior(.basedOnSize)
-            }
+        // The step as laid out when it fits. Otherwise (large text, a
+        // short screen, a long summary) the whole step scrolls, so its
+        // actions stay reachable.
+        ViewThatFits(in: .vertical) {
+            paddedStep(scrollsWhole: false)
+            ScrollView { paddedStep(scrollsWhole: true) }
+                .scrollBounceBehavior(.basedOnSize)
         }
-        .frame(maxWidth: .infinity)
-        .siloGlass(in: RoundedRectangle(cornerRadius: 30, style: .continuous), fallback: .regularMaterial)
-        .overlay(
-            RoundedRectangle(cornerRadius: 30, style: .continuous)
-                .stroke(Color.white.opacity(0.10), lineWidth: 1)
-        )
+        .nearbyTVCardSurface()
         .animation(.spring(response: 0.35, dampingFraction: 0.9), value: coordinator?.state)
         .sensoryFeedback(trigger: coordinator?.state) { _, state in
             switch state {
@@ -539,6 +527,22 @@ struct CompanionPairingCard: View {
 }
 
 extension View {
+    /// The glass sheet with a grabber that the cards for nearby TVs sit on.
+    func nearbyTVCardSurface() -> some View {
+        let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
+        return VStack(spacing: 0) {
+            Capsule()
+                .fill(Color.white.opacity(0.25))
+                .frame(width: 38, height: 5)
+                .padding(.top, 10)
+                .padding(.bottom, 18)
+            self
+        }
+        .frame(maxWidth: .infinity)
+        .siloGlass(in: shape, fallback: .regularMaterial)
+        .overlay(shape.stroke(Color.white.opacity(0.10), lineWidth: 1))
+    }
+
     /// Large white-filled button with dark text, like the app's other
     /// primary buttons. Shared by the pairing and TV approval cards.
     func pairingPrimaryButton() -> some View {
