@@ -450,6 +450,8 @@ final class TVLiveTVFocusTests: XCTestCase {
         try await waitUntilOnProgram(in: store)
         try await Task.sleep(for: .milliseconds(900))
         let program = try XCTUnwrap(focusFrame)
+        // A program that is not on at that time would have changed it.
+        XCTAssertEqual(store.tvPlace?.time, time)
         // 80 to 120 minutes, at nine points a minute.
         XCTAssertEqual(program.width, 40 * 9 - 6, accuracy: 1)
         let viewed = program.minX - 3 + 5 * 9
