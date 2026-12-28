@@ -349,9 +349,11 @@ menu, Back and other tabs return to the channel and time the viewer left
 Guide and On Now are switched on the page, first in the row of controls.
 Up is no way back to it from deep in a lineup, so Back goes from the list to the
 switch, and from the switch to the top bar. While a channel plays in the dock, Back
-stops at the dock on the way, with its close button beside it. In the guide, what lies
-between is disabled until focus moves on (`steppedBackTo`), so Down returns to the
-channel the viewer left. In On Now the cards are beside the dock. Closing the dock
+stops at the dock on the way, with its close button beside it. The dock is the last
+control of that row in both views: Right from the others leads to it, Left from it
+returns to the one beside it, and Up leads to the top bar. In the guide, what lies
+between the row and the list is disabled after Back until focus moves on
+(`steppedBackTo`), so Down returns to the channel the viewer left. Closing the dock
 returns there too. Choosing a view enters its list there.
 
 While a channel plays in the dock, Play/Pause on the page returns to it full

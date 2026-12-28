@@ -339,6 +339,31 @@ final class TVLiveTVFocusTests: XCTestCase {
         }
     }
 
+    /// Right from the controls leads to the picture. It is no row of its own.
+    func testTheSmallPlayerIsTheLastControlOfTheRow() async throws {
+        for view in LiveTVGuideViewChoice.allCases {
+            let store = makeStore()
+            defer { store.reset() }
+            store.selectTVView(view)
+            var playing = lineup[2]
+            playing.mode = "live"
+            store.stream.tune(playing, store: store)
+            store.stream.expanded = false
+            try show(Guide(store: store, shell: shell))
+            try await wait("\(view) opens in its list") { store.tvPlace != nil && self.focusFrame != nil }
+            try await Task.sleep(for: .milliseconds(900))
+            let frames = targets.map(\.frame)
+            let controls = frames.filter { $0.height < 80 && $0.minY < 200 && $0.maxX < 1000 }
+            let last = try XCTUnwrap(controls.max { $0.maxX < $1.maxX }, "\(view)")
+            let picture = try XCTUnwrap(frames.first {
+                $0.minX > 1000 && $0.minY < 500 && abs($0.width / $0.height - 16 / 9) < 0.05
+            }, "\(view)")
+            XCTAssertGreaterThan(picture.minX, last.maxX, "\(view)")
+            XCTAssertLessThan(picture.minY, last.midY, "\(view): beside the controls, not below them")
+            XCTAssertEqual(frames.map(\.minY).min() ?? 0, last.minY, accuracy: 12, "\(view): the row stays in place")
+        }
+    }
+
     func testTheNextChannelIsEnteredAtTheTimeTheViewerIsAt() async throws {
         starts = { Array(stride(from: 0, to: 360, by: $0.isMultiple(of: 2) ? 25 : 40)) }
         let store = makeStore()
