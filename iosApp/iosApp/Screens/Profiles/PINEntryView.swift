@@ -152,7 +152,8 @@ struct PINEntryView: View {
             keypadColumn
             if phonePIN.isOffered {
                 TVPhonePINCodeView(link: phonePIN.link)
-                    .transition(.opacity)
+                    // After the keypad has made room.
+                    .transition(.opacity.animation(.easeInOut(duration: 0.2).delay(0.25)))
             }
         }
         .animation(.easeInOut(duration: 0.25), value: phonePIN.isOffered)
