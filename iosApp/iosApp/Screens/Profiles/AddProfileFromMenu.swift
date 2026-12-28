@@ -52,39 +52,46 @@ private struct AddProfileFromMenuView: View {
         } else {
             #if os(iOS)
             NavigationStack {
-                PINEntryView(
-                    profile: request.primary,
-                    errorMessage: pinError,
-                    errorCount: wrongPINCount,
-                    isVerifying: isVerifyingPIN,
-                    onCancel: { dismiss() }
-                ) { pin in
-                    verify(pin)
-                }
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button {
-                            dismiss()
-                        } label: {
-                            Label(.commonCancel, systemImage: "xmark")
+                prompt
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button {
+                                dismiss()
+                            } label: {
+                                Label(.commonCancel, systemImage: "xmark")
+                            }
+                            .disabled(isVerifyingPIN)
                         }
-                        .disabled(isVerifyingPIN)
                     }
-                }
-                .marqueeTransparentNavigation(showsNavigationBar: true)
+                    .marqueeTransparentNavigation(showsNavigationBar: true)
             }
+            #elseif os(tvOS)
+            // The prompt is see-through, and here the page it covers is Home.
+            prompt.background { MarqueeBackdrop() }
             #else
-            PINEntryView(
-                profile: request.primary,
-                errorMessage: pinError,
-                errorCount: wrongPINCount,
-                isVerifying: isVerifyingPIN,
-                onCancel: { dismiss() }
-            ) { pin in
-                verify(pin)
-            }
+            prompt
             #endif
         }
+    }
+
+    private var prompt: some View {
+        var prompt = PINEntryView(
+            profile: request.primary,
+            errorMessage: pinError,
+            errorCount: wrongPINCount,
+            isVerifying: isVerifyingPIN,
+            onCancel: { dismiss() }
+        ) { pin in
+            verify(.pin(pin))
+        }
+        #if os(tvOS)
+        prompt.onPhoneApproval = { token in
+            guard !isVerifyingPIN, router.isPresenting(request) else { return false }
+            verify(.token(token))
+            return true
+        }
+        #endif
+        return prompt
     }
 
     /// The prompt stays open while the server checks the PIN and after a
@@ -92,7 +99,7 @@ private struct AddProfileFromMenuView: View {
     /// check can outlive the prompt (the cover can be dismissed while the
     /// server answers), so its result applies only while this request is
     /// still the one on screen.
-    private func verify(_ pin: String) {
+    private func verify(_ proof: ProfilePINProof) {
         isVerifyingPIN = true
         pinError = nil
         Task {
@@ -101,7 +108,7 @@ private struct AddProfileFromMenuView: View {
                 // The open profile stays open. The proof the server returns
                 // for this PIN replaces the stored one, so the create that
                 // follows is authorized by it.
-                try await AuthService.shared.renewOpenProfileProof(profileId: request.primary.id, pin: pin)
+                try await AuthService.shared.renewOpenProfileProof(profileId: request.primary.id, proof: proof)
                 guard router.isPresenting(request) else { return }
                 MarqueeHaptics.success()
                 isUnlocked = true

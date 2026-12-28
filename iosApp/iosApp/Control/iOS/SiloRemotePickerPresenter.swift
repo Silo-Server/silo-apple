@@ -15,7 +15,8 @@ enum SiloRemotePickerPresenter {
         top.present(SiloRemotePickerHost(session: session, onDismiss: onDismiss), animated: true)
     }
 
-    private static var top: UIViewController? {
+    /// The controller on top of everything the app shows.
+    static var top: UIViewController? {
         guard var top = SiloRemoteScreen.scene?.keyWindow?.rootViewController else { return nil }
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
         return top
@@ -92,7 +93,7 @@ private final class SiloRemotePickerHost: UIHostingController<AnyView> {
 }
 
 /// The language the app shows, which a view outside its tree does not inherit.
-private struct SiloRemotePickerLanguage: ViewModifier {
+struct SiloRemotePickerLanguage: ViewModifier {
     @State private var preferences = AppLanguagePreferences.shared
 
     func body(content: Content) -> some View {

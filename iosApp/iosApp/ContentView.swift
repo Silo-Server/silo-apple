@@ -48,6 +48,8 @@ struct ContentView: View {
     #if os(iOS)
     /// A TV sign-in link being approved (`silo://device?…`).
     @State private var deviceApprovalLink: DeviceApprovalLink?
+    /// Finds the server of the newest `silo://pin` link.
+    @State private var phonePINLinkTask: Task<Void, Never>?
     #endif
     /// Monotonically identifies the newest accepted external navigation
     /// intent. Async play lookups must still own this revision before they can
@@ -933,6 +935,8 @@ struct ContentView: View {
     ///   (Siri's in-app search; see `SiriSearchLink`)
     /// - `silo://cast?host=…&port=…&id=…` — connect the remote to the Roku
     ///   whose pairing code was scanned (iOS; see `SiloControlPairingLink`)
+    /// - `silo://pin?server=…&url=…&code=…` — enter a profile's PIN for a
+    ///   waiting TV (iOS; see `PhonePINLink`)
     ///
     /// If the auth state isn't ready yet, the link is queued in
     /// `pendingDeepLink` until startup commits its initial route.
@@ -1025,6 +1029,8 @@ struct ContentView: View {
         // older intent too. A newer approval link presents its own card.
         _ = router.takePendingDeviceApproval()
         deviceApprovalLink = nil
+        // So is a PIN link whose server is still being looked up.
+        phonePINLinkTask?.cancel()
         #endif
         playDeepLinkTask?.cancel()
         playDeepLinkTask = nil
@@ -1059,6 +1065,12 @@ struct ContentView: View {
             pendingDeepLink = url
             return
         case .drop:
+            return
+        }
+        // A waiting TV's PIN request, from the server's PIN page. The code in
+        // the link is the permission, so it needs no sign-in or profile.
+        if let link = PhonePINLink(url: url) {
+            phonePINLinkTask = Task { await PhonePINPresenter.open(link) }
             return
         }
         // A TV sign-in code from the web approval page. Approval is
@@ -1375,6 +1387,9 @@ struct ContentView: View {
             drainPendingDeepLinkIfReady()
         #if os(iOS)
         case .needsProfile where DeviceApprovalLink(url: url) != nil:
+            pendingDeepLink = nil
+            handleDeepLink(url, revision: deepLinkRevision)
+        case _ where PhonePINLink(url: url) != nil:
             pendingDeepLink = nil
             handleDeepLink(url, revision: deepLinkRevision)
         #endif

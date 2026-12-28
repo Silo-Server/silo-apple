@@ -3,8 +3,8 @@ import Foundation
 import Network
 import OSLog
 
-/// A discovered TV waiting to be set up (`st=setup`) or signed in
-/// (`st=login`). Apple TVs and Android TVs advertise the same record; a
+/// A discovered TV waiting to be set up (`st=setup`), signed in
+/// (`st=login`) or given a profile's PIN (`st=pin`). Apple TVs and Android TVs advertise the same record; a
 /// Roku advertises it under its own service type.
 struct DiscoveredTV: Identifiable, Equatable {
     let id: String          // TXT `id` (stable device id), or endpoint string.
@@ -25,6 +25,8 @@ struct DiscoveredTV: Identifiable, Equatable {
     var acceptsSeveralAccounts = false
     /// TXT `lim`: the most sign-ins the TV keeps from one session (Roku).
     var accountLimit: Int? = nil
+    /// TXT `req`: the PIN request of a `pin` TV, spelled as announced.
+    var requestID: String? = nil
     // id-only equality is intentional: `sid`/`state` changes are surfaced via the
     // Optional nil↔value transition in CompanionPairingCardModifier's onChange latch,
     // not by field equality. Don't make this field-sensitive without revisiting that.
@@ -141,13 +143,17 @@ final class TVPairingBrowser {
         guard let state = PairingReceiverState(rawValue: txt[Key.state] ?? PairingReceiverState.setup.rawValue) else {
             return nil
         }
+        // Any device can announce anything: an id goes into a request path.
+        let requestID = txt[Key.requestID].flatMap { UUID(uuidString: $0) == nil ? nil : $0 }
+        guard state != .pin || requestID != nil else { return nil }
         let name = ServerIdentity.usable(txt[Key.name]) ?? "TV"
         let id = txt[Key.deviceId] ?? "\(endpoint)"
         return DiscoveredTV(id: id, name: name, state: state, endpoint: endpoint, sid: txt[Key.sessionNonce],
             serverIdentity: ServerIdentity.usable(txt[Key.serverIdentity]),
             isRoku: serviceType == PairingProtocol.rokuServiceType,
             acceptsSeveralAccounts: txt[Key.acceptsAccounts] == "1",
-            accountLimit: txt[Key.accountLimit].flatMap(Int.init).flatMap { $0 > 0 ? $0 : nil })
+            accountLimit: txt[Key.accountLimit].flatMap(Int.init).flatMap { $0 > 0 ? $0 : nil },
+            requestID: requestID)
     }
 }
 #endif

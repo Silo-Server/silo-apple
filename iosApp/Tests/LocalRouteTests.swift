@@ -225,6 +225,18 @@ final class LocalRouteTests: XCTestCase {
                        "the server builds verification links from the origin a sign-in arrives on")
     }
 
+    /// The QR code a TV shows holds the origin its request arrived on.
+    func testPINRequestsStayOnTheSavedAddress() async throws {
+        let stub = StubURLProtocol.Handler()
+        stub.route(StubURLProtocol.any) { _ in .json("{}") }
+        let http = try await makeClient(stub, route: route())
+
+        _ = try await http.requestData(method: "POST", path: "/api/v2/pin-requests", body: Data("{}".utf8))
+        _ = try await http.requestData(method: "GET", path: "/api/v2/pin-requests/r1")
+
+        XCTAssertEqual(stub.requests.map { $0.url?.host }, ["local-route-tests.example", "local-route-tests.example"])
+    }
+
     func testTheHealthCheckFollowsTheRoute() async throws {
         let stub = StubURLProtocol.Handler()
         stub.route(StubURLProtocol.method("GET", path: ServerIdentity.identityPath)) { _ in .json(#"{"server_id":"id"}"#) }

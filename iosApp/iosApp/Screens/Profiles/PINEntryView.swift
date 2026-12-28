@@ -13,6 +13,19 @@ struct PINEntryView: View {
     /// Bumped on each rejection so the dots shake and the entry clears.
     var errorCount: Int = 0
     var isVerifying: Bool = false
+    /// Replace the profile's name and "Enter your PIN" on the screen that
+    /// enters a PIN for a TV.
+    var title: LocalizedStringResource?
+    var prompt: LocalizedStringResource?
+    /// Too many tries: the keypad waits.
+    var isKeypadDisabled = false
+    #if os(tvOS)
+    /// Opens the profile with the token a phone's PIN earned, or answers
+    /// false while a typed PIN is being checked. Nil: no code beside the keypad.
+    var onPhoneApproval: ((String) -> Bool)?
+    @State private var phonePIN = TVPhonePINModel()
+    @Environment(\.scenePhase) private var scenePhase
+    #endif
 
     @State private var pin: String = ""
     @FocusState private var focusedPadKey: String?
@@ -135,6 +148,24 @@ struct PINEntryView: View {
 
     #if os(tvOS)
     private var tvOSBody: some View {
+        HStack(spacing: 150) {
+            keypadColumn
+            if phonePIN.isOffered {
+                TVPhonePINCodeView(link: phonePIN.link)
+                    // After the keypad has made room.
+                    .transition(.opacity.animation(.easeInOut(duration: 0.2).delay(0.25)))
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: phonePIN.isOffered)
+        .onChange(of: focusedPadKey) { phonePIN.keyPressed() }
+        .onChange(of: pin) { phonePIN.keyPressed() }
+        .task(id: scenePhase == .background) {
+            guard scenePhase != .background, let onPhoneApproval else { return }
+            await phonePIN.run(profileId: profile.id, onApproved: onPhoneApproval)
+        }
+    }
+
+    private var keypadColumn: some View {
         VStack(spacing: 0) {
             header(avatarSize: 160)
             pinDots(dotSize: 26, spacing: 28)
@@ -172,13 +203,14 @@ struct PINEntryView: View {
             )
             .padding(.bottom, 8)
 
-            Text(profile.name)
+            Text(title ?? .verbatim(profile.name))
                 .siloScaledFont(size: nameFont, weight: .bold, relativeTo: .title2)
                 .foregroundStyle(Color.siloOnSurface)
-                .lineLimit(1)
+                .multilineTextAlignment(.center)
+                .lineLimit(title == nil ? 1 : 2)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(.pinAudio(profile.name))
+        .accessibilityLabel(title ?? .pinAudio(profile.name))
     }
 
     @ViewBuilder
@@ -195,9 +227,12 @@ struct PINEntryView: View {
         } else if isVerifying {
             ProgressView()
         } else {
-            Text(.pinPrompt)
+            Text(prompt ?? .pinPrompt)
                 .siloScaledFont(size: statusFont, relativeTo: .subheadline)
                 .foregroundStyle(Color.siloOnSurface.opacity(0.62))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, prompt == nil ? 0 : 24)
         }
     }
 
@@ -255,7 +290,8 @@ struct PINEntryView: View {
         // key, and after a wrong PIN nothing would be focused. The keys
         // ignore presses while the PIN is checked.
         #if !os(tvOS)
-        .disabled(isVerifying)
+        .disabled(isVerifying || isKeypadDisabled)
+        .opacity(isKeypadDisabled ? 0.4 : 1)
         #endif
     }
 

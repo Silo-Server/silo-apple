@@ -79,6 +79,13 @@ enum ProfilePIN {
     }
 }
 
+/// What opens a PIN-locked profile: the PIN itself, which the server still
+/// has to check, or the token it gave for a PIN entered on a phone.
+enum ProfilePINProof: Sendable {
+    case pin(String)
+    case token(String)
+}
+
 extension AccountProfile {
     /// The part of a fetched profile the picker draws, cached on its account.
     init(_ profile: UserProfile) {

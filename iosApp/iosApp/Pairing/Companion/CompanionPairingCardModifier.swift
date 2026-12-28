@@ -3,7 +3,8 @@ import SwiftUI
 
 /// App-wide overlay: when a TV on the LAN is waiting for setup (`st=setup`)
 /// or for sign-in (`st=login`), present the native-style pairing card
-/// (`CompanionPairingCard`) rising from the bottom. Owns discovery
+/// (`CompanionPairingCard`) rising from the bottom, or for a profile's PIN
+/// (`st=pin`), `PhonePINCard`. Owns discovery
 /// (`TVPairingBrowser`) and per-session "Not Now" dismissal.
 ///
 /// A setup TV is offered when this device has any signed-in server to hand
@@ -27,8 +28,13 @@ struct CompanionPairingCardModifier: ViewModifier {
     @State private var active: CompanionPairingOffer?
     /// Saved servers holding a token, in preference order.
     @State private var signedIn: [ServerEntry] = []
+    /// Saved servers with any account that can answer a TV's PIN prompt.
+    @State private var pinCandidates: [PhonePINCandidate] = []
     /// True once the active offer's TV no longer advertises that offer.
     @State private var offerWithdrawn = false
+    /// A TV waiting for a profile's PIN (`st=pin`), once its server confirms
+    /// the request to an account on this device.
+    @State private var pinOffers = PhonePINOfferModel()
     @Environment(\.scenePhase) private var scenePhase
 
     /// When the signed-in servers are re-read: auth changes, a return to the
@@ -94,7 +100,19 @@ struct CompanionPairingCardModifier: ViewModifier {
                 // next undismissed TV, if any.
                 if old != nil, new == nil, let tv = candidate { latch(tv) }
             }
+            .task(id: pinSignature) {
+                guard browser.isBrowsing else { return }
+                await pinOffers.follow(browser.found, candidates: pinCandidates)
+            }
             .overlay {
+                if active == nil, enabled, let offer = pinOffers.offer {
+                    PhonePINCard(offer: offer, onEnter: {
+                        pinOffers.dismiss(offer)
+                        PhonePINPresenter.present(serverURL: offer.serverURL,
+                            target: .request(id: offer.requestID, account: offer.account))
+                    }, onDismiss: { pinOffers.dismiss(offer) })
+                    .id(offer.id)
+                }
                 if let offer = active {
                     let tv = offer.tv
                     CompanionPairingCard(tv: tv, server: offer.server, onDismiss: {
@@ -118,6 +136,17 @@ struct CompanionPairingCardModifier: ViewModifier {
         let offer = active.map { "\($0.tv.id)|\($0.tv.state.rawValue)|\($0.tv.sid ?? "")" } ?? ""
         let adverts = browser.found.map { "\($0.id)|\($0.state.rawValue)|\($0.sid ?? "")" }
         return ([browser.isBrowsing ? "browsing" : "paused", offer] + adverts).joined(separator: ",")
+    }
+
+    /// Changes with the TVs waiting for a PIN and the accounts that can answer.
+    private struct PINSignature: Equatable {
+        let isBrowsing: Bool
+        let requests: [String]
+        let candidates: [PhonePINCandidate]
+    }
+
+    private var pinSignature: PINSignature {
+        PINSignature(isBrowsing: browser.isBrowsing, requests: browser.found.compactMap(\.requestID), candidates: pinCandidates)
     }
 
     enum AdvertStatus: Equatable { case same, changed, gone }
@@ -148,6 +177,9 @@ struct CompanionPairingCardModifier: ViewModifier {
         let servers = await CompanionPairingCoordinator.serversWithTokens()
         guard !Task.isCancelled else { return }
         if servers != signedIn { signedIn = servers }
+        let candidates = await PhonePINCandidate.among(ServerRegistry.shared.sortedEntries)
+        guard !Task.isCancelled else { return }
+        if candidates != pinCandidates { pinCandidates = candidates }
     }
 }
 
@@ -167,6 +199,8 @@ struct CompanionPairingOffer: Equatable {
             return signedIn.isEmpty ? nil : CompanionPairingOffer(tv: tv, server: nil)
         case .login:
             return server(for: tv, among: signedIn).map { CompanionPairingOffer(tv: tv, server: $0) }
+        case .pin:
+            return nil // `PhonePINOfferModel` asks the server first.
         }
     }
 

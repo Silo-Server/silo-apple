@@ -366,6 +366,18 @@ final class CompanionPairingCoordinatorTests: XCTestCase {
         XCTAssertEqual(channel.lastSent, .cancel(reason: "version_unsupported"))
     }
 
+    /// A TV at its PIN prompt takes no servers, whatever it announced before.
+    func testATVAtItsPINPromptIsRefused() async {
+        let channel = FakePairingChannel()
+        let coordinator = makeCoordinator(channel: channel, api: FakePairingAPI(), servers: [entry("a", name: "Home")])
+        channel.deliver(.hello(tvName: "TV", tvDeviceId: "tv-1", state: .pin, supportedVersions: [PairingProtocol.version]))
+        await expectEventually("error") {
+            if case .error = coordinator.state { return true }
+            return false
+        }
+        XCTAssertEqual(channel.lastSent, .cancel(reason: "state_changed"))
+    }
+
     /// Regression: while paused on the match-code confirm, the coordinator
     /// must still hear a TV-side cancel (the old pull-based design went deaf).
     func testCancelFromTVWhileConfirmingSurfacesError() async {

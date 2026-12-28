@@ -415,16 +415,25 @@ final class ProfilesV2Tests: XCTestCase {
         }
 
         stub.reply(200, #"{"valid":true,"profile_token":"pvt_fresh","expires_at":null}"#)
-        try await auth.renewOpenProfileProof(profileId: "p-owner", pin: "1234", verify: verify)
+        try await auth.renewOpenProfileProof(profileId: "p-owner", proof: .pin("1234"), verify: verify)
         var proof = await tokens.getProfileToken()
         var profileID = await tokens.getProfileId()
         XCTAssertEqual(proof, "pvt_fresh")
         XCTAssertEqual(profileID, "p-owner")
 
+        // A token from a phone is the proof already: nothing is sent.
+        let checked = stub.requests.count
+        try await auth.renewOpenProfileProof(profileId: "p-owner", proof: .token("pvt_phone"), verify: verify)
+        proof = await tokens.getProfileToken()
+        XCTAssertEqual(proof, "pvt_phone")
+        XCTAssertEqual(stub.requests.count, checked)
+        stub.reply(200, #"{"valid":true,"profile_token":"pvt_fresh","expires_at":null}"#)
+        try await auth.renewOpenProfileProof(profileId: "p-owner", proof: .pin("1234"), verify: verify)
+
         // A wrong PIN leaves the stored proof alone.
         stub.reply(200, #"{"valid":false,"expires_at":null}"#)
         do {
-            try await auth.renewOpenProfileProof(profileId: "p-owner", pin: "0000", verify: verify)
+            try await auth.renewOpenProfileProof(profileId: "p-owner", proof: .pin("0000"), verify: verify)
             XCTFail("A PIN the server rejected must throw")
         } catch ProfileTransitionError.incorrectPIN {}
         proof = await tokens.getProfileToken()
@@ -434,7 +443,7 @@ final class ProfilesV2Tests: XCTestCase {
         // cannot change, and no request is sent.
         let sent = stub.requests.count
         do {
-            try await auth.renewOpenProfileProof(profileId: "p-other", pin: "1234", verify: verify)
+            try await auth.renewOpenProfileProof(profileId: "p-other", proof: .pin("1234"), verify: verify)
             XCTFail("Only the open profile's proof can be renewed")
         } catch ProfileTransitionError.identityChanged {}
         proof = await tokens.getProfileToken()
@@ -457,7 +466,7 @@ final class ProfilesV2Tests: XCTestCase {
             XCTAssertTrue(opened)
 
             do {
-                try await AuthService(tokenStore: tokens).renewOpenProfileProof(profileId: "p-owner", pin: "1234") { _, _ in
+                try await AuthService(tokenStore: tokens).renewOpenProfileProof(profileId: "p-owner", proof: .pin("1234")) { _, _ in
                     // The open profile changes while the server checks the PIN.
                     if let replacement {
                         _ = await tokens.activateProfile(profileID: replacement, profileToken: "pvt_other", expectedAccount: account)

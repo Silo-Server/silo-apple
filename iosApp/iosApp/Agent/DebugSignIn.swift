@@ -17,7 +17,7 @@ enum DebugSignIn {
     }
 
     static func open(_ profile: UserProfile, pin: String?, router: AppRouter) async throws {
-        try await AuthService.shared.selectProfile(profileId: profile.id, pin: pin, requiresPIN: profile.hasPin)
+        try await AuthService.shared.selectProfile(profileId: profile.id, proof: pin.map(ProfilePINProof.pin), requiresPIN: profile.hasPin)
         StartupContentPrefetcher.prefetchAuthenticatedContent()
         await PlayerSettings.shared.refreshFromServer()
         router.resetToHome()
