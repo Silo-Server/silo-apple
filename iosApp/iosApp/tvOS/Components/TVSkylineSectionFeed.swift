@@ -305,12 +305,16 @@ struct TVSkylineSectionFeed: View {
         marqueeModel.libraryId ?? section.libraryId
     }
 
-    /// Decode the leading cards of the rows below one that came into view,
+    /// Decode the leading cards of the row below one that came into view,
     /// so a Down press reveals painted artwork rather than thumbhashes, and
-    /// draw their badges so mounting the row takes less of a frame.
+    /// draw their badges so mounting the row takes less of a frame. The row
+    /// under the focused one is partly in view, so two are always ready. More
+    /// would push out what is on screen above them.
     private func warmRows(after index: Int) -> [CardArtwork] {
-        let next = sections.dropFirst(index + 1).prefix(ArtworkLookahead.rowsAhead)
-        let titles = ArtworkLookahead.warmRows(next, items: \.items) { section, item in
+        let next = sections.dropFirst(index + 1).prefix(1)
+        let titles = ArtworkLookahead.warmRows(next, items: { section in
+            Array(section.items.prefix(ArtworkLookahead.cardsAhead(in: SectionRow.layout(for: section))))
+        }) { section, item in
             let layout = SectionRow.layout(for: section)
             return MediaRow.cardArtwork(
                 for: item,

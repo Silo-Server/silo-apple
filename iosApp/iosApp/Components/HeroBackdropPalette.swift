@@ -16,7 +16,7 @@ enum HeroBackdropPalette {
     /// strongest hue, and its shadows (item details and phone surfaces), and
     /// one color per screen corner for the tvOS Home and library backdrop.
     /// Surfaces that only need one color read `base`.
-    struct Tints: Equatable {
+    struct Tints: Hashable {
         var base: Color
         var accent: Color
         var shadow: Color
@@ -30,7 +30,7 @@ enum HeroBackdropPalette {
 
     /// A color for each screen corner, taken from the same quarter of the
     /// artwork, so the page carries the art's colors where they sit in it.
-    struct Corners: Equatable {
+    struct Corners: Hashable {
         var topLeading: Color
         var topTrailing: Color
         var bottomTrailing: Color
@@ -119,27 +119,35 @@ enum HeroBackdropPalette {
     }
 
     /// Fetch and sample all three tints for the given URL.
-    static func tints(for url: URL) async -> Tints? {
-        // Downsample during decode: we only need color statistics, so a
-        // 64 px thumbnail is plenty of signal. ImageIO decodes it directly
-        // from the data, so the full w1920 backdrop is never decoded just
-        // to sample it.
-        let request = PosterImageCache.paletteSampleRequest(for: url)
-
-        do {
-            let image = try await ImagePipeline.shared.image(for: request)
-            // Detached on purpose: CPU-bound sampling runs at utility
-            // priority and never on the caller's actor.
-            let tints = await Task.detached(priority: .utility) {
-                sampleTints(from: image)
-            }.value
-            if let tints {
-                await MainActor.run { tintCache[url.absoluteString] = tints }
+    ///
+    /// Pass the request a hero draws the artwork with as `backdrop`, where
+    /// there is one. Even a 64 px thumbnail takes a full decode of the file,
+    /// and a backdrop's decode brings that thumbnail along (`ArtworkDecoder`).
+    static func tints(for url: URL, backdrop: ImageRequest? = nil) async -> Tints? {
+        #if os(tvOS)
+        if let backdrop {
+            // A backdrop that can't be loaded or was moved past has no colors
+            // to read either.
+            guard let response = try? await ImagePipeline.shared.imageTask(with: backdrop).response else { return nil }
+            if let sample = response.container.userInfo[.paletteSample] as? PlatformImage {
+                return await tints(for: url, sampling: sample)
             }
-            return tints
-        } catch {
-            return nil
         }
+        #endif
+        guard let image = try? await ImagePipeline.shared.image(for: PosterImageCache.paletteSampleRequest(for: url)) else { return nil }
+        return await tints(for: url, sampling: image)
+    }
+
+    private static func tints(for url: URL, sampling image: PlatformImage) async -> Tints? {
+        // Detached on purpose: CPU-bound sampling runs at utility
+        // priority and never on the caller's actor.
+        let tints = await Task.detached(priority: .utility) {
+            sampleTints(from: image)
+        }.value
+        if let tints {
+            await MainActor.run { tintCache[url.absoluteString] = tints }
+        }
+        return tints
     }
 
     /// Draws `image` into an `edge` × `edge` RGBA8 bitmap and returns row-major

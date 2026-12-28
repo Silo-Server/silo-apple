@@ -29,7 +29,25 @@ struct TVHeroAmbientWash: View {
     private static let shadowRadius: CGFloat = 35
     private static let shadowOffsetY: CGFloat = 18
 
+    /// The wash is a fixed blend of its colors, so fading between two finished
+    /// ones looks the same as recoloring one, which would draw the whole
+    /// screen again in every frame of the fade.
     var body: some View {
+        ZStack {
+            wash
+                .id(tints)
+                // The new wash fades in over the old one, which stays until it is
+                // covered. One that appeared without a fade does so, too.
+                .transition(.asymmetric(
+                    insertion: animatesChanges ? .opacity.animation(.easeInOut(duration: crossfadeDuration)) : .identity,
+                    removal: .modifier(active: WashHold(opacity: 0.999), identity: WashHold(opacity: 1))
+                        .animation(.linear(duration: crossfadeDuration))
+                ))
+        }
+        .animation(animatesChanges ? .easeInOut(duration: crossfadeDuration) : nil, value: tints)
+    }
+
+    private var wash: some View {
         GeometryReader { geometry in
             ZStack(alignment: .topLeading) {
                 Color.siloBackground
@@ -39,7 +57,6 @@ struct TVHeroAmbientWash: View {
                     includesTopTrailing: includesTopTrailing,
                     isVisible: isVisible
                 )
-                .animation(animatesChanges ? .easeInOut(duration: crossfadeDuration) : nil, value: tints)
                 .animation(animatesChanges ? .easeInOut(duration: 0.24) : nil, value: isVisible)
 
                 if isVisible, let cover {
@@ -80,5 +97,10 @@ struct TVHeroAmbientWash: View {
             .colorEffect(ShaderLibrary.siloDither(.float(Float(displayScale))))
         }
     }
+}
+
+private struct WashHold: ViewModifier {
+    let opacity: Double
+    func body(content: Content) -> some View { content.opacity(opacity) }
 }
 #endif

@@ -21,16 +21,12 @@ import UIKit
 /// - The bottom corners share the bottom edge row by row.
 /// - The `band` preset draws each edge's badges as one strip over a scrim.
 struct CardOverlays: View {
-    /// The measured poster overlay layer on the web Home carousel. Every
-    /// length below is in points at this card width and scales with the card.
+    /// The measured poster overlay layer on the web Home carousel. The badges'
+    /// lengths are in points at this card width and scale with the card.
     static let posterReferenceWidth: CGFloat = 185
-    static let edgeInset: CGFloat = 8
-    static let edgeGap: CGFloat = 8
 
     private static let maxBadgesPerCorner = 3
     private static let maxBadgesPerRail = 4
-    /// The share of the card's width a rail's badges may take.
-    private static let railMaxWidth: CGFloat = 0.6
 
     /// Nil when the card has no metadata or the viewer turned badges off.
     let data: OverlayData?
@@ -45,8 +41,6 @@ struct CardOverlays: View {
     /// the row rises clear of it.
     var hasProgressBar = false
 
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
     enum Variant {
         case poster      // standard 2:3 poster card
         case wide        // backdrop card (continue watching, hero) — leaves
@@ -54,38 +48,89 @@ struct CardOverlays: View {
     }
 
     var body: some View {
-        if !isEmpty {
+        let contents = contents
+        if !contents.isEmpty {
             #if os(tvOS)
             if prefs.drawsUploadedImages(from: images) {
                 // These load after the card appears.
-                layers.drawingGroup()
+                CardBadgeLayers(contents: contents).drawingGroup()
             } else {
                 GeometryReader { proxy in
-                    TVCardBadgeLayer(overlays: self, size: proxy.size)
+                    TVCardBadgeLayer(contents: contents, size: proxy.size)
                 }
             }
             #else
-            layers
+            CardBadgeLayers(contents: contents)
             #endif
         }
     }
 
-    var isEmpty: Bool { data == nil && !played && episodesLeft == nil }
-
-    /// The badges as views. On tvOS a card shows an image of them instead,
-    /// once `TVCardBadges` has drawn it.
-    var layers: some View {
+    /// The badges this card shows. Cards whose badges look the same have equal
+    /// contents, whatever else is known about their titles.
+    var contents: CardBadgeLayers.Contents {
         let preset = OverlayPresets.preset(prefs.preset).applying(prefs.style)
-        let topLeft = resolve(.topLeft, preset: preset, limit: Self.maxBadgesPerCorner)
-        let bottomLeft = resolve(.bottomLeft, preset: preset, limit: Self.maxBadgesPerCorner)
-        let bottomRight = resolve(.bottomRight, preset: preset, limit: Self.maxBadgesPerCorner)
-        let leftRail = resolve(.leftEdge, preset: preset, limit: Self.maxBadgesPerRail)
-        let rightRail = resolve(.rightEdge, preset: preset, limit: Self.maxBadgesPerRail)
+        return CardBadgeLayers.Contents(
+            preset: prefs.preset,
+            style: prefs.style,
+            topLeft: resolve(.topLeft, preset: preset, limit: Self.maxBadgesPerCorner),
+            bottomLeft: resolve(.bottomLeft, preset: preset, limit: Self.maxBadgesPerCorner),
+            bottomRight: resolve(.bottomRight, preset: preset, limit: Self.maxBadgesPerCorner),
+            leftRail: resolve(.leftEdge, preset: preset, limit: Self.maxBadgesPerRail),
+            rightRail: resolve(.rightEdge, preset: preset, limit: Self.maxBadgesPerRail),
+            played: played,
+            episodesLeft: episodesLeft,
+            variant: variant,
+            hasProgressBar: hasProgressBar
+        )
+    }
 
-        return GeometryReader { proxy in
+    private func resolve(_ position: OverlayPosition, preset: OverlayPreset, limit: Int) -> [ResolvedBadge] {
+        guard let data else { return [] }
+        let badges = OverlayRegistry.enabled(at: position, in: prefs).compactMap {
+            ResolvedBadge(def: $0, data: data, config: prefs.items[$0.id], preset: preset, images: images)
+        }
+        return Array(badges.prefix(limit))
+    }
+}
+
+/// Lays out a card's badges and watch status over its artwork. On tvOS a card
+/// shows an image of them instead, once `TVCardBadges` has drawn it.
+struct CardBadgeLayers: View {
+    /// Everything the layer draws.
+    struct Contents: Hashable {
+        let preset: PresetId
+        let style: OverlayStyle?
+        fileprivate let topLeft: [ResolvedBadge]
+        fileprivate let bottomLeft: [ResolvedBadge]
+        fileprivate let bottomRight: [ResolvedBadge]
+        fileprivate let leftRail: [ResolvedBadge]
+        fileprivate let rightRail: [ResolvedBadge]
+        let played: Bool
+        let episodesLeft: Int?
+        let variant: CardOverlays.Variant
+        let hasProgressBar: Bool
+
+        var isEmpty: Bool {
+            !played && episodesLeft == nil && topLeft.isEmpty && bottomLeft.isEmpty && bottomRight.isEmpty
+                && leftRail.isEmpty && rightRail.isEmpty
+        }
+    }
+
+    private static let edgeInset: CGFloat = 8
+    private static let edgeGap: CGFloat = 8
+    /// The share of the card's width a rail's badges may take.
+    private static let railMaxWidth: CGFloat = 0.6
+
+    let contents: Contents
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        let preset = OverlayPresets.preset(contents.preset).applying(contents.style)
+        GeometryReader { proxy in
             let scale = OverlayScale.value(
                 cardWidth: proxy.size.width,
-                variant: variant,
+                variant: contents.variant,
                 posterSize: UICustomizationPreferences.shared.cardPresentation.posterSize,
                 dynamicTypeSize: dynamicTypeSize
             )
@@ -100,30 +145,30 @@ struct CardOverlays: View {
             let railWidth = proxy.size.width * Self.railMaxWidth
 
             ZStack {
-                topRow(topLeft, context: context, artwork: proxy.size)
+                topRow(contents.topLeft, context: context, artwork: proxy.size)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                if !leftRail.isEmpty {
-                    BadgeStack(badges: leftRail, alignment: .leading, context: context, rail: flushRails ? .left : nil)
+                if !contents.leftRail.isEmpty {
+                    BadgeStack(badges: contents.leftRail, alignment: .leading, context: context, rail: flushRails ? .left : nil)
                         .frame(maxWidth: railWidth, alignment: .leading)
                         .padding(.leading, railInset)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 }
-                if !rightRail.isEmpty {
-                    BadgeStack(badges: rightRail, alignment: .trailing, context: context, rail: flushRails ? .right : nil)
+                if !contents.rightRail.isEmpty {
+                    BadgeStack(badges: contents.rightRail, alignment: .trailing, context: context, rail: flushRails ? .right : nil)
                         .frame(maxWidth: railWidth, alignment: .trailing)
                         .padding(.trailing, railInset)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                 }
-                if !bottomLeft.isEmpty || !bottomRight.isEmpty {
+                if !contents.bottomLeft.isEmpty || !contents.bottomRight.isEmpty {
                     if band {
                         // One centred strip for the whole bottom edge, left corner first.
-                        BandMarks(badges: bottomLeft + bottomRight, context: context)
+                        BandMarks(badges: contents.bottomLeft + contents.bottomRight, context: context)
                             .padding(EdgeInsets(top: inset * 3, leading: inset, bottom: bottomPadding, trailing: inset))
                             .frame(maxWidth: .infinity)
                             .background(Self.bandScrim(from: .bottom))
                             .frame(maxHeight: .infinity, alignment: .bottom)
                     } else {
-                        BottomRows(left: bottomLeft, right: bottomRight, context: context, gap: Self.edgeGap * scale)
+                        BottomRows(left: contents.bottomLeft, right: contents.bottomRight, context: context, gap: Self.edgeGap * scale)
                             .padding(EdgeInsets(top: 0, leading: inset, bottom: bottomPadding, trailing: inset))
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     }
@@ -141,9 +186,9 @@ struct CardOverlays: View {
     private func topRow(_ badges: [ResolvedBadge], context: BadgeContext, artwork: CGSize) -> some View {
         let inset = context.length(Self.edgeInset)
         let gap = context.length(Self.edgeGap)
-        let hasStatus = played || episodesLeft != nil
-        let metrics = WatchStatusMetrics(artwork: artwork, variant: variant, dynamicTypeSize: dynamicTypeSize)
-        let status = CardWatchStatus(played: played, episodesLeft: episodesLeft, metrics: metrics)
+        let hasStatus = contents.played || contents.episodesLeft != nil
+        let metrics = WatchStatusMetrics(artwork: artwork, variant: contents.variant, dynamicTypeSize: dynamicTypeSize)
+        let status = CardWatchStatus(played: contents.played, episodesLeft: contents.episodesLeft, metrics: metrics)
 
         if badges.isEmpty {
             if hasStatus { status }
@@ -166,7 +211,7 @@ struct CardOverlays: View {
                 BadgeStack(
                     badges: badges, alignment: .leading, context: context,
                     statusRoom: hasStatus
-                        ? artwork.width - inset - 3 - metrics.maxWidth(played: played, episodesLeft: episodesLeft)
+                        ? artwork.width - inset - 3 - metrics.maxWidth(played: contents.played, episodesLeft: contents.episodesLeft)
                         : nil
                 )
                     .padding([.top, .leading], inset)
@@ -177,22 +222,14 @@ struct CardOverlays: View {
         }
     }
 
-    private func resolve(_ position: OverlayPosition, preset: OverlayPreset, limit: Int) -> [ResolvedBadge] {
-        guard let data else { return [] }
-        let badges = OverlayRegistry.enabled(at: position, in: prefs).compactMap {
-            ResolvedBadge(def: $0, data: data, config: prefs.items[$0.id], preset: preset, images: images)
-        }
-        return Array(badges.prefix(limit))
-    }
-
     private func bottomInset(inset: CGFloat) -> CGFloat {
-        switch variant {
+        switch contents.variant {
         // Wide cards leave more bottom room because a title block or
         // progress bar typically sits under the image.
         case .wide: return 24
         // The bar keeps its size on small posters, so the badges clear it by
         // a fixed distance rather than one (scaled) inset step.
-        case .poster: return hasProgressBar ? max(inset * 2, ProgressBar.badgeClearance) : inset
+        case .poster: return contents.hasProgressBar ? max(inset * 2, ProgressBar.badgeClearance) : inset
         }
     }
 
@@ -255,7 +292,7 @@ enum OverlayScale {
 // MARK: - Badge resolution
 
 /// What one badge draws for an item. A missing label suppresses the badge.
-private struct ResolvedBadge: Identifiable {
+private struct ResolvedBadge: Identifiable, Hashable {
     let id: OverlayId
     let label: String
     let formatLines: [String]

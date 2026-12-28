@@ -69,6 +69,9 @@ enum PosterImageCache {
         guard let pixelSize = decodePixelSize(forPointSize: pointSize, scale: scale) else { return nil }
         var request = ImageRequest(artwork: url, priority: priority)
         request.thumbnail = displayThumbnail(pixelSize)
+        #if os(tvOS)
+        request.userInfo[.artworkPixelSize] = pixelSize
+        #endif
         ArtworkVariants.shared.record(request.imageID, pixelSize: pixelSize)
         LargeDecodes.shared.record(request, pixelSize: pixelSize)
         return request
@@ -308,10 +311,16 @@ enum PosterImageCache {
             memoryCache.countLimit = decodedImageCountLimit
             #if os(tvOS)
             // Nuke caches no image above a tenth of the budget by default:
-            // 10 MB on 3 GB Apple TVs, less than one 11 MB hero backdrop.
-            memoryCache.entryCostLimit = 0.15
+            // 10 MB on 3 GB Apple TVs, less than one 15 MB hero backdrop.
+            memoryCache.entryCostLimit = 0.2
             #endif
             config.imageCache = memoryCache
+
+            #if os(tvOS)
+            config.makeImageDecoder = {
+                ArtworkDecoder(context: $0) ?? ImageDecoderRegistry.shared.decoder(for: $0)
+            }
+            #endif
 
             removeLegacyDataCache()
             if let dataCache = try? DataCache(name: "org.siloserver.silo.posters") {
@@ -330,7 +339,10 @@ enum PosterImageCache {
 
     private static var decodedMemoryCacheBudgetBytes: Int {
         #if os(tvOS)
-        return isConstrainedMemoryDevice ? 96 * 1024 * 1024 : 160 * 1024 * 1024
+        // Three rows of Home fit in 96 MB, and five in 144 MB. The device says
+        // whether it has that much room to spare.
+        let hasRoom = availableMemory() >= 1_200 * 1024 * 1024
+        return (isConstrainedMemoryDevice ? hasRoom ? 144 : 96 : 160) * 1024 * 1024
         #else
         return 256 * 1024 * 1024
         #endif
@@ -474,19 +486,13 @@ enum PosterImageCache {
         )
     }
 
-    /// Fetch and decode one hero backdrop and sample its tint, concurrently.
+    /// Fetch and decode one hero backdrop and sample its tint.
     /// Used by the marquee while a row-change scroll holds the visible swap:
     /// the user is waiting on exactly this image, so it runs at high priority
     /// and cancels with the caller's task.
     @MainActor
     static func warmHeroBackdrop(_ url: URL) async {
-        let request = heroBackdropRequest(for: url, priority: .high)
-        async let image: Void = {
-            guard let request else { return }
-            _ = try? await ImagePipeline.shared.image(for: request)
-        }()
-        async let tint: Void = { _ = await HeroBackdropPalette.tints(for: url) }()
-        _ = await (image, tint)
+        _ = await HeroBackdropPalette.tints(for: url, backdrop: heroBackdropRequest(for: url, priority: .high))
     }
     #endif
 }
@@ -510,10 +516,14 @@ final class LargeDecodes: Sendable {
         let pixelSize: CGSize
     }
 
+    static func isLarge(_ pixelSize: CGSize) -> Bool {
+        pixelSize.width * pixelSize.height >= minimumPixelArea
+    }
+
     private let entries = Mutex<[(key: Key, request: ImageRequest)]>([])
 
     func record(_ request: ImageRequest, pixelSize: CGSize) {
-        guard pixelSize.width * pixelSize.height >= Self.minimumPixelArea else { return }
+        guard Self.isLarge(pixelSize) else { return }
         let key = Key(imageID: request.imageID, pixelSize: pixelSize)
         entries.withLock { entries in
             // A view body asks again on every render; the newest needs no move.
