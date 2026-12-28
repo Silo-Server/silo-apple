@@ -552,7 +552,7 @@ final class TVLiveTVGridController: UIViewController, UICollectionViewDelegate {
 /// the innermost list that is long enough, even one with scrolling disabled,
 /// and stops there. The focus system does not see this one as a list. It gets
 /// the cells on screen, and no others: a list builds what it is asked for.
-private final class TVLiveTVCellList: UICollectionView {
+final class TVLiveTVCellList: UICollectionView {
     private final class Cells: NSObject, UIFocusItemContainer {
         private weak var list: TVLiveTVCellList?
 
