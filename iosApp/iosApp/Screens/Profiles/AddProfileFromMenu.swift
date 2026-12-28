@@ -52,26 +52,18 @@ private struct AddProfileFromMenuView: View {
         } else {
             #if os(iOS)
             NavigationStack {
-                PINEntryView(
-                    profile: request.primary,
-                    errorMessage: pinError,
-                    errorCount: wrongPINCount,
-                    isVerifying: isVerifyingPIN,
-                    onCancel: { dismiss() }
-                ) { pin in
-                    verify(.pin(pin))
-                }
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button {
-                            dismiss()
-                        } label: {
-                            Label(.commonCancel, systemImage: "xmark")
+                prompt
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button {
+                                dismiss()
+                            } label: {
+                                Label(.commonCancel, systemImage: "xmark")
+                            }
+                            .disabled(isVerifyingPIN)
                         }
-                        .disabled(isVerifyingPIN)
                     }
-                }
-                .marqueeTransparentNavigation(showsNavigationBar: true)
+                    .marqueeTransparentNavigation(showsNavigationBar: true)
             }
             #else
             prompt
@@ -79,7 +71,6 @@ private struct AddProfileFromMenuView: View {
         }
     }
 
-    #if !os(iOS)
     private var prompt: some View {
         var prompt = PINEntryView(
             profile: request.primary,
@@ -99,7 +90,6 @@ private struct AddProfileFromMenuView: View {
         #endif
         return prompt
     }
-    #endif
 
     /// The prompt stays open while the server checks the PIN and after a
     /// rejected one; anything else closes it and reports the error. The
@@ -115,13 +105,7 @@ private struct AddProfileFromMenuView: View {
                 // The open profile stays open. The proof the server returns
                 // for this PIN replaces the stored one, so the create that
                 // follows is authorized by it.
-                switch proof {
-                case .pin(let pin):
-                    try await AuthService.shared.renewOpenProfileProof(profileId: request.primary.id, pin: pin)
-                case .token(let token):
-                    // The server checked the PIN already, on the phone.
-                    try await AuthService.shared.renewOpenProfileProof(profileId: request.primary.id, pin: "") { _, _ in token }
-                }
+                try await AuthService.shared.renewOpenProfileProof(profileId: request.primary.id, proof: proof)
                 guard router.isPresenting(request) else { return }
                 MarqueeHaptics.success()
                 isUnlocked = true

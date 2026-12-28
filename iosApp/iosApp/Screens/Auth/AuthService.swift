@@ -535,11 +535,14 @@ final class AuthService: @unchecked Sendable {
     /// the proof only if that profile is still the open one, so a late
     /// answer never puts it back.
     ///
-    /// - Parameter verify: the server's check of the PIN, returning the
-    ///   profile's new proof. Tests replace it.
+    /// - Parameters:
+    ///   - proof: the PIN, or the token the server gave for a PIN entered on
+    ///     a phone, which is the new proof and needs no check.
+    ///   - verify: the server's check of the PIN, returning the profile's new
+    ///     proof.
     func renewOpenProfileProof(
         profileId: String,
-        pin: String,
+        proof: ProfilePINProof,
         verify: @Sendable (_ profileId: String, _ pin: String) async throws -> String? = {
             try await SiloAPI.shared.verifyProfileSelection(profileId: $0, pin: $1)
         }
@@ -556,16 +559,20 @@ final class AuthService: @unchecked Sendable {
             throw ProfileTransitionError.identityChanged
         }
         let answer: String?
-        do {
-            answer = try await verify(profileId, pin)
-        } catch HTTPError.authorityChanged, HTTPError.requestIdentityChanged {
-            // The request's owner fence saw the profile change first.
-            throw ProfileTransitionError.identityChanged
+        switch proof {
+        case .token(let token): answer = token
+        case .pin(let pin):
+            do {
+                answer = try await verify(profileId, pin)
+            } catch HTTPError.authorityChanged, HTTPError.requestIdentityChanged {
+                // The request's owner fence saw the profile change first.
+                throw ProfileTransitionError.identityChanged
+            }
         }
-        guard let proof = answer else {
+        guard let newProof = answer else {
             throw ProfileTransitionError.missingPINProof
         }
-        guard await tokenStore.renewProfileProof(proof, forProfile: profileId, expectedAccount: expectedAccount) else {
+        guard await tokenStore.renewProfileProof(newProof, forProfile: profileId, expectedAccount: expectedAccount) else {
             throw ProfileTransitionError.identityChanged
         }
     }
