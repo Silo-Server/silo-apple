@@ -6,7 +6,7 @@ import SwiftUI
 struct TVSubtitleSettingsPane: View {
     @Bindable var viewModel: SettingsViewModel
     @Binding var previewRange: SubtitleDynamicRange
-    /// Where the docked preview draws its sample.
+    /// Where the player would draw a line.
     let previewMeasurement: SubtitleStackMeasurement
     let detailFocus: FocusState<TVSettingsDetailFocus?>.Binding
     let presentPicker: (TVSettingsPickerRequest) -> Void
@@ -255,16 +255,22 @@ struct TVSubtitleSettingsPane: View {
             .playerSubtitlesMoveHeight,
             focus: .subtitleHeight,
             value: LocaleFormat.integer(height),
-            selection: placeBinding(value: height) { $0.y = $1 }
+            selection: placeBinding(value: height) { value in
+                guard let height = previewMeasurement.height(steppingTo: value, from: viewModel.subtitlePlacement) else { return }
+                viewModel.updateSubtitlePlace { $0.y = height }
+            }
         ) {
             TVSettingsOptions.steps(SubtitlePlace.yRange) { LocaleFormat.integer($0) }
         }
+        .disabled(!previewMeasurement.hasTravel)
 
         pickerRow(
             .playerSubtitlesMoveHorizontal,
             focus: .subtitleShift,
             value: SubtitlePlacement.shiftLabel(placement.shift),
-            selection: placeBinding(value: placement.shift) { $0.x = $1 }
+            selection: placeBinding(value: placement.shift) { value in
+                viewModel.updateSubtitlePlace { $0.x = value }
+            }
         ) {
             TVSettingsOptions.steps(SubtitlePlace.xRange, label: SubtitlePlacement.shiftLabel)
         }
@@ -284,16 +290,8 @@ struct TVSubtitleSettingsPane: View {
         .focused(detailFocus, equals: .subtitleResetPosition)
     }
 
-    private func placeBinding(
-        value: Int, set: @escaping (inout SubtitlePlace, Int) -> Void
-    ) -> Binding<String> {
-        Binding(
-            get: { String(value) },
-            set: { raw in
-                guard let value = Int(raw) else { return }
-                viewModel.updateSubtitlePlace { set(&$0, value) }
-            }
-        )
+    private func placeBinding(value: Int, set: @escaping (Int) -> Void) -> Binding<String> {
+        Binding(get: { String(value) }, set: { Int($0).map(set) })
     }
 
     // MARK: - Brightness (rev 32+)

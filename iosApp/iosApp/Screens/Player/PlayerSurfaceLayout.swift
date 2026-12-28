@@ -42,7 +42,9 @@ struct PlayerSurfaceLayout<Surface: View, Content: View>: View {
                 GeometryReader { safeArea in
                     let insets = safeArea.safeAreaInsets
                     GeometryReader { proxy in
-                        let playing = playingFrame(in: proxy, insets: insets)
+                        let playing = Self.playingFrame(
+                            in: proxy.size, insets: insets, fitsSafeArea: fitsSafeArea, foldY: foldY(in: proxy)
+                        )
                         let frame = isPreview ? geometry.bounds.map { proxy[$0] } ?? playing : playing
                         let viewport = isPreview ? geometry.viewport.map { proxy[$0] } ?? playing : playing
                         // One structural identity in both modes. Only geometry changes;
@@ -86,13 +88,10 @@ struct PlayerSurfaceLayout<Surface: View, Content: View>: View {
 
     /// The whole screen, or everything above the fold in the iPhone Duo's
     /// tabletop posture, less the sensor housing when `fitsSafeArea`.
-    private func playingFrame(in proxy: GeometryProxy, insets: EdgeInsets) -> CGRect {
-        var frame = CGRect(origin: .zero, size: proxy.size)
+    static func playingFrame(in size: CGSize, insets: EdgeInsets, fitsSafeArea: Bool, foldY: CGFloat? = nil) -> CGRect {
+        var frame = CGRect(origin: .zero, size: size)
         #if os(iOS)
-        if let tabletopLayout {
-            let videoMaxY = tabletopLayout.videoMaxY - proxy.frame(in: .global).minY
-            frame.size.height = min(max(videoMaxY, 0), frame.height)
-        }
+        if let foldY { frame.size.height = min(max(foldY, 0), frame.height) }
         guard fitsSafeArea else { return frame }
         // The Duo's status column protects controls. Mirroring it would
         // shrink the picture on both sides, so let video extend behind
@@ -107,6 +106,14 @@ struct PlayerSurfaceLayout<Surface: View, Content: View>: View {
         frame = frame.inset(by: UIEdgeInsets(top: vertical, left: side, bottom: vertical, right: side))
         #endif
         return frame
+    }
+
+    private func foldY(in proxy: GeometryProxy) -> CGFloat? {
+        #if os(iOS)
+        tabletopLayout.map { $0.videoMaxY - proxy.frame(in: .global).minY }
+        #else
+        nil
+        #endif
     }
 }
 

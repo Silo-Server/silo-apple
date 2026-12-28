@@ -102,9 +102,9 @@ struct AetherSubtitleOverlay: View {
             let primaryIsPlaced = primaryIsFixed
                 || primaryBlock == nil && livePrimary.isEmpty && primaryCues.contains(where: SubtitleCueStack.isPlaced)
             let primaryText = [primaryBlock].compactMap(\.self)
-                + livePrimary.map { styledPlainText($0.text, style: style, videoRect: textRect) }
+                + livePrimary.map { style.plainText($0.text, videoRect: textRect) }
             let secondaryText = [secondaryBlock].compactMap(\.self)
-                + liveSecondary.map { styledPlainText($0.text, style: style, videoRect: textRect) }
+                + liveSecondary.map { style.plainText($0.text, videoRect: textRect) }
             let hasText = !primaryText.isEmpty || !secondaryText.isEmpty
             ZStack {
                 if assSubtitles.handlesCurrentTrack {
@@ -229,7 +229,7 @@ struct AetherSubtitleOverlay: View {
     ) -> some View {
         let usesSample = measurement != nil && primary.isEmpty && secondary.isEmpty
         let primary = usesSample
-            ? [styledPlainText(AppLanguage.string(.playerSubtitlesMoveSample), style: style, videoRect: textRect)]
+            ? [style.plainText(AppLanguage.string(.playerSubtitlesMoveSample), videoRect: textRect)]
             : primary
         return SubtitleStackLayout(
             pane: SubtitlePane(player: surface, safeInsets: safeInsets),
@@ -240,12 +240,12 @@ struct AetherSubtitleOverlay: View {
             measurement: measurement
         ) {
             ForEach(Array(secondary.enumerated()), id: \.offset) { _, text in
-                decoratedText(text, style: style, videoRect: textRect)
+                style.decorated(text, videoRect: textRect)
                     .environment(\.layoutDirection, layoutDirection)
                     .layoutValue(key: SubtitleStackLayout.RoleKey.self, value: .secondary)
             }
             ForEach(Array(primary.enumerated()), id: \.offset) { _, text in
-                decoratedText(text, style: style, videoRect: textRect)
+                style.decorated(text, videoRect: textRect)
                     .environment(\.layoutDirection, layoutDirection)
                     .opacity(usesSample && !showsSample ? 0 : 1)
                     .layoutValue(key: SubtitleStackLayout.RoleKey.self, value: .primary)
@@ -309,7 +309,7 @@ struct AetherSubtitleOverlay: View {
     private func cueText(_ cue: SubtitleCue, style: AetherSubtitleRenderStyle, videoRect: CGRect) -> Text {
         switch cue.body {
         case .text(let value):
-            return styledPlainText(value, style: style, videoRect: videoRect)
+            return style.plainText(value, videoRect: videoRect)
         case .richText(let runs):
             return runs.reduce(Text("")) { accumulated, run in
                 Text("\(accumulated)\(styledText(run, style: style, videoRect: videoRect))") // i18n-ignore: joins two Text values
@@ -327,7 +327,7 @@ struct AetherSubtitleOverlay: View {
         secondary: Bool,
         bottomClearance: CGFloat
     ) -> some View {
-        let rendered = decoratedText(text, style: style, videoRect: videoRect)
+        let rendered = style.decorated(text, videoRect: videoRect)
             .frame(maxWidth: videoRect.width * SubtitleStackLayout.lineWidth)
 
         return Group {
@@ -368,56 +368,6 @@ struct AetherSubtitleOverlay: View {
                     .position(x: videoRect.midX, y: videoRect.midY)
             }
         }
-    }
-
-    private func decoratedText(_ text: Text, style: AetherSubtitleRenderStyle, videoRect: CGRect) -> some View {
-        let scale = playfieldScale(for: videoRect)
-        let edgeOffset = max(
-            0.5,
-            min(2, style.fontSizeAt1080Lines * 0.03) * scale
-        )
-        let outline = style.drawsOutline ? color(style.outlineColor) : .clear
-        let raised = style.drawsRaisedEdge ? Color.white.opacity(0.8) : .clear
-        let depressed = style.drawsDepressedEdge ? Color.black.opacity(0.9) : .clear
-        let dropShadow = style.drawsDropShadow ? Color.black.opacity(0.85) : .clear
-        let boxHorizontalPadding = style.drawsBox ? max(6, 10 * scale) : 0
-        let boxVerticalPadding = style.drawsBox ? max(3, 5 * scale) : 0
-        let windowHorizontalPadding = style.windowOpacity > 0 ? max(4, 6 * scale) : 0
-        let windowVerticalPadding = style.windowOpacity > 0 ? max(3, 4 * scale) : 0
-
-        return text
-            .multilineTextAlignment(.center)
-            .shadow(color: outline, radius: 0, x: edgeOffset, y: edgeOffset)
-            .shadow(color: outline, radius: 0, x: -edgeOffset, y: edgeOffset)
-            .shadow(color: outline, radius: 0, x: edgeOffset, y: -edgeOffset)
-            .shadow(color: outline, radius: 0, x: -edgeOffset, y: -edgeOffset)
-            .shadow(color: raised, radius: 0, x: -edgeOffset, y: -edgeOffset)
-            .shadow(color: depressed, radius: 0, x: edgeOffset, y: edgeOffset)
-            .shadow(
-                color: dropShadow,
-                radius: max(1, 3 * scale),
-                x: max(0.5, 1.5 * scale),
-                y: max(0.5, 2 * scale)
-            )
-            .padding(.horizontal, boxHorizontalPadding)
-            .padding(.vertical, boxVerticalPadding)
-            .background {
-                if style.drawsBox {
-                    RoundedRectangle(cornerRadius: max(2, 5 * scale), style: .continuous)
-                        .fill(color(style.boxColor, opacity: style.boxOpacity))
-                }
-            }
-            .padding(.horizontal, windowHorizontalPadding)
-            .padding(.vertical, windowVerticalPadding)
-            .background {
-                if style.windowOpacity > 0 {
-                    RoundedRectangle(
-                        cornerRadius: style.windowCornerRadiusAt1080Lines * scale,
-                        style: .continuous
-                    )
-                    .fill(color(style.windowColor, opacity: style.windowOpacity))
-                }
-            }
     }
 
     private struct ResolvedPlacement {
@@ -587,18 +537,6 @@ struct AetherSubtitleOverlay: View {
         )
     }
 
-    private func styledPlainText(_ value: String, style: AetherSubtitleRenderStyle, videoRect: CGRect) -> Text {
-        Text(value)
-            .font(font(style.fontFamily, size: scaledFontSize(
-                style.fontSizeAt1080Lines,
-                videoRect: videoRect
-            )))
-            .foregroundColor(color(
-                style.foreground,
-                opacity: style.foregroundOpacity
-            ))
-    }
-
     /// Aether's rich runs are authored content. Each authored color/font/size
     /// wins unless MediaAccessibility marked that field as a required system
     /// override. Missing authored values still inherit Silo's effective style.
@@ -622,7 +560,7 @@ struct AetherSubtitleOverlay: View {
             && !style.contentOverrides.contains(.foregroundOpacity)
             ? 1
             : style.foregroundOpacity
-        text = text.foregroundColor(color(resolvedColor, opacity: resolvedOpacity))
+        text = text.foregroundColor(style.color(resolvedColor, opacity: resolvedOpacity))
 
         let resolvedFamily: AetherSubtitleRenderStyle.FontFamily
         if let authored = run.fontName,
@@ -634,9 +572,9 @@ struct AetherSubtitleOverlay: View {
         let resolvedSize = run.fontSize.map(Double.init).flatMap { authored -> Double? in
             style.contentOverrides.contains(.size) ? nil : authored
         } ?? style.fontSizeAt1080Lines
-        text = text.font(font(
+        text = text.font(style.font(
             resolvedFamily,
-            size: scaledFontSize(resolvedSize, videoRect: videoRect)
+            size: style.scaledFontSize(resolvedSize, videoRect: videoRect)
         ))
 
         if run.isBold { text = text.bold() }
@@ -644,42 +582,6 @@ struct AetherSubtitleOverlay: View {
         if run.isUnderlined { text = text.underline() }
         if run.isStruckThrough { text = text.strikethrough() }
         return text
-    }
-
-    /// Every family draws at exactly `size`, which the caller has already
-    /// scaled to the video. Dynamic Type must not scale a named family again.
-    private func font(_ family: AetherSubtitleRenderStyle.FontFamily, size: CGFloat) -> Font {
-        switch family {
-        case .sansSerif:
-            return .system(size: size, weight: .semibold)
-        case .serif:
-            return .system(size: size, weight: .semibold, design: .serif)
-        case .monospace:
-            return .system(size: size, weight: .semibold, design: .monospaced)
-        case .custom(let name):
-            return .custom(name, fixedSize: size)
-        }
-    }
-
-    private func scaledFontSize(_ points: Double, videoRect: CGRect) -> CGFloat {
-        max(8, CGFloat(points) * playfieldScale(for: videoRect))
-    }
-
-    private func playfieldScale(for videoRect: CGRect) -> CGFloat {
-        max(0.01, videoRect.height / 1_080)
-    }
-
-    private func color(
-        _ rgb: AetherSubtitleRenderStyle.RGB,
-        opacity: Double = 1
-    ) -> Color {
-        Color(
-            .sRGB,
-            red: rgb.red,
-            green: rgb.green,
-            blue: rgb.blue,
-            opacity: max(0, min(1, opacity))
-        )
     }
 }
 

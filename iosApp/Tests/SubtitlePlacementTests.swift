@@ -202,6 +202,34 @@ final class SubtitlePlacementTests: XCTestCase {
         XCTAssertLessThanOrEqual(besideMenu.center + besideMenu.width / 2, 600.01)
     }
 
+    /// Fit and Fill lay a preset out in areas of different widths. Moved text
+    /// is measured in the frame, so the zoom does not wrap it anew.
+    func testMovedTextWrapsAlikeInFitAndFill() {
+        let player = CGSize(width: 844, height: 390)
+        for shift in [0, 20] {
+            let widths = [CGRect(x: 164, y: 0, width: 516, height: 390), CGRect(origin: .zero, size: player)].map {
+                SubtitleStackLayout(
+                    pane: SubtitlePane(player: player), textRect: $0,
+                    placement: SubtitlePlacement(preset: .bottom, x: shift, y: 40)
+                ).lineSpan.width
+            }
+            XCTAssertEqual(widths[0], widths[1], accuracy: 0.01, "shifted by \(shift)")
+        }
+    }
+
+    /// A picker offers the height a preset already shows. Choosing it is not
+    /// a move.
+    func testChoosingTheHeightAPresetShowsIsNotAMove() throws {
+        let measurement = SubtitleStackMeasurement()
+        measurement.record(.init(pane: SubtitlePane(player: CGSize(width: 1920, height: 1080)), stackHeight: 80, top: 870))
+        let shown = try XCTUnwrap(measurement.current).height
+        let preset = SubtitlePlacement(preset: .bottom)
+        XCTAssertNil(measurement.height(steppingTo: shown, from: preset))
+        XCTAssertEqual(measurement.height(steppingTo: shown + 1, from: preset), shown + 1)
+        XCTAssertEqual(measurement.height(steppingTo: 60, from: preset), 60, "a picker reaches any height")
+        XCTAssertEqual(measurement.height(steppingTo: shown, from: SubtitlePlacement(preset: .bottom, x: 0, y: 60)), shown)
+    }
+
     /// The first move starts where the text already is.
     func testAPresetsPlaceConvertsToTheHeightThatDrawsItThere() {
         for preset in SubtitlePositionPreset.allCases {
@@ -221,29 +249,13 @@ final class SubtitlePlacementTests: XCTestCase {
         XCTAssertEqual(CGFloat(moved.count), CGFloat(normal.count), accuracy: 2)
     }
 
-    /// The first step in Settings goes on from where the preview shows a preset.
-    @MainActor
-    func testTheFirstStepFromAPresetMovesTheSampleOneStep() throws {
-        for preset in SubtitlePositionPreset.allCases {
-            let measurement = SubtitleStackMeasurement()
-            let start = try sampleRows(SubtitlePlacement(preset: preset), measurement: measurement)
-            let height = try XCTUnwrap(measurement.current?.height)
-            let up = try sampleRows(SubtitlePlacement(preset: preset, x: 0, y: height + 5))
-            let down = try sampleRows(SubtitlePlacement(preset: preset, x: 0, y: height - 5))
-            // Five hundredths of the room above and below the sample.
-            let distance = CGFloat(230 - 16 - start.count) * 0.05
-            XCTAssertEqual(CGFloat(start.lowerBound - up.lowerBound), distance, accuracy: 3, "\(preset)")
-            XCTAssertEqual(CGFloat(down.lowerBound - start.lowerBound), distance, accuracy: 3, "\(preset)")
-        }
-    }
-
     /// The rows of the preview's picture the sample is drawn on.
     @MainActor
     private func sampleRows(
-        _ placement: SubtitlePlacement, measurement: SubtitleStackMeasurement? = nil
+        _ placement: SubtitlePlacement
     ) throws -> ClosedRange<Int> {
         let renderer = ImageRenderer(content: SubtitleAppearancePreview(
-            appearance: .default, height: 230, showsBackdrop: false, placement: placement, measurement: measurement
+            appearance: .default, height: 230, showsBackdrop: false, placement: placement
         ).frame(width: 390))
         renderer.scale = 1
         let image = try XCTUnwrap(renderer.cgImage)
@@ -383,6 +395,19 @@ final class SubtitleMoveSessionTests: XCTestCase {
         session.drag(by: CGSize(width: 100, height: -200))
         XCTAssertEqual(harness.settings.subtitlePlace, SubtitlePlace(x: 10, y: 40))
         XCTAssertNil(session.measurement.height(steppingTo: 41, from: session.placement))
+    }
+
+    /// Text dragged sideways wraps until it fills the room. Going on up or
+    /// down then would store a height that says nothing.
+    func testADragKeepsTheHeightOnceWrappedTextFillsTheRoom() async throws {
+        let harness = try await movableHarness()
+        let session = SubtitleMoveSession(settings: harness.settings)
+        harness.settings.move(y: 40)
+        record(top: 270, height: 50, on: session)
+        session.drag(by: CGSize(width: 100, height: 0))
+        record(top: 0, height: 500, on: session)
+        session.drag(by: CGSize(width: 150, height: -100))
+        XCTAssertEqual(harness.settings.subtitlePlace, SubtitlePlace(x: 15, y: 40))
     }
 
     func testADragFollowsTheFingerAndSnapsToTheMiddle() async throws {

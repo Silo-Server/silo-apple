@@ -96,6 +96,83 @@ final class AetherSubtitleOverlayFillLayoutTests: XCTestCase {
         }
     }
 
+    /// Settings has no picture, so it works out where the player would draw a
+    /// preset on this screen. A step up there must not lower the text in the
+    /// player, nor a step down raise it.
+    func testSettingsKnowsWhereThePlayerDrawsAPreset() async throws {
+        let screen = try makeTestWindow(frame: .zero).screen.bounds.size
+        #if os(tvOS)
+        let shapes = [screen]
+        #else
+        let shapes = [screen, CGSize(width: screen.height, height: screen.width)]
+        #endif
+        for shape in shapes {
+            for preset in SubtitlePositionPreset.allCases {
+                let placement = SubtitlePlacement(preset: preset)
+                var appearance = SubtitleAppearance.default
+                appearance.position = preset
+                let playing = try await measuredInThePlayer(placement, on: shape)
+                let settings = SubtitleStackMeasurement()
+                let window = try host(
+                    SubtitleAppearancePreview(appearance: appearance, placement: placement, measurement: settings)
+                        .frame(width: 350), on: shape
+                )
+                defer { window.isHidden = true; window.rootViewController = nil }
+                try await wait { settings.settled != nil }
+                let name = "\(preset) on \(shape)"
+                let shown = settings.height(of: placement)
+                XCTAssertEqual(shown, playing.height, name)
+                func top(_ height: Int) -> CGFloat { playing.pane.top(height: height, stackHeight: playing.stackHeight) }
+                if let up = settings.height(steppingTo: shown + 1, from: placement) {
+                    XCTAssertLessThanOrEqual(top(up), playing.top + 0.5, "up, \(name)")
+                }
+                if let down = settings.height(steppingTo: shown - 1, from: placement) {
+                    XCTAssertGreaterThanOrEqual(top(down), playing.top - 0.5, "down, \(name)")
+                }
+            }
+        }
+    }
+
+    /// The player's own surface with the bundled widescreen film.
+    private func measuredInThePlayer(
+        _ placement: SubtitlePlacement, on shape: CGSize
+    ) async throws -> SubtitleStackMeasurement.Value {
+        let controller = try AetherPlaybackController()
+        defer { controller.stop() }
+        let measurement = SubtitleStackMeasurement()
+        let liveCues = LiveCues()
+        let window = try host(
+            PlayerSurfaceLayout(isPreview: false, fitsSafeArea: true) {
+                SurfaceWithSubtitles(
+                    controller: controller, liveCues: liveCues, preset: placement.preset, measurement: measurement
+                )
+            } content: { Color.black }, on: shape
+        )
+        defer { window.isHidden = true; window.rootViewController = nil }
+        let video = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "v3_h264_aac", withExtension: "mp4"))
+        var options = LoadOptions()
+        options.preferredDecodePath = .software
+        try await controller.engine.load(url: video, options: options)
+        try await wait { controller.engine.softwareDisplaySize != nil }
+        // Measured only now, with the film's size in hand.
+        liveCues.isMeasured = true
+        try await wait { measurement.settled != nil }
+        return try XCTUnwrap(measurement.settled)
+    }
+
+    private func host<Content: View>(_ content: Content, on shape: CGSize) throws -> UIWindow {
+        let window = try makeTestWindow(frame: CGRect(origin: .zero, size: shape))
+        window.rootViewController = UIHostingController(rootView: content)
+        window.isHidden = false
+        return window
+    }
+
+    private func wait(for condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(15)
+        while !condition(), .now < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(condition())
+    }
+
     /// Two places for the text at once would say nothing about either.
     func testNoSampleShowsWhileAnAuthoredLineIsOnScreen() async throws {
         let drawn = try await drawnSubtitle(
@@ -228,6 +305,7 @@ final class AetherSubtitleOverlayFillLayoutTests: XCTestCase {
 @Observable
 private final class LiveCues {
     var cues: [LiveSubtitleCue] = []
+    var isMeasured = false
     var secondary: [LiveSubtitleCue] = []
 }
 
@@ -235,10 +313,11 @@ private final class LiveCues {
 private struct SurfaceWithSubtitles: View {
     let controller: AetherPlaybackController
     let liveCues: LiveCues
+    var preset = SubtitlePositionPreset.bottom
     var place = SubtitlePlace()
     var isMoving = false
     var isMeasured = false
-    @State private var measurement = SubtitleStackMeasurement()
+    var measurement = SubtitleStackMeasurement()
 
     var body: some View {
         ZStack {
@@ -256,9 +335,9 @@ private struct SurfaceWithSubtitles: View {
                 liveSecondaryCues: liveCues.secondary,
                 appearance: .default,
                 subtitleSyncMs: 0,
-                placement: SubtitlePlacement(preset: .bottom, place: place),
+                placement: SubtitlePlacement(preset: preset, place: place),
                 isMoving: isMoving,
-                measurement: isMeasured ? measurement : nil
+                measurement: isMeasured || liveCues.isMeasured ? measurement : nil
             )
         }
     }

@@ -17,7 +17,8 @@ struct SubtitleAppearancePreview: View {
     var showsBackdrop: Bool = true
     /// Where the sample goes, instead of the appearance's own preset.
     var placement: SubtitlePlacement?
-    /// Learns where the sample is, for steppers beside the preview.
+    /// Learns where the player would draw a line, for steppers beside the
+    /// preview. The preview shows a preset at that height too.
     var measurement: SubtitleStackMeasurement?
 
     static let sampleLine: LocalizedStringResource = .playerSubtitlesPreviewSample
@@ -49,22 +50,29 @@ struct SubtitleAppearancePreview: View {
             placedSample
         }
         .frame(height: height)
+        .background {
+            if let measurement {
+                SubtitlePlayerSample(appearance: appearance, placement: shownPlacement, measurement: measurement)
+            }
+        }
         .clipped()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(.playerSubtitlesPreviewLabel))
         .accessibilityValue(Text(Self.sampleLine))
     }
 
-    /// The player's own geometry, scaled to the preview.
+    private var shownPlacement: SubtitlePlacement {
+        placement ?? SubtitlePlacement(preset: appearance.position)
+    }
+
     private var placedSample: some View {
         GeometryReader { geometry in
             let bounds = CGRect(origin: .zero, size: geometry.size)
             SubtitleStackLayout(
-                pane: SubtitlePane(preview: bounds.insetBy(dx: 0, dy: 8)),
+                pane: SubtitlePane(preview: bounds),
                 textRect: bounds,
-                placement: placement ?? SubtitlePlacement(preset: appearance.position),
-                maxLineWidth: geometry.size.width - 32,
-                measurement: measurement
+                placement: measurement?.drawn(shownPlacement) ?? shownPlacement,
+                maxLineWidth: geometry.size.width - 32
             ) {
                 sampleText.subtitleBrightnessDimming(brightnessPercent)
             }

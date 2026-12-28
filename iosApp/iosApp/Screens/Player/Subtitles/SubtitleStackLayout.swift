@@ -24,7 +24,8 @@ struct SubtitleStackLayout: Layout {
     /// Distance between the bottoms of the two languages, as a fraction of
     /// the text area's height. The secondary keeps it between primary cues.
     static let languageSpacing: CGFloat = 0.09
-    /// The widest line of centred text, as a fraction of the text area's width.
+    /// The widest line of centred text, as a fraction of the width of the text
+    /// area, or of the frame once moved.
     static let lineWidth: CGFloat = 0.86
     /// Between a preset's text and the sides, as a fraction of the width.
     static let sideInset: CGFloat = 0.04
@@ -158,7 +159,8 @@ struct SubtitleStackLayout: Layout {
 
     /// The centre and widest extent of a line, clear of an open menu.
     var lineSpan: (center: CGFloat, width: CGFloat) {
-        let widest = maxLineWidth ?? textRect.width * Self.lineWidth
+        // Moved text wraps by the frame, whatever the film's shape and zoom.
+        let widest = maxLineWidth ?? (placement.isMoved ? pane.frame : textRect).width * Self.lineWidth
         let center = placement.isMoved ? pane.center(shift: placement.shift) : textRect.midX
         let width = placement.isMoved ? min(widest, pane.lineWidth(shift: placement.shift)) : widest
         guard obstructionLeading.isFinite, !placement.isHigh else { return (center, width) }
@@ -186,12 +188,13 @@ final class SubtitleStackMeasurement: @unchecked Sendable {
         var top: CGFloat = 0
 
         var height: Int { pane.height(top: top, stackHeight: stackHeight) }
+        var hasTravel: Bool { pane.travel(stackHeight) > 0 }
 
         /// The height one step up (or down) from here; nil when the text cannot
         /// go that way. A preset can put text outside the frame: a step back
         /// in then ends at the frame's edge.
         func stepped(up: Bool) -> Int? {
-            guard pane.travel(stackHeight) > 0 else { return nil }
+            guard hasTravel else { return nil }
             let highest = pane.top(height: 100, stackHeight: stackHeight)
             let lowest = pane.top(height: 0, stackHeight: stackHeight)
             if top > lowest + 0.5 { return up ? 0 : nil }
@@ -223,12 +226,30 @@ final class SubtitleStackMeasurement: @unchecked Sendable {
         placement.y ?? settled?.height ?? placement.height
     }
 
-    /// The height to store when a stepper that shows ``height(of:)`` asks for
-    /// `value`. Nil when the text has no room to move.
+    /// `placement` at the height its text is drawn at, for a preview that
+    /// cannot tell how high a preset is in the player.
+    @MainActor
+    func drawn(_ placement: SubtitlePlacement) -> SubtitlePlacement {
+        var place = placement.place
+        place.y = height(of: placement)
+        return SubtitlePlacement(preset: placement.preset, place: place)
+    }
+
+    /// Whether the text has room to go up or down.
+    @MainActor var hasTravel: Bool { settled?.hasTravel ?? true }
+
+    /// The height to store when a control that shows ``height(of:)`` asks for
+    /// `value`. Nil when that is what a preset already shows, or the text has
+    /// no room to move.
     func height(steppingTo value: Int, from placement: SubtitlePlacement) -> Int? {
         guard let current else { return value }
-        guard placement.y == nil else { return current.pane.travel(current.stackHeight) > 0 ? value : nil }
-        return current.stepped(up: value > current.height)
+        guard current.hasTravel else { return nil }
+        guard placement.y == nil else { return value }
+        switch value - current.height {
+        case 0: return nil
+        case -1, 1: return current.stepped(up: value > current.height)
+        default: return value
+        }
     }
 }
 

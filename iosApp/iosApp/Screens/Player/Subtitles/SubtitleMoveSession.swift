@@ -101,8 +101,9 @@ final class SubtitleMoveSession {
         let height = start.measured.pane.height(
             top: start.measured.top + translation.height, stackHeight: start.measured.stackHeight
         )
-        // A stack that fills the room has one height, which says nothing.
-        let hasTravel = start.measured.pane.travel(start.measured.stackHeight) > 0
+        // A stack that fills the room, from the start or since it wrapped, has
+        // one height, which says nothing.
+        let hasTravel = start.measured.hasTravel && measured.hasTravel
         settings.updateSubtitlePlace { place in
             if dragChangesHeight, hasTravel { place.y = height }
             if dragChangesShift { place.x = abs(shift) <= Self.snapDistance ? 0 : shift }
