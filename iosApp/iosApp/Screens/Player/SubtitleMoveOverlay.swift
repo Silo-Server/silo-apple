@@ -148,6 +148,17 @@ struct SubtitleMoveSupervision: ViewModifier {
     }
 }
 
+/// Says outside the player that a change of the place could not be saved.
+struct SubtitlePlaceFailureAlert: ViewModifier {
+    @State private var isPresented = false
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: PlayerSettings.shared.subtitlePlaceFailures) { _, _ in isPresented = true }
+            .alert(Text(PlayerSettings.shared.subtitlePlaceFailureMessage), isPresented: $isPresented) {}
+    }
+}
+
 /// The arrows, the current place, Reset and Done. A television only names the
 /// remote's buttons.
 struct SubtitleMoveBar: View {
@@ -246,7 +257,6 @@ struct SubtitleMoveBar: View {
 
     private var resetButton: some View {
         Button(.playerSubtitlesMoveReset) { session.reset() }
-            .disabled(!session.placement.isMoved)
             .frame(minHeight: 44)
     }
 

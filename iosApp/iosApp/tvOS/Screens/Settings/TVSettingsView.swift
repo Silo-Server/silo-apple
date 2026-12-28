@@ -496,6 +496,7 @@ struct TVSettingsView: View {
             }
             .frame(maxHeight: .infinity, alignment: .top)
         }
+        .modifier(SubtitlePlaceFailureAlert())
         .id(TVSettingsCategory.subtitles)
         .transition(.opacity)
     }

@@ -290,7 +290,7 @@ struct PlayerSettingsSheet: View {
                 SubtitleAppearancePreview(
                     appearance: viewModel.settings.effectiveSubtitleAppearance,
                     brightnessPercent: viewModel.activeSubtitleBrightness,
-                    placement: viewModel.subtitlePlacement
+                    placement: subtitleMeasurement.drawn(viewModel.subtitlePlacement)
                 )
                 .listRowInsets(EdgeInsets())
             } footer: {
@@ -417,7 +417,7 @@ struct PlayerSettingsSheet: View {
             // Live captions have presets only.
             if viewModel.settings.offersSubtitlePlace, !viewModel.isLiveChannelPlayback {
                 placeSection
-                    .disabled(matchesSystem || viewModel.subtitlesOnlyFollowPreset)
+                    .disabled(matchesSystem || viewModel.subtitleMoveAvailability.reason != nil)
             }
         }
         .navigationTitle(Text(.playerSubtitlesAppearanceTitle))
@@ -443,6 +443,7 @@ struct PlayerSettingsSheet: View {
                 step: 1,
                 display: { LocaleFormat.integer($0) }
             )
+            .disabled(!subtitleMeasurement.hasTravel)
             RangeSpinner(
                 title: .playerSubtitlesMoveHorizontal,
                 value: Binding(
@@ -454,9 +455,8 @@ struct PlayerSettingsSheet: View {
                 display: { SubtitlePlacement.shiftLabel($0) }
             )
             Button(.playerSubtitlesMoveReset) { viewModel.settings.resetSubtitlePlace() }
-                .disabled(!placement.isMoved)
         } footer: {
-            Text(viewModel.subtitlesOnlyFollowPreset ? .playerSubtitlesMoveUnavailableImage : .playerSubtitlesMoveDeviceNote)
+            Text(viewModel.subtitleMoveAvailability.reason ?? .playerSubtitlesMoveDeviceNote)
         }
     }
 

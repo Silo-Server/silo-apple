@@ -73,6 +73,7 @@ struct SubtitleSettingsView: View {
         } message: {
             Text(.settingsSubtitlesResetStyleMessage)
         }
+        .modifier(SubtitlePlaceFailureAlert())
     }
 
     // MARK: - Sticky Preview Header
@@ -300,18 +301,28 @@ struct SubtitleSettingsView: View {
 
                 TheatreGlassSegmentedRow(
                     title: .settingsSubtitlesPosition,
-                    subtitle: viewModel.chosenSubtitlePreset == nil ? .playerSubtitlesMoveMoved : nil,
                     options: SubtitlePositionPreset.allCases.map {
-                        TheatreGlassSegmentedOption(id: Optional($0), label: $0.labelResource)
+                        TheatreGlassSegmentedOption(id: $0.rawValue, label: $0.labelResource)
                     },
                     selection: Binding(
-                        get: { viewModel.chosenSubtitlePreset },
-                        set: { preset in
-                            guard let preset else { return }
+                        get: { viewModel.chosenSubtitlePreset?.rawValue ?? "" },
+                        set: { value in
+                            guard let preset = SubtitlePositionPreset(rawValue: value) else { return }
                             Task { await viewModel.setSubtitlePreset(preset) }
                         }
                     )
                 )
+                // Beside the title: a line of its own would push the steppers
+                // from under the finger that taps them.
+                .overlay(alignment: .topTrailing) {
+                    if viewModel.chosenSubtitlePreset == nil {
+                        Text(.playerSubtitlesMoveMoved)
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(Color.siloSettingsTextSecondary)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 12)
+                    }
+                }
 
                 if viewModel.offersSubtitlePlace { placeRows }
             }
@@ -333,6 +344,7 @@ struct SubtitleSettingsView: View {
             guard let height = previewMeasurement.height(steppingTo: value, from: placement) else { return }
             viewModel.updateSubtitlePlace { $0.y = height }
         }
+        .disabled(!previewMeasurement.hasTravel)
 
         TheatreGlassDivider()
 
@@ -350,7 +362,6 @@ struct SubtitleSettingsView: View {
         TheatreGlassActionRow(title: .playerSubtitlesMoveReset, subtitle: .playerSubtitlesMoveDeviceNote) {
             viewModel.resetSubtitlePlace()
         }
-        .disabled(!placement.isMoved)
     }
 
     // MARK: - Brightness (rev 32+)

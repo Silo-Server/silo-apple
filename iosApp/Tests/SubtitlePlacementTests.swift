@@ -582,6 +582,21 @@ final class SubtitleMoveSessionTests: XCTestCase {
         }
     }
 
+    /// What counts as this device's own value follows the place: a preset ends
+    /// it at once, and a read that failed does not.
+    func testAPresetEndsThisDevicesOwnPlaceAndAFailedReadDoesNot() async throws {
+        let harness = try await movableHarness()
+        harness.transport.effective = [Self.stored(SubtitlePlace(y: 60))]
+        await harness.settings.refreshFromServer()
+        XCTAssertTrue(harness.settings.deviceOverriddenKeys.contains(.playerSubtitlePlace))
+        harness.transport.effective = []
+        await harness.settings.refreshFromServer()
+        XCTAssertEqual(harness.settings.subtitlePlace, SubtitlePlace(y: 60))
+        XCTAssertTrue(harness.settings.deviceOverriddenKeys.contains(.playerSubtitlePlace), "no row, so unknown")
+        harness.settings.stageSubtitlePreset(.top)
+        XCTAssertFalse(harness.settings.deviceOverriddenKeys.contains(.playerSubtitlePlace))
+    }
+
     func testAStyleChangeOrResetKeepsThePlace() async throws {
         let harness = try await movableHarness()
         harness.settings.move(y: 60)
@@ -607,21 +622,6 @@ final class SubtitleMoveSessionTests: XCTestCase {
         harness.settings.stageSubtitlePreset(.top)
         // The one being sent fails, and would be sent again by itself.
         harness.transport.failNextWrites(1, with: .transport(description: "offline"))
-    /// What counts as this device's own value follows the place: a preset ends
-    /// it at once, and a read that failed does not.
-    func testAPresetEndsThisDevicesOwnPlaceAndAFailedReadDoesNot() async throws {
-        let harness = try await movableHarness()
-        harness.transport.effective = [Self.stored(SubtitlePlace(y: 60))]
-        await harness.settings.refreshFromServer()
-        XCTAssertTrue(harness.settings.deviceOverriddenKeys.contains(.playerSubtitlePlace))
-        harness.transport.effective = []
-        await harness.settings.refreshFromServer()
-        XCTAssertEqual(harness.settings.subtitlePlace, SubtitlePlace(y: 60))
-        XCTAssertTrue(harness.settings.deviceOverriddenKeys.contains(.playerSubtitlePlace), "no row, so unknown")
-        harness.settings.stageSubtitlePreset(.top)
-        XCTAssertFalse(harness.settings.deviceOverriddenKeys.contains(.playerSubtitlePlace))
-    }
-
         await harness.transport.writeGate.release()
         await flush.value
         await harness.settings.flushPendingDeviceSettings()
@@ -647,31 +647,6 @@ final class SubtitleMoveSessionTests: XCTestCase {
         XCTAssertEqual(harness.settings.subtitleAppearance.position, .top)
     }
 
-    /// A style change made while a preset is being saved takes over its clear
-    /// in case it fails. It must not clear a move made after it.
-    func testAStyleChangeDuringAPresetDoesNotClearANewerMove() async throws {
-        let harness = try await movableHarness()
-        await harness.transport.writeGate.block()
-        harness.settings.stageSubtitlePreset(.top)
-        let flush = Task { await harness.settings.flushPendingDeviceSettings() }
-        await harness.transport.writeGate.waitUntilEntered()
-        var small = harness.settings.subtitleAppearance
-        small.fontSize = .small
-        harness.settings.stageSubtitleAppearance(small)
-        harness.settings.move(y: 40)
-        await harness.transport.writeGate.release()
-        await flush.value
-        await harness.settings.flushPendingDeviceSettings()
-        XCTAssertEqual(harness.transport.requests().last, "put player.subtitle_place")
-        XCTAssertEqual(harness.settings.subtitlePlace, SubtitlePlace(y: 40))
-    }
-
-    func testARefusedPresetKeepsBothOldValues() async throws {
-        let harness = try await movableHarness()
-        var stored = SubtitleAppearance.default
-        stored.position = .lowerThird
-        harness.transport.effective = [Self.stored(SubtitlePlace(x: 3, y: 30)), .init(
-            key: SettingKey.playbackSubtitleAppearance.rawValue, value: try .encoding(stored),
     private static let placeClear = SettingValueChange(key: .playerSubtitlePlace, scope: .profileDevice, value: nil)
 
     /// Both made before anything is sent: the preset takes its clear along,
@@ -779,6 +754,31 @@ final class SubtitleMoveSessionTests: XCTestCase {
         XCTAssertEqual(harness.settings.subtitlePlaceFailureMessage.key, LocalizedStringResource.playerSubtitlesMoveClearFailed.key)
     }
 
+    /// A style change made while a preset is being saved takes over its clear
+    /// in case it fails. It must not clear a move made after it.
+    func testAStyleChangeDuringAPresetDoesNotClearANewerMove() async throws {
+        let harness = try await movableHarness()
+        await harness.transport.writeGate.block()
+        harness.settings.stageSubtitlePreset(.top)
+        let flush = Task { await harness.settings.flushPendingDeviceSettings() }
+        await harness.transport.writeGate.waitUntilEntered()
+        var small = harness.settings.subtitleAppearance
+        small.fontSize = .small
+        harness.settings.stageSubtitleAppearance(small)
+        harness.settings.move(y: 40)
+        await harness.transport.writeGate.release()
+        await flush.value
+        await harness.settings.flushPendingDeviceSettings()
+        XCTAssertEqual(harness.transport.requests().last, "put player.subtitle_place")
+        XCTAssertEqual(harness.settings.subtitlePlace, SubtitlePlace(y: 40))
+    }
+
+    func testARefusedPresetKeepsBothOldValues() async throws {
+        let harness = try await movableHarness()
+        var stored = SubtitleAppearance.default
+        stored.position = .lowerThird
+        harness.transport.effective = [Self.stored(SubtitlePlace(x: 3, y: 30)), .init(
+            key: SettingKey.playbackSubtitleAppearance.rawValue, value: try .encoding(stored),
             source: .scope(.profile), scope: .profile
         )]
         await harness.settings.refreshFromServer()
@@ -1027,9 +1027,82 @@ final class SubtitleMoveSessionTests: XCTestCase {
         }
     }
 
+    /// The server can hold an empty place, which shows as not moved. Reset
+    /// looks and works the same then, and removes it.
+    func testResetIsOfferedForAnEmptyStoredPlace() async throws {
+        let harness = try await movableHarness()
+        harness.transport.effective = [Self.stored(SubtitlePlace())]
+        await harness.settings.refreshFromServer()
+        let session = SubtitleMoveSession(settings: harness.settings)
+        XCTAssertFalse(session.placement.isMoved)
+        /// The bar's end, which holds Reset and Done, as its brightest pixel by column.
+        func end(of session: SubtitleMoveSession) throws -> [Int] {
+            let bar = try barPixels(of: session, width: 1000, textSize: .large)
+            let columns = (0..<1000).map { x in Int((0..<36).map { bar[$0 * 1000 + x] }.max() ?? 0) }
+            let last = try XCTUnwrap(columns.lastIndex { $0 > 60 }, "the buttons are drawn")
+            return Array(columns[(last - 140)...last])
+        }
+        let moved = try await movableHarness()
+        moved.settings.move(y: 40)
+        let largest = zip(try end(of: session), try end(of: SubtitleMoveSession(settings: moved.settings))).map { abs($0 - $1) }.max()
+        XCTAssertLessThan(try XCTUnwrap(largest), 10, "Reset looks as it does for moved text")
+
+        harness.settings.resetSubtitlePlace()
+        await harness.settings.flushPendingDeviceSettings()
+        XCTAssertEqual(harness.transport.requests(), ["delete player.subtitle_place"])
+    }
+
+    /// The steppers of the player's Appearance page change text that can be
+    /// moved, or that comes back later, and not a track with its own places.
+    func testTheAppearancePageStepsOnlyTextThatCanMove() async throws {
+        let harness = try await movableHarness()
+        for (codec, selected, enabled) in [("subrip", 7, true), ("subrip", nil, true), ("dvb_teletext", 7, false)]
+            as [(String, Int64?, Bool)] {
+            let player = PlayerViewModel(settings: harness.settings)
+            defer { player.cleanup() }
+            player.subtitleTracks = [track(codec)]
+            player.selectedSubtitleId = selected
+            let window = try makeTestWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 2400))
+            window.rootViewController = UIHostingController(
+                rootView: PlayerSettingsSheet(viewModel: player, sleepTimer: player.sleepTimer)
+            )
+            window.isHidden = false
+            defer { window.isHidden = true; window.rootViewController = nil }
+            func all<V: UIView>(_: V.Type, in view: UIView) -> [V] {
+                (view as? V).map { [$0] } ?? view.subviews.flatMap { all(V.self, in: $0) }
+            }
+            try await waitUntil("the sheet's list") { all(UICollectionView.self, in: window).first?.numberOfSections ?? 0 > 2 }
+            let list = try XCTUnwrap(all(UICollectionView.self, in: window).first)
+            let before = Set(all(UIStepper.self, in: window).map(ObjectIdentifier.init))
+            let link = IndexPath(item: 0, section: 2)
+            list.delegate?.collectionView?(list, didSelectItemAt: link)
+            list.delegate?.collectionView?(list, performPrimaryActionForItemAt: link)
+            func steppers() -> [UIStepper] {
+                all(UIStepper.self, in: window).filter { !before.contains(ObjectIdentifier($0)) }
+            }
+            try await waitUntil("the page's steppers") { steppers().count >= 2 }
+            let place = steppers().sorted { $0.convert(CGPoint.zero, to: window).y < $1.convert(CGPoint.zero, to: window).y }.suffix(2)
+            try await waitUntil("\(codec) \(String(describing: selected))") { place.allSatisfy { $0.isEnabled == enabled } }
+            guard enabled else { continue }
+            // Text as high as its room has one height, and still moves sideways.
+            try await waitUntil("the page's measurement") { player.subtitlePanelMeasurement != nil }
+            player.subtitlePanelMeasurement?.record(.init(
+                pane: SubtitlePane(player: CGSize(width: 390, height: 219)), stackHeight: 400, top: 0
+            ))
+            try await waitUntil("no way up or down") { place.map(\.isEnabled) == [false, true] }
+        }
+    }
+
     /// Where the drawn left arrow starts: the first white in the bar's top
     /// row, which begins with the arrows in every layout.
     private func leftArrow(of session: SubtitleMoveSession, width: CGFloat, textSize: DynamicTypeSize) throws -> CGFloat {
+        let pixels = try barPixels(of: session, width: width, textSize: textSize)
+        let column = (0..<Int(width)).first { x in (0..<36).contains { pixels[$0 * Int(width) + x] > 200 } }
+        return CGFloat(try XCTUnwrap(column, "the bar draws its arrows"))
+    }
+
+    /// The gray levels of 36 rows through the bar's first row of buttons.
+    private func barPixels(of session: SubtitleMoveSession, width: CGFloat, textSize: DynamicTypeSize) throws -> [UInt8] {
         let window = try makeTestWindow(frame: CGRect(x: 0, y: 0, width: width, height: 400))
         window.rootViewController = UIHostingController(rootView: SubtitleMoveBar(session: session, onDone: {})
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -1052,10 +1125,7 @@ final class SubtitleMoveSessionTests: XCTestCase {
             bytesPerRow: Int(row.width), space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
         ))
         context.draw(try XCTUnwrap(image.cgImage), in: CGRect(origin: .zero, size: row.size))
-        let column = (0..<Int(row.width)).first { x in
-            (0..<Int(row.height)).contains { pixels[$0 * Int(row.width) + x] > 200 }
-        }
-        return CGFloat(try XCTUnwrap(column, "the bar draws its arrows"))
+        return pixels
     }
     #endif
 
