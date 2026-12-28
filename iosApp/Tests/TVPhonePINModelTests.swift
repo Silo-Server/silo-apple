@@ -105,6 +105,22 @@ final class TVPhonePINModelTests: XCTestCase {
         try await waitUntil("a replacement") { self.api.started.values.count == 2 }
     }
 
+    /// The code runs out while the server leaves a poll unanswered.
+    func testAHangingPollEndsWithTheCode() async throws {
+        let gate = StubURLProtocol.Gate()
+        api.lateApproval = (request: "r1", gate: gate)
+        let model = start(lifetime: .milliseconds(400))
+        try await waitUntil("the announcement") { self.announcer.current == "r1 srv-1" }
+        try await waitUntil("a replacement") { model.link == "https://tv.example/unlock#secret-2" }
+        XCTAssertNotEqual(announcer.current, "r1 srv-1")
+        try await waitUntil("the withdrawal") { self.api.canceled.values.first == "r1" }
+        // Only now does the server approve the first request.
+        await gate.open()
+        let polls = api.polls.values.count
+        try await waitUntil("more polls") { self.api.polls.values.count > polls + 3 }
+        XCTAssertEqual(tokens, [])
+    }
+
     func testStartFailuresBackOffAndRecover() async throws {
         api.startError = URLError(.cannotConnectToHost)
         let model = start()
@@ -293,6 +309,8 @@ private final class FakeRequests: TVPhonePINRequesting, @unchecked Sendable {
     var startError: (any Error)?
     var startGate: StubURLProtocol.Gate?
     var pollGate: StubURLProtocol.Gate?
+    /// This request's poll hangs until the gate opens, then says approved.
+    var lateApproval: (request: String, gate: StubURLProtocol.Gate)?
     let startAttempts = Recorder<String>()
     let started = Recorder<String>()
     let polls = Recorder<String>()
@@ -323,6 +341,10 @@ private final class FakeRequests: TVPhonePINRequesting, @unchecked Sendable {
     func poll(_ request: TVPhonePINRequest) async throws -> PINRequestState {
         polls.add(request.started.id)
         await pollGate?.wait()
+        if let lateApproval, lateApproval.request == request.started.id {
+            await lateApproval.gate.wait()
+            return .init(status: "approved", pollAfter: 2, profileToken: "late")
+        }
         return try lock.withLock { try state.get() }
     }
 

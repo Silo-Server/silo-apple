@@ -200,11 +200,12 @@ final class TVPhonePINModel {
         let deadline = clock.now + timing.lifetime(request.started.expiresIn)
         var wait = request.started.pollAfter
         while clock.now < deadline {
-            try? await Task.sleep(for: timing.poll(wait))
+            try? await Task.sleep(until: min(clock.now + timing.poll(wait), deadline), clock: clock)
             guard !Task.isCancelled else { return .closed }
             do {
-                let state = try await api.poll(request)
+                let answer = try await poll(request, until: deadline)
                 guard !Task.isCancelled else { return .closed }
+                guard let state = answer else { return .ended }
                 wait = state.pollAfter ?? wait
                 switch state.status {
                 case "pending": continue
@@ -221,6 +222,25 @@ final class TVPhonePINModel {
             }
         }
         return .ended
+    }
+
+    /// Nil at the deadline, however long the server takes: the code is over
+    /// then, and what an abandoned poll still answers is dropped.
+    private func poll(_ request: TVPhonePINRequest,
+                      until deadline: ContinuousClock.Instant) async throws -> PINRequestState? {
+        let (answers, answer) = AsyncStream.makeStream(of: Result<PINRequestState?, any Error>.self)
+        let poll = Task { [api] in
+            do { answer.yield(.success(try await api.poll(request))) } catch { answer.yield(.failure(error)) }
+        }
+        let expiry = Task {
+            try await Task.sleep(until: deadline, clock: .continuous)
+            answer.yield(.success(nil))
+        }
+        defer {
+            poll.cancel()
+            expiry.cancel()
+        }
+        return try await answers.first { _ in true }?.get()
     }
 
     private func pause(_ retry: inout Duration) async {
