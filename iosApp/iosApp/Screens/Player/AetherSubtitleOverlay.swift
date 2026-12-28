@@ -101,9 +101,11 @@ struct AetherSubtitleOverlay: View {
             let liveSecondary = activeLiveCues(liveSecondaryCursor, in: liveSecondaryCues)
             let primaryIsPlaced = primaryIsFixed
                 || primaryBlock == nil && livePrimary.isEmpty && primaryCues.contains(where: SubtitleCueStack.isPlaced)
-            // One layout for all other text, or the second language would jump
-            // whenever moving starts or ends.
-            let drawsStack = !primaryIsPlaced
+            let primaryText = [primaryBlock].compactMap(\.self)
+                + livePrimary.map { styledPlainText($0.text, style: style, videoRect: textRect) }
+            let secondaryText = [secondaryBlock].compactMap(\.self)
+                + liveSecondary.map { styledPlainText($0.text, style: style, videoRect: textRect) }
+            let hasText = !primaryText.isEmpty || !secondaryText.isEmpty
             ZStack {
                 if assSubtitles.handlesCurrentTrack {
                     ASSSubtitleLayer(
@@ -114,34 +116,26 @@ struct AetherSubtitleOverlay: View {
                     )
                 }
                 ZStack {
-                    cueLayer(primaryCues, block: drawsStack ? nil : primaryBlock,
-                             style: style, videoRect: videoRect, textRect: textRect, secondary: false,
-                             bottomClearance: clearance)
-                    cueLayer(secondaryCues, block: drawsStack ? nil : secondaryBlock,
-                             style: style, videoRect: videoRect, textRect: textRect, secondary: true,
-                             bottomClearance: clearance)
-                    if drawsStack {
-                        let hasText = primaryBlock != nil || secondaryBlock != nil
-                            || !livePrimary.isEmpty || !liveSecondary.isEmpty
-                        if hasText || measurement != nil {
-                            textStack(
-                                primary: [primaryBlock].compactMap(\.self)
-                                    + livePrimary.map { styledPlainText($0.text, style: style, videoRect: textRect) },
-                                secondary: [secondaryBlock].compactMap(\.self)
-                                    + liveSecondary.map { styledPlainText($0.text, style: style, videoRect: textRect) },
-                                placement: placement, style: style, textRect: textRect, surface: geometry.size,
-                                showsSample: isMoving && !secondaryCues.contains(where: SubtitleCueStack.isPlaced)
-                            )
-                        }
-                    } else {
-                        if measurement != nil {
-                            textStack(primary: [], secondary: [], placement: placement, style: style,
-                                       textRect: textRect, surface: geometry.size, showsSample: false)
-                        }
-                        liveCueLayer(livePrimary, style: style, videoRect: textRect, secondary: false,
-                                     bottomClearance: clearance)
-                        liveCueLayer(liveSecondary, style: style, videoRect: textRect, secondary: true,
-                                     bottomClearance: clearance)
+                    placedCues(primaryCues, style: style, videoRect: videoRect, textRect: textRect, secondary: false,
+                               bottomClearance: clearance)
+                    placedCues(secondaryCues, style: style, videoRect: videoRect, textRect: textRect, secondary: true,
+                               bottomClearance: clearance)
+                    if hasText, primaryIsPlaced {
+                        // Beside a line with a place of its own, the rest keeps
+                        // the preset's, where it does not cover it.
+                        textStack(primary: primaryText, secondary: secondaryText,
+                                  placement: SubtitlePlacement(preset: placement.preset), style: style,
+                                  textRect: textRect, surface: geometry.size)
+                    }
+                    if measurement != nil || hasText && !primaryIsPlaced {
+                        textStack(
+                            primary: primaryIsPlaced ? [] : primaryText,
+                            secondary: primaryIsPlaced ? [] : secondaryText,
+                            placement: placement, style: style, textRect: textRect, surface: geometry.size,
+                            measurement: measurement, isMoving: isMoving,
+                            showsSample: isMoving && !primaryIsPlaced
+                                && !secondaryCues.contains(where: SubtitleCueStack.isPlaced)
+                        )
                     }
                 }
                 .subtitleBrightnessDimming(brightnessPercent)
@@ -229,7 +223,9 @@ struct AetherSubtitleOverlay: View {
         style: AetherSubtitleRenderStyle,
         textRect: CGRect,
         surface: CGSize,
-        showsSample: Bool
+        measurement: SubtitleStackMeasurement? = nil,
+        isMoving: Bool = false,
+        showsSample: Bool = false
     ) -> some View {
         let usesSample = measurement != nil && primary.isEmpty && secondary.isEmpty
         let primary = usesSample
@@ -267,33 +263,11 @@ struct AetherSubtitleOverlay: View {
         .environment(\.layoutDirection, .leftToRight)
     }
 
-    @ViewBuilder
-    private func liveCueLayer(
-        _ cues: [LiveSubtitleCue],
-        style: AetherSubtitleRenderStyle,
-        videoRect: CGRect,
-        secondary: Bool,
-        bottomClearance: CGFloat
-    ) -> some View {
-        ForEach(cues) { cue in
-            positionedText(
-                styledPlainText(cue.text, style: style, videoRect: videoRect),
-                placement: nil,
-                style: style,
-                videoRect: videoRect,
-                secondary: secondary,
-                bottomClearance: bottomClearance
-            )
-        }
-    }
-
     /// Bitmap cues and text with an authored position are placed on the
-    /// picture, at `videoRect`. Other text is laid out in `textRect`. Text
-    /// with no placement of its own is drawn as `block`.
-    @ViewBuilder
-    private func cueLayer(
+    /// picture, at `videoRect`. Text with only an authored alignment is laid
+    /// out in `textRect`.
+    private func placedCues(
         _ cues: [SubtitleCue],
-        block: Text?,
         style: AetherSubtitleRenderStyle,
         videoRect: CGRect,
         textRect: CGRect,
@@ -319,10 +293,6 @@ struct AetherSubtitleOverlay: View {
                     bottomClearance: bottomClearance
                 )
             }
-        }
-        if let block {
-            positionedText(block, placement: nil, style: style, videoRect: textRect, secondary: secondary,
-                           bottomClearance: bottomClearance)
         }
     }
 
