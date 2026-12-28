@@ -800,6 +800,21 @@ final class PlayerSettingsFlushTests: XCTestCase {
                        "a 404 on delete means the reset already happened")
     }
 
+    /// The cleared value is not what a refused change goes back to.
+    func testAChangeRefusedAfterARepeatedClearGoesBackToTheProfile() async throws {
+        let transport = FakeSettingsTransport()
+        transport.failNextDeletes(1, with: .noValueAtScope)
+        let flusher = PlayerSettingsFlusher(transport: transport, debounce: .seconds(30))
+        flusher.noteBaseline(of: .playerPlaybackSpeed, profile: .double(1), device: .double(2))
+        flusher.enqueueDelete(.playerPlaybackSpeed)
+        await flusher.flushNow()
+
+        transport.failNextWrites(1, with: .invalidValue(message: "refused"))
+        flusher.enqueue(.playerPlaybackSpeed, value: .double(3))
+        await flusher.flushNow()
+        XCTAssertEqual(flusher.takeRollbacks(of: .playerPlaybackSpeed), [.profileDevice: .double(1)])
+    }
+
     func testAnOldServerSettlesADeleteInsteadOfReplayingItAfterUpgrade() async throws {
         let transport = FakeSettingsTransport()
         transport.failNextDeletes(1, with: .serverUpgradeRequired)

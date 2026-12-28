@@ -1722,8 +1722,13 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
                         return .settled
                     }
                 }
-                try await transport.deleteValue(key: key, scope: write.scope, profileId: write.profileId,
-                                                scopeIdentifier: write.scopeIdentifier)
+                do {
+                    try await transport.deleteValue(key: key, scope: write.scope, profileId: write.profileId,
+                                                    scopeIdentifier: write.scopeIdentifier)
+                } catch SettingsAPIError.noValueAtScope {
+                    // Nothing stored at this scope, so the clear is already true: an
+                    // earlier attempt landed even if its response did not.
+                }
                 recordAnswer(key, of: write) { $0.confirm(nil, at: write.scope) }
             }
             return .settled
@@ -1763,10 +1768,6 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
     ) -> FlushOutcome {
         if case .delete = write.operation {
             switch error {
-            case .noValueAtScope:
-                // Nothing stored at this scope, so the clear is already true: an
-                // earlier attempt landed even if its response did not.
-                return .settled
             case .serverUpgradeRequired:
                 // A server with no canonical settings API cannot hold a row at
                 // this scope. Locally resetting is therefore final; retaining

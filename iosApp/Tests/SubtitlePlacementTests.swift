@@ -756,6 +756,23 @@ final class SubtitleMoveSessionTests: XCTestCase {
         XCTAssertEqual(harness.settings.subtitlePlacementFailures, 0)
     }
 
+    /// The next step is sideways and comes before the settings heard that the
+    /// height was refused.
+    func testASidewaysStepDoesNotKeepARefusedHeight() async throws {
+        let harness = try await movableHarness()
+        harness.transport.failNextWrites(1, with: Self.refusal)
+        harness.settings.stageSubtitlePlacement(SubtitlePlacement(preset: .bottom, x: 0, y: 60))
+        // Holds the main actor while the queue sends the move by itself.
+        let deadline = Date.now.addingTimeInterval(5)
+        while harness.transport.writes().isEmpty, .now < deadline { usleep(10_000) }
+        usleep(200_000)
+        XCTAssertEqual(harness.settings.subtitleAppearance.placement.y, 60, "the refusal is not handled yet")
+
+        harness.settings.updateSubtitlePlacement { $0.setShift(5) }
+        XCTAssertNil(harness.settings.subtitleAppearance.placement.y)
+        XCTAssertEqual(harness.settings.subtitleAppearance.placement.shift, 5)
+    }
+
     /// A move is refused while a newer one waits, and the viewer then drops
     /// the newer one, which could not be sent, for the server's place.
     func testADiscardedMoveTakesAnEarlierRefusalWithIt() async throws {

@@ -1549,6 +1549,8 @@ final class PlayerSettings {
 
     @MainActor
     func updateSubtitlePlacement(_ mutate: (inout SubtitlePlacement) -> Void) {
+        // Before the read, or the axis left alone would keep a refused place.
+        rollBackRefusedSubtitlePlacement()
         var next = subtitleAppearance.placement
         mutate(&next)
         stageSubtitlePlacement(next)
