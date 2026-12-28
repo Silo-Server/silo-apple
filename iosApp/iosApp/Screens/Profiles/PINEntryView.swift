@@ -291,6 +291,7 @@ struct PINEntryView: View {
         // ignore presses while the PIN is checked.
         #if !os(tvOS)
         .disabled(isVerifying || isKeypadDisabled)
+        .opacity(isKeypadDisabled ? 0.4 : 1)
         #endif
     }
 
