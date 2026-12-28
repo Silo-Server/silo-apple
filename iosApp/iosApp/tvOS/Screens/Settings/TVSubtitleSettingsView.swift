@@ -105,10 +105,7 @@ struct TVSubtitleSettingsPane: View {
     private func chooseMode(_ mode: SubtitleMode) async {
         let declined = declinedLanguage
         declinedLanguage = false
-        guard await viewModel.prefs.needsSubtitleLanguage(for: mode) else {
-            await viewModel.prefs.setSubtitleMode(mode.rawValue)
-            return
-        }
+        guard await viewModel.prefs.chooseSubtitleMode(mode) else { return }
         guard !declined else {
             await viewModel.prefs.setSubtitleMode(SubtitleMode.off.rawValue)
             return

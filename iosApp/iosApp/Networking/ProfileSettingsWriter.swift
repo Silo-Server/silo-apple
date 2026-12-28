@@ -97,12 +97,14 @@ final class SiloProfileSettingsTransport: ProfileSettingsTransport {
     /// Through the profile, whose update is one transaction on every server;
     /// the settings batch is too new to rely on.
     func putAlwaysOnSubtitles(language: String, profileId: String?, requestIdentity: HTTPRequestIdentity?) async throws {
-        guard let requestIdentity, let profileId,
-              await HTTPRequestIdentity.activeProfile() == requestIdentity else { throw SettingsAPIError.ownerChanged }
-        try await api.updateProfile(
-            profileId: profileId,
-            body: UpdateProfileBody(subtitleLanguage: language, subtitleMode: SubtitleMode.always.rawValue)
-        )
+        // The sign-in checked here is the one the request is sent with, so a
+        // switch in between can't redirect it to a profile with the same id.
+        guard let requestIdentity, let profileId, let auth = await api.captureOrdinaryRequestAuth(),
+              APIv2Client.requestIdentity(auth, profile: profileId) == requestIdentity else {
+            throw SettingsAPIError.ownerChanged
+        }
+        let body = UpdateProfileBody(subtitleLanguage: language, subtitleMode: SubtitleMode.always.rawValue)
+        _ = try await api.apiV2Client.updateProfile(id: profileId, patch: body.asAPIv2Patch, auth: auth)
     }
 
     func deleteDeviceValue(

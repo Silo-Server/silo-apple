@@ -131,11 +131,7 @@ struct SubtitleSettingsView: View {
                     get: { SubtitleMode(rawValue: viewModel.prefs.subtitleMode) ?? .auto },
                     set: { mode in
                         Task {
-                            if await viewModel.prefs.needsSubtitleLanguage(for: mode) {
-                                asksForLanguage = true
-                            } else {
-                                await viewModel.prefs.setSubtitleMode(mode.rawValue)
-                            }
+                            if await viewModel.prefs.chooseSubtitleMode(mode) { asksForLanguage = true }
                         }
                     }
                 )
