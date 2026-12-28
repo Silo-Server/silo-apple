@@ -935,6 +935,8 @@ struct ContentView: View {
     ///   (Siri's in-app search; see `SiriSearchLink`)
     /// - `silo://cast?host=…&port=…&id=…` — connect the remote to the Roku
     ///   whose pairing code was scanned (iOS; see `SiloControlPairingLink`)
+    /// - `silo://pin?server=…&url=…&code=…` — enter a profile's PIN for a
+    ///   waiting TV (iOS; see `PhonePINLink`)
     ///
     /// If the auth state isn't ready yet, the link is queued in
     /// `pendingDeepLink` until startup commits its initial route.
@@ -1027,6 +1029,8 @@ struct ContentView: View {
         // older intent too. A newer approval link presents its own card.
         _ = router.takePendingDeviceApproval()
         deviceApprovalLink = nil
+        // So is a PIN link whose server is still being looked up.
+        phonePINLinkTask?.cancel()
         #endif
         playDeepLinkTask?.cancel()
         playDeepLinkTask = nil
@@ -1066,7 +1070,6 @@ struct ContentView: View {
         // A waiting TV's PIN request, from the server's PIN page. The code in
         // the link is the permission, so it needs no sign-in or profile.
         if let link = PhonePINLink(url: url) {
-            phonePINLinkTask?.cancel()
             phonePINLinkTask = Task { await PhonePINPresenter.open(link) }
             return
         }
