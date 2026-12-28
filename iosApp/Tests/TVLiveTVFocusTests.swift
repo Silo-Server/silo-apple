@@ -73,9 +73,9 @@ final class TVLiveTVFocusTests: XCTestCase {
         return max(0, index - limit / 2)
     }
 
-    private func makeStore() -> LiveTVStore {
+    private func makeStore(live: Bool = true) -> LiveTVStore {
         var service = LiveTVService.live
-        service.supportsLive = { true }
+        service.supportsLive = { live }
         service.firstPage = { LiveTVChannelList(items: Array(self.channels.prefix(40)), page: .init(hasMore: true), lineupRevision: "1") }
         service.channels = { LiveTVChannelList(items: self.channels, lineupRevision: "1") }
         service.collections = { _ in LiveTVCollectionList(items: [], lineupRevision: "1") }
@@ -339,28 +339,39 @@ final class TVLiveTVFocusTests: XCTestCase {
         }
     }
 
-    /// Right from the controls leads to the picture. It is no row of its own.
+    /// The picture is beside the controls, no row of its own. It takes no room
+    /// they need, with live channels or without.
     func testTheSmallPlayerIsTheLastControlOfTheRow() async throws {
-        for view in LiveTVGuideViewChoice.allCases {
-            let store = makeStore()
+        for (view, live) in [(LiveTVGuideViewChoice.fullGuide, true), (.onNow, true), (.fullGuide, false), (.onNow, false)] {
+            let place = "\(view), live channels: \(live)"
+            let store = makeStore(live: live)
             defer { store.reset() }
             store.selectTVView(view)
+            try show(Guide(store: store, shell: shell).ignoresSafeArea())
+            try await wait("\(place) opens in its list") { store.tvPlace != nil && self.focusFrame != nil }
+            try await Task.sleep(for: .milliseconds(900))
+            func lastControl(before edge: CGFloat) -> CGRect? {
+                let row: [CGRect] = targets.map(\.frame).filter { $0.height < 80 && $0.minY < 200 && $0.minX < edge }
+                return row.max { $0.maxX < $1.maxX }
+            }
+            let alone = try XCTUnwrap(lastControl(before: 1920), place)
+
             var playing = lineup[2]
-            playing.mode = "live"
+            if live { playing.mode = "live" }
             store.stream.tune(playing, store: store)
             store.stream.expanded = false
-            try show(Guide(store: store, shell: shell))
-            try await wait("\(view) opens in its list") { store.tvPlace != nil && self.focusFrame != nil }
             try await Task.sleep(for: .milliseconds(900))
-            let frames = targets.map(\.frame)
-            let controls = frames.filter { $0.height < 80 && $0.minY < 200 && $0.maxX < 1000 }
-            let last = try XCTUnwrap(controls.max { $0.maxX < $1.maxX }, "\(view)")
-            let picture = try XCTUnwrap(frames.first {
-                $0.minX > 1000 && $0.minY < 500 && abs($0.width / $0.height - 16 / 9) < 0.05
-            }, "\(view)")
-            XCTAssertGreaterThan(picture.minX, last.maxX, "\(view)")
-            XCTAssertLessThan(picture.minY, last.midY, "\(view): beside the controls, not below them")
-            XCTAssertEqual(frames.map(\.minY).min() ?? 0, last.minY, accuracy: 12, "\(view): the row stays in place")
+            let frames: [CGRect] = targets.map(\.frame)
+            let found: CGRect? = frames.first { (frame: CGRect) -> Bool in
+                let ratio: CGFloat = frame.width / frame.height
+                return frame.minX > 1000 && frame.minY < 500 && abs(ratio - 16 / 9) < 0.05
+            }
+            let picture = try XCTUnwrap(found, place)
+            let last = try XCTUnwrap(lastControl(before: picture.minX), place)
+            XCTAssertLessThan(last.maxX, picture.minX, "\(place): clear of the picture")
+            XCTAssertEqual(last.width, alone.width, accuracy: 2, "\(place): its label is not cut short")
+            XCTAssertLessThan(picture.minY, last.midY, "\(place): beside the controls, not below them")
+            XCTAssertEqual(frames.map(\.minY).min() ?? 0, last.minY, accuracy: 12, "\(place): the row stays in place")
         }
     }
 

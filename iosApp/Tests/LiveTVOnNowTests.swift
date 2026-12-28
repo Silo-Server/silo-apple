@@ -986,6 +986,27 @@ final class LiveTVOnNowTests: XCTestCase {
     }
 
     #if os(iOS) || os(tvOS)
+    /// Nothing else on screen shows the channel, so only the list's own row
+    /// can ask for the next program.
+    func testThePlayersListReadsAgainWhenAProgramInItEnds() async throws {
+        let server = Server()
+        let opening = scheduler.now
+        server.supportsLive = true
+        server.items = { [self.item("a", endsIn: 30, at: opening)] }
+        let store = await opened(server)
+        let window = try makeTestWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = UIHostingController(rootView: LiveTVChannelBrowser(store: store, channelID: "a", select: { _ in }))
+        window.isHidden = false
+        try await Task.sleep(for: .milliseconds(300))
+
+        let before = server.onNowQueries.count
+        scheduler.advance(by: 31)
+        await settle()
+        XCTAssertEqual(server.onNowQueries.count - before, 1)
+        window.isHidden = true
+        store.deactivate()
+    }
+
     /// The player's list counts its rows only with live channels, which can be
     /// switched on or off while it is up. A card behind it keeps its count.
     func testThePlayersListGivesBackOnlyTheRowsItCounted() async throws {

@@ -353,9 +353,12 @@ stops at the dock on the way, with its close button beside it. The dock is the l
 control of that row in both views: Right from the others leads to it, and Up from it to
 the top bar. Left returns to the control beside it in the guide, and to the card the
 viewer left in On Now. In the guide, what lies between the row and the list is
-disabled after Back until focus moves on (`steppedBackTo`), so Down returns to the
-channel the viewer left. Closing the dock returns there too. Choosing a view enters
-its list there.
+disabled after Back until focus moves on (`returnsToList`), so Down returns to the
+channel the viewer left. Closing the dock returns there too. Reached with Right instead,
+Down from the dock goes to the time button first. Choosing a view enters its list there.
+
+Beside the dock there is no room for Earlier, Now and Later in the row that servers
+without live channels show. While a channel plays they use the time button too.
 
 While a channel plays in the dock, Play/Pause on the page returns to it full
 screen, whatever has focus. Without one it opens the focused program's details.
