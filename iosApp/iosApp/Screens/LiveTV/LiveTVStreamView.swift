@@ -167,7 +167,6 @@ struct LiveTVDock: View {
     var large = false
     enum Target: Hashable { case expand, close }
     let focus: FocusState<Target?>.Binding
-    var onClose: (() -> Void)?
     private var stream: LiveTVStreamPlayer { store.stream }
 
     var body: some View {
@@ -225,10 +224,7 @@ struct LiveTVDock: View {
                 .buttonStyle(.siloFlat)
                 .focused(focus, equals: .expand)
                 .accessibilityLabel(Text(.tvChannelWatch(channel.displayName)))
-                Button {
-                    stream.stop()
-                    onClose?()
-                } label: { Image(systemName: "xmark") }
+                Button { stream.stop() } label: { Image(systemName: "xmark") }
                     .buttonBorderShape(.circle)
                     .focused(focus, equals: .close)
                     .accessibilityLabel(Text(.playerAudioClose))
