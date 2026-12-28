@@ -807,6 +807,29 @@ struct LiveTVChannelsLayout: ViewModifier {
     #endif
 }
 
+/// Counts a row as on screen with live channels, which can be switched on or
+/// off meanwhile. It gives back only what it counted.
+private struct CountedRow: ViewModifier {
+    private final class Count { var isOn = false }
+    let store: LiveTVStore
+    let id: String
+    @State private var count = Count()
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                guard store.usesLiveGuide, !count.isOn else { return }
+                count.isOn = true
+                store.noteOnNowCard(id, visible: true)
+            }
+            .onDisappear {
+                guard count.isOn else { return }
+                count.isOn = false
+                store.noteOnNowCard(id, visible: false)
+            }
+    }
+}
+
 /// One list for live and scheduled video, including a gap in the schedule.
 /// On a phone in portrait it sits below the picture and stays open after a tap.
 struct LiveTVChannelBrowser: View {
@@ -1137,9 +1160,8 @@ struct LiveTVChannelBrowser: View {
         .accessibilityAddTraits(playing ? .isSelected : [])
         .onAppear {
             guard store.usesLiveGuide else { return }
-            store.noteOnNowCard(item.id, visible: true)
             if store.onNow?.items.suffix(6).contains(where: { $0.id == item.id }) == true { store.loadMore(.onNow) }
         }
-        .onDisappear { if store.usesLiveGuide { store.noteOnNowCard(item.id, visible: false) } }
+        .modifier(CountedRow(store: store, id: item.id))
     }
 }
