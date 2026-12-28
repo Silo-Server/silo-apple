@@ -26,7 +26,8 @@ struct LiveTVRewind: Equatable {
     /// nothing is dropped before. Then the oldest goes as new comes. A lack of
     /// space can begin that sooner, with the first seconds already `dropped`.
     static func room(kept: Double, of length: Double, dropped: Double = 0) -> Double {
-        min(margin, max(0, margin - (length - kept), dropped))
+        let most = min(margin, length / 2)
+        return min(most, max(0, most - (length - kept), dropped))
     }
 
     var behind: Double { max(0, live - position) }

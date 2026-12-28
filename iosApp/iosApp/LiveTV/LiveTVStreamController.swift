@@ -299,8 +299,7 @@ final class LiveTVStreamController {
     /// The stream ran out of picture (`failed`: it cannot go on by itself,
     /// `notReached`: for want of an answer).
     func pictureStopped(failed: Bool, notReached: Bool = false) {
-        // While a channel starts, only the picture before it can tell of a stall.
-        guard !isPaused, state != .starting else { return }
+        guard !isPaused else { return }
         pictureSince = nil
         stalledSince = stalledSince ?? scheduler.now
         streamFailed = streamFailed || failed
@@ -334,9 +333,6 @@ final class LiveTVStreamController {
         // The next start names the session, which keeps its place.
         set(.starting)
         drop()
-        // The stall was the old form's. The new one has nothing to wait for.
-        stalledSince = nil
-        streamFailed = false
         overtaken.append(gone)
         open()
     }
@@ -503,6 +499,9 @@ final class LiveTVStreamController {
                 overtaken = []
                 ready.session = session
                 hold(ready)
+                // Any stall was of the picture before, which this one replaces.
+                stalledSince = nil
+                streamFailed = false
             } else {
                 held?.session = session
             }

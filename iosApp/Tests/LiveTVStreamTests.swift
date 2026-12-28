@@ -1039,6 +1039,7 @@ final class LiveTVStreamTests: XCTestCase {
         picture.timeline = (100, 88...108)
         picture.report(.moving)
         XCTAssertEqual(stream.rewind?.earliest, 94)
+        XCTAssertEqual(LiveTVRewind.room(kept: 4, of: 10), 0)
     }
 
     func testARewindTheServerTakesAwayIsGoneInAPauseToo() async throws {
