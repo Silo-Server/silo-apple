@@ -494,6 +494,22 @@ final class SubtitleAutoResolverTests: XCTestCase {
         XCTAssertEqual(resolve(SubtitleTrackSignature(source: "embedded", codec: "ass")), .select(untagged))
         XCTAssertEqual(resolve(SubtitleTrackSignature(source: "embedded", codec: "subrip")), .disable,
                        "an untagged pick isn't the English track")
+        // A pick another client saved as downloaded isn't an ordinary sidecar,
+        // and an untitled pick isn't a commentary.
+        let downloaded = SubtitleTrackSignature(source: "downloaded", codec: "subrip")
+        let sidecar = track(id: 5, lang: nil, external: true)
+        let download = track(id: 6, lang: nil, downloaded: true)
+        let commentary = track(id: 7, lang: nil, title: "Commentary", codec: "ass")
+        for (signature, tracks, expected) in [
+            (downloaded, [sidecar, download], SubtitleAutoSelection.select(download)),
+            (downloaded, [sidecar], .disable),
+            (SubtitleTrackSignature(source: "embedded", codec: "ass"), [commentary], .disable),
+        ] {
+            XCTAssertEqual(SubtitleAutoResolver.resolve(inputs(
+                preferredLanguage: nil, mode: .always, showForced: false, tracks: tracks, audioLanguage: "ko",
+                signature: signature
+            )), expected)
+        }
         // The same track in a downloaded file.
         XCTAssertEqual(SubtitleAutoResolver.resolve(inputs(
             preferredLanguage: nil, mode: .always, showForced: false, tracks: [track(id: 4, lang: "und", codec: "srt")],

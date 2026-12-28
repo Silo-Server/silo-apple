@@ -345,15 +345,17 @@ struct SubtitleAutoResolver {
 
     /// The remembered track when it has neither a language nor a title, which
     /// `bestSignatureMatch` can't find: an untagged track sharing every other
-    /// trait, an untitled one first.
+    /// trait, an untitled one first. A title can differ, since the server
+    /// names an untitled track after its codec, but not name a commentary.
     private static func exactUnnamedMatch(_ sig: SubtitleTrackSignature, in tracks: [PlayerTrack]) -> PlayerTrack? {
         guard isUntagged(sig.language), (sig.label ?? "").isEmpty else { return nil }
-        // This app saves a downloaded track as external; a downloaded file
-        // calls `subrip` `srt`.
-        let isExternal = (sig.source ?? "embedded") != "embedded"
+        // This app saves a downloaded subtitle as external, others as
+        // downloaded; an offline file calls `subrip` `srt`.
+        let source = sig.source ?? "embedded"
         let codec = ApplePlaybackV3Capabilities.normalizedSubtitleCodec(sig.codec ?? "")
         let matches = tracks.filter {
-            isUntagged($0.lang) && $0.isExternal == isExternal
+            isUntagged($0.lang) && !titleIndicatesCommentary($0.title)
+                && (source == "downloaded" ? $0.isDownloaded : $0.isExternal == (source == "external"))
                 && ApplePlaybackV3Capabilities.normalizedSubtitleCodec($0.codec ?? "") == codec
                 && sig.forced == $0.isForced && sig.hearingImpaired == $0.isHearingImpaired
         }
