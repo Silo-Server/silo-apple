@@ -583,6 +583,18 @@ final class LiveTVStreamTests: XCTestCase {
         try await waitUntil { store.channelBrowserItems(search: "")?.contains { $0.id == "52" } == true }
         XCTAssertEqual(store.onNow?.startOffset, 31, "Not every row before it")
 
+        // One the profile hid is in no list, also when it was left before it had a picture.
+        var hidden = LiveTVChannel(id: "hidden", name: "Hidden", listed: false)
+        hidden.mode = "live"
+        store.stream.tune(hidden, store: store)
+        store.watchChannel("hidden")
+        store.stream.stop()
+        store.resumeTVListing(.onNow, at: store.returnChannelID)
+        XCTAssertEqual(store.returnChannelID, "hidden")
+        XCTAssertEqual(store.onNowLoad, .loaded, "Nothing to read for it")
+        XCTAssertEqual(store.onNow?.startOffset, 31)
+        store.watchChannel(nil)
+
         // A new filter starts at its top, also while that channel plays on.
         store.setFilter(.all, group: "News")
         try await waitUntil { store.onNow != nil }

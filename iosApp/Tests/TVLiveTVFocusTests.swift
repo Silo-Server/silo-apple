@@ -344,6 +344,34 @@ final class TVLiveTVFocusTests: XCTestCase {
         }
     }
 
+    /// A phone can start one while the player still closes for the last.
+    func testAChannelStartedWhileThePlayerClosesStaysOn() async throws {
+        for delay in [0, 100, 300, 500, 700] {
+            let store = makeStore()
+            defer { store.reset() }
+            store.selectTVView(.fullGuide)
+            try show(Guide(store: store, shell: shell))
+            try await wait("The guide opens") { self.focusFrame != nil && store.tvPlace != nil }
+            var one = lineup[2], two = lineup[3]
+            one.mode = "live"
+            two.mode = "live"
+            store.stream.tune(one, store: store)
+            try await wait("The player opens") { store.stream.coverPresented }
+            try await Task.sleep(for: .milliseconds(900))
+
+            store.stream.stop()
+            try await Task.sleep(for: .milliseconds(delay))
+            store.stream.tune(two, store: store)
+            try await Task.sleep(for: .milliseconds(1800))
+            XCTAssertEqual(store.stream.channel?.id, two.id, "\(delay) ms")
+            XCTAssertTrue(store.stream.coverPresented, "\(delay) ms: its player is on screen")
+            XCTAssertNotNil(window?.rootViewController?.presentedViewController, "\(delay) ms")
+            store.stream.expanded = false
+            try await wait("\(delay) ms: that one closes too") { !store.stream.coverPresented && store.stream.channel == nil }
+            window?.isHidden = true
+        }
+    }
+
     func testTheNextChannelIsEnteredAtTheTimeTheViewerIsAt() async throws {
         starts = { Array(stride(from: 0, to: 360, by: $0.isMultiple(of: 2) ? 25 : 40)) }
         let store = makeStore()

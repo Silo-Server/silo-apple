@@ -61,6 +61,8 @@ final class LiveTVStreamPlayer {
         get { channel != nil }
         set { if !newValue { stop() } }
     }
+    /// The channel that was on before the last stop, for the way back to it.
+    private(set) var lastChannel: LiveTVChannel?
     #else
     var expanded = false
     /// The full player is on screen.
@@ -1090,6 +1092,9 @@ final class LiveTVStreamPlayer {
 
     func stop() {
         guard channel != nil else { return }
+        #if os(tvOS)
+        lastChannel = channel
+        #endif
         retire()
         channel = nil
         if followsStore {
@@ -1126,6 +1131,9 @@ final class LiveTVStreamPlayer {
         lineupRevision = nil
         stop()
         recent = []
+        #if os(tvOS)
+        lastChannel = nil
+        #endif
     }
 }
 #endif

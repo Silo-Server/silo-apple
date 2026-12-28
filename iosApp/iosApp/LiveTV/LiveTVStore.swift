@@ -368,7 +368,7 @@ final class LiveTVStore {
         shownView = view
         guard (view == .onNow ? onNowLoad : guideLoad) != .loading else { return }
         // A channel the profile hid from its lists is in none of them.
-        let wanted = stream.recent.contains { $0.id == channelID && !$0.listed } ? nil : channelID
+        let wanted = stream.lastChannel?.id == channelID && stream.lastChannel?.listed == false ? nil : channelID
         switch view {
         case .onNow:
             let missing = wanted.flatMap { onNow?.item(for: $0) == nil ? $0 : nil }
