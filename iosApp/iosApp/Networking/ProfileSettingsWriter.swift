@@ -30,6 +30,8 @@ protocol ProfileSettingsTransport: AnyObject, Sendable {
         profileId: String?,
         requestIdentity: HTTPRequestIdentity?
     ) async throws
+    /// Stores the subtitle language and the Always on mode together, or neither.
+    func putAlwaysOnSubtitles(language: String, profileId: String?, requestIdentity: HTTPRequestIdentity?) async throws
     func deleteDeviceValue(
         key: SettingKey,
         profileId: String?,
@@ -45,6 +47,10 @@ extension ProfileSettingsTransport {
         requestIdentity: HTTPRequestIdentity?
     ) async throws {
         try await putValue(key: key, value: value, profileId: profileId)
+    }
+
+    func putAlwaysOnSubtitles(language: String, profileId: String?, requestIdentity: HTTPRequestIdentity?) async throws {
+        throw SettingsAPIError.serverUpgradeRequired
     }
 
     func deleteDeviceValue(
@@ -85,6 +91,17 @@ final class SiloProfileSettingsTransport: ProfileSettingsTransport {
             value: value,
             profileId: profileId,
             requestIdentity: requestIdentity
+        )
+    }
+
+    /// Through the profile, whose update is one transaction on every server;
+    /// the settings batch is too new to rely on.
+    func putAlwaysOnSubtitles(language: String, profileId: String?, requestIdentity: HTTPRequestIdentity?) async throws {
+        guard let requestIdentity, let profileId,
+              await HTTPRequestIdentity.activeProfile() == requestIdentity else { throw SettingsAPIError.ownerChanged }
+        try await api.updateProfile(
+            profileId: profileId,
+            body: UpdateProfileBody(subtitleLanguage: language, subtitleMode: SubtitleMode.always.rawValue)
         )
     }
 
@@ -299,6 +316,22 @@ final class ProfileSettingsWriter: Sendable {
                 throw failure
             }
             guard await isLatest() else { throw Superseded() }
+        }
+    }
+
+    /// Stores `language` and Always on together. Sent once: the caller changes
+    /// nothing on a failure, so there is no value to hold for a retry.
+    func writeAlwaysOnSubtitles(
+        language: String,
+        profileId: String?,
+        requestIdentity: HTTPRequestIdentity?
+    ) async throws {
+        do {
+            try await transport.putAlwaysOnSubtitles(
+                language: language, profileId: profileId, requestIdentity: requestIdentity
+            )
+        } catch {
+            throw SettingsAPIError.from(error, key: ProfileSettingKeys.subtitleMode.rawValue, scope: .profile)
         }
     }
 

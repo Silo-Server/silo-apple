@@ -11,6 +11,10 @@ struct TVSubtitleSettingsPane: View {
     let presentResetConfirmation: () -> Void
 
     @Environment(\.locale) private var locale
+    /// The viewer closed the language list without choosing. The row steps
+    /// through its choices, so its next press goes on to Off instead of asking
+    /// again, which would leave no way to reach it.
+    @State private var declinedLanguage = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -50,11 +54,16 @@ struct TVSubtitleSettingsPane: View {
             options: subtitleModeOptions,
             selection: SubtitleMode(rawValue: viewModel.prefs.subtitleMode) ?? .auto
         ) { mode in
-            Task { await viewModel.prefs.setSubtitleMode(mode.rawValue) }
+            Task { await chooseMode(mode) }
         }
         .focused(detailFocus, equals: .subtitleBehavior)
         .disabled(tracksDisabled)
         .opacity(tracksDisabled ? 0.45 : 1)
+
+        // Use Device Settings picks its own languages.
+        if viewModel.prefs.alwaysOnLacksSubtitleLanguage, !viewModel.subtitleMatchesSystemAppearance {
+            TVSettingsFooter(.settingsSubtitlesChooseLanguageNote)
+        }
 
         TVSettingsToggleRow(
             title: .settingsControlForced,
@@ -91,6 +100,28 @@ struct TVSubtitleSettingsPane: View {
                 discard: { await viewModel.prefs.discardHeldChanges() }
             )
         }
+    }
+
+    private func chooseMode(_ mode: SubtitleMode) async {
+        let declined = declinedLanguage
+        declinedLanguage = false
+        guard await viewModel.prefs.needsSubtitleLanguage(for: mode) else {
+            await viewModel.prefs.setSubtitleMode(mode.rawValue)
+            return
+        }
+        guard !declined else {
+            await viewModel.prefs.setSubtitleMode(SubtitleMode.off.rawValue)
+            return
+        }
+        declinedLanguage = true
+        presentPicker(TVSettingsPickerRequest(
+            title: .settingsSubtitlesChooseLanguageTitle,
+            options: viewModel.subtitleLanguageOptions.map { .init(id: $0.code, label: .verbatim($0.label)) },
+            selection: Binding(get: { "" }, set: { code in
+                declinedLanguage = false
+                Task { await viewModel.prefs.setAlwaysOn(language: code) }
+            })
+        ))
     }
 
     private var tracksDisabled: Bool {

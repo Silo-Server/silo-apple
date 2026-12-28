@@ -1230,6 +1230,69 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         XCTAssertEqual(editor.saveState, .saved)
     }
 
+    // MARK: - Always on without a language
+
+    private static func subtitleRows(language: SettingJSONValue, mode: String) -> [EffectiveSettingValue] {
+        [.init(key: SettingKey.playbackSubtitleLanguage.rawValue, value: language, source: .scope(.profile), scope: .profile),
+         .init(key: SettingKey.playbackSubtitleMode.rawValue, value: .string(mode), source: .scope(.profile), scope: .profile)]
+    }
+
+    func testAlwaysOnAsksForALanguageOnlyWhenNoneApplies() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.failReadsWith = .transport(description: "offline")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        // Nothing is known yet, so neither the question nor the note shows.
+        let unread = await editor.needsSubtitleLanguage(for: .always)
+        XCTAssertFalse(unread)
+        XCTAssertFalse(editor.alwaysOnLacksSubtitleLanguage)
+
+        // The answer is read when a choice needs it.
+        transport.failReadsWith = nil
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto")
+        let always = await editor.needsSubtitleLanguage(for: .always)
+        let off = await editor.needsSubtitleLanguage(for: .off)
+        XCTAssertTrue(always)
+        XCTAssertFalse(off)
+        XCTAssertFalse(editor.alwaysOnLacksSubtitleLanguage, "the note is about Always on")
+
+        transport.effective = Self.subtitleRows(language: .string("nl"), mode: "always")
+        await editor.load()
+        let withLanguage = await editor.needsSubtitleLanguage(for: .always)
+        XCTAssertFalse(withLanguage)
+        XCTAssertFalse(editor.alwaysOnLacksSubtitleLanguage)
+
+        // A profile already in that state gets the note and keeps its settings.
+        transport.effective = Self.subtitleRows(language: .null, mode: "always")
+        await editor.load()
+        XCTAssertTrue(editor.alwaysOnLacksSubtitleLanguage)
+        XCTAssertTrue(transport.writes().isEmpty)
+    }
+
+    func testAlwaysOnAndItsLanguageAreSavedTogether() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+
+        transport.failAlwaysOnWith = .transport(description: "offline")
+        await editor.setAlwaysOn(language: "nl")
+        XCTAssertEqual(editor.subtitleLanguage, PlaybackPrefSentinel.none)
+        XCTAssertEqual(editor.subtitleMode, "auto")
+        XCTAssertFalse(editor.hasHeldChanges, "a failed pair is dropped, not retried later")
+        guard case .failed = editor.saveState else { return XCTFail("the failure must show: \(String(describing: editor.saveState))") }
+
+        transport.failAlwaysOnWith = nil
+        transport.effective = Self.subtitleRows(language: .string("nl"), mode: "always")
+        await editor.setAlwaysOn(language: "nl")
+        XCTAssertEqual(transport.alwaysOnLanguages(), ["nl", "nl"])
+        XCTAssertTrue(transport.writes().isEmpty, "never one setting without the other")
+        XCTAssertEqual(editor.subtitleLanguage, "nl")
+        XCTAssertEqual(editor.subtitleMode, "always")
+        XCTAssertEqual(editor.saveState, .saved)
+        XCTAssertEqual(Set(transport.deviceDeletes()), [.playbackSubtitleLanguage, .playbackSubtitleMode],
+                       "a stale device value would hide the new ones")
+    }
+
     /// "No preference" is the contract's null. The legacy profile endpoint
     /// spelled it as the empty string, which the `language_tag` validator
     /// rejects outright — so sending "" here would be a permanent
@@ -2246,6 +2309,7 @@ final class FakeProfileSettingsTransport: ProfileSettingsTransport, @unchecked S
     var effective: [EffectiveSettingValue] = []
     var failReadsWith: SettingsAPIError?
     var failWritesWith: SettingsAPIError?
+    var failAlwaysOnWith: SettingsAPIError?
     var failDeviceDeletesWith: SettingsAPIError?
     var failWritesByKey: [SettingKey: SettingsAPIError] = [:]
     var writeDelays: [SettingJSONValue: Duration] = [:]
@@ -2258,6 +2322,14 @@ final class FakeProfileSettingsTransport: ProfileSettingsTransport, @unchecked S
     private var recordedCompletions: [Write] = []
     private var recordedEffectiveCalls: [[SettingKey]] = []
     private var recordedDeviceDeletes: [SettingKey] = []
+    private var recordedAlwaysOnLanguages: [String] = []
+
+    func alwaysOnLanguages() -> [String] { lock.withLock { recordedAlwaysOnLanguages } }
+
+    func putAlwaysOnSubtitles(language: String, profileId: String?, requestIdentity: HTTPRequestIdentity?) async throws {
+        lock.withLock { recordedAlwaysOnLanguages.append(language) }
+        if let failAlwaysOnWith { throw failAlwaysOnWith }
+    }
 
     func deviceDeletes() -> [SettingKey] {
         lock.lock()

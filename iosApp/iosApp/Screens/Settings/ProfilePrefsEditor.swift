@@ -58,6 +58,17 @@ final class ProfilePrefsEditor {
     /// whose value the user cannot explain.
     private(set) var resolvedSources: [SettingKey: SettingSource] = [:]
 
+    /// Whether the server says no subtitle language applies here, not even an
+    /// inherited one. False until a read answers.
+    private var lacksSubtitleLanguage: Bool {
+        resolvedSources[ProfileSettingKeys.subtitleLanguage] != nil && subtitleLanguage == PlaybackPrefSentinel.none
+    }
+
+    /// Always on with no language to choose by, which shows no subtitles.
+    var alwaysOnLacksSubtitleLanguage: Bool {
+        lacksSubtitleLanguage && subtitleMode == SubtitleMode.always.rawValue
+    }
+
     /// User-facing explanation when a narrower subtitle scope wins over the
     /// profile row edited by this screen.
     var subtitleProfileOverrideMessage: LocalizedStringResource? {
@@ -189,6 +200,8 @@ final class ProfilePrefsEditor {
     /// own independent rows, so a queued edit for one must not displace an
     /// ambiguous failure still owed by another.
     private var pendingSubtitleEditorValues: [SubtitleWriteIdentity: String] = [:]
+    /// Always on and the language chosen for it, waiting to be sent together.
+    private var pendingAlwaysOn: (language: String, profileId: String?, owner: HTTPRequestIdentity?)?
     /// Writes taken from the queue whose request has not settled yet.
     private var inFlightSubtitleWrites: Set<SubtitleWriteIdentity> = []
 
@@ -233,7 +246,10 @@ final class ProfilePrefsEditor {
         let trimmed = id?.trimmingCharacters(in: .whitespacesAndNewlines)
         let next = trimmed.flatMap { $0.isEmpty ? nil : $0 }
         let owner = requestIdentity()
-        if boundProfileId != next || boundOwner != owner { metadataError = nil }
+        if boundProfileId != next || boundOwner != owner {
+            metadataError = nil
+            resolvedSources = [:]
+        }
         boundProfileId = next
         boundOwner = owner
     }
@@ -457,6 +473,28 @@ final class ProfilePrefsEditor {
         await editSubtitle(ProfileSettingKeys.subtitleMode, to: value)
     }
 
+    /// Whether choosing `mode` should ask for a language first: Always on
+    /// shows nothing without one. The answer comes from the server, so a
+    /// screen opened before its first read waits for it here.
+    @MainActor
+    func needsSubtitleLanguage(for mode: SubtitleMode) async -> Bool {
+        guard mode == .always, !serverUpgradeRequired else { return false }
+        if resolvedSources[ProfileSettingKeys.subtitleLanguage] == nil { await load() }
+        return lacksSubtitleLanguage
+    }
+
+    /// Always on in `language`, saved together: a failure changes neither.
+    /// The controls change once the server has both.
+    @MainActor
+    func setAlwaysOn(language: String) async {
+        guard !serverUpgradeRequired else {
+            saveState = .serverUpgradeRequired
+            return
+        }
+        pendingAlwaysOn = (language, boundProfileId, boundOwner)
+        await drainSubtitleWrites()
+    }
+
     @MainActor
     func setShowForcedSubtitles(_ enabled: Bool) async {
         await editSubtitle(ProfileSettingKeys.showForcedSubtitles, to: enabled ? "on" : "off")
@@ -498,6 +536,7 @@ final class ProfilePrefsEditor {
             return
         }
         let identity = subtitleIdentity(key)
+        if key != ProfileSettingKeys.showForcedSubtitles { pendingAlwaysOn = nil }
         // A new edit replaces a held one. It is sent even when it matches the
         // server value, because the held one may have reached the server.
         heldDeviceClears.remove(identity)
@@ -551,7 +590,9 @@ final class ProfilePrefsEditor {
                     if identity == subtitleIdentity(identity.key) { needsEffectiveRefresh = true }
                 }
                 let writes = takePendingSubtitleWrites()
-                guard !writes.isEmpty else { continue }
+                let alwaysOn = pendingAlwaysOn
+                pendingAlwaysOn = nil
+                guard !writes.isEmpty || alwaysOn != nil else { continue }
                 saveState = .saving
 
                 // Every key is attempted even when an earlier one fails. They
@@ -654,6 +695,23 @@ final class ProfilePrefsEditor {
                         }
                     }
                 }
+
+                if let alwaysOn {
+                    let mode = SubtitleWriteIdentity(
+                        key: ProfileSettingKeys.subtitleMode, profileId: alwaysOn.profileId, owner: alwaysOn.owner
+                    )
+                    do {
+                        try await writer.writeAlwaysOnSubtitles(
+                            language: alwaysOn.language, profileId: alwaysOn.profileId, requestIdentity: alwaysOn.owner
+                        )
+                        failures.removeValue(forKey: mode)
+                        adoptAlwaysOn(language: alwaysOn.language, mode: mode)
+                    } catch {
+                        failures[mode] = error
+                        // Its answer may have been lost after it applied.
+                        if mode == subtitleIdentity(mode.key) { await refreshSubtitleResolutionAfterWrite() }
+                    }
+                }
             }
 
             if failures.isEmpty, needsEffectiveRefresh {
@@ -677,6 +735,27 @@ final class ProfilePrefsEditor {
         } else {
             saveState = .saved
         }
+    }
+
+    /// Shows Always on and its language once the server has both, except where
+    /// a newer edit is waiting, and queues the cleanup a profile write needs.
+    @MainActor
+    private func adoptAlwaysOn(language: String, mode: SubtitleWriteIdentity) {
+        let languageIdentity = SubtitleWriteIdentity(
+            key: ProfileSettingKeys.subtitleLanguage, profileId: mode.profileId, owner: mode.owner
+        )
+        for (identity, value) in [(languageIdentity, language), (mode, SubtitleMode.always.rawValue)] {
+            heldSubtitleEditorValues.removeValue(forKey: identity)
+            pendingDeviceClears.insert(identity)
+            guard identity == subtitleIdentity(identity.key) else { continue }
+            recordServerValue(for: identity.key, value: value)
+            noteEdit(for: identity.key)
+            if !hasUnsettledEdit(for: identity.key) { setEditorValue(value, for: identity.key) }
+        }
+        if mode == subtitleIdentity(mode.key) {
+            ProfilePrefsStore.shared.setPreferredSubtitleLanguage(language)
+        }
+        subtitleSaveRequested = true
     }
 
     /// Whether `write` is still the value to retry: no newer value is queued
