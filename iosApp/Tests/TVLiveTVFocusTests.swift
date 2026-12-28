@@ -12,9 +12,27 @@ final class TVLiveTVFocusTests: XCTestCase {
     /// Holds a page back, so there is a moment to look at the screen before it.
     private var isSlow = false
     private var window: UIWindow?
+    /// The app's own windows, whose page can take focus at any time. They stay
+    /// out of it until the last test, so that it never goes there in between.
+    private static var appWindows: [UIWindow] = []
 
     override func setUp() async throws { channels = lineup }
-    override func tearDown() async throws { window?.isHidden = true }
+    override func tearDown() async throws { removeWindow() }
+    override nonisolated class func tearDown() {
+        MainActor.assumeIsolated {
+            for window in appWindows { window.isUserInteractionEnabled = true }
+            appWindows = []
+        }
+        super.tearDown()
+    }
+
+    /// A window that is only hidden keeps its page alive behind later tests.
+    private func removeWindow() {
+        window?.isHidden = true
+        window?.rootViewController = nil
+        window?.windowScene = nil
+        window = nil
+    }
 
     @Observable final class Shell {
         var focusRequest = 1
@@ -112,6 +130,11 @@ final class TVLiveTVFocusTests: XCTestCase {
 
     private func show(_ view: some View) throws {
         let window = try makeTestWindow(frame: UIScreen.main.bounds)
+        removeWindow()
+        for other in window.windowScene?.windows ?? [] where other !== window && other.isUserInteractionEnabled {
+            other.isUserInteractionEnabled = false
+            Self.appWindows.append(other)
+        }
         window.rootViewController = Host(rootView: AnyView(view
             .environment(AppRouter()).environmentObject(OverlayPrefsStore.shared).environment(\.scenePhase, .active)))
         window.windowLevel = .alert + 1
@@ -127,14 +150,38 @@ final class TVLiveTVFocusTests: XCTestCase {
 
     /// The focused control on screen, or nil when focus is nowhere to be seen.
     private var focusFrame: CGRect? {
-        guard let window, let item = UIFocusSystem.focusSystem(for: window)?.focusedItem,
+        guard let window, let item = UIFocusSystem.focusSystem(for: window)?.focusedItem, isInWindow(item),
               let frame = frame(of: item) else { return nil }
         return window.bounds.intersects(frame) ? frame : nil
+    }
+
+    private func isInWindow(_ item: UIFocusItem) -> Bool {
+        var place: UIFocusEnvironment? = item
+        while let next = place, !(next is UIWindow) { place = next.parentFocusEnvironment }
+        return place === window
     }
 
     private func frame(of item: UIFocusItem) -> CGRect? {
         guard let window, let container = item.parentFocusEnvironment?.focusItemContainer else { return nil }
         return container.coordinateSpace.convert(item.frame, to: window)
+    }
+
+    /// Waits until focus has stayed in one place for a while. A page still
+    /// opening or scrolling takes focus back, or moves it, a moment later.
+    private func waitUntilFocusRests(line: UInt = #line) async throws {
+        var frame = focusFrame
+        var since = ContinuousClock.now
+        try await wait("Focus rests", line: line) {
+            if self.focusFrame != frame { (frame, since) = (self.focusFrame, .now) }
+            return frame != nil && ContinuousClock.now - since > .milliseconds(400)
+        }
+    }
+
+    /// The page opens with focus on its controls and then moves it into the guide.
+    private func waitUntilOnProgram(in store: LiveTVStore, line: UInt = #line) async throws {
+        try await wait("The guide opens on a program", line: line) {
+            self.focusFrame != nil && store.tvPlace?.onProgram == true
+        }
     }
 
     /// Everything that focus could go to, on screen and just below it.
@@ -152,6 +199,7 @@ final class TVLiveTVFocusTests: XCTestCase {
 
     /// Moves focus to a card further along its row, or to one of the next row.
     private func moveFocus(right cards: Int, inNextRow: Bool = false) async throws {
+        try await waitUntilFocusRests()
         let start = try XCTUnwrap(focusFrame)
         let ahead = targets.filter { inNextRow ? $0.frame.minY > start.maxY : $0.frame.midX > start.midX + 10 }
             .sorted { $0.frame.midX < $1.frame.midX }
@@ -171,7 +219,7 @@ final class TVLiveTVFocusTests: XCTestCase {
         system.updateFocusIfNeeded()
         host.target = nil
         try await wait("Focus moved") { self.focusFrame.map { abs($0.midX - target.frame.midX) < 40 } == true }
-        try await Task.sleep(for: .milliseconds(700))
+        try await waitUntilFocusRests()
     }
 
     private var canLeaveUpwards: Bool {
@@ -187,12 +235,12 @@ final class TVLiveTVFocusTests: XCTestCase {
         store.tvPlace = TVLiveTVListingEntry(previousID: "c9", position: 9)
         try show(Guide(store: store, shell: shell))
         try await wait("Focus enters where the viewer left") { store.tvPlace?.previousID == "c9" && self.focusFrame != nil }
-        try await Task.sleep(for: .milliseconds(500))
+        try await waitUntilFocusRests()
         let before = try XCTUnwrap(focusFrame)
 
         await store.setFavorite(channelId: "c9", favorite: false)
         try await wait("The next card takes focus") { store.tvPlace?.previousID == "c10" }
-        try await Task.sleep(for: .milliseconds(700))
+        try await waitUntilFocusRests()
         XCTAssertEqual(store.tvPlace?.previousID, "c10", "And keeps it")
         let after = try XCTUnwrap(focusFrame)
         XCTAssertEqual(after.midX, before.midX, accuracy: 40)
@@ -383,7 +431,7 @@ final class TVLiveTVFocusTests: XCTestCase {
         let time = LiveTVGuideLoader.windowStart(now: .now).addingTimeInterval(85 * 60)
         store.tvPlace = TVLiveTVListingEntry(previousID: "c9", time: time, position: 9)
         try show(Guide(store: store, shell: shell))
-        try await wait("The guide opens at that time") { self.focusFrame != nil && store.tvPlace?.time == time }
+        try await waitUntilOnProgram(in: store)
         try await Task.sleep(for: .milliseconds(900))
         let program = try XCTUnwrap(focusFrame)
         // 80 to 120 minutes, at nine points a minute.
@@ -409,7 +457,7 @@ final class TVLiveTVFocusTests: XCTestCase {
                 let time = LiveTVGuideLoader.windowStart(now: .now).addingTimeInterval(minutes * 60)
                 store.tvPlace = TVLiveTVListingEntry(previousID: "c9", time: time, position: 9)
                 try show(Guide(store: store, shell: shell).environment(\.layoutDirection, direction))
-                try await wait("The guide opens at that time") { self.focusFrame != nil && store.tvPlace?.time == time }
+                try await waitUntilOnProgram(in: store)
                 try await Task.sleep(for: .milliseconds(1500))
                 frames.append(try XCTUnwrap(focusFrame))
             }
@@ -428,7 +476,7 @@ final class TVLiveTVFocusTests: XCTestCase {
         let time = LiveTVGuideLoader.windowStart(now: .now).addingTimeInterval(15)
         store.tvPlace = TVLiveTVListingEntry(previousID: "c9", time: time, position: 9)
         try show(Guide(store: store, shell: shell))
-        try await wait("The guide opens at that time") { self.focusFrame != nil && store.tvPlace?.time == time }
+        try await waitUntilOnProgram(in: store)
         try await Task.sleep(for: .milliseconds(900))
         XCTAssertLessThan(try XCTUnwrap(focusFrame).width, 2)
         try await moveFocus(right: 1, inNextRow: true)
@@ -622,6 +670,9 @@ final class TVLiveTVFocusTests: XCTestCase {
         monitor.noteServerUnreachable()
         shell.homeScope = nil
         try await wait("The row goes") { self.focusFrame.map { $0.width < 300 } == true }
+        // Home is still moving focus to its new first card, which would take
+        // focus from the page of the next test.
+        try await waitUntilFocusRests()
     }
 
     func testARowThatArrivesAsHomeOpensIsEnteredFirst() async throws {
