@@ -326,7 +326,7 @@ actor HTTPClient {
     /// cannot fail the read. It takes the same route as every other request to
     /// that server. `ConnectionMonitor` probes with it and draws its own
     /// conclusion, so the outcome is not reported there.
-    func getUnauthenticatedFromActiveServer<T: Decodable>(_ path: String) async throws -> T {
+    func getUnauthenticatedFromActiveServer<T: Decodable>(_ path: String, quietStatuses: Set<Int> = []) async throws -> T {
         // Capture the dispatch revision before the URL, as ordinary requests
         // do, so a server switch in between rejects this read instead of
         // reporting the old server's reachability as the new one's.
@@ -339,7 +339,7 @@ actor HTTPClient {
             serverURL: serverURL,
             path: path,
             bearer: nil,
-            quietStatuses: [],
+            quietStatuses: quietStatuses,
             timeout: nil,
             dispatchRevision: dispatchRevision,
             routesLocally: true

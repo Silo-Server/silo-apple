@@ -153,7 +153,7 @@ class ProfileSelectionViewModel {
         guard selectingProfileID == profile.id else { return }
         defer { selectingProfileID = nil }
         do {
-            try await select(profile, pin: nil, router: router)
+            try await select(profile, proof: nil, router: router)
         } catch {
             if Self.handsOffToPasswordChange(error) {
                 requiresPasswordChange = true
@@ -163,13 +163,13 @@ class ProfileSelectionViewModel {
         }
     }
 
-    /// Select a profile with a PIN. Throws so the PIN prompt can handle a
-    /// wrong PIN itself.
-    func selectProfileWithPIN(_ profile: UserProfile, pin: String, router: AppRouter) async throws {
-        try await select(profile, pin: pin, router: router)
+    /// Select a profile with a PIN, typed here or on a phone. Throws so the
+    /// PIN prompt can handle a wrong PIN itself.
+    func selectProfile(_ profile: UserProfile, proof: ProfilePINProof, router: AppRouter) async throws {
+        try await select(profile, proof: proof, router: router)
     }
 
-    private func select(_ profile: UserProfile, pin: String?, router: AppRouter) async throws {
+    private func select(_ profile: UserProfile, proof: ProfilePINProof?, router: AppRouter) async throws {
         let picker = router.profileFlowRevision
         guard await clearTemporaryManagementContextIfNeeded() else {
             throw ProfileManagementError.temporaryContextCleanupFailed
@@ -179,7 +179,7 @@ class ProfileSelectionViewModel {
         guard router.profileFlowRevision == picker else { return }
         try await auth.selectProfile(
             profileId: profile.id,
-            pin: pin,
+            proof: proof,
             requiresPIN: profile.hasPin
         )
         #if os(iOS)
@@ -226,13 +226,13 @@ class ProfileSelectionViewModel {
     /// The picker itself has no active profile, but the server requires the
     /// primary household profile for profile management. Borrow it for
     /// the editor, then clear it when the editor closes.
-    func prepareForProfileManagement(pin: String? = nil) async throws {
+    func prepareForProfileManagement(proof: ProfilePINProof? = nil) async throws {
         guard let primaryProfile else {
             throw ProfileManagementError.primaryProfileUnavailable
         }
         try await auth.selectProfile(
             profileId: primaryProfile.id,
-            pin: pin,
+            proof: proof,
             requiresPIN: primaryProfile.hasPin,
             rememberSelection: false
         )

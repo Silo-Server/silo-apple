@@ -476,7 +476,7 @@ final class AuthService: @unchecked Sendable {
 
     func selectProfile(
         profileId: String,
-        pin: String? = nil,
+        proof: ProfilePINProof? = nil,
         requiresPIN: Bool = false,
         rememberSelection: Bool = true,
         pickerAccount: RefreshAccountIdentity? = nil
@@ -493,10 +493,11 @@ final class AuthService: @unchecked Sendable {
             throw ProfileTransitionError.temporaryIdentityActive
         }
 
-        let profileToken = try await SiloAPI.shared.verifyProfileSelection(
-            profileId: profileId,
-            pin: pin
-        )
+        let profileToken = switch proof {
+        case .token(let token): token
+        case .pin(let pin): try await SiloAPI.shared.verifyProfileSelection(profileId: profileId, pin: pin)
+        case nil: nil as String?
+        }
         if requiresPIN, profileToken == nil {
             throw ProfileTransitionError.missingPINProof
         }

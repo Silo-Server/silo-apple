@@ -19,6 +19,8 @@ final class TVPairingAdvertiser {
     private var onConnection: ((PairingSession, AsyncThrowingStream<PairingMessage, Error>) -> Void)?
     private var receiverState: PairingReceiverState = .setup
     private var serverIdentity: String?
+    /// The waiting PIN request of a `pin` TV.
+    private var requestID: String?
     private nonisolated static let logger = Logger(subsystem: "org.siloserver.silo", category: "pairing.advertiser")
 
     /// - Parameters:
@@ -40,6 +42,17 @@ final class TVPairingAdvertiser {
         receiverState = state
         self.serverIdentity = state == .login ? identity : nil
         self.onConnection = onConnection
+        startListener()
+    }
+
+    /// Announces a PIN request a phone can answer (`st=pin`). Only the record
+    /// is read: connections are refused. Until `stop`.
+    func announce(requestID: String, serverIdentity: String) {
+        stop()
+        guard let identity = ServerIdentity.usable(serverIdentity) else { return }
+        receiverState = .pin
+        self.serverIdentity = identity
+        self.requestID = requestID
         startListener()
     }
 
@@ -82,22 +95,16 @@ final class TVPairingAdvertiser {
         // dismissals on it, so the card re-appears when the TV starts a new
         // setup session (new `sid`) but not on brief Bonjour flaps (same
         // `sid`). Older phones ignore it and fall back to `id`.
-        var fields = [
-            PairingProtocol.TXTKey.version: String(PairingProtocol.version),
-            PairingProtocol.TXTKey.name: device.name,
-            PairingProtocol.TXTKey.deviceId: device.id,
-            PairingProtocol.TXTKey.sessionNonce: UUID().uuidString,
-            PairingProtocol.TXTKey.state: receiverState.rawValue,
-            // Keeps several accounts per server (see `TXTKey.acceptsAccounts`).
-            PairingProtocol.TXTKey.acceptsAccounts: "1"
-        ]
-        if let serverIdentity { fields[PairingProtocol.TXTKey.serverIdentity] = serverIdentity }
-        let txt = NWTXTRecord(fields)
+        let txt = NWTXTRecord(Self.record(
+            state: receiverState, name: device.name, deviceId: device.id, sessionNonce: UUID().uuidString,
+            serverIdentity: serverIdentity, requestID: requestID
+        ))
         do {
             let listener = try NWListener(using: PairingSession.tlsParameters())
             listener.service = NWListener.Service(name: device.name, type: PairingProtocol.serviceType, txtRecord: txt)
             listener.newConnectionHandler = { [weak self] connection in
                 Task { @MainActor in
+                    // A `pin` TV has no `onConnection`: it takes no messages.
                     guard let self, self.selfHeal.isCurrent(gen), let onConnection = self.onConnection else {
                         connection.cancel()
                         return
@@ -135,10 +142,29 @@ final class TVPairingAdvertiser {
         }
     }
 
+    nonisolated static func record(state: PairingReceiverState, name: String, deviceId: String, sessionNonce: String,
+                                   serverIdentity: String?, requestID: String?) -> [String: String] {
+        var fields = [
+            PairingProtocol.TXTKey.version: String(PairingProtocol.version),
+            PairingProtocol.TXTKey.name: name,
+            PairingProtocol.TXTKey.deviceId: deviceId,
+            PairingProtocol.TXTKey.sessionNonce: sessionNonce,
+            PairingProtocol.TXTKey.state: state.rawValue,
+        ]
+        fields[PairingProtocol.TXTKey.serverIdentity] = serverIdentity
+        if state == .pin {
+            fields[PairingProtocol.TXTKey.requestID] = requestID
+        } else {
+            // Keeps several accounts per server (see `TXTKey.acceptsAccounts`).
+            fields[PairingProtocol.TXTKey.acceptsAccounts] = "1"
+        }
+        return fields
+    }
+
     private func scheduleListenerRestart() {
         listener = nil
         selfHeal.scheduleRestart { [weak self] in
-            guard let self, self.listener == nil, self.onConnection != nil else { return }
+            guard let self, self.listener == nil else { return }
             self.startListener()
         }
     }
@@ -152,6 +178,7 @@ final class TVPairingAdvertiser {
         listener = nil
         busy = false
         onConnection = nil
+        requestID = nil
     }
 }
 #endif

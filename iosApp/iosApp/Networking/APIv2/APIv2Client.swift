@@ -391,8 +391,10 @@ struct APIv2Client: Sendable {
     }
 
     private func householdRequest<T: Decodable>(_ method: String, path: String, query: [String: String] = [:],
-                                                body: Data? = nil, status: Int, namesProfile: Bool = true) async throws -> T {
-        let response = try await householdResponse(method, path: path, query: query, body: body, namesProfile: namesProfile)
+                                                body: Data? = nil, status: Int, namesProfile: Bool = true,
+                                                owner: CapturedOrdinaryRequestAuth? = nil) async throws -> T {
+        let response = try await householdResponse(method, path: path, query: query, body: body, namesProfile: namesProfile,
+            owner: owner)
         guard response.statusCode == status else { throw APIv2Error.httpStatus(response.statusCode) }
         return try HTTPClient.makeJSONDecoder(artworkServerURL: response.url).decode(T.self, from: response.data)
     }
@@ -401,10 +403,14 @@ struct APIv2Client: Sendable {
     /// profile is active, as the profile picker does before one is chosen.
     /// The profile's PIN proof stays attached: on a playback handoff the
     /// server declares the bound profile itself and checks that proof.
+    /// `owner` refuses the request unless that owner is still the current one.
     private func householdResponse(_ method: String, path: String, query: [String: String] = [:], body: Data? = nil,
-                                   acceptedStatuses: Set<Int> = [], namesProfile: Bool = true) async throws -> HTTPRawResponse {
+                                   acceptedStatuses: Set<Int> = [], namesProfile: Bool = true,
+                                   owner: CapturedOrdinaryRequestAuth? = nil) async throws -> HTTPRawResponse {
         try await gate()
-        guard let auth = await tokenStore.captureOrdinaryRequestAuth() else { throw HTTPError.requestIdentityChanged }
+        let current = if let owner { await tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: owner) }
+            else { await tokenStore.captureOrdinaryRequestAuth() }
+        guard let auth = current else { throw HTTPError.requestIdentityChanged }
         let identity = namesProfile ? auth.profileId.map { Self.requestIdentity(auth, profile: $0) } : nil
         return try await tokenStore.withOwnerFence(auth) {
             try await mapErrors {
@@ -462,6 +468,22 @@ struct APIv2Client: Sendable {
         }
         guard response.statusCode == 200 else { throw APIv2Error.httpStatus(response.statusCode) }
         return try HTTPClient.makeJSONDecoder().decode(VerifyPinResponse.self, from: response.data)
+    }
+
+    /// `startPINRequest`: a phone may enter this profile's PIN for this device.
+    func startPINRequest(profileId: String, owner: CapturedOrdinaryRequestAuth) async throws -> PINRequestStarted {
+        let device = AppleDeviceIdentity.current
+        let body = try JSONEncoder().encode([
+            "profile_id": profileId, "device_name": String(device.name.prefix(120)), "device_platform": device.platform,
+        ])
+        return try await householdRequest("POST", path: "/api/v2/pin-requests", body: body, status: 201,
+            namesProfile: false, owner: owner)
+    }
+
+    /// `pollPINRequest`.
+    func pinRequestState(id: String, owner: CapturedOrdinaryRequestAuth) async throws -> PINRequestState {
+        try await householdRequest("GET", path: "/api/v2/pin-requests/\(try catalogPathSegment(id))", status: 200,
+            namesProfile: false, owner: owner)
     }
 
     /// `getOnboardingState`, then `getOnboardingFlow` when `surface` is set,

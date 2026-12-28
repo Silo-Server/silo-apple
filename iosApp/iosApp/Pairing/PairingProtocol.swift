@@ -28,7 +28,8 @@ enum PairingProtocol {
     /// sign-in as its own account; without it a phone sends one account per
     /// server (an older Roku: one account in all). `lim=<n>`, optional and
     /// sent only by Roku, is the most sign-ins the TV can keep from one
-    /// session.
+    /// session. `req` is the waiting request's id on a `pin` TV; it is not a
+    /// secret, and the request's code never goes in a record.
     enum TXTKey {
         static let version = "v"
         static let name = "name"
@@ -38,6 +39,7 @@ enum PairingProtocol {
         static let serverIdentity = "srv"
         static let acceptsAccounts = "acct"
         static let accountLimit = "lim"
+        static let requestID = "req"
     }
 }
 
@@ -52,6 +54,11 @@ enum PairingReceiverState: String, Codable, Equatable {
     /// identity, skips the server chooser, and pushes that server alone.
     /// The TV answers with the code it is already showing.
     case login
+    /// TV is signed in and shows a profile's PIN prompt. Its TXT record
+    /// carries `srv` and `req`, the request a phone signed in to the same
+    /// account can answer at the server. The TV takes no connection. Phones
+    /// that predate this state ignore it.
+    case pin
 }
 
 /// A message on the wire. Encoded as a JSON object with a `type`

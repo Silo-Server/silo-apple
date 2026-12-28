@@ -309,7 +309,7 @@ struct ProfileSelectionView: View {
         guard let profile = viewModel.profiles.first(where: { $0.id == id }) else { return }
         if let pin, profile.hasPin {
             do {
-                try await viewModel.selectProfileWithPIN(profile, pin: pin, router: router)
+                try await viewModel.selectProfile(profile, proof: .pin(pin), router: router)
             } catch {
                 managementError = ErrorState(error).message
             }
@@ -734,8 +734,8 @@ struct ProfileSelectionView: View {
         }
     }
 
-    private func prepareEditor(pin: String? = nil) async throws {
-        try await viewModel.prepareForProfileManagement(pin: pin)
+    private func prepareEditor(proof: ProfilePINProof? = nil) async throws {
+        try await viewModel.prepareForProfileManagement(proof: proof)
         do {
             if let editingID {
                 guard let manager = await SiloAPI.shared.captureOrdinaryRequestAuth(),
@@ -818,15 +818,23 @@ struct ProfileSelectionView: View {
     }
 
     private func pinEntryContent(for context: PINEntryContext) -> some View {
-        PINEntryView(
+        var prompt = PINEntryView(
             profile: context.profile,
             errorMessage: pinError,
             errorCount: wrongPINCount,
             isVerifying: isVerifyingPIN,
             onCancel: closePINEntry
         ) { pin in
-            handlePINEntry(context: context, pin: pin)
+            handlePINEntry(context: context, proof: .pin(pin))
         }
+        #if os(tvOS)
+        prompt.onPhoneApproval = { token in
+            guard !isVerifyingPIN, pinEntryContext?.id == context.id else { return false }
+            handlePINEntry(context: context, proof: .token(token))
+            return true
+        }
+        #endif
+        return prompt
     }
 
     /// On Apple TV, focus goes back to the control that opened the prompt
@@ -839,7 +847,7 @@ struct ProfileSelectionView: View {
     /// The prompt stays open while the server checks the PIN. A rejected PIN
     /// keeps it open for another try; anything else closes it and shows the
     /// error on the picker.
-    private func handlePINEntry(context: PINEntryContext, pin: String) {
+    private func handlePINEntry(context: PINEntryContext, proof: ProfilePINProof) {
         isVerifyingPIN = true
         pinError = nil
 
@@ -847,14 +855,14 @@ struct ProfileSelectionView: View {
             do {
                 switch context.purpose {
                 case .profileSelection:
-                    try await viewModel.selectProfileWithPIN(context.profile, pin: pin, router: router)
+                    try await viewModel.selectProfile(context.profile, proof: proof, router: router)
                     MarqueeHaptics.success()
                     if viewModel.rememberOffer != nil {
                         // Home waits for the remember offer; leave the prompt first.
                         closePINEntry()
                     }
                 case .profileManagement:
-                    try await prepareEditor(pin: pin)
+                    try await prepareEditor(proof: proof)
                     MarqueeHaptics.success()
                     closePINEntry()
                 }

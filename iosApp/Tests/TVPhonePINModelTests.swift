@@ -1,0 +1,263 @@
+#if os(tvOS)
+import Foundation
+import XCTest
+@testable import Silo
+
+/// The life of the request behind the TV prompt's QR code.
+@MainActor
+final class TVPhonePINModelTests: XCTestCase {
+    private var api: FakeRequests!
+    private var announcer: FakeAnnouncer!
+    private var tokens: [String] = []
+    private var takesToken = true
+    private var running: Task<Void, Never>?
+
+    override func setUp() async throws {
+        api = FakeRequests()
+        announcer = FakeAnnouncer()
+        tokens = []
+        takesToken = true
+    }
+
+    override func tearDown() async throws {
+        running?.cancel()
+        await running?.value
+    }
+
+    private func start(quiet: Duration = .milliseconds(30), restart: Duration = .milliseconds(30),
+                       lifetime: Duration = .seconds(60)) -> TVPhonePINModel {
+        let model = TVPhonePINModel(api: api, announcer: announcer, timing: .init(
+            quiet: quiet, restart: restart, retry: .milliseconds(20), retryLimit: .milliseconds(40),
+            poll: { _ in .milliseconds(10) }, lifetime: { _ in lifetime }))
+        running = Task {
+            await model.run(profileId: "p") { token in
+                self.tokens.append(token)
+                return self.takesToken
+            }
+        }
+        return model
+    }
+
+    private func close() async {
+        running?.cancel()
+        await running?.value
+    }
+
+    func testApprovalOpensTheProfileOnce() async throws {
+        let model = start()
+        try await waitUntil("the code") { model.link != nil }
+        XCTAssertEqual(model.link, "https://tv.example/unlock#secret-1")
+        XCTAssertTrue(model.isOffered)
+        api.answer(.success(.init(status: "approved", pollAfter: 2, profileToken: "profile-token")))
+        await running?.value
+        XCTAssertEqual(tokens, ["profile-token"])
+        try await waitUntil("the request to be withdrawn") { self.api.canceled.values == ["r1"] }
+        XCTAssertEqual(api.started.values, ["r1"])
+        XCTAssertNil(announcer.current)
+    }
+
+    func testOlderOrClosedServerShowsNothing() async {
+        api.available = false
+        let model = start()
+        await running?.value
+        XCTAssertFalse(model.isOffered)
+        XCTAssertNil(model.link)
+        XCTAssertEqual(api.started.values, [])
+    }
+
+    func testARefusedStartFallsBackToTheKeypad() async {
+        api.startError = APIv2Error.httpStatus(403)
+        let model = start()
+        await running?.value
+        XCTAssertFalse(model.isOffered)
+        XCTAssertNil(model.link)
+    }
+
+    func testAnEndedRequestIsReplacedAfterAPause() async throws {
+        let model = start(restart: .milliseconds(200))
+        for (answer, next) in [
+            (Result<PINRequestState, any Error>.success(.init(status: "failed", pollAfter: 2, profileToken: nil)), "secret-2"),
+            (.success(.init(status: "expired", pollAfter: 2, profileToken: nil)), "secret-3"),
+            (.failure(APIv2Error.httpStatus(404)), "secret-4"),
+        ] {
+            try await waitUntil("a code") { model.link != nil }
+            let before = api.started.values.count
+            let clock = ContinuousClock.now
+            api.answer(answer)
+            try await waitUntil("the old code to go") { model.link == nil }
+            XCTAssertEqual(api.started.values.count, before)
+            api.answer(.success(.init(status: "pending", pollAfter: 2, profileToken: nil)))
+            try await waitUntil("a new code") { model.link?.hasSuffix(next) == true }
+            XCTAssertGreaterThanOrEqual(ContinuousClock.now - clock, .milliseconds(200), "never a fast loop")
+        }
+        XCTAssertEqual(tokens, [])
+        XCTAssertEqual(api.canceled.values, ["r1", "r2"], "the server no longer has the third")
+    }
+
+    func testNetworkTroubleKeepsTheCodeUntilItExpires() async throws {
+        let model = start(lifetime: .milliseconds(400))
+        try await waitUntil("the code") { model.link != nil }
+        api.answer(.failure(URLError(.notConnectedToInternet)))
+        let polls = api.polls.values.count
+        try await waitUntil("more polls") { self.api.polls.values.count > polls + 3 }
+        XCTAssertEqual(model.link, "https://tv.example/unlock#secret-1")
+        try await waitUntil("a replacement") { self.api.started.values.count == 2 }
+    }
+
+    func testStartFailuresBackOffAndRecover() async throws {
+        api.startError = URLError(.cannotConnectToHost)
+        let model = start()
+        try await waitUntil("a second try") { self.api.startAttempts.values.count >= 2 }
+        XCTAssertNil(model.link)
+        api.startError = nil
+        try await waitUntil("the code") { model.link != nil }
+    }
+
+    func testClosingWithdrawsAndIgnoresALateApproval() async throws {
+        let model = start()
+        try await waitUntil("the code") { model.link != nil }
+        let gate = StubURLProtocol.Gate()
+        api.pollGate = gate
+        api.answer(.success(.init(status: "approved", pollAfter: 2, profileToken: "late")))
+        try await waitUntil("a poll under way") { await gate.waiterCount == 1 }
+        running?.cancel()
+        await gate.open()
+        await running?.value
+        XCTAssertEqual(tokens, [])
+        XCTAssertNil(announcer.current)
+        try await waitUntil("the withdrawal") { self.api.canceled.values == ["r1"] }
+    }
+
+    func testClosingDuringTheStartWithdrawsWhatTheServerMade() async throws {
+        let gate = StubURLProtocol.Gate()
+        api.startGate = gate
+        let model = start()
+        try await waitUntil("a start under way") { await gate.waiterCount == 1 }
+        running?.cancel()
+        await gate.open()
+        await running?.value
+        XCTAssertNil(model.link)
+        XCTAssertNil(announcer.current)
+        try await waitUntil("the withdrawal") { self.api.canceled.values == ["r1"] }
+    }
+
+    func testAnotherAccountInUseEndsIt() async throws {
+        let model = start()
+        try await waitUntil("the code") { model.link != nil }
+        api.answer(.failure(HTTPError.requestIdentityChanged))
+        await running?.value
+        XCTAssertNil(model.link)
+        XCTAssertFalse(model.isOffered)
+        XCTAssertEqual(tokens, [])
+    }
+
+    /// A typed PIN still being checked: the approval counts if that one is wrong.
+    func testApprovalWaitsForATypedCheck() async throws {
+        takesToken = false
+        _ = start()
+        api.answer(.success(.init(status: "approved", pollAfter: 2, profileToken: "t")))
+        try await waitUntil("offers of the token") { self.tokens.count >= 2 }
+        takesToken = true
+        await running?.value
+        XCTAssertEqual(api.started.values, ["r1"])
+    }
+
+    func testAnnouncesOnlyWhileTheRemoteRests() async throws {
+        let model = start(quiet: .milliseconds(150))
+        try await waitUntil("the code") { model.link != nil }
+        XCTAssertNil(announcer.current)
+        for _ in 0..<5 {
+            model.keyPressed()
+            try await Task.sleep(for: .milliseconds(20))
+            XCTAssertNil(announcer.current)
+        }
+        try await waitUntil("the announcement") { self.announcer.current != nil }
+        XCTAssertEqual(announcer.current, "r1 srv-1")
+        model.keyPressed()
+        XCTAssertNil(announcer.current)
+        try await waitUntil("it to come back") { self.announcer.current != nil }
+        await close()
+        XCTAssertNil(announcer.current)
+        model.keyPressed()
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertNil(announcer.current, "a closed prompt stays quiet")
+    }
+
+    func testNoAnnouncementWithoutAServerIdentity() async throws {
+        api.identity = nil
+        let model = start()
+        try await waitUntil("the code") { model.link != nil }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertNil(announcer.current)
+    }
+
+    func testSecretsStayOutOfTheDiagnosticsLog() async throws {
+        _ = start()
+        try await waitUntil("the announcement") { self.announcer.current != nil }
+        api.answer(.success(.init(status: "approved", pollAfter: 2, profileToken: "profile-token")))
+        await running?.value
+        let log = DiagLog.ring.snapshot().lines.joined(separator: "\n")
+        XCTAssertFalse(log.contains("secret-1"))
+        XCTAssertFalse(log.contains("profile-token"))
+    }
+
+    func testPINRecordNamesNothingPrivate() {
+        let record = TVPairingAdvertiser.record(state: .pin, name: "TV", deviceId: "d", sessionNonce: "n",
+            serverIdentity: "srv-1", requestID: "r1")
+        XCTAssertEqual(record, ["v": "1", "name": "TV", "id": "d", "sid": "n", "st": "pin", "srv": "srv-1", "req": "r1"])
+        // Setup and sign-in announce what they always did.
+        let login = TVPairingAdvertiser.record(state: .login, name: "TV", deviceId: "d", sessionNonce: "n",
+            serverIdentity: "srv-1", requestID: "r1")
+        XCTAssertEqual(login, ["v": "1", "name": "TV", "id": "d", "sid": "n", "st": "login", "srv": "srv-1", "acct": "1"])
+    }
+}
+
+@MainActor
+private final class FakeAnnouncer: PINRequestAnnouncing {
+    private(set) var current: String?
+    func announce(requestID: String, serverIdentity: String) { current = "\(requestID) \(serverIdentity)" }
+    func stop() { current = nil }
+}
+
+private final class FakeRequests: TVPhonePINRequesting, @unchecked Sendable {
+    var available = true
+    var identity: String? = "srv-1"
+    var startError: (any Error)?
+    var startGate: StubURLProtocol.Gate?
+    var pollGate: StubURLProtocol.Gate?
+    let startAttempts = Recorder<String>()
+    let started = Recorder<String>()
+    let polls = Recorder<String>()
+    let canceled = Recorder<String>()
+    private static let owner = CapturedOrdinaryRequestAuth(
+        account: RefreshAccountIdentity(serverId: "server", serverURL: "https://tv.example", credentialGenerationID: UUID()),
+        credentialOwner: .persistentServer(serverId: "server"),
+        accessToken: "token", profileId: nil, profileToken: nil)
+    private let lock = NSLock()
+    private var state: Result<PINRequestState, any Error> = .success(.init(status: "pending", pollAfter: 2, profileToken: nil))
+
+    func answer(_ state: Result<PINRequestState, any Error>) { lock.withLock { self.state = state } }
+
+    func isAvailable() async -> Bool { available }
+    func serverIdentity() async -> String? { identity }
+
+    func start(profileId: String) async throws -> TVPhonePINRequest {
+        startAttempts.add(profileId)
+        await startGate?.wait()
+        if let startError { throw startError }
+        let number = started.values.count + 1
+        started.add("r\(number)")
+        return TVPhonePINRequest(
+            started: .init(id: "r\(number)", verificationUri: "https://tv.example/unlock#secret-\(number)", expiresIn: 300, pollAfter: 2),
+            owner: Self.owner)
+    }
+
+    func poll(_ request: TVPhonePINRequest) async throws -> PINRequestState {
+        polls.add(request.started.id)
+        await pollGate?.wait()
+        return try lock.withLock { try state.get() }
+    }
+
+    func cancel(_ request: TVPhonePINRequest) async { canceled.add(request.started.id) }
+}
+#endif
