@@ -160,6 +160,25 @@ final class TVCardGridTests: XCTestCase {
         }
     }
 
+    /// Every row passed on the way up used to stay, with its artwork.
+    func testRowsLeftBehindAreUsedAgain() async throws {
+        let host = Host()
+        try show(host)
+        host.show((0..<150).map(String.init))
+        let page = try XCTUnwrap(host.grid.superview as? UIScrollView)
+        page.contentSize = CGSize(width: 1920, height: host.grid.frame.maxY)
+        func go(to row: Int) async throws {
+            host.focus(cell(String(row * 5)))
+            // As focus scrolls a page.
+            page.setContentOffset(CGPoint(x: 0, y: max(0, CGFloat(row) * 417 - 200)), animated: true)
+            try await Task.sleep(for: .milliseconds(450))
+            XCTAssertEqual(focusedTitle, "card.\(row * 5)")
+        }
+        for row in 1...12 { try await go(to: row) }
+        for row in (2...11).reversed() { try await go(to: row) }
+        XCTAssertLessThanOrEqual(cells.count, 35, "seven rows: the ones on screen, one on each side and spares")
+    }
+
     func testATitleCanBeListedTwice() throws {
         let host = Host()
         try show(host)

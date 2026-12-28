@@ -206,6 +206,9 @@ final class TVCardGridView: UIView, UICollectionViewDelegate {
         list.backgroundColor = .clear
         list.clipsToBounds = false
         list.isScrollEnabled = false
+        // The page scrolls this list, and it never lets go of the cells it
+        // prepared ahead on the way up. The row on each side is ready anyway.
+        list.isPrefetchingEnabled = false
         list.contentInsetAdjustmentBehavior = .never
         list.delegate = self
         list.register(TVCardCell.self, forCellWithReuseIdentifier: "card")
