@@ -64,6 +64,9 @@ final class SubtitleMoveSession {
     }
 
     func canMove(_ direction: Direction) -> Bool {
+        // Views do not see `current` change, so this has them ask again after
+        // a layout pass, the first one included.
+        _ = measurement.settled
         switch direction {
         case .left: return placement.shift > SubtitlePlace.xRange.lowerBound
         case .right: return placement.shift < SubtitlePlace.xRange.upperBound

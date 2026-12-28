@@ -201,9 +201,8 @@ final class SubtitleStackMeasurement: @unchecked Sendable {
         }
     }
 
-    /// The height the text is drawn at, for a view to show. It follows
-    /// ``current`` once the layout pass is over.
-    @MainActor private(set) var height: Int?
+    /// ``current`` once the layout pass is over, for views to follow.
+    @MainActor private(set) var settled: Value?
 
     @ObservationIgnored private let lock = NSLock()
     @ObservationIgnored private var value: Value?
@@ -214,14 +213,14 @@ final class SubtitleStackMeasurement: @unchecked Sendable {
         guard current != value else { return }
         lock.withLock { self.value = value }
         Task { @MainActor in
-            if height != current?.height { height = current?.height }
+            if settled != current { settled = current }
         }
     }
 
     /// The stored height, or the one a preset's text is drawn at.
     @MainActor
     func height(of placement: SubtitlePlacement) -> Int {
-        placement.y ?? height ?? placement.height
+        placement.y ?? settled?.height ?? placement.height
     }
 
     /// The height to store when a stepper that shows ``height(of:)`` asks for

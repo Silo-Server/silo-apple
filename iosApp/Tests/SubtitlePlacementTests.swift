@@ -357,6 +357,21 @@ final class SubtitleMoveSessionTests: XCTestCase {
         }
     }
 
+    /// The bar is on screen before the text has been measured.
+    func testTheArrowsAreOfferedOnceTheTextIsMeasured() async throws {
+        let harness = try await movableHarness()
+        let session = SubtitleMoveSession(settings: harness.settings)
+        let asksAgain = expectation(description: "the arrows are drawn again")
+        withObservationTracking {
+            XCTAssertFalse(session.canMove(.up))
+        } onChange: {
+            asksAgain.fulfill()
+        }
+        record(top: 300, height: 50, on: session)
+        await fulfillment(of: [asksAgain], timeout: 5)
+        XCTAssertTrue(session.canMove(.up))
+    }
+
     func testTextWithoutRoomKeepsItsStoredHeight() async throws {
         let harness = try await movableHarness()
         let session = SubtitleMoveSession(settings: harness.settings)
@@ -628,17 +643,21 @@ final class SubtitleMoveSessionTests: XCTestCase {
         XCTAssertEqual(harness.settings.subtitlePlaceFailures, 1)
     }
 
-    /// The cleared place is not what a refused move goes back to, also when
-    /// the server had cleared it already.
+    /// The cleared place is not what a refused move made meanwhile goes back
+    /// to, also when the server had cleared it already.
     func testAChangeRefusedAfterARepeatedClearGoesBackToThePreset() async throws {
         let harness = try await movableHarness()
         harness.settings.move(y: 60)
         await harness.settings.flushPendingDeviceSettings()
         harness.transport.failNextDeletes(1, with: .noValueAtScope)
+        await harness.transport.writeGate.block()
         harness.settings.resetSubtitlePlace()
-        await harness.settings.flushPendingDeviceSettings()
+        let flush = Task { await harness.settings.flushPendingDeviceSettings() }
+        await harness.transport.writeGate.waitUntilEntered()
         harness.transport.failNextWrites(1, with: Self.refusal)
         harness.settings.move(y: 80)
+        await harness.transport.writeGate.release()
+        await flush.value
         await harness.settings.flushPendingDeviceSettings()
         try await waitUntil("the refusal is handled") { harness.settings.subtitlePlaceFailures == 1 }
         XCTAssertFalse(harness.settings.subtitlePlace.isMoved)
