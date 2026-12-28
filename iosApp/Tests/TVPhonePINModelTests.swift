@@ -285,6 +285,57 @@ final class TVPhonePINModelTests: XCTestCase {
         XCTAssertEqual(withdrawal.header("Authorization"), "Bearer access-2")
     }
 
+    /// The whole exchange with everything recorded, Debug Logging included.
+    func testDiagnosticsHoldNoCodePINOrToken() async throws {
+        let code = "SECRETcodeSECRETcodeSECRETcodeSECRETcode123", pin = "739146", proof = "SECRETprofileproof"
+        let binding = DiagnosticsBinding(serverInstanceID: "tv-phone-pin-tests", accountUserID: "account")
+        let consent = DiagnosticsConsentStore.shared
+        let wasDebugLogging = consent.debugLoggingEnabled
+        consent.debugLoggingEnabled = true
+        consent.setMode(.ask, for: binding, noticeVersion: 1)
+        DiagnosticsCoordinator.installBreadcrumbConsentContextForTests(
+            .init(binding: binding, noticeVersion: 1, isAvailable: true))
+        DiagnosticsCoordinator.installActiveProfileBreadcrumbEligibilityForTests(true)
+        DiagnosticsCoordinator.resetCaptureGateCacheForTests()
+        DiagLog.ring.clear()
+        defer {
+            DiagLog.ring.clear()
+            consent.debugLoggingEnabled = wasDebugLogging
+            consent.remove(binding: binding)
+            DiagnosticsCoordinator.installBreadcrumbConsentContextForTests(nil)
+            DiagnosticsCoordinator.installActiveProfileBreadcrumbEligibilityForTests(false)
+            DiagnosticsCoordinator.resetCaptureGateCacheForTests()
+        }
+        let stub = StubURLProtocol.Handler()
+        stub.route(StubURLProtocol.method("POST", path: "/api/v2/pin-requests")) { _ in
+            .json(#"{"id":"r1","code":"\#(code)","verification_uri":"https://tv.example/unlock#\#(code)","expires_at":"2026-01-01T00:00:00Z","expires_in":300,"poll_after":2}"#,
+                  status: 201)
+        }
+        stub.route(StubURLProtocol.method("GET", path: "/api/v2/pin-requests/r1")) { _ in
+            .json(#"{"status":"approved","profile_token":"\#(proof)"}"#)
+        }
+        stub.route(StubURLProtocol.method("POST", path: "/api/v2/pin-requests/verify")) { _ in
+            .json(#"{"valid":true,"status":"approved"}"#)
+        }
+        let live = try await liveAPI(stub).0
+        let request = try await live.start(profileId: "p")
+        let state = try await live.poll(request)
+        let check = try await live.phone.verify(serverURL: "https://tv.example", target: .code(code), pin: pin)
+
+        // The secrets did pass through.
+        XCTAssertTrue(request.started.verificationUri.hasSuffix(code))
+        XCTAssertEqual(state.profileToken, proof)
+        XCTAssertTrue(check.valid)
+        let sent = try XCTUnwrap(stub.requests.last?.bodyString)
+        XCTAssertTrue(sent.contains(code) && sent.contains(pin))
+
+        let lines = DiagLog.ring.snapshot().lines
+        XCTAssertGreaterThanOrEqual(lines.filter { $0.contains("pin-requests") }.count, 2, "start and poll are recorded")
+        for secret in [code, pin, proof] {
+            XCTAssertFalse(lines.contains { $0.contains(secret) }, "\(secret) is in the diagnostics")
+        }
+    }
+
     func testPINRecordNamesNothingPrivate() {
         let record = TVPairingAdvertiser.record(state: .pin, name: "TV", deviceId: "d", sessionNonce: "n",
             serverIdentity: "srv-1", requestID: "r1")
