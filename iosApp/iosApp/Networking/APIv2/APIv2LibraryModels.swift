@@ -1,5 +1,15 @@
 import Foundation
 
+extension CollectionDetails {
+    init(_ collection: APIv2CuratedCollection) {
+        self.init(
+            description: collection.description,
+            backdropUrl: collection.backdropUrl,
+            backdropThumbhash: collection.backdropThumbhash
+        )
+    }
+}
+
 extension LibraryCollectionsResponse {
     /// Maps the v2 Collections tab onto the sections the library screens
     /// render. Admin groups show as regular collections and
@@ -14,7 +24,7 @@ extension LibraryCollectionsResponse {
                 LibraryCollection(id: $0.id, name: $0.title, collectionType: $0.collectionType,
                                   itemCount: $0.itemCount, posterUrl: $0.posterUrl.isEmpty ? nil : $0.posterUrl,
                                   posterThumbhash: $0.posterThumbhash, kind: .regular,
-                                  libraryIds: $0.libraryIds)
+                                  libraryIds: $0.libraryIds, details: CollectionDetails($0))
             }
             self.init(collections: flat, sections: [])
             return
@@ -32,7 +42,8 @@ extension LibraryCollectionsResponse {
                     posterThumbhash: $0.posterThumbhash,
                     kind: kind,
                     creatorProfileId: $0.creatorProfileId,
-                    libraryIds: definitions[$0.id]?.libraryIds
+                    libraryIds: definitions[$0.id]?.libraryIds,
+                    details: definitions[$0.id].map(CollectionDetails.init)
                 )
             }
         }

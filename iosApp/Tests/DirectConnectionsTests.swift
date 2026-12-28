@@ -59,10 +59,12 @@ private func refreshAction(id: String = "r-1") -> String {
     #"{"id":"\#(id)","type":"refresh_capability","generation":1,"operation":"netmap","status":409}"#
 }
 
-private func replanAction(id: String = "p-1", plan: String = "plan-1", transport: String = "regular") -> String {
+private func replanAction(
+    id: String = "p-1", plan: String = "plan-1", transport: String = "regular", reason: String = "path_failed"
+) -> String {
     """
     {"id":"\(id)","type":"replan","generation":1,"plan_id":"\(plan)","media_transport":"\(transport)",\
-    "require_http11":false,"reason":"path_failed"}
+    "require_http11":false,"reason":"\(reason)"}
     """
 }
 
@@ -604,6 +606,8 @@ final class DirectConnectionsTests: XCTestCase {
     private var waits: [Duration] = []
     /// The Connection path kept for each saved account, by "server/account".
     private var comparisons: [String: DirectRouteComparison] = [:]
+    /// The networks where the direct path kept stalling.
+    private var stalled: Set<String> = []
     private var network = "home"
     private var storedPaths: [String: DirectConnectionPath] = [:]
     /// The choice of the account the tests sign in.
@@ -660,6 +664,12 @@ final class DirectConnectionsTests: XCTestCase {
                 account.localAccountId == "local-1" ? self.comparisons[network] : nil
             },
             saveRouteComparison: { [unowned self] comparison, _, network in self.comparisons[network] = comparison },
+            directStalled: { [unowned self] account, network in
+                account.localAccountId == "local-1" && self.stalled.contains(network)
+            },
+            saveDirectStalled: { [unowned self] stalled, _, network in
+                if stalled { self.stalled.insert(network) } else { self.stalled.remove(network) }
+            },
             network: { [unowned self] in self.network },
             localRouteActive: { [unowned self] registryServerID in self.localRoute && registryServerID == "registry-1" }
         )
@@ -1773,6 +1783,134 @@ extension DirectConnectionsTests {
         XCTAssertTrue(elsewhere)
     }
 
+    /// A speed test can find a path fast that then stalls. The stall decides
+    /// there, until the regular path stalls too.
+    func testAStartTakesTheRegularPathWhereDirectPlaybackStalled() async {
+        engineAdvice = directAdvice
+        await direct.refresh(reason: "test")
+        await enroll()
+        comparisons["home"] = Self.comparison(regular: 200_000, direct: 420_000)
+        direct.noteDirectStalled(for: auth())
+
+        let home = await direct.transportAdvice(for: auth(), choice: .advised)
+        XCTAssertEqual(home, .transport(.regular))
+        network = "office"
+        let office = await direct.transportAdvice(for: auth(), choice: .advised)
+        XCTAssertEqual(office, .transport(.direct))
+
+        network = "home"
+        direct.noteRegularStalled(for: auth())
+        let again = await direct.transportAdvice(for: auth(), choice: .advised)
+        XCTAssertEqual(again, .transport(.direct))
+    }
+
+    /// A stalling play leaves the direct path unless a test found the
+    /// regular one too slow for it, or the device plays nothing else.
+    func testAStallingPlayLeavesTheDirectPathOnlyWhereTheRegularOneCarriesIt() async {
+        await direct.refresh(reason: "test")
+        XCTAssertTrue(direct.canLeaveStallingPath(for: auth(), kbps: 25_000), "never measured")
+        comparisons["home"] = Self.comparison(regular: 31_250, direct: 420_000)
+        XCTAssertTrue(direct.canLeaveStallingPath(for: auth(), kbps: 25_000))
+        comparisons["home"] = Self.comparison(regular: 31_249, direct: 420_000)
+        XCTAssertFalse(direct.canLeaveStallingPath(for: auth(), kbps: 25_000))
+
+        comparisons = [:]
+        await direct.coordinator?.setConnectionPath(.directOnly)
+        XCTAssertFalse(direct.canLeaveStallingPath(for: auth(), kbps: 25_000))
+    }
+
+    /// `model` playing an original file over the direct path or the regular one.
+    private func play(on model: PlayerViewModel, over transport: PlaybackMediaTransport) throws {
+        let fixture = try APIv2FixtureTestSupport.data(named: "playback_start_opaque_ids", bundleClass: Self.self)
+        var plan = try APIv2Client.playbackPlan(
+            from: XCTUnwrap(JSONMemberSlice.value(of: "playback_plan", inObject: fixture)))
+        XCTAssertEqual(plan.delivery, PlaybackProtocolV3.PlanDelivery.originalHTTP)
+        plan.mediaTransport = transport.rawValue
+        let prepared = PreparedPlaybackV3(
+            playbackAttemptId: "apple:attempt", planAttemptId: "apple-plan:attempt",
+            planAttemptKey: plan.planAttemptKey, outputContextId: nil, serverFeatures: [], plan: plan,
+            route: PlaybackPlanRoute(id: UUID(), planID: plan.planId, usesGateway: transport == .direct,
+                                     mediaTransport: transport, requiresHTTP11: false))
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let version = try decoder.decode(FileVersion.self, from: Data(#"{"file_id":42}"#.utf8))
+        model.stallingPathConnections = direct
+        model.installPlayingProtocolV3(
+            watchDetail: WatchDetail(
+                contentId: "movie-1", type: "movie", title: "Movie", year: nil, overview: nil,
+                versions: [version], subtitles: nil, intro: nil, credits: nil, userData: nil,
+                seriesId: nil, seriesTitle: nil, seasonNumber: nil, episodeNumber: nil,
+                effectiveSubtitleLanguage: nil, effectiveSubtitleMode: nil,
+                effectiveShowForcedSubtitles: nil, effectiveSubtitleTrackSignature: nil),
+            prepared: prepared, owner: auth())
+        model.adoptBufferingPlan(prepared, sessionId: "session", activeQualityId: "auto")
+    }
+
+    /// The bridge holds no session here, so the replan gets no plan: the
+    /// title plays on, and later stalls are the quality ladder's.
+    func testAStallingPlayAsksForTheRegularPathOnceAndPlaysOnWithoutAnAnswer() async throws {
+        await direct.refresh(reason: "test")
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        try play(on: model, over: .direct)
+        var asked = 0
+        model.replanWillAsk = { asked += 1 }
+
+        XCTAssertTrue(model.leaveStallingDirectPath())
+        await settled({ asked == 1 && !model.isLoading }, "the replan ends")
+        XCTAssertNil(model.error)
+        XCTAssertEqual(stalled, ["home"])
+        XCTAssertEqual(model.mediaTransportChoice, .advised, "it still plays on the direct path")
+        XCTAssertFalse(model.leaveStallingDirectPath(), "once per title")
+
+        try play(on: model, over: .regular)
+        XCTAssertEqual(model.mediaTransportChoice, .fixed(.regular), "a track change does not go back")
+        // Another version drops the plan before it asks for its own.
+        try play(on: model, over: .direct)
+        XCTAssertEqual(model.mediaTransportChoice, .fixed(.regular), "the choice is the title's, not the plan's")
+    }
+
+    /// The note holds with no Direct client, so it is forgotten without one.
+    func testAStallOnTheRegularPathForgetsTheNetwork() async throws {
+        XCTAssertNil(direct.coordinator)
+        stalled = ["home", "office"]
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        try play(on: model, over: .regular)
+        XCTAssertFalse(model.leaveStallingDirectPath())
+        XCTAssertEqual(stalled, ["office"])
+    }
+
+    func testATitleThatEndedLeavesNoPath() async throws {
+        await direct.refresh(reason: "test")
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        try play(on: model, over: .direct)
+        model.hasReachedEndOfFile = true
+        XCTAssertFalse(model.leaveStallingDirectPath())
+        XCTAssertEqual(stalled, [])
+    }
+
+    func testAStalledNetworkIsRememberedForADayPerAccount() throws {
+        let name = "DirectStallStoreTests.\(UUID().uuidString)"
+        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
+        let store = DirectStallStore(defaults: SharedDefaults(suite: suite, standard: suite))
+        let first = pair().account, second = pair(local: "local-2").account
+        let start = Date(timeIntervalSinceReferenceDate: 800_000_000), day: TimeInterval = 86_400
+        store.note(for: first, network: "home", at: start)
+        XCTAssertTrue(store.hasStalled(for: first, network: "home", at: start.addingTimeInterval(day - 1)))
+        XCTAssertFalse(store.hasStalled(for: first, network: "home", at: start.addingTimeInterval(day)))
+        XCTAssertFalse(store.hasStalled(for: first, network: "home", at: start.addingTimeInterval(-1)), "a clock set back")
+        XCTAssertFalse(store.hasStalled(for: first, network: "office", at: start))
+        XCTAssertFalse(store.hasStalled(for: second, network: "home", at: start))
+        store.forget(for: first, network: "home", at: start)
+        XCTAssertFalse(store.hasStalled(for: first, network: "home", at: start))
+        // Removing the account removes what was noted for it.
+        XCTAssertTrue(AccountScopedKeyAdoption.isKey(
+            DirectStallStore.key(for: first), ofAccount: "local-1", onServer: "registry-1"))
+    }
+
     func testTheRegularPathHasToBeTwiceAsFastAsASlowDirectOne() {
         XCTAssertTrue(Self.comparison(regular: 120_000, direct: 60_000).prefersRegular)
         XCTAssertFalse(Self.comparison(regular: 119_999, direct: 60_000).prefersRegular)
@@ -1956,6 +2094,18 @@ final class DirectConnectionsPlanTests: XCTestCase {
         XCTAssertEqual(asked, .transport(.regular), "the action's transport, not the failed plan's")
         let other = await coordinator.transportAdvice(.recovery(planID: "plan-2", current: .direct))
         XCTAssertEqual(other, .transport(.direct), "no action names this plan: it keeps its own")
+    }
+
+    /// The player holds a slow path's replan while its buffer lasts, so the
+    /// viewer can choose Direct only before it is answered.
+    func testASlowPathsReplanNamesNoRegularPathWhereOnlyTheDirectPathMayPlay() async {
+        await enroll()
+        engine.raise(status(2, actions: [replanAction(plan: "plan-1", reason: "udp_slow")]))
+        let recovery = PlaybackTransportChoice.recovery(planID: "plan-1", current: .direct)
+        let automatic = await coordinator.transportAdvice(recovery)
+        XCTAssertEqual(automatic, .transport(.regular))
+        let directOnly = await coordinator.transportAdvice(recovery, onlyDirect: true)
+        XCTAssertEqual(directOnly, .transport(.direct))
     }
 
     /// A call that fails raises its action in the engine at once; the status
@@ -2236,6 +2386,16 @@ final class DirectConnectionsPlanTests: XCTestCase {
         engine.publish(status(4, actions: [stopAction(id: "s-1", plan: "plan-1")]))
         await settled({ self.told.count == 2 }, "a new action is delivered")
         XCTAssertEqual(told, [.replan, .stop])
+    }
+
+    /// Requests on a lost path hang, so only a slow one may be played on.
+    func testOnlyASlowPathIsLeftLater() async throws {
+        let route = try await open("plan-1")
+        coordinator.setPlayer(of: route.id) { [unowned self] in self.told.append($0) }
+        let reasons = ["udp_slow", "path_lost", "direct_unavailable", "a_reason_of_a_later_bundle"]
+        engine.publish(status(2, actions: reasons.map { replanAction(id: $0, plan: "plan-1", reason: $0) }))
+        await settled({ self.told.count == reasons.count }, "every action is delivered")
+        XCTAssertEqual(told, [.leaveSlowPath, .replan, .replan, .replan])
     }
 
     func testAnActionForAnotherPlanIsNotDeliveredToThisPlayer() async throws {
@@ -2601,7 +2761,7 @@ final class DirectConnectionsStartTests: XCTestCase {
     private var nextTurn: AsyncStream<Void>.Continuation!
     private var appIsActive = true
     private var inBackground = false
-    private var regularIsMuchFaster = false
+    private var prefersRegularPath = false
     private var coordinator: DirectConnectionsCoordinator!
 
     override func setUp() async throws {
@@ -2616,7 +2776,7 @@ final class DirectConnectionsStartTests: XCTestCase {
         (turns, nextTurn) = AsyncStream.makeStream(of: Void.self)
         appIsActive = true
         inBackground = false
-        regularIsMuchFaster = false
+        prefersRegularPath = false
         make()
     }
 
@@ -2636,7 +2796,7 @@ final class DirectConnectionsStartTests: XCTestCase {
             engineRenewal: keepsWarm ? DirectEngineLifetime.renewal : nil,
             appIsActive: { [unowned self] in self.appIsActive },
             appIsInBackground: { [unowned self] in self.inBackground },
-            regularIsMuchFaster: { [unowned self] in self.regularIsMuchFaster })
+            prefersRegularPath: { [unowned self] in self.prefersRegularPath })
     }
 
     /// A poll for the path passes at once and moves the clock. A keep-warm
@@ -2697,7 +2857,7 @@ final class DirectConnectionsStartTests: XCTestCase {
         await lookForThePath()
         onNap = { [unowned self] in
             guard self.naps == 3 else { return }
-            self.regularIsMuchFaster = true
+            self.prefersRegularPath = true
             self.engine.advice = directAdvice
             self.engine.raise(directStatus(3))
         }
@@ -2708,7 +2868,7 @@ final class DirectConnectionsStartTests: XCTestCase {
     /// It does not wait for a path there that it would not take.
     func testAStartStopsWaitingWhereTheRegularPathIsMuchFasterNow() async {
         await lookForThePath()
-        onNap = { [unowned self] in if self.naps == 3 { self.regularIsMuchFaster = true } }
+        onNap = { [unowned self] in if self.naps == 3 { self.prefersRegularPath = true } }
         let began = clock.now
         let advice = await coordinator.transportAdvice(.advised)
         XCTAssertEqual(advice, .transport(.regular))

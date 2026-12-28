@@ -167,6 +167,37 @@ enum DetailVersionSelection {
         return PlayerMultipartPolicy.firstPart(for: shown, in: versions) ?? shown
     }
 
+    /// How far apart two versions' lengths can be for either to fill the same
+    /// slot of a channel. The server allows the same difference.
+    static let slotLengthToleranceSeconds: Double = 5
+
+    /// The file a channel starts for the program on air: Auto within the
+    /// scheduled file's edition, among the versions as long as that file. The
+    /// slot was laid out for its length, so a longer or shorter one is left
+    /// for the server to fall back to. Nil when the item doesn't list the
+    /// scheduled file.
+    static func channelVersion(
+        scheduledFileId: Int,
+        in versions: [FileVersion],
+        variants: [PlaybackVariant]? = nil,
+        preferredQualityId: String?
+    ) -> FileVersion? {
+        guard let scheduled = versions.first(where: { $0.fileId == scheduledFileId }) else { return nil }
+        let edition = PlaybackEditions.editions(from: versions, variants: variants)
+            .first { $0.versions.contains { $0.fileId == scheduledFileId } }
+        guard let edition, let slotLength = scheduled.duration, slotLength > 0 else { return scheduled }
+        let sameLength = edition.versions.filter { version in
+            guard let length = version.duration, (version.presentationPartTotal ?? 0) <= 1 else { return false }
+            return length > 0 && abs(length - slotLength) <= slotLengthToleranceSeconds
+        }
+        return autoFile(in: sameLength, cap: qualityCap(preferredQualityId)) ?? scheduled
+    }
+
+    /// Whether every version is 4K or larger.
+    static func isOnly4K(_ versions: [FileVersion]) -> Bool {
+        !versions.isEmpty && versions.allSatisfy { resolutionRank($0.resolution) >= resolutionRank("2160p") }
+    }
+
     /// Auto within one edition: the first known-resolution first-part file
     /// in server order that fits the cap, else the closest one above it. The
     /// server owns version preference order; the client applies only its local

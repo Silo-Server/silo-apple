@@ -423,6 +423,9 @@ struct APIv2LibraryCollectionTab: Decodable {
 struct APIv2CuratedCollection: Decodable {
     let id: String
     let title: String
+    let description: String?
+    @ArtworkURL var backdropUrl: String? = nil
+    let backdropThumbhash: String?
     let collectionType: String
     let libraryIds: [String]?
     @RequiredArtworkURL var posterUrl: String

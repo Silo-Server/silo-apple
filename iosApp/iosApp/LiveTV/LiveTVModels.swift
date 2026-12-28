@@ -55,6 +55,10 @@ struct LiveTVChannel: Decodable, Hashable, Identifiable, Sendable {
     /// and never stored. A root-relative path (a server that serves its own
     /// artwork) is resolved against the server while decoding.
     @ArtworkURL var logoUrl: String? = nil
+    /// How to draw ``onScreenLogoUrl`` over a scheduled channel's picture.
+    /// Nil when there is none to draw, or it asks for what this app does not know.
+    var onScreenLogo: LiveTVOnScreenLogo?
+    @ArtworkURL var onScreenLogoUrl: String? = nil
     /// Why nobody can play the channel now, while the server says so. A
     /// reason this app does not know still means it cannot be played.
     var unplayable: String?
@@ -64,6 +68,7 @@ struct LiveTVChannel: Decodable, Hashable, Identifiable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case id, number, name, callsign, contentRating, favorite, listed, color, logoUrl, mode, logoTone, unplayable, matched
+        case onScreenLogo, onScreenLogoUrl
     }
 
     init(
@@ -95,6 +100,8 @@ struct LiveTVChannel: Decodable, Hashable, Identifiable, Sendable {
         listed = try container.decodeIfPresent(Bool.self, forKey: .listed) ?? true
         color = try container.decodeIfPresent(String.self, forKey: .color)
         _logoUrl = try container.decode(ArtworkURL.self, forKey: .logoUrl)
+        onScreenLogo = try? container.decodeIfPresent(LiveTVOnScreenLogo.self, forKey: .onScreenLogo)
+        _onScreenLogoUrl = try container.decode(ArtworkURL.self, forKey: .onScreenLogoUrl)
         unplayable = try container.decodeIfPresent(String.self, forKey: .unplayable)
         matched = try container.decodeIfPresent(LiveTVSearchMatch.self, forKey: .matched)
     }

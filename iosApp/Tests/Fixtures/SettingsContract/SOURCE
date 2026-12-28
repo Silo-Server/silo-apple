@@ -20,9 +20,8 @@ manifest.json    blob=3411a14be60a6f7ffcf7b3537bd1c20d4a4d6769
 settingsgen      blob=7713b5c04ed8191910f0e21e1a8d547046d91a01 (cmd/settingsgen -lang swift)
 
 Revision 40 adds positionX and positionY to playback.subtitle_appearance.
-Revision 39 adds tv.timezone, tv.last_channel, tv.on_screen_logos (which the Apple apps
-don't read yet), and tv.live_buffer_seconds (profiles and
-devices, with an administrator's default).
+Revision 39 adds tv.timezone, tv.last_channel, tv.on_screen_logos, and
+tv.live_buffer_seconds (profiles and devices, with an administrator's default).
 Revision 38 adds ui.custom_card_overlays, which the Apple apps don't read yet.
 
 manifest.json is vendored whole, including the maintainer `notes` the server

@@ -172,8 +172,6 @@ private struct CalendarBadgePill: View {
 
 // MARK: - Caption
 
-/// Title + context line under the poster. Reserves two title lines so
-/// cards in a shelf stay top-aligned regardless of wrapping.
 private struct CalendarCardCaption: View {
     let event: CalendarEvent
     let cardWidth: CGFloat
@@ -185,7 +183,7 @@ private struct CalendarCardCaption: View {
             Text(event.title)
                 .font(.siloCardTitle)
                 .foregroundColor(isFocused ? .siloOnSurface : .siloOnSurface.opacity(0.85))
-                .lineLimit(2, reservesSpace: true)
+                .lineLimit(2)
 
             if let subtitle {
                 Text(subtitle)

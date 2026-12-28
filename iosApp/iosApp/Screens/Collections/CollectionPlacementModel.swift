@@ -8,6 +8,27 @@ extension Notification.Name {
     static let collectionItemsDidChange = Notification.Name("collectionItemsDidChange")
 }
 
+/// The artwork behind a collection's hero: its own, or else that of its first
+/// title that has any.
+struct CollectionHeroBackdrop: Equatable {
+    let url: String
+    let thumbhash: String?
+
+    /// Nil until the collection's own record has been read, so a title's
+    /// artwork never shows first and is then replaced.
+    @MainActor
+    static func resolve(placement: CollectionPlacementModel, items: [BrowseItem]) -> CollectionHeroBackdrop? {
+        guard placement.hasResolvedDetails else { return nil }
+        if let url = placement.details?.backdropUrl {
+            return CollectionHeroBackdrop(url: url, thumbhash: placement.details?.backdropThumbhash)
+        }
+        return items.lazy.compactMap { item in
+            guard let url = item.backdropUrl, !url.isEmpty else { return nil }
+            return CollectionHeroBackdrop(url: url, thumbhash: item.backdropThumbhash)
+        }.first
+    }
+}
+
 /// Manages pinning a personal or server collection onto Home and Library pages,
 /// plus household sharing (`is_shared`) for personal collections.
 @Observable
@@ -33,6 +54,11 @@ final class CollectionPlacementModel {
     private(set) var collectionTitle: String?
     let isUserCollection: Bool
     let sourceLibraryId: Int?
+
+    /// The collection's description and artwork, from the record `load()` reads.
+    private(set) var details: CollectionDetails?
+    /// `load()` has read that record, or failed to.
+    private(set) var hasResolvedDetails = false
 
     private(set) var isPinnedOnHome = false
     private(set) var hasLoadedHome = false
@@ -77,6 +103,16 @@ final class CollectionPlacementModel {
         self.api = api
         self.loadLibraries = loadLibraries
         self.requestIdentity = requestIdentity
+    }
+
+    /// Reads only a personal collection's description, for a page that offers
+    /// no pinning.
+    func loadDetails() async {
+        let startIdentity = requestIdentity()
+        let editor = try? await api.collectionEditor(id: collectionId)
+        guard !Task.isCancelled, requestIdentity() == startIdentity else { return }
+        details = editor.map { CollectionDetails(description: $0.value.description) }
+        hasResolvedDetails = true
     }
 
     func load() async {
@@ -132,6 +168,13 @@ final class CollectionPlacementModel {
             homeRead, librariesRead, capabilitiesRead, editorRead, sourceLibraryCollectionsRead
         )
         guard !Task.isCancelled, loadGeneration == myLoadGen, requestIdentity() == startIdentity else { return }
+
+        if case .success(let editor) = editorResult {
+            details = CollectionDetails(description: editor.value.description)
+        } else if case .success(let collections) = sourceLibraryCollectionsResult {
+            details = collections.first { $0.id == collectionId }?.details
+        }
+        hasResolvedDetails = true
 
         switch homeResult {
         case .success(let home):

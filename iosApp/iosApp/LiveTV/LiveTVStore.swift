@@ -491,6 +491,7 @@ final class LiveTVStore {
     /// The channel a player is on, read by itself: what is on now and what
     /// follows, also for a channel the profile unlisted.
     private var watchedItem: LiveTVOnNowItem?
+    private var watchedReadAt = Date.distantPast
     private var refusedChannelId: String?
     /// What every channel of the filter has on now and next: the landing
     /// view's cards, and the player's channel list.
@@ -543,8 +544,9 @@ final class LiveTVStore {
     @ObservationIgnored private var watchedTimer: LiveTVTimer?
     @ObservationIgnored private var watchedReloader: LiveTVReloader!
     @ObservationIgnored private var onNowReloader: LiveTVReloader!
-    /// The channels whose cards are on screen now.
-    @ObservationIgnored private var onNowVisible: Set<String> = []
+    /// The channels whose cards are on screen now, and how many each has: a
+    /// new card can appear before the one it replaces has gone.
+    @ObservationIgnored private var onNowVisible: [String: Int] = [:]
     @ObservationIgnored private var onNowTimer: LiveTVTimer?
     /// The width, in pixels, pictures are asked for. Set by the screen.
     @ObservationIgnored var backdropWidth = 640
@@ -663,7 +665,7 @@ final class LiveTVStore {
             #if os(tvOS)
             if onNowLoad == .loading { return nil }
             #endif
-            return onNow?.items
+            return onNow.map { currentBrowserRows($0.items, readAt: $0.serverTime) }
         }
         let query = LiveTVChannelSearch(search)
         var members: Set<String>?
@@ -676,16 +678,47 @@ final class LiveTVStore {
         }
         if listing.group != nil && lineupOnNow == nil { return nil }
         let rows = lineupOnNow?.items ?? listedChannels.map { LiveTVOnNowItem(channel: $0) }
-        return rows.filter { item in
+        let filtered = rows.filter { item in
             let channel = item.channel
             return channel.listed && (!channel.isLive || usesLiveGuide)
                 && (filter != .favorites || channel.favorite) && (members?.contains(channel.id) ?? true)
                 && query.matches(channel)
         }
+        return currentBrowserRows(filtered, readAt: lineupOnNow?.serverTime)
+    }
+
+    /// The player can cross a boundary before the next lineup read is due.
+    /// Advance cached slots without changing list membership or channel metadata.
+    private func currentBrowserRows(_ rows: [LiveTVOnNowItem], readAt: Date?) -> [LiveTVOnNowItem] {
+        let now = serverNow
+        let watched = watchedItem
+        var result = rows
+        for (index, row) in rows.enumerated() {
+            let boundary = row.now?.program.endAt ?? row.next?.program.startAt
+            let expired = boundary.map { $0 <= now } ?? false
+            if expired { result[index] = row.at(now) }
+            guard let watched, watched.id == row.id else { continue }
+
+            // A newer lineup can still describe the next slot or a gap
+            // after its original program ends. Fall back only when exhausted.
+            let exhausted = expired && result[index].now == nil && result[index].next == nil
+            if exhausted || (readAt ?? .distantPast) <= watchedReadAt {
+                var current = watched.at(now)
+                current.channel = row.channel
+                result[index] = current
+            }
+        }
+        return result
     }
 
     func channel(_ id: String) -> LiveTVChannel? {
         onNow?.item(for: id)?.channel ?? guide?.row(for: id)?.channel ?? channels.first { $0.id == id }
+    }
+
+    /// The channel being watched as last read, which an administrator can have
+    /// changed since it was opened.
+    func watchedChannel(_ id: String) -> LiveTVChannel? {
+        watchedItem?.id == id ? watchedItem?.channel : nil
     }
 
     /// Nothing narrows the lists, so they follow the lineup.
@@ -870,7 +903,7 @@ final class LiveTVStore {
         onNowReloader.cancel()
         onNowTimer?.cancel()
         onNowTimer = nil
-        onNowVisible = []
+        onNowVisible = [:]
         onNow = nil
         onNowLoad = .idle
         onNowFilter = nil
@@ -1065,8 +1098,10 @@ final class LiveTVStore {
     /// A card came on screen or left it. Only cards on screen decide when
     /// the clock reads On Now again.
     func noteOnNowCard(_ channelId: String, visible: Bool) {
-        let changed = visible ? onNowVisible.insert(channelId).inserted : onNowVisible.remove(channelId) != nil
-        if changed { armOnNowTimer() }
+        let before = onNowVisible[channelId] ?? 0
+        let after = max(0, before + (visible ? 1 : -1))
+        onNowVisible[channelId] = after == 0 ? nil : after
+        if (before == 0) != (after == 0) { armOnNowTimer() }
     }
 
     /// A list of On Now rows began to move, or came to rest.
@@ -1116,7 +1151,7 @@ final class LiveTVStore {
             return lastAttempt.addingTimeInterval(LiveTVOnNowRefresh.floor)
         }
         return LiveTVOnNowRefresh.nextRead(
-            items: onNow.items, visible: onNowVisible, lastRead: lastAttempt ?? serverNow
+            items: onNow.items, visible: Set(onNowVisible.keys), lastRead: lastAttempt ?? serverNow
         )
     }
 
@@ -1269,7 +1304,12 @@ final class LiveTVStore {
     /// The channel item advances on its own clock, including live streams
     /// that never run the scheduled tuner. It is read again only if missing.
     func watchedProgramChanged() {
-        if watchedItem == nil { refreshWatchedChannel() }
+        if let watchedItem {
+            // A tune can beat the station timer when joining near a boundary.
+            self.watchedItem = watchedItem.at(serverNow)
+        } else {
+            refreshWatchedChannel()
+        }
     }
 
     /// A station read is independent of the guide's scroll position, query
@@ -1358,6 +1398,7 @@ final class LiveTVStore {
             clock.note(serverTime: page.serverTime, receivedAt: scheduler.now)
             zone = (page.timezone, page.utcOffsets?.first?.utcOffsetSeconds)
             refusedChannelId = nil
+            watchedReadAt = page.serverTime
             updateWatchedItem(item)
             note(lineupRevision: page.lineupRevision)
         } catch {

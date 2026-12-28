@@ -139,6 +139,7 @@ struct SiloControlRemoteView: View {
             pending: controller.pendingLaunch,
             resolvedPoster: artwork.posterSlot,
             resolvedBackdrop: artwork.backdropSlot,
+            resolvedTilePoster: artwork.tilePosterSlot,
             resolvedAspectRatio: artwork.posterAspectRatio,
             resolvedMatchesContent: artworkMatchesDisplayedContent
         )
