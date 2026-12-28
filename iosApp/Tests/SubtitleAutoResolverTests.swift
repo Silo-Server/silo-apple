@@ -11,7 +11,8 @@ final class SubtitleAutoResolverTests: XCTestCase {
         codec: String = "subrip",
         external: Bool = false,
         downloaded: Bool = false,
-        unsupported: Bool = false
+        unsupported: Bool = false,
+        isDefault: Bool = false
     ) -> PlayerTrack {
         var result = PlayerTrack(
             trackId: id,
@@ -21,7 +22,7 @@ final class SubtitleAutoResolverTests: XCTestCase {
             codec: codec,
             audioChannelCount: nil,
             bitrate: nil,
-            isDefault: false,
+            isDefault: isDefault,
             isForced: forced,
             isHearingImpaired: hearingImpaired,
             isExternal: external || downloaded,
@@ -460,6 +461,44 @@ final class SubtitleAutoResolverTests: XCTestCase {
             )
         ))
         XCTAssertNotEqual(result, .select(english))
+    }
+
+    // MARK: - Always on without a preferred language
+
+    func testAlwaysWithoutALanguageTurnsSubtitlesOff() {
+        let tracks = [track(id: 1, lang: "en", isDefault: true), track(id: 2, lang: "ko", forced: true), track(id: 3, lang: "fr")]
+        for showForced in [false, true] {
+            XCTAssertEqual(SubtitleAutoResolver.resolve(inputs(
+                preferredLanguage: nil, mode: .always, showForced: showForced, tracks: tracks, audioLanguage: "ko"
+            )), .disable)
+        }
+        // Auto still leaves the choice to the file.
+        XCTAssertEqual(SubtitleAutoResolver.resolve(inputs(
+            preferredLanguage: nil, mode: .auto, showForced: true, tracks: tracks, audioLanguage: "ko"
+        )), .noChange)
+    }
+
+    /// Picking a track saves the mode as Always on, so the next episode has
+    /// to find that track again even when nothing names it.
+    func testAlwaysWithoutALanguageKeepsTheSavedTrack() {
+        let english = track(id: 1, lang: "en", title: "English")
+        let untagged = track(id: 2, lang: nil, codec: "ass")
+        func resolve(_ signature: SubtitleTrackSignature) -> SubtitleAutoSelection {
+            SubtitleAutoResolver.resolve(inputs(
+                preferredLanguage: nil, mode: .always, showForced: false, tracks: [english, untagged],
+                audioLanguage: "ko", signature: signature
+            ))
+        }
+        XCTAssertEqual(resolve(SubtitleTrackSignature(source: "embedded", language: "en", codec: "subrip", label: "English")),
+                       .select(english))
+        XCTAssertEqual(resolve(SubtitleTrackSignature(source: "embedded", codec: "ass")), .select(untagged))
+        XCTAssertEqual(resolve(SubtitleTrackSignature(source: "embedded", codec: "subrip")), .disable,
+                       "an untagged pick isn't the English track")
+        // The same track in a downloaded file.
+        XCTAssertEqual(SubtitleAutoResolver.resolve(inputs(
+            preferredLanguage: nil, mode: .always, showForced: false, tracks: [track(id: 4, lang: "und", codec: "srt")],
+            audioLanguage: "ko", signature: SubtitleTrackSignature(source: "embedded", codec: "subrip")
+        )), .select(track(id: 4, lang: "und", codec: "srt")))
     }
 
     // MARK: - Mode off with forced subtitles

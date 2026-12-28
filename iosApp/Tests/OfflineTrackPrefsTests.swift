@@ -199,7 +199,7 @@ final class OfflineTrackPrefsTests: XCTestCase {
     func testAnOfflinePickNothingIdentifiesLeavesTheSeriesRowAlone() {
         let untitled = subtitle(3, title: nil, lang: nil, codec: "subrip", external: true)
         XCTAssertNil(OfflineTrackPrefs.subtitleRequest(track: untitled),
-                     "mode always with no language or title would turn on whichever track ranks first")
+                     "with no language or title, other episodes could match a different track")
 
         let untagged = [AudioTrack(index: nil, codec: "aac", channels: 2, channelLayout: "stereo", bitrate: nil,
                                    sampleRate: nil, language: nil, title: nil, embeddedTitle: nil, isDefault: true)]

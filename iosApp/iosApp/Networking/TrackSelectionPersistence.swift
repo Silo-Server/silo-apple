@@ -316,8 +316,8 @@ enum TrackSelectionPersistence {
         /// are only resolved by the server. Nor can a subtitle track picked
         /// without a language unless its title identifies it: the start's
         /// resolver finds a subtitle by its language or title, and in mode
-        /// `always` an unidentified pick falls back to whichever track ranks
-        /// first. The server's state stands for those.
+        /// `always` an unidentified pick can turn subtitles off or land on
+        /// another track. The server's state stands for those.
         func applied(to detail: WatchDetail) -> WatchDetail {
             var detail = detail
             if case .subtitle(let request)? = unsettled[.subtitle] {

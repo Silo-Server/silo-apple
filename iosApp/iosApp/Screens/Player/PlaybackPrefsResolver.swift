@@ -180,19 +180,13 @@ struct SubtitleAutoResolver {
         }
 
         guard let rawLang = inputs.preferredLanguage else {
-            // No language preference recorded anywhere. Honour `always`
-            // by choosing the best available track, but otherwise leave
-            // alone — auto-enabling a random language would surprise.
-            if mode == .always, let any = bestLanguageMatch(
-                nil,
-                in: inputs.availableSubtitles,
-                preferForced: inputs.showForced,
-                preferAccessibility: inputs.preferAccessibilityTracks,
-                sourceContainer: inputs.sourceContainer
-            ) {
-                return .select(any)
-            }
-            return .noChange
+            // No language preference recorded anywhere. `always` has no
+            // language to choose by, so it shows nothing, as on web: not
+            // `.noChange`, which would start the file's default track.
+            guard mode == .always else { return .noChange }
+            return inputs.trackSignature
+                .flatMap { exactUnnamedMatch($0, in: inputs.availableSubtitles) }
+                .map(SubtitleAutoSelection.select) ?? .disable
         }
 
         if rawLang.isEmpty {
@@ -349,23 +343,40 @@ struct SubtitleAutoResolver {
         return best?.track
     }
 
+    /// The remembered track when it has neither a language nor a title, which
+    /// `bestSignatureMatch` can't find: an untagged track sharing every other
+    /// trait, an untitled one first.
+    private static func exactUnnamedMatch(_ sig: SubtitleTrackSignature, in tracks: [PlayerTrack]) -> PlayerTrack? {
+        guard isUntagged(sig.language), (sig.label ?? "").isEmpty else { return nil }
+        // This app saves a downloaded track as external; a downloaded file
+        // calls `subrip` `srt`.
+        let isExternal = (sig.source ?? "embedded") != "embedded"
+        let codec = ApplePlaybackV3Capabilities.normalizedSubtitleCodec(sig.codec ?? "")
+        let matches = tracks.filter {
+            isUntagged($0.lang) && $0.isExternal == isExternal
+                && ApplePlaybackV3Capabilities.normalizedSubtitleCodec($0.codec ?? "") == codec
+                && sig.forced == $0.isForced && sig.hearingImpaired == $0.isHearingImpaired
+        }
+        return matches.first { ($0.title ?? "").isEmpty } ?? matches.first
+    }
+
+    /// The server writes a missing language as empty, `und` or `unknown`.
+    private static func isUntagged(_ language: String?) -> Bool {
+        ["", "und", "unknown"].contains((language ?? "").trimmingCharacters(in: .whitespaces).lowercased())
+    }
+
     /// Pick the best language-matched track. Prefers non-forced
     /// (full-dialogue) when `preferForced` is false; otherwise the
     /// first forced match if any. Falls back to the first language
     /// match in either category.
     private static func bestLanguageMatch(
-        _ language: String?,
+        _ language: String,
         in tracks: [PlayerTrack],
         preferForced: Bool,
         preferAccessibility: Bool = false,
         sourceContainer: String?
     ) -> PlayerTrack? {
-        guard let language else {
-            return bestTrackClass(in: tracks, preferForced: preferForced,
-                                  preferAccessibility: preferAccessibility,
-                                  sourceContainer: sourceContainer)
-        }
-        return bestLanguageMatch(
+        bestLanguageMatch(
             [language],
             in: tracks,
             preferForced: preferForced,
@@ -408,22 +419,6 @@ struct SubtitleAutoResolver {
                     return fallback
                 }
             }
-        }
-        return nil
-    }
-
-    private static func bestTrackClass(
-        in tracks: [PlayerTrack],
-        preferForced: Bool,
-        preferAccessibility: Bool,
-        sourceContainer: String?
-    ) -> PlayerTrack? {
-        for predicate in rankedTrackClassPredicates(
-            preferForced: preferForced,
-            preferAccessibility: preferAccessibility,
-            sourceContainer: sourceContainer
-        ) {
-            if let track = preferredSource(in: tracks.filter(predicate)) { return track }
         }
         return nil
     }

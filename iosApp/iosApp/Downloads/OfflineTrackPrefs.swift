@@ -421,8 +421,8 @@ enum OfflineTrackPrefs {
     /// index is the source's, so it sends -1 and the track's signature, as
     /// streaming does: the codec and source tell a sidecar SRT from an
     /// embedded ASS track in the same language. Nil for a track with neither
-    /// a language nor a title: the series row would turn on whichever track
-    /// ranks first.
+    /// a language nor a title: other episodes could match a different track
+    /// by codec alone.
     static func subtitleRequest(track: PlayerTrack) -> SubtitlePrefRequest? {
         let language = track.normalizedLanguageCode
         let label = track.normalizedTitle

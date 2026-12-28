@@ -835,6 +835,30 @@ final class DetailVersionSelectionTests: XCTestCase {
         XCTAssertEqual(label, "Auto: \(french)")
     }
 
+    func testAlwaysWithoutALanguagePreviewsAndStartsWithSubtitlesOff() {
+        let version = decodedVersions("""
+        [
+          {
+            "file_id": 1,
+            "subtitle_tracks": [
+              { "index": 2, "codec": "subrip", "language": "eng", "default": true },
+              { "index": 3, "codec": "subrip", "language": "kor", "forced": true }
+            ]
+          }
+        ]
+        """)[0]
+        let intent = PlaybackSessionBridge.initialProtocolV3SubtitleIntent(
+            version: version, explicitFFmpegIndex: nil, explicitCombinedIndex: nil,
+            preferredLanguage: nil, mode: .always, showForced: true, trackSignature: nil, currentAudioLanguage: "kor"
+        )
+        XCTAssertNil(intent.ffmpegStreamIndex)
+        XCTAssertNil(intent.combinedIndex)
+        XCTAssertEqual(DetailPlaybackFormatting.subtitleValueLabel(
+            version: version, selectedSubtitleTrackIndex: nil,
+            autoContext: .init(preferredLanguage: nil, mode: "always", audioLanguage: "kor", showForced: true)
+        ), "Auto: Off")
+    }
+
     func testAutoSubtitlePreviewKeepsEmbeddedStreamZero() {
         // The wire omits a zero stream index. An embedded row with no index is
         // FFmpeg stream 0, which the plan can select, so the preview must
