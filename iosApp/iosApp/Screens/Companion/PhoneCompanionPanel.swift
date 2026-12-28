@@ -12,33 +12,31 @@ struct PhoneCompanionPanel: View {
 
     @Environment(\.locale) private var locale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             topBar
-            if let scope = companion.scope(locale) {
-                Text(scope)
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.62))
-                    .monospacedDigit()
-                    .padding(.horizontal, 18)
-                    .padding(.top, 8)
-                    .accessibilityIdentifier("companion.scope")
-            }
+            if !scrollsAll { scopeLine.padding(.horizontal, 18).padding(.top, 8) }
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) { content }
-                    .padding(.horizontal, 10)
-                    .padding(.top, 6)
-                    .padding(.bottom, 12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 0) {
+                    if scrollsAll { scopeLine.padding(.horizontal, 8).padding(.vertical, 6) }
+                    content
+                    if scrollsAll { footer.padding(.horizontal, -10) }
+                }
+                .padding(.horizontal, 10)
+                .padding(.top, 6)
+                .padding(.bottom, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollBounceBehavior(.basedOnSize)
             .id(scrollIdentity)
-            footer
+            if !scrollsAll { footer }
         }
         .foregroundStyle(.white)
         // Reading takes more contrast than a list of tracks does.
         .background(Color.black.opacity(0.3).ignoresSafeArea())
+        .recapWaits(companion.waits(locale))
         .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: companion.openRowId)
         .onChange(of: companion.openRowId) { _, row in
             // Text is not swapped while the viewer checks one of its lines.
@@ -47,6 +45,26 @@ struct PhoneCompanionPanel: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(.watchCompanionTitle))
+    }
+
+    /// The largest text sizes leave little room to read in, so only the tabs
+    /// keep their place.
+    private var scrollsAll: Bool { dynamicTypeSize.isAccessibilitySize }
+
+    /// Which episodes, or up to where. The line keeps its place while what it
+    /// names is on its way.
+    @ViewBuilder
+    private var scopeLine: some View {
+        if let scope = companion.scope(locale) ?? (companion.isWaiting(locale) ? " " : nil) {
+            Text(scope)
+                .font(.caption)
+                .foregroundStyle(.white.opacity(0.62))
+                .monospacedDigit()
+                .fixedSize(horizontal: false, vertical: true)
+                .contentTransition(.opacity)
+                .accessibilityHidden(scope == " ")
+                .accessibilityIdentifier("companion.scope")
+        }
     }
 
     /// Another section or page starts at its top.
@@ -144,10 +162,9 @@ struct PhoneCompanionPanel: View {
     @ViewBuilder
     private func soFar(_ recap: RecapModel) -> some View {
         if let upTo = recap.writesSoFarUpTo {
-            Label(.watchCompanionSoFarWritingUpTo(CompanionText.time(upTo, locale)), systemImage: "hourglass")
-                .statusLine()
+            Text(.watchCompanionSoFarWritingUpTo(CompanionText.time(upTo, locale))).waitSweep().statusLine().leavesAsTextArrives()
         } else if recap.newerSoFarFailed {
-            Text(.watchCompanionStateFailed).statusLine()
+            Text(.watchCompanionStateFailed).statusLine().arrives()
         }
         rows(recap.sentences(.soFar), prefix: "so-far", showsSeason: false, canJump: canSeek)
         notice(recap, .soFar)
@@ -215,11 +232,15 @@ struct PhoneCompanionPanel: View {
             )
         }
         if earlier.isLoading {
-            Text(.watchCompanionPreviouslyEarlierLoading).statusLine()
+            // The next page follows on what is there.
+            waiting(
+                RecapNotice(title: .watchCompanionPreviouslyEarlierLoading, isWaiting: true),
+                rows: earlier.episodes.isEmpty ? 3 : 0
+            )
         } else if earlier.hasFailed {
-            Text(.watchCompanionPreviouslyEarlierFailed).statusLine()
+            Text(.watchCompanionPreviouslyEarlierFailed).statusLine().arrives()
         } else if earlier.episodes.isEmpty {
-            Text(.watchCompanionPreviouslyEarlierEmpty).statusLine()
+            Text(.watchCompanionPreviouslyEarlierEmpty).statusLine().arrives()
         }
         if !earlier.isLoading, earlier.hasFailed || earlier.nextCursor != nil {
             wideButton(
@@ -234,7 +255,7 @@ struct PhoneCompanionPanel: View {
         switch companion.justSaid {
         case .lines(let lines) where !lines.isEmpty:
             ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
-                if index > 0 { RowDivider() }
+                if index > 0 { RowDivider().arrives(index) }
                 if canSeek {
                     Button { onPlay(line.startSeconds - 1) } label: { lineLabel(line) }
                         .buttonStyle(.plain)
@@ -242,12 +263,13 @@ struct PhoneCompanionPanel: View {
                             CompanionText.time(line.startSeconds, locale), line.text
                         )))
                         .accessibilityIdentifier("companion.line.\(index)")
+                        .arrives(index)
                 } else {
-                    lineLabel(line)
+                    lineLabel(line).arrives(index)
                 }
             }
         case .lines: message(.watchCompanionJustSaidEmpty)
-        case .loading: message(.watchCompanionJustSaidPreparing, symbol: "hourglass", isDelayed: true)
+        case .loading: waiting(RecapNotice(title: .watchCompanionJustSaidPreparing, isWaiting: true))
         case .noSubtitles: message(.watchCompanionJustSaidNoSubtitles)
         case .failed: message(.watchCompanionJustSaidFailed)
         }
@@ -285,30 +307,43 @@ struct PhoneCompanionPanel: View {
     ) -> some View {
         ForEach(Array(sentences.enumerated()), id: \.offset) { index, sentence in
             let id = "\(prefix)-\(index)"
-            if index > 0, companion.openRowId != id, companion.openRowId != "\(prefix)-\(index - 1)" { RowDivider() }
+            if index > 0, companion.openRowId != id, companion.openRowId != "\(prefix)-\(index - 1)" {
+                RowDivider().arrives(index)
+            }
             PhoneRecapRow(
                 sentence: sentence, showsSeason: showsSeason, isOpen: companion.openRowId == id,
                 onToggle: { companion.toggleRow(id) },
                 onJump: canJump ? sentence.line.map { line in { onPlay(line.startSeconds) } } : nil
             )
             .accessibilityIdentifier("companion.row.\(id)")
+            .arrives(index)
         }
     }
 
     @ViewBuilder
     private func notice(_ recap: RecapModel, _ kind: RecapModel.Kind) -> some View {
-        let status = recap.status(kind)
-        if let notice = RecapNotice(status, kind: kind) {
-            PhoneRecapNotice(notice: notice, isDelayed: status == .loading) { recap.retry(kind) }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 28)
+        if let notice = RecapNotice(recap.status(kind), kind: kind) {
+            if notice.isWaiting {
+                waiting(notice)
+            } else {
+                stated(notice) { recap.retry(kind) }
+            }
         }
     }
 
-    private func message(_ text: LocalizedStringResource, symbol: String? = nil, isDelayed: Bool = false) -> some View {
-        PhoneRecapNotice(notice: RecapNotice(title: text, symbol: symbol), isDelayed: isDelayed)
+    private func message(_ text: LocalizedStringResource) -> some View { stated(RecapNotice(title: text)) }
+
+    private func stated(_ notice: RecapNotice, onRetry: @escaping () -> Void = {}) -> some View {
+        PhoneRecapNotice(notice: notice, onRetry: onRetry)
             .padding(.horizontal, 14)
             .padding(.vertical, 28)
+            .arrives()
+    }
+
+    private func waiting(_ notice: RecapNotice, rows: Int = 3) -> some View {
+        RecapWaitRows(notice: notice, rows: rows, time: .above)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 8)
     }
 
     private func wideButton(
@@ -338,6 +373,7 @@ struct PhoneCompanionPanel: View {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(notes, id: \.key) { Text($0) }
             }
+            .fixedSize(horizontal: false, vertical: true)
             .font(.caption)
             .foregroundStyle(.white.opacity(0.62))
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -413,6 +449,7 @@ private struct PhoneRecapRow: View {
                 .foregroundStyle(.white.opacity(0.62))
                 Text(sentence.text)
                     .font(.subheadline)
+                    .fadesToNewText(sentence.text)
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)

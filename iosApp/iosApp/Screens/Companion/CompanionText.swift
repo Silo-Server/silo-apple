@@ -163,13 +163,14 @@ enum CompanionText {
 struct RecapNotice: Equatable {
     var title: LocalizedStringResource
     var help: LocalizedStringResource?
-    var symbol: String?
+    /// The text is on its way: `RecapWaitRows` says so.
+    var isWaiting = false
     /// The server would try again now.
     var canRetry = false
 
-    init(title: LocalizedStringResource, symbol: String? = nil) {
+    init(title: LocalizedStringResource, isWaiting: Bool = false) {
         self.title = title
-        self.symbol = symbol
+        self.isWaiting = isWaiting
     }
 
     /// Nil when there is text.
@@ -184,7 +185,7 @@ struct RecapNotice: Equatable {
             case .lastSeason: .watchCompanionStatePreparingLastSeason
             }
             help = .watchCompanionStatePreparingHelp
-            symbol = "hourglass"
+            isWaiting = true
         case .tooEarly:
             title = .watchCompanionSoFarTooEarly
         case .empty:
@@ -262,6 +263,10 @@ struct PlayerCompanionObserver: ViewModifier {
         content
             .onChange(of: viewModel.companionPlayback, initial: true) { _, playback in
                 viewModel.companion.playbackChanged(to: playback, capability: AICapabilities.shared.watchCompanion)
+            }
+            // The admin may have switched it since the app last asked.
+            .task(id: viewModel.companionPlayback?.contentId) {
+                if viewModel.companionPlayback != nil { await AICapabilities.shared.refreshWatchCompanion() }
             }
             .onChange(of: AICapabilities.shared.watchCompanion) { _, capability in
                 viewModel.companion.playbackChanged(to: viewModel.companionPlayback, capability: capability)

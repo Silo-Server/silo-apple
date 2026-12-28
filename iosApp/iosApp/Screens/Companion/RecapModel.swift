@@ -488,6 +488,8 @@ final class RecapModel {
         let answer = try await read(original: false)
         try Task.checkCancellation()
         isUnreachable = false
+        // Turned on again since.
+        isOff = false
         apply(answer)
         if wanted.contains(.soFar) { hasReadSoFar = true }
         let wait = try await askForMissing()

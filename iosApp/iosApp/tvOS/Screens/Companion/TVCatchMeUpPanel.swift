@@ -78,12 +78,8 @@ private struct TVCatchMeUpModifier: ViewModifier {
     @Environment(\.scenePhase) private var scenePhase
 
     func body(content: Content) -> some View {
-        let reads = page.offers.titleToRead(title)
         content
-            .task(id: reads) { await page.offers.read(reads) }
-            .onChange(of: page.model?.recap.status(.soFar) == .noSubtitles) { _, _ in
-                page.offers.learn(from: page.model, for: title)
-            }
+            .catchMeUpOffers(page.offers, panel: page.model, title: title)
             .onChange(of: title) { _, title in page.playSettled(on: title) }
             .tvFocusCover(item: page.model, onDismiss: { page.dismissed() }) { model in
                 TVCatchMeUpPanel(
@@ -113,6 +109,8 @@ struct TVCatchMeUpPanel: View {
     private enum Target: Hashable {
         case play
         case stop(String)
+        /// What a stop's text goes on with, too long for one row.
+        case part(String, Int)
         case sentence(Int)
         case retry
         case translation
@@ -124,6 +122,7 @@ struct TVCatchMeUpPanel: View {
     /// The sentence whose subtitle line shows.
     @State private var chosen: Int?
     @Environment(\.locale) private var locale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let size = CGSize(width: 1456, height: 680)
     private static let padding: CGFloat = 48
@@ -147,6 +146,7 @@ struct TVCatchMeUpPanel: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black.opacity(0.62))
         .ignoresSafeArea()
+        .recapWaits(model.waits(locale))
         .defaultFocus($focus, openingTarget)
         .task {
             await Task.yield()
@@ -176,7 +176,7 @@ struct TVCatchMeUpPanel: View {
         // New text waits while the viewer is on the text it would replace.
         let isCurrent = target == .stop(CatchMeUpModel.currentId) || model.openStopId == CatchMeUpModel.currentId
         let isReading = switch target {
-        case .stop, .sentence: true
+        case .stop, .part, .sentence: true
         case .play, .retry, .translation, nil: false
         }
         recap.setReading(.soFar, isReading && isCurrent)
@@ -269,7 +269,7 @@ struct TVCatchMeUpPanel: View {
                     guard case .stop(let id) = focus else { return }
                     Task {
                         await Task.yield()
-                        scroller.scrollTo(id)
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.34)) { scroller.scrollTo(id) }
                     }
                 }
         }
@@ -304,7 +304,9 @@ struct TVCatchMeUpPanel: View {
                 .padding(.leading, stops.isEmpty ? 0 : 68)
                 .padding(.vertical, 16)
         }
-        ForEach(rest) { row($0, isLast: $0.id == rest.last?.id) }
+        ForEach(Array(rest.enumerated()), id: \.element.id) { index, stop in
+            row(stop, isLast: stop.id == rest.last?.id).arrives(index)
+        }
         if stops.isEmpty, previously == nil, let empty = RecapNotice(recap.status(.soFar), kind: .soFar) {
             notice(empty, .soFar, alignment: .center)
         }
@@ -319,13 +321,14 @@ struct TVCatchMeUpPanel: View {
     private func row(_ stop: CatchMeUpStop, isLast: Bool) -> some View {
         let isCurrent = stop.kind == .current
         let canOpen = stop.kind == .lastSeason || !stop.sentences.isEmpty
+        let parts = Self.parts(of: stop)
         return HStack(alignment: .top, spacing: 26) {
             TVTimelineMark(isFilled: isCurrent, isLast: isLast)
             VStack(alignment: .leading, spacing: 12) {
                 // Every stop takes focus, since focus is what scrolls to it.
                 Button { if canOpen { open(stop) } } label: {
                     HStack(alignment: .top, spacing: 16) {
-                        summary(stop)
+                        summary(stop, parts.first)
                         if canOpen {
                             Image(systemName: "chevron.forward")
                                 .font(.system(size: 20, weight: .semibold))
@@ -339,6 +342,16 @@ struct TVCatchMeUpPanel: View {
                 .buttonStyle(TVRecapRowStyle())
                 .focused($focus, equals: .stop(stop.id))
                 .accessibilityIdentifier("catch-me-up.stop.\(stop.id)")
+                ForEach(Array(parts.enumerated().dropFirst()), id: \.offset) { index, part in
+                    Button { if canOpen { open(stop) } } label: {
+                        text(part)
+                            .padding(.horizontal, 24)
+                            .padding(.vertical, 14)
+                    }
+                    .buttonStyle(TVRecapRowStyle())
+                    .focused($focus, equals: .part(stop.id, index))
+                    .padding(.top, -12)
+                }
                 if isCurrent, case .failed(canRetry: true) = recap.status(.soFar) {
                     retry(.soFar).padding(.leading, 24)
                 }
@@ -348,23 +361,48 @@ struct TVCatchMeUpPanel: View {
         .padding(.bottom, 8)
     }
 
-    private func summary(_ stop: CatchMeUpStop) -> some View {
+    /// What the timeline says of a stop, in rows of at most three sentences: a
+    /// row taller than the column can't be read to its end. Where the viewer
+    /// stopped is one row, since opening it shows the same text.
+    private static func parts(of stop: CatchMeUpStop) -> [String] {
+        guard stop.kind == .episode else { return stop.summary.isEmpty ? [] : [stop.summary.joined(separator: " ")] }
+        return stride(from: 0, to: stop.summary.count, by: 3).map {
+            stop.summary[$0..<min($0 + 3, stop.summary.count)].joined(separator: " ")
+        }
+    }
+
+    private func text(_ part: String) -> some View {
+        Text(part)
+            .font(TVCompanionMetrics.body)
+            .lineSpacing(TVCompanionMetrics.bodyLineSpacing)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .fadesToNewText(part)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func summary(_ stop: CatchMeUpStop, _ part: String?) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(CompanionText.heading(stop, in: model, locale))
                 .font(.system(size: 24, weight: .semibold))
                 .monospacedDigit()
                 .opacity(0.72)
             if stop.kind == .current, let upTo = recap.writesSoFarUpTo {
-                Text(.watchCompanionSoFarWritingUpTo(CompanionText.time(upTo, locale))).font(TVCompanionMetrics.footnote)
+                Text(.watchCompanionSoFarWritingUpTo(CompanionText.time(upTo, locale)))
+                    .font(TVCompanionMetrics.footnote).waitSweep().leavesAsTextArrives()
             } else if stop.kind == .current, recap.newerSoFarFailed {
-                Text(.watchCompanionStateFailed).font(TVCompanionMetrics.footnote)
+                Text(.watchCompanionStateFailed).font(TVCompanionMetrics.footnote).arrives()
             }
             if stop.kind == .lastSeason {
                 if let meta = CompanionText.lastSeasonMeta(recap.sections[.lastSeason], isOpen: false) { Text(meta) }
-            } else if !stop.summary.isEmpty {
-                Text(stop.summary.joined(separator: " ")).lineLimit(6)
-            } else if stop.kind == .current, let notice = RecapNotice(recap.status(.soFar), kind: .soFar) {
-                TVRecapNotice(notice: notice, isDelayed: recap.status(.soFar) == .loading, alignment: .leading)
+            } else if let part {
+                text(part).lineLimit(stop.kind == .current ? 6 : nil).arrives()
+            } else if stop.kind == .current, let notice = model.notice(.soFar) {
+                if notice.isWaiting {
+                    RecapWaitRows(notice: notice, rows: 2).padding(.top, 4)
+                } else {
+                    TVRecapNotice(notice: notice, alignment: .leading).arrives()
+                }
             }
         }
         .font(TVCompanionMetrics.body)
@@ -390,19 +428,24 @@ struct TVCatchMeUpPanel: View {
             .padding(.bottom, 24)
             .accessibilityAddTraits(.isHeader)
         ForEach(Array(stop.sentences.enumerated()), id: \.offset) { index, sentence in
-            sentenceRow(sentence, index: index, in: stop)
+            sentenceRow(sentence, index: index, in: stop).arrives(index)
         }
         if stop.sentences.isEmpty, let notice = RecapNotice(recap.status(kind), kind: kind) {
             self.notice(notice, kind, alignment: .leading).padding(.leading, 16)
         }
         if stop.kind == .episode {
             if let translation = model.translationState(stop) {
-                Text(translation == .failed
-                    ? LocalizedStringResource.watchCompanionTranslationFailed : .watchCompanionTranslationTranslating)
-                    .font(TVCompanionMetrics.footnote)
-                    .foregroundStyle(.white.opacity(0.68))
-                    .padding(.leading, 16)
-                    .padding(.top, 12)
+                Group {
+                    if translation == .failed {
+                        Text(.watchCompanionTranslationFailed)
+                    } else {
+                        Text(.watchCompanionTranslationTranslating).waitSweep()
+                    }
+                }
+                .font(TVCompanionMetrics.footnote)
+                .foregroundStyle(.white.opacity(0.68))
+                .padding(.leading, 16)
+                .padding(.top, 12)
             }
         } else {
             TVTranslationRow(recap: recap, kind: kind).focused($focus, equals: .translation)
@@ -421,6 +464,7 @@ struct TVCatchMeUpPanel: View {
                         .lineSpacing(TVCompanionMetrics.bodyLineSpacing)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
+                        .fadesToNewText(sentence.text)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if sentence.line != nil {
                         Image(systemName: isOpen ? "chevron.up" : "chevron.down")
@@ -443,12 +487,18 @@ struct TVCatchMeUpPanel: View {
         }
     }
 
+    @ViewBuilder
     private func notice(
         _ notice: RecapNotice, _ kind: RecapModel.Kind, alignment: HorizontalAlignment
     ) -> some View {
-        VStack(alignment: alignment, spacing: 20) {
-            TVRecapNotice(notice: notice, isDelayed: recap.status(kind) == .loading, alignment: alignment)
-            if notice.canRetry { retry(kind) }
+        if notice.isWaiting {
+            RecapWaitRows(notice: notice, rows: model.stops.isEmpty ? 3 : 2)
+        } else {
+            VStack(alignment: alignment, spacing: 20) {
+                TVRecapNotice(notice: notice, alignment: alignment)
+                if notice.canRetry { retry(kind) }
+            }
+            .arrives()
         }
     }
 

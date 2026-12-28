@@ -43,6 +43,7 @@ struct TVCompanionReader: View {
         // Reading takes more contrast than a list of tracks does.
         .background(RoundedRectangle(cornerRadius: 28, style: .continuous).fill(.black.opacity(0.5)))
         .tvPlayerGlassPanel(isDialog: false)
+        .recapWaits(companion.waits(locale))
         .modifier(HUDPaneEntry { focusedPill = companion.section })
         .task(id: companion.opening) {
             if await companion.textComesAtOnce(), let row = entryRow { focusedRow = row }
@@ -126,6 +127,7 @@ struct TVCompanionReader: View {
                     .lineLimit(2)
                     .minimumScaleFactor(0.8)
                     .padding(.trailing, 8)
+                    .contentTransition(.opacity)
             }
         }
         .frame(height: 56)
@@ -161,9 +163,11 @@ struct TVCompanionReader: View {
 
     // MARK: Rows
 
-    /// A state, or a few short lines, sit in the middle of the panel.
+    /// A notice, or a few short lines, sit in the middle of the panel. A text
+    /// on its way starts where the text will.
     private var contentAlignment: Alignment {
-        switch companion.section {
+        if companion.section != .justSaid, companion.isWaiting(locale) { return .topLeading }
+        return switch companion.section {
         case .justSaid: .leading
         case .soFar: companion.recap?.status(.soFar) == .ready ? .topLeading : .leading
         case .previously:
@@ -191,9 +195,9 @@ struct TVCompanionReader: View {
     @ViewBuilder
     private func soFar(_ recap: RecapModel) -> some View {
         if let upTo = recap.writesSoFarUpTo {
-            Label(.watchCompanionSoFarWritingUpTo(CompanionText.time(upTo, locale)), systemImage: "hourglass").statusLine()
+            Text(.watchCompanionSoFarWritingUpTo(CompanionText.time(upTo, locale))).waitSweep().statusLine().leavesAsTextArrives()
         } else if recap.newerSoFarFailed {
-            Text(.watchCompanionStateFailed).statusLine()
+            Text(.watchCompanionStateFailed).statusLine().arrives()
         }
         rows(recap.sentences(.soFar), prefix: "so-far", showsSeason: false, canJump: canSeek)
         notice(recap, .soFar)
@@ -252,19 +256,21 @@ struct TVCompanionReader: View {
         }
         if earlier.episodes.isEmpty {
             if earlier.isLoading {
-                Text(.watchCompanionPreviouslyEarlierLoading).statusLine()
+                waiting(RecapNotice(title: .watchCompanionPreviouslyEarlierLoading, isWaiting: true))
             } else if !earlier.hasFailed {
-                Text(.watchCompanionPreviouslyEarlierEmpty).statusLine()
+                Text(.watchCompanionPreviouslyEarlierEmpty).statusLine().arrives()
             }
         }
-        if earlier.hasFailed { Text(.watchCompanionPreviouslyEarlierFailed).statusLine() }
+        if earlier.hasFailed { Text(.watchCompanionPreviouslyEarlierFailed).statusLine().arrives() }
         // Stays while the next page loads: it holds the viewer's focus.
         if earlier.nextCursor != nil || earlier.hasFailed {
             wideRow(id: "companion.more") { companion.showMoreEarlier() } label: {
-                Text(earlier.isLoading
-                    ? LocalizedStringResource.watchCompanionPreviouslyEarlierLoading
-                    : earlier.hasFailed ? .shellErrorViewTryAgain : .watchCompanionPreviouslyEarlierButton)
-                    .fontWeight(.semibold)
+                if earlier.isLoading {
+                    Text(.watchCompanionPreviouslyEarlierLoading).fontWeight(.semibold).waitSweep()
+                } else {
+                    Text(earlier.hasFailed ? .shellErrorViewTryAgain : .watchCompanionPreviouslyEarlierButton)
+                        .fontWeight(.semibold)
+                }
                 Spacer(minLength: 0)
             }
         }
@@ -284,14 +290,15 @@ struct TVCompanionReader: View {
                                 CompanionText.time(line.startSeconds, locale), line.text
                             )))
                             .accessibilityIdentifier("companion.line.\(index)")
+                            .arrives(index)
                     } else {
                         // A guest only reads, and three lines need no scrolling.
-                        lineLabel(line)
+                        lineLabel(line).arrives(index)
                     }
                 }
             }
         case .lines: message(.watchCompanionJustSaidEmpty)
-        case .loading: message(.watchCompanionJustSaidPreparing, symbol: "hourglass", isDelayed: true)
+        case .loading: waiting(RecapNotice(title: .watchCompanionJustSaidPreparing, isWaiting: true))
         case .noSubtitles: message(.watchCompanionJustSaidNoSubtitles)
         case .failed: message(.watchCompanionJustSaidFailed)
         }
@@ -331,31 +338,42 @@ struct TVCompanionReader: View {
                 onJump: canJump ? sentence.line.map { line in { viewModel.playFromCompanion(at: line.startSeconds) } } : nil
             )
             .accessibilityIdentifier("companion.row.\(id)")
+            .arrives(index)
         }
     }
 
     @ViewBuilder
     private func notice(_ recap: RecapModel, _ kind: RecapModel.Kind) -> some View {
-        let status = recap.status(kind)
-        if let notice = RecapNotice(status, kind: kind) {
-            VStack(spacing: 20) {
-                TVRecapNotice(notice: notice, isDelayed: status == .loading)
-                if notice.canRetry {
-                    Button {
-                        // The button goes as the recap is asked for again.
-                        focusedPill = companion.section
-                        recap.retry(kind)
-                    } label: { Text(.shellErrorViewTryAgain) }
-                        .buttonStyle(TVCompanionPillStyle(isSelected: true))
-                        .accessibilityIdentifier("companion.retry")
+        if let notice = RecapNotice(recap.status(kind), kind: kind) {
+            if notice.isWaiting {
+                waiting(notice)
+            } else {
+                VStack(spacing: 20) {
+                    TVRecapNotice(notice: notice)
+                    if notice.canRetry {
+                        Button {
+                            // The button goes as the recap is asked for again.
+                            focusedPill = companion.section
+                            recap.retry(kind)
+                        } label: { Text(.shellErrorViewTryAgain) }
+                            .buttonStyle(TVCompanionPillStyle(isSelected: true))
+                            .accessibilityIdentifier("companion.retry")
+                    }
                 }
+                .padding(.vertical, 24)
+                .arrives()
             }
-            .padding(.vertical, 24)
         }
     }
 
-    private func message(_ text: LocalizedStringResource, symbol: String? = nil, isDelayed: Bool = false) -> some View {
-        TVRecapNotice(notice: RecapNotice(title: text, symbol: symbol), isDelayed: isDelayed)
+    private func message(_ text: LocalizedStringResource) -> some View {
+        TVRecapNotice(notice: RecapNotice(title: text)).arrives()
+    }
+
+    private func waiting(_ notice: RecapNotice) -> some View {
+        RecapWaitRows(notice: notice, time: .beside(width: 148))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
     }
 
     private func wideRow(
@@ -446,6 +464,7 @@ private struct TVCompanionRow: View {
                     Text(sentence.text)
                         .font(TVCompanionMetrics.body)
                         .lineSpacing(TVCompanionMetrics.bodyLineSpacing)
+                        .fadesToNewText(sentence.text)
                 }
                 if isOpen, let line = sentence.line {
                     TVCitedLine(

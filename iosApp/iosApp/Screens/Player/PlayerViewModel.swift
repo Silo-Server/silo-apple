@@ -11516,7 +11516,8 @@ class PlayerViewModel {
     /// spoken. See ``PlayerCompanionModel``.
     @ObservationIgnored private(set) lazy var companion = PlayerCompanionModel(
         moment: { [weak self] in self?.companionMoment ?? .init(position: 0, isPaused: true) },
-        reportProgress: { [weak self] in await self?.reportProgressForCompanion() }
+        reportProgress: { [weak self] in await self?.reportProgressForCompanion() },
+        recheck: { await AICapabilities.shared.refreshWatchCompanion() }
     )
 
     /// The playback the companion belongs to. Nil until the first frame, so

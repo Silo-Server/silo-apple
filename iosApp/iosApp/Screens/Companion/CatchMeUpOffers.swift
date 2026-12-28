@@ -1,6 +1,5 @@
 #if !os(macOS)
-import Foundation
-import Observation
+import SwiftUI
 
 /// Whether a title page's menus offer Catch Me Up.
 ///
@@ -24,18 +23,23 @@ final class CatchMeUpOffers {
     }
 
     private var answers: [Title: Bool] = [:]
+    /// The library's recaps, or the whole feature, were off when last asked.
     private var isLibraryOff = false
     /// How many seconds each failed read adds to the wait before the next.
     @ObservationIgnored var retryStep = 3.0
     @ObservationIgnored private let api: APIv2Client
     @ObservationIgnored private let capability: @MainActor () -> WatchCompanionCapability?
+    /// Asks the server again what it offers.
+    @ObservationIgnored private let recheck: @MainActor () async -> Void
 
     init(
         api: APIv2Client = SiloAPI.shared.apiV2Client,
-        capability: @escaping @MainActor () -> WatchCompanionCapability? = { AICapabilities.shared.watchCompanion }
+        capability: @escaping @MainActor () -> WatchCompanionCapability? = { AICapabilities.shared.watchCompanion },
+        recheck: @escaping @MainActor () async -> Void = { await AICapabilities.shared.refreshWatchCompanion() }
     ) {
         self.api = api
         self.capability = capability
+        self.recheck = recheck
     }
 
     private var writesRecaps: Bool { capability()?.recaps == true && !isLibraryOff }
@@ -60,12 +64,23 @@ final class CatchMeUpOffers {
         return episode.userData?.played == true || (episode.userData?.positionSeconds ?? 0) > 0
     }
 
-    /// Takes over that the open panel found no subtitles to recap, so More
-    /// doesn't offer it again.
+    /// Takes over that the open panel found no subtitles to recap, or recaps
+    /// turned off, so More doesn't offer it again.
     func learn(from panel: CatchMeUpModel?, for title: Title?) {
-        guard let title, let panel, title.contentId == panel.subject.contentId,
+        guard let panel else { return }
+        if panel.recap.isOff {
+            isLibraryOff = true
+            Task { [recheck] in await recheck() }
+        }
+        guard let title, title.contentId == panel.subject.contentId,
               panel.recap.status(.soFar) == .noSubtitles else { return }
         answers[title] = panel.recap.sections.values.contains(where: \.isOffered)
+    }
+
+    /// The server offers something else than before: what was off may be on.
+    func capabilityChanged() {
+        isLibraryOff = false
+        answers = [:]
     }
 
     func read(_ title: Title?) async {
@@ -92,7 +107,10 @@ final class CatchMeUpOffers {
             } catch {
                 guard !Task.isCancelled else { return }
                 if let loss = WatchCompanionError.loss(error) {
-                    if loss == .off { isLibraryOff = true }
+                    if loss == .off {
+                        isLibraryOff = true
+                        await recheck()
+                    }
                     return
                 }
                 // More goes without the row until the server answers.
@@ -101,6 +119,23 @@ final class CatchMeUpOffers {
                 try? await Task.sleep(for: .seconds(wait))
             }
         }
+    }
+}
+
+extension View {
+    /// Keeps what a title page's menus offer up to date: with the server's own
+    /// switch, which can change while the app runs, and with what an open
+    /// `panel` finds out.
+    func catchMeUpOffers(
+        _ offers: CatchMeUpOffers, panel: CatchMeUpModel?, title: CatchMeUpOffers.Title?
+    ) -> some View {
+        let reads = offers.titleToRead(title)
+        return task { await AICapabilities.shared.refreshWatchCompanion() }
+            .task(id: reads) { await offers.read(reads) }
+            .onChange(of: AICapabilities.shared.watchCompanion) { _, _ in offers.capabilityChanged() }
+            .onChange(of: panel.map { [$0.recap.status(.soFar) == .noSubtitles, $0.recap.isOff] }) { _, _ in
+                offers.learn(from: panel, for: title)
+            }
     }
 }
 

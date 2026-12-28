@@ -252,6 +252,14 @@ final class CatchMeUpModel: Identifiable {
         }
     }
 
+    /// What a recap says while it has no text. The help under a wait stands
+    /// once, with the first of two.
+    func notice(_ kind: RecapModel.Kind) -> RecapNotice? {
+        var notice = RecapNotice(recap.status(kind), kind: kind)
+        if kind == .soFar, [.loading, .writing].contains(previouslyStatus) { notice?.help = nil }
+        return notice
+    }
+
     static let lastSeasonId = "last-season"
     static let currentId = "current"
 

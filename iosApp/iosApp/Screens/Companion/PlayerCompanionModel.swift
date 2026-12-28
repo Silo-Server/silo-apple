@@ -92,16 +92,20 @@ final class PlayerCompanionModel {
     @ObservationIgnored private var lastPosition: Double = 0
     @ObservationIgnored private let moment: @MainActor () -> Moment
     @ObservationIgnored private let reportProgress: @MainActor () async -> Double?
+    /// Asks the server again what it offers.
+    @ObservationIgnored private let recheck: @MainActor () async -> Void
 
     /// `reportProgress` returns the position once the server accepted it.
     init(
         api: APIv2Client = SiloAPI.shared.apiV2Client,
         moment: @escaping @MainActor () -> Moment,
-        reportProgress: @escaping @MainActor () async -> Double?
+        reportProgress: @escaping @MainActor () async -> Double?,
+        recheck: @escaping @MainActor () async -> Void = {}
     ) {
         self.api = api
         self.moment = moment
         self.reportProgress = reportProgress
+        self.recheck = recheck
     }
 
     // MARK: Playback
@@ -154,7 +158,7 @@ final class PlayerCompanionModel {
             // Another video's answer by now, whatever it says.
             guard !Task.isCancelled else { return nil }
             if let loss = WatchCompanionError.loss(error) {
-                setOffer(loss == .off ? .justSaid : .none)
+                lost(loss)
                 return nil
             }
             // The library may have recaps off, so none are offered meanwhile.
@@ -171,8 +175,12 @@ final class PlayerCompanionModel {
 
     /// The server took the title, or the library's recaps, away. The panel goes
     /// with all it read.
+    ///
+    /// Off can mean the library or the whole feature, which only the server's
+    /// capability tells apart.
     private func lost(_ error: WatchCompanionError) {
         setOffer(error == .off ? .justSaid : .none)
+        if error == .off { Task { [recheck] in await recheck() } }
     }
 
     var sections: [Section] {
@@ -392,7 +400,8 @@ final class PlayerCompanionModel {
                 switch error {
                 case WatchCompanionError.off, WatchCompanionError.denied:
                     // Even the lines are gone, which no library switch does.
-                    return setOffer(.none)
+                    setOffer(.none)
+                    return await recheck()
                 case WatchCompanionError.busy(let seconds):
                     wait = max(wait, seconds)
                     failures += 1

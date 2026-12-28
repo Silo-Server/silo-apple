@@ -304,6 +304,138 @@ final class WatchCompanionTests: XCTestCase {
         XCTAssertEqual(model.offer, .justSaid)
     }
 
+    private static func problem(_ status: Int, _ code: String) -> String {
+        #"{"type":"https://siloserver.org/docs/api/v2/problems/\#(code)","title":"T","status":\#(status),"detail":"d"}"#
+    }
+
+    /// The admin can turn the feature off, and a title can go, while the viewer
+    /// waits. The web once waited on forever for a title that was removed.
+    func testARecapThatCanNoLongerComeEndsTheWait() async throws {
+        for (status, code, offer) in [(409, "capability_disabled", PlayerCompanionModel.Offer.justSaid), (404, "not_found", .none)] {
+            stub = APIv2TestStub()
+            let (api, _) = try await client()
+            stub.reply(path: Self.companion, 200, read(previously: #"{"state":"preparing"}"#))
+            var rechecks = 0
+            let model = PlayerCompanionModel(
+                api: api, moment: { .init(position: 40, isPaused: true) }, reportProgress: { 40 }, recheck: { rechecks += 1 }
+            )
+            model.playbackChanged(to: Self.playback, capability: Self.allRecaps)
+            try await waitUntil("the library's answer") { model.offer != .none }
+            model.open()
+            try await waitUntil("the wait") { model.recap?.status(.previously) == .writing }
+
+            stub.reply(path: Self.companion, status, Self.problem(status, code))
+            try await waitUntil("the panel to close") { !model.isOpen }
+            XCTAssertEqual(model.offer, offer)
+            let reads = stub.requests.count
+            try await Task.sleep(for: .seconds(4))
+            XCTAssertEqual(stub.requests.count, reads, "It went on reading after \(status)")
+            XCTAssertEqual(posts, 0)
+            // The lines may still be there, which only the capability tells.
+            XCTAssertEqual(rechecks, status == 409 ? 1 : 0)
+        }
+    }
+
+    /// On a title page the panel stays and says it. Once the feature is on
+    /// again the panel reads, but what was given up waits for the viewer.
+    func testATitlePageSaysThatRecapsWereTurnedOff() async throws {
+        let (api, _) = try await client()
+        let page = #"{"target":{"content_id":"episode:s1e4","file_id":"48","resume_seconds":0},"previously":{"state":"%@"},"last_season":{"state":"empty"}}"#
+        stub.reply(path: Self.companion, 200, String(format: page, "preparing"))
+        let model = CatchMeUpModel(subject: .init(contentId: "episode:s1e4", fileId: 48, season: 1, episode: 4), api: api)
+        model.open()
+        try await waitUntil("the wait") { model.previouslyStatus == .writing }
+        stub.reply(path: Self.companion, 409, Self.problem(409, "capability_disabled"))
+        try await waitUntil("the end of the wait") { model.previouslyStatus == .off }
+        let reads = stub.requests.count
+        try await Task.sleep(for: .seconds(4))
+        XCTAssertEqual(stub.requests.count, reads)
+
+        stub.reply(path: Self.companion, 200, String(format: page, "not_started"))
+        model.suspend()
+        model.resume()
+        try await waitUntil("a new answer") { model.previouslyStatus == .failed(canRetry: true) }
+        XCTAssertEqual(posts, 0)
+        model.close()
+    }
+
+    /// The admin's switch applies at once, so a page or player that opens asks.
+    func testTheCapabilityIsReadAgainAndTheNewestAnswerCounts() async throws {
+        let (api, _) = try await client()
+        let path = "/api/v2/capabilities/watch-companion"
+        let capabilities = AICapabilities(api: SiloAI(v2: api))
+        stub.reply(path: path, 200, #"{"state":"disabled","just_said":false,"recaps":false}"#)
+        await capabilities.refreshWatchCompanion()
+        XCTAssertEqual(capabilities.watchCompanion, .unavailable)
+        stub.reply(path: path, 200, #"{"state":"available","just_said":true,"recaps":true}"#)
+        await capabilities.refreshWatchCompanion()
+        XCTAssertEqual(capabilities.watchCompanion, Self.allRecaps)
+        // A failed read says nothing of the switch.
+        stub.reply(path: path, .failure(URLError(.networkConnectionLost)))
+        await capabilities.refreshWatchCompanion()
+        XCTAssertEqual(capabilities.watchCompanion, Self.allRecaps)
+    }
+
+    /// A page that was told recaps are off offers them once they are on again.
+    func testMoreOffersRecapsThatWereTurnedOnAgain() async throws {
+        let (api, _) = try await client()
+        var capability = Self.allRecaps
+        let offers = CatchMeUpOffers(api: api, capability: { capability }, recheck: { capability = .unavailable })
+        let title = CatchMeUpOffers.Title(contentId: "episode:s1e4", fileId: 48)
+        stub.reply(path: Self.companion, 409, Self.problem(409, "capability_disabled"))
+        await offers.read(offers.titleToRead(title))
+        XCTAssertNil(offers.titleToRead(title))
+        offers.capabilityChanged()
+
+        capability = Self.allRecaps
+        offers.capabilityChanged()
+        stub.reply(path: Self.companion, 200, read())
+        await offers.read(try XCTUnwrap(offers.titleToRead(title)))
+        XCTAssertTrue(offers.offersInMore(title))
+    }
+
+    // MARK: Waiting
+
+    /// VoiceOver hears a wait begin once, and what came of it.
+    func testVoiceOverHearsAWaitBeginAndEnd() async throws {
+        let locale = Locale(identifier: "en")
+        stub.reply(path: Self.companion, 200, read(previously: #"{"state":"preparing"}"#))
+        let model = try await player(at: { 40 })
+        model.open()
+        var news = RecapWaitNews()
+        try await waitUntil("the wait") { model.recap?.status(.previously) == .writing }
+        let waiting = model.waits(locale)
+        let line = try XCTUnwrap(waiting.first?.line)
+        XCTAssertEqual(news.began(waiting), [line])
+        XCTAssertEqual(news.began(waiting), [], "The next read said it again")
+        XCTAssertEqual(news.ended(waiting), [])
+
+        stub.reply(path: Self.companion, 200, read())
+        try await waitUntil("the recap") { model.recap?.status(.previously) == .ready }
+        let heard = news.ended(model.waits(locale))
+        XCTAssertEqual(heard.count, 1)
+        XCTAssertTrue(heard.first?.contains("Mara finds a ticket.") == true)
+        XCTAssertEqual(news.ended(model.waits(locale)), [])
+
+        // A failure is heard as what the screen says of it.
+        _ = news.began(waiting)
+        stub.reply(path: Self.companion, 200, read(previously: #"{"state":"failed"}"#))
+        model.recap?.refresh()
+        try await waitUntil("the failure") { model.recap?.status(.previously) == .failed(canRetry: true) }
+        XCTAssertEqual(news.ended(model.waits(locale)), [AppLanguage.string(.watchCompanionStateFailed, locale: locale)])
+        model.close()
+    }
+
+    /// Stored text that is simply there has no wait to tell of.
+    func testTextThatNobodyWaitedForIsNotAnnounced() {
+        var news = RecapWaitNews()
+        XCTAssertEqual(news.ended([RecapWait(id: "previously", title: "Previously on", texts: ["Stored."])]), [])
+        // Nor does anyone wait for a section that was left.
+        _ = news.began([RecapWait(id: "so-far", title: "So far", line: "Writing…")])
+        XCTAssertEqual(news.ended([RecapWait(id: "previously", title: "Previously on", texts: ["Stored."])]), [])
+        XCTAssertEqual(news.ended([RecapWait(id: "so-far", title: "So far", texts: ["Late."])]), [])
+    }
+
     func testAPositionPlaybackHasLeftIsNotRecapped() async throws {
         var position = 120.0
         let (api, _) = try await client()

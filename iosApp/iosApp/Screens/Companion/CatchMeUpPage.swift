@@ -38,12 +38,8 @@ private struct CatchMeUpSheetModifier: ViewModifier {
     @State private var holdsRefit = false
 
     func body(content: Content) -> some View {
-        let reads = page.offers.titleToRead(title)
         content
-            .task(id: reads) { await page.offers.read(reads) }
-            .onChange(of: page.model?.recap.status(.soFar) == .noSubtitles) { _, _ in
-                page.offers.learn(from: page.model, for: title)
-            }
+            .catchMeUpOffers(page.offers, panel: page.model, title: title)
             .onChange(of: title) { _, title in page.model?.playSettled(on: title) }
             .onChange(of: page.model != nil) { _, isOpen in
                 guard isOpen, !holdsRefit else { return }

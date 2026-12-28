@@ -1,31 +1,16 @@
 #if os(iOS)
 import SwiftUI
 
-/// A recap's state in place of its text.
+/// Why a recap has no text to read.
 struct PhoneRecapNotice: View {
     let notice: RecapNotice
-    /// The first read usually answers at once, so its notice waits a moment.
-    var isDelayed = false
     var alignment: HorizontalAlignment = .center
     var onRetry: () -> Void = {}
 
-    @State private var isShown = false
-
     var body: some View {
         VStack(alignment: alignment, spacing: 8) {
-            if let symbol = notice.symbol, alignment == .center {
-                Image(systemName: symbol)
-                    .font(.title3)
-                    .accessibilityHidden(true)
-                    .padding(.bottom, 2)
-            }
             Text(notice.title)
                 .font(.subheadline.weight(.semibold))
-            if let help = notice.help {
-                Text(help)
-                    .font(.footnote)
-                    .foregroundStyle(.white.opacity(0.62))
-            }
             if notice.canRetry {
                 Button(.shellErrorViewTryAgain, action: onRetry)
                     .buttonStyle(PhoneCompanionPillStyle())
@@ -36,14 +21,6 @@ struct PhoneRecapNotice: View {
         .multilineTextAlignment(alignment == .center ? .center : .leading)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: alignment == .center ? .center : .leading)
-        .opacity(isShown || !isDelayed ? 1 : 0)
-        .task(id: isDelayed) {
-            isShown = !isDelayed
-            guard isDelayed else { return }
-            try? await Task.sleep(for: .milliseconds(600))
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.2)) { isShown = true }
-        }
     }
 }
 
@@ -114,7 +91,7 @@ struct PhoneTranslationRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 switch note {
                 case .translating:
-                    Text(.watchCompanionTranslationTranslating)
+                    Text(.watchCompanionTranslationTranslating).waitSweep()
                 case .failed:
                     Text(.watchCompanionTranslationFailed)
                 case .translated(let language):
@@ -132,6 +109,7 @@ struct PhoneTranslationRow: View {
             .font(.footnote)
             .foregroundStyle(.white.opacity(0.62))
             .frame(maxWidth: .infinity, alignment: .leading)
+            .arrives(5)
         }
     }
 

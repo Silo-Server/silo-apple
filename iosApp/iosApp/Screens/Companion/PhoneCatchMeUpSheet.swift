@@ -12,6 +12,7 @@ struct PhoneCatchMeUpSheet: View {
     @Environment(\.locale) private var locale
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// The sentence whose subtitle line shows, by stop.
     @State private var chosen: Chosen?
 
@@ -26,11 +27,15 @@ struct PhoneCatchMeUpSheet: View {
         VStack(spacing: 0) {
             header
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) { timeline }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 14)
-                    .padding(.bottom, 20)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 0) {
+                    if scrollsAll { heading.padding(.bottom, 20) }
+                    timeline
+                    if scrollsAll { footnote.padding(.top, 20) }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
+                .padding(.bottom, 20)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollBounceBehavior(.basedOnSize)
             footer
@@ -41,6 +46,7 @@ struct PhoneCatchMeUpSheet: View {
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .presentationSizing(.page)
+        .recapWaits(model.waits(locale))
         .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: model.openStopId)
         .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: chosen)
         .onChange(of: chosen) { _, chosen in
@@ -58,20 +64,28 @@ struct PhoneCatchMeUpSheet: View {
         .onDisappear { model.close() }
     }
 
+    /// The largest text sizes leave little room to read in, so only the
+    /// buttons keep their place.
+    private var scrollsAll: Bool { dynamicTypeSize.isAccessibilitySize }
+
+    private var heading: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(.watchCompanionCatchMeUpAction)
+                .font(.title3.weight(.bold))
+                .accessibilityAddTraits(.isHeader)
+            if let subtitle = CompanionText.subtitle(model, namesTitle: false, locale) {
+                Text(subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.65))
+                    .monospacedDigit()
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
     private var header: some View {
         HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(.watchCompanionCatchMeUpAction)
-                    .font(.title3.weight(.bold))
-                    .accessibilityAddTraits(.isHeader)
-                if let subtitle = CompanionText.subtitle(model, namesTitle: false, locale) {
-                    Text(subtitle)
-                        .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.65))
-                        .monospacedDigit()
-                }
-            }
-            .fixedSize(horizontal: false, vertical: true)
+            if !scrollsAll { heading }
             Spacer(minLength: 0)
             Button { dismiss() } label: {
                 Image(systemName: "xmark")
@@ -103,13 +117,13 @@ struct PhoneCatchMeUpSheet: View {
         if let previously {
             notice(previously, .previously)
                 .padding(.leading, rest.isEmpty ? 0 : 26)
-                .padding(.vertical, rest.isEmpty ? 48 : 12)
+                .padding(.vertical, rest.isEmpty && !previously.isWaiting ? 48 : 12)
         }
-        ForEach(Array(zip(rest, rest.dropFirst().map(Optional.some) + [nil])), id: \.0.id) { current, next in
-            stop(current, isLast: next == nil, nextIsOpen: next?.id == model.openStopId)
+        ForEach(Array(zip(rest, rest.dropFirst().map(Optional.some) + [nil]).enumerated()), id: \.element.0.id) { index, item in
+            stop(item.0, isLast: item.1 == nil, nextIsOpen: item.1?.id == model.openStopId).arrives(index)
         }
         if stops.isEmpty, previously == nil, let empty = RecapNotice(recap.status(.soFar), kind: .soFar) {
-            notice(empty, .soFar).padding(.vertical, 48)
+            notice(empty, .soFar).padding(.vertical, empty.isWaiting ? 12 : 48)
         }
         ForEach(recap.translatedKinds, id: \.self) { kind in
             PhoneTranslationRow(recap: recap, kind: kind)
@@ -118,11 +132,14 @@ struct PhoneCatchMeUpSheet: View {
         }
     }
 
+    @ViewBuilder
     private func notice(_ notice: RecapNotice, _ kind: RecapModel.Kind) -> some View {
-        PhoneRecapNotice(
-            notice: notice, isDelayed: recap.status(kind) == .loading,
-            alignment: model.stops.isEmpty ? .center : .leading
-        ) { recap.retry(kind) }
+        if notice.isWaiting {
+            RecapWaitRows(notice: notice, rows: kind == .soFar ? 2 : 3)
+        } else {
+            PhoneRecapNotice(notice: notice, alignment: model.stops.isEmpty ? .center : .leading) { recap.retry(kind) }
+                .arrives()
+        }
     }
 
     private func stop(_ stop: CatchMeUpStop, isLast: Bool, nextIsOpen: Bool = false) -> some View {
@@ -195,10 +212,13 @@ struct PhoneCatchMeUpSheet: View {
             Text(.watchCompanionSoFarWritingUpTo(CompanionText.time(upTo, locale)))
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(.white.opacity(0.65))
+                .waitSweep()
+                .leavesAsTextArrives()
         } else if stop.kind == .current, recap.newerSoFarFailed {
             Text(.watchCompanionStateFailed)
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(.white.opacity(0.65))
+                .arrives()
         }
         if !stop.sentences.isEmpty {
             PhoneRecapParagraph(
@@ -208,6 +228,7 @@ struct PhoneCatchMeUpSheet: View {
                 let choice = Chosen(stopId: stop.id, index: index)
                 chosen = chosen == choice ? nil : choice
             }
+            .arrives()
             if let chosen, chosen.stopId == stop.id, stop.sentences.indices.contains(chosen.index),
                let line = stop.sentences[chosen.index].line {
                 PhoneCitedLine(line: line, caption: CompanionText.citedLine(stop.sentences[chosen.index], in: stop, locale))
@@ -215,22 +236,32 @@ struct PhoneCatchMeUpSheet: View {
                     .transition(.opacity)
             }
             if let translation = model.translationState(stop) {
-                Text(translation == .failed
-                    ? LocalizedStringResource.watchCompanionTranslationFailed : .watchCompanionTranslationTranslating)
-                    .font(.footnote)
-                    .foregroundStyle(.white.opacity(0.65))
+                Group {
+                    if translation == .failed {
+                        Text(.watchCompanionTranslationFailed)
+                    } else {
+                        Text(.watchCompanionTranslationTranslating).waitSweep()
+                    }
+                }
+                .font(.footnote)
+                .foregroundStyle(.white.opacity(0.65))
             }
         } else if stop.kind != .episode {
             let kind: RecapModel.Kind = stop.kind == .current ? .soFar : .lastSeason
-            if let waiting = RecapNotice(recap.status(kind), kind: kind) {
-                PhoneRecapNotice(
-                    notice: waiting, isDelayed: recap.status(kind) == .loading, alignment: .leading
-                ) { recap.retry(kind) }
+            if let notice = model.notice(kind) {
+                self.notice(notice, kind)
             }
         }
     }
 
     // MARK: Footer
+
+    private var footnote: some View {
+        Text(.watchCompanionFooterPlain)
+            .font(.caption)
+            .foregroundStyle(.white.opacity(0.6))
+            .fixedSize(horizontal: false, vertical: true)
+    }
 
     private var footer: some View {
         VStack(spacing: 10) {
@@ -238,10 +269,7 @@ struct PhoneCatchMeUpSheet: View {
                 icon: "play.fill", title: AppLanguage.string(CompanionText.playTitle(model), locale: locale),
                 action: onPlay, fullWidth: true
             )
-            Text(.watchCompanionFooterPlain)
-                .font(.caption)
-                .foregroundStyle(.white.opacity(0.6))
-                .multilineTextAlignment(.center)
+            if !scrollsAll { footnote.multilineTextAlignment(.center) }
         }
         .padding(.horizontal, 16)
         .padding(.top, 14)
@@ -300,6 +328,7 @@ private struct PhoneRecapParagraph: View {
             .font(.body)
             .lineSpacing(3)
             .tint(.white)
+            .fadesToNewText(sentences.map(\.text).joined())
             .frame(maxWidth: .infinity, alignment: .leading)
             .environment(\.openURL, OpenURLAction { url in
                 guard url.scheme == Self.scheme, let index = Int(url.lastPathComponent) else { return .systemAction }

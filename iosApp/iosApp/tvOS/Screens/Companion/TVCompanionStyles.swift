@@ -98,44 +98,17 @@ struct TVCitedLine: View {
     }
 }
 
-/// A recap's state in place of its text.
+/// Why a recap has no text to read.
 struct TVRecapNotice: View {
     let notice: RecapNotice
-    var isDelayed = false
     var alignment: HorizontalAlignment = .center
 
-    @State private var isShown = false
-
     var body: some View {
-        VStack(alignment: alignment, spacing: 10) {
-            if alignment == .center, let symbol = notice.symbol {
-                Image(systemName: symbol)
-                    .font(.system(size: 32, weight: .medium))
-                    .padding(.bottom, 8)
-                    .accessibilityHidden(true)
-            }
-            Text(notice.title)
-                .font(.system(size: 26, weight: .semibold))
-            if let help = notice.help {
-                Text(help)
-                    .font(TVCompanionMetrics.body)
-                    .lineSpacing(TVCompanionMetrics.bodyLineSpacing)
-                    .opacity(0.68)
-                    .frame(maxWidth: 560, alignment: alignment == .center ? .center : .leading)
-            }
-        }
-        .multilineTextAlignment(alignment == .center ? .center : .leading)
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: .infinity, alignment: alignment == .center ? .center : .leading)
-        .opacity(isShown || !isDelayed ? 1 : 0)
-        .accessibilityElement(children: .combine)
-        .task(id: isDelayed) {
-            isShown = !isDelayed
-            guard isDelayed else { return }
-            try? await Task.sleep(for: .milliseconds(600))
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.2)) { isShown = true }
-        }
+        Text(notice.title)
+            .font(.system(size: 26, weight: .semibold))
+            .multilineTextAlignment(alignment == .center ? .center : .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: alignment == .center ? .center : .leading)
     }
 }
 
@@ -151,7 +124,7 @@ struct TVTranslationRow: View {
         if let note = recap.translationNote(kind) {
             VStack(alignment: .leading, spacing: 8) {
                 switch note {
-                case .translating: Text(.watchCompanionTranslationTranslating).modifier(Note())
+                case .translating: Text(.watchCompanionTranslationTranslating).waitSweep().modifier(Note())
                 case .failed: Text(.watchCompanionTranslationFailed).modifier(Note())
                 case .translated, .original:
                     toggle(note)
@@ -162,6 +135,7 @@ struct TVTranslationRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 8)
+            .arrives(5)
         }
     }
 
