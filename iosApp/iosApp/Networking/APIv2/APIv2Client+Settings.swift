@@ -6,9 +6,9 @@ import Foundation
 /// `expectedIdentity`, and discard the response when the owner changed while
 /// it was in flight.
 ///
-/// The three writes are `natural_idempotent` in the contract: each names the
-/// desired state of one row, so sending the same request again converges on
-/// the same row. They carry no mutation id (the server rejects a
+/// The writes are `natural_idempotent` in the contract: each names the
+/// desired state of the rows it changes, so sending the same request again converges on
+/// the same rows. They carry no mutation id (the server rejects a
 /// `mutation_id` body member and replays nothing), and every retry advances
 /// the row's revision. Which failures may be retried is the caller's
 /// decision; see `SettingWriteFailure`.
@@ -120,6 +120,33 @@ extension APIv2Client {
             throw SettingsAPIError.noValueAtScope
         }
         guard response.statusCode == 204 else { throw APIv2Error.httpStatus(response.statusCode) }
+    }
+
+    /// `updateSettingValues` (200 with the resulting rows, in request order):
+    /// stores and clears several values together, or none of them. Clearing a
+    /// value that is not stored changes nothing.
+    func updateSettingValues(
+        _ changes: [SettingValueChange],
+        profileID: String,
+        expectedIdentity: HTTPRequestIdentity? = nil
+    ) async throws {
+        struct Receipt: Decodable {
+            struct Row: Decodable { let key: String }
+            let items: [Row]
+        }
+        let response = try await settingsWrite(
+            "PUT",
+            path: "/api/v2/settings/values/batch",
+            query: [:],
+            body: try SettingsWireCoding.makeEncoder().encode(["entries": changes]),
+            profileID: profileID,
+            expectedIdentity: expectedIdentity
+        )
+        guard response.statusCode == 200 else { throw APIv2Error.httpStatus(response.statusCode) }
+        let receipt = try SettingsWireCoding.makeDecoder().decode(Receipt.self, from: response.data)
+        guard receipt.items.map(\.key) == changes.map(\.key.rawValue) else {
+            throw APIv2Error.unexpectedSettingReceipt
+        }
     }
 
     private static func settingValuePath(_ key: SettingKey) throws -> String {

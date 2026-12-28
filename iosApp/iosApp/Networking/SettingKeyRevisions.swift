@@ -81,6 +81,8 @@ extension SettingKey {
             return 38
         case .tvLiveBufferSeconds:
             return Self.liveBufferRevision
+        case .playerSubtitlePlace:
+            return Self.subtitlePlaceRevision
         case .catalogMetadataLanguage, .downloadsDefaultQuality, .downloadsKeepWatched,
              .downloadsWifiOnly, .navShowAudiobooks, .playbackAudioLanguage,
              .playbackAutoPlayNext, .playbackAutoPlayNextPreview, .playbackAutoSkipCredits,
@@ -110,10 +112,6 @@ extension SettingKey {
     /// `playback.subtitle_appearance`'s object schema.
     static let subtitleTextOpacityRevision = 14
 
-    /// The manifest revision that added `positionX` and `positionY` to
-    /// `playback.subtitle_appearance`'s object schema.
-    static let subtitlePositionRevision = 40
-
     /// The manifest revision that let `player.subtitle_sync_ms` be stored at
     /// `profile` scope. Older servers only accept `profile_device` for it.
     static let subtitleSyncProfileScopeRevision = 19
@@ -136,6 +134,9 @@ extension SettingKey {
 
     /// The manifest revision that added `tv.live_buffer_seconds`.
     static let liveBufferRevision = 39
+
+    /// The manifest revision that added `player.subtitle_place`.
+    static let subtitlePlaceRevision = 40
 
     /// Whether sending this key depends on the server's manifest revision
     /// because the key is newer than ``minimumServerRevision``: an older
@@ -177,11 +178,7 @@ extension SettingKey {
     var revisionGatedMembers: [String: Int] {
         switch self {
         case .playbackSubtitleAppearance:
-            return [
-                "textOpacity": Self.subtitleTextOpacityRevision,
-                "positionX": Self.subtitlePositionRevision,
-                "positionY": Self.subtitlePositionRevision,
-            ]
+            return ["textOpacity": Self.subtitleTextOpacityRevision]
         default:
             return [:]
         }

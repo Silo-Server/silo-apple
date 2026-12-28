@@ -620,6 +620,27 @@ enum SettingsCapabilitiesResult: Equatable, Sendable {
 
 // MARK: - Request body
 
+/// One entry of `PUT /api/v2/settings/values/batch`: the value to store at
+/// `scope`, or a clear when `value` is nil.
+struct SettingValueChange: Encodable, Equatable, Sendable {
+    let key: SettingKey
+    let scope: SettingScope
+    let value: SettingJSONValue?
+
+    private enum CodingKeys: String, CodingKey { case key, scope, value, delete }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(key.rawValue, forKey: .key)
+        try container.encode(scope.rawValue, forKey: .scope)
+        if let value {
+            try container.encode(value, forKey: .value)
+        } else {
+            try container.encode(true, forKey: .delete)
+        }
+    }
+}
+
 /// `PUT /api/v2/settings/values/{key}` takes `{"value": …}` and nothing else:
 /// the body schema is closed, so a `mutation_id` member is a 422.
 struct SettingValueWriteRequest: Encodable, Sendable {

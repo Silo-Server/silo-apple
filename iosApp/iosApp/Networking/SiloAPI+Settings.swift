@@ -213,6 +213,23 @@ extension SiloAPI {
         }
     }
 
+    /// Store and clear several values together, or none of them.
+    func applyValues(
+        _ changes: [SettingValueChange],
+        profileId: String? = nil,
+        requestIdentity: HTTPRequestIdentity? = nil
+    ) async throws {
+        do {
+            try await apiV2Client.updateSettingValues(
+                changes,
+                profileID: try await writeProfile(explicit: profileId ?? requestIdentity?.profileId),
+                expectedIdentity: requestIdentity
+            )
+        } catch {
+            throw SettingsAPIError.from(error)
+        }
+    }
+
     // MARK: Profile
 
     /// The profile a write acts for: the caller's captured profile, or the

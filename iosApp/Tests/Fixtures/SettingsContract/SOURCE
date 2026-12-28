@@ -14,12 +14,12 @@ vendored manifest's revision, and the generated SettingKey.revision stop
 agreeing, which is the whole point of carrying the pair rather than the
 fixture alone.
 
-Server commit: 489edade6f on feat/subtitle-free-position (not merged yet)
-conformance.json blob=af655a8382056bca41a8ffe2ee4cfbb8891a1565
-manifest.json    blob=3411a14be60a6f7ffcf7b3537bd1c20d4a4d6769
+Server commit: 21d77284d8 on feat/subtitle-free-position (not merged yet)
+conformance.json blob=5a0b7c22d11ec7cbcd57e9538a5ad0291e3d213c
+manifest.json    blob=427cc86a32a60181ce2d780272b16812619f61cd
 settingsgen      blob=7713b5c04ed8191910f0e21e1a8d547046d91a01 (cmd/settingsgen -lang swift)
 
-Revision 40 adds positionX and positionY to playback.subtitle_appearance.
+Revision 40 adds player.subtitle_place (this device only).
 Revision 39 adds tv.timezone, tv.last_channel, tv.on_screen_logos, and
 tv.live_buffer_seconds (profiles and devices, with an administrator's default).
 Revision 38 adds ui.custom_card_overlays, which the Apple apps don't read yet.
