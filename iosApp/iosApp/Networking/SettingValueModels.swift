@@ -688,6 +688,12 @@ enum SettingsAPIError: Error, Equatable, Sendable {
         }
     }
 
+    /// The server has the route but cannot serve it (`capability_unsupported`).
+    var isUnsupportedCapability: Bool {
+        if case .server(status: 501, _, _) = self { return true }
+        return false
+    }
+
     /// Maps an error from the settings calls onto the contract's vocabulary.
     ///
     /// Every settings route is `/api/v2`, so a failure arrives as an

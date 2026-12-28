@@ -25,6 +25,9 @@ struct APIv2SettingsContractCapabilities: Decodable, Hashable, Sendable {
     /// The client families a `profile_client` value may name.
     let clientFamilies: [String]
     let supportsBatchedEffective: Bool
+    /// Whether several values can be stored and cleared in one request. A
+    /// server from before such writes does not say.
+    var supportsBatchedWrites: Bool?
 
     /// The capability gate every v2 capability document shares.
     var isAvailable: Bool { allowed && state == "available" }

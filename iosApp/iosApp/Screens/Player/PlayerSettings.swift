@@ -1584,8 +1584,9 @@ final class PlayerSettings {
             if next != subtitleAppearance { stageSubtitleAppearance(next) }
             return
         }
-        prepareSubtitlePlaceChange()
+        prepareSubtitlePlaceChange(failure: .playerSubtitlesMoveClearFailed)
         subtitlePlace = SubtitlePlace()
+        deviceOverriddenKeys.remove(.subtitlePlace)
         stageSubtitleAppearance(next, clearingPlace: true)
     }
 
@@ -1634,11 +1635,17 @@ final class PlayerSettings {
         subtitlePlaceFailures += 1
     }
 
+    /// After a refused preset, or a refused clear that was to follow a stored
+    /// one, only the server knows which of the two it holds.
     @MainActor
     private func undoRefusedSubtitlePlacement() async {
+        let presetRefused = flusher.takeRefusedSubtitlePreset()
+        if presetRefused { subtitlePlaceFailureMessage = .playerSubtitlesMoveSaveFailed }
+        let failures = subtitlePlaceFailures
         restoreRefusedSubtitlePlace()
-        // The preset is shared, so only the server knows it.
-        if flusher.takeRefusedSubtitlePreset() { await refreshFromServer() }
+        let clearRefused = subtitlePlaceFailures != failures
+            && subtitlePlaceFailureMessage.key == LocalizedStringResource.playerSubtitlesMoveClearFailed.key
+        if presetRefused || clearRefused { await refreshFromServer() }
     }
 
     @MainActor
@@ -2238,11 +2245,15 @@ final class PlayerSettings {
             SettingKey.playerCellularQualitySettings
                 + SettingKey.playerBufferingQualitySettings
                 + SettingKey.playerNextUpSettings
+                + SettingKey.playerSubtitlePlaceSettings
                 + SettingKey.playerSubtitleBrightnessSettings
                 + SettingKey.playerChannelSettings
         ).subtracting(effectiveByKey.keys)
         if serverLacksBufferingQualityMode {
             unreadGated.subtract(SettingKey.playerBufferingQualitySettings)
+        }
+        if knownManifestRevision != nil, !offersSubtitlePlace {
+            unreadGated.subtract(SettingKey.playerSubtitlePlaceSettings)
         }
         if !offersSubtitleBrightness || subtitleBrightnessReadSucceeded {
             unreadGated.subtract(SettingKey.playerSubtitleBrightnessSettings)

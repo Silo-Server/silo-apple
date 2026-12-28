@@ -211,8 +211,9 @@ struct PendingSettingWrite: Equatable, Codable {
     let storedProfileValue: SettingJSONValue?
 
     /// For the subtitle appearance: someone picked a preset, so the place this
-    /// device's subtitles were moved to goes in the same request. Not sent to
-    /// a server that has no such place.
+    /// device's subtitles were moved to goes in the same request, or right
+    /// after it where the server cannot do both at once. Not sent to a server
+    /// that has no such place.
     var clearsSubtitlePlace: Bool
 
     /// The (server, profile, device) identity this operation belongs to.
@@ -341,12 +342,13 @@ struct PendingSettingWrite: Equatable, Codable {
     }
 
     /// What a profile write that clears this device's value still owes once
-    /// it stored `profileValue`: the clear alone.
+    /// it stored `profileValue`: the clear, and a preset's clear of the place.
     func remainingDeviceClear(exposing profileValue: SettingJSONValue) -> PendingSettingWrite {
         PendingSettingWrite(
             operation: .delete,
             scope: .profileDevice,
             storedProfileValue: profileValue,
+            clearsSubtitlePlace: clearsSubtitlePlace,
             scopeIdentifier: scopeIdentifier,
             profileId: profileId,
             failedAttempts: failedAttempts,
@@ -1006,11 +1008,7 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
             guard write.scopeIdentifier == activeJournalScope else { return }
             if let place { storedSubtitlePlace = place }
             refusedSubtitlePlaceChange = place == nil
-            guard write.clearsSubtitlePlace else { return }
-            refusedSubtitlePreset = place == nil
-            // A style change queued meanwhile took the clear over in case this
-            // request failed.
-            if place != nil { pending[.playbackSubtitleAppearance]?.clearsSubtitlePlace = false }
+            if write.clearsSubtitlePlace { refusedSubtitlePreset = place == nil }
         }
     }
 
@@ -1660,13 +1658,18 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
             return .retryOnNextTrigger
         }
         do {
+            var clearsPlaceLast = false
             if write.clearsSubtitlePlace {
                 guard let revision = knownManifestRevision else {
                     log(key, "server manifest revision not known yet", kept: true)
                     return .retryOnNextTrigger
                 }
                 if SettingKey.playerSubtitlePlace.isServed(atRevision: revision) {
-                    return try await sendPreset(key, &write, forServerRevision: revision)
+                    do {
+                        return try await sendPreset(key, &write, forServerRevision: revision)
+                    } catch let error as SettingsAPIError where error.isUnsupportedCapability {
+                        clearsPlaceLast = true
+                    }
                 }
             }
             if let owed = write.owedProfileValue {
@@ -1790,6 +1793,7 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
                 }
                 if key == .playerSubtitlePlace { recordSubtitlePlace(.null, for: write) }
             }
+            if clearsPlaceLast { return try await clearPlaceOfStoredPreset(write) }
             return .settled
         } catch let error as SettingsAPIError {
             let outcome = outcome(for: error, key: key, write: write)
@@ -1808,8 +1812,7 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
     }
 
     /// Store a preset and clear the place this device's subtitles were moved
-    /// to in one request, so neither lands without the other. Every server
-    /// with a subtitle place takes such a batch.
+    /// to in one request, so neither lands without the other.
     private func sendPreset(
         _ key: SettingKey, _ write: inout PendingSettingWrite, forServerRevision revision: Int
     ) async throws -> FlushOutcome {
@@ -1828,6 +1831,30 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
         try await transport.applyValues(changes, profileId: write.profileId, scopeIdentifier: write.scopeIdentifier)
         recordSubtitlePlace(.null, for: write)
         if let profileValue { acknowledgeProfileValue(key, profileValue, of: &write, leaving: nil) }
+        return .settled
+    }
+
+    /// The last step of a preset on a server that cannot store it and clear
+    /// the place in one request. Until it lands the preset's op stays owed, so
+    /// a retry sends the clear again and a newer move waits for it. A refusal
+    /// is the place's alone: the preset is stored.
+    private func clearPlaceOfStoredPreset(_ write: PendingSettingWrite) async throws -> FlushOutcome {
+        if let journal, write.scopeIdentifier != journal.scopeIdentifier { return .leftInOriginalJournal }
+        do {
+            try await transport.deleteValue(key: .playerSubtitlePlace, scope: .profileDevice, profileId: write.profileId,
+                                            scopeIdentifier: write.scopeIdentifier)
+        } catch SettingsAPIError.noValueAtScope {
+            // The text was not moved.
+        } catch let error as SettingsAPIError where error.writeFailure == .release {
+            log(.playerSubtitlePlace, "refused after its preset was stored: \(error)", kept: false)
+            lock.withLock {
+                guard write.scopeIdentifier == activeJournalScope else { return }
+                refusedSubtitlePlaceChange = true
+                refusedInDrain.insert(.playerSubtitlePlace)
+            }
+            return .settled
+        }
+        recordSubtitlePlace(.null, for: write)
         return .settled
     }
 

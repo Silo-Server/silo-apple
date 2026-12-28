@@ -2568,6 +2568,9 @@ final class FakeSettingsTransport: PlayerSettingsTransport, @unchecked Sendable 
     var onWrite: ((Write) -> Void)?
     /// Decides the answer to each write, ahead of ``failNextWrites(_:with:)``.
     var refuseWrite: ((Write) -> SettingsAPIError?)?
+    /// The same for deletes and batches.
+    var refuseDelete: ((Delete) -> SettingsAPIError?)?
+    var refuseBatch: (([SettingValueChange]) -> SettingsAPIError?)?
     /// Invoked as each delete is attempted, before its outcome is decided.
     var onDelete: ((Delete) -> Void)?
     let writeGate = SettingsWriteGate()
@@ -2581,6 +2584,7 @@ final class FakeSettingsTransport: PlayerSettingsTransport, @unchecked Sendable 
     private var recordedWrites: [Write] = []
     private var recordedDeletes: [Delete] = []
     private var recordedBatches: [[SettingValueChange]] = []
+    private var recordedRequests: [String] = []
     private var recordedEffectiveCalls: [[SettingKey]] = []
     private var writeFailures = 0
     private var writeError: SettingsAPIError = .transport(description: "stub")
@@ -2614,6 +2618,7 @@ final class FakeSettingsTransport: PlayerSettingsTransport, @unchecked Sendable 
         recordedWrites.removeAll()
         recordedDeletes.removeAll()
         recordedBatches.removeAll()
+        recordedRequests.removeAll()
         recordedEffectiveCalls.removeAll()
         lock.unlock()
     }
@@ -2647,6 +2652,12 @@ final class FakeSettingsTransport: PlayerSettingsTransport, @unchecked Sendable 
     /// Batches attempted, which are in neither ``writes()`` nor ``deletes()``.
     func batches() -> [[SettingValueChange]] {
         lock.withLock { recordedBatches }
+    }
+
+    /// Every write, delete and batch attempted, in order: "put key",
+    /// "delete key" or "batch".
+    func requests() -> [String] {
+        lock.withLock { recordedRequests }
     }
 
     func effectiveCalls() -> [[SettingKey]] {
@@ -2699,6 +2710,7 @@ final class FakeSettingsTransport: PlayerSettingsTransport, @unchecked Sendable 
         )
         let error = lock.withLock { () -> SettingsAPIError? in
             recordedWrites.append(write)
+            recordedRequests.append("put \(key.rawValue)")
             if let refused = refuseWrite?(write) { return refused }
             guard writeFailures > 0 else { return nil }
             writeFailures -= 1
@@ -2715,6 +2727,8 @@ final class FakeSettingsTransport: PlayerSettingsTransport, @unchecked Sendable 
         let delete = Delete(key: key, scope: scope)
         let error = lock.withLock { () -> SettingsAPIError? in
             recordedDeletes.append(delete)
+            recordedRequests.append("delete \(key.rawValue)")
+            if let refused = refuseDelete?(delete) { return refused }
             guard deleteFailures > 0 else { return nil }
             deleteFailures -= 1
             return deleteError
@@ -2730,6 +2744,8 @@ final class FakeSettingsTransport: PlayerSettingsTransport, @unchecked Sendable 
         try failIfCancelled()
         let error = lock.withLock { () -> SettingsAPIError? in
             recordedBatches.append(changes)
+            recordedRequests.append("batch")
+            if let refused = refuseBatch?(changes) { return refused }
             guard writeFailures > 0 else { return nil }
             writeFailures -= 1
             return writeError
