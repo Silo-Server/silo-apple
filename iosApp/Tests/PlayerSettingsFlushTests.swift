@@ -1486,6 +1486,29 @@ final class PlayerSettingsFlushTests: XCTestCase {
         XCTAssertEqual(fields["fontSize"], .string("small"))
     }
 
+    /// The contract's default and this app's are the same appearance, so one
+    /// nobody changed is not saved as a choice.
+    func testLegacySubtitleImportSkipsAnUntouchedDefault() async throws {
+        let harness = try PlayerSettingsHarness()
+        await harness.settings.refreshFromServer()
+        harness.transport.reset()
+        let contractDefault: SettingJSONValue = .object([
+            "fontSize": .string("large"), "fontFamily": .string("sans-serif"), "fontColor": .string("#ffffff"),
+            "backgroundColor": .string("#000000"), "backgroundStyle": .string("box"), "backgroundOpacity": .int(75),
+            "textOpacity": .int(100), "textOutline": .bool(false), "textOutlineColor": .string("#000000"),
+            "position": .string("bottom"),
+        ])
+        let imported = await harness.settings.importLegacySettingsIfNeeded(
+            scopeID: "untouched-default",
+            legacySnapshot: [.playbackSubtitleAppearance: try .encoding(SubtitleAppearance.default)],
+            effectiveByKey: [.playbackSubtitleAppearance: EffectiveSettingValue(
+                key: SettingKey.playbackSubtitleAppearance.rawValue, value: contractDefault, source: .contractDefault
+            )]
+        )
+        XCTAssertFalse(imported)
+        XCTAssertTrue(harness.transport.writes().isEmpty)
+    }
+
     /// The one-time legacy import goes through the same gate. On an older
     /// server an unchanged appearance is not a difference just because this
     /// build's encoding carries textOpacity, and a changed one is sent

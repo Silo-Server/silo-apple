@@ -628,6 +628,22 @@ final class SubtitleMoveSessionTests: XCTestCase {
         XCTAssertEqual(harness.settings.subtitlePlaceFailures, 1)
     }
 
+    /// The cleared place is not what a refused move goes back to, also when
+    /// the server had cleared it already.
+    func testAChangeRefusedAfterARepeatedClearGoesBackToThePreset() async throws {
+        let harness = try await movableHarness()
+        harness.settings.move(y: 60)
+        await harness.settings.flushPendingDeviceSettings()
+        harness.transport.failNextDeletes(1, with: .noValueAtScope)
+        harness.settings.resetSubtitlePlace()
+        await harness.settings.flushPendingDeviceSettings()
+        harness.transport.failNextWrites(1, with: Self.refusal)
+        harness.settings.move(y: 80)
+        await harness.settings.flushPendingDeviceSettings()
+        try await waitUntil("the refusal is handled") { harness.settings.subtitlePlaceFailures == 1 }
+        XCTAssertFalse(harness.settings.subtitlePlace.isMoved)
+    }
+
     func testARefusedResetKeepsThePlace() async throws {
         let harness = try await movableHarness()
         harness.settings.move(y: 60)
