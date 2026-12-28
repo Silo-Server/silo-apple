@@ -965,11 +965,12 @@ private struct TVTopMenuCapsuleChrome: ViewModifier {
 /// page scrim to darken everything behind it.
 struct TVSkylinePanelChrome: ViewModifier {
     var cornerRadius: CGFloat = SiloTheme.Skyline.dropdownCornerRadius
+    /// Set where a video plays beside or under the panel. See `siloPlayerGlass`.
+    var overVideo = false
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        return content
-            .siloGlass(in: shape, tint: Color.siloGlassStrong)
+        return surface(content, in: shape)
             .overlay {
                 shape.strokeBorder(
                     LinearGradient(
@@ -985,6 +986,14 @@ struct TVSkylinePanelChrome: ViewModifier {
             }
             .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
             .shadow(color: .black.opacity(0.55), radius: 40, y: 24)
+    }
+
+    @ViewBuilder private func surface(_ content: Content, in shape: some Shape) -> some View {
+        if overVideo {
+            content.siloPlayerGlass(in: shape, tint: Color.siloGlassStrong)
+        } else {
+            content.siloGlass(in: shape, tint: Color.siloGlassStrong)
+        }
     }
 }
 

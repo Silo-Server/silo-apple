@@ -8,6 +8,10 @@ struct LiveTVFilters: View {
     var close: (() -> Void)?
     var selectRecent: ((LiveTVChannel) -> Void)?
     var manageCollections: (() -> Void)?
+    #if os(tvOS)
+    /// Beside the picture of the player.
+    var overVideo = false
+    #endif
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
     @State private var groups: [LiveTVGroup] = []
@@ -151,7 +155,7 @@ struct LiveTVFilters: View {
         .buttonStyle(TVBrowsePanelRowStyle())
         .padding(22)
         .frame(width: 630)
-        .modifier(TVSkylinePanelChrome())
+        .modifier(TVSkylinePanelChrome(overVideo: overVideo))
         .frame(maxHeight: 720)
         .focusScope(scope)
         .focusSection()
@@ -892,7 +896,7 @@ struct LiveTVChannelBrowser: View {
             if showingFilters {
                 ZStack {
                     Color.black.opacity(0.65).ignoresSafeArea()
-                    LiveTVFilters(store: store, close: { showingFilters = false }, selectRecent: select)
+                    LiveTVFilters(store: store, close: { showingFilters = false }, selectRecent: select, overVideo: true)
                 }
             }
         }
