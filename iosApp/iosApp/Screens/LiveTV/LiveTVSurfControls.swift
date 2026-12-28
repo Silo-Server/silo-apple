@@ -151,7 +151,9 @@ struct LiveTVFilters: View {
         .buttonStyle(TVBrowsePanelRowStyle())
         .padding(22)
         .frame(width: 630)
-        .modifier(TVSkylinePanelChrome())
+        // A channel can play beside it, in the player and in the guide. Not
+        // tied to that: a change while the panel is open would lose focus.
+        .modifier(TVSkylinePanelChrome(overVideo: true))
         .frame(maxHeight: 720)
         .focusScope(scope)
         .focusSection()
