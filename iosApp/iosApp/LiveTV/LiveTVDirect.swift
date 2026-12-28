@@ -1,4 +1,7 @@
 import AVFoundation
+#if os(iOS)
+import UIKit
+#endif
 
 /// What this device takes of a channel's own transport stream, without a
 /// playlist (docs/tv-api.md in silo-server, "The stream as it came"). It starts
@@ -47,13 +50,28 @@ struct LiveTVForms: Equatable {
 }
 
 enum LiveTVAirPlay {
-    /// Only AVPlayer sends video to a receiver. An Apple TV has none: its own
-    /// AirPlay outputs are speakers.
-    static var isOn: Bool {
+    /// The picture is to go to a receiver, which only AVPlayer can do. Screen
+    /// Mirroring has the same sound output, but sends what this screen shows,
+    /// so any picture will do. An Apple TV has no receiver: its own AirPlay
+    /// outputs are speakers.
+    @MainActor static var isOn: Bool {
         #if os(iOS)
-        AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay }
+        isOn(ports: AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType), isMirrored: isMirrored)
         #else
         false
         #endif
     }
+
+    #if os(iOS)
+    static func isOn(ports: [AVAudioSession.Port], isMirrored: Bool) -> Bool {
+        ports.contains(.airPlay) && !isMirrored
+    }
+
+    /// True for a screen recording too.
+    @MainActor private static var isMirrored: Bool {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .contains { $0.traitCollection.sceneCaptureState == .active }
+    }
+    #endif
 }

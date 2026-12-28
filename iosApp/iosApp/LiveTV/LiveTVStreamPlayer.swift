@@ -94,6 +94,7 @@ final class LiveTVStreamPlayer {
     @ObservationIgnored private var outputLostAt: Date?
     /// After a call, until the headphones are back.
     @ObservationIgnored private var outputReturn: LiveTVTimer?
+    @ObservationIgnored private var receiverCheck: LiveTVTimer?
     @ObservationIgnored private var wasPlaying = false
     /// Time without playback, outside the app, is time away from the profile.
     @ObservationIgnored var notePlayback: (Bool) -> Void = { ProfileLaunchPreferences.shared.noteChannelPlayback(isPlaying: $0) }
@@ -489,7 +490,14 @@ final class LiveTVStreamPlayer {
 
     /// The viewer put headphones on or chose another speaker while it plays.
     private func noteOutput() {
-        if direct != nil, LiveTVAirPlay.isOn { live.leaveOutDirect() }
+        if direct != nil, LiveTVAirPlay.isOn, receiverCheck == nil {
+            // The sound output changes before the screen says that it is mirrored.
+            receiverCheck = scheduler.schedule(after: 1.5) { [weak self] in
+                guard let self else { return }
+                receiverCheck = nil
+                if direct != nil, LiveTVAirPlay.isOn { live.leaveOutDirect() }
+            }
+        }
         if isPlaying, !isAway, !isInterrupted { wasElsewhere = !isOnSpeaker() }
     }
 

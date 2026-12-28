@@ -898,6 +898,15 @@ final class LiveTVStreamTests: XCTestCase {
         XCTAssertEqual(forms.capabilities["dynamic_ranges"] as? [String], ["hdr10"])
     }
 
+    #if os(iOS)
+    /// Screen Mirroring sends any picture; only an AirPlay receiver needs a playlist.
+    func testAMirroredScreenKeepsTheDirectStream() {
+        XCTAssertTrue(LiveTVAirPlay.isOn(ports: [.airPlay], isMirrored: false))
+        XCTAssertFalse(LiveTVAirPlay.isOn(ports: [.airPlay], isMirrored: true))
+        XCTAssertFalse(LiveTVAirPlay.isOn(ports: [.builtInSpeaker], isMirrored: false))
+    }
+    #endif
+
     #if os(tvOS)
     /// The TV is asked for the channel's range, and gets its own mode back.
     func testTheScreenMatchesTheChannelsRange() async throws {
