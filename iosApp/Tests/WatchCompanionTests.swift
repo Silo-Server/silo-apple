@@ -338,6 +338,26 @@ final class WatchCompanionTests: XCTestCase {
         }
     }
 
+    /// The capability can say so before the next read does.
+    func testTheCapabilityTurningOffClosesThePanelAndSaysWhy() async throws {
+        stub.reply(path: Self.companion, 200, read(previously: #"{"state":"preparing"}"#))
+        let model = try await player(at: { 40 })
+        model.open()
+        try await waitUntil("the wait") { model.recap?.status(.previously) == .writing }
+        model.playbackChanged(to: Self.playback, capability: .unavailable)
+        XCTAssertFalse(model.isOpen)
+        XCTAssertEqual(model.offer, .none)
+        XCTAssertEqual(model.loss.count, 1)
+
+        // The film ending takes nothing away.
+        model.playbackChanged(to: Self.playback, capability: Self.allRecaps)
+        try await waitUntil("the library's answer") { model.offer != .none }
+        model.open()
+        model.playbackChanged(to: nil, capability: Self.allRecaps)
+        XCTAssertFalse(model.isOpen)
+        XCTAssertEqual(model.loss.count, 1)
+    }
+
     /// On a title page the panel stays and says it. Once the feature is on
     /// again the panel reads, but what was given up waits for the viewer.
     func testATitlePageSaysThatRecapsWereTurnedOff() async throws {
@@ -358,7 +378,23 @@ final class WatchCompanionTests: XCTestCase {
         model.resume()
         try await waitUntil("a new answer") { model.previouslyStatus == .failed(canRetry: true) }
         XCTAssertEqual(posts, 0)
+
+        // Known to be off, stored text goes without another read.
+        stub.reply(path: Self.companion, 200, String(format: page, "failed"))
+        model.recap.turnOff()
+        XCTAssertEqual(model.previouslyStatus, .off)
+        XCTAssertFalse(model.hasText)
         model.close()
+    }
+
+    /// Two recaps that end alike are told once.
+    func testTheSameEndOfTwoWaitsIsAnnouncedOnce() {
+        var news = RecapWaitNews()
+        func waits(_ line: String?, _ notice: String?) -> [RecapWait] {
+            ["previously", "soFar"].map { RecapWait(id: $0, title: $0, line: line, notice: notice) }
+        }
+        _ = news.began(waits("Writing…", nil))
+        XCTAssertEqual(news.ended(waits(nil, "Off.")), ["Off."])
     }
 
     /// The admin's switch applies at once, so a page or player that opens asks.
@@ -514,7 +550,8 @@ final class WatchCompanionTests: XCTestCase {
         }
         let latin = String(repeating: "abcd ", count: 60)
         XCTAssertEqual(parts(["One.", "Two."]), ["One. Two."])
-        XCTAssertEqual(parts(Array(repeating: latin, count: 6)).count, 2)
+        XCTAssertEqual(parts(Array(repeating: "One of many.", count: 6)).count, 2)
+        XCTAssertEqual(parts(Array(repeating: latin, count: 6)).count, 3)
         XCTAssertEqual(parts(Array(repeating: String(repeating: "話", count: 300), count: 3)).count, 3)
         XCTAssertEqual(parts([]), [])
     }

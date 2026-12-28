@@ -268,8 +268,9 @@ struct TVCatchMeUpPanel: View {
                     // out of view. Focus stays on it, so nothing else scrolls.
                     guard case .stop(let id) = focus else { return }
                     Task {
-                        await Task.yield()
-                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.34)) { scroller.scrollTo(id) }
+                        // The column has grown by then, and glides along.
+                        try? await Task.sleep(for: .milliseconds(50))
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.34)) { scroller.scrollTo(id, anchor: .bottom) }
                     }
                 }
         }

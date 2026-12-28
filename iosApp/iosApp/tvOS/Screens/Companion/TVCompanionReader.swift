@@ -13,7 +13,7 @@ struct TVCompanionReader: View {
     let companion: PlayerCompanionModel
 
     /// The rows focus can be sent to.
-    fileprivate enum Row: Hashable { case text(String), line(Int), lastSeason, earlier, back }
+    fileprivate enum Row: Hashable { case text(String), line(Int), lastSeason, earlier, back, more }
 
     @FocusState private var focusedPill: PlayerCompanionModel.Section?
     @FocusState private var focusedRow: Row?
@@ -62,6 +62,16 @@ struct TVCompanionReader: View {
             Task {
                 await Task.yield()
                 focusedRow = isPaging ? .back : .earlier
+            }
+        }
+        .onChange(of: companion.earlier?.episodes.count) { _, _ in
+            // The button that asked for the last page is gone. The page starts
+            // where the viewer left off.
+            guard focusedRow == .more, let earlier = companion.earlier, earlier.nextCursor == nil,
+                  let first = earlier.episodes.dropFirst(earlier.newest).first else { return }
+            Task {
+                await Task.yield()
+                focusedRow = .text("\(first.id)-0")
             }
         }
         .onChange(of: companion.isOpen) { _, isOpen in
@@ -277,6 +287,7 @@ struct TVCompanionReader: View {
                 }
                 Spacer(minLength: 0)
             }
+            .focused($focusedRow, equals: .more)
         }
     }
 

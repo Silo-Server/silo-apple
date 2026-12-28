@@ -839,6 +839,21 @@ final class WatchCompanionSpendingTests: XCTestCase {
         XCTAssertTrue(bench.kinds.isEmpty)
     }
 
+    /// A closed Last season says it is ready without its text. Opened while the
+    /// server is away, it must not wait for that text for ever.
+    func testLastSeasonWhoseTextNeverComesOffersTryAgain() async throws {
+        let bench = try await Bench(self)
+        bench.reads([Self.page(nil, previously: Self.empty, lastSeason: #"{"state":"ready","language":"en"}"#)])
+        let recap = bench.recap()
+        defer { recap.stop() }
+        recap.want([.previously])
+        try await waitUntil("the closed season") { recap.sections[.lastSeason]?.state == .ready }
+        bench.stub.reply(path: Self.companion, .failure(URLError(.networkConnectionLost)))
+        recap.want([.previously, .lastSeason])
+        try await waitUntil("Try again", timeout: .seconds(20)) { recap.status(.lastSeason) == .failed(canRetry: true) }
+        XCTAssertTrue(bench.kinds.isEmpty)
+    }
+
     func testClosedLastSeasonMayOmitStoredTextButAnOpenFailureClearsIt() async throws {
         let bench = try await Bench(self)
         bench.reads([

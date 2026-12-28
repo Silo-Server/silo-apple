@@ -135,9 +135,14 @@ extension View {
             .task(id: reads) { await offers.read(reads) }
             .onChange(of: AICapabilities.shared.watchCompanion) { _, capability in
                 offers.capabilityChanged()
-                // An open panel with nothing left to wait for asks once more,
-                // and the server's answer clears it.
-                if let panel, !panel.recap.isOff, capability?.recaps != true { panel.recap.refresh() }
+                guard let panel, !panel.recap.isOff, let capability, !capability.recaps else { return }
+                if capability.justSaid {
+                    // Without a provider that works, stored recaps can go too,
+                    // which the next answer tells.
+                    panel.recap.refresh()
+                } else {
+                    panel.recap.turnOff()
+                }
             }
             .onChange(of: panel.map { [$0.recap.status(.soFar) == .noSubtitles, $0.recap.isOff] }) { _, _ in
                 offers.learn(from: panel, for: title)

@@ -32,12 +32,13 @@ struct RecapWaitNews {
         }
     }
 
-    /// A text no longer on screen is forgotten: nobody waits for it.
+    /// A text no longer on screen is forgotten: nobody waits for it. What two
+    /// waits came to alike is said once.
     mutating func ended(_ waits: [RecapWait]) -> [String] {
         let over = waits.filter { $0.line == nil && !$0.isHeldBack && told[$0.id] != nil }
         let waiting = Set(waits.filter { $0.line != nil || $0.isHeldBack }.map(\.id))
         told = told.filter { waiting.contains($0.key) }
-        return over.compactMap(\.outcome)
+        return over.compactMap(\.outcome).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
     }
 
     @MainActor

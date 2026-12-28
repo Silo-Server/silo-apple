@@ -288,6 +288,12 @@ final class RecapModel {
     /// Reads again now.
     func refresh() { run() }
 
+    /// The admin turned the feature off.
+    func turnOff() {
+        stop()
+        lose(.off)
+    }
+
     /// Playback moved back before the server had accepted the position So far
     /// was to cover. The next round reports the new one.
     func movedBack() {
@@ -346,7 +352,9 @@ final class RecapModel {
         case .off: return .off
         case .empty: return section.hasNoSubtitles ? .noSubtitles : .empty
         // Last season sends its text only once it is opened.
-        case .ready: return section.sentences.isEmpty ? .loading : .ready
+        case .ready:
+            guard section.sentences.isEmpty else { return .ready }
+            return isUnreachable ? .failed(canRetry: true) : .loading
         }
     }
 

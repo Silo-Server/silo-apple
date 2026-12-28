@@ -100,7 +100,7 @@ struct CatchMeUpStop: Identifiable, Equatable {
         func width(_ text: String) -> Int { text.unicodeScalars.reduce(0) { $0 + ($1.value >= 0x1100 ? 2 : 1) } }
         var parts: [[String]] = []
         for sentence in summary {
-            if let last = parts.last, last.count < 3, width((last + [sentence]).joined()) <= 900 {
+            if let last = parts.last, last.count < 3, width((last + [sentence]).joined()) <= 700 {
                 parts[parts.count - 1].append(sentence)
             } else {
                 parts.append([sentence])

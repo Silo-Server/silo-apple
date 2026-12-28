@@ -122,6 +122,8 @@ final class PlayerCompanionModel {
         self.playback = playback
         guard let playback, let capability, capability.justSaid else {
             offerTask?.cancel()
+            // The feature went from under the same video.
+            if capability != nil, let playback, old?.isSameVideo(as: playback) == true { return setOffer(.none) }
             offer = .none
             close()
             return
@@ -172,10 +174,12 @@ final class PlayerCompanionModel {
         }
     }
 
-    private func setOffer(_ offer: Offer) {
+    private func setOffer(_ offer: Offer, after error: WatchCompanionError = .off) {
         guard offer != self.offer else { return }
         self.offer = offer
-        if isOpen, !sections.contains(section) { close() }
+        guard isOpen, !sections.contains(section) else { return }
+        close()
+        loss = (loss.count + 1, error)
     }
 
     /// The server took the title, or the library's recaps, away. The panel goes
@@ -184,9 +188,7 @@ final class PlayerCompanionModel {
     /// Off can mean the library or the whole feature, which only the server's
     /// capability tells apart.
     private func lost(_ error: WatchCompanionError, keeps offer: Offer = .justSaid) {
-        let wasOpen = isOpen
-        setOffer(error == .off ? offer : .none)
-        if wasOpen, !isOpen { loss = (loss.count + 1, error) }
+        setOffer(error == .off ? offer : .none, after: error)
         if error == .off { Task { [recheck] in await recheck() } }
     }
 
