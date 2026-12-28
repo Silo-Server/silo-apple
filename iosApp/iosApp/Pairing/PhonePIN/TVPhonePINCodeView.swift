@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The QR code beside the TV's PIN keypad. Nothing in it takes focus.
 struct TVPhonePINCodeView: View {
-    /// Nil while the server makes a request: the card keeps its place.
+    /// Nil while the server replaces a request: the card keeps its place.
     let link: String?
 
     private static let codeSize: CGFloat = 368

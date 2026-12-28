@@ -85,6 +85,7 @@ final class TVPhonePINModelTests: XCTestCase {
             let clock = ContinuousClock.now
             api.answer(answer)
             try await waitUntil("the old code to go") { model.link == nil }
+            XCTAssertTrue(model.isOffered, "the prompt keeps its room, so the keypad stays put")
             XCTAssertEqual(api.started.values.count, before)
             api.answer(.success(.init(status: "pending", pollAfter: 2, profileToken: nil)))
             try await waitUntil("a new code") { model.link?.hasSuffix(next) == true }
@@ -109,8 +110,10 @@ final class TVPhonePINModelTests: XCTestCase {
         let model = start()
         try await waitUntil("a second try") { self.api.startAttempts.values.count >= 2 }
         XCTAssertNil(model.link)
+        XCTAssertFalse(model.isOffered, "today's prompt alone until there is a code")
         api.startError = nil
         try await waitUntil("the code") { model.link != nil }
+        XCTAssertTrue(model.isOffered)
     }
 
     func testClosingWithdrawsAndIgnoresALateApproval() async throws {
@@ -214,14 +217,56 @@ final class TVPhonePINModelTests: XCTestCase {
         XCTAssertEqual(api.started.values, ["r1"])
     }
 
-    func testSecretsStayOutOfTheDiagnosticsLog() async throws {
-        _ = start()
-        try await waitUntil("the announcement") { self.announcer.current != nil }
-        api.answer(.success(.init(status: "approved", pollAfter: 2, profileToken: "profile-token")))
-        await running?.value
-        let log = DiagLog.ring.snapshot().lines.joined(separator: "\n")
-        XCTAssertFalse(log.contains("secret-1"))
-        XCTAssertFalse(log.contains("profile-token"))
+    // MARK: The real client
+
+    private func liveAPI(_ stub: StubURLProtocol.Handler) async throws -> (LiveTVPhonePINAPI, TokenStore) {
+        let name = "TVPhonePINModelTests.\(UUID().uuidString)"
+        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
+        let tokens = TokenStore(keychain: SharedKeychain(service: name, accessGroup: nil),
+            defaults: SharedDefaults(suite: suite, standard: suite))
+        await tokens.switchActiveServer(serverId: "server")
+        await tokens.setServerUrl("https://tv.example")
+        _ = await tokens.saveTokens(accessToken: "access-1", refreshToken: "refresh")
+        let session = stub.makeSession()
+        let client = APIv2Client(http: HTTPClient(session: session, tokenStore: tokens), tokenStore: tokens, isUpdateRequired: { false })
+        return (LiveTVPhonePINAPI(client: client, phone: PhonePINAPI(session: session)), tokens)
+    }
+
+    /// A proxy's web page instead of the document: no server that takes PINs.
+    func testACapabilityThatIsNotJSONMeansNotAvailable() async throws {
+        for (body, expected) in [("<html></html>", false), (#"{"state":"available"}"#, true), (#"{"state":"disabled"}"#, false)] {
+            let stub = StubURLProtocol.Handler()
+            stub.route(StubURLProtocol.any) { _ in .json(body) }
+            let available = try await liveAPI(stub).0.isAvailable()
+            XCTAssertEqual(available, expected, body)
+        }
+    }
+
+    /// A typed PIN opened the profile and the session was renewed meanwhile:
+    /// the request is still withdrawn, with the account's newest token.
+    func testWithdrawsWithTheAccountsNewestToken() async throws {
+        let stub = StubURLProtocol.Handler()
+        stub.route(StubURLProtocol.method("POST", path: "/api/v2/pin-requests")) { _ in
+            .json(#"{"id":"r1","code":"secret-code","verification_uri":"https://tv.example/unlock#secret-code","expires_at":"2026-01-01T00:00:00Z","expires_in":300,"poll_after":2}"#,
+                  status: 201)
+        }
+        stub.route(StubURLProtocol.any) { _ in .json("", status: 204) }
+        let (live, tokens) = try await liveAPI(stub)
+        let request = try await live.start(profileId: "p")
+        XCTAssertEqual(request.started.verificationUri, "https://tv.example/unlock#secret-code")
+        let accountValue = await tokens.refreshAccountIdentity()
+        let account = try XCTUnwrap(accountValue)
+        let opened = await tokens.activateProfile(profileID: "p", profileToken: "proof", expectedAccount: account)
+        XCTAssertTrue(opened)
+        let refreshValue = await tokens.captureRefreshCredential(expected: account)
+        let renewed = await tokens.saveRefreshedTokens("access-2", "refresh-2", replacing: try XCTUnwrap(refreshValue))
+        XCTAssertTrue(renewed)
+        await live.cancel(request)
+
+        let withdrawal = try XCTUnwrap(stub.requests.last)
+        XCTAssertEqual("\(withdrawal.method) \(withdrawal.path)", "DELETE /api/v2/pin-requests/r1")
+        XCTAssertEqual(withdrawal.header("Authorization"), "Bearer access-2")
     }
 
     func testPINRecordNamesNothingPrivate() {

@@ -22,16 +22,19 @@ struct TVPhonePINRequest: Sendable {
 }
 
 struct LiveTVPhonePINAPI: TVPhonePINRequesting {
+    var client = SiloAPI.shared.apiV2Client
+    var phone = PhonePINAPI()
+
     private struct Capability: Decodable { let state: String }
 
     func isAvailable() async -> Bool? {
         do {
-            let capability: Capability = try await HTTPClient.shared.getUnauthenticatedFromActiveServer(
+            let capability: Capability = try await client.http.getUnauthenticatedFromActiveServer(
                 "/api/v2/pin-requests/capability", quietStatuses: [404])
             return capability.state == "available"
         } catch HTTPError.http(let status, _) where status < 500 {
             return false
-        } catch is DecodingError {
+        } catch HTTPError.decodingFailed {
             return false
         } catch {
             return nil
@@ -39,22 +42,23 @@ struct LiveTVPhonePINAPI: TVPhonePINRequesting {
     }
 
     func start(profileId: String) async throws -> TVPhonePINRequest {
-        guard !(await TokenStore.shared.hasTemporaryScope()),
-              let owner = await TokenStore.shared.captureOrdinaryRequestAuth() else { throw HTTPError.requestIdentityChanged }
-        let started = try await SiloAPI.shared.apiV2Client.startPINRequest(profileId: profileId, owner: owner)
+        guard !(await client.tokenStore.hasTemporaryScope()),
+              let owner = await client.tokenStore.captureOrdinaryRequestAuth() else { throw HTTPError.requestIdentityChanged }
+        let started = try await client.startPINRequest(profileId: profileId, owner: owner)
         return TVPhonePINRequest(started: started, owner: owner)
     }
 
     func poll(_ request: TVPhonePINRequest) async throws -> PINRequestState {
-        try await SiloAPI.shared.apiV2Client.pinRequestState(id: request.started.id, owner: request.owner)
+        try await client.pinRequestState(id: request.started.id, owner: request.owner)
     }
 
     func cancel(_ request: TVPhonePINRequest) async {
-        // The same session's newest access token, or the one it had: the
-        // account may be gone from this device by now.
-        let current = await TokenStore.shared.currentOrdinaryRequestAuth(matchingIdentityOf: request.owner)
-        guard let bearer = (current ?? request.owner).accessToken else { return }
-        await PhonePINAPI().cancel(id: request.started.id, serverURL: request.owner.account.serverURL, bearer: bearer)
+        // The account's newest access token, whichever profile is open by
+        // now, or the one it had: the account may be gone from this device.
+        let current = await client.tokenStore.captureOrdinaryRequestAuth()
+        let auth = current?.account == request.owner.account ? current : request.owner
+        guard let bearer = auth?.accessToken else { return }
+        await phone.cancel(id: request.started.id, serverURL: request.owner.account.serverURL, bearer: bearer)
     }
 
     @MainActor
@@ -94,7 +98,9 @@ final class TVPhonePINModel {
         var lifetime: (Int) -> Duration = { .seconds(max($0, 1)) }
     }
 
-    /// The server takes PINs from a phone: the prompt keeps room for the code.
+    /// The server made a request for this prompt: it keeps room for the code,
+    /// also while a later request replaces it. Until then the prompt is the
+    /// keypad alone.
     private(set) var isOffered = false
     /// The link in the QR code. Secret: never logged or announced.
     private(set) var link: String?
@@ -124,8 +130,7 @@ final class TVPhonePINModel {
             isAvailable = await api.isAvailable()
         }
         guard !Task.isCancelled else { return }
-        isOffered = isAvailable == true
-        guard isOffered else { return }
+        guard isAvailable == true else { return isOffered = false }
         let identification = Task { await identifyServer() }
         defer { identification.cancel() }
         retry = timing.retry
@@ -239,6 +244,7 @@ final class TVPhonePINModel {
     }
 
     private func show(_ started: PINRequestStarted) {
+        isOffered = true
         link = started.verificationUri
         requestID = started.id
         keyPressed()

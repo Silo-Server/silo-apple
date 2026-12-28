@@ -1637,9 +1637,12 @@ actor HTTPClient {
         return (data, http)
     }
 
-    /// Matched anywhere in the path, so a base path prefix cannot hide one.
-    private static func isAuthPath(_ url: URL?) -> Bool {
-        url.map { $0.path.contains("/api/v2/auth/") } ?? false
+    /// Sign-in and a TV's PIN requests: the server builds verification links,
+    /// QR codes and redirects from the origin such a request arrived on, and a
+    /// phone's browser doesn't trust the local route's certificate. Matched
+    /// anywhere in the path, so a base path prefix cannot hide one.
+    private static func staysOnSavedAddress(_ url: URL?) -> Bool {
+        url.map { $0.path.contains("/api/v2/auth/") || $0.path.contains("/api/v2/pin-requests") } ?? false
     }
 
     /// The caller's `beforeDispatch` refused the saved-address retry in
@@ -1663,9 +1666,7 @@ actor HTTPClient {
         dispatchRevision: UInt64,
         beforeDispatch: (@Sendable () async throws -> Void)? = nil
     ) async throws -> (Data, URLResponse) {
-        // Sign-in stays on the saved address: the server builds verification
-        // and redirect links from the origin a request arrived on.
-        guard routesLocally, !Self.isAuthPath(request.url), let route = localRoute(),
+        guard routesLocally, !Self.staysOnSavedAddress(request.url), let route = localRoute(),
               let routed = route.routed(request) else {
             return try await session.data(for: request)
         }
