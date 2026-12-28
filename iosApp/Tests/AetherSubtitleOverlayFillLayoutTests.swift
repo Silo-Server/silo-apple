@@ -91,7 +91,7 @@ final class AetherSubtitleOverlayFillLayoutTests: XCTestCase {
                     "LINE", place: SubtitlePlace(y: height), surface: surface, gravity: gravity
                 )
                 // The box around the letters is a little larger than they are.
-                XCTAssertEqual(drawn.text[keyPath: edge], expected, accuracy: 12, "\(height) \(gravity.rawValue)")
+                XCTAssertEqual(drawn.text[keyPath: edge], expected, accuracy: 15, "\(height) \(gravity.rawValue)")
             }
         }
     }

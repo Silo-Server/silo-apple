@@ -1367,7 +1367,7 @@ final class PlayerSettingsFlushTests: XCTestCase {
         let cellular = PlayerSettings.offersCellularQuality ? SettingKey.playerCellularQualitySettings : []
         let switchingBatches = [
             SettingKey.playerReadSettings,
-            cellular + SettingKey.playerNextUpSettings,
+            cellular + SettingKey.playerNextUpSettings + SettingKey.playerSubtitlePlaceSettings,
             SettingKey.playerBufferingQualitySettings,
             SettingKey.playerSubtitleBrightnessSettings,
             SettingKey.playerChannelSettings,
@@ -1419,7 +1419,7 @@ final class PlayerSettingsFlushTests: XCTestCase {
         let cellular = PlayerSettings.offersCellularQuality ? SettingKey.playerCellularQualitySettings : []
         let switchingBatches = [
             SettingKey.playerReadSettings,
-            cellular + SettingKey.playerNextUpSettings,
+            cellular + SettingKey.playerNextUpSettings + SettingKey.playerSubtitlePlaceSettings,
             SettingKey.playerBufferingQualitySettings,
             SettingKey.playerSubtitleBrightnessSettings,
             SettingKey.playerChannelSettings,
@@ -2038,13 +2038,13 @@ final class PlayerSettingsFlushTests: XCTestCase {
         await harness.settings.refreshFromServer()
 
         // One batch for the player's keys, one for the keys gated on the
-        // manifest revision (Show Next Up Off, plus the cellular pair on
-        // iPhone and iPad) and separate buffering, brightness and TV channel reads. A server that
+        // manifest revision (Show Next Up Off and the subtitle place, plus the
+        // cellular pair on iPhone and iPad) and separate buffering, brightness and TV channel reads. A server that
         // predates a newer key would refuse the whole first batch over it.
         let calls = harness.transport.effectiveCalls()
         let cellular = PlayerSettings.offersCellularQuality ? SettingKey.playerCellularQualitySettings : []
         let expectedFollowUps = [
-            cellular + SettingKey.playerNextUpSettings,
+            cellular + SettingKey.playerNextUpSettings + SettingKey.playerSubtitlePlaceSettings,
             SettingKey.playerBufferingQualitySettings,
             SettingKey.playerSubtitleBrightnessSettings,
             SettingKey.playerChannelSettings,
