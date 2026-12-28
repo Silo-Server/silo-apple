@@ -1056,6 +1056,10 @@ final class LiveTVStreamTests: XCTestCase {
             return stream.rewind == nil
         }
         XCTAssertFalse(stream.canSeek)
+        clock.advance(by: 360)
+        stream.setPaused(false)
+        XCTAssertNil(stream.notice, "It goes on at live, not at the earliest point")
+        XCTAssertEqual(picture.log.last, "open stream.ts 0 true")
     }
 
     /// Space can run out before the window is full.

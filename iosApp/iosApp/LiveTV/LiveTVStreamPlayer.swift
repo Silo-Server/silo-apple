@@ -905,7 +905,7 @@ final class LiveTVStreamPlayer {
         } else {
             resumed = ended.map { (scheduler.now, scheduler.now.timeIntervalSince($0.at)) }
             if direct?.timeline != nil { measureRewind() }
-            if let resumed, let ended, let held = ended.rewind,
+            if live.session?.timeshiftWindowSeconds != 0, let resumed, let ended, let held = ended.rewind,
                isLost(held, after: resumed.at.timeIntervalSince(ended.placed)) {
                 notice = LiveTVMessage(title: .tvLivePausedPastWindow)
                 seek(to: rewind?.earliest ?? 0)
