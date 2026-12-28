@@ -169,6 +169,8 @@ final class LiveTVStreamController {
     private var sessionHadPicture = false
     /// What gave this pick no picture here.
     private var leavesOutHEVC = false
+    /// The direct session given up at the last change, until there is another.
+    private var released: String?
     private var leavesOutDirect = false
     private var directBreaks: [Date] = []
     /// They were asked for once more, as the server had nothing else.
@@ -197,6 +199,7 @@ final class LiveTVStreamController {
         let changing = state != .idle || scheduled != nil
         self.earlier = earlier
         aim(at: next)
+        letGo()
         set(.starting)
         guard changing else { return open() }
         isSettling = true
@@ -226,6 +229,7 @@ final class LiveTVStreamController {
         previous = nil
         isSettling = false
         named = []
+        released = nil
         hadPicture = false
         troubleSince = nil
         release()
@@ -404,7 +408,8 @@ final class LiveTVStreamController {
     private func start(_ channel: LiveTVChannel, asked: Int, grant: UUID, again: Bool = false) async {
         await earlier?.value
         guard asked == pick else { return }
-        let replacing = (held ?? overtaken.last)?.session.id
+        // Named also when it was let go: the start can come before that.
+        let replacing = (held ?? overtaken.last)?.session.id ?? released
         if let replacing { named.insert(replacing) }
         let lost = unanswered.flatMap { $0.pick == asked && $0.replacing == replacing ? $0 : nil }
         let attempt = lost?.attempt ?? UUID().uuidString
@@ -641,6 +646,7 @@ final class LiveTVStreamController {
     private func hold(_ next: Held) {
         drop()
         held = next
+        released = nil
         sessionHadPicture = false
         scheduleBeat()
     }
@@ -725,12 +731,24 @@ final class LiveTVStreamController {
         sessions.forEach(stop)
     }
 
-    private func stop(_ made: Held) {
+    /// A direct stream has no picture to go back to once the viewer changes the
+    /// channel, and a source of one stream needs a moment between two. So that
+    /// moment begins now, not when it is known which channel it will be.
+    private func letGo() {
+        guard let held, held.session.isDirect, let release = held.service.release else { return }
+        drop()
+        released = held.session.id
+        stop(held, by: release)
+    }
+
+    private func stop(_ made: Held) { stop(made, by: made.service.stop) }
+
+    private func stop(_ made: Held, by end: @escaping (String) async throws -> Void) {
         let grant = UUID()
         stops.insert(grant)
         grants[grant] = Task {
             do {
-                try await made.service.stop(made.session.id)
+                try await end(made.session.id)
             } catch {
                 Self.logger.notice("[CMP-TV] stop failed session=\(made.session.id, privacy: .public): \(MediaLogRedactor.sanitize(error), privacy: .public)")
             }

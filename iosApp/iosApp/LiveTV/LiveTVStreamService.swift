@@ -119,6 +119,9 @@ struct LiveTVStreamService {
     var read: (_ id: String) async throws -> LiveTVStreamSession
     var heartbeat: (_ id: String, _ beat: LiveTVHeartbeat) async throws -> LiveTVStreamSession
     var stop: (_ id: String) async throws -> Void
+    /// As `stop`, for a viewer who goes to another channel: the server closes
+    /// the old one's connection at once and keeps it for nobody.
+    var release: ((_ id: String) async throws -> Void)?
     var reportsStalls: @MainActor () -> Bool = { false }
     var forms: @MainActor () -> LiveTVForms = { LiveTVForms() }
 
@@ -138,6 +141,15 @@ struct LiveTVStreamService {
             login = await api.tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: owner) ?? login
             return try HTTPClient.makeJSONDecoder().decode(LiveTVStreamSession.self, from: response.data)
         }
+        func end(_ id: String, query: [String: String] = [:]) async throws {
+            let path = "/api/v2/tv/sessions/\(try api.catalogPathSegment(id))"
+            do {
+                _ = try await api.ownedRequest(method: "DELETE", path: path, query: query, auth: owner)
+            } catch {
+                guard await api.wasReplaced(owner, after: error) else { throw error }
+                try await api.http.finishOutgoing(method: "DELETE", path: path, auth: login)
+            }
+        }
         return Self(server: owner.account.serverURL, start: { channel, replacing, attempt, forms in
             // No rewind length is asked for: the server gives all it allows.
             var payload: [String: Any] = [
@@ -154,14 +166,7 @@ struct LiveTVStreamService {
         }, heartbeat: { id, beat in
             try await session("POST", "sessions/\(try api.catalogPathSegment(id))/heartbeat",
                               body: JSONEncoder().encode(beat))
-        }, stop: { id in
-            let path = "/api/v2/tv/sessions/\(try api.catalogPathSegment(id))"
-            do {
-                _ = try await api.ownedRequest(method: "DELETE", path: path, auth: owner)
-            } catch {
-                guard await api.wasReplaced(owner, after: error) else { throw error }
-                try await api.http.finishOutgoing(method: "DELETE", path: path, auth: login)
-            }
-        }, reportsStalls: { LiveTVFeatureStore.shared.reportsStalls }, forms: LiveTVForms.now)
+        }, stop: { try await end($0) }, release: { try await end($0, query: ["release": "true"]) },
+           reportsStalls: { LiveTVFeatureStore.shared.reportsStalls }, forms: LiveTVForms.now)
     }
 }

@@ -17,6 +17,7 @@ private final class LiveServerStub {
     var lostAnswers = 0
     private(set) var starts: [(channel: String, replacing: String?, attempt: String)] = []
     private(set) var stopped: [String] = []
+    var released: [String] = []
     private(set) var reads = 0
     private(set) var beats: [String: Int] = [:]
     private(set) var lastBeat: LiveTVHeartbeat?
@@ -99,6 +100,9 @@ private final class LiveServerStub {
             return session
         }, stop: { @MainActor id in
             await self.waitIfSlow("stop \(id)")
+            self.stopped.append(id)
+        }, release: { @MainActor id in
+            self.released.append(id)
             self.stopped.append(id)
         }, reportsStalls: { self.reportsStalls }, forms: {
             LiveTVForms(hevc: self.takesHEVC ? LiveTVHEVC(maxWidth: 3840, maxHeight: 2160) : nil,
@@ -252,6 +256,31 @@ final class LiveTVStreamControllerTests: XCTestCase {
         await pass(3)
         XCTAssertEqual(server.askedForDirect, [true])
         XCTAssertEqual(load, 2)
+    }
+
+    /// The source gets its moment between two streams while the app waits for
+    /// the next press.
+    func testADirectChannelIsLetGoAsSoonAsTheViewerLeavesIt() async {
+        server.takesDirect = true
+        await play("news")
+        controller.watch(channel("sport"))
+        await settle()
+        XCTAssertEqual(server.released, ["s1"])
+        XCTAssertEqual(server.starts.count, 1, "The app still waits for the next press")
+        controller.watch(channel("film"))
+        await pass(1)
+        XCTAssertEqual(server.released, ["s1"])
+        XCTAssertEqual(server.starts.map(\.channel), ["news", "film"])
+        XCTAssertEqual(server.starts.last?.replacing, "s1", "The release may come second")
+        XCTAssertEqual(server.running, ["s2"])
+    }
+
+    func testAPlaylistChannelIsKeptUntilTheNextOneIsReady() async {
+        await play("news")
+        controller.watch(channel("sport"))
+        await settle()
+        XCTAssertEqual(server.released, [])
+        XCTAssertEqual(server.stopped, [])
     }
 
     func testAnOlderServerIsAskedAgainWithoutTheDirectForm() async {
