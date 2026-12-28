@@ -134,8 +134,8 @@ struct TVLibraryCollectionsView: View {
                 guard abs(width - gridWidth) >= 0.5 else { return }
                 gridWidth = width
             }
+            // No focus section here, for the same reason as in `TVCatalogGrid`.
             .focusScope(collectionsFocusNamespace)
-            .focusSection()
         }
     }
 
