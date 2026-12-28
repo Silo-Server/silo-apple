@@ -403,14 +403,19 @@ struct TVSkylineSectionFeed: View {
             hasJustEntered: enteredAt.map { Date.now.timeIntervalSince($0) < TVFeedRowChange.entryLimit } == true
         ) {
         case .none: break
-        case .showTop: heldRow = TVHeldRow(id: nil)
-        case .enterAgain:
+        case .showTop:
+            // The next change is measured from the row that is on top now.
+            focusedRowSectionId = newIds.first
             heldRow = TVHeldRow(id: nil)
+        case .enterAgain:
+            let top = TVHeldRow(id: nil)
+            heldRow = top
             claimEntryFocus(lastAppliedRequest)
             // tvOS 27 can still scroll one row down after focus has landed.
+            // A change that came in since then has its own place to hold.
             let first = newIds.first
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                guard focusedRowSectionId == first, !isTopMenuFocused else { return }
+                guard heldRow == top, focusedRowSectionId == first else { return }
                 heldRow = TVHeldRow(id: nil)
             }
         case .hold(let row): heldRow = TVHeldRow(id: row)
@@ -591,8 +596,9 @@ struct TVSkylineSectionFeed: View {
 /// What happens to the row with focus when rows come or go around it.
 enum TVFeedRowChange: Equatable {
     case none
-    /// The page is at its top and stays there. Left alone, the scroll view
-    /// would keep the old first row in view and the new one out of it.
+    /// The menu has focus, and a row came in above the first one or the first
+    /// one went. The page stays at its top. Left alone, the scroll view would
+    /// keep the old first row in view and a new one out of it.
     case showTop
     /// Focus goes to the first card.
     case enterAgain

@@ -557,17 +557,19 @@ final class TVLiveTVFocusTests: XCTestCase {
         XCTAssertEqual(store.onNow?.startOffset, 1644, "One page for one visit to the top")
     }
 
-    private func section(_ id: String) throws -> ResolvedSection {
-        let items = (0..<8).map { #"{"content_id":"\#(id)-\#($0)","type":"movie","title":"Movie \#($0)"}"# }.joined(separator: ",")
+    private func section(_ id: String) throws -> ResolvedSection { try section(id, cards: 8) }
+
+    private func section(_ id: String, cards: Int) throws -> ResolvedSection {
+        let items = (0..<cards).map { #"{"content_id":"\#(id)-\#($0)","type":"movie","title":"Movie \#($0)"}"# }.joined(separator: ",")
         return try HTTPClient.makeJSONDecoder().decode(ResolvedSection.self, from: Data(
             #"{"id":"\#(id)","section_type":"movies","title":"\#(id)","items":[\#(items)]}"#.utf8))
     }
 
-    private func onNowRail() -> LiveTVHomeRail {
+    private func onNowRail(_ id: String = "f", channels: Int = 8) -> LiveTVHomeRail {
         LiveTVHomeRail(
-            row: LiveTVHomeRow(id: "f", title: "Picks", source: "favorites", itemLimit: 8, hidden: false, available: true),
+            row: LiveTVHomeRow(id: id, title: "Picks", source: "favorites", itemLimit: 8, hidden: false, available: true),
             destination: LiveTVHomeDestination(favoritesOnly: true),
-            items: lineup.prefix(8).map { LiveTVOnNowItem(channel: $0) }, timeZone: .gmt, clockOffset: 0,
+            items: lineup.prefix(channels).map { LiveTVOnNowItem(channel: $0) }, timeZone: .gmt, clockOffset: 0,
             refreshAt: .now.addingTimeInterval(300)
         )
     }
@@ -665,7 +667,9 @@ final class TVLiveTVFocusTests: XCTestCase {
     }
 
     func testRowsThatComeOrGoAboveThePageShowAtItsTopWhileTheMenuHasFocus() async throws {
-        shell.sections = try ["one", "two", "three"].map(section)
+        // Each row has its own number of cards, to tell which one is on top. A
+        // Live TV row has one more than its channels.
+        shell.sections = try [section("one", cards: 5), section("two", cards: 6), section("three", cards: 7)]
         try show(HomeUnderMenu(shell: shell))
         try await wait("Home takes focus") { self.focusFrame.map { $0.minY > 520 } == true }
         // A page that has moved holds on to its top row.
@@ -675,13 +679,22 @@ final class TVLiveTVFocusTests: XCTestCase {
         try await moveFocus(to: XCTUnwrap(targets.min { $0.frame.minY < $1.frame.minY }))
         XCTAssertTrue(shell.menuHasFocus)
 
-        func isAtTop(cardWidth: CGFloat) -> Bool {
-            targets.contains { abs($0.frame.minY - top) < 20 && abs($0.frame.width - cardWidth) < 4 }
+        func waitForTopRow(cards: Int, width: CGFloat, line: UInt = #line) async throws {
+            try await wait("A row of \(cards) is on top", line: line) {
+                self.targets.count { abs($0.frame.minY - top) < 20 && abs($0.frame.width - width) < 4 } == cards
+            }
         }
-        shell.rails = [onNowRail()]
-        try await wait("The new row shows") { isAtTop(cardWidth: 380) }
+        try await waitForTopRow(cards: 5, width: 176)
+        shell.rails = [onNowRail("a", channels: 1)]
+        try await waitForTopRow(cards: 2, width: 380)
+        shell.rails = [onNowRail("b", channels: 2), onNowRail("a", channels: 1)]
+        try await waitForTopRow(cards: 3, width: 380)
+        shell.rails = [onNowRail("a", channels: 1)]
+        try await waitForTopRow(cards: 2, width: 380)
         shell.rails = []
-        try await wait("The next row shows") { isAtTop(cardWidth: 176) }
+        try await waitForTopRow(cards: 5, width: 176)
+        shell.sections.removeFirst()
+        try await waitForTopRow(cards: 6, width: 176)
         XCTAssertTrue(shell.menuHasFocus, "Focus stays in the menu")
     }
 
