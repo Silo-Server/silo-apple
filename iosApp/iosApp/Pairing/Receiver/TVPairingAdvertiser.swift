@@ -94,7 +94,8 @@ final class TVPairingAdvertiser {
         // keeps the same listener and `sid`. The phone keys "Not Now"
         // dismissals on it, so the card re-appears when the TV starts a new
         // setup session (new `sid`) but not on brief Bonjour flaps (same
-        // `sid`). Older phones ignore it and fall back to `id`.
+        // `sid`). Older phones ignore it and fall back to `id`. A TV waiting
+        // for a PIN mints one per announcement too; its `req` is what counts.
         let txt = NWTXTRecord(Self.record(
             state: receiverState, name: device.name, deviceId: device.id, sessionNonce: UUID().uuidString,
             serverIdentity: serverIdentity, requestID: requestID

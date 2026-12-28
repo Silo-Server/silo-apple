@@ -22,7 +22,7 @@ enum PairingProtocol {
     static let advertisesSignInTVs = true
 
     /// TXT keys. `st` is the receiver state; `srv` is the deployment
-    /// identity of a `login` TV's server (absent for `setup`). `acct=1`
+    /// identity of a `login` or `pin` TV's server (absent for `setup`). `acct=1`
     /// says the TV accepts any number of `pushServer` messages in one
     /// session, the same server more than once included, and keeps each
     /// sign-in as its own account; without it a phone sends one account per

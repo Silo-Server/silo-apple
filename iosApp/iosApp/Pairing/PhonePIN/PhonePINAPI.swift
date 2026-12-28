@@ -24,6 +24,8 @@ struct PINRequestSummary: Decodable, Equatable, Sendable {
     let status: String
     let profileName: String
     let deviceName: String
+
+    var isPending: Bool { status == "pending" }
 }
 
 /// The answer to one PIN check.

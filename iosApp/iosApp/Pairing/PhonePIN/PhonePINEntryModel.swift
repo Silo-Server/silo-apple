@@ -64,7 +64,7 @@ final class PhonePINEntryModel {
         do {
             let summary = try await api.summary(serverURL: serverURL, target: target)
             guard !Task.isCancelled else { return }
-            phase = summary.status == "pending" ? .entry(summary) : .ended
+            phase = summary.isPending ? .entry(summary) : .ended
         } catch {
             guard !Task.isCancelled else { return }
             phase = error as? PhonePINAPI.Failure == .ended ? .ended : .offline

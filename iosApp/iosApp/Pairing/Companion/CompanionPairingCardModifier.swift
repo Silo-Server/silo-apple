@@ -3,7 +3,8 @@ import SwiftUI
 
 /// App-wide overlay: when a TV on the LAN is waiting for setup (`st=setup`)
 /// or for sign-in (`st=login`), present the native-style pairing card
-/// (`CompanionPairingCard`) rising from the bottom. Owns discovery
+/// (`CompanionPairingCard`) rising from the bottom, or for a profile's PIN
+/// (`st=pin`), `PhonePINCard`. Owns discovery
 /// (`TVPairingBrowser`) and per-session "Not Now" dismissal.
 ///
 /// A setup TV is offered when this device has any signed-in server to hand

@@ -165,7 +165,7 @@ final class PhonePINOfferModel {
                     let url = candidate.server.url
                     let summary = try await api.summary(serverURL: url, target: .request(id: id, account: account))
                     guard !dismissed.contains(id) else { return .none }
-                    guard summary.status == "pending" else {
+                    guard summary.isPending else {
                         dismissed.insert(id)
                         return .none
                     }
@@ -198,7 +198,7 @@ final class PhonePINOfferModel {
     private func check(_ offer: PhonePINOffer) async -> Status {
         do {
             let target = PhonePINTarget.request(id: offer.requestID, account: offer.account)
-            return try await api.summary(serverURL: offer.serverURL, target: target).status == "pending" ? .pending : .ended
+            return try await api.summary(serverURL: offer.serverURL, target: target).isPending ? .pending : .ended
         } catch PhonePINAPI.Failure.ended {
             return .ended
         } catch PhonePINAPI.Failure.signedOut {
