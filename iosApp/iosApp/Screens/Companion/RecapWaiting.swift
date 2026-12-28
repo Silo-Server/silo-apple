@@ -13,6 +13,8 @@ struct RecapWait: Equatable {
     var texts: [String] = []
     /// Why there is no text, or no newer one.
     var notice: String?
+    /// The text came, but the viewer is still on the one it replaces.
+    var isHeldBack = false
 
     /// What came of the wait: the first sentence, or why there is none.
     var outcome: String? { notice ?? texts.first.map { "\(title)\n\($0)" } }
@@ -32,11 +34,22 @@ struct RecapWaitNews {
 
     /// A text no longer on screen is forgotten: nobody waits for it.
     mutating func ended(_ waits: [RecapWait]) -> [String] {
-        let over = waits.filter { $0.line == nil && told[$0.id] != nil }
-        let waiting = Set(waits.filter { $0.line != nil }.map(\.id))
+        let over = waits.filter { $0.line == nil && !$0.isHeldBack && told[$0.id] != nil }
+        let waiting = Set(waits.filter { $0.line != nil || $0.isHeldBack }.map(\.id))
         told = told.filter { waiting.contains($0.key) }
         return over.compactMap(\.outcome)
     }
+
+    @MainActor
+    static func announce(_ text: String) {
+        var text = AttributedString(text)
+        // A panel that opens takes VoiceOver's focus meanwhile.
+        text.accessibilitySpeechAnnouncementPriority = .high
+        AccessibilityNotification.Announcement(text).post()
+    }
+
+    @MainActor
+    static func announce(_ text: LocalizedStringResource) { announce(AppLanguage.string(text)) }
 }
 
 extension RecapModel {
@@ -50,6 +63,7 @@ extension RecapModel {
         case .lastSeason: .watchCompanionLastSeasonTitle
         }
         var wait = RecapWait(id: "\(kind)", title: string(title), texts: sentences(kind).map(\.text))
+        wait.isHeldBack = holdsBackText(kind)
         if let notice = RecapNotice(status, kind: kind) {
             if notice.isWaiting {
                 wait.line = string(notice.title)
@@ -76,6 +90,17 @@ extension CatchMeUpModel {
         if !subject.isMovie { waits.append(recap.wait(for: .previously, status: previouslyStatus ?? .ready, locale)) }
         if recap.wanted.contains(.soFar) { waits.append(recap.wait(for: .soFar, locale)) }
         if recap.wanted.contains(.lastSeason) { waits.append(recap.wait(for: .lastSeason, locale)) }
+        if let stop = openStop, stop.kind == .episode {
+            var wait = RecapWait(
+                id: stop.id, title: CompanionText.heading(stop, in: self, locale), texts: stop.sentences.map(\.text)
+            )
+            switch translationState(stop) {
+            case nil: break
+            case .failed: wait.notice = AppLanguage.string(.watchCompanionTranslationFailed, locale: locale)
+            default: wait.line = AppLanguage.string(.watchCompanionTranslationTranslating, locale: locale)
+            }
+            waits.append(wait)
+        }
         return waits
     }
 }
@@ -92,7 +117,7 @@ extension PlayerCompanionModel {
             if let earlier {
                 var wait = RecapWait(
                     id: "earlier", title: string(.watchCompanionPreviouslyEarlierButton),
-                    texts: earlier.episodes.flatMap(\.sentences).map(\.text)
+                    texts: earlier.episodes.dropFirst(earlier.newest).flatMap(\.sentences).map(\.text)
                 )
                 if earlier.isLoading {
                     wait.line = string(.watchCompanionPreviouslyEarlierLoading)
@@ -202,7 +227,7 @@ private struct RecapWaits: ViewModifier {
         content
             .environment(\.recapArrival, showsWait ? (reduceMotion ? .fades : .rises) : .none)
             .animation(showsWait && !reduceMotion ? .snappy(duration: 0.34) : nil, value: waits)
-            .onChange(of: waits) { _, waits in news.ended(waits).forEach(announce) }
+            .onChange(of: waits) { _, waits in news.ended(waits).forEach { RecapWaitNews.announce($0) } }
             .task(id: waits.filter { $0.line != nil }.map { [$0.id, $0.line, $0.isFirstRead ? "" : nil] }) {
                 let waiting = waits.filter { $0.line != nil }
                 guard !waiting.isEmpty else {
@@ -215,15 +240,8 @@ private struct RecapWaits: ViewModifier {
                     guard !Task.isCancelled else { return }
                 }
                 showsWait = true
-                news.began(waiting).forEach(announce)
+                news.began(waiting).forEach { RecapWaitNews.announce($0) }
             }
-    }
-
-    private func announce(_ text: String) {
-        var text = AttributedString(text)
-        // The panel that just opened takes VoiceOver's focus meanwhile.
-        text.accessibilitySpeechAnnouncementPriority = .high
-        AccessibilityNotification.Announcement(text).post()
     }
 }
 

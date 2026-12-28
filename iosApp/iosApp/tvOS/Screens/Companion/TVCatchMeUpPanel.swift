@@ -321,7 +321,8 @@ struct TVCatchMeUpPanel: View {
     private func row(_ stop: CatchMeUpStop, isLast: Bool) -> some View {
         let isCurrent = stop.kind == .current
         let canOpen = stop.kind == .lastSeason || !stop.sentences.isEmpty
-        let parts = Self.parts(of: stop)
+        // Where the viewer stopped is one row, since opening it shows the same text.
+        let parts = isCurrent ? [stop.summary.joined(separator: " ")].filter { !$0.isEmpty } : stop.summaryParts
         return HStack(alignment: .top, spacing: 26) {
             TVTimelineMark(isFilled: isCurrent, isLast: isLast)
             VStack(alignment: .leading, spacing: 12) {
@@ -359,16 +360,6 @@ struct TVCatchMeUpPanel: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         .padding(.bottom, 8)
-    }
-
-    /// What the timeline says of a stop, in rows of at most three sentences: a
-    /// row taller than the column can't be read to its end. Where the viewer
-    /// stopped is one row, since opening it shows the same text.
-    private static func parts(of stop: CatchMeUpStop) -> [String] {
-        guard stop.kind == .episode else { return stop.summary.isEmpty ? [] : [stop.summary.joined(separator: " ")] }
-        return stride(from: 0, to: stop.summary.count, by: 3).map {
-            stop.summary[$0..<min($0 + 3, stop.summary.count)].joined(separator: " ")
-        }
     }
 
     private func text(_ part: String) -> some View {

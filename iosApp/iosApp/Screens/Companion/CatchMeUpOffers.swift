@@ -109,7 +109,8 @@ final class CatchMeUpOffers {
                 if let loss = WatchCompanionError.loss(error) {
                     if loss == .off {
                         isLibraryOff = true
-                        await recheck()
+                        // The page ends this read as its title goes.
+                        Task { [recheck] in await recheck() }
                     }
                     return
                 }
@@ -132,7 +133,12 @@ extension View {
         let reads = offers.titleToRead(title)
         return task { await AICapabilities.shared.refreshWatchCompanion() }
             .task(id: reads) { await offers.read(reads) }
-            .onChange(of: AICapabilities.shared.watchCompanion) { _, _ in offers.capabilityChanged() }
+            .onChange(of: AICapabilities.shared.watchCompanion) { _, capability in
+                offers.capabilityChanged()
+                // An open panel with nothing left to wait for asks once more,
+                // and the server's answer clears it.
+                if let panel, !panel.recap.isOff, capability?.recaps != true { panel.recap.refresh() }
+            }
             .onChange(of: panel.map { [$0.recap.status(.soFar) == .noSubtitles, $0.recap.isOff] }) { _, _ in
                 offers.learn(from: panel, for: title)
             }

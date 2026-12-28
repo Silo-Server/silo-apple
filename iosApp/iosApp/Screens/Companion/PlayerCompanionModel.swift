@@ -56,6 +56,8 @@ final class PlayerCompanionModel {
         var nextCursor: String?
         var isLoading = true
         var hasFailed = false
+        /// Where the newest page starts in `episodes`.
+        var newest = 0
     }
 
     private(set) var playback: Playback?
@@ -66,6 +68,9 @@ final class PlayerCompanionModel {
     private(set) var isLastSeasonOpen = false
     /// The row whose subtitle line shows.
     private(set) var openRowId: String?
+    /// Counts the times the server took away what the viewer was looking at,
+    /// which closes the panel, and says why.
+    private(set) var loss: (count: Int, error: WatchCompanionError) = (0, .off)
 
     private(set) var justSaid: JustSaid = .loading
     /// The position the lines come before, in whole seconds.
@@ -178,8 +183,10 @@ final class PlayerCompanionModel {
     ///
     /// Off can mean the library or the whole feature, which only the server's
     /// capability tells apart.
-    private func lost(_ error: WatchCompanionError) {
-        setOffer(error == .off ? .justSaid : .none)
+    private func lost(_ error: WatchCompanionError, keeps offer: Offer = .justSaid) {
+        let wasOpen = isOpen
+        setOffer(error == .off ? offer : .none)
+        if wasOpen, !isOpen { loss = (loss.count + 1, error) }
         if error == .off { Task { [recheck] in await recheck() } }
     }
 
@@ -397,11 +404,9 @@ final class PlayerCompanionModel {
                 }
             } catch {
                 guard !Task.isCancelled else { return }
+                // Even the lines are gone, which no library switch does.
+                if let loss = WatchCompanionError.loss(error) { return lost(loss, keeps: .none) }
                 switch error {
-                case WatchCompanionError.off, WatchCompanionError.denied:
-                    // Even the lines are gone, which no library switch does.
-                    setOffer(.none)
-                    return await recheck()
                 case WatchCompanionError.busy(let seconds):
                     wait = max(wait, seconds)
                     failures += 1
@@ -455,6 +460,7 @@ final class PlayerCompanionModel {
                     language: AppLanguage.displayedLanguage, auth: owner()
                 )
                 guard !Task.isCancelled, var current = earlier else { return }
+                current.newest = current.episodes.count
                 current.episodes += page.items
                 current.nextCursor = page.nextCursor
                 current.isLoading = false

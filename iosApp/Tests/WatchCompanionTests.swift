@@ -333,6 +333,8 @@ final class WatchCompanionTests: XCTestCase {
             XCTAssertEqual(posts, 0)
             // The lines may still be there, which only the capability tells.
             XCTAssertEqual(rechecks, status == 409 ? 1 : 0)
+            // VoiceOver hears why the panel closed.
+            XCTAssertEqual(model.loss.count, 1)
         }
     }
 
@@ -374,6 +376,40 @@ final class WatchCompanionTests: XCTestCase {
         stub.reply(path: path, .failure(URLError(.networkConnectionLost)))
         await capabilities.refreshWatchCompanion()
         XCTAssertEqual(capabilities.watchCompanion, Self.allRecaps)
+
+        // An answer that was slow says nothing of it any more.
+        stub.reply(path: path, 200, #"{"state":"disabled","just_said":false,"recaps":false}"#)
+        stub.hold(path: path)
+        let slow = Task { await capabilities.refreshWatchCompanion() }
+        await stub.waitUntilHeld()
+        stub.reply(path: path, 200, #"{"state":"available","just_said":true,"recaps":false}"#)
+        await capabilities.refreshWatchCompanion()
+        stub.release()
+        await slow.value
+        XCTAssertEqual(capabilities.watchCompanion, .init(justSaid: true, recaps: false))
+    }
+
+    /// The panel closes as the lines go, which must not cut off the question
+    /// what the server still offers.
+    func testLosingTheLinesAsksWhatIsLeft() async throws {
+        let (api, _) = try await client()
+        stub.reply(path: Self.companion, 200, read())
+        stub.reply(path: Self.lines, 200, #"{"state":"preparing","lines":[],"language":"en","fallback":false}"#)
+        var wasCancelled: Bool?
+        let model = PlayerCompanionModel(
+            api: api, moment: { .init(position: 300, isPaused: false) }, reportProgress: { 300 },
+            recheck: { wasCancelled = Task.isCancelled }
+        )
+        model.playbackChanged(to: Self.playback, capability: Self.allRecaps)
+        try await waitUntil("the library's answer") { model.offer != .none }
+        model.open()
+        try await waitUntil("the first read") { self.stub.requests.contains { $0.path == Self.lines } }
+        stub.reply(path: Self.lines, 409, Self.problem(409, "capability_disabled"))
+        try await waitUntil("the question") { wasCancelled != nil }
+        XCTAssertEqual(wasCancelled, false)
+        XCTAssertFalse(model.isOpen)
+        XCTAssertEqual(model.offer, .none)
+        XCTAssertEqual(model.loss.count, 1)
     }
 
     /// A page that was told recaps are off offers them once they are on again.
@@ -385,6 +421,7 @@ final class WatchCompanionTests: XCTestCase {
         stub.reply(path: Self.companion, 409, Self.problem(409, "capability_disabled"))
         await offers.read(offers.titleToRead(title))
         XCTAssertNil(offers.titleToRead(title))
+        try await waitUntil("the question what is left") { capability == .unavailable }
         offers.capabilityChanged()
 
         capability = Self.allRecaps
@@ -424,6 +461,62 @@ final class WatchCompanionTests: XCTestCase {
         try await waitUntil("the failure") { model.recap?.status(.previously) == .failed(canRetry: true) }
         XCTAssertEqual(news.ended(model.waits(locale)), [AppLanguage.string(.watchCompanionStateFailed, locale: locale)])
         model.close()
+    }
+
+    /// New text waits while the viewer is on the old. VoiceOver hears of it
+    /// when it shows, not the old text again.
+    func testTextThatIsHeldBackIsAnnouncedWhenItShows() async throws {
+        let locale = Locale(identifier: "en")
+        stub.reply(path: Self.companion, 200, read(soFar: soFar(upTo: 690, text: "Older.", exact: false)))
+        let model = try await player()
+        model.open()
+        let recap = try XCTUnwrap(model.recap)
+        try await waitUntil("the older recap") { recap.writesSoFarUpTo != nil }
+        var news = RecapWaitNews()
+        XCTAssertEqual(news.began(model.waits(locale)).count, 1)
+        recap.setReading(.soFar, true)
+        stub.reply(path: Self.companion, 200, read(soFar: soFar(upTo: 750, text: "Newer.")))
+        try await waitUntil("the newer recap") { recap.sections[.soFar]?.exact == true }
+        XCTAssertEqual(recap.sentences(.soFar).map(\.text), ["Older."])
+        XCTAssertEqual(news.ended(model.waits(locale)), [])
+        recap.setReading(.soFar, false)
+        let heard = news.ended(model.waits(locale))
+        XCTAssertEqual(heard.count, 1)
+        XCTAssertTrue(heard.first?.hasSuffix("Newer.") == true)
+        model.close()
+    }
+
+    /// The next page of earlier episodes is told by its own first line.
+    func testTheNextPageIsAnnouncedByItsOwnText() async throws {
+        let locale = Locale(identifier: "en")
+        stub.reply(path: Self.companion, 200, read())
+        let earlier = "/api/v2/watch/episode:s1e4/companion/earlier"
+        func page(_ id: String, more: Bool) -> String {
+            #"{"items":[{"episode":{"id":"\#(id)","season":1,"number":1},"synopsis":"About \#(id)."}],"page":{"has_more":\#(more),"next_cursor":"c"}}"#
+        }
+        stub.sequence(path: earlier, [.json(200, page("a", more: true)), .json(200, page("b", more: false))])
+        let model = try await player(at: { 40 })
+        model.open()
+        model.showEarlier()
+        try await waitUntil("the first page") { model.earlier?.episodes.count == 1 }
+        model.showMoreEarlier()
+        var news = RecapWaitNews()
+        _ = news.began(model.waits(locale))
+        try await waitUntil("the second page") { model.earlier?.episodes.count == 2 }
+        XCTAssertTrue(news.ended(model.waits(locale)).first?.hasSuffix("About b.") == true)
+        model.close()
+    }
+
+    /// A part of a recap must fit on an Apple TV screen whatever it is written in.
+    func testALongRecapIsSplitIntoPartsThatFit() {
+        func parts(_ summary: [String]) -> [String] {
+            CatchMeUpStop(id: "e1", kind: .episode, summary: summary).summaryParts
+        }
+        let latin = String(repeating: "abcd ", count: 60)
+        XCTAssertEqual(parts(["One.", "Two."]), ["One. Two."])
+        XCTAssertEqual(parts(Array(repeating: latin, count: 6)).count, 2)
+        XCTAssertEqual(parts(Array(repeating: String(repeating: "話", count: 300), count: 3)).count, 3)
+        XCTAssertEqual(parts([]), [])
     }
 
     /// Stored text that is simply there has no wait to tell of.

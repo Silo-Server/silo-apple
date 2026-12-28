@@ -92,6 +92,22 @@ struct CatchMeUpStop: Identifiable, Equatable {
     /// The longer read behind it. Empty when there is none.
     var sentences: [WatchRecapSentence] = []
     var translation: WatchRecapTranslation?
+
+    /// `summary` in parts that each fit on an Apple TV screen, where a row
+    /// taller than the screen can't be read to its end. A letter of Chinese,
+    /// Japanese or Korean is as wide as two others.
+    var summaryParts: [String] {
+        func width(_ text: String) -> Int { text.unicodeScalars.reduce(0) { $0 + ($1.value >= 0x1100 ? 2 : 1) } }
+        var parts: [[String]] = []
+        for sentence in summary {
+            if let last = parts.last, last.count < 3, width((last + [sentence]).joined()) <= 900 {
+                parts[parts.count - 1].append(sentence)
+            } else {
+                parts.append([sentence])
+            }
+        }
+        return parts.map { $0.joined(separator: " ") }
+    }
 }
 
 /// Catch Me Up for one title: the season's earlier episodes, oldest first,

@@ -354,6 +354,12 @@ final class RecapModel {
 
     func sentences(_ kind: Kind) -> [WatchRecapSentence] { shown[kind]?.sentences ?? [] }
 
+    /// Newer text is there and waits until the viewer has read the old.
+    func holdsBackText(_ kind: Kind) -> Bool {
+        guard !showsOriginal, let old = shown[kind], let new = sections[kind], !new.sentences.isEmpty else { return false }
+        return old.sentences != new.sentences
+    }
+
     /// The point a newer So far is being written for while an older one shows.
     var writesSoFarUpTo: Int? {
         guard status(.soFar) == .ready, let section = sections[.soFar], section.exact == false,

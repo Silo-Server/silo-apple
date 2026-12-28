@@ -264,7 +264,11 @@ struct TVCompanionReader: View {
         if earlier.hasFailed { Text(.watchCompanionPreviouslyEarlierFailed).statusLine().arrives() }
         // Stays while the next page loads: it holds the viewer's focus.
         if earlier.nextCursor != nil || earlier.hasFailed {
-            wideRow(id: "companion.more") { companion.showMoreEarlier() } label: {
+            wideRow(id: "companion.more") {
+                // Without a page to follow on, the button goes as it is read again.
+                if earlier.nextCursor == nil { focusedRow = .back }
+                companion.showMoreEarlier()
+            } label: {
                 if earlier.isLoading {
                     Text(.watchCompanionPreviouslyEarlierLoading).fontWeight(.semibold).waitSweep()
                 } else {

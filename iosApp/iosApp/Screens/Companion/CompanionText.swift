@@ -271,6 +271,10 @@ struct PlayerCompanionObserver: ViewModifier {
             .onChange(of: AICapabilities.shared.watchCompanion) { _, capability in
                 viewModel.companion.playbackChanged(to: viewModel.companionPlayback, capability: capability)
             }
+            .onChange(of: viewModel.companion.loss.count) { _, _ in
+                // The panel is gone, and with it the place that would say so.
+                RecapWaitNews.announce(viewModel.companion.loss.error == .off ? .watchCompanionStateOff : .watchCompanionStateFailed)
+            }
             .onChange(of: scenePhase) { _, phase in
                 switch phase {
                 case .active: viewModel.companion.resume()
