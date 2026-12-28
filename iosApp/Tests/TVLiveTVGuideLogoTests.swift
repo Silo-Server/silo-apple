@@ -43,7 +43,9 @@ final class TVLiveTVGuideLogoTests: XCTestCase {
         // The server signs the logos again at each read.
         channels = try lineup(signature: 2)
         store.reloadGuide()
-        try await Task.sleep(for: .milliseconds(500))
+        try await wait("The guide has the newly signed logos") {
+            store.guide?.rows.map(\.channel.logoUrl) == self.channels.map(\.logoUrl)
+        }
         let list = try XCTUnwrap(scrollViews(in: window).first { !($0 is UICollectionView) && $0.contentSize.height > 1500 })
         for step in [20.0, -20] {
             for _ in 0..<56 {
