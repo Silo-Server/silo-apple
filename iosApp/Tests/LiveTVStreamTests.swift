@@ -558,8 +558,8 @@ final class LiveTVStreamTests: XCTestCase {
     }
 
     #if os(tvOS)
-    // On the phone: LiveTVPlaceTests.
-    func testSteppingPastTheFirstPageIncludesTheStationOnOpeningChannels() async throws {
+    /// On Now with the first 40 of 62 channels read.
+    private func storeOnTheFirstPage(onGuideRead: @escaping (String?) -> Void = { _ in }) async throws -> LiveTVStore {
         let channels = (1...62).map { LiveTVChannel(id: String($0), name: "Station \($0)") }
         var service = LiveTVService.live
         service.supportsLive = { true }
@@ -572,34 +572,67 @@ final class LiveTVStreamTests: XCTestCase {
             return LiveTVOnNowPage(items: items, page: .init(hasMore: offset + items.count < channels.count),
                                    position: .init(offset: offset), lineupRevision: "r", serverTime: .now, timezone: "UTC")
         }
-        service.guidePage = { _ in throw CancellationError() }
+        service.guidePage = { query in
+            onGuideRead(query.listing?.around)
+            throw CancellationError()
+        }
         let store = LiveTVStore(service: service)
         await store.loadLineup()
         store.showOnNow()
         try await waitUntil { store.onNow?.items.count == 40 }
+        return store
+    }
+
+    // On the phone: LiveTVPlaceTests.
+    func testSteppingPastTheFirstPageIncludesTheStationOnOpeningChannels() async throws {
+        let store = try await storeOnTheFirstPage()
         store.watchChannel("52")
         store.resumeTVListing(.onNow, at: "52")
         XCTAssertNil(store.channelBrowserItems(search: ""), "Wait for the tuned station before proposing initial focus")
         try await waitUntil { store.channelBrowserItems(search: "")?.contains { $0.id == "52" } == true }
         XCTAssertEqual(store.onNow?.startOffset, 31, "Not every row before it")
 
-        // One the profile hid is in no list, also when it was left before it had a picture.
-        var hidden = LiveTVChannel(id: "hidden", name: "Hidden", listed: false)
-        hidden.mode = "live"
-        store.stream.tune(hidden, store: store)
-        store.watchChannel("hidden")
-        store.stream.stop()
-        store.resumeTVListing(.onNow, at: store.returnChannelID)
-        XCTAssertEqual(store.returnChannelID, "hidden")
-        XCTAssertEqual(store.onNowLoad, .loaded, "Nothing to read for it")
-        XCTAssertEqual(store.onNow?.startOffset, 31)
-        store.watchChannel(nil)
-
         // A new filter starts at its top, also while that channel plays on.
         store.setFilter(.all, group: "News")
         try await waitUntil { store.onNow != nil }
         XCTAssertEqual(store.onNow?.startOffset, 0)
         store.reset()
+    }
+
+    /// A channel the profile hid is in no list, so none is read again for it.
+    func testAHiddenChannelLeavesTheListsAsTheyAre() async throws {
+        let store = try await storeOnTheFirstPage()
+        defer { store.reset() }
+        var hidden = LiveTVChannel(id: "hidden", name: "Hidden", listed: false)
+        hidden.mode = "live"
+        store.stream.tune(hidden, store: store)
+        store.watchChannel(hidden.id)
+        store.resumeTVListing(.onNow, at: hidden.id)
+        XCTAssertEqual(store.onNowLoad, .loaded, "Channels opened while it is on")
+        XCTAssertNotNil(store.channelBrowserItems(search: ""))
+
+        // Left before it had a picture.
+        store.stream.stop()
+        store.resumeTVListing(.onNow, at: store.returnChannelID)
+        XCTAssertEqual(store.returnChannelID, hidden.id)
+        XCTAssertEqual(store.onNowLoad, .loaded, "The way back from the player")
+        XCTAssertEqual(store.onNow?.startOffset, 0)
+        XCTAssertEqual(store.onNow?.items.count, 40)
+    }
+
+    /// The profile can show a channel again after it was watched.
+    func testAChannelShownAgainIsFoundInTheOtherView() async throws {
+        var asked: [String?] = []
+        let store = try await storeOnTheFirstPage { asked.append($0) }
+        defer { store.reset() }
+        var hidden = LiveTVChannel(id: "20", name: "Station 20", listed: false)
+        hidden.mode = "live"
+        store.stream.tune(hidden, store: store)
+        store.stream.stop()
+        XCTAssertNotNil(store.onNow?.item(for: "20"), "On Now has it")
+        store.resumeTVListing(.fullGuide, at: "20")
+        try await waitUntil { !asked.isEmpty }
+        XCTAssertEqual(asked.first, "20")
     }
     #endif
 
