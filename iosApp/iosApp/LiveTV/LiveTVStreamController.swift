@@ -258,10 +258,10 @@ final class LiveTVStreamController {
         // The time of the pause is not time without a picture.
         troubleSince = nil
         lastPicture = nil
-        guard case .ready = state else { return .goesOn }
+        guard case .ready(let load) = state else { return .goesOn }
         guard session == nil else {
             // It may have been opened during the pause, or have failed then.
-            later(Self.pictureLimit) { $0.pictureStopped(failed: true) }
+            later(load.isDirect ? Self.directPictureLimit : Self.pictureLimit) { $0.pictureStopped(failed: true) }
             return .goesOn
         }
         hasRestarted = false
@@ -410,10 +410,11 @@ final class LiveTVStreamController {
     private func start(_ channel: LiveTVChannel, asked: Int, grant: UUID, again: Bool = false) async {
         await earlier?.value
         guard asked == pick else { return }
+        // The same attempt names the same session, even one given up since.
+        let lost = unanswered.flatMap { $0.pick == asked ? $0 : nil }
         // Named also when it was let go: the start can come before that.
-        let replacing = (held ?? overtaken.last)?.session.id ?? released
+        let replacing = lost.map(\.replacing) ?? (held ?? overtaken.last)?.session.id ?? released
         if let replacing { named.insert(replacing) }
-        let lost = unanswered.flatMap { $0.pick == asked && $0.replacing == replacing ? $0 : nil }
         let attempt = lost?.attempt ?? UUID().uuidString
         var forms = lost?.forms ?? LiveTVForms()
         unanswered = nil

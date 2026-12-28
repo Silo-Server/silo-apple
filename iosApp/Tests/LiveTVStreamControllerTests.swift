@@ -392,6 +392,32 @@ final class LiveTVStreamControllerTests: XCTestCase {
         XCTAssertEqual(load, 1)
     }
 
+    func testALostAnswerToAnotherFormIsAskedForAgain() async {
+        server.takesDirect = true
+        await play("news")
+        server.lostAnswers = 1
+        controller.leaveOutDirect()
+        await pass(3)
+        XCTAssertEqual(server.starts.count, 3)
+        XCTAssertEqual(server.starts[1].attempt, server.starts[2].attempt)
+        XCTAssertEqual(server.starts[2].replacing, "s1")
+        XCTAssertEqual(server.running, ["s2"], "No second session is left behind")
+    }
+
+    func testADirectStreamOpenedInAPauseIsLeftOutAsSoonAsAnyOther() async {
+        server.takesDirect = true
+        server.opening = ["news"]
+        controller.watch(channel("news"))
+        await pass(1)
+        controller.isPaused = true
+        server.opening = []
+        await pass(30)
+        XCTAssertEqual(server.askedForDirect, [true])
+        _ = controller.resume()
+        await pass(Int(LiveTVStreamController.directPictureLimit) + 1)
+        XCTAssertEqual(server.askedForDirect, [true, false])
+    }
+
     func testTheReplacedSessionIsStoppedWhenTheViewerLeavesBeforeTheNewOneIsReady() async {
         server.takesDirect = true
         await play("news")
