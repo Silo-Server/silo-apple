@@ -1844,8 +1844,12 @@ class PlayerViewModel {
     /// What the Direct connections client asked for the plan on the open
     /// `route` while a replan, a reload or a start held the source. The
     /// client tells a player once, so the action waits here for that work
-    /// (``answerDeferredDirectPlanAction()``). The latest one wins.
+    /// (``answerDeferredDirectPlanAction()``). Leaving a slow path also waits
+    /// here for the buffer (``staysOnSlowPath``). The latest one wins.
     private var deferredDirectPlanAction: (route: UUID, action: PlaybackPlanAction)?
+    /// The last seek, and where the buffered media ended before the seeks
+    /// that have not landed yet.
+    private var lastSeek: (bufferedEnd: Double, sent: ContinuousClock.Instant)?
     /// The device was set to Direct only while a replan, a reload or a start
     /// held the source. The plan that work leaves is held to the choice when
     /// it ends (``holdPlanToDirectOnly()``).
@@ -2869,6 +2873,7 @@ class PlayerViewModel {
                 engineBufferMatchesPlayhead ? engineBufferedAheadSeconds ?? 0 : 0
             )
         if bufferedAheadSeconds != buffered { bufferedAheadSeconds = buffered }
+        if deferredDirectPlanAction?.action == .leaveSlowPath, !staysOnSlowPath { answerDeferredDirectPlanAction() }
 
         let now = Date()
         if !force, now.timeIntervalSince(playbackStatsRevisedAt) < 0.9 { return }
@@ -9588,6 +9593,9 @@ class PlayerViewModel {
         // channel has reached.
         // One that may land a little off its target must not land past it either.
         let tolerance = liveChannelSeekTarget(target + tolerance) < target + tolerance ? 0 : tolerance
+        // Before a room or a group shows a target that it seeks to later.
+        let bufferedEnd = currentTime + (engineBufferedAheadSeconds ?? 0)
+        lastSeek = (engineBufferMatchesPlayhead ? bufferedEnd : lastSeek?.bufferedEnd ?? bufferedEnd, .now)
         let target = liveChannelSeekTarget(target)
         // Play goes on from a chosen place, also in a program that came up paused.
         if liveChannelWaitsForPlay { liveChannelPausedPlayKey = liveChannelPlay?.playKey }
@@ -12280,6 +12288,11 @@ class PlayerViewModel {
         guard !isDisposed, let protocolV3 = activePreparedProtocolV3,
               protocolV3.plan.planId == planID, let route = protocolV3.route, route.usesGateway else { return }
         Self.logger.info("Direct connections asked the player to \(String(describing: action), privacy: .public)")
+        // A reopen loads the source again, so there is no buffer left to stay
+        // on a slow path for.
+        let leavesInstead = action == .reopen && deferredDirectPlanAction?.route == route.id
+            && deferredDirectPlanAction?.action == .leaveSlowPath && !isDirectOnly
+        let action = leavesInstead ? .replan : action
         // A replan, a reload or a start holds the source. A second
         // replacement beside it is refused, or races it, and the client
         // tells a player once: a replan or a reopen waits for that work. A
@@ -12289,7 +12302,48 @@ class PlayerViewModel {
             deferredDirectPlanAction = (route.id, action)
             return
         }
+        if action == .leaveSlowPath, staysOnSlowPath {
+            Self.logger.info("Slow direct path kept: \(self.engineBufferedAheadSeconds ?? 0, privacy: .public) s are buffered")
+            deferredDirectPlanAction = (route.id, action)
+            return
+        }
         answerDirectPlanAction(action)
+    }
+
+    /// Below this much buffered media a play leaves a slow direct path: before
+    /// it stalls, which could lower the quality instead. The replan's loading
+    /// screen covers what is left.
+    private static let slowPathBufferFloorSeconds: Double = 15
+
+    /// Whether the play has no reason to leave a slow direct path yet, or, on
+    /// a Direct-only device, no other path to go to.
+    private var staysOnSlowPath: Bool {
+        playsOnFromBuffer || isDirectOnly
+    }
+
+    private var isDirectOnly: Bool {
+        streamOwner.map { DirectConnections.shared.isDirectOnly(for: $0) } ?? false
+    }
+
+    /// Whether what the player holds keeps the title going without a faster
+    /// path for now. A seek decides once it lands. One that went past the
+    /// buffer has nothing to play from, but may be the first of a few skips
+    /// in a row, and a seek during a replan is lost to its load.
+    private var playsOnFromBuffer: Bool {
+        guard engineBufferMatchesPlayhead else {
+            // The timeline shows a seek that the room or the group runs
+            // later. Until then the engine plays where it was.
+            guard watchPartyHeldSeek == nil else { return true }
+            guard !aetherPlaybackController.seekHasStalled else { return false }
+            guard let lastSeek else { return true }
+            return sourcePlayhead <= lastSeek.bufferedEnd || lastSeek.sent.duration(to: .now) < .seconds(1)
+        }
+        // Not the scrubber's value: telemetry can count a range left behind by a seek.
+        let buffered = engineBufferedAheadSeconds ?? 0
+        if buffered >= Self.slowPathBufferFloorSeconds { return true }
+        // The rest of the title is here, give or take a segment. A player
+        // that waits for data is missing some of it.
+        return duration > 0 && !isBuffering && currentTime + buffered >= duration - 5
     }
 
     /// Replans, reopens or stops the playing plan as the client asked.
@@ -12306,7 +12360,7 @@ class PlayerViewModel {
             return false
         }
         switch action {
-        case .replan:
+        case .replan, .leaveSlowPath:
             // The direct path no longer carries the plan. The request names
             // the transport the action gives (``PlaybackTransportChoice/recovery``).
             return attemptProtocolV3Replan(
@@ -12520,7 +12574,11 @@ class PlayerViewModel {
         deferredDirectPlanAction = nil
         guard !isDisposed, !reconnectCycle.isActive,
               let route = activePreparedProtocolV3?.route, route.id == deferred.route, route.usesGateway else { return false }
-        Self.logger.info("Direct plan action answered after the replan or start in flight")
+        if deferred.action == .leaveSlowPath, staysOnSlowPath {
+            deferredDirectPlanAction = deferred
+            return false
+        }
+        Self.logger.info("Deferred Direct plan action answered")
         return answerDirectPlanAction(deferred.action)
     }
 

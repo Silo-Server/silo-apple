@@ -1407,6 +1407,57 @@ final class PlaybackSessionTransportTests: XCTestCase {
         XCTAssertTrue(model.playIntent(since: commands, fallback: false))
     }
 
+    /// Binds a session whose plan plays over a direct path. Returns the plan's ID.
+    @MainActor private func bindDirectSession(to model: PlayerViewModel) throws -> String {
+        var prepared = try preparedPlan()
+        prepared.route = PlaybackPlanRoute(id: UUID(), planID: prepared.plan.planId, usesGateway: true,
+                                           mediaTransport: .direct, requiresHTTP11: false)
+        try bindRemoteSession(to: model, plan: prepared)
+        return prepared.plan.planId
+    }
+
+    /// A title that is all here needs no other path, however little of it is
+    /// left. While some is missing, the clock finds the buffer low.
+    @MainActor func testASlowPathIsNotLeftForATitleThatIsAllBuffered() async throws {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try await loadPicture(in: model)
+        let planID = try bindDirectSession(to: model)
+        try await waitUntil("the rest is buffered") { await MainActor.run { model.currentTime + model.bufferedAheadSeconds >= model.duration - 4 } }
+
+        model.handleDirectPlanAction(.leaveSlowPath, planID: planID)
+        let from = model.currentTime
+        try await waitUntil("plays on") { await MainActor.run { model.currentTime > from + 1 } }
+        XCTAssertFalse(model.isLoading)
+
+        var replans = 0
+        model.replanWillAsk = { replans += 1; throw URLError(.timedOut) }
+        model.duration = 7_200
+        try await waitUntil("leaves the path") { await MainActor.run { replans > 0 } }
+    }
+
+    /// The timeline shows a group's seek before the group runs it, which can
+    /// take longer than a skip. The engine still plays where it was, and a
+    /// replan from the target would leave the group.
+    @MainActor func testASlowPathIsNotLeftWhileTheGroupHasYetToRunASeek() async throws {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try await loadPicture(in: model)
+        let planID = try bindDirectSession(to: model)
+        var replans = 0
+        model.replanWillAsk = { replans += 1; throw URLError(.timedOut) }
+        model.duration = 7_200
+        model.sendGroupTransport = { _, _ in true }
+        model.seekTo(seconds: 600)
+        XCTAssertEqual(model.currentTime, 600)
+
+        model.handleDirectPlanAction(.leaveSlowPath, planID: planID)
+        try await Task.sleep(for: .seconds(2))
+        XCTAssertEqual(replans, 0)
+        // The group never ran it: the timeline is the engine's again.
+        try await waitUntil("leaves the path") { await MainActor.run { replans > 0 } }
+    }
+
     /// A replan that gets no answer reconnects, and then plays or not as the
     /// viewer last wanted. For a screen in a group, the group says that.
     @MainActor func testTheGroupsLastCommandHoldsWhenAReplanFails() async throws {

@@ -128,6 +128,9 @@ final class AetherPlaybackController {
     /// at the old position; it stays here until a later `.landed` under its
     /// id, or the next load.
     private(set) var unlandedSeekID: UInt64?
+    private var stalledSeekID: UInt64?
+    /// The latest seek ran out of its budget and has still not landed.
+    var seekHasStalled: Bool { unlandedSeekID != nil && stalledSeekID == unlandedSeekID }
     /// For ``syncReading`` and ``start(at:host:)``.
     var itemClock = AetherItemClock()
     var preparedStop: SyncStop?
@@ -1469,9 +1472,11 @@ final class AetherPlaybackController {
                     unlandedSeekID = event.id
                 case .landed:
                     if unlandedSeekID == event.id { unlandedSeekID = nil }
-                case .stalled, .superseded, .rejected:
-                    // A stalled seek can still land later under its id; a
-                    // superseding one has already replaced it with `.began`.
+                case .stalled:
+                    // It can still land later under its id.
+                    stalledSeekID = event.id
+                case .superseded, .rejected:
+                    // A superseding seek has already replaced it with `.began`.
                     break
                 }
             }

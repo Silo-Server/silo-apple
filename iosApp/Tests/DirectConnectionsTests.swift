@@ -59,10 +59,12 @@ private func refreshAction(id: String = "r-1") -> String {
     #"{"id":"\#(id)","type":"refresh_capability","generation":1,"operation":"netmap","status":409}"#
 }
 
-private func replanAction(id: String = "p-1", plan: String = "plan-1", transport: String = "regular") -> String {
+private func replanAction(
+    id: String = "p-1", plan: String = "plan-1", transport: String = "regular", reason: String = "path_failed"
+) -> String {
     """
     {"id":"\(id)","type":"replan","generation":1,"plan_id":"\(plan)","media_transport":"\(transport)",\
-    "require_http11":false,"reason":"path_failed"}
+    "require_http11":false,"reason":"\(reason)"}
     """
 }
 
@@ -2094,6 +2096,18 @@ final class DirectConnectionsPlanTests: XCTestCase {
         XCTAssertEqual(other, .transport(.direct), "no action names this plan: it keeps its own")
     }
 
+    /// The player holds a slow path's replan while its buffer lasts, so the
+    /// viewer can choose Direct only before it is answered.
+    func testASlowPathsReplanNamesNoRegularPathWhereOnlyTheDirectPathMayPlay() async {
+        await enroll()
+        engine.raise(status(2, actions: [replanAction(plan: "plan-1", reason: "udp_slow")]))
+        let recovery = PlaybackTransportChoice.recovery(planID: "plan-1", current: .direct)
+        let automatic = await coordinator.transportAdvice(recovery)
+        XCTAssertEqual(automatic, .transport(.regular))
+        let directOnly = await coordinator.transportAdvice(recovery, onlyDirect: true)
+        XCTAssertEqual(directOnly, .transport(.direct))
+    }
+
     /// A call that fails raises its action in the engine at once; the status
     /// stream delivers it a turn later.
     func testARecoveryReadsTheEnginesStatusNotTheLastOneDelivered() async {
@@ -2372,6 +2386,16 @@ final class DirectConnectionsPlanTests: XCTestCase {
         engine.publish(status(4, actions: [stopAction(id: "s-1", plan: "plan-1")]))
         await settled({ self.told.count == 2 }, "a new action is delivered")
         XCTAssertEqual(told, [.replan, .stop])
+    }
+
+    /// Requests on a lost path hang, so only a slow one may be played on.
+    func testOnlyASlowPathIsLeftLater() async throws {
+        let route = try await open("plan-1")
+        coordinator.setPlayer(of: route.id) { [unowned self] in self.told.append($0) }
+        let reasons = ["udp_slow", "path_lost", "direct_unavailable", "a_reason_of_a_later_bundle"]
+        engine.publish(status(2, actions: reasons.map { replanAction(id: $0, plan: "plan-1", reason: $0) }))
+        await settled({ self.told.count == reasons.count }, "every action is delivered")
+        XCTAssertEqual(told, [.leaveSlowPath, .replan, .replan, .replan])
     }
 
     func testAnActionForAnotherPlanIsNotDeliveredToThisPlayer() async throws {
