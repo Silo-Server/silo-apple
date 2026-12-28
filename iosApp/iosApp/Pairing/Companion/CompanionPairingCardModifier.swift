@@ -27,6 +27,8 @@ struct CompanionPairingCardModifier: ViewModifier {
     @State private var active: CompanionPairingOffer?
     /// Saved servers holding a token, in preference order.
     @State private var signedIn: [ServerEntry] = []
+    /// Saved servers with any account that can answer a TV's PIN prompt.
+    @State private var pinCandidates: [PhonePINCandidate] = []
     /// True once the active offer's TV no longer advertises that offer.
     @State private var offerWithdrawn = false
     /// A TV waiting for a profile's PIN (`st=pin`), once its server confirms
@@ -99,7 +101,7 @@ struct CompanionPairingCardModifier: ViewModifier {
             }
             .task(id: pinSignature) {
                 guard browser.isBrowsing else { return }
-                await pinOffers.follow(browser.found, servers: signedIn)
+                await pinOffers.follow(browser.found, candidates: pinCandidates)
             }
             .overlay {
                 if active == nil, enabled, let offer = pinOffers.offer {
@@ -135,10 +137,15 @@ struct CompanionPairingCardModifier: ViewModifier {
         return ([browser.isBrowsing ? "browsing" : "paused", offer] + adverts).joined(separator: ",")
     }
 
-    /// Changes with the TVs waiting for a PIN and the servers signed in to.
-    private var pinSignature: [String] {
-        guard browser.isBrowsing else { return [] }
-        return ["browsing"] + browser.found.compactMap(\.requestID) + ["|"] + signedIn.map { "\($0.id) \($0.verifiedServerId ?? "")" }
+    /// Changes with the TVs waiting for a PIN and the accounts that can answer.
+    private struct PINSignature: Equatable {
+        let isBrowsing: Bool
+        let requests: [String]
+        let candidates: [PhonePINCandidate]
+    }
+
+    private var pinSignature: PINSignature {
+        PINSignature(isBrowsing: browser.isBrowsing, requests: browser.found.compactMap(\.requestID), candidates: pinCandidates)
     }
 
     enum AdvertStatus: Equatable { case same, changed, gone }
@@ -169,6 +176,9 @@ struct CompanionPairingCardModifier: ViewModifier {
         let servers = await CompanionPairingCoordinator.serversWithTokens()
         guard !Task.isCancelled else { return }
         if servers != signedIn { signedIn = servers }
+        let candidates = await PhonePINCandidate.among(ServerRegistry.shared.sortedEntries)
+        guard !Task.isCancelled else { return }
+        if candidates != pinCandidates { pinCandidates = candidates }
     }
 }
 

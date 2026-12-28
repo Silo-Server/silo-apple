@@ -82,7 +82,7 @@ final class PhonePINTests: XCTestCase {
     private let account = CompanionAccountChoice(serverId: "s", localAccountId: "a")
 
     private func api(_ stub: StubURLProtocol.Handler) -> PhonePINAPI {
-        PhonePINAPI(session: stub.makeSession()) { "token-\($0.localAccountId ?? "")" }
+        PhonePINAPI(session: stub.makeSession()) { .token("token-\($0.localAccountId ?? "")") }
     }
 
     func testCardAndLinkRequests() async throws {
@@ -118,7 +118,8 @@ final class PhonePINTests: XCTestCase {
             (422, [:], .ended),
             (429, ["Retry-After": "90"], .limited(retryAfter: 90)),
             (429, [:], .limited(retryAfter: nil)),
-            (401, [:], .unavailable),
+            (401, [:], .signedOut),
+            (403, [:], .signedOut),
             (503, [:], .unavailable),
         ] as [(Int, [String: String], PhonePINAPI.Failure)] {
             let stub = StubURLProtocol.Handler()
@@ -136,14 +137,32 @@ final class PhonePINTests: XCTestCase {
     func testNothingIsSentWithoutARenewedSession() async {
         let stub = StubURLProtocol.Handler()
         stub.route(StubURLProtocol.any) { _ in .json(#"{"valid":true,"status":"approved"}"#) }
-        let api = PhonePINAPI(session: stub.makeSession()) { _ in nil }
-        do {
-            _ = try await api.verify(serverURL: "https://tv.example", target: .request(id: Self.requestID, account: account), pin: "1234")
-            XCTFail("there is no session to ask with")
-        } catch {
-            XCTAssertEqual(error as? PhonePINAPI.Failure, .unavailable)
+        for (bearer, expected) in [
+            (.unreachable, .unavailable), (.rejected, .signedOut),
+        ] as [(ApproverBearer, PhonePINAPI.Failure)] {
+            let api = PhonePINAPI(session: stub.makeSession()) { _ in bearer }
+            do {
+                _ = try await api.verify(serverURL: "https://tv.example", target: .request(id: Self.requestID, account: account), pin: "1234")
+                XCTFail("there is no session to ask with")
+            } catch {
+                XCTAssertEqual(error as? PhonePINAPI.Failure, expected)
+            }
         }
         XCTAssertEqual(stub.requests.count, 0)
+    }
+
+    /// A PIN sent over HTTPS must not follow a redirect onto plain HTTP.
+    func testItsOwnSessionRefusesInsecureRedirects() {
+        XCTAssertTrue(PhonePINAPI().session.delegate is InsecureRedirectRefusingDelegate)
+    }
+
+    func testEveryMutationIsClassifiedAndSentOnce() throws {
+        for (method, path) in [
+            ("POST", ""), ("POST", "/lookup"), ("POST", "/verify"), ("POST", "/r1/verify"), ("DELETE", "/r1"),
+        ] {
+            let operation = try XCTUnwrap(APIv2MutationCatalog.operation(method: method, path: "/api/v2/pin-requests" + path), path)
+            XCTAssertFalse(operation.replaysAfterRefresh, path)
+        }
     }
 
     #if os(iOS)
@@ -238,21 +257,39 @@ final class PhonePINTests: XCTestCase {
             sid: nil, serverIdentity: identity, requestID: state == .pin ? id : nil)
     }
 
-    private func option(_ name: String, needsSignIn: Bool = false) -> CompanionAccountOption {
+    private func option(_ name: String, _ needsSignIn: Bool) -> CompanionAccountOption {
         CompanionAccountOption(serverId: "s", localAccountId: name, username: name, needsSignIn: needsSignIn, isInUse: false)
     }
 
-    private func offers(_ api: FakePhonePINAPI, accounts: [CompanionAccountOption],
+    private func offers(_ api: FakePhonePINAPI, retryLimit: Duration = .milliseconds(20), lifetime: Duration = .seconds(300),
                         identify: @escaping (String) async -> ServerIdentityProbeResult = { _ in .unreachable }) -> PhonePINOfferModel {
-        PhonePINOfferModel(api: api, accounts: { _ in accounts }, identify: identify, recheck: .milliseconds(20))
+        PhonePINOfferModel(api: api, identify: identify,
+            timing: .init(recheck: .milliseconds(20), retryLimit: retryLimit, lifetime: lifetime))
+    }
+
+    private func candidates(_ servers: [ServerEntry], _ accounts: String...) -> [PhonePINCandidate] {
+        servers.map { PhonePINCandidate(server: $0, accounts: accounts.map { .init(serverId: "s", localAccountId: $0) }) }
+    }
+
+    /// Whichever account a server's requests use, any signed-in one counts.
+    func testCandidatesAreServersWithAnyUsableAccount() async {
+        let saved = [server("https://a.example", identity: nil), server("https://b.example", identity: nil), server("https://c.example", identity: nil)]
+        let found = await PhonePINCandidate.among(saved) { [option = self.option] in
+            switch $0.url {
+            case "https://a.example": [option("recent", true), option("older", false)]
+            case "https://b.example": [option("out", true)]
+            default: []
+            }
+        }
+        XCTAssertEqual(found, candidates([saved[0]], "older"))
     }
 
     func testCardComesFromTheAccountTheServerConfirms() async throws {
         let api = FakePhonePINAPI()
         api.owner = "b"
-        let model = offers(api, accounts: [option("out", needsSignIn: true), option("a"), option("b")])
+        let model = offers(api)
         let servers = [server("https://other.example", identity: "srv-2"), server("https://tv.example", identity: "srv-1")]
-        let following = Task { await model.follow([tv()], servers: servers) }
+        let following = Task { await model.follow([tv()], candidates: candidates(servers, "a", "b")) }
         defer { following.cancel() }
         try await waitUntil("the card") { model.offer != nil }
         let offer = try XCTUnwrap(model.offer)
@@ -273,46 +310,46 @@ final class PhonePINTests: XCTestCase {
         let servers = [server("https://tv.example", identity: "srv-1")]
         let api = FakePhonePINAPI()
         api.owner = "someone else"
-        var model = offers(api, accounts: [option("a")])
-        await model.follow([tv()], servers: servers)
+        var model = offers(api)
+        await model.follow([tv()], candidates: candidates(servers, "a"))
         XCTAssertNil(model.offer)
-        await model.follow([tv()], servers: servers)
+        await model.follow([tv()], candidates: candidates(servers, "a"))
         XCTAssertEqual(api.asked.values.count, 1, "the server's no is not asked for again")
 
         api.owner = nil
         api.summary = .success(.init(status: "approved", profileName: "Alex", deviceName: "TV"))
-        model = offers(api, accounts: [option("a")])
-        await model.follow([tv()], servers: servers)
+        model = offers(api)
+        await model.follow([tv()], candidates: candidates(servers, "a"))
         XCTAssertNil(model.offer)
 
         // Another deployment, none named, or a TV that signs in.
         let quiet = FakePhonePINAPI()
-        model = offers(quiet, accounts: [option("a")])
-        await model.follow([tv(identity: "srv-9"), tv(identity: nil), tv(state: .login)], servers: servers)
+        model = offers(quiet)
+        await model.follow([tv(identity: "srv-9"), tv(identity: nil), tv(state: .login)], candidates: candidates(servers, "a"))
         XCTAssertNil(model.offer)
         XCTAssertEqual(quiet.asked.values, [])
     }
 
     func testNotNowHidesThatRequestOnly() async throws {
         let api = FakePhonePINAPI()
-        let model = offers(api, accounts: [option("a")])
+        let model = offers(api)
         let servers = [server("https://tv.example", identity: "srv-1")]
-        var following = Task { await model.follow([tv()], servers: servers) }
+        var following = Task { await model.follow([tv()], candidates: candidates(servers, "a")) }
         try await waitUntil("the card") { model.offer != nil }
         model.dismiss(try XCTUnwrap(model.offer))
         XCTAssertNil(model.offer)
         following.cancel()
         await following.value
-        await model.follow([tv()], servers: servers)
+        await model.follow([tv()], candidates: candidates(servers, "a"))
         XCTAssertNil(model.offer)
 
         let next = "1b9c1c9e-6a77-4d0a-9d55-1d2f3a4b5c6d"
-        following = Task { await model.follow([tv(), tv(next)], servers: servers) }
+        following = Task { await model.follow([tv(), tv(next)], candidates: candidates(servers, "a")) }
         try await waitUntil("the next request's card") { model.offer?.requestID == next }
         // The announcement disappears.
         following.cancel()
         await following.value
-        await model.follow([], servers: servers)
+        await model.follow([], candidates: candidates(servers, "a"))
         XCTAssertNil(model.offer)
     }
 
@@ -323,8 +360,8 @@ final class PhonePINTests: XCTestCase {
         let identities = Recorder<ServerIdentityProbeResult>()
         identities.add(.unreachable)
         let probes = Recorder<String>()
-        let model = offers(api, accounts: [option("a")]) { probes.add($0); return identities.values.last! }
-        let following = Task { await model.follow([tv()], servers: [server("https://tv.example", identity: nil)]) }
+        let model = offers(api) { probes.add($0); return identities.values.last! }
+        let following = Task { await model.follow([tv()], candidates: candidates([server("https://tv.example", identity: nil)], "a")) }
         defer { following.cancel() }
         try await waitUntil("a second probe") { probes.values.count >= 2 }
         XCTAssertEqual(api.asked.values, [])
@@ -335,18 +372,69 @@ final class PhonePINTests: XCTestCase {
         try await waitUntil("the card") { model.offer != nil }
     }
 
+    /// The card's account signs out: another one may still answer the TV.
+    func testASignedOutAccountsCardGoesToTheNextAccount() async throws {
+        let api = FakePhonePINAPI()
+        let model = offers(api)
+        let servers = [server("https://tv.example", identity: "srv-1")]
+        let following = Task { await model.follow([tv()], candidates: candidates(servers, "a", "b")) }
+        try await waitUntil("the card") { model.offer?.account.localAccountId == "a" }
+        api.signedOut = "a"
+        try await waitUntil("the other account's card") { model.offer?.account.localAccountId == "b" }
+        api.signedOut = "b"
+        try await waitUntil("the first account's card") { model.offer?.account.localAccountId == "a" }
+        following.cancel()
+        await following.value
+        // Its account left the device: gone at once, before any answer.
+        await model.follow([tv()], candidates: [])
+        XCTAssertNil(model.offer)
+    }
+
+    func testLookupsWithoutAnAnswerBackOff() async throws {
+        let api = FakePhonePINAPI()
+        api.summary = .failure(PhonePINAPI.Failure.unavailable)
+        let model = offers(api, retryLimit: .seconds(60))
+        let servers = [server("https://tv.example", identity: "srv-1")]
+        let following = Task { await model.follow([tv()], candidates: candidates(servers, "a")) }
+        defer { following.cancel() }
+        // 20, 40, 80, 160 and 320 ms apart, where a steady 20 ms asks 30 times.
+        try await Task.sleep(for: .milliseconds(620))
+        XCTAssertGreaterThanOrEqual(api.asked.values.count, 2)
+        XCTAssertLessThanOrEqual(api.asked.values.count, 6)
+    }
+
+    func testARefusalIsForgottenOnceItsAnnouncementIsLongGone() async throws {
+        let api = FakePhonePINAPI()
+        api.owner = "someone else"
+        let model = offers(api, lifetime: .milliseconds(100))
+        let known = candidates([server("https://tv.example", identity: "srv-1")], "a")
+        await model.follow([tv()], candidates: known)
+        try await Task.sleep(for: .milliseconds(150))
+        // Announced all along, however long ago it was refused.
+        await model.follow([tv()], candidates: known)
+        XCTAssertEqual(api.asked.values.count, 1)
+        await model.follow([], candidates: known)
+        await model.follow([tv()], candidates: known)
+        XCTAssertEqual(api.asked.values.count, 1, "a short absence changes nothing")
+        await model.follow([], candidates: known)
+        try await Task.sleep(for: .milliseconds(150))
+        await model.follow([], candidates: known)
+        await model.follow([tv()], candidates: known)
+        XCTAssertEqual(api.asked.values.count, 2)
+    }
+
     /// The announcement is what holds the card up, whatever else is asked.
     func testCardGoesWithItsAnnouncementWhileAnotherLookupHangs() async throws {
         let api = FakePhonePINAPI()
-        let model = offers(api, accounts: [option("a")])
+        let model = offers(api)
         let servers = [server("https://tv.example", identity: "srv-1")]
-        let following = Task { await model.follow([tv()], servers: servers) }
+        let following = Task { await model.follow([tv()], candidates: candidates(servers, "a")) }
         try await waitUntil("the card") { model.offer != nil }
         following.cancel()
         await following.value
         let gate = StubURLProtocol.Gate()
         api.gate = gate
-        let next = Task { await model.follow([tv("1b9c1c9e-6a77-4d0a-9d55-1d2f3a4b5c6d")], servers: servers) }
+        let next = Task { await model.follow([tv("1b9c1c9e-6a77-4d0a-9d55-1d2f3a4b5c6d")], candidates: candidates(servers, "a")) }
         try await waitUntil("the other lookup") { await gate.waiterCount == 1 }
         XCTAssertNil(model.offer)
         next.cancel()
@@ -372,6 +460,8 @@ private final class FakePhonePINAPI: PhonePINChecking, @unchecked Sendable {
     var checks: [Result<PINRequestCheck, any Error>] = []
     /// The only account the request belongs to; nil for any.
     var owner: String?
+    /// An account that has to sign in again.
+    var signedOut: String?
     var gate: StubURLProtocol.Gate?
     let pins = Recorder<String>()
     let asked = Recorder<String>()
@@ -380,6 +470,7 @@ private final class FakePhonePINAPI: PhonePINChecking, @unchecked Sendable {
         if case .request(_, let account) = target {
             asked.add("\(serverURL) \(account.localAccountId ?? "")")
             await gate?.wait()
+            if let signedOut, signedOut == account.localAccountId { throw PhonePINAPI.Failure.signedOut }
             if let owner, owner != account.localAccountId { throw PhonePINAPI.Failure.ended }
         }
         return try summary.get()

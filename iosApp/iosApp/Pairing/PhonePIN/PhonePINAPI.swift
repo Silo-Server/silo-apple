@@ -54,13 +54,20 @@ struct PhonePINAPI: PhonePINChecking {
         /// Unknown, replaced or ended request, or a damaged code.
         case ended
         case limited(retryAfter: TimeInterval?)
+        /// The account has to sign in again.
+        case signedOut
         case unavailable
     }
 
+    /// Its own session: a PIN, a code or a bearer sent over HTTPS must not
+    /// follow a redirect onto plain HTTP.
+    private static let secureSession = URLSession(
+        configuration: .ephemeral, delegate: InsecureRedirectRefusingDelegate.shared, delegateQueue: nil)
+
     private static let path = "/api/v2/pin-requests"
-    var session: URLSession = .shared
-    var bearer: @Sendable (CompanionAccountChoice) async -> String? = {
-        await LiveTVApprovalAPI().bearer(serverId: $0.serverId, localAccountId: $0.localAccountId).token
+    var session: URLSession = Self.secureSession
+    var bearer: @Sendable (CompanionAccountChoice) async -> ApproverBearer = {
+        await LiveTVApprovalAPI().bearer(serverId: $0.serverId, localAccountId: $0.localAccountId)
     }
 
     func summary(serverURL: String, target: PhonePINTarget) async throws -> PINRequestSummary {
@@ -103,7 +110,8 @@ struct PhonePINAPI: PhonePINChecking {
                                     account: CompanionAccountChoice? = nil, body: [String: String]? = nil) async throws -> R {
         guard var request = Self.request(method, serverURL, suffix) else { throw Failure.unavailable }
         if let account {
-            guard let token = await bearer(account) else { throw Failure.unavailable }
+            let bearer = await bearer(account)
+            guard let token = bearer.token else { throw bearer == .rejected ? Failure.signedOut : .unavailable }
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
         if let body {
@@ -114,6 +122,7 @@ struct PhonePINAPI: PhonePINChecking {
         guard let http = response as? HTTPURLResponse else { throw Failure.unavailable }
         switch http.statusCode {
         case 200: return try HTTPClient.makeJSONDecoder().decode(R.self, from: data)
+        case 401, 403: throw Failure.signedOut
         case 404, 422: throw Failure.ended
         case 429: throw Failure.limited(retryAfter: http.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init))
         default: throw Failure.unavailable

@@ -207,6 +207,11 @@ enum APIv2MutationCatalog {
         .init("PUT", "/api/v2/onboarding/progress", .nonRetryable),
         .init("POST", "/api/v2/profiles", .nonRetryable),
         .init("PATCH", "/api/v2/profiles/{id}", .nonRetryable),
+        // A phone entering a TV's PIN: a resent start would open a second
+        // request, and every check counts against the profile's attempts.
+        .init("POST", "/api/v2/pin-requests", .nonRetryable),
+        .init("POST", "/api/v2/pin-requests/verify", .nonRetryable),
+        .init("POST", "/api/v2/pin-requests/{id}/verify", .nonRetryable),
         // Catalog refreshes
         .init("POST", "/api/v2/catalog/items/{id}/trailers/refresh", .nonRetryable),
         .init("POST", "/api/v2/catalog/people/{id}/refresh", .nonRetryable),
@@ -235,5 +240,8 @@ enum APIv2MutationCatalog {
         .init("POST", "/api/v2/catalog/items/{id}/translate-description", .coalescing, clientSingleDispatch: true),
         // Kept single-dispatch from the old table; loosening is a separate change.
         .init("POST", "/api/v2/devices/push/apple", .domainIdentity, clientSingleDispatch: true),
+        // `PhonePINAPI` sends these itself, once.
+        .init("POST", "/api/v2/pin-requests/lookup", .naturalIdempotent, clientSingleDispatch: true),
+        .init("DELETE", "/api/v2/pin-requests/{id}", .naturalIdempotent, clientSingleDispatch: true),
     ]
 }
