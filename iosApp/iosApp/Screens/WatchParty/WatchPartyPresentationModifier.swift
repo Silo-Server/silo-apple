@@ -31,7 +31,7 @@ struct WatchPartyPresentationModifier: ViewModifier {
             .onChange(of: session.isEngaged, initial: true) { _, engaged in
                 router.pendingSoloPlayback = nil
                 #if os(iOS) || os(tvOS)
-                // A room can open in the lobby while a channel is docked.
+                // A room can open in the lobby while a channel is on.
                 if engaged { LiveTVStore.shared.stream.stop() }
                 #endif
             }

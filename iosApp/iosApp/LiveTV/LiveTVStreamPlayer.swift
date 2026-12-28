@@ -5,7 +5,8 @@ import Foundation
 import UIKit
 #endif
 
-/// One player for the guide, the channel drawer and the full screen picture.
+/// One player for the channel drawer, the full screen picture and, on iPhone
+/// and iPad, the small one.
 /// Only an explicit selection starts a session. Focus never calls the tuner.
 @MainActor
 @Observable
@@ -48,32 +49,17 @@ final class LiveTVStreamPlayer {
     private var liveCanSeek = false
     private var liveBehindLive = false
     #if os(tvOS)
-    /// Back from the player docks it. Choosing Guide instead makes the
-    /// schedule a temporary detour with a return to the same stream.
-    enum Presentation { case docked, fullscreen, guide }
-    private(set) var presentation: Presentation = .docked
     // A phone title uses the root player cover. Wait for the guide's
     // cover dismissal and the old server slot to finish independently.
     var coverPresented = false
     private var pendingRetirements = 0
     var blocksLibraryPlayer: Bool { coverPresented || pendingRetirements > 0 }
 
+    /// A channel is on only in the full screen player. Closing that for the
+    /// guide ends the channel.
     var expanded: Bool {
-        get { presentation == .fullscreen }
-        set {
-            // Dismissing the cover can write false back after Guide has
-            // already collapsed it. Only act on a visibility change.
-            if newValue != expanded { presentation = newValue ? .fullscreen : .docked }
-        }
-    }
-
-    func openGuide() {
-        guard expanded, channel != nil else { return }
-        presentation = .guide
-    }
-
-    func leaveGuide() {
-        if presentation == .guide { presentation = .docked }
+        get { channel != nil }
+        set { if !newValue { stop() } }
     }
     #else
     var expanded = false
@@ -330,7 +316,9 @@ final class LiveTVStreamPlayer {
     func tune(_ next: LiveTVChannel, store: LiveTVStore? = nil) {
         // A late retry or picker action can arrive as the room takes over.
         guard profileSwitches == 0, !WatchPartySession.shared.isEngaged else { return }
+        #if os(iOS)
         expanded = true
+        #endif
         if channel?.id == next.id, channel?.isLive == next.isLive, phase != .failed { return }
         begin(next, store: store ?? .shared)
     }
@@ -1108,9 +1096,7 @@ final class LiveTVStreamPlayer {
             followsStore = false
             store?.deactivate()
         }
-        #if os(tvOS)
-        presentation = .docked
-        #else
+        #if os(iOS)
         expanded = false
         isAway = false
         #endif

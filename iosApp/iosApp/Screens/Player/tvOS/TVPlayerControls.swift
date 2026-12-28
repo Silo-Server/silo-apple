@@ -28,8 +28,6 @@ struct TVPlayerControls: View {
     /// buffering pill out of the focus graph during it as `skipPillLayer`
     /// does for the skip pill.
     let onTimelineScrubbingChange: (Bool) -> Void
-    /// Back out of the player. A channel goes on in the corner.
-    let onBack: () -> Void
     let onDismiss: () -> Void
 
     @Environment(\.scenePhase) private var scenePhase
@@ -492,7 +490,7 @@ struct TVPlayerControls: View {
                     if viewModel.isPlaying {
                         viewModel.dismissControls()
                     } else {
-                        onBack()
+                        onDismiss()
                     }
                 },
                 isTimelineScrubbing: $isTimelineScrubbing,

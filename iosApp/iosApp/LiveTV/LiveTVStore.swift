@@ -187,7 +187,6 @@ final class LiveTVStore {
         homeDestination = nil
         returnChannelID = nil
         #if os(tvOS)
-        stream.leaveGuide()
         tvPanel = nil
         tvGuideView = .onNow
         #endif
@@ -213,11 +212,13 @@ final class LiveTVStore {
     func requestFullGuide(channelID: String?) {
         returnChannelID = channelID
         fullGuideRequests &+= 1
-        #if os(tvOS)
-        stream.openGuide()
-        tvGuideView = .fullGuide
-        #elseif os(iOS)
+        #if os(iOS) || os(tvOS)
         stream.expanded = false
+        #endif
+        #if os(tvOS)
+        tvGuideView = .fullGuide
+        // On the channel, at now, wherever the viewer opened it from.
+        tvPlace = nil
         #endif
         LiveTVGuideViewChoice.fullGuide.remember()
         shownView = .fullGuide
@@ -247,7 +248,6 @@ final class LiveTVStore {
     @ObservationIgnored var tvPlace: TVLiveTVListingEntry?
 
     func selectTVView(_ choice: LiveTVGuideViewChoice) {
-        stream.leaveGuide()
         tvPanel = nil
         tvGuideView = choice
         choice.remember()
@@ -309,7 +309,6 @@ final class LiveTVStore {
     /// Opens the guide on a later program a search found. The guide is not
     /// narrowed to the search, so what surrounds the program is there too.
     func showTVProgram(on channelID: String, at date: Date, everywhere: Bool = false) -> TVLiveTVListingEntry {
-        stream.leaveGuide()
         tvPanel = nil
         tvGuideView = .fullGuide
         shownView = .fullGuide
@@ -338,7 +337,6 @@ final class LiveTVStore {
     /// Events can be missed while the guide is off screen.
     func leaveTVGuide() {
         returnChannelID = nil
-        stream.leaveGuide()
         tvGuideView = .remembered()
         tvPanel = nil
         guideStale = windowStart != nil
@@ -370,7 +368,7 @@ final class LiveTVStore {
         shownView = view
         guard (view == .onNow ? onNowLoad : guideLoad) != .loading else { return }
         // A channel the profile hid from its lists is in none of them.
-        let wanted = stream.channel?.id == channelID && stream.channel?.listed == false ? nil : channelID
+        let wanted = stream.recent.contains { $0.id == channelID && !$0.listed } ? nil : channelID
         switch view {
         case .onNow:
             let missing = wanted.flatMap { onNow?.item(for: $0) == nil ? $0 : nil }

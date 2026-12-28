@@ -249,10 +249,9 @@ final class LiveTVStreamTests: XCTestCase {
             if leaves { store.stream.expanded = false } else { scheduler.sleep(for: LiveTVStore.stepPatience) }
             lineup?.resume()
             try await waitUntil { store.lineupIsComplete }
-            XCTAssertEqual(store.stream.channel?.id, "40")
-            XCTAssertEqual(store.stream.expanded, !leaves, "The player must not come back by itself")
+            XCTAssertEqual(store.stream.channel?.id, leaves ? nil : "40", "The player must not come back by itself")
 
-            store.stream.expanded = true
+            store.stream.tune(channels[39], store: store)
             store.stepChannel(1)
             XCTAssertEqual(store.stream.channel?.id, "41", "The old step must not add to a new one")
             store.reset()
@@ -347,30 +346,58 @@ final class LiveTVStreamTests: XCTestCase {
         XCTAssertTrue(stream.blocksLibraryPlayer)
     }
 
-    func testOnlyExplicitGuideOpensAReturnPathToThePlayer() async {
-        let stream = LiveTVStreamPlayer { throw CancellationError() }
-        var channel = LiveTVChannel(id: "one", name: "One")
-        channel.mode = "live"
-        stream.tune(channel)
-        stream.openGuide()
-        XCTAssertFalse(stream.expanded)
-        stream.expanded = false // Cover dismissal write-back.
-        XCTAssertEqual(stream.presentation, .guide)
-        stream.expanded = true
-        XCTAssertEqual(stream.channel?.id, channel.id)
+    /// Also while the channel still opens. The next one waits until the server has the stream back.
+    func testLeavingThePlayerForTheGuideEndsTheChannel() async throws {
+        for whileOpening in [false, true] {
+            var events: [String] = []
+            var starting: CheckedContinuation<Void, Never>?
+            var stopping: CheckedContinuation<Void, Never>?
+            let service = LiveTVStreamService(server: "https://example.org", start: { id, replacing, _, _ in
+                XCTAssertNil(replacing)
+                events.append("start " + id)
+                if whileOpening, id == "one" { await withCheckedContinuation { starting = $0 } }
+                return LiveTVStreamSession(id: "s-" + id, channelId: id, state: "starting",
+                                           heartbeatIntervalSeconds: 15, timeshiftWindowSeconds: 0)
+            }, read: { _ in throw CancellationError() }, heartbeat: { _, _ in throw CancellationError() },
+            stop: { id in
+                if id == "s-one" { await withCheckedContinuation { stopping = $0 } }
+                events.append("stop " + id)
+            })
+            let scheduler = LiveTVManualScheduler()
+            let stream = LiveTVStreamPlayer(scheduler: scheduler) { service }
+            var one = LiveTVChannel(id: "one", name: "One"), two = LiveTVChannel(id: "two", name: "Two")
+            one.mode = "live"
+            two.mode = "live"
+            stream.tune(one)
+            XCTAssertTrue(stream.expanded)
+            try await waitUntil { whileOpening ? starting != nil : scheduler.hasTimer(after: LiveTVStreamController.poll) }
 
-        // A normal Back from fullscreen must not bounce back into playback.
-        stream.expanded = false
-        XCTAssertEqual(stream.presentation, .docked)
-        stream.expanded = true
-        stream.openGuide()
-        stream.leaveGuide()
-        XCTAssertEqual(stream.presentation, .docked)
-        stream.expanded = true
-        stream.openGuide()
-        await stream.stopBeforeSwitch {}
-        XCTAssertEqual(stream.presentation, .docked)
-        XCTAssertNil(stream.channel)
+            stream.expanded = false
+            XCTAssertNil(stream.channel)
+            XCTAssertFalse(stream.expanded)
+            XCTAssertEqual(stream.phase, .idle)
+            XCTAssertFalse(stream.isOpen)
+            XCTAssertTrue(stream.blocksLibraryPlayer)
+            stream.expanded = false // Cover dismissal write-back.
+
+            stream.tune(two)
+            if whileOpening {
+                // A start nobody wants any more holds no place on the server yet.
+                try await waitUntil { events == ["start one", "start two"] }
+                starting?.resume()
+            } else {
+                try await waitUntil { stopping != nil }
+                try await Task.sleep(for: .milliseconds(50))
+                XCTAssertEqual(events, ["start one"], "The next channel waits for the stream")
+            }
+            try await waitUntil { stopping != nil }
+            stopping?.resume()
+            try await waitUntil { events.contains("stop s-one") && events.contains("start two") }
+            XCTAssertEqual(stream.channel?.id, "two")
+            await stream.stopBeforeSwitch {}
+            XCTAssertEqual(events.last, "stop s-two")
+            XCTAssertFalse(stream.blocksLibraryPlayer)
+        }
     }
 
     /// Where a page starts, as the server answers it.
@@ -2060,7 +2087,9 @@ final class LiveTVStreamTests: XCTestCase {
         two.mode = "live"
         player.tune(one)
         XCTAssertTrue(player.expanded)
+        #if os(iOS)
         player.expanded = false
+        #endif
         await fulfillment(of: [first], timeout: 3)
         player.tune(two)
         XCTAssertTrue(player.expanded)
