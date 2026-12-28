@@ -14918,12 +14918,13 @@ extension PlayerViewModel {
     private var bufferingHostInputs: (mode: BufferingQualityMode, suspended: Bool, competingPill: Bool) {
         #if os(macOS)
         // The Mac player draws the intro pill, but neither segment skip nor
-        // Next Up.
-        let competingPill = showIntroSkip
+        // Next Up. The surface that moves subtitles takes every click and key.
+        let competingPill = showIntroSkip || subtitleMove != nil
         #elseif os(iOS)
         let competingPill = touchesLocked || showIntroSkip || showSegmentSkip || showNextUpScreen
         #else
-        let competingPill = showIntroSkip || showSegmentSkip || showNextUpScreen
+        // Moving subtitles takes every press of the remote.
+        let competingPill = showIntroSkip || showSegmentSkip || showNextUpScreen || subtitleMove != nil
         #endif
         return (settings.bufferingQualityMode, isWatchPartyPlayback, competingPill || !canShowPlayerOverlays)
     }

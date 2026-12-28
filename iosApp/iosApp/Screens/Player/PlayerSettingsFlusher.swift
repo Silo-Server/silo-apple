@@ -1104,8 +1104,11 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
     ) -> ScopedValues? {
         let remaining = lock.withLock { () -> ScopedValues? in
             if let expected, expected != settingsWriteGeneration { return nil }
-            pending = pending.filter { key, write in
-                !write.isHeld || preservedKeys.contains(key)
+            for (key, write) in pending where write.isHeld && !preservedKeys.contains(key) {
+                pending[key] = nil
+                // An earlier refusal goes with it, or a later change would
+                // roll back past what the server holds now.
+                baselines[key] = nil
             }
             persistLocked()
             return unsettledScopedValuesLocked()

@@ -1490,6 +1490,28 @@ final class PlayerSettingsFlushTests: XCTestCase {
     /// server an unchanged appearance is not a difference just because this
     /// build's encoding carries textOpacity, and a changed one is sent
     /// without it.
+    /// The contract's default spells out a `positionX` of 0; this app's leaves
+    /// it out.
+    func testLegacySubtitleImportSkipsAnUntouchedDefault() async throws {
+        let harness = try PlayerSettingsHarness()
+        await harness.settings.refreshFromServer()
+        harness.transport.reset()
+        let untouched = try SettingJSONValue.encoding(SubtitleAppearance.default)
+        guard case .object(var contractDefault) = untouched else { return XCTFail("expected an object") }
+        contractDefault["positionX"] = .int(0)
+        let imported = await harness.settings.importLegacySettingsIfNeeded(
+            scopeID: "untouched-default",
+            legacySnapshot: [.playbackSubtitleAppearance: untouched],
+            effectiveByKey: [.playbackSubtitleAppearance: EffectiveSettingValue(
+                key: SettingKey.playbackSubtitleAppearance.rawValue,
+                value: .object(contractDefault),
+                source: .contractDefault
+            )]
+        )
+        XCTAssertFalse(imported)
+        XCTAssertTrue(harness.transport.writes().isEmpty)
+    }
+
     func testLegacySubtitleImportRespectsAnOlderServersRevision() async throws {
         let harness = try PlayerSettingsHarness()
         let olderRevision = SettingKey.subtitleTextOpacityRevision - 1

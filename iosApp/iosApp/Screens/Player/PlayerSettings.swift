@@ -2536,7 +2536,7 @@ final class PlayerSettings {
             let comparable = flusher.knownManifestRevision.map {
                 key.wireValue(legacyValue, forServerRevision: $0)
             } ?? legacyValue
-            if comparable.isSemanticallyEquivalent(to: entry.value) {
+            if Self.withoutZeroShift(comparable).isSemanticallyEquivalent(to: Self.withoutZeroShift(entry.value)) {
                 continue
             }
             flusher.enqueue(key, value: legacyValue)
@@ -2569,6 +2569,14 @@ final class PlayerSettings {
         // Only complete when every op drained. Anything still queued failed and
         // will be retried, and marking the migration done would strand it.
         return !flusher.hasPendingWrites
+    }
+
+    /// Subtitles without a `positionX` are centred, which the contract's
+    /// default spells out as 0.
+    private static func withoutZeroShift(_ value: SettingJSONValue) -> SettingJSONValue {
+        guard case .object(var fields) = value, fields["positionX"] == .int(0) else { return value }
+        fields["positionX"] = nil
+        return .object(fields)
     }
 
     /// The (server, account, profile, device) this device's settings belong

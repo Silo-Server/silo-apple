@@ -756,6 +756,37 @@ final class SubtitleMoveSessionTests: XCTestCase {
         XCTAssertEqual(harness.settings.subtitlePlacementFailures, 0)
     }
 
+    /// A move is refused while a newer one waits, and the viewer then drops
+    /// the newer one, which could not be sent, for the server's place.
+    func testADiscardedMoveTakesAnEarlierRefusalWithIt() async throws {
+        let harness = try PlayerSettingsHarness(retryPolicy: .init(maximumAutomaticRetries: 0))
+        harness.transport.revision = SettingKey.subtitlePositionRevision
+        await harness.settings.refreshFromServer()
+        var answers = [Self.refusal, .transport(description: "offline")]
+        harness.transport.refuseWrite = { _ in answers.isEmpty ? nil : answers.removeFirst() }
+        await harness.transport.writeGate.block()
+        harness.settings.stageSubtitlePlacement(SubtitlePlacement(preset: .bottom, x: 0, y: 60))
+        let flush = Task { await harness.settings.flushPendingDeviceSettings() }
+        await harness.transport.writeGate.waitUntilEntered()
+        harness.settings.stageSubtitlePlacement(SubtitlePlacement(preset: .bottom, x: 0, y: 90))
+        await harness.transport.writeGate.release()
+        await flush.value
+        await harness.settings.flushPendingDeviceSettings()
+        try await waitUntil("the newer move is held") { !harness.settings.heldDeviceSettingKeys.isEmpty }
+
+        var elsewhere = SubtitleAppearance.default
+        elsewhere.placement.setHeight(30)
+        harness.transport.effective = [.init(
+            key: SettingKey.playbackSubtitleAppearance.rawValue, value: try .encoding(elsewhere),
+            source: .scope(.profile), scope: .profile
+        )]
+        let discarded = await harness.settings.discardHeldDeviceSettingChanges()
+        XCTAssertTrue(discarded)
+        await harness.settings.setUnifiedSubtitleDeviceOverrideEnabled(true)
+        XCTAssertEqual(harness.settings.subtitleAppearance.placement.y, 30)
+        XCTAssertEqual(harness.settings.subtitlePlacementFailures, 0)
+    }
+
     /// Older remotes still send presets, which replace the viewer's place.
     func testAPresetFromARemoteClearsTheViewersPlace() async throws {
         let harness = try await movableHarness()

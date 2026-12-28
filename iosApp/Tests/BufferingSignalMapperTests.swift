@@ -1241,6 +1241,31 @@ final class BufferingQualityPlayerTests: XCTestCase {
         XCTAssertEqual(model.bufferingPill?.kind, .prompt)
     }
 
+    #if os(tvOS)
+    /// The remote moves the subtitles meanwhile, so nothing could answer it.
+    func testMovingSubtitlesHoldsTheBufferingPill() async throws {
+        let harness = try PlayerSettingsHarness()
+        harness.transport.revision = SettingKey.subtitlePositionRevision
+        await harness.settings.refreshFromServer()
+        let clock = ManualBufferingQualityClock()
+        let model = PlayerViewModel(bufferingQualityClock: clock, settings: harness.settings)
+        defer { model.cleanup() }
+        try showPrompt(on: model, clock: clock)
+        model.isLoading = false
+        model.selectedSubtitleId = 1
+
+        model.beginMovingSubtitles()
+        XCTAssertNotNil(model.subtitleMove)
+        await eventually { model.bufferingPill == nil }
+        XCTAssertNil(model.bufferingPill)
+        clock.advance(to: 60_000)
+
+        model.endMovingSubtitles(returnsToMenu: false)
+        await eventually { model.bufferingPill != nil }
+        XCTAssertEqual(model.bufferingPill?.kind, .prompt, "its timer did not run out unseen")
+    }
+    #endif
+
     #if !os(tvOS)
     /// Picture in picture or the app in the background shows no pills, so a
     /// pill waits with the rest of its timer, as behind another pill. A tvOS

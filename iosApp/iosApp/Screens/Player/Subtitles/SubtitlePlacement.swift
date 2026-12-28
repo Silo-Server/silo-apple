@@ -3,7 +3,7 @@ import Foundation
 
 /// Where a viewer placed subtitles: the three position members of
 /// ``SubtitleAppearance``. Moving text sets `x` and `y` and leaves the preset,
-/// which older apps and picture subtitles still follow.
+/// which older apps and live captions still follow.
 struct SubtitlePlacement: Equatable {
     static let xRange = -20...20
     static let yRange = 0...100
