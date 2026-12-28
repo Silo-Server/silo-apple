@@ -20,6 +20,8 @@ struct TVCardGrid<Content: Equatable, Card: View>: UIViewRepresentable {
     var columnAbove: Int?
     /// Moves focus into that row, to this column.
     var focusAbove: ((Int) -> Void)?
+    /// The title that has focus, or whose menu does. Nil when focus leaves.
+    var onFocus: ((String?) -> Void)?
 
     final class Coordinator {
         private var content: Content?
@@ -44,6 +46,7 @@ struct TVCardGrid<Content: Equatable, Card: View>: UIViewRepresentable {
             actions: actions, onShow: onShow, onRowVisibilityChange: onRowVisibilityChange
         )
         view.setRowAbove(focusedColumn: columnAbove, focus: focusAbove)
+        view.onFocus = onFocus
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: TVCardGridView, context: Context) -> CGSize? {
@@ -163,6 +166,7 @@ final class TVCardGridView: UIView, UICollectionViewDelegate {
     private var betweenFrame: [NSLayoutConstraint] = [], afterLastFrame: [NSLayoutConstraint] = []
     private var columnAbove: Int?
     private var focusAbove: ((Int) -> Void)?
+    var onFocus: ((String?) -> Void)?
 
     private weak var scrollView: UIScrollView?
     private var scrolling: NSKeyValueObservation?
@@ -270,7 +274,9 @@ final class TVCardGridView: UIView, UICollectionViewDelegate {
             })
             // The card with focus can go. The one that takes its place is next.
             if let focusedCard, let lastFocused = focusedIndex, snapshot.indexOfItem(focusedCard) == nil, !ids.isEmpty {
-                self.focusedCard = snapshot.itemIdentifiers[min(lastFocused, ids.count - 1)]
+                let next = snapshot.itemIdentifiers[min(lastFocused, ids.count - 1)]
+                self.focusedCard = next
+                onFocus?(next.title)
             }
             source.apply(snapshot, animatingDifferences: false)
         }
@@ -370,6 +376,9 @@ final class TVCardGridView: UIView, UICollectionViewDelegate {
         // The menu of a card has focus for it, and can take the card away.
         if cell == nil, (context.previouslyFocusedItem as? TVCardCell)?.state.isMenuOpen == true { return }
         focusedCard = cell.flatMap { list.indexPath(for: $0) }.flatMap(source.itemIdentifier)
+        // A grid that goes away with its last title takes focus along. The
+        // page still has to know which title that was.
+        if window != nil { onFocus?(focusedCard?.title) }
         updateGuides()
     }
 

@@ -85,6 +85,42 @@ final class TVCardGridTests: XCTestCase {
         try await wait("focus enters the grid") { self.focusedCard?.minX == 80 }
     }
 
+    /// It went to the first thing on the page.
+    func testFocusStaysInTheFirstRowWhenItsTitleGoes() async throws {
+        let page = Page()
+        page.items = try titles(0..<20)
+        try show(Library(page: page))
+        try await wait("the page takes focus") { self.focusedItem != nil }
+        page.focusRequest = 1
+        try await wait("focus enters the grid") { self.focusedCard?.minX == 80 }
+        let third = try XCTUnwrap(focusItems.first { $0.frame.minX > 500 && $0.frame.height > 200 }).item
+        try moveFocus(to: third)
+        try await wait("focus is on the third title") { (self.focusedCard?.minX ?? 0) > 500 }
+        try await Task.sleep(for: .milliseconds(500))
+        let place = try XCTUnwrap(focusedCard)
+
+        for _ in 0..<2 {
+            withAnimation { _ = page.items.remove(at: 2) }
+            try await Task.sleep(for: .milliseconds(900))
+            XCTAssertEqual(try XCTUnwrap(focusedCard).minX, place.minX, accuracy: 2)
+        }
+    }
+
+    func testFocusGoesToTheFirstRowWhenTheOnlyTitleBelowItGoes() async throws {
+        let page = Page()
+        page.items = try titles(0..<7)
+        try show(Library(page: page))
+        try await wait("the page takes focus") { self.focusedItem != nil }
+        // The page takes focus to its first card as it opens.
+        try await wait("the title below is there") { self.cell("6") != nil }
+        try await Task.sleep(for: .milliseconds(500))
+        try moveFocus(to: XCTUnwrap(cell("6")))
+        try await wait("focus is on the title below") { self.focusedTitle == "card.6" }
+        try await Task.sleep(for: .milliseconds(500))
+        withAnimation { _ = page.items.removeLast() }
+        try await wait("the last title of the first row has focus") { (self.focusedCard?.minX ?? 0) > 1400 }
+    }
+
     /// The grid in a page of its own, without SwiftUI's focus around it.
     private final class Host: UIViewController {
         let grid = TVCardGridView()
@@ -203,6 +239,22 @@ final class TVCardGridTests: XCTestCase {
               let container = item.parentFocusEnvironment?.focusItemContainer else { return nil }
         return container.coordinateSpace.convert(item.frame, to: window)
     }
+    /// Everything on screen that can take focus, from left to right.
+    private var focusItems: [(item: UIFocusItem, frame: CGRect)] {
+        guard let window else { return [] }
+        var seen = Set<ObjectIdentifier>(), found: [(item: UIFocusItem, frame: CGRect)] = []
+        func visit(_ place: UIFocusEnvironment) {
+            guard seen.insert(ObjectIdentifier(place)).inserted, let container = place.focusItemContainer else { return }
+            let space = container.coordinateSpace
+            for item in container.focusItems(in: space.convert(window.bounds, from: window)) {
+                if item.canBecomeFocused { found.append((item, space.convert(item.frame, to: window))) }
+                visit(item)
+            }
+        }
+        func visitViews(_ view: UIView) { visit(view); view.subviews.forEach(visitViews) }
+        visitViews(window)
+        return found.sorted { $0.frame.minX < $1.frame.minX }
+    }
     private var cells: [UICollectionViewCell] {
         func all(_ view: UIView) -> [UICollectionViewCell] { ((view as? UICollectionViewCell).map { [$0] } ?? []) + view.subviews.flatMap(all) }
         return window.map(all) ?? []
@@ -218,8 +270,23 @@ final class TVCardGridTests: XCTestCase {
         }
     }
 
+    /// Hands focus to `target`, as a press of the remote would.
+    private final class PageHost: UIHostingController<AnyView> {
+        var target: UIFocusEnvironment?
+        override var preferredFocusEnvironments: [UIFocusEnvironment] { target.map { [$0] } ?? super.preferredFocusEnvironments }
+    }
+
+    private func moveFocus(to item: UIFocusEnvironment) throws {
+        let host = try XCTUnwrap(window?.rootViewController as? PageHost)
+        let system = try XCTUnwrap(UIFocusSystem.focusSystem(for: host))
+        host.target = item
+        system.requestFocusUpdate(to: host)
+        system.updateFocusIfNeeded()
+        host.target = nil
+    }
+
     private func show(_ view: some View) throws {
-        try show(UIHostingController(rootView: view.environment(AppRouter()).environmentObject(OverlayPrefsStore.shared)))
+        try show(PageHost(rootView: AnyView(view.environment(AppRouter()).environmentObject(OverlayPrefsStore.shared))))
     }
 
     private func show(_ controller: UIViewController) throws {

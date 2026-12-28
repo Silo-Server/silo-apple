@@ -39,6 +39,7 @@ struct TVCatalogGrid: View {
     @FocusState private var focusedItemId: String?
     @State private var cardStates = MediaCardStates()
     @State private var lastAppliedFocusRequest = 0
+    @State private var focused = FocusedTitle()
     @State private var uiCustomization = UICustomizationPreferences.shared
     @Environment(\.browseLibraryId) private var playbackLibraryId
     @Environment(\.allowsDirectPlayback) private var allowsDirectPlayback
@@ -53,6 +54,12 @@ struct TVCatalogGrid: View {
         let locale: Locale
         let playbackLibraryId: Int?
         let allowsDirectPlayback: Bool
+    }
+
+    /// The title with focus, in the first row or below it. Nothing is drawn
+    /// from it.
+    private final class FocusedTitle {
+        var id: String?
     }
 
     /// Everything the cards below the first row are drawn from.
@@ -125,7 +132,8 @@ struct TVCatalogGrid: View {
                         { report($0.lowerBound + count..<$0.upperBound + count, $1) }
                     },
                     columnAbove: focusedItemId.flatMap { id in items.prefix(count).firstIndex { $0.contentId == id } },
-                    focusAbove: { focusedItemId = items[$0].contentId }
+                    focusAbove: { focusedItemId = items[$0].contentId },
+                    onFocus: { focused.id = $0 }
                 )
             }
         }
@@ -136,6 +144,8 @@ struct TVCatalogGrid: View {
         .onChange(of: focusRequest) { _, request in applyFocusRequest(request) }
         // Only the first item matters: a pending request lands once it exists.
         .onChange(of: items.first?.contentId) { _, _ in applyFocusRequest(focusRequest) }
+        .onChange(of: focusedItemId) { old, new in noteFocus(from: old, to: new) }
+        .onChange(of: items.map(\.contentId)) { old, new in keepFocus(from: old, to: new) }
 
         if isLoading {
             HStack {
@@ -242,6 +252,25 @@ struct TVCatalogGrid: View {
                 backdropURL: item.backdropUrl
             )
         }
+    }
+
+    private func noteFocus(from old: String?, to new: String?) {
+        if let new {
+            focused.id = new
+        } else if focused.id == old, items.contains(where: { $0.contentId == old }), !TVActionMenuPresenter.shared.holdsFocus {
+            // Focus moved on. A card's menu only borrows it, and a card that
+            // is gone hands it to the next one.
+            focused.id = nil
+        }
+    }
+
+    /// The title that takes the place of a removed one takes its focus, too.
+    /// `TVCardGrid` does so below the first row.
+    private func keepFocus(from old: [String], to new: [String]) {
+        guard let id = focused.id, !new.isEmpty, !new.contains(id), let index = old.firstIndex(of: id) else { return }
+        let next = min(index, new.count - 1)
+        guard next < resolvedColumnCount else { return }
+        focusedItemId = new[next]
     }
 
     private func applyFocusRequest(_ request: Int) {

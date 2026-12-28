@@ -61,6 +61,8 @@ final class TVActionMenuPresenter: NSObject, UIGestureRecognizerDelegate {
     /// True from the moment a menu closes until focus is back on the control
     /// that opened it, so a row can tell that landing from a new arrival.
     private(set) var isReturningFocus = false
+    /// True while a menu has focus for the control that opened it.
+    var holdsFocus: Bool { menu != nil || isReturningFocus }
 
     /// Opens a menu beside the focused control. Returns false, and calls
     /// nothing, when one is already open or the window can't present.
