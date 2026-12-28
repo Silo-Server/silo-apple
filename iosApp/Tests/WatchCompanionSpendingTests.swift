@@ -731,6 +731,26 @@ final class WatchCompanionSpendingTests: XCTestCase {
         model.close()
     }
 
+    /// Opened too early and turned off meanwhile, it is not asked for when the
+    /// page learns the file after the feature came back.
+    func testTurnedOffBeforeTheFileIsKnownAsksForNothingLater() async throws {
+        let bench = try await Bench(self)
+        bench.reads([Self.page(Self.missing, previously: Self.missing)])
+        let model = CatchMeUpModel(
+            subject: .init(contentId: "episode:s1e4", season: 1, episode: 4, isFileSettled: false), api: bench.api
+        )
+        model.open()
+        model.turnOff()
+        XCTAssertEqual(model.previouslyStatus, .off)
+        model.playSettled(on: .init(contentId: "episode:s1e4", fileId: 48))
+        model.suspend()
+        model.resume()
+        try await waitUntil("a read") { bench.count(Self.companion) > 0 }
+        try await waitUntil("Try again") { model.previouslyStatus == .failed(canRetry: true) }
+        XCTAssertTrue(bench.kinds.isEmpty)
+        model.close()
+    }
+
     /// When the page takes too long, only Try again asks, and for one file.
     func testAFileThePageNeverLearnsIsNotAskedForByItself() async throws {
         let bench = try await Bench(self)

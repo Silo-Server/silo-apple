@@ -64,14 +64,15 @@ struct TVCompanionReader: View {
                 focusedRow = isPaging ? .back : .earlier
             }
         }
-        .onChange(of: companion.earlier?.episodes.count) { _, _ in
-            // The button that asked for the last page is gone. The page starts
-            // where the viewer left off.
-            guard focusedRow == .more, let earlier = companion.earlier, earlier.nextCursor == nil,
-                  let first = earlier.episodes.dropFirst(earlier.newest).first else { return }
+        .onChange(of: companion.earlier?.isLoading) { _, isLoading in
+            // The button that asked for the last page goes with it. The page
+            // starts where the viewer left off.
+            guard isLoading == false, focusedRow == .more, let earlier = companion.earlier,
+                  earlier.nextCursor == nil, !earlier.hasFailed else { return }
+            let first = earlier.episodes.dropFirst(earlier.newest).first
             Task {
                 await Task.yield()
-                focusedRow = .text("\(first.id)-0")
+                focusedRow = first.map { .text("\($0.id)-0") } ?? .back
             }
         }
         .onChange(of: companion.isOpen) { _, isOpen in

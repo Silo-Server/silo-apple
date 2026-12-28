@@ -141,7 +141,7 @@ extension View {
                     // which the next answer tells.
                     panel.recap.refresh()
                 } else {
-                    panel.recap.turnOff()
+                    panel.turnOff()
                 }
             }
             .onChange(of: panel.map { [$0.recap.status(.soFar) == .noSubtitles, $0.recap.isOff] }) { _, _ in

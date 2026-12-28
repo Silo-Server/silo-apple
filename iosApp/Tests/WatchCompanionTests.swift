@@ -540,6 +540,17 @@ final class WatchCompanionTests: XCTestCase {
         _ = news.began(model.waits(locale))
         try await waitUntil("the second page") { model.earlier?.episodes.count == 2 }
         XCTAssertTrue(news.ended(model.waits(locale)).first?.hasSuffix("About b.") == true)
+
+        // The rest can be gone by the time it is asked for.
+        stub.sequence(path: earlier, [.json(200, page("a", more: true)), .json(200, #"{"items":[],"page":{"has_more":false}}"#)])
+        model.showEarlier()
+        try await waitUntil("the first page again") { model.earlier?.episodes.count == 1 }
+        model.showMoreEarlier()
+        _ = news.began(model.waits(locale))
+        try await waitUntil("the empty page") { model.earlier?.isLoading == false }
+        XCTAssertEqual(
+            news.ended(model.waits(locale)), [AppLanguage.string(.watchCompanionPreviouslyEarlierEmpty, locale: locale)]
+        )
         model.close()
     }
 

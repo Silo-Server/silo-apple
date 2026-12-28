@@ -208,6 +208,14 @@ final class CatchMeUpModel: Identifiable {
 
     func close() { suspend() }
 
+    /// The admin turned the feature off. What the viewer opened may still be
+    /// read once it is on again, but only Try again asks for it.
+    func turnOff() {
+        fileWait?.cancel()
+        recap.want(wanted, mayAsk: false)
+        recap.turnOff()
+    }
+
     // MARK: The timeline
 
     var stops: [CatchMeUpStop] {

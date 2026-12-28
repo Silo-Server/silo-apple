@@ -125,7 +125,7 @@ extension PlayerCompanionModel {
                     wait.isFirstRead = true
                 } else if earlier.hasFailed {
                     wait.notice = string(.watchCompanionPreviouslyEarlierFailed)
-                } else if earlier.episodes.isEmpty {
+                } else if earlier.newest == earlier.episodes.count {
                     wait.notice = string(.watchCompanionPreviouslyEarlierEmpty)
                 }
                 return [wait]

@@ -27,6 +27,8 @@ final class TVCatchMeUpPage {
             await model.openAndSettle()
             guard !Task.isCancelled, let self else { return model.close() }
             pending = nil
+            // It may have been turned off while nothing showed.
+            if AICapabilities.shared.watchCompanion?.justSaid == false { model.turnOff() }
             self.model = model
         }
     }
@@ -270,6 +272,7 @@ struct TVCatchMeUpPanel: View {
                     Task {
                         // The column has grown by then, and glides along.
                         try? await Task.sleep(for: .milliseconds(50))
+                        guard focus == .stop(id) else { return }
                         withAnimation(reduceMotion ? nil : .snappy(duration: 0.34)) { scroller.scrollTo(id, anchor: .bottom) }
                     }
                 }
