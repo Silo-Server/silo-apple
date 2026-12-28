@@ -790,6 +790,192 @@ final class SubtitleMoveSessionTests: XCTestCase {
         XCTAssertEqual(harness.settings.subtitlePlaceFailures, 1)
     }
 
+    private static let offline = SettingsAPIError.transport(description: "offline")
+
+    private static func storedPreset(_ preset: SubtitlePositionPreset) throws -> EffectiveSettingValue {
+        var style = SubtitleAppearance.default
+        style.position = preset
+        return .init(key: SettingKey.playbackSubtitleAppearance.rawValue, value: try .encoding(style),
+                     source: .scope(.profile), scope: .profile)
+    }
+
+    private static func isTop(_ value: SettingJSONValue?) -> Bool {
+        value?.objectValue?["position"] == .string("top")
+    }
+
+    /// Lower third for the profile and text moved to 60, on a server that refuses Top.
+    private func harnessRefusingTop(ownStyle: Bool = false, batches: Bool = true) async throws -> PlayerSettingsHarness {
+        let harness = try await movableHarness()
+        harness.transport.effective = [Self.stored(SubtitlePlace(y: 60)), try Self.storedPreset(.lowerThird)]
+        await harness.settings.refreshFromServer()
+        if ownStyle { await harness.settings.setUnifiedSubtitleDeviceOverrideEnabled(true) }
+        harness.transport.reset()
+        harness.transport.refuseBatch = {
+            guard batches else { return Self.noBatches }
+            return $0.contains { Self.isTop($0.value) } ? Self.refusal : nil
+        }
+        harness.transport.refuseWrite = { Self.isTop($0.value) ? Self.refusal : nil }
+        return harness
+    }
+
+    /// The preset goes back without asking the server, so a later style
+    /// change does not send the refused one again.
+    func testARefusedPresetIsNotSentAgainWhenTheServerCannotBeRead() async throws {
+        for (ownStyle, batches) in [(false, true), (true, true), (false, false), (true, false)] {
+            let name = "own style \(ownStyle), batches \(batches)"
+            let harness = try await harnessRefusingTop(ownStyle: ownStyle, batches: batches)
+            harness.transport.effectiveError = Self.offline
+            harness.settings.stageSubtitlePreset(.top)
+            await harness.settings.flushPendingDeviceSettings()
+            try await waitUntil("the refusal is handled") { harness.settings.subtitlePlaceFailures == 1 }
+            XCTAssertEqual(harness.settings.subtitleAppearance.position, .lowerThird, name)
+            XCTAssertEqual(harness.settings.subtitlePlace, SubtitlePlace(y: 60), name)
+
+            harness.transport.reset()
+            var small = harness.settings.subtitleAppearance
+            small.fontSize = .small
+            await harness.settings.setSubtitleAppearance(small)
+            XCTAssertEqual(harness.transport.writes().map(\.scope), [ownStyle ? .profileDevice : .profile], name)
+            XCTAssertEqual(try members(of: harness.transport.writes().first?.value)["position"], .string("lower-third"), name)
+        }
+    }
+
+    /// The style change comes before the settings heard of the refusal, and
+    /// started from the preset still shown.
+    func testAStyleChangeRightAfterARefusedPresetDoesNotCarryIt() async throws {
+        let transport = FakeSettingsTransport()
+        let harness = try PlayerSettingsHarness()
+        let flusher = PlayerSettingsFlusher(transport: transport, debounce: .milliseconds(10))
+        let settings = PlayerSettings(defaults: harness.defaults, flusher: flusher)
+        transport.revision = SettingKey.subtitlePlaceRevision
+        transport.effective = [try Self.storedPreset(.lowerThird)]
+        await settings.refreshFromServer()
+        transport.refuseBatch = { _ in Self.refusal }
+        await MainActor.run {
+            settings.stageSubtitlePreset(.top)
+            // Holds the main actor while the queue sends the preset by itself.
+            let deadline = Date.now.addingTimeInterval(5)
+            while flusher.hasPendingWrites, .now < deadline { usleep(1000) }
+            XCTAssertEqual(settings.subtitleAppearance.position, .top, "the refusal is not handled yet")
+            var small = settings.subtitleAppearance
+            small.fontSize = .small
+            settings.stageSubtitleAppearance(small)
+            XCTAssertEqual(settings.subtitleAppearance.position, .lowerThird)
+            XCTAssertEqual(settings.subtitleAppearance.fontSize, .small)
+        }
+        await settings.flushPendingDeviceSettings()
+        XCTAssertEqual(try members(of: transport.writes().last?.value)["position"], .string("lower-third"))
+    }
+
+    /// The preset is refused and a move made after it is stored: the preset
+    /// jumps back, which the viewer is told once.
+    func testARefusedPresetIsReportedOnceAlsoWhenANewerMoveWasStored() async throws {
+        let harness = try await harnessRefusingTop()
+        harness.settings.stageSubtitlePreset(.top)
+        harness.settings.move(y: 40)
+        harness.transport.effective[0] = Self.stored(SubtitlePlace(y: 40))
+        await harness.settings.flushPendingDeviceSettings()
+        try await waitUntil("the preset is back") { harness.settings.subtitleAppearance.position == .lowerThird }
+        XCTAssertEqual(harness.transport.requests(), ["batch", "put player.subtitle_place"])
+        XCTAssertEqual(harness.settings.subtitlePlace, SubtitlePlace(y: 40))
+        XCTAssertEqual(harness.settings.subtitlePlaceFailures, 1)
+        XCTAssertEqual(harness.settings.subtitlePlaceFailureMessage.key, LocalizedStringResource.playerSubtitlesMoveSaveFailed.key)
+    }
+
+    /// "This device only" is turned off while a preset is being saved, which
+    /// is then refused. Turning it off alone does not clear the place.
+    func testAPresetRefusedWhileTheSwitchOffWaitsKeepsThePlace() async throws {
+        let harness = try await harnessRefusingTop(ownStyle: true)
+        await harness.transport.writeGate.block()
+        harness.settings.stageSubtitlePreset(.top)
+        let flush = Task { await harness.settings.flushPendingDeviceSettings() }
+        await harness.transport.writeGate.waitUntilEntered()
+        let off = Task { await harness.settings.setUnifiedSubtitleDeviceOverrideEnabled(false) }
+        try await waitUntil("the switch is off") { !harness.settings.subtitleUsesDeviceAppearanceOverride }
+        await harness.transport.writeGate.release()
+        await flush.value
+        await off.value
+        try await waitUntil("the refusal is handled") { harness.settings.subtitlePlaceFailures == 1 }
+        XCTAssertEqual(harness.transport.batches().count, 1)
+        XCTAssertTrue(harness.transport.deletes().contains(.playbackSubtitleAppearance))
+        XCTAssertFalse(harness.transport.deletes().contains(.playerSubtitlePlace))
+        XCTAssertEqual(harness.settings.subtitlePlacement, SubtitlePlacement(preset: .lowerThird, x: 0, y: 60))
+    }
+
+    /// The same where the refused preset was still owed to the profile and
+    /// the server takes one change at a time.
+    func testWithoutBatchesAnOwedPresetRefusedBeforeTheSwitchOffKeepsThePlace() async throws {
+        let harness = try await harnessRefusingTop(batches: false)
+        let refuseBatch = harness.transport.refuseBatch, refuseWrite = harness.transport.refuseWrite
+        harness.transport.refuseBatch = { _ in Self.offline }
+        harness.transport.refuseWrite = { _ in Self.offline }
+        harness.transport.refuseDelete = { _ in Self.offline }
+        harness.transport.effectiveError = Self.offline
+        harness.settings.stageSubtitlePreset(.top)
+        await harness.settings.setUnifiedSubtitleDeviceOverrideEnabled(true)
+        await harness.settings.setUnifiedSubtitleDeviceOverrideEnabled(false)
+        XCTAssertEqual(harness.settings.subtitlePlacement, SubtitlePlacement(preset: .top))
+
+        harness.transport.reset()
+        harness.transport.refuseBatch = refuseBatch
+        harness.transport.refuseWrite = refuseWrite
+        harness.transport.refuseDelete = nil
+        await harness.settings.retryHeldDeviceSettingChanges()
+        try await waitUntil("the refusal is handled") { harness.settings.subtitlePlaceFailures == 1 }
+        XCTAssertTrue(harness.transport.deletes().contains(.playbackSubtitleAppearance))
+        XCTAssertFalse(harness.transport.deletes().contains(.playerSubtitlePlace))
+        XCTAssertEqual(harness.settings.subtitlePlacement, SubtitlePlacement(preset: .lowerThird, x: 0, y: 60))
+    }
+
+    /// A preset and then "This device only" off end the same whether each was
+    /// stored at once or both went together later: the profile's preset, and
+    /// text that is not moved.
+    func testAPresetThenTheSwitchOffEndsTheSameOfflineAndOnline() async throws {
+        for online in [true, false] {
+            let harness = try await harnessRefusingTop(ownStyle: true)
+            harness.transport.refuseWrite = online ? nil : { _ in Self.offline }
+            harness.transport.refuseBatch = online ? nil : { _ in Self.offline }
+            harness.transport.refuseDelete = online ? nil : { _ in Self.offline }
+            harness.transport.effectiveError = online ? nil : Self.offline
+            harness.settings.stageSubtitlePreset(.top)
+            await harness.settings.flushPendingDeviceSettings()
+            harness.transport.effective = [Self.stored(SubtitlePlace()), try Self.storedPreset(.lowerThird)]
+            await harness.settings.setUnifiedSubtitleDeviceOverrideEnabled(false)
+            if !online {
+                XCTAssertEqual(harness.settings.subtitlePlacement, SubtitlePlacement(preset: .lowerThird), "shown while offline")
+                harness.transport.reset()
+                harness.transport.refuseWrite = nil
+                harness.transport.refuseBatch = nil
+                harness.transport.refuseDelete = nil
+                harness.transport.effectiveError = nil
+                await harness.settings.retryHeldDeviceSettingChanges()
+                await harness.settings.refreshFromServer()
+            }
+            XCTAssertEqual(harness.settings.subtitlePlacement, SubtitlePlacement(preset: .lowerThird), "online \(online)")
+            XCTAssertFalse(harness.settings.subtitleUsesDeviceAppearanceOverride)
+            XCTAssertEqual(harness.transport.batches().count, 1, "online \(online)")
+            let batch = try XCTUnwrap(harness.transport.batches().first)
+            XCTAssertEqual(batch.map(\.scope), [.profileDevice, .profileDevice], "the profile's style is left alone")
+            XCTAssertEqual(batch.last, Self.placeClear)
+            XCTAssertEqual(Self.isTop(batch.first?.value), online)
+            XCTAssertEqual(harness.transport.deletes().contains(.playbackSubtitleAppearance), online)
+            XCTAssertEqual(harness.settings.subtitlePlaceFailures, 0)
+        }
+    }
+
+    /// The profile has the preset and only this device's own style could not
+    /// be cleared: the message does not say that nothing was saved.
+    func testWithoutBatchesARefusedOverrideClearKeepsTheStoredPreset() async throws {
+        let harness = try await movedHarnessWithoutBatches()
+        harness.transport.refuseDelete = { _ in Self.refusal }
+        harness.transport.effectiveError = Self.offline
+        harness.settings.stageSubtitlePreset(.top)
+        await harness.settings.flushPendingDeviceSettings()
+        try await waitUntil("the refusal is handled") { harness.settings.subtitlePlaceFailures == 1 }
+        XCTAssertEqual(harness.settings.subtitlePlaceFailureMessage.key, LocalizedStringResource.playerSubtitlesMoveClearFailed.key)
+        XCTAssertEqual(harness.settings.subtitlePlacement, SubtitlePlacement(preset: .top, x: 0, y: 60))
+    }
+
     /// The cleared place is not what a refused move made meanwhile goes back
     /// to, also when the server had cleared it already.
     func testAChangeRefusedAfterARepeatedClearGoesBackToThePreset() async throws {

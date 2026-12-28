@@ -613,6 +613,9 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
     private var refusedSubtitlePlaceChange = false
     /// Whether the server refused a preset that was to replace the place.
     private var refusedSubtitlePreset = false
+    /// The subtitle style the server holds for the profile and as this
+    /// device's own, as far as known: what a refused preset goes back to.
+    private var storedSubtitleStyles: [PlayerSettingWriteScope: SettingJSONValue] = [:]
 
     private let debounce: Duration
     private let retryPolicy: RetryPolicy
@@ -898,6 +901,7 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
         storedSubtitlePlace = .null
         refusedSubtitlePlaceChange = false
         refusedSubtitlePreset = false
+        storedSubtitleStyles.removeAll()
         debounceTask?.cancel()
         debounceTask = nil
         debounceGeneration &+= 1
@@ -987,11 +991,41 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
         }
     }
 
-    /// True once after the server refused a preset.
-    func takeRefusedSubtitlePreset() -> Bool {
+    /// The same for the subtitle style, by the scope that holds it.
+    func noteSubtitleStyles(_ styles: [PlayerSettingWriteScope: SettingJSONValue]) {
         lock.withLock {
-            defer { refusedSubtitlePreset = false }
-            return refusedSubtitlePreset
+            transitionScopeIfNeededLocked(to: journal?.scopeIdentifier)
+            guard !refusedSubtitlePreset, !owesSubtitleStyleLocked() else { return }
+            storedSubtitleStyles = styles
+        }
+    }
+
+    /// The server answered with the style that wins on this device.
+    func confirmSubtitleStyle(
+        _ style: SettingJSONValue, scope: PlayerSettingWriteScope, ifSettingsWriteRevision revision: UInt64
+    ) {
+        lock.withLock {
+            guard revision == settingsWriteGeneration else { return }
+            storedSubtitleStyles[.profileDevice] = nil
+            storedSubtitleStyles[scope] = style
+        }
+    }
+
+    /// The styles whose presets to go back to, once, after the server refused
+    /// a preset. Nil while a newer style is on its way.
+    func takeRefusedSubtitlePreset() -> [PlayerSettingWriteScope: SettingJSONValue]? {
+        lock.withLock {
+            guard refusedSubtitlePreset, activeJournalScope == journal?.scopeIdentifier,
+                  !owesSubtitleStyleLocked() else { return nil }
+            refusedSubtitlePreset = false
+            return storedSubtitleStyles
+        }
+    }
+
+    /// A clear of this device's own style brings no style. Caller must hold `lock`.
+    private func owesSubtitleStyleLocked() -> Bool {
+        unsettledLocked().contains {
+            $0.key == .playbackSubtitleAppearance && ($0.write.operation != .delete || $0.write.owedProfileValue != nil)
         }
     }
 
@@ -1008,7 +1042,15 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
             guard write.scopeIdentifier == activeJournalScope else { return }
             if let place { storedSubtitlePlace = place }
             refusedSubtitlePlaceChange = place == nil
-            if write.clearsSubtitlePlace { refusedSubtitlePreset = place == nil }
+            guard write.clearsSubtitlePlace else { return }
+            // Once the profile has the preset, only what follows it is refused.
+            refusedSubtitlePreset = place == nil && write.storedProfileValue == nil
+            // A switch back to the profile's style only took the clear over
+            // from the refused preset.
+            if refusedSubtitlePreset, let next = pending[.playbackSubtitleAppearance],
+               next.operation == .delete, next.owedProfileValue == nil {
+                pending[.playbackSubtitleAppearance]?.clearsSubtitlePlace = false
+            }
         }
     }
 
@@ -1125,6 +1167,7 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
             // An earlier refusal goes with a discarded change, or a later one
             // would go back past what the server holds now.
             if !owesSubtitlePlaceChangeLocked() { refusedSubtitlePlaceChange = false }
+            if !owesSubtitleStyleLocked() { refusedSubtitlePreset = false }
             persistLocked()
             return unsettledScopedValuesLocked()
         }
@@ -1487,6 +1530,14 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
                             settingsWriteGeneration &+= 1
                         }
                         failedInDrain.removeValue(forKey: key)
+                        if key == .playbackSubtitleAppearance, case .settled = outcome,
+                           write.scopeIdentifier == activeJournalScope {
+                            if case .set(let style) = write.operation, write.scope == .profileDevice {
+                                storedSubtitleStyles[.profileDevice] = style
+                            } else {
+                                storedSubtitleStyles[.profileDevice] = nil
+                            }
+                        }
                         journal?.retire(key, matching: write)
                     case .leftInOriginalJournal:
                         failedInDrain.removeValue(forKey: key)
@@ -1594,18 +1645,23 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
     /// device may have saved a newer value in between.
     ///
     /// One lock section, so an op queued meanwhile either sees the remainder
-    /// or has its owed copy of the stored value dropped here.
+    /// or has its owed copy of the stored value dropped here. `refused`: the
+    /// server did not take the value, and it is not owed either.
     private func acknowledgeProfileValue(
         _ key: SettingKey,
         _ profileValue: SettingJSONValue,
         of write: inout PendingSettingWrite,
-        leaving remainder: PendingSettingWrite?
+        leaving remainder: PendingSettingWrite?,
+        refused: Bool = false
     ) {
         let original = write
         if let remainder {
             write = remainder
         }
         lock.withLock {
+            if key == .playbackSubtitleAppearance, !refused, original.scopeIdentifier == activeJournalScope {
+                storedSubtitleStyles[.profile] = profileValue
+            }
             if inFlight[key] == original {
                 inFlight[key] = remainder
             }
@@ -1686,6 +1742,7 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
                         : nil
                 }
                 if let profileValue {
+                    var refused = false
                     do {
                         try await transport.putValue(key: key, scope: .profile, value: profileValue, profileId: write.profileId,
                                                      scopeIdentifier: write.scopeIdentifier)
@@ -1696,9 +1753,16 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
                         // the same write still goes.
                         log(key, "owed profile value refused: \(error)", kept: false)
                         lock.withLock { _ = refusedInDrain.insert(key) }
+                        refused = true
                     }
-                    let remainder = write.droppingOwedProfileValue()
-                    acknowledgeProfileValue(key, owed, of: &write, leaving: remainder)
+                    var remainder = write.droppingOwedProfileValue()
+                    if refused, write.clearsSubtitlePlace, write.operation == .delete {
+                        // The refused value was the preset the clear was for.
+                        recordSubtitlePlace(nil, for: write)
+                        remainder.clearsSubtitlePlace = false
+                        clearsPlaceLast = false
+                    }
+                    acknowledgeProfileValue(key, owed, of: &write, leaving: remainder, refused: refused)
                     if let journal, write.scopeIdentifier != journal.scopeIdentifier {
                         log(key, "settings scope changed after the owed profile value; the rest is owed by the original scope's journal", kept: true)
                         return .leftInOriginalJournal

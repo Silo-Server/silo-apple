@@ -1126,6 +1126,10 @@ final class PlayerSettings {
             if let place = gated[.subtitlePlace] {
                 flusher.confirmSubtitlePlace(place.value, ifSettingsWriteRevision: writesAtStart)
             }
+            if let style = effectiveByKey[.subtitleAppearance] {
+                flusher.confirmSubtitleStyle(style.value, scope: style.scope == .profileDevice ? .profileDevice : .profile,
+                                             ifSettingsWriteRevision: writesAtStart)
+            }
             let effective = overlaying(flusher.unsettledScopedValues(), on: effectiveByKey)
             // Check after the overlay: a write that settled during the read
             // may be absent from both the old answer and the queue.
@@ -1560,8 +1564,12 @@ final class PlayerSettings {
     }
 
     private func stageSubtitleAppearance(_ appearance: SubtitleAppearance, clearingPlace: Bool) {
+        let shownPreset = subtitleAppearance.position
+        prepareSubtitleStyleChange()
         ensureUnifiedSubtitleDeviceOverrideIfPartiallyActive()
-        let sanitized = appearance.sanitized()
+        var sanitized = appearance.sanitized()
+        // The edit started from what was shown, which may have been refused.
+        if sanitized.position == shownPreset { sanitized.position = subtitleAppearance.position }
         // A manual edit takes over from the system-matching source.
         subtitleMatchesSystemAppearance = false
         if subtitleUsesDeviceAppearanceOverride {
@@ -1621,31 +1629,42 @@ final class PlayerSettings {
     @MainActor
     private func prepareSubtitlePlaceChange(failure: LocalizedStringResource = .playerSubtitlesMoveSaveFailed) {
         // A refusal not yet handled belongs to the change before this one.
-        restoreRefusedSubtitlePlace()
+        restoreRefusedSubtitlePlacement()
         subtitlePlaceFailureMessage = failure
         flusher.noteSubtitlePlace(subtitlePlace.json)
     }
 
-    /// Puts subtitles back where the server has them. A newer change on its
-    /// way stands or falls by itself.
-    @MainActor
-    private func restoreRefusedSubtitlePlace() {
-        guard let stored = flusher.takeRefusedSubtitlePlace() else { return }
-        subtitlePlace = SubtitlePlace(json: stored)
+    /// Puts subtitles back where the server has them, and their preset. A
+    /// newer change on its way stands or falls by itself. True when only the
+    /// server knows for certain what it holds.
+    @discardableResult
+    private func restoreRefusedSubtitlePlacement() -> Bool {
+        let styles = flusher.takeRefusedSubtitlePreset()
+        let place = flusher.takeRefusedSubtitlePlace()
+        guard styles != nil || place != nil else { return false }
+        if let styles {
+            subtitlePlaceFailureMessage = .playerSubtitlesMoveSaveFailed
+            let presets = styles.compactMapValues { try? $0.decoded(as: SubtitleAppearance.self).position }
+            if let preset = presets[.profile] { inheritedSubtitleAppearance.position = preset }
+            if let preset = presets[.profileDevice] ?? presets[.profile] { deviceSubtitleAppearance.position = preset }
+        }
+        if let place { subtitlePlace = SubtitlePlace(json: place) }
         subtitlePlaceFailures += 1
+        return styles != nil
+            || subtitlePlaceFailureMessage.key == LocalizedStringResource.playerSubtitlesMoveClearFailed.key
     }
 
-    /// After a refused preset, or a refused clear that was to follow a stored
-    /// one, only the server knows which of the two it holds.
+    /// Before a new subtitle style: it must not start from a refused preset.
+    private func prepareSubtitleStyleChange() {
+        restoreRefusedSubtitlePlacement()
+        var styles: [PlayerSettingWriteScope: SubtitleAppearance] = [.profile: inheritedSubtitleAppearance]
+        if subtitleUsesDeviceAppearanceOverride { styles[.profileDevice] = deviceSubtitleAppearance }
+        flusher.noteSubtitleStyles(styles.compactMapValues { try? SettingJSONValue.encoding($0) })
+    }
+
     @MainActor
     private func undoRefusedSubtitlePlacement() async {
-        let presetRefused = flusher.takeRefusedSubtitlePreset()
-        if presetRefused { subtitlePlaceFailureMessage = .playerSubtitlesMoveSaveFailed }
-        let failures = subtitlePlaceFailures
-        restoreRefusedSubtitlePlace()
-        let clearRefused = subtitlePlaceFailures != failures
-            && subtitlePlaceFailureMessage.key == LocalizedStringResource.playerSubtitlesMoveClearFailed.key
-        if presetRefused || clearRefused { await refreshFromServer() }
+        if restoreRefusedSubtitlePlacement() { await refreshFromServer() }
     }
 
     @MainActor
@@ -1701,6 +1720,7 @@ final class PlayerSettings {
     ///   and `player.subtitle_sync_ms`, then reconciles from the server.
     @MainActor
     func setUnifiedSubtitleDeviceOverrideEnabled(_ enabled: Bool) async {
+        prepareSubtitleStyleChange()
         if enabled {
             let currentAppearance = subtitleAppearance.sanitized()
             deviceSubtitleAppearance = currentAppearance
