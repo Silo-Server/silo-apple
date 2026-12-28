@@ -1863,6 +1863,9 @@ extension DirectConnectionsTests {
 
         try play(on: model, over: .regular)
         XCTAssertEqual(model.mediaTransportChoice, .fixed(.regular), "a track change does not go back")
+        // Another version drops the plan before it asks for its own.
+        try play(on: model, over: .direct)
+        XCTAssertEqual(model.mediaTransportChoice, .fixed(.regular), "the choice is the title's, not the plan's")
     }
 
     /// The note holds with no Direct client, so it is forgotten without one.

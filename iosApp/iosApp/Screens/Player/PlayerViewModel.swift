@@ -12142,11 +12142,10 @@ class PlayerViewModel {
     /// The transport a start, or a replan the viewer asked for, may take
     /// (``PlaybackTransportChoice/forStart(watchParty:airPlayRoute:directOnly:channel:)``).
     /// A title that left the direct path because it kept stalling does not go
-    /// back for a track or quality change. One whose move got no plan still
-    /// plays on that path, and asks. Internal for tests.
+    /// back for another track, quality or version. One whose move got no plan
+    /// still plays on that path, and asks. Internal for tests.
     var mediaTransportChoice: PlaybackTransportChoice {
-        if leftStallingDirectPath, activePreparedProtocolV3?.route?.mediaTransport == .regular,
-           DirectConnections.shared.connectionPath != .directOnly { return .fixed(.regular) }
+        if staysOnRegularPath, DirectConnections.shared.connectionPath != .directOnly { return .fixed(.regular) }
         return .forStart(
             watchParty: isWatchPartyPlayback, airPlayRoute: airPlayRouteID() != nil,
             directOnly: DirectConnections.shared.connectionPath == .directOnly, channel: isLiveChannelPlayback)
@@ -12347,6 +12346,8 @@ class PlayerViewModel {
     /// does so once: where both paths stall, lowering the quality is what is
     /// left.
     @ObservationIgnored private var leftStallingDirectPath = false
+    /// That move got a plan on the regular path, which holds for the title.
+    @ObservationIgnored private var staysOnRegularPath = false
     /// The network the playing source was opened on (``BandwidthProbeNetwork/key``).
     @ObservationIgnored private var sourceNetworkKey: String?
     /// Settable for tests.
@@ -14479,6 +14480,7 @@ extension PlayerViewModel {
             endBufferingPlan()
             return
         }
+        if leftStallingDirectPath, v3.route?.mediaTransport == .regular { staysOnRegularPath = true }
         bufferingPlanRevision &+= 1
         let id = "\(bufferingPlanRevision):\(v3.plan.planId)"
         let entry = BufferingPlanEntry(
@@ -14558,6 +14560,7 @@ extension PlayerViewModel {
     private func resetBufferingQuality() {
         bufferingQuality.reset()
         leftStallingDirectPath = false
+        staysOnRegularPath = false
         pendingViewerQualityChange = nil
         heldStartDeadlineFailure = nil
         clearBufferingPlanState()
