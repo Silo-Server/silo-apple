@@ -46,8 +46,8 @@ actionable item can be a real focus target.
   consistent with the platform (scale, lift, highlight).
 - Keep the focused subtree mounted and structurally stable while moving focus.
 - A row or grid that binds its cards to one `@FocusState` runs its body on
-  every move. Wrap each card in `TVFocusContent`, as `MediaRow` and
-  `TVCatalogGrid` do, so only the cards losing and gaining focus are rebuilt.
+  every move. Wrap each card in `TVFocusContent`, as `MediaRow` does, so only
+  the cards losing and gaining focus are rebuilt.
   Pass it everything else the card reads from the row.
 - Attach `onMoveCommand` only at intentional boundaries, and never as the only
   route across one. A Siri Remote touch-surface swipe that finds no native
@@ -76,7 +76,7 @@ actionable item can be a real focus target.
 
 Good local examples:
 
-- `TVCatalogGrid`
+- `TVCatalogGrid` (see "The Card Grid")
 - `TVLibraryCollectionsView`
 - `TVRootDropdown`
 - `TVProfileDropdown`
@@ -404,6 +404,32 @@ An arrow held through all of them must not end in the controls or the top bar.
 Near the first row read, and only while the rows above are being read,
 everything above the list is disabled (`LiveTVStore.holdsUp`), the view switch
 with it, so Back leads straight to the bar.
+
+## The Card Grid
+
+`TVCatalogGrid` stands on `TVCardGrid`, a collection view for the same reason as
+the guide's. A page can hold thousands of titles, and a lazy stack also keeps a
+focusable placeholder for every row it has unloaded, which made Up slower the
+further down it was pressed.
+
+The page scrolls the grid. The grid is as tall as all its rows, and its list
+covers the rows on screen and one more on each side. The list offers its cells
+as a plain view would, so a held arrow goes to the page.
+
+A cell is as large as the card's artwork and draws the caption below itself. The
+page rests by the frame of what has focus, so a larger cell would move every
+resting place. `TVMediaCardFace` draws the card, for the cells and for
+`TVMediaCard`, which is the same card as a button.
+
+- Up goes through a focus guide between two rows. The top bar can be nearer than
+  the card above.
+- Down from a column that a short last row leaves empty goes to its last card.
+- The first row of `TVCatalogGrid` is a SwiftUI row above the grid. Focus enters
+  through it, and Up into it takes the page back to its top.
+- That row and the grid pass focus on by column. SwiftUI reports the wrong place
+  for cards that reach into the page's margin, as they do in Search.
+- The cell times Select itself. A collection view drops a press held for more
+  than about 0.4 seconds, and the menu opens at 0.5.
 
 ## Status Over a Picture
 

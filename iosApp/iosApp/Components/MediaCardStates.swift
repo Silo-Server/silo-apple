@@ -14,7 +14,6 @@ final class MediaCardState {
     }
 }
 
-#if !os(tvOS)
 /// The state of every card in one list, by title. A lazy grid drops a card
 /// that is far off screen and the card's own `@State` with it; a card built
 /// again gets the same object back, with a change still being saved or a
@@ -79,4 +78,3 @@ extension View {
         }
     }
 }
-#endif

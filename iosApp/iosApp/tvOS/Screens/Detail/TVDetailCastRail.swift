@@ -16,18 +16,24 @@ struct TVDetailCastRail: View {
     private let cardSpacing: CGFloat = 60
     private let maxEntries = 24
     @FocusState private var focusedCastId: String?
+    @State private var cardInputs = TVFocusInputs()
+    @State private var tap = TVLatestAction()
 
     var body: some View {
+        let _ = tap.perform = onTap
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(spacing: cardSpacing) {
                 // By position: one person can hold several credits under one
                 // person ID, and duplicate IDs break the lazy stack and focus.
                 ForEach(Array(cast.prefix(maxEntries).enumerated()), id: \.offset) { index, member in
-                    TVCastCard(
-                        member: member,
-                        photoSize: Self.photoSize,
-                        onTap: onTap
-                    )
+                    TVFocusContent(inputs: cardInputs, context: member) {
+                        TVCastCard(
+                            member: member,
+                            photoSize: Self.photoSize,
+                            onTap: { [tap] in tap.perform($0) }
+                        )
+                    }
+                    .equatable()
                     .focused($focusedCastId, equals: String(index))
                 }
             }
