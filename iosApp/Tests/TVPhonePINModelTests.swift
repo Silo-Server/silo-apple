@@ -183,12 +183,35 @@ final class TVPhonePINModelTests: XCTestCase {
         XCTAssertNil(announcer.current, "a closed prompt stays quiet")
     }
 
-    func testNoAnnouncementWithoutAServerIdentity() async throws {
+    func testNoAnnouncementUntilTheServerIsIdentified() async throws {
         api.identity = nil
         let model = start()
         try await waitUntil("the code") { model.link != nil }
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertNil(announcer.current)
+        api.identity = "srv-1"
+        try await waitUntil("the announcement") { self.announcer.current == "r1 srv-1" }
+    }
+
+    func testAnUnreachableServerIsAskedAgain() async throws {
+        api.available = nil
+        let model = start()
+        try await Task.sleep(for: .milliseconds(60))
+        XCTAssertFalse(model.isOffered)
+        XCTAssertEqual(api.started.values, [])
+        api.available = true
+        try await waitUntil("the code") { model.link != nil }
+    }
+
+    /// The session may be renewed later, so the code stays.
+    func testAFailedRenewalKeepsTheCode() async throws {
+        let model = start()
+        try await waitUntil("the code") { model.link != nil }
+        api.answer(.failure(APIv2Error.httpStatus(401)))
+        let polls = api.polls.values.count
+        try await waitUntil("more polls") { self.api.polls.values.count > polls + 3 }
+        XCTAssertEqual(model.link, "https://tv.example/unlock#secret-1")
+        XCTAssertEqual(api.started.values, ["r1"])
     }
 
     func testSecretsStayOutOfTheDiagnosticsLog() async throws {
@@ -220,7 +243,7 @@ private final class FakeAnnouncer: PINRequestAnnouncing {
 }
 
 private final class FakeRequests: TVPhonePINRequesting, @unchecked Sendable {
-    var available = true
+    var available: Bool? = true
     var identity: String? = "srv-1"
     var startError: (any Error)?
     var startGate: StubURLProtocol.Gate?
@@ -238,7 +261,7 @@ private final class FakeRequests: TVPhonePINRequesting, @unchecked Sendable {
 
     func answer(_ state: Result<PINRequestState, any Error>) { lock.withLock { self.state = state } }
 
-    func isAvailable() async -> Bool { available }
+    func isAvailable() async -> Bool? { available }
     func serverIdentity() async -> String? { identity }
 
     func start(profileId: String) async throws -> TVPhonePINRequest {

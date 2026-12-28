@@ -5,8 +5,9 @@ import Foundation
 /// account it was started for: once another one is in use, a poll throws
 /// `HTTPError.requestIdentityChanged`.
 protocol TVPhonePINRequesting: Sendable {
-    /// Whether the active server takes PINs from a phone.
-    func isAvailable() async -> Bool
+    /// Whether the active server takes PINs from a phone; nil when it
+    /// couldn't be asked.
+    func isAvailable() async -> Bool?
     func start(profileId: String) async throws -> TVPhonePINRequest
     func poll(_ request: TVPhonePINRequest) async throws -> PINRequestState
     /// Best effort; never waited for.
@@ -23,10 +24,18 @@ struct TVPhonePINRequest: Sendable {
 struct LiveTVPhonePINAPI: TVPhonePINRequesting {
     private struct Capability: Decodable { let state: String }
 
-    func isAvailable() async -> Bool {
-        let capability: Capability? = try? await HTTPClient.shared.getUnauthenticatedFromActiveServer(
-            "/api/v2/pin-requests/capability", quietStatuses: [404])
-        return capability?.state == "available"
+    func isAvailable() async -> Bool? {
+        do {
+            let capability: Capability = try await HTTPClient.shared.getUnauthenticatedFromActiveServer(
+                "/api/v2/pin-requests/capability", quietStatuses: [404])
+            return capability.state == "available"
+        } catch HTTPError.http(let status, _) where status < 500 {
+            return false
+        } catch is DecodingError {
+            return false
+        } catch {
+            return nil
+        }
     }
 
     func start(profileId: String) async throws -> TVPhonePINRequest {
@@ -93,7 +102,8 @@ final class TVPhonePINModel {
     private let api: any TVPhonePINRequesting
     private let announcer: any PINRequestAnnouncing
     private let timing: Timing
-    private var announced: (requestID: String, serverIdentity: String)?
+    private var requestID: String?
+    private var serverIdentity: String?
     private var quietTask: Task<Void, Never>?
 
     init(api: any TVPhonePINRequesting = LiveTVPhonePINAPI(), announcer: (any PINRequestAnnouncing)? = nil,
@@ -107,12 +117,18 @@ final class TVPhonePINModel {
     ///   or answers false while a PIN typed on the TV is being checked. That
     ///   one wins if it is right; if not, the approval still counts.
     func run(profileId: String, onApproved: @escaping @MainActor (String) -> Bool) async {
-        let isAvailable = await api.isAvailable()
-        guard !Task.isCancelled else { return }
-        isOffered = isAvailable
-        guard isAvailable else { return }
-        let identity = await api.serverIdentity()
         var retry = timing.retry
+        var isAvailable = await api.isAvailable()
+        while isAvailable == nil, !Task.isCancelled {
+            await pause(&retry)
+            isAvailable = await api.isAvailable()
+        }
+        guard !Task.isCancelled else { return }
+        isOffered = isAvailable == true
+        guard isOffered else { return }
+        let identification = Task { await identifyServer() }
+        defer { identification.cancel() }
+        retry = timing.retry
         while !Task.isCancelled {
             let request: TVPhonePINRequest
             do {
@@ -121,11 +137,10 @@ final class TVPhonePINModel {
             } catch {
                 guard !Task.isCancelled else { return }
                 guard Self.isPassing(error) else { return isOffered = false }
-                try? await Task.sleep(for: retry)
-                retry = min(retry * 2, timing.retryLimit)
+                await pause(&retry)
                 continue
             }
-            show(request.started, identity: identity)
+            show(request.started)
             let outcome = await follow(request, onApproved: onApproved)
             endAnnouncement()
             if outcome != .gone { withdraw(request) }
@@ -142,11 +157,11 @@ final class TVPhonePINModel {
     func keyPressed() {
         announcer.stop()
         quietTask?.cancel()
-        guard let announced else { return }
+        guard let requestID, let serverIdentity else { return }
         quietTask = Task { [announcer, quiet = timing.quiet] in
             try? await Task.sleep(for: quiet)
             guard !Task.isCancelled else { return }
-            announcer.announce(requestID: announced.requestID, serverIdentity: announced.serverIdentity)
+            announcer.announce(requestID: requestID, serverIdentity: serverIdentity)
         }
     }
 
@@ -203,14 +218,34 @@ final class TVPhonePINModel {
         return .ended
     }
 
-    private func show(_ started: PINRequestStarted, identity: String?) {
+    private func pause(_ retry: inout Duration) async {
+        try? await Task.sleep(for: retry)
+        retry = min(retry * 2, timing.retryLimit)
+    }
+
+    /// Phones match the TV by the identity: without one it stays quiet, and
+    /// asks again.
+    private func identifyServer() async {
+        serverIdentity = nil
+        var retry = timing.retry
+        while !Task.isCancelled {
+            if let identity = await api.serverIdentity() {
+                guard !Task.isCancelled else { return }
+                serverIdentity = identity
+                return keyPressed()
+            }
+            await pause(&retry)
+        }
+    }
+
+    private func show(_ started: PINRequestStarted) {
         link = started.verificationUri
-        announced = identity.map { (started.id, $0) }
+        requestID = started.id
         keyPressed()
     }
 
     private func endAnnouncement() {
-        announced = nil
+        requestID = nil
         quietTask?.cancel()
         announcer.stop()
     }
@@ -232,9 +267,10 @@ final class TVPhonePINModel {
     }
 
     /// Whether the same call may succeed later: no answer, a busy server or
-    /// one in trouble. A refusal, or another account in use, is final.
+    /// one in trouble, or a session that couldn't be renewed just now. A
+    /// refusal, or another account in use, is final.
     private static func isPassing(_ error: any Error) -> Bool {
-        if let status = status(of: error) { return status == 408 || status == 429 || status >= 500 }
+        if let status = status(of: error) { return status == 401 || status == 408 || status == 429 || status >= 500 }
         switch error {
         case HTTPError.requestIdentityChanged, HTTPError.authorityChanged, APIv2Error.serverUpdateRequired,
              APIv2Error.jellyfinCompatEndpoint, is DecodingError: return false

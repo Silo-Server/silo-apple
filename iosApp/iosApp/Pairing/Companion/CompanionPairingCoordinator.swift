@@ -308,6 +308,11 @@ final class CompanionPairingCoordinator {
                 await conclude(.error(AppLanguage.string(.pairingErrorUpdateBoth)), goodbye: .cancel(reason: "version_unsupported"))
                 return
             }
+            // A TV at its PIN prompt is signed in and takes no servers.
+            guard receiverState != .pin else {
+                await conclude(.error(AppLanguage.string(.pairingErrorCouldntReachTv(tvName))), goodbye: .cancel(reason: "state_changed"))
+                return
+            }
             if let fixedServer {
                 // A sign-in TV: push only the server it asked for.
                 guard receiverState == .login else {

@@ -22,24 +22,33 @@ final class PhonePINOfferModel {
 
     private let api: any PhonePINChecking
     private let accounts: @MainActor (ServerEntry) async -> [CompanionAccountOption]
+    private let identify: (String) async -> ServerIdentityProbeResult
     private let recheck: Duration
-    private let grace: Duration
-    /// Requests the person answered or put off.
+    /// Requests the person answered or put off, and those that are over.
     private var dismissed: Set<String> = []
+    /// Asks a server answered no to, so that they aren't repeated.
+    private var refused: Set<Ask> = []
+    /// What saved servers without a recorded identity said theirs is; empty
+    /// for a server too old to have one.
+    private var identities: [String: String] = [:]
+
+    private struct Ask: Hashable {
+        let requestID: String
+        let account: CompanionAccountChoice
+    }
 
     /// Bounds on what one device on the network can make this one ask.
     private static let maxTVs = 4
     private static let maxAccounts = 8
-    /// Rounds of asking before an announcement nobody here can answer rests.
-    private static let maxRounds = 3
 
     init(api: any PhonePINChecking = PhonePINAPI(),
          accounts: @escaping @MainActor (ServerEntry) async -> [CompanionAccountOption] = CompanionPairingCoordinator.accountOptions,
-         recheck: Duration = .seconds(5), grace: Duration = .seconds(5)) {
+         identify: @escaping (String) async -> ServerIdentityProbeResult = { await ServerIdentityResolver().probeIdentity(serverURL: $0) },
+         recheck: Duration = .seconds(5)) {
         self.api = api
         self.accounts = accounts
+        self.identify = identify
         self.recheck = recheck
-        self.grace = grace
     }
 
     /// "Not Now", or the keypad opened: this request gets no card again.
@@ -48,17 +57,11 @@ final class PhonePINOfferModel {
         if self.offer == offer { self.offer = nil }
     }
 
-    /// Runs until cancelled. Start it again when the announcements or the
-    /// signed-in servers change.
+    /// Runs until cancelled, or until every announcement is decided. Start
+    /// it again when the announcements or the signed-in servers change.
     func follow(_ found: [DiscoveredTV], servers: [ServerEntry]) async {
         let waiting = found.filter { $0.state == .pin }.prefix(Self.maxTVs)
-        if let shown = offer, !waiting.contains(where: { $0.requestID == shown.requestID }) {
-            // Bonjour drops a record now and then.
-            try? await Task.sleep(for: grace)
-            guard !Task.isCancelled else { return }
-            if offer == shown { offer = nil }
-        }
-        var rounds = 0
+        if let shown = offer, !waiting.contains(where: { $0.requestID == shown.requestID }) { offer = nil }
         while !Task.isCancelled, !waiting.isEmpty {
             if let shown = offer {
                 if await hasEnded(shown), !Task.isCancelled, offer == shown {
@@ -66,31 +69,74 @@ final class PhonePINOfferModel {
                     continue
                 }
             } else {
-                for tv in waiting {
-                    guard let match = await match(tv, servers: servers) else { continue }
+                var isDecided = true
+                for tv in waiting where offer == nil {
+                    let answer = await match(tv, servers: servers)
                     guard !Task.isCancelled else { return }
-                    offer = match
-                    break
+                    switch answer {
+                    case .offer(let match): offer = match
+                    case .none: break
+                    case .unknown: isDecided = false
+                    }
                 }
-                rounds = offer == nil ? rounds + 1 : 0
-                guard rounds < Self.maxRounds else { return }
+                guard offer != nil || !isDecided else { return }
             }
             try? await Task.sleep(for: recheck)
         }
     }
 
-    private func match(_ tv: DiscoveredTV, servers: [ServerEntry]) async -> PhonePINOffer? {
-        guard let id = tv.requestID, !dismissed.contains(id),
-              let identity = ServerIdentity.usable(tv.serverIdentity) else { return nil }
-        for server in servers where server.verifiedServerId == identity {
-            for account in await accounts(server).filter({ !$0.needsSignIn }).prefix(Self.maxAccounts) {
-                guard !Task.isCancelled else { return nil }
-                let summary = try? await api.summary(serverURL: server.url, target: .request(id: id, account: account.id))
-                guard let summary, summary.status == "pending", !dismissed.contains(id) else { continue }
-                return PhonePINOffer(requestID: id, serverURL: server.url, account: account.id, summary: summary)
+    private enum Match {
+        case offer(PhonePINOffer)
+        case none
+        /// A server or an account couldn't be asked: worth asking again.
+        case unknown
+    }
+
+    private func match(_ tv: DiscoveredTV, servers: [ServerEntry]) async -> Match {
+        guard let id = tv.requestID, let wanted = ServerIdentity.usable(tv.serverIdentity) else { return .none }
+        var isDecided = true
+        for server in servers {
+            guard !dismissed.contains(id), !Task.isCancelled else { return .none }
+            guard let identity = await identity(of: server) else {
+                isDecided = false
+                continue
+            }
+            guard identity == wanted else { continue }
+            for account in await accounts(server).prefix(Self.maxAccounts) {
+                let ask = Ask(requestID: id, account: account.id)
+                guard !refused.contains(ask) else { continue }
+                guard !account.needsSignIn else {
+                    isDecided = false
+                    continue
+                }
+                do {
+                    let summary = try await api.summary(serverURL: server.url, target: .request(id: id, account: account.id))
+                    guard !dismissed.contains(id) else { return .none }
+                    guard summary.status == "pending" else {
+                        dismissed.insert(id)
+                        return .none
+                    }
+                    return .offer(PhonePINOffer(requestID: id, serverURL: server.url, account: account.id, summary: summary))
+                } catch PhonePINAPI.Failure.ended {
+                    refused.insert(ask)
+                } catch {
+                    guard !Task.isCancelled else { return .none }
+                    isDecided = false
+                }
             }
         }
-        return nil
+        return isDecided ? .none : .unknown
+    }
+
+    /// Nil while the server can't say; empty for one that never will.
+    private func identity(of server: ServerEntry) async -> String? {
+        if let known = server.verifiedServerId ?? identities[server.id] { return known }
+        switch await identify(server.url) {
+        case .identity(let identity): identities[server.id] = identity
+        case .unsupportedServer: identities[server.id] = ""
+        case .unreachable: return nil
+        }
+        return identities[server.id]
     }
 
     /// Only the server's word ends an offer; a lost answer doesn't.

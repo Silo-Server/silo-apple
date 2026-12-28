@@ -133,6 +133,19 @@ final class PhonePINTests: XCTestCase {
         }
     }
 
+    func testNothingIsSentWithoutARenewedSession() async {
+        let stub = StubURLProtocol.Handler()
+        stub.route(StubURLProtocol.any) { _ in .json(#"{"valid":true,"status":"approved"}"#) }
+        let api = PhonePINAPI(session: stub.makeSession()) { _ in nil }
+        do {
+            _ = try await api.verify(serverURL: "https://tv.example", target: .request(id: Self.requestID, account: account), pin: "1234")
+            XCTFail("there is no session to ask with")
+        } catch {
+            XCTAssertEqual(error as? PhonePINAPI.Failure, .unavailable)
+        }
+        XCTAssertEqual(stub.requests.count, 0)
+    }
+
     #if os(iOS)
     // MARK: Keypad
 
@@ -229,8 +242,9 @@ final class PhonePINTests: XCTestCase {
         CompanionAccountOption(serverId: "s", localAccountId: name, username: name, needsSignIn: needsSignIn, isInUse: false)
     }
 
-    private func offers(_ api: FakePhonePINAPI, accounts: [CompanionAccountOption]) -> PhonePINOfferModel {
-        PhonePINOfferModel(api: api, accounts: { _ in accounts }, recheck: .milliseconds(20), grace: .milliseconds(20))
+    private func offers(_ api: FakePhonePINAPI, accounts: [CompanionAccountOption],
+                        identify: @escaping (String) async -> ServerIdentityProbeResult = { _ in .unreachable }) -> PhonePINOfferModel {
+        PhonePINOfferModel(api: api, accounts: { _ in accounts }, identify: identify, recheck: .milliseconds(20))
     }
 
     func testCardComesFromTheAccountTheServerConfirms() async throws {
@@ -262,7 +276,8 @@ final class PhonePINTests: XCTestCase {
         var model = offers(api, accounts: [option("a")])
         await model.follow([tv()], servers: servers)
         XCTAssertNil(model.offer)
-        XCTAssertLessThanOrEqual(api.asked.values.count, 3, "asking is bounded")
+        await model.follow([tv()], servers: servers)
+        XCTAssertEqual(api.asked.values.count, 1, "the server's no is not asked for again")
 
         api.owner = nil
         api.summary = .success(.init(status: "approved", profileName: "Alex", deviceName: "TV"))
@@ -300,6 +315,45 @@ final class PhonePINTests: XCTestCase {
         await model.follow([], servers: servers)
         XCTAssertNil(model.offer)
     }
+
+    /// No answer isn't a no: the server or the session may come back.
+    func testUnknownAnswersAreAskedForAgain() async throws {
+        let api = FakePhonePINAPI()
+        api.summary = .failure(PhonePINAPI.Failure.unavailable)
+        let identities = Recorder<ServerIdentityProbeResult>()
+        identities.add(.unreachable)
+        let probes = Recorder<String>()
+        let model = offers(api, accounts: [option("a")]) { probes.add($0); return identities.values.last! }
+        let following = Task { await model.follow([tv()], servers: [server("https://tv.example", identity: nil)]) }
+        defer { following.cancel() }
+        try await waitUntil("a second probe") { probes.values.count >= 2 }
+        XCTAssertEqual(api.asked.values, [])
+        identities.add(.identity("srv-1"))
+        try await waitUntil("a second summary") { api.asked.values.count >= 2 }
+        XCTAssertNil(model.offer)
+        api.summary = .success(FakePhonePINAPI.pending)
+        try await waitUntil("the card") { model.offer != nil }
+    }
+
+    /// The announcement is what holds the card up, whatever else is asked.
+    func testCardGoesWithItsAnnouncementWhileAnotherLookupHangs() async throws {
+        let api = FakePhonePINAPI()
+        let model = offers(api, accounts: [option("a")])
+        let servers = [server("https://tv.example", identity: "srv-1")]
+        let following = Task { await model.follow([tv()], servers: servers) }
+        try await waitUntil("the card") { model.offer != nil }
+        following.cancel()
+        await following.value
+        let gate = StubURLProtocol.Gate()
+        api.gate = gate
+        let next = Task { await model.follow([tv("1b9c1c9e-6a77-4d0a-9d55-1d2f3a4b5c6d")], servers: servers) }
+        try await waitUntil("the other lookup") { await gate.waiterCount == 1 }
+        XCTAssertNil(model.offer)
+        next.cancel()
+        await gate.open()
+        await next.value
+        XCTAssertNil(model.offer)
+    }
     #endif
 }
 
@@ -318,12 +372,14 @@ private final class FakePhonePINAPI: PhonePINChecking, @unchecked Sendable {
     var checks: [Result<PINRequestCheck, any Error>] = []
     /// The only account the request belongs to; nil for any.
     var owner: String?
+    var gate: StubURLProtocol.Gate?
     let pins = Recorder<String>()
     let asked = Recorder<String>()
 
     func summary(serverURL: String, target: PhonePINTarget) async throws -> PINRequestSummary {
         if case .request(_, let account) = target {
             asked.add("\(serverURL) \(account.localAccountId ?? "")")
+            await gate?.wait()
             if let owner, owner != account.localAccountId { throw PhonePINAPI.Failure.ended }
         }
         return try summary.get()
