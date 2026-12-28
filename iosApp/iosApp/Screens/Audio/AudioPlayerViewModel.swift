@@ -2017,7 +2017,9 @@ final class AudioPlayerViewModel {
         if let scope, AccountScope.current != scope {
             throw CancellationError()
         }
-        if hasDownload { downloads.noteAudiobookAuthor(contentId: contentId, author: context.subtitle, in: scope) }
+        if hasDownload {
+            downloads.noteAudiobook(contentId: contentId, bookId: context.workId, author: context.subtitle, in: scope)
+        }
         if localIsNewer, let local = downloads.localProgress(forMediaItemId: contentId, in: scope) {
             return context.resuming(at: AudiobookProgress.playerStartPosition(local.position,
                                                                                totalDuration: context.totalDurationSeconds))

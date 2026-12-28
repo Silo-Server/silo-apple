@@ -1552,21 +1552,23 @@ final class DownloadManager {
         persist()
     }
 
-    /// Labels a downloaded book with its author, the row subtitle, from a
-    /// detail already in hand. A row imported from the registry (another
-    /// scope's download, or a create that adopted the registry's row) knows
-    /// only what the manifest says, which has no author.
-    func noteAudiobookAuthor(contentId: String, author: String?) {
-        noteAudiobookAuthor(contentId: contentId, author: author, in: AccountScope.current)
-    }
-
-    /// Scoped variant of `noteAudiobookAuthor(contentId:author:)`: only mutates
-    /// the loaded store when it still belongs to `scope`.
-    func noteAudiobookAuthor(contentId: String, author: String?, in scope: AccountScope?) {
-        guard let author, !author.isEmpty,
-              var record = record(forContentId: contentId, in: scope), record.isAudiobook,
-              record.subtitle != author else { return }
-        record.subtitle = author
+    /// Keeps what a detail already in hand says about a downloaded audiobook
+    /// and its manifest doesn't: the author, which is the row's subtitle, and
+    /// the book it is an edition of (`record(forPlayLink:)`). A row imported
+    /// from the registry knows neither, and one from before the server had
+    /// books doesn't know its book. What the detail leaves out stays.
+    /// Only mutates the loaded store when it belongs to `scope`.
+    func noteAudiobook(
+        contentId: String,
+        bookId: String?,
+        author: String?,
+        in scope: AccountScope? = AccountScope.current
+    ) {
+        guard var record = record(forContentId: contentId, in: scope), record.isAudiobook else { return }
+        let known = record
+        if let author, !author.isEmpty { record.subtitle = author }
+        if let bookId, !bookId.isEmpty { record.bookId = bookId }
+        guard record != known else { return }
         file.records[record.id] = record
         persist()
     }

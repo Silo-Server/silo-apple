@@ -81,11 +81,15 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
         #else
         .downloadActionsHost(downloads, target: downloadTarget)
         #endif
-        // A downloaded book imported from the registry has no author on its
-        // row until a detail names one.
+        // A download can lack its author and its book until a detail names
+        // them. The recording on this device need not be the one shown.
         .task(id: "\(detail.contentId)|\(isProvisional)") {
             guard !isProvisional else { return }
-            DownloadManager.shared.noteAudiobookAuthor(contentId: detail.contentId, author: presentation.playerSubtitle)
+            let downloads = DownloadManager.shared
+            downloads.noteAudiobook(contentId: detail.contentId, bookId: detail.workId, author: presentation.playerSubtitle)
+            for edition in editions?.editions ?? [] where edition.contentId != detail.contentId {
+                downloads.noteAudiobook(contentId: edition.contentId, bookId: detail.workId, author: nil)
+            }
         }
     }
 
