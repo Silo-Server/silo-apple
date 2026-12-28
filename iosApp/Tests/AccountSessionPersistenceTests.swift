@@ -567,7 +567,7 @@ final class AccountSessionPersistenceTests: XCTestCase {
         // The other server is too old for any request of this app.
         let service = try await LiveTVStreamService.connect(APIv2Client(
             http: h.http, tokenStore: h.store, isUpdateRequired: { await h.store.getActiveServerId() == "other" }))
-        let session = try await service.start("one", nil, "attempt")
+        let session = try await service.start("one", nil, "attempt", LiveTVForms())
 
         // The switch cuts the first short, and the second comes after it.
         h.stub.hold(path: "/api/v2/tv/sessions/s")
