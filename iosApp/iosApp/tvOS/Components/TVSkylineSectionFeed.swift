@@ -208,7 +208,8 @@ struct TVSkylineSectionFeed: View {
                 marqueeModel.setBackdropDeferred(phase != .idle)
             }
             .modifier(TVMenuEntryScroll(
-                request: lastAppliedRequest, isTopMenuFocused: isTopMenuFocused, heldRow: heldRow, onReady: claimEntryFocus
+                request: lastAppliedRequest, isTopMenuFocused: isTopMenuFocused, holdsRows: true, heldRow: heldRow,
+                onReady: claimEntryFocus
             ))
             .frame(width: proxy.size.width, height: visibleBandHeight, alignment: .topLeading)
             .clipped()

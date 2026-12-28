@@ -73,6 +73,8 @@ actionable item can be a real focus target.
   `TVSkylineSectionFeed.keepFocusedRow` does when a Live TV row reaches Home
   late. Only a page the viewer has just opened and not touched starts over on
   its new first card.
+  Pass `holdsRows` to `TVMenuEntryScroll` on such a page: without it, tvOS 26
+  can stop beside the held row or unload it, and focus goes to another card.
 
 Good local examples:
 

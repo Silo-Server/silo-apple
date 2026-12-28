@@ -36,17 +36,34 @@ struct TVHeldRow: Equatable {
 struct TVMenuEntryScroll: ViewModifier {
     let request: Int
     let isTopMenuFocused: Bool
+    /// The page can hold a row in place. The scroll view then keeps the row it
+    /// shows at the top there while the heights of new rows are still estimates.
+    /// tvOS 26 otherwise lands beside a held row, or unloads it with its focus.
+    let holdsRows: Bool
     /// Kept at the top when rows came or went above it.
-    var heldRow: TVHeldRow?
+    let heldRow: TVHeldRow?
     let onReady: (Int) -> Void
 
-    @State private var position = ScrollPosition(edge: .top)
+    @State private var position: ScrollPosition
     @State private var focusState = TVMenuEntryFocusState()
     @State private var isAtTop = false
 
+    init(
+        request: Int, isTopMenuFocused: Bool, holdsRows: Bool = false, heldRow: TVHeldRow? = nil,
+        onReady: @escaping (Int) -> Void
+    ) {
+        self.request = request
+        self.isTopMenuFocused = isTopMenuFocused
+        self.holdsRows = holdsRows
+        self.heldRow = heldRow
+        self.onReady = onReady
+        _position = State(initialValue: holdsRows
+            ? ScrollPosition(idType: String.self, edge: .top) : ScrollPosition(edge: .top))
+    }
+
     func body(content: Content) -> some View {
         content
-            .scrollPosition($position)
+            .scrollPosition($position, anchor: holdsRows ? .top : nil)
             .onScrollGeometryChange(for: Bool.self) { geometry in
                 geometry.contentOffset.y + geometry.contentInsets.top <= 1
             } action: { _, atTop in
