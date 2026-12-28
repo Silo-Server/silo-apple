@@ -670592,7 +670592,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Subtitles with their own built-in styling and image-based subtitles keep their original appearance."
+            "value" : "Subtitles with their own built-in styling keep their original appearance; image-based subtitles keep their authored fonts and colors but follow the size, position, and background settings."
           }
         },
         "es" : {
@@ -675823,248 +675823,488 @@
         }
       }
     },
-    "player.subtitles.move.defaultPlace" : {
-      "comment" : "Apple and Android apps. Current subtitle position when the viewer has not moved the subtitles. Value of the Position row and in subtitle settings summaries.",
+    "player.subtitles.move.clearFailed" : {
+      "comment" : "Apple and Android apps. Error message after choosing a subtitle position (Bottom, Lower third or Top): the choice was saved, but removing the place the subtitles were moved to on this device failed, so they stay there.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "bg" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "et" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "lt" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "lv" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Normal place"
+            "value" : "The position was saved, but these subtitles are still moved on this device. Try again."
+          }
+        }
+      }
+    },
+    "player.subtitles.move.deviceNote" : {
+      "comment" : "Apple and Android apps. Note under the controls for moving subtitles freely, in the player and in subtitle settings: the moved place is saved for one device, while the chosen position (Bottom, Lower third or Top) can apply to the whole profile.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moving subtitles only affects this device."
           }
         }
       }
     },
     "player.subtitles.move.down" : {
-      "comment" : "Apple and Android apps. Screen reader label of the down arrow button in the subtitle move mode, where the viewer moves the subtitle text on the picture, and of the button that lowers them in subtitle settings.",
+      "comment" : "Apple and Android apps. Screen reader label of the down arrow button in the subtitle move mode, where the viewer moves the subtitle text on the picture.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -676304,7 +676544,7 @@
       }
     },
     "player.subtitles.move.height" : {
-      "comment" : "Apple and Android apps. Subtitle settings: label of the stepper that raises or lowers the subtitles.",
+      "comment" : "Apple and Android apps. Subtitle settings and the player's subtitle appearance controls: label of the control that raises or lowers the subtitles. On Android TV also the title of its picker.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -676784,7 +677024,7 @@
       }
     },
     "player.subtitles.move.horizontal" : {
-      "comment" : "Apple and Android apps. Subtitle settings: label of the stepper that shifts the subtitles to the left or right.",
+      "comment" : "Apple and Android apps. Subtitle settings and the player's subtitle appearance controls: label of the control that shifts the subtitles to the left or right. On Android TV also the title of its picker.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -677024,7 +677264,7 @@
       }
     },
     "player.subtitles.move.left" : {
-      "comment" : "Apple and Android apps. Screen reader label of the left arrow button in the subtitle move mode, where the viewer moves the subtitle text on the picture, and of the button that shifts them left in subtitle settings.",
+      "comment" : "Apple and Android apps. Screen reader label of the left arrow button in the subtitle move mode, where the viewer moves the subtitle text on the picture.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -677259,12 +677499,252 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Move left"
+          }
+        }
+      }
+    },
+    "player.subtitles.move.moved" : {
+      "comment" : "Apple and Android apps. Value of the subtitle position choice (Bottom, Lower third or Top) while the viewer has moved the subtitles to another place, so none of the choices is selected.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Moved"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Moved"
           }
         }
       }
     },
     "player.subtitles.move.reset" : {
-      "comment" : "Apple and Android apps. Button in the subtitle move mode, where the viewer moves the subtitle text on the picture, in the player subtitle menu and in subtitle settings that puts the subtitles back in their normal place.",
+      "comment" : "Apple and Android apps. Button in the subtitle move mode, where the viewer moves the subtitle text on the picture, in the player subtitle menu and in subtitle settings. It undoes the move on this device, so the subtitles return to the chosen position (Bottom, Lower third or Top).",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -677499,12 +677979,252 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Reset position"
+          }
+        }
+      }
+    },
+    "player.subtitles.move.resetFailed" : {
+      "comment" : "Apple and Android apps. Error message when the Reset position button fails; the subtitles stay where they were moved.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Couldn’t reset the subtitle position."
           }
         }
       }
     },
     "player.subtitles.move.right" : {
-      "comment" : "Apple and Android apps. Screen reader label of the right arrow button in the subtitle move mode, where the viewer moves the subtitle text on the picture, and of the button that shifts them right in subtitle settings.",
+      "comment" : "Apple and Android apps. Screen reader label of the right arrow button in the subtitle move mode, where the viewer moves the subtitle text on the picture.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -677739,252 +678459,12 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Move right"
-          }
-        }
-      }
-    },
-    "player.subtitles.move.row" : {
-      "comment" : "Apple and Android apps. Row in the player subtitle menu that opens the subtitle move mode, where the viewer moves the subtitle text on the picture. Its value is the current height and left/right shift. Also labels the position in subtitle settings.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "bg" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "ca" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Position"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "et" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "fi" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "he" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "hr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "hu" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "lt" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "lv" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "ms" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "ro" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "sl" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Position"
           }
         }
       }
     },
     "player.subtitles.move.sample" : {
-      "comment" : "Apple and Android apps. Sample line drawn on the picture in the subtitle move mode, where the viewer moves the subtitle text on the picture when no subtitle is showing at that moment.",
+      "comment" : "Apple and Android apps. Sample line drawn on the picture while the viewer is moving the subtitles, shown when no subtitle is on screen at that moment.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -678224,247 +678704,247 @@
       }
     },
     "player.subtitles.move.saveFailed" : {
-      "comment" : "Apple and Android apps. Error message when saving a new subtitle position fails; the subtitles return to the last saved place.",
+      "comment" : "Apple and Android apps. Error message when saving a moved subtitle place or a chosen subtitle position (Bottom, Lower third or Top) fails; the subtitles return to where they were.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "bg" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "et" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "lt" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "lv" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Couldn't save the subtitle position."
+            "value" : "Couldn’t save the subtitle position."
           }
         }
       }
     },
     "player.subtitles.move.title" : {
-      "comment" : "Apple and Android apps. Title of the subtitle move mode, where the viewer moves the subtitle text on the picture.",
+      "comment" : "Apple and Android apps. Row in the player subtitle menu that opens the subtitle move mode, where the viewer moves the subtitle text on the picture, and the title of that mode. The row’s value is the current height and left/right shift, if the subtitles were moved.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -678943,248 +679423,728 @@
         }
       }
     },
-    "player.subtitles.move.unavailableOutput" : {
-      "comment" : "Apple and Android apps. Reason under the disabled Position row in the player subtitle menu: the screen or output now playing the video, such as AirPlay or picture in picture, draws the subtitles itself.",
+    "player.subtitles.move.unavailableImage" : {
+      "comment" : "Apple and Android apps. Reason under the disabled controls for moving subtitles freely: the selected subtitles are pictures (PGS, DVB, VobSub). The position choice (Bottom, Lower third or Top) still works for them.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "bg" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "et" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "lt" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "lv" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Can't move subtitles on this screen"
+            "value" : "Image subtitles can’t be moved freely. Choose a position instead."
+          }
+        }
+      }
+    },
+    "player.subtitles.move.unavailableLive" : {
+      "comment" : "Apple and Android apps. Reason under the disabled controls for moving subtitles freely while watching live TV. The position choice (Bottom, Lower third or Top) still works there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Live TV captions can’t be moved freely. Choose a position instead."
+          }
+        }
+      }
+    },
+    "player.subtitles.move.unavailableOutput" : {
+      "comment" : "Apple apps. Reason under the disabled Position row in the player subtitle menu: the screen or output now playing the video, such as AirPlay or picture in picture, draws the subtitles itself.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Can’t move subtitles on this screen"
           }
         }
       }
     },
     "player.subtitles.move.unavailableTrack" : {
-      "comment" : "Apple and Android apps. Reason under the disabled Position row in the player subtitle menu: the selected subtitle track, such as an image-based or burned-in one, cannot be moved.",
+      "comment" : "Apple and Android apps. Reason under the disabled controls for moving subtitles freely: the selected subtitle track is burned into the picture or sets its own place, so it cannot be moved.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -679424,7 +680384,7 @@
       }
     },
     "player.subtitles.move.up" : {
-      "comment" : "Apple and Android apps. Screen reader label of the up arrow button in the subtitle move mode, where the viewer moves the subtitle text on the picture, and of the button that raises them in subtitle settings.",
+      "comment" : "Apple and Android apps. Screen reader label of the up arrow button in the subtitle move mode, where the viewer moves the subtitle text on the picture.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -680139,6 +681099,486 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Height %1$lld, left %2$lld"
+          }
+        }
+      }
+    },
+    "player.subtitles.move.valueOnlyLeft" : {
+      "comment" : "Apple and Android apps. Current subtitle position when the text is only shifted left and its height still follows the chosen position. Shown in the player subtitle menu, the move bar and subtitle settings summaries. {steps}: how far left of the center, 1 to 20.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Left %1$lld"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Left %1$lld"
+          }
+        }
+      }
+    },
+    "player.subtitles.move.valueOnlyRight" : {
+      "comment" : "Apple and Android apps. Current subtitle position when the text is only shifted right and its height still follows the chosen position. Shown in the player subtitle menu, the move bar and subtitle settings summaries. {steps}: how far right of the center, 1 to 20.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Right %1$lld"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Right %1$lld"
           }
         }
       }
@@ -905546,7 +906986,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Subtitles with their own built-in styling and image-based subtitles keep their original appearance."
+            "value" : "Subtitles with their own built-in styling keep their original appearance; image-based subtitles keep their authored fonts and colors but follow the size, position, and background settings."
           }
         },
         "es" : {
