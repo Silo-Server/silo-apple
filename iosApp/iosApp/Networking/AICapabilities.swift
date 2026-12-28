@@ -26,6 +26,10 @@ final class AICapabilities {
     /// `GET /api/v2/subtitles/ai/quota`. Fetched on demand (when the subtitle
     /// menu opens), not as part of `refresh()`.
     private(set) var subtitleQuota: SubtitleAIQuota?
+    /// `GET /api/v2/capabilities/watch-companion`. Nil until fetched or after
+    /// `reset()`; a failed probe keeps the previous value. Never fetched on
+    /// the Mac, which has no Watch Companion yet.
+    private(set) var watchCompanion: WatchCompanionCapability?
 
     private let api: SiloAI
 
@@ -35,6 +39,8 @@ final class AICapabilities {
     /// sign-out / profile switch is discarded instead of repopulating the
     /// next account's capabilities.
     private var generation = 0
+    /// Counts the reads of `watchCompanion`, and the newest one that answered.
+    @ObservationIgnored private var companionReads = (sent: 0, answered: 0)
 
     init(api: SiloAI = .shared) {
         self.api = api
@@ -65,7 +71,7 @@ final class AICapabilities {
 
     // MARK: - Lifecycle
 
-    /// Fetch the two status probes concurrently. Each is independently
+    /// Fetch the status probes concurrently. Each is independently
     /// failure-tolerant, so one disabled feature never hides the other. A
     /// failed subtitle probe is not an answer: it keeps the previous value,
     /// and the next foreground or session refresh asks again.
@@ -73,7 +79,8 @@ final class AICapabilities {
         let gen = generation
         async let metadata = fetchMetadataStatus()
         async let subtitle = fetchSubtitleStatus()
-        let (meta, subs) = await (metadata, subtitle)
+        async let companion: Void = refreshWatchCompanion()
+        let (meta, subs, _) = await (metadata, subtitle, companion)
         // Discard if a reset (sign-out / profile switch) happened while the
         // probes were in flight — otherwise we'd repopulate the next
         // account's capabilities with the previous one's results.
@@ -84,6 +91,19 @@ final class AICapabilities {
             if self === Self.shared { SessionConfiguration.shared.record { $0.metadataSettings = meta.enabled } }
         }
         if let subs { subtitleStatus = subs }
+    }
+
+    /// Asks again what the Watch Companion offers. The admin can switch it at
+    /// any time and no event says so, so a title page and the player ask when
+    /// they open, and whoever is told that it is off does too.
+    func refreshWatchCompanion() async {
+        let gen = generation
+        companionReads.sent += 1
+        let read = companionReads.sent
+        guard let answer = await fetchWatchCompanion(), gen == generation, !Task.isCancelled,
+              read > companionReads.answered else { return }
+        companionReads.answered = read
+        if answer != watchCompanion { watchCompanion = answer }
     }
 
     /// Fetch the ASR quota on demand. Leaves the previous value in place
@@ -105,6 +125,7 @@ final class AICapabilities {
         metadataStatus = nil
         subtitleStatus = nil
         subtitleQuota = nil
+        watchCompanion = nil
     }
 
     // MARK: - Internals
@@ -115,5 +136,13 @@ final class AICapabilities {
 
     private func fetchSubtitleStatus() async -> SubtitleAIStatus? {
         try? await api.subtitleAIStatus()
+    }
+
+    private func fetchWatchCompanion() async -> WatchCompanionCapability? {
+        #if os(macOS)
+        nil
+        #else
+        try? await api.watchCompanionCapability()
+        #endif
     }
 }

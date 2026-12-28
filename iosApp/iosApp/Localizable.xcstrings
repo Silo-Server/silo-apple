@@ -1274930,241 +1274930,241 @@
       }
     },
     "watchCompanion.state.preparingHelp" : {
-      "comment" : "Phone, tablet and TV: second line under a heading such as Writing recap…, in the player's Watch Companion panel and the Catch Me Up panel, while a recap is being written.",
+      "comment" : "Phone, tablet and TV: second line under a heading such as Writing recap…, in the player's Watch Companion panel and the Catch Me Up panel, while a recap is being written. Most recaps finish in under a minute, though some take several, so say \"a few minutes\", not \"a moment\" or \"a minute\".",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "قد يستغرق ذلك حتى دقيقة واحدة. يمكنك الإغلاق والعودة لاحقًا."
+            "value" : "قد يستغرق ذلك بضع دقائق. يمكنك الإغلاق والعودة لاحقًا."
           }
         },
         "bg" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Това може да отнеме до минута. Можете да затворите панела и да се върнете."
+            "value" : "Това може да отнеме няколко минути. Можете да затворите панела и да се върнете."
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pot trigar fins a un minut. Pots tancar-ho i tornar més tard."
+            "value" : "Pot trigar uns quants minuts. Pots tancar-ho i tornar-hi."
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Může to trvat až minutu. Panel můžete zavřít a vrátit se později."
+            "value" : "Může to trvat několik minut. Panel můžete zavřít a vrátit se později."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Det kan tage op til et minut. Du kan lukke dette og komme tilbage."
+            "value" : "Det kan tage et par minutter. Du kan lukke dette og komme tilbage."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Das kann bis zu einer Minute dauern. Du kannst das schließen und später zurückkommen."
+            "value" : "Das kann einige Minuten dauern. Du kannst das schließen und später zurückkommen."
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Αυτό μπορεί να διαρκέσει έως ένα λεπτό. Μπορείτε να το κλείσετε και να επιστρέψετε."
+            "value" : "Αυτό μπορεί να διαρκέσει μερικά λεπτά. Μπορείτε να το κλείσετε και να επιστρέψετε."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This can take up to a minute. You can close this and come back."
+            "value" : "This can take a few minutes. You can close this and come back."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Esto puede tardar hasta un minuto. Puedes cerrarlo y volver más tarde."
+            "value" : "Esto puede tardar unos minutos. Puedes cerrarlo y volver más tarde."
           }
         },
         "et" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "See võib võtta kuni minuti. Võite selle sulgeda ja hiljem tagasi tulla."
+            "value" : "See võib võtta mõne minuti. Võite selle sulgeda ja hiljem tagasi tulla."
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tämä voi kestää enintään minuutin. Voit sulkea tämän ja palata myöhemmin."
+            "value" : "Tämä voi kestää muutaman minuutin. Voit sulkea tämän ja palata myöhemmin."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cela peut prendre jusqu’à une minute. Vous pouvez fermer ce panneau et revenir plus tard."
+            "value" : "Cela peut prendre quelques minutes. Vous pouvez fermer ce panneau et revenir plus tard."
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "התהליך עשוי להימשך עד דקה. אפשר לסגור את החלון ולחזור מאוחר יותר."
+            "value" : "התהליך עשוי להימשך כמה דקות. אפשר לסגור את החלון ולחזור מאוחר יותר."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "इसमें एक मिनट तक लग सकता है। आप इसे बंद करके बाद में वापस आ सकते हैं।"
+            "value" : "इसमें कुछ मिनट लग सकते हैं। चाहें तो इसे बंद करके बाद में वापस आएँ।"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "To može potrajati do jedne minute. Možete zatvoriti ovo i vratiti se kasnije."
+            "value" : "To može potrajati nekoliko minuta. Možete ovo zatvoriti i vratiti se kasnije."
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ez akár egy percig is eltarthat. Bezárhatja, és később visszatérhet."
+            "value" : "Ez akár néhány percig is eltarthat. Bezárhatja, és később visszatérhet."
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Proses ini dapat memakan waktu hingga satu menit. Anda dapat menutupnya dan kembali nanti."
+            "value" : "Proses ini dapat memakan waktu beberapa menit. Anda dapat menutupnya dan kembali nanti."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Può richiedere fino a un minuto. Puoi chiudere e tornare più tardi."
+            "value" : "Può richiedere qualche minuto. Puoi chiudere e tornare più tardi."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "最大1分ほどかかることがあります。閉じて後で戻ってくることもできます。"
+            "value" : "数分かかることがあります。閉じて後で戻ってくることもできます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "최대 1분 정도 걸릴 수 있어요. 창을 닫았다가 나중에 다시 와도 돼요."
+            "value" : "몇 분 정도 걸릴 수 있어요. 창을 닫았다가 나중에 다시 와도 돼요."
           }
         },
         "lt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tai gali užtrukti iki minutės. Galite tai uždaryti ir grįžti vėliau."
+            "value" : "Tai gali užtrukti kelias minutes. Galite uždaryti skydelį ir grįžti vėliau."
           }
         },
         "lv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tas var ilgt līdz minūtei. Varat to aizvērt un atgriezties vēlāk."
+            "value" : "Tas var ilgt dažas minūtes. Varat to aizvērt un atgriezties vēlāk."
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Proses ini boleh mengambil masa sehingga seminit. Anda boleh menutup panel ini dan kembali semula."
+            "value" : "Proses ini boleh mengambil masa beberapa minit. Anda boleh menutup panel ini dan kembali semula."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dette kan ta opptil ett minutt. Du kan lukke dette og komme tilbake."
+            "value" : "Dette kan ta noen minutter. Du kan lukke dette og komme tilbake."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dit kan tot een minuut duren. Je kunt dit sluiten en later terugkomen."
+            "value" : "Dit kan een paar minuten duren. Je kunt dit sluiten en later terugkomen."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "To może potrwać do minuty. Możesz zamknąć ten panel i wrócić później."
+            "value" : "To może potrwać kilka minut. Możesz zamknąć ten panel i wrócić później."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Isso pode levar até um minuto. Você pode fechar e voltar depois."
+            "value" : "Isso pode levar alguns minutos. Você pode fechar e voltar depois."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Isto pode demorar até um minuto. Pode fechar e voltar depois."
+            "value" : "Isto pode demorar alguns minutos. Pode fechar e voltar mais tarde."
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Poate dura până la un minut. Puteți închide panoul și reveni."
+            "value" : "Poate dura câteva minute. Puteți închide panoul și reveni."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Это может занять до минуты. Можете закрыть панель и вернуться позже."
+            "value" : "Это может занять несколько минут. Можете закрыть панель и вернуться позже."
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Môže to trvať až minútu. Môžete to zavrieť a vrátiť sa neskôr."
+            "value" : "Môže to trvať niekoľko minút. Môžete to zavrieť a vrátiť sa neskôr."
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "To lahko traja do minute. Ploščo lahko zaprete in se vrnete pozneje."
+            "value" : "To lahko traja nekaj minut. Ploščo lahko zaprete in se vrnete pozneje."
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Det kan ta upp till en minut. Du kan stänga det här och komma tillbaka."
+            "value" : "Det kan ta några minuter. Du kan stänga det här och komma tillbaka."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "อาจใช้เวลาถึง 1 นาที คุณปิดหน้านี้แล้วกลับมาใหม่ได้"
+            "value" : "อาจใช้เวลาสองสามนาที คุณปิดหน้านี้แล้วกลับมาใหม่ได้"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bu işlem bir dakika kadar sürebilir. Bu pencereyi kapatıp daha sonra geri dönebilirsiniz."
+            "value" : "Bu işlem birkaç dakika sürebilir. Bu paneli kapatıp daha sonra geri dönebilirsiniz."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Це може тривати до хвилини. Можете закрити це вікно й повернутися пізніше."
+            "value" : "Це може тривати кілька хвилин. Ви можете закрити цю панель і повернутися пізніше."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Quá trình này có thể mất tới một phút. Bạn có thể đóng và quay lại sau."
+            "value" : "Quá trình này có thể mất vài phút. Bạn có thể đóng bảng này và quay lại sau."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "这最多可能需要1分钟。你可以先关闭，稍后再回来。"
+            "value" : "这可能需要几分钟。你可以先关闭，稍后再回来。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "這最多可能需要一分鐘。你可以先關閉，稍後再回來。"
+            "value" : "這可能需要幾分鐘。你可以先關閉，稍後再回來。"
           }
         }
       }

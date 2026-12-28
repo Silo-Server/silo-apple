@@ -74,6 +74,7 @@ struct MovieDetailContent<BelowOverview: View>: View {
     @Environment(AppRouter.self) private var router
     @Environment(\.detailUsesDuoLandscapeCanvas) private var usesDuoLandscapeCanvas
     @Environment(SiloControlClient.self) private var siloControl: SiloControlClient?
+    @State private var catchMeUp = CatchMeUpPage()
     #endif
     /// The position the resume prompt offers; non-nil while it is shown.
     @State private var pendingResumePosition: Double?
@@ -121,6 +122,7 @@ struct MovieDetailContent<BelowOverview: View>: View {
             target: showsDownloadButton ? downloadTarget : nil,
             alertsStartFailure: usesDuoLandscapeCanvas
         )
+        .catchMeUpSheet(catchMeUp, title: catchMeUpTitle)
         #else
         .downloadActionsHost(downloads, target: showsDownloadButton ? downloadTarget : nil)
         #endif
@@ -432,6 +434,10 @@ struct MovieDetailContent<BelowOverview: View>: View {
     private var overflowMenuItems: some View {
         WatchPartyMenuButton(contentId: detail.contentId, title: detail.title, type: detail.type,
             fileId: watchPartyFileId, preview: WatchPartySelectedItem(previewing: detail))
+        #if os(iOS)
+        // Never the first row, so More keeps opening on the one it always had.
+        if WatchPartyEntry.isAvailable { catchMeUpItem }
+        #endif
         Button {
             #if os(iOS)
             if !hasDeferredRefitForCollectionSheet {
@@ -443,6 +449,9 @@ struct MovieDetailContent<BelowOverview: View>: View {
         } label: {
             Label(.collectionsAddToMenuAction, systemImage: "folder.badge.plus")
         }
+        #if os(iOS)
+        if !WatchPartyEntry.isAvailable { catchMeUpItem }
+        #endif
         if showsDownloadButton {
             Button {
                 downloads.showsOptions = true
@@ -461,6 +470,25 @@ struct MovieDetailContent<BelowOverview: View>: View {
         MetadataManageMenu(target: .from(detail: detail, libraryId: metadataLibrary))
         #endif
     }
+
+    #if os(iOS)
+    // MARK: - Catch Me Up
+
+    @ViewBuilder
+    private var catchMeUpItem: some View {
+        if catchMeUp.offers.offersInMore(catchMeUpTitle) {
+            CatchMeUpMenuButton { catchMeUp.open(catchMeUpSubject, play: handlePlayTap) }
+        }
+    }
+
+    private var catchMeUpSubject: CatchMeUpSubject { .init(movie: detail, version: effectiveVersion) }
+
+    /// Nil until the page knows its files, and for anything but a movie.
+    private var catchMeUpTitle: CatchMeUpOffers.Title? {
+        guard !isProvisional, SiloMediaType.isMovieLibrary(detail.type), effectiveVersion != nil else { return nil }
+        return .init(catchMeUpSubject, userData: detail.userData)
+    }
+    #endif
 
     // MARK: - Below the fold
 

@@ -99,7 +99,8 @@ same in every language:
 | `tab.home`, `tab.library.movies` | Apple TV's top bar. iOS names its tab bar items itself, so use `open` or their labels there. |
 | `card.<content id>` | Posters and episode cards |
 | `detail.play`, `detail.version`, `detail.audio`, `detail.subtitles`, `detail.watchlist`, `detail.more` | Title page |
-| `player.play-pause`, `player.skip-back`, `player.audio`, `player.subtitles`, `player.playback`, `player.close` | Player |
+| `player.play-pause`, `player.skip-back`, `player.audio`, `player.subtitles`, `player.catchUp`, `player.playback`, `player.close` | Player |
+| `companion.tab.previously`, `companion.tab.soFar`, `companion.tab.justSaid`, `companion.jump` | The player's Catch Up panel |
 | `settings.<page>`, then the title's catalog key, such as `settings.control.resolution`. A choice adds its value: `settings.bufferingQuality.title.never` | Settings |
 
 Give a new button one. Settings rows get theirs from the row component.

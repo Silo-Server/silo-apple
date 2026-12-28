@@ -153,9 +153,11 @@ struct TVPlayerTransportCluster: View {
                 )
             }
             ForEach(TVPlayerMenu.controls(for: viewModel), id: \.self) { menu in
+                // Catch Up goes by another name when the server writes no recaps.
+                let companion = menu == .catchUp ? viewModel.companionButton : nil
                 labeledButton(
-                    systemName: menu.symbol,
-                    title: menu.title,
+                    systemName: companion?.symbol ?? menu.symbol,
+                    title: companion?.title ?? menu.title,
                     focus: .menu(menu),
                     action: { onOpenHUD(menu) }
                 )

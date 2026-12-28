@@ -490,6 +490,7 @@ struct PlayerView: View {
         // Physical Play/Pause on the Siri remote always toggles playback
         // and brings the transport bar back.
         .onPlayPauseCommand {
+            viewModel.companion.viewerPressedKey()
             if let countdown = partyCountdown {
                 WatchPartySession.shared.advance(countdown, playNow: true)
             } else if viewModel.showNextUpScreen {
@@ -593,6 +594,7 @@ struct PlayerView: View {
         }
         #endif
         .modifier(RemotePlayerObserver(viewModel: viewModel))
+        .modifier(PlayerCompanionObserver(viewModel: viewModel))
         .onChange(of: viewModel.remoteDismissToken) { _, newValue in
             guard newValue != nil else { return }
             dismissPlayer()
