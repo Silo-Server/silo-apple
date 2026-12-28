@@ -13,6 +13,14 @@ struct CollectionDetailView: View {
 
     var body: some View {
         Group {
+            #if os(tvOS)
+            if viewModel.items.isEmpty, let error = viewModel.error {
+                ErrorView(state: error, onRetry: { Task { await viewModel.refresh(collectionId) } })
+                    .siloPageBackground()
+            } else {
+                tvContent.id(collectionId)
+            }
+            #else
             if !viewModel.items.isEmpty {
                 gridContent
             } else if let error = viewModel.error {
@@ -33,10 +41,13 @@ struct CollectionDetailView: View {
                     .frame(maxHeight: .infinity)
                 }
             }
+            #endif
         }
+        #if !os(tvOS)
         .siloPageBackground()
         .navigationTitle(title.map { Text($0) } ?? Text(.collectionsCollection))
         .siloNavigationTitleDisplayMode(.large)
+        #endif
         .task {
             await viewModel.open(collectionId)
         }
@@ -50,6 +61,37 @@ struct CollectionDetailView: View {
         .shuffleFailureAlert(shuffleLauncher)
     }
 
+    #if os(tvOS)
+    private var tvContent: some View {
+        TVCollectionPage(
+            title: title,
+            countText: CollectionCount.text(
+                loaded: viewModel.items.count, total: viewModel.total, hasMore: viewModel.hasMore, locale: locale
+            ),
+            items: viewModel.items,
+            isEmpty: viewModel.items.isEmpty && !viewModel.isLoading && !viewModel.hasMore,
+            emptySubtitle: AppLanguage.string(.collectionsEmptyItemsHint, locale: locale),
+            shuffle: ShuffleFeatureStore.shared.supports(.userCollection)
+                ? .init(isStarting: shuffleLauncher.isStarting) {
+                    shuffleLauncher.start(ShuffleScopeRequest(kind: .userCollection, id: collectionId), router: router)
+                }
+                : nil,
+            placement: CollectionPlacementModel(collectionId: collectionId, title: title, isUserCollection: true)
+        ) {
+            TVCatalogGrid(
+                items: viewModel.items,
+                isLoading: false,
+                hasMore: viewModel.hasMore,
+                onItemTap: { item in
+                    router.navigate(to: .itemDetail(browseItem: item))
+                },
+                onNearEnd: { _ in Task { await viewModel.loadMore() } },
+                cardWidth: TVCollectionLayout.cardWidth
+            )
+            NextPageRow(viewModel: viewModel)
+        }
+    }
+    #else
     private func actionBar(showsShuffle: Bool) -> some View {
         HStack(spacing: 12) {
             if showsShuffle && ShuffleFeatureStore.shared.supports(.userCollection) {
@@ -67,27 +109,12 @@ struct CollectionDetailView: View {
         }
         .padding(.horizontal, SiloTheme.padding)
         .padding(.top, SiloTheme.smallPadding)
-        #if os(tvOS)
-        // Up from any grid column reaches Shuffle & Pin to Home.
-        .focusSection()
-        #endif
     }
 
     private var gridContent: some View {
         ScrollView {
             actionBar(showsShuffle: true)
             VStack(alignment: .leading, spacing: 0) {
-                #if os(tvOS)
-                TVCatalogGrid(
-                    items: viewModel.items,
-                    isLoading: false,
-                    hasMore: viewModel.hasMore,
-                    onItemTap: { item in
-                        router.navigate(to: .itemDetail(browseItem: item))
-                    },
-                    onNearEnd: { _ in Task { await viewModel.loadMore() } }
-                )
-                #else
                 CatalogGrid(
                     items: viewModel.items,
                     isLoading: false,
@@ -98,12 +125,12 @@ struct CollectionDetailView: View {
                     },
                     onLoadMore: { Task { await viewModel.loadMore() } }
                 )
-                #endif
                 NextPageRow(viewModel: viewModel)
             }
             .padding(SiloTheme.padding)
         }
     }
+    #endif
 }
 
 /// The row under the grid: a spinner while its next page loads, Retry once

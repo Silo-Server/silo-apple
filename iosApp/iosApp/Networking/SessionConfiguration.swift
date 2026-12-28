@@ -311,7 +311,10 @@ final class SessionConfiguration {
         var spoilers: Bool { contains(.catalogHideUnwatchedEpisodeImages) || contains(.catalogHideUnwatchedEpisodeOverviews) }
         var seek: Bool { contains(.playerVideoSkipForwardSeconds) || contains(.playerVideoSkipBackSeconds)
             || contains(.playerAudiobookSkipForwardSeconds) || contains(.playerAudiobookSkipBackSeconds) }
-        var player: Bool { all || keys.contains { $0.rawValue.hasPrefix("playback.") || $0.rawValue.hasPrefix("player.") } }
+        var player: Bool {
+            all || !keys.isDisjoint(with: SettingKey.playerChannelSettings)
+                || keys.contains { $0.rawValue.hasPrefix("playback.") || $0.rawValue.hasPrefix("player.") }
+        }
     }
 
     private func apply(_ changes: Changes, stamp: UInt64, checkAccess: Bool) async {

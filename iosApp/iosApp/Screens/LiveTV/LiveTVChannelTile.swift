@@ -69,36 +69,34 @@ struct LiveTVChannelTile: View {
     var size: CGFloat = 36
 
     private static let neutral = Color(hex: "#2A2D34")
-    /// The logo that has loaded. Until one has, and when it cannot be
-    /// loaded, the tile shows the initials.
-    @State private var loadedLogo: String?
 
     var body: some View {
         let color = channel.tileColor
         let shape = RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
         ZStack {
-            let logo = channel.logoUrl.flatMap { $0.isEmpty ? nil : $0 }
-            let lightPlate = logo != nil && loadedLogo == logo && channel.logoTone == "dark"
-            shape.fill(lightPlate ? Color.white : (color?.fill ?? Self.neutral))
-            if logo == nil || loadedLogo != logo {
-                Text(verbatim: channel.monogram)
-                    .font(.system(size: size * 0.38, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
-                    .minimumScaleFactor(0.6)
-                    .lineLimit(1)
-            }
-            if let logo {
+            if let logo = channel.logoUrl, !logo.isEmpty {
                 AsyncImageView(
                     url: logo, targetSize: CGSize(width: size, height: size), contentMode: .fit,
-                    placeholderStyle: .clear, placeholderSymbol: nil, onImageLoaded: { loadedLogo = logo }
+                    placeholderStyle: .clear, placeholderSymbol: nil, reportsShownArtwork: true
                 )
-                // Two cached images can share the same SwiftUI view. Give
-                // each logo its own appearance callback to retire the initials.
-                .id(logo)
                 .padding(size * 0.14)
             }
         }
         .frame(width: size, height: size)
+        // Until a logo is drawn, and when it cannot be loaded, the tile shows
+        // the initials. A logo can be transparent, so they never stay behind it.
+        .backgroundPreferenceValue(ArtworkShownKey.self) { showsLogo in
+            ZStack {
+                shape.fill(showsLogo && channel.logoTone == "dark" ? Color.white : (color?.fill ?? Self.neutral))
+                if !showsLogo {
+                    Text(verbatim: channel.monogram)
+                        .font(.system(size: size * 0.38, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .minimumScaleFactor(0.6)
+                        .lineLimit(1)
+                }
+            }
+        }
         .clipShape(shape)
         .overlay {
             if color == nil || color?.needsEdge == true {

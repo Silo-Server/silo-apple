@@ -64,6 +64,10 @@ enum PlaybackPlanAction: Equatable, Sendable {
     /// The direct path no longer carries the plan. Replan as after a network
     /// failure; the request names the transport the action gives.
     case replan
+    /// The direct path still carries the plan, slower than its media needs
+    /// and than the regular path. Replan as for ``replan``, once the player
+    /// has played what it holds: a replan throws the buffer away.
+    case leaveSlowPath
     /// The device is set to Direct only and the direct path ended: stop, and
     /// say that Direct is unavailable.
     case stop

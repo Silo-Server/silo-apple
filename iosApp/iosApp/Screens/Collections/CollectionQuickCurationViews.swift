@@ -1,9 +1,35 @@
 import SwiftUI
 
-// MARK: - Collection Pin & Placement Controls (iOS + tvOS)
+// MARK: - Collection Pin & Placement Controls
 
+extension View {
+    /// Reports a pin or share change that failed.
+    func collectionPlacementAlert(_ model: CollectionPlacementModel?) -> some View {
+        alert(
+            Text(.homeUpdateFailedTitle),
+            isPresented: Binding(
+                get: { model?.errorMessage != nil },
+                set: { if !$0 { model?.clearError() } }
+            )
+        ) {
+            if let model, model.hasFailedLoad {
+                Button(.commonRetry) {
+                    Task { await model.load() }
+                }
+            }
+            Button(.homeUpdateFailedOk, role: .cancel) {}
+        } message: {
+            if let error = model?.errorMessage {
+                Text(verbatim: error)
+            }
+        }
+    }
+}
+
+#if !os(tvOS)
 /// One-tap `Pin to Home` pill + `Where It Shows` menu shown right beside
 /// `Shuffle` on `CollectionDetailView` and `LibraryCollectionDetailView`.
+/// Apple TV has these in `TVCollectionPage`'s three-dot menu.
 struct CollectionPinActionBar: View {
     let collectionId: String
     @State private var model: CollectionPlacementModel
@@ -28,32 +54,12 @@ struct CollectionPinActionBar: View {
     var body: some View {
         controls
             .task(id: collectionId) { await model.load() }
-            .alert(
-                Text(.homeUpdateFailedTitle),
-                isPresented: Binding(
-                    get: { model.errorMessage != nil },
-                    set: { if !$0 { model.clearError() } }
-                )
-            ) {
-                if model.hasFailedLoad {
-                    Button(.commonRetry) {
-                        Task { await model.load() }
-                    }
-                }
-                Button(.homeUpdateFailedOk, role: .cancel) {}
-            } message: {
-                if let error = model.errorMessage {
-                    Text(verbatim: error)
-                }
-            }
+            .collectionPlacementAlert(model)
             #if os(iOS)
             .sensoryFeedback(.impact(weight: .light), trigger: hapticCount)
             #endif
     }
 
-    // MARK: - iOS / macOS
-
-    #if !os(tvOS)
     private var controls: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
@@ -180,120 +186,8 @@ struct CollectionPinActionBar: View {
             }
         }
     }
-    #endif
-
-    // MARK: - tvOS
-
-    #if os(tvOS)
-    private var controls: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 16) {
-                Button {
-                    Task { await model.toggleHomePin() }
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: model.isPinnedOnHome ? "pin.fill" : "pin")
-                            .font(.system(size: 20, weight: .semibold))
-                        Text(model.isPinnedOnHome ? .collectionsPinOnHome : .collectionsPinPinToHome)
-                            .font(.system(size: 22, weight: .semibold))
-                    }
-                    .padding(.horizontal, 22)
-                    .padding(.vertical, 12)
-                }
-                .buttonStyle(.bordered)
-                .disabled(model.isLoading || !model.hasLoadedHome)
-                .disabledWhileBusy(model.isUpdatingHome)
-
-                TVCircleMenuButton(
-                    icon: "ellipsis",
-                    title: AppLanguage.string(.collectionsPinWhereItShows, locale: locale),
-                    accessibilityLabel: AppLanguage.string(.collectionsPinWhereItShows, locale: locale),
-                    items: {
-                        var items: [TVActionPopoverItem] = [
-                            TVActionPopoverItem(
-                                id: "home",
-                                title: AppLanguage.string(.tabHome, locale: locale),
-                                detail: AppLanguage.string(
-                                    model.isPinnedOnHome ? .collectionsPinPinnedOnHome : .collectionsPinNotOnHome,
-                                    locale: locale
-                                ),
-                                systemImage: "house",
-                                isSelected: model.isPinnedOnHome,
-                                isEnabled: !model.isLoading && model.hasLoadedHome && !model.isUpdatingHome
-                            ),
-                        ]
-                        if model.hasFailedLoad && !model.isLoading {
-                            items.append(TVActionPopoverItem(
-                                id: "retry",
-                                title: AppLanguage.string(.commonRetry, locale: locale),
-                                detail: model.loadErrorMessage,
-                                systemImage: "arrow.clockwise"
-                            ))
-                        }
-                    for placement in model.libraryPlacements {
-                        items.append(TVActionPopoverItem(
-                            id: "lib:\(placement.libraryId)",
-                            title: placement.libraryName,
-                            detail: placement.hasLoaded && placement.isPinned
-                                ? AppLanguage.string(.collectionsPinPinnedOnLibrary, locale: locale)
-                                : nil,
-                            systemImage: placement.hasLoaded ? "film.stack" : "exclamationmark.triangle",
-                            isSelected: placement.hasLoaded && placement.isPinned,
-                            isEnabled: !model.isLoading && placement.hasLoaded && !model.updatingLibraryIds.contains(placement.libraryId)
-                        ))
-                    }
-                    if model.isUserCollection && model.canToggleShare {
-                        items.append(TVActionPopoverItem(
-                            id: "share",
-                            title: AppLanguage.string(.collectionsPinShareWithProfilesTv, locale: locale),
-                            detail: AppLanguage.string(
-                                model.isShared ? .collectionsPinVisibleToHousehold : .collectionsPinOnlyThisProfile,
-                                locale: locale
-                            ),
-                            systemImage: "person.2",
-                            isSelected: model.isShared,
-                            isEnabled: !model.isLoading && !model.isUpdatingShare,
-                            startsSection: true
-                        ))
-                    }
-                    return items
-                },
-                    onSelect: { item in
-                        if item.id == "home" {
-                            Task { await model.toggleHomePin() }
-                        } else if item.id == "retry" {
-                            Task { await model.load() }
-                        } else if item.id == "share" {
-                            Task { await model.toggleShared() }
-                        } else if item.id.hasPrefix("lib:"),
-                                  let libId = Int(item.id.dropFirst(4)) {
-                            Task { await model.toggleLibraryPin(libraryId: libId) }
-                        }
-                    }
-                )
-            }
-
-            if let loadError = model.loadErrorMessage, !model.isLoading {
-                HStack(spacing: 12) {
-                    Label {
-                        Text(verbatim: loadError)
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle")
-                    }
-                    .font(.system(size: 19, weight: .medium))
-                    .foregroundStyle(Color.siloSecondaryText)
-                    .lineLimit(2)
-
-                    Button(.commonRetry) {
-                        Task { await model.load() }
-                    }
-                    .buttonStyle(.bordered)
-                }
-            }
-        }
-    }
-    #endif
 }
+#endif
 
 // MARK: - iOS Add to Collection Half-Sheet
 

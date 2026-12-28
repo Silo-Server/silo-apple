@@ -54,6 +54,29 @@ final class WatchPartySpoilerTests: XCTestCase {
         XCTAssertEqual(item.visibleOverview(with: enabled), "Episode description")
     }
 
+    /// The room can load a larger file than the page before it drew. That
+    /// page's artwork stands in meanwhile, but an episode's still only where
+    /// spoiler protection treats the room's artwork as a still too.
+    func testTheRoomShowsOnlySafeArtworkWhileItsBackdropLoads() throws {
+        func standIn(room: [String: Any], previewId: String? = nil, previewIsStill: Bool?) throws -> String? {
+            var item = WatchPartySelectedItem(try catalog(extra: room))
+            item.keepBackdrop(of: WatchPartySelectedItem(previewContentId: previewId ?? item.contentId, type: item.type,
+                title: "Pilot", posterUrl: nil, backdropUrl: "preview", backdropIsEpisodeStill: previewIsStill,
+                standInBackdropUrl: "series"))
+            return item.standInBackdropUrl
+        }
+        let still: [String: Any] = ["backdrop_is_episode_still": true]
+        let seriesArt: [String: Any] = ["backdrop_is_episode_still": false]
+
+        XCTAssertEqual(try standIn(room: still, previewIsStill: true), "preview")
+        XCTAssertEqual(try standIn(room: seriesArt, previewIsStill: false), "preview")
+        XCTAssertEqual(try standIn(room: seriesArt, previewIsStill: true), "series")
+        XCTAssertEqual(try standIn(room: seriesArt, previewIsStill: nil), "series")
+        // A movie has no stills to protect.
+        XCTAssertEqual(try standIn(room: ["type": "movie", "backdrop_is_episode_still": false], previewIsStill: nil), "preview")
+        XCTAssertNil(try standIn(room: still, previewId: "another", previewIsStill: true))
+    }
+
     func testEpisodeSuggestionPostersFollowTheImageSwitch() {
         func suggestion(_ type: String) -> WatchPartySuggestion {
             WatchPartySuggestion(id: type, roomId: "room", suggesterUserId: "1", suggesterProfileId: "p",

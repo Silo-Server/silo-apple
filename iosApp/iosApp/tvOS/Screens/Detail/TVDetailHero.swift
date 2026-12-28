@@ -123,6 +123,9 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
     /// so changing carousel focus never moves the persistent action row.
     let playbackSummary: TVPlaybackSelectionSummary
     var showsPlaybackSummary = true
+    /// Off on a page that never has a playback readout, so the hero keeps no
+    /// slot free for one.
+    var reservesPlaybackSummary = true
     /// A compact editorial header can retain the standard Movie backdrop
     /// geometry independently of its own layout height. Nil keeps both heights
     /// coupled, which is the default behavior for every other detail page.
@@ -304,9 +307,11 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
         VStack(alignment: .leading, spacing: 14) {
             editorialPrimaryInformationColumn
             creditBlock
-            TVPlaybackSelectionSummaryView(summary: playbackSummary)
-                .opacity(showsPlaybackSummary ? 1 : 0)
-                .accessibilityHidden(!showsPlaybackSummary)
+            if reservesPlaybackSummary {
+                TVPlaybackSelectionSummaryView(summary: playbackSummary)
+                    .opacity(showsPlaybackSummary ? 1 : 0)
+                    .accessibilityHidden(!showsPlaybackSummary)
+            }
         }
         .frame(maxWidth: editorialContentWidth, alignment: .leading)
     }

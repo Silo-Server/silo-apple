@@ -76,14 +76,17 @@ enum LiveChannelRestore {
         case seek(Double)
         /// No stream to seek in: start the play again at the live point.
         case restart
+        /// The file has nothing more to show.
         case nothing
     }
 
     /// What "Go to live" does. A file that ended at its natural end has
-    /// nothing more to show; the next program is the tuner's to start.
+    /// nothing more to show, and neither has a version shorter than its slot
+    /// once the channel is past it; the next program is the tuner's to start.
     static func goLive(
         livePosition: Double, duration: Double, transportReady: Bool, fileEnded: Bool
     ) -> GoLive {
+        if duration > 0, livePosition >= duration { return .nothing }
         if transportReady, !fileEnded { return .seek(livePosition) }
         if fileEnded, !LiveChannelPlay.endedEarly(position: livePosition, duration: duration) { return .nothing }
         return .restart
@@ -92,7 +95,7 @@ enum LiveChannelRestore {
 
 /// What a channel's playback start needs from its tune.
 struct LiveChannelStart: Equatable, Sendable {
-    let tune: LiveTVOnAir
+    var tune: LiveTVOnAir
     /// The start names no position of its own: it begins where the channel
     /// is. False for a reload that keeps the viewer's place (a reconnect, a
     /// seek that needs a new stream), which may be behind the channel.

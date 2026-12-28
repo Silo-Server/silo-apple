@@ -401,6 +401,20 @@ final class SessionConfigurationTests: XCTestCase {
         XCTAssertNil(watch.setting(profileID: "a"))
     }
 
+    func testLiveTVFramesThatCanChangeAccess() throws {
+        func changes(_ payload: String) throws -> Bool {
+            try JSONDecoder().decode(HomeWatchStateRealtime.Frame.self, from: Data(payload.utf8)).isLiveTVChange
+        }
+        XCTAssertTrue(try changes(#"{"type":"snapshot","channel":"tv","data":{"lineup_revision":"a"}}"#))
+        XCTAssertTrue(try changes(#"{"type":"snapshot","channel":"tv","data":null}"#))
+        XCTAssertTrue(try changes(#"{"type":"event","channel":"tv","event":"tv.guide_changed","data":null}"#))
+        XCTAssertTrue(try changes(
+            #"{"type":"event","channel":"tv","event":"tv.collections_changed","data":{"lineup_revision":"a"}}"#))
+        XCTAssertFalse(try changes(
+            #"{"type":"event","channel":"tv","event":"tv.session_ended","data":{"session_id":"s"}}"#))
+        XCTAssertFalse(try changes(#"{"type":"snapshot","channel":"user_state","data":null}"#))
+    }
+
     func testChangesInvalidateDependentDataWithoutRestartingUnrelatedWork() {
         let library = SessionConfiguration.Changes(keys: [.uiDisabledLibraryIds], all: false)
         XCTAssertTrue(library.libraries && library.home)
@@ -408,6 +422,8 @@ final class SessionConfigurationTests: XCTestCase {
         let subtitle = SessionConfiguration.Changes(keys: [.playbackSubtitleLanguage], all: false)
         XCTAssertTrue(subtitle.profile && subtitle.player)
         XCTAssertFalse(subtitle.home)
+        XCTAssertTrue(SessionConfiguration.Changes(keys: [.tvOnScreenLogos], all: false).player)
+        XCTAssertFalse(SessionConfiguration.Changes(keys: [.tvLastChannel], all: false).player)
         let metadata = SessionConfiguration.Changes(keys: [.catalogMetadataLanguage], all: false)
         XCTAssertTrue(metadata.metadata && metadata.home && metadata.profile)
         let gap = SessionConfiguration.Changes(keys: [], all: true)
