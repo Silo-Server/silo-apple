@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import Nuke
 import SwiftUI
 
@@ -79,15 +80,28 @@ enum HeroBackdropPalette {
     private static let accentLuminance: Double = 0.22
     private static let shadowLuminance: Double = 0.07
 
+    /// Match the preview cache's working set. The wrapper lets NSCache
+    /// distinguish a cached invalid ThumbHash from a cache miss.
+    private final class Entry<Value> {
+        let value: Value
+        init(_ value: Value) { self.value = value }
+    }
+
+    private static func makeCache<Value>() -> NSCache<NSString, Entry<Value>> {
+        let cache = NSCache<NSString, Entry<Value>>()
+        cache.countLimit = 512
+        return cache
+    }
+
     /// Sampled tints keyed by backdrop URL. Sampling is deterministic per
     /// URL, so surfaces seeded on cold entry can read previously-warmed
     /// tints synchronously and paint them on their first frame.
-    @MainActor private static var tintCache: [String: Tints] = [:]
+    @MainActor private static let tintCache: NSCache<NSString, Entry<Tints>> = makeCache()
 
     /// Synchronous lookup of previously-sampled tints. `nil` when the URL
-    /// hasn't been sampled this session — fall back to `tints(for:)`.
+    /// is missing or has been evicted — fall back to `tints(for:)`.
     @MainActor static func cachedTints(for url: URL) -> Tints? {
-        tintCache[url.absoluteString]
+        tintCache.object(forKey: url.absoluteString as NSString)?.value
     }
 
     /// Synchronous lookup of a previously-sampled base tint.
@@ -96,18 +110,19 @@ enum HeroBackdropPalette {
     }
 
     /// Base tints by ThumbHash, nil for an invalid one.
-    @MainActor private static var thumbhashTintCache: [String: Color?] = [:]
+    @MainActor private static let thumbhashTintCache: NSCache<NSString, Entry<Color?>> = makeCache()
 
     /// The base tint of artwork from its ThumbHash, without loading the
     /// artwork: within about 5 of 255 of `tintColor(for:)`, close enough for
     /// a faint wash. `nil` when there is no valid ThumbHash.
     @MainActor static func tintColor(forThumbhash thumbhash: String?) -> Color? {
         guard let thumbhash else { return nil }
-        if let cached = thumbhashTintCache[thumbhash] { return cached }
+        let key = thumbhash as NSString
+        if let cached = thumbhashTintCache.object(forKey: key) { return cached.value }
         let tint = ThumbHashImageCache.shared.image(for: thumbhash)
             .flatMap { samplePixels(from: $0) }
             .flatMap { sample(pixels: $0)?.base.color }
-        thumbhashTintCache.updateValue(tint, forKey: thumbhash)
+        thumbhashTintCache.setObject(Entry(tint), forKey: key)
         return tint
     }
 
@@ -134,7 +149,7 @@ enum HeroBackdropPalette {
                 sampleTints(from: image)
             }.value
             if let tints {
-                await MainActor.run { tintCache[url.absoluteString] = tints }
+                await MainActor.run { tintCache.setObject(Entry(tints), forKey: url.absoluteString as NSString) }
             }
             return tints
         } catch {
