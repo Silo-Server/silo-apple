@@ -33,6 +33,7 @@ final class CollectionDetailViewModel {
         /// How many of `cards` came with the first page, if they include it.
         var firstPageCount = 0
         var total: Int?
+        var listSize: Int?
         var next: APIv2CatalogContinuation?
     }
 
@@ -41,8 +42,10 @@ final class CollectionDetailViewModel {
     private var collectionId: String?
     private var owner: CapturedOrdinaryRequestAuth?
     private var continuation: APIv2CatalogContinuation?
-    /// The collection's size, if the server gave an exact one.
-    private var total: Int?
+    /// How many titles the collection shows, if that is known exactly.
+    private(set) var total: Int?
+    /// The exact size the server gave, with the books this app leaves out.
+    private var listSize: Int?
     /// How many of `items` came with the first page.
     private var firstPageCount = 0
     private var generation = 0
@@ -137,7 +140,8 @@ final class CollectionDetailViewModel {
                        fromTop: Bool, keepsLaterPages: Bool) async throws -> Batch? {
         let myGeneration = generation
         let start = fromTop ? nil : continuation
-        var batch = Batch(token: ResponseCache.shared.writeToken, replaces: start == nil, total: total, next: start)
+        var batch = Batch(token: ResponseCache.shared.writeToken, replaces: start == nil, total: total,
+                          listSize: listSize, next: start)
         var seen = Set(batch.replaces ? [] : items.map(\.id))
         // The grid asks again only once a few new cards have appeared, and a
         // page can be short or empty. Cards on screen are replaced with more
@@ -168,9 +172,13 @@ final class CollectionDetailViewModel {
             if isFirstPage {
                 batch.cards = []
                 seen = []
-                batch.total = page.response.listSize
+                batch.total = Self.exactTotal(page.response)
+                batch.listSize = page.response.listSize
                 ResponseCache.shared.set(CachedPage(owner: requestOwner, response: page.response),
                                          for: CacheKey.catalogCollectionItems(id), fetchedAt: batch.token)
+            } else if page.response.leavesOutBooks {
+                // A later page can be the first to leave out a book.
+                batch.total = nil
             }
             batch.cards += page.response.items.filter { seen.insert($0.id).inserted }
             batch.next = page.continuation
@@ -197,6 +205,7 @@ final class CollectionDetailViewModel {
             items += batch.cards
         }
         total = batch.total
+        listSize = batch.listSize
         continuation = batch.next
         hasMore = batch.next != nil
         if !hasMore || items.count >= shown + catalogGridLoadMoreLead {
@@ -212,7 +221,7 @@ final class CollectionDetailViewModel {
     /// the exact size are the same. A change further down that keeps the size,
     /// such as a reorder on another device, shows only after a refresh.
     private func firstPageStands(_ batch: Batch, of id: String) -> Bool {
-        guard !batch.cards.isEmpty, batch.next != nil, let total, batch.total == total else { return false }
+        guard !batch.cards.isEmpty, batch.next != nil, let listSize, batch.listSize == listSize else { return false }
         return !isOutdated(id, since: readToken)
             && batch.cards.map(\.id) == items.prefix(firstPageCount).map(\.id)
     }
@@ -227,9 +236,14 @@ final class CollectionDetailViewModel {
         var seen: Set<String> = []
         items = cached.response.items.filter { seen.insert($0.id).inserted }
         firstPageCount = items.count
-        total = cached.response.listSize
+        total = Self.exactTotal(cached.response)
+        listSize = cached.response.listSize
         hasMore = cached.response.hasMore ?? false
         readToken = ResponseCache.shared.writeToken
+    }
+
+    private static func exactTotal(_ response: CatalogResponse) -> Int? {
+        response.totalExact == false ? nil : response.total
     }
 
     private func clear() {
@@ -237,6 +251,7 @@ final class CollectionDetailViewModel {
         firstPageCount = 0
         continuation = nil
         total = nil
+        listSize = nil
         hasMore = true
         wantsMore = false
     }

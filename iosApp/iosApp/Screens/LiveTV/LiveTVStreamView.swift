@@ -1,4 +1,5 @@
 #if os(iOS) || os(tvOS)
+import AetherEngine
 import AVFoundation
 import SwiftUI
 
@@ -36,16 +37,40 @@ private struct LiveTVPicture: UIViewRepresentable {
 struct LiveTVVideo: View {
     let stream: LiveTVStreamPlayer
     var bottomObstruction: CGFloat = 0
+    var isClearForLogo: Bool?
 
     var body: some View {
         if let scheduled = stream.scheduled {
-            PlayerVideoSurface(viewModel: scheduled.model, bottomObstruction: bottomObstruction)
+            PlayerVideoSurface(viewModel: scheduled.model, bottomObstruction: bottomObstruction,
+                               isClearForLogo: isClearForLogo)
                 // The player keeps the picture of the channel before until the
                 // next one moves.
                 .overlay { if stream.phase == .tuning || stream.phase == .failed { Color.black } }
+        } else if let picture = stream.direct as? LiveTVEnginePicture {
+            LiveTVDirectVideo(picture: picture, bottomObstruction: bottomObstruction)
         } else {
             LiveTVPicture(video: stream.videoLayer)
         }
+    }
+}
+
+/// The channel's own stream, with its closed captions.
+private struct LiveTVDirectVideo: View {
+    let picture: LiveTVEnginePicture
+    let bottomObstruction: CGFloat
+
+    var body: some View {
+        AetherPlayerSurface(engine: picture.engine)
+            .background(Color.black)
+            .overlay {
+                AetherSubtitleOverlay(
+                    engine: picture.engine, assSubtitles: picture.assSubtitles, cueHold: picture.cueHold,
+                    sourceTime: 0, primaryUsesMovieTimeline: false, secondaryUsesMovieTimeline: false,
+                    livePrimaryCues: [], liveSecondaryCues: [],
+                    appearance: PlayerSettings.shared.effectiveSubtitleAppearance, subtitleSyncMs: 0,
+                    bottomObstruction: bottomObstruction
+                )
+            }
     }
 }
 
@@ -90,6 +115,8 @@ private extension EnvironmentValues {
 /// One message of the player: what it is doing, or why it stopped.
 struct LiveTVMessageCard: View {
     let message: LiveTVMessage
+    /// The program the channel waits for, and when it starts.
+    var upNext: String?
     var retry: (() -> Void)?
 
     var body: some View {
@@ -110,7 +137,12 @@ struct LiveTVMessageCard: View {
         VStack(spacing: 8) {
             if message.busy { ProgressView().tint(.white) }
             Text(message.title).font(.headline)
-            if let detail = message.detail { Text(detail).font(.subheadline).opacity(0.8) }
+            if let reason = message.reason { Text(verbatim: reason).font(.subheadline).opacity(0.8) }
+            // The time says more than "soon".
+            if let detail = message.detail, upNext == nil || detail.key != LocalizedStringResource.tvPlayerNothingPlayingBetween.key {
+                Text(detail).font(.subheadline).opacity(0.8)
+            }
+            if let upNext { Text(verbatim: upNext).font(.subheadline).lineLimit(1) }
             if message.canRetry, let retry {
                 Button(.commonTryAgain, action: retry)
                     .siloPrimaryButton()
@@ -135,7 +167,6 @@ struct LiveTVDock: View {
     var large = false
     enum Target: Hashable { case expand, close }
     let focus: FocusState<Target?>.Binding
-    var onClose: (() -> Void)?
     private var stream: LiveTVStreamPlayer { store.stream }
 
     var body: some View {
@@ -193,10 +224,7 @@ struct LiveTVDock: View {
                 .buttonStyle(.siloFlat)
                 .focused(focus, equals: .expand)
                 .accessibilityLabel(Text(.tvChannelWatch(channel.displayName)))
-                Button {
-                    stream.stop()
-                    onClose?()
-                } label: { Image(systemName: "xmark") }
+                Button { stream.stop() } label: { Image(systemName: "xmark") }
                     .buttonBorderShape(.circle)
                     .focused(focus, equals: .close)
                     .accessibilityLabel(Text(.playerAudioClose))
@@ -467,7 +495,7 @@ struct LiveTVStreamView: View {
         ZStack {
             #if os(iOS)
             let covered = isFullScreen && !drawer && (controls || fadingTransport)
-            LiveTVVideo(stream: stream, bottomObstruction: covered ? captionObstruction : 0)
+            LiveTVVideo(stream: stream, bottomObstruction: covered ? captionObstruction : 0, isClearForLogo: !covered)
                 .allowsHitTesting(false)
             if stream.paused && stream.phase == .playing && !drawer && !(isFullScreen && isDuo) {
                 if let model = stream.scheduled?.model,
@@ -520,15 +548,21 @@ struct LiveTVStreamView: View {
         }
     }
 
+    private var upNext: String? {
+        guard let session = stream.scheduled?.session,
+              let next = store.awaited(on: session.channelId, in: session.phase, locale: locale) else { return nil }
+        return store.format(locale: locale).upNext(next, now: store.serverNow)
+    }
+
     /// What stands in for the picture.
     @ViewBuilder
     private var playbackStatus: some View {
         if let status = stream.status {
             #if os(iOS)
-            LiveTVMessageCard(message: status, retry: stream.retry)
+            LiveTVMessageCard(message: status, upNext: upNext, retry: stream.retry)
             #else
             // The remote reaches "Try again" in the row of controls.
-            LiveTVMessageCard(message: status)
+            LiveTVMessageCard(message: status, upNext: upNext)
             #endif
         }
     }
@@ -1311,9 +1345,12 @@ struct LiveTVStreamView: View {
         .accessibilityLabel(stream.paused ? Text(.playerControlsPlay) : Text(.playerControlsPause))
     }
 
+    private var showsCaptions: Bool { stream.direct == nil ? captions : stream.showsDirectCaptions }
+
     private var captionsButton: some View {
         Button {
             interaction += 1
+            if stream.direct != nil { return stream.toggleDirectCaptions() }
             Task {
                 guard let item = stream.player.currentItem,
                       let group = try? await item.asset.loadMediaSelectionGroup(for: .legible),
@@ -1322,11 +1359,11 @@ struct LiveTVStreamView: View {
                 item.select(selected == nil ? first : nil, in: group)
             }
         } label: {
-            Image(systemName: captions ? "captions.bubble.fill" : "captions.bubble").frame(width: 44, height: 44)
+            Image(systemName: showsCaptions ? "captions.bubble.fill" : "captions.bubble").frame(width: 44, height: 44)
         }
         .focused($focused, equals: "captions")
         .accessibilityLabel(Text(.playerHudSubtitles))
-        .accessibilityAddTraits(captions ? .isSelected : [])
+        .accessibilityAddTraits(showsCaptions ? .isSelected : [])
         .task(id: stream.lastItem) {
             captions = false
             guard let item = stream.lastItem else { return }

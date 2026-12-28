@@ -125,6 +125,12 @@ final class PictureInPictureCoordinator {
             if let onStartFailure {
                 self.onStartFailure = onStartFailure
             }
+            // One engine shows one live channel after another, each with its own rewind.
+            let isLinear = Self.playsLinearly(owner)
+            if playsLinearly != isLinear {
+                playsLinearly = isLinear
+                controller?.requiresLinearPlayback = isLinear
+            }
             adoptCurrentEngineSource()
             refreshExternalPlaybackState()
             return
@@ -148,7 +154,7 @@ final class PictureInPictureCoordinator {
 
         self.engine = engine
         lifecycleOwner = owner
-        playsLinearly = (owner as? PlayerViewModel)?.isLiveChannelPlayback == true
+        playsLinearly = Self.playsLinearly(owner)
         self.onEngagementEnded = retainedEngagementHandler
         self.onRestoreUserInterface = retainedRestoreHandler
         self.onStartFailure = retainedStartFailureHandler
@@ -233,6 +239,10 @@ final class PictureInPictureCoordinator {
 
         adoptCurrentEngineSource()
         refreshExternalPlaybackState()
+    }
+
+    private static func playsLinearly(_ owner: AnyObject) -> Bool {
+        (owner as? PlayerViewModel)?.isLiveChannelPlayback == true || (owner as? LiveTVStreamPlayer)?.keepsRewind == false
     }
 
     /// Bind a player that Aether does not run: a live channel's own

@@ -22,15 +22,15 @@ final class LibraryCollectionDetailViewModelTests: XCTestCase {
         super.tearDown()
     }
 
-    private func load(_ model: LibraryCollectionDetailViewModel, scope: LibraryMediaScope,
-                      reset: Bool = true) async {
+    private func load(_ model: LibraryCollectionDetailViewModel, scope: LibraryMediaScope?,
+                      reset: Bool = true, keepsLaterPages: Bool = false) async {
         await model.load(libraryId: 7, collectionId: "mixed-review", kind: .regular,
-                         mediaScope: scope, reset: reset)
+                         mediaScope: scope, reset: reset, keepsLaterPages: keepsLaterPages)
     }
 
-    nonisolated private static func page(_ id: String, type: String, cursor: String? = nil) -> StubURLProtocol.Response {
+    nonisolated private static func page(_ id: String, type: String, cursor: String? = nil, total: Int = 2) -> StubURLProtocol.Response {
         let paging = cursor.map { #""has_more":true,"next_cursor":"\#($0)""# } ?? #""has_more":false"#
-        let json = #"{"items":[{"content_id":"\#(id)","type":"\#(type)","title":"\#(id)"}],"total":2,"total_exact":true,"window_cursor":"window","page":{\#(paging)}}"#
+        let json = #"{"items":[{"content_id":"\#(id)","type":"\#(type)","title":"\#(id)"}],"total":\#(total),"total_exact":true,"window_cursor":"window","page":{\#(paging)}}"#
         return StubURLProtocol.Response(status: 200, headers: ["Content-Type": "application/json"], body: Data(json.utf8))
     }
 
@@ -156,5 +156,104 @@ final class LibraryCollectionDetailViewModelTests: XCTestCase {
         XCTAssertFalse(model.isLoading)
         XCTAssertFalse(model.hasMore)
         XCTAssertEqual(handler.requests.count, 3)
+    }
+
+    func testComingBackToAnUnchangedCollectionKeepsItsLaterPages() async throws {
+        let handler = StubURLProtocol.Handler()
+        handler.route(StubURLProtocol.any) { request in
+            request.query["cursor"] == nil
+                ? Self.page("first", type: "movie", cursor: "second-page")
+                : Self.page("second", type: "movie")
+        }
+        let (api, tokens) = try await client(handler)
+        let model = LibraryCollectionDetailViewModel(api: api, tokens: tokens)
+        await load(model, scope: .movie)
+        await load(model, scope: .movie, reset: false)
+
+        await load(model, scope: .movie, keepsLaterPages: true)
+
+        XCTAssertEqual(model.items.map(\.contentId), ["first", "second"])
+        XCTAssertFalse(model.hasMore)
+        XCTAssertEqual(handler.requests.count, 3, "an unchanged first page needs no later page again")
+    }
+
+    /// The server's number counts ebooks, which the app leaves out: it is not
+    /// shown, but it still tells whether the collection changed.
+    func testComingBackToACollectionWithAnEbookKeepsItsLaterPages() async throws {
+        let handler = StubURLProtocol.Handler()
+        let titles = (0..<8).map { #"{"content_id":"t\#($0)","type":"movie","title":"t\#($0)"}"# }.joined(separator: ",")
+        handler.route(StubURLProtocol.any) { request in
+            guard request.query["cursor"] == nil else { return Self.page("last", type: "movie", total: 10) }
+            return .json(#"{"items":[\#(titles),{"content_id":"e","type":"ebook","title":"e"}],"total":10,"total_exact":true,"window_cursor":"w","page":{"has_more":true,"next_cursor":"second-page"}}"#)
+        }
+        let (api, tokens) = try await client(handler)
+        let model = LibraryCollectionDetailViewModel(api: api, tokens: tokens)
+        await load(model, scope: nil)
+        await load(model, scope: nil, reset: false)
+
+        await load(model, scope: nil, keepsLaterPages: true)
+
+        XCTAssertEqual(model.items.map(\.contentId), (0..<8).map { "t\($0)" } + ["last"])
+        XCTAssertNil(model.totalItems)
+        XCTAssertEqual(handler.requests.count, 3)
+    }
+
+    func testARefreshFindsAChangeBelowAnUnchangedFirstPage() async throws {
+        let handler = StubURLProtocol.Handler()
+        handler.expect({ $0.query["cursor"] != nil }) { _ in Self.page("second", type: "movie") }
+        handler.route(StubURLProtocol.any) { request in
+            request.query["cursor"] == nil
+                ? Self.page("first", type: "movie", cursor: "second-page")
+                : Self.page("swapped-in", type: "movie")
+        }
+        let (api, tokens) = try await client(handler)
+        let model = LibraryCollectionDetailViewModel(api: api, tokens: tokens)
+        await load(model, scope: .movie)
+        await load(model, scope: .movie, reset: false)
+
+        await load(model, scope: .movie)
+
+        XCTAssertEqual(model.items.map(\.contentId), ["first", "swapped-in"])
+    }
+
+    func testAServerThatRefusesEveryCursorLeavesTheTitlesOnScreen() async throws {
+        let handler = StubURLProtocol.Handler()
+        handler.expect({ $0.query["cursor"] != nil }) { _ in Self.page("second", type: "movie") }
+        handler.route(StubURLProtocol.any) { request in
+            guard request.query["cursor"] != nil else { return Self.page("first", type: "movie", cursor: "dead") }
+            let problem = #"{"type":"https://siloserver.org/docs/api/v2/problems/invalid_cursor","title":"Invalid cursor","status":400,"detail":"The catalog source changed. Restart from the first page."}"#
+            return StubURLProtocol.Response(status: 400, headers: ["Content-Type": "application/problem+json"],
+                                            body: Data(problem.utf8))
+        }
+        let (api, tokens) = try await client(handler)
+        let model = LibraryCollectionDetailViewModel(api: api, tokens: tokens)
+        await load(model, scope: .movie)
+        await load(model, scope: .movie, reset: false)
+
+        await load(model, scope: .movie)
+
+        XCTAssertEqual(model.items.map(\.contentId), ["first", "second"])
+        XCTAssertFalse(model.isLoading)
+    }
+
+    func testAChangedCollectionIsReadAgainAsFarAsItWasShown() async throws {
+        let handler = StubURLProtocol.Handler()
+        handler.expect(StubURLProtocol.any) { _ in Self.page("first", type: "movie", cursor: "a") }
+        handler.expect(StubURLProtocol.any) { _ in Self.page("second", type: "movie", cursor: "b") }
+        handler.expect(StubURLProtocol.any) { _ in Self.page("new", type: "movie", cursor: "c") }
+        handler.expect(StubURLProtocol.any) { _ in Self.page("first", type: "movie", cursor: "d") }
+        handler.expect(StubURLProtocol.any) { _ in Self.page("second", type: "movie") }
+        let (api, tokens) = try await client(handler)
+        let model = LibraryCollectionDetailViewModel(api: api, tokens: tokens)
+        await load(model, scope: .movie)
+        await load(model, scope: .movie, reset: false)
+
+        await load(model, scope: .movie)
+        XCTAssertEqual(model.items.map(\.contentId), ["new", "first"])
+        XCTAssertTrue(model.hasMore)
+
+        await load(model, scope: .movie, reset: false)
+        XCTAssertEqual(model.items.map(\.contentId), ["new", "first", "second"])
+        XCTAssertEqual(handler.requests.last?.query["cursor"], "d")
     }
 }

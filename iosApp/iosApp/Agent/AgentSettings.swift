@@ -198,12 +198,24 @@ struct LocalSetting {
                 await DirectConnections.shared.setConnectionPath(path)
                 return DirectConnections.shared.connectionPath == path
             },
+            LocalSetting(key: "device.channel_logo_hdr_brightness", accepts: "0, 20, 40, 60, 80 or 100",
+                         read: { .int(player.channelLogoHDRBrightness) }) {
+                guard let percent = $0.intValue, PlayerSettings.channelLogoHDRBrightnessChoices.contains(percent) else { return false }
+                player.channelLogoHDRBrightness = percent
+                return true
+            },
             LocalSetting(key: SettingKey.playerPassoutThreshold.rawValue, accepts: "a number", read: { .int(player.stillWatchingThreshold) }) {
                 guard let count = $0.intValue else { return false }
                 player.setStillWatchingThreshold(count)
                 return true
             },
         ]
+        #if os(tvOS)
+        settings += [
+            toggle("device.channel_match_frame_rate", { player.channelMatchFrameRate }) { player.channelMatchFrameRate = $0 },
+            toggle("device.channel_match_dynamic_range", { player.channelMatchDynamicRange }) { player.channelMatchDynamicRange = $0 },
+        ]
+        #endif
         #if os(iOS)
         let downloads = DownloadSettings.shared
         settings += [

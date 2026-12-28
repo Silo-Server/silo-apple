@@ -857,6 +857,87 @@ final class BufferingQualityControllerTests: XCTestCase {
     }
 }
 
+// MARK: - Another route
+
+extension BufferingQualityControllerTests {
+    /// A route change keeps the quality, so it comes before a lowering or a
+    /// prompt, in every mode, and nothing else acts while it is on its way.
+    func testAStallChangesTheRouteBeforeTheQualityInEveryMode() {
+        for mode in [BufferingQualityMode.always, .ask, .never] {
+            let h = Harness(mode: mode)
+            var asked = 0
+            h.controller.changesRoute = { asked += 1; return true }
+            h.startPlaying(Self.plan("p1"))
+            h.at(125_000) { $0.waiting() }
+            h.clock.advance(to: 131_000)
+            XCTAssertEqual(asked, 1, "\(mode)")
+            h.at(140_000) { $0.playing() }
+            h.at(142_000) { $0.waiting() }
+            h.at(150_000) { $0.playing() }
+            XCTAssertEqual(asked, 1, "\(mode): the replan is on its way")
+            XCTAssertEqual(h.shown, [], "\(mode)")
+        }
+    }
+
+    /// The viewer kept the quality, which says nothing about the route.
+    func testKeepingTheQualityDoesNotKeepTheRoute() {
+        let h = Harness(mode: .ask)
+        h.startPlaying(Self.plan("p1"))
+        h.at(125_000) { $0.waiting() }
+        h.at(132_000) { $0.selectKeep() }
+        h.at(133_000) { $0.playing() }
+        var asked = false
+        h.controller.changesRoute = { asked = true; return true }
+        h.at(140_000) { $0.waiting() }
+        h.at(147_000) { $0.playing() }
+        XCTAssertTrue(asked)
+    }
+
+    /// A start whose media arrives too slowly changes the route as well,
+    /// without waiting for its deadline.
+    func testAStartThatArrivesTooSlowlyChangesTheRoute() {
+        let h = Harness(mode: .always)
+        h.measuredKbps = 1_000
+        var asked = 0
+        h.controller.changesRoute = { asked += 1; return true }
+        h.at(0) { $0.planAdopted(Self.plan("p1")); $0.waiting() }
+        h.clock.advance(to: 20_000)
+        XCTAssertEqual(asked, 1)
+        XCTAssertEqual(h.shown, [])
+    }
+
+    /// A pill on screen is the viewer's to answer first. One hidden behind
+    /// another pill, or by Picture in Picture, is not.
+    func testOnlyAPillOnScreenHoldsTheRoute() {
+        for hidden in [false, true] {
+            let h = Harness(mode: .always)
+            h.lowerAutomatically()
+            XCTAssertEqual(h.controller.pill?.kind, .undo)
+            var asked = 0
+            h.controller.changesRoute = { asked += 1; return true }
+            if hidden { h.at(135_000) { $0.setCompetingPillVisible(true) } }
+            // A pause holds the pill past the new plan's grace.
+            h.at(135_000) { $0.paused() }
+            h.at(150_000) { $0.playing() }
+            h.at(151_000) { $0.waiting() }
+            h.at(152_500) { $0.playing() }
+            h.at(153_000) { $0.waiting() }
+            h.at(154_500) { $0.playing() }
+            XCTAssertEqual(asked, hidden ? 1 : 0, "hidden: \(hidden)")
+        }
+    }
+
+    /// Where no other route helps, the stall lowers the quality as before.
+    func testAStallLowersWhereNoOtherRouteHelps() {
+        let h = Harness(mode: .always)
+        h.controller.changesRoute = { false }
+        h.startPlaying(Self.plan("p1"))
+        h.at(125_000) { $0.waiting() }
+        h.clock.advance(to: 131_000)
+        guard case .replan? = h.shown.first?.output else { return XCTFail("no lowering: \(h.shown)") }
+    }
+}
+
 // MARK: - Harness
 
 /// A controller on a manual clock, recording every output with its time.

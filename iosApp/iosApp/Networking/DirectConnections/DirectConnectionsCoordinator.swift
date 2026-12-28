@@ -114,9 +114,10 @@ final class DirectConnectionsCoordinator {
     private let startPathWait: Duration
     private let appIsActive: @MainActor () -> Bool
     private let appIsInBackground: @MainActor () -> Bool
-    /// Whether the regular path measured much faster than the direct one on
-    /// the network in use (``DirectRouteComparison``).
-    private let regularIsMuchFaster: @MainActor () -> Bool
+    /// Whether the regular path is the better one on the network in use: it
+    /// measured much faster (``DirectRouteComparison``), or playback kept
+    /// stalling on the direct one (``DirectStallStore``).
+    private let prefersRegularPath: @MainActor () -> Bool
     private var observer: Task<Void, Never>?
     /// Keeps the engine up while the app is in use. Nil keeps none up.
     private var lifetime: DirectEngineLifetime?
@@ -183,7 +184,7 @@ final class DirectConnectionsCoordinator {
         engineRenewal: Duration? = nil,
         appIsActive: @escaping @MainActor () -> Bool = { true },
         appIsInBackground: @escaping @MainActor () -> Bool = { false },
-        regularIsMuchFaster: @escaping @MainActor () -> Bool = { false }
+        prefersRegularPath: @escaping @MainActor () -> Bool = { false }
     ) {
         self.pair = pair
         self.connectionPath = connectionPath
@@ -197,7 +198,7 @@ final class DirectConnectionsCoordinator {
         self.startPathWait = startPathWait
         self.appIsActive = appIsActive
         self.appIsInBackground = appIsInBackground
-        self.regularIsMuchFaster = regularIsMuchFaster
+        self.prefersRegularPath = prefersRegularPath
         let statuses = engine.statuses()
         observer = Task { [weak self] in
             for await status in statuses {
@@ -326,7 +327,9 @@ final class DirectConnectionsCoordinator {
                 switch action {
                 case .stopDirectOnly(let stop) where stop.planID == planID:
                     return .stop
-                case .replan(let replan) where replan.planID == planID:
+                // A player holds a slow path's replan while its buffer lasts.
+                // Direct only, chosen meanwhile, leaves no path to name.
+                case .replan(let replan) where replan.planID == planID && !(onlyDirect && replan.reason == .udpSlow):
                     return named(replan.mediaTransport == .direct ? .direct : .regular)
                 default:
                     continue
@@ -345,9 +348,9 @@ final class DirectConnectionsCoordinator {
         }
     }
 
-    /// Whether an Automatic device takes the regular path because it measured
-    /// much faster on the network in use.
-    private var takesRegularPath: Bool { connectionPath == .automatic && regularIsMuchFaster() }
+    /// Whether an Automatic device takes the regular path because it is the
+    /// better one on the network in use.
+    private var takesRegularPath: Bool { connectionPath == .automatic && prefersRegularPath() }
 
     /// The engine's advice for a request made now. With `waitsForPath`, on
     /// an Automatic device, advice that is regular only because the engine
@@ -807,7 +810,9 @@ final class DirectConnectionsCoordinator {
         for action in actions {
             switch action {
             case .replan(let replan):
-                tellPlayer(of: replan.planID, .replan, for: action.id)
+                // Only a slow path still serves the plan. Requests on a lost
+                // one hang.
+                tellPlayer(of: replan.planID, replan.reason == .udpSlow ? .leaveSlowPath : .replan, for: action.id)
             case .stopDirectOnly(let stop):
                 tellPlayer(of: stop.planID, .stop, for: action.id)
             case .reopenPlans(let reopen):

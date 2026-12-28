@@ -79,14 +79,30 @@ enum LiveTVTrouble: Equatable {
         }
     }
 
+    /// A start this server has no words for, not one it refuses.
+    static func isInvalidRequest(_ error: Error) -> Bool {
+        guard case APIv2Error.problem(let problem) = error else { return false }
+        return problem.status == 422 && problem.identifier == "validation_failed"
+    }
+
     /// Passes by itself, so the player goes on trying. Every other trouble
     /// leaves the next try to the viewer.
     var passes: Bool { self == .notAnswering || self == .unreachable }
+
+    /// The server would have to convert the channel, and does not.
+    var needsConversion: Bool {
+        switch self {
+        case .limit(.conversionOff), .limit(.conversionLimit), .unsupported: true
+        default: false
+        }
+    }
 }
 
 /// What the player says in place of the picture, or over it as a notice.
 struct LiveTVMessage: Equatable {
     var title: LocalizedStringResource
+    /// Why, above `detail`, in the viewer's language or the server's words.
+    var reason: String?
     var detail: LocalizedStringResource?
     /// Silo is working on it: show progress, and no button is needed.
     var busy = false

@@ -89,7 +89,6 @@ final class PlaybackSessionTransportTests: XCTestCase {
     /// A play started from a TV channel's tune.
     private func channelStartRequest() -> PlaybackV3StartRequest {
         var request = startRequest()
-        request.allowAlternateVersions = false
         request.origin = "tv"
         return request
     }
@@ -102,9 +101,8 @@ final class PlaybackSessionTransportTests: XCTestCase {
 
     // MARK: Start and replan
 
-    /// The server refuses `origin: "tv"` without client-owned progress, and
-    /// a channel must stay on the file its schedule was built from.
-    func testAChannelStartIsLabelledAndKeepsItsProgressAndItsFile() async throws {
+    /// The server refuses `origin: "tv"` without client-owned progress.
+    func testAChannelStartIsLabelledAndKeepsItsProgress() async throws {
         let h = try await makeHarness()
         h.stub.reply(201, try fixture("playback_start_opaque_ids"))
 
@@ -113,13 +111,11 @@ final class PlaybackSessionTransportTests: XCTestCase {
         let sent = try body(try XCTUnwrap(h.stub.requests.single))
         XCTAssertEqual(sent["origin"] as? String, "tv")
         XCTAssertEqual(sent["progress_persistence"] as? String, "client")
-        XCTAssertEqual(sent["allow_alternate_versions"] as? Bool, false)
         XCTAssertTrue(Set(sent.keys).isSubset(of: Self.startMembers))
     }
 
-    /// The start is built in one place, which sets the three together
-    /// whatever the load asked for.
-    func testAChannelStartAlwaysCarriesItsOriginItsProgressRuleAndItsFile() throws {
+    /// The start is built in one place, which sets these together.
+    func testAChannelStartAlwaysCarriesItsOriginItsProgressRuleAndItsPlace() throws {
         let received = Date(timeIntervalSince1970: 1_767_377_045)
         let tune = try XCTUnwrap(LiveTVOnAir(
             answer: LiveTVTune(
@@ -132,22 +128,20 @@ final class PlaybackSessionTransportTests: XCTestCase {
         ))
         let later = received.addingTimeInterval(60)
 
-        // A reload that forgot to forbid other versions, asking past the channel.
+        // A reload asking past the channel.
         let reload = PlaybackSessionBridge.channelStartFields(
             LiveChannelStart(tune: tune, followsLivePoint: false),
-            startPosition: 9000, allowAlternateVersions: nil, now: later
+            startPosition: 9000, now: later
         )
         XCTAssertEqual(reload.origin, "tv")
         XCTAssertEqual(reload.progressPersistence, "client")
-        XCTAssertEqual(reload.allowAlternateVersions, false)
         XCTAssertEqual(try XCTUnwrap(reload.startPosition), 2105, accuracy: 0.001)
 
         let library = PlaybackSessionBridge.channelStartFields(
-            nil, startPosition: 9000, allowAlternateVersions: nil, now: later
+            nil, startPosition: 9000, now: later
         )
         XCTAssertNil(library.origin)
         XCTAssertNil(library.progressPersistence)
-        XCTAssertNil(library.allowAlternateVersions)
         XCTAssertEqual(library.startPosition, 9000)
     }
 
@@ -738,6 +732,77 @@ final class PlaybackSessionTransportTests: XCTestCase {
             XCTAssertEqual(released, canRestore, "start \(String(describing: status)), \(responses.count) requests")
             XCTAssertEqual(h.stub.requests.count, responses.count)
         }
+    }
+
+    func testSwitchingChannelsWaitsForTheAbandonedStartToReleaseItsStream() async throws {
+        let h = try await makeHarness()
+        let bridge = PlaybackSessionBridge()
+        let owner = authority(h)
+        let request = channelStartRequest()
+        let path = "/api/v2/playback/start"
+        h.stub.hold(path: path)
+        h.stub.reply(path: path, 201, try fixture("playback_start_opaque_ids"))
+        h.stub.reply(200, #"{"outcome":"replayed","stop_id":"55555555-5555-4555-8555-555555555555"}"#)
+
+        let first = Task { try await bridge.allocateStart(request, authority: owner, remote: false, api: h.api) }
+        await h.stub.waitUntilHeld()
+        first.cancel()
+        _ = await first.result
+
+        // Switch back while the first POST is still starting a transcode.
+        let next = Task {
+            await bridge.stopSession(position: 0, isPaused: true)
+            return try await bridge.allocateStart(request, authority: owner, remote: false, api: h.api)
+        }
+        let sentEarly = await eventually(timeout: .milliseconds(200)) { h.stub.requests.count > 1 }
+        h.stub.release()
+        _ = try await next.value
+        try await waitUntil("abandoned session stopped") { h.stub.methods.contains("DELETE") }
+        XCTAssertFalse(sentEarly)
+        XCTAssertEqual(h.stub.methods, ["POST", "DELETE", "POST"])
+    }
+
+    func testSwitchingChannelsWaitsForTheStopOfAnUnadoptedPlan() async throws {
+        let h = try await makeHarness()
+        let bridge = PlaybackSessionBridge()
+        let owner = authority(h)
+        let request = channelStartRequest()
+        h.stub.reply(path: "/api/v2/playback/start", 201, try fixture("playback_start_opaque_ids"))
+        h.stub.reply(200, #"{"outcome":"replayed","stop_id":"55555555-5555-4555-8555-555555555555"}"#)
+        let started = try await bridge.allocateStart(request, authority: owner, remote: false, api: h.api)
+        let allocated = try XCTUnwrap(PlaybackSessionBridge.allocatedSessionId(in: started.decision))
+
+        // The response arrived, but the viewer left while the route was opening.
+        h.stub.hold()
+        let cancelled = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await bridge.checkStartCancellation(allocated, route: nil, authority: owner, api: h.api)
+        }
+        _ = await cancelled.result
+        await h.stub.waitUntilHeld()
+
+        // Passing through a channel can cancel its wait, but must not
+        // cancel the DELETE or let the following channel start early.
+        let waiting = expectation(description: "another channel started waiting for the stop")
+        let finished = expectation(description: "superseded wait ended before the stop replied")
+        let passing = Task {
+            waiting.fulfill()
+            await bridge.stopSession(position: 0, isPaused: true)
+            finished.fulfill()
+        }
+        await fulfillment(of: [waiting], timeout: 1)
+        passing.cancel()
+        await fulfillment(of: [finished], timeout: 1)
+
+        let next = Task {
+            await bridge.stopSession(position: 0, isPaused: true)
+            return try await bridge.allocateStart(request, authority: owner, remote: false, api: h.api)
+        }
+        let sentEarly = await eventually(timeout: .milliseconds(200)) { h.stub.requests.count > 2 }
+        h.stub.release()
+        _ = try await next.value
+        XCTAssertFalse(sentEarly)
+        XCTAssertEqual(h.stub.methods, ["POST", "DELETE", "POST"])
     }
 
     func testCancelledRemoteStartHoldsRestorationUntilItsAllocatedSessionStops() async throws {
@@ -1340,6 +1405,57 @@ final class PlaybackSessionTransportTests: XCTestCase {
         try await waitUntil("goes on") { await MainActor.run { model.remoteReading?.isRolling == true } }
         XCTAssertTrue(model.isPlaying)
         XCTAssertTrue(model.playIntent(since: commands, fallback: false))
+    }
+
+    /// Binds a session whose plan plays over a direct path. Returns the plan's ID.
+    @MainActor private func bindDirectSession(to model: PlayerViewModel) throws -> String {
+        var prepared = try preparedPlan()
+        prepared.route = PlaybackPlanRoute(id: UUID(), planID: prepared.plan.planId, usesGateway: true,
+                                           mediaTransport: .direct, requiresHTTP11: false)
+        try bindRemoteSession(to: model, plan: prepared)
+        return prepared.plan.planId
+    }
+
+    /// A title that is all here needs no other path, however little of it is
+    /// left. While some is missing, the clock finds the buffer low.
+    @MainActor func testASlowPathIsNotLeftForATitleThatIsAllBuffered() async throws {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try await loadPicture(in: model)
+        let planID = try bindDirectSession(to: model)
+        try await waitUntil("the rest is buffered") { await MainActor.run { model.currentTime + model.bufferedAheadSeconds >= model.duration - 4 } }
+
+        model.handleDirectPlanAction(.leaveSlowPath, planID: planID)
+        let from = model.currentTime
+        try await waitUntil("plays on") { await MainActor.run { model.currentTime > from + 1 } }
+        XCTAssertFalse(model.isLoading)
+
+        var replans = 0
+        model.replanWillAsk = { replans += 1; throw URLError(.timedOut) }
+        model.duration = 7_200
+        try await waitUntil("leaves the path") { await MainActor.run { replans > 0 } }
+    }
+
+    /// The timeline shows a group's seek before the group runs it, which can
+    /// take longer than a skip. The engine still plays where it was, and a
+    /// replan from the target would leave the group.
+    @MainActor func testASlowPathIsNotLeftWhileTheGroupHasYetToRunASeek() async throws {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try await loadPicture(in: model)
+        let planID = try bindDirectSession(to: model)
+        var replans = 0
+        model.replanWillAsk = { replans += 1; throw URLError(.timedOut) }
+        model.duration = 7_200
+        model.sendGroupTransport = { _, _ in true }
+        model.seekTo(seconds: 600)
+        XCTAssertEqual(model.currentTime, 600)
+
+        model.handleDirectPlanAction(.leaveSlowPath, planID: planID)
+        try await Task.sleep(for: .seconds(2))
+        XCTAssertEqual(replans, 0)
+        // The group never ran it: the timeline is the engine's again.
+        try await waitUntil("leaves the path") { await MainActor.run { replans > 0 } }
     }
 
     /// A replan that gets no answer reconnects, and then plays or not as the
