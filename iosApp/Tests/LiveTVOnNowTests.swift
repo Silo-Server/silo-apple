@@ -985,6 +985,7 @@ final class LiveTVOnNowTests: XCTestCase {
         store.deactivate()
     }
 
+    #if os(iOS) || os(tvOS)
     /// The player's list counts its rows only with live channels, which can be
     /// switched on or off while it is up. A card behind it keeps its count.
     func testThePlayersListGivesBackOnlyTheRowsItCounted() async throws {
@@ -1015,6 +1016,7 @@ final class LiveTVOnNowTests: XCTestCase {
             }
         }
     }
+    #endif
 
     func testAFailedRefreshIsTriedAgainWhileItsCardsAreOnScreen() async {
         let server = Server()
