@@ -41,7 +41,7 @@ struct TVMovieDetailView: View {
     var isNotInterested: Bool? = nil
     var onToggleNotInterested: (() -> Void)? = nil
     let onPersonTap: (String) -> Void
-    let onNavigateToItem: (String) -> Void
+    let onNavigateToItem: (SimilarPosterItem) -> Void
     /// On-view description translation status, drawn inside the synopsis.
     var synopsisStatus: DescriptionTranslationStatus? = nil
     /// Translate Description in the More menu; nil hides it.

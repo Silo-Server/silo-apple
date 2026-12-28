@@ -109,8 +109,10 @@ struct TVItemDetailLoadingView: View {
                 .frame(width: 920, height: 104, alignment: .topLeading)
                 .clipped()
 
-            loadingPlaybackSummary
-                .frame(width: 810, height: 44, alignment: .topLeading)
+            // The hero's own readout, still without values.
+            TVPlaybackSelectionSummaryView(
+                summary: TVPlaybackSelectionSummary(version: nil, audio: nil, subtitles: nil)
+            )
 
             loadingActions
                 .padding(.top, 6)
@@ -175,29 +177,6 @@ struct TVItemDetailLoadingView: View {
             }
             .padding(.top, 4)
         }
-    }
-
-    private var loadingPlaybackSummary: some View {
-        HStack(alignment: .top, spacing: 8) {
-            playbackPlaceholder(label: .detailReadoutVersion, width: 245, barWidth: 100)
-            playbackPlaceholder(label: .detailReadoutAudio, width: 285, barWidth: 130)
-            playbackPlaceholder(label: .detailReadoutSubtitles, width: 264, barWidth: 60)
-        }
-    }
-
-    private func playbackPlaceholder(
-        label: LocalizedStringResource,
-        width: CGFloat,
-        barWidth: CGFloat
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(label)
-                .font(.system(size: 12, weight: .bold))
-                .tracking(1.1)
-                .foregroundStyle(Color.white.opacity(0.42))
-            placeholder(width: barWidth, height: 14, cornerRadius: 4)
-        }
-        .frame(width: width, alignment: .leading)
     }
 
     private var loadingActions: some View {

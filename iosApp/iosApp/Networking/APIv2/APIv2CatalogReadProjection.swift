@@ -72,6 +72,7 @@ extension ItemDetail {
         self.subtitles = value.subtitles.map(SubtitleInfoBasic.init(catalog:))
         self.intro = value.intro.map(TimeRange.init(catalog:))
         self.credits = value.credits.map(TimeRange.init(catalog:))
+        self.effectiveSubtitleLanguage = value.effectiveSubtitleLanguage
         self.effectiveSubtitleMode = value.effectiveSubtitleMode
         self.effectiveShowForcedSubtitles = value.effectiveShowForcedSubtitles
         self.effectiveSubtitleTrackSignature = value.effectiveSubtitleTrackSignature.map(SubtitleTrackSignature.init(catalog:))
@@ -491,6 +492,7 @@ extension AudioTrack {
         self.title = value.title
         self.embeddedTitle = value.embeddedTitle
         self.isDefault = value.`default`
+        self.profile = value.profile
     }
 }
 

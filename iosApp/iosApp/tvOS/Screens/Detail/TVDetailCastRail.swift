@@ -115,7 +115,8 @@ private struct CastCardLabel: View {
                     url: url,
                     thumbhash: member.photoThumbhash,
                     targetSize: photoSize,
-                    contentMode: .fill
+                    contentMode: .fill,
+                    placeholderSymbol: ArtworkPlaceholderSymbol.person
                 )
             } else {
                 Image(systemName: "person.fill")

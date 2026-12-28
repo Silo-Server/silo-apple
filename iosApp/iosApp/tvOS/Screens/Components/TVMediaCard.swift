@@ -46,6 +46,8 @@ struct TVMediaCard: View {
     /// Catalog identity for the long-press favorite/watchlist menu.
     /// `nil` (or a nil `userState`) leaves the card without a menu.
     var contentId: String? = nil
+    /// The series of an episode card, whose page a watched change updates too.
+    var seriesId: String? = nil
     /// Draws the card as this movie box set: its label, film count and
     /// watched progress over the poster. Leave `contentId` nil so the card
     /// has no title menu.
@@ -100,6 +102,7 @@ struct TVMediaCard: View {
                         userState: userState,
                         mediaType: mediaType,
                         allowsWatched: aspect != .square,
+                        seriesId: seriesId,
                         onApplied: onUserStateChanged
                     )
                 }

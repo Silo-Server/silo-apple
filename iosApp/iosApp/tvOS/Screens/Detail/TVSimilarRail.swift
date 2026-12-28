@@ -16,7 +16,7 @@ import SwiftUI
 struct TVSimilarRail: View {
     let contentId: String
     let title: String
-    let onSelect: (String) -> Void
+    let onSelect: (SimilarPosterItem) -> Void
     var focusRequest = 0
     var onFocusChange: ((Bool) -> Void)? = nil
 
@@ -74,7 +74,7 @@ struct TVSimilarRail: View {
                         posterUrl: item.posterUrl ?? "",
                         posterThumbhash: item.posterThumbhash,
                         year: item.year,
-                        action: { onSelect(item.contentId) },
+                        action: { onSelect(item) },
                         cardWidth: cardWidth,
                         focusTreatment: .ring,
                         focusBinding: $focusedItemId,
@@ -94,15 +94,13 @@ struct TVSimilarRail: View {
     // MARK: - Loading placeholder
 
     private var loadingPlaceholder: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        let cardSize = TVMediaCard.artworkSize(cardWidth: cardWidth, aspect: .poster)
+        return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: cardSpacing) {
                 ForEach(0..<4, id: \.self) { _ in
                     RoundedRectangle(cornerRadius: SiloTheme.cornerRadius)
                         .fill(Color.siloSurfaceElevated)
-                        .frame(
-                            width: cardWidth,
-                            height: cardWidth * 1.5
-                        )
+                        .frame(width: cardSize.width, height: cardSize.height)
                 }
             }
             .padding(.vertical, railVerticalPadding)

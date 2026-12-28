@@ -83,7 +83,7 @@ enum TVAddToCollectionMenu {
                 TVActionPopoverItem(
                     id: closeID,
                     title: AppLanguage.string(.commonBack, locale: locale),
-                    systemImage: "chevron.left",
+                    systemImage: "chevron.backward",
                     navigatesBack: true
                 ),
             ]

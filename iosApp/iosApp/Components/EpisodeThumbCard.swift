@@ -160,6 +160,7 @@ struct EpisodeThumbCard: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityDescription)
+        .accessibilityIdentifier("card.\(item.contentId)")
         .accessibilityActions {
             if allowsDirectPlayback, SiloMediaType.isDirectlyPlayable(item.type) {
                 Button(action: playItem) { Text(playActionName) }
@@ -382,6 +383,7 @@ struct EpisodeThumbCard: View {
         .applyPlayPauseAction(playAction)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityDescription)
+        .accessibilityIdentifier("card.\(item.contentId)")
 
         if AppleDecodeCapabilities.isAppleTVHD {
             // The button style already marks focus. Reading the row's focus

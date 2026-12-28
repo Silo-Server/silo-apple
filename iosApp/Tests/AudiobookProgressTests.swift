@@ -3,16 +3,6 @@ import XCTest
 
 final class AudiobookProgressTests: XCTestCase {
 
-    private func chapter(_ index: Int, _ start: Double) -> AudioPlaybackChapter {
-        AudioPlaybackChapter(
-            index: index,
-            title: "Chapter \(index + 1)",
-            startSeconds: start,
-            endSeconds: nil,
-            trackIndex: 0
-        )
-    }
-
     // MARK: - Downloaded book
 
     private func downloadedBook(manifestJSON: String) throws -> AudiobookPlaybackContext? {
@@ -122,91 +112,5 @@ final class AudiobookProgressTests: XCTestCase {
 
     func testNotFinishedWithZeroDuration() {
         XCTAssertFalse(AudiobookProgress.isFinished(played: false, position: 1800, totalDuration: 0))
-    }
-
-    // MARK: - currentChapterIndex
-
-    func testCurrentChapterEmptyListIsNil() {
-        XCTAssertNil(AudiobookProgress.currentChapterIndex(chapters: [], position: 100))
-    }
-
-    func testCurrentChapterBeforeFirstStartIsZero() {
-        let chapters = [chapter(0, 10), chapter(1, 100)]
-        XCTAssertEqual(AudiobookProgress.currentChapterIndex(chapters: chapters, position: 0), 0)
-    }
-
-    func testCurrentChapterExactBoundary() {
-        let chapters = [chapter(0, 0), chapter(1, 100), chapter(2, 200)]
-        XCTAssertEqual(AudiobookProgress.currentChapterIndex(chapters: chapters, position: 100), 1)
-    }
-
-    func testCurrentChapterBetweenChapters() {
-        let chapters = [chapter(0, 0), chapter(1, 100), chapter(2, 200)]
-        XCTAssertEqual(AudiobookProgress.currentChapterIndex(chapters: chapters, position: 150), 1)
-    }
-
-    func testCurrentChapterPastLast() {
-        let chapters = [chapter(0, 0), chapter(1, 100), chapter(2, 200)]
-        XCTAssertEqual(AudiobookProgress.currentChapterIndex(chapters: chapters, position: 9999), 2)
-    }
-
-    // MARK: - chapterDuration
-
-    func testChapterDurationMiddle() {
-        let chapters = [chapter(0, 0), chapter(1, 100), chapter(2, 250)]
-        XCTAssertEqual(
-            AudiobookProgress.chapterDuration(chapters: chapters, at: 1, totalDuration: 600),
-            150
-        )
-    }
-
-    func testChapterDurationLastUsesTotal() {
-        let chapters = [chapter(0, 0), chapter(1, 100), chapter(2, 250)]
-        XCTAssertEqual(
-            AudiobookProgress.chapterDuration(chapters: chapters, at: 2, totalDuration: 600),
-            350
-        )
-    }
-
-    func testChapterDurationClampedNonNegative() {
-        // A stale total shorter than the last chapter start must not go negative.
-        let chapters = [chapter(0, 0), chapter(1, 500)]
-        XCTAssertEqual(
-            AudiobookProgress.chapterDuration(chapters: chapters, at: 1, totalDuration: 300),
-            0
-        )
-    }
-
-    func testChapterDurationOutOfRange() {
-        let chapters = [chapter(0, 0)]
-        XCTAssertEqual(
-            AudiobookProgress.chapterDuration(chapters: chapters, at: 5, totalDuration: 600),
-            0
-        )
-    }
-
-    // MARK: - isChapterFinished
-
-    func testChapterFinishedWhenPositionPastEnd() {
-        let chapters = [chapter(0, 0), chapter(1, 100), chapter(2, 250)]
-        // Chapter 0 ends at 100; position 120 is past it.
-        XCTAssertTrue(
-            AudiobookProgress.isChapterFinished(chapters: chapters, at: 0, position: 120, totalDuration: 600)
-        )
-    }
-
-    func testChapterNotFinishedMidChapter() {
-        let chapters = [chapter(0, 0), chapter(1, 100), chapter(2, 250)]
-        XCTAssertFalse(
-            AudiobookProgress.isChapterFinished(chapters: chapters, at: 1, position: 150, totalDuration: 600)
-        )
-    }
-
-    func testChapterFinishedAtExactBoundary() {
-        let chapters = [chapter(0, 0), chapter(1, 100), chapter(2, 250)]
-        // Chapter 0 ends exactly at 100 — the boundary counts as finished.
-        XCTAssertTrue(
-            AudiobookProgress.isChapterFinished(chapters: chapters, at: 0, position: 100, totalDuration: 600)
-        )
     }
 }

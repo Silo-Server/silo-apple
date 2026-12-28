@@ -243,7 +243,9 @@ enum PersonalStateSync {
     }
 
     /// Drops every cached read that can show an item's personal flags.
-    static func invalidateItemState(contentId: String, seriesId: String? = nil) {
+    /// `cardWatched` is set for a watched change made on a card, whose series
+    /// page has no refresh of its own under way.
+    static func invalidateItemState(contentId: String, seriesId: String? = nil, cardWatched: Bool = false) {
         ResponseCache.shared.removeItemMetadata(contentId: contentId)
         if let seriesId {
             ResponseCache.shared.removeItemMetadata(contentId: seriesId)
@@ -251,7 +253,9 @@ enum PersonalStateSync {
         ResponseCache.shared.remove(CacheKey.history)
         invalidateDerivedLists()
         #if os(tvOS)
-        ItemDetailCache.shared.markStaleFamily(contentId: contentId)
+        ItemDetailCache.shared.markStaleFamily(
+            contentId: contentId, cardWatchedSeriesId: cardWatched ? seriesId ?? contentId : nil
+        )
         #endif
     }
 }
