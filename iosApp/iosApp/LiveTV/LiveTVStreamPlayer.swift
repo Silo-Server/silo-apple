@@ -988,7 +988,7 @@ final class LiveTVStreamPlayer {
               let (position, range) = direct.map(\.timeline) ?? lastItem.flatMap(timeline) else {
             // The system forgets the ranges of a stream paused for a while.
             // What the channel keeps goes on moving with the clock.
-            if livePaused, var kept = rewind, let undisturbedNow {
+            if livePaused, live.session?.timeshiftWindowSeconds != 0, var kept = rewind, let undisturbedNow {
                 kept.live = undisturbedNow
                 kept.start = max(kept.start, undisturbedNow - kept.length)
                 set(kept)
@@ -1007,7 +1007,9 @@ final class LiveTVStreamPlayer {
             next.start = max(next.start, live - next.length)
             let from = keptFrom ?? range.lowerBound
             keptFrom = from
-            next.room = LiveTVRewind.room(kept: range.upperBound - next.start, of: next.length, dropped: range.lowerBound - from)
+            // Half of a short window always stays in reach.
+            next.room = min(LiveTVRewind.room(kept: range.upperBound - next.start, of: next.length, dropped: range.lowerBound - from),
+                            (live - next.start) / 2)
         }
         set(next)
     }

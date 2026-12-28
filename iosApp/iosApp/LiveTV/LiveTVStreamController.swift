@@ -175,6 +175,8 @@ final class LiveTVStreamController {
     private var directBreaks: [Date] = []
     /// They were asked for once more, as the server had nothing else.
     private(set) var triedFormsAgain = false
+    /// The last start left out a form that this device takes.
+    private var hasLastResort = false
     private var step: LiveTVTimer?
     private var beat: LiveTVTimer?
 
@@ -297,7 +299,8 @@ final class LiveTVStreamController {
     /// The stream ran out of picture (`failed`: it cannot go on by itself,
     /// `notReached`: for want of an answer).
     func pictureStopped(failed: Bool, notReached: Bool = false) {
-        guard !isPaused else { return }
+        // While a channel starts, only the picture before it can tell of a stall.
+        guard !isPaused, state != .starting else { return }
         pictureSince = nil
         stalledSince = stalledSince ?? scheduler.now
         streamFailed = streamFailed || failed
@@ -430,6 +433,7 @@ final class LiveTVStreamController {
                 }
                 if leavesOutDirect { forms.direct = nil }
             }
+            hasLastResort = forms != service.forms(true)
             let session = try await service.start(channel.id, replacing, attempt, forms)
             let made = Held(channel: channel, service: service, since: scheduler.now, forms: forms, session: session)
             guard asked == pick else {
@@ -531,9 +535,10 @@ final class LiveTVStreamController {
     }
 
     private func refused(_ trouble: LiveTVTrouble, wait: Int? = nil) {
-        if leavesOutHEVC || leavesOutDirect, trouble.needsConversion, !isPaused, !triedFormsAgain {
+        if hasLastResort, trouble.needsConversion, !triedFormsAgain {
             // The server does not convert, so this is all there is. It may
-            // have been the network that kept its picture away.
+            // have been the network that kept its picture away, or a receiver
+            // that left it out. A viewer who paused keeps the channel this way.
             leavesOutHEVC = false
             leavesOutDirect = false
             triedFormsAgain = true

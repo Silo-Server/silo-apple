@@ -1032,9 +1032,29 @@ final class LiveTVStreamTests: XCTestCase {
         XCTAssertEqual(LiveTVRewind.room(kept: 301, of: 300), LiveTVRewind.margin)
     }
 
-    func testAShortWindowCanBeRewound() {
-        XCTAssertEqual(LiveTVRewind.room(kept: 6, of: 10), 1)
-        XCTAssertEqual(LiveTVRewind.room(kept: 10, of: 10), 5)
+    func testAShortWindowCanBeRewound() async throws {
+        let picture = DirectPictureStub()
+        let stream = try await directPlayer(picture, window: 20)
+        defer { stream.reset() }
+        picture.timeline = (100, 88...108)
+        picture.report(.moving)
+        XCTAssertEqual(stream.rewind?.earliest, 94)
+    }
+
+    func testARewindTheServerTakesAwayIsGoneInAPauseToo() async throws {
+        let picture = DirectPictureStub()
+        let stream = try await directPlayer(picture, window: 300, laterWindow: 0)
+        defer { stream.reset() }
+        picture.timeline = (100, 0...108)
+        picture.report(.moving)
+        XCTAssertNotNil(stream.rewind)
+        stream.setPaused(true)
+        picture.report(.paused)
+        try await waitUntil {
+            self.clock.advance(by: 1)
+            return stream.rewind == nil
+        }
+        XCTAssertFalse(stream.canSeek)
     }
 
     /// Space can run out before the window is full.

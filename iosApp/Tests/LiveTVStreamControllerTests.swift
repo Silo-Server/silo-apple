@@ -331,9 +331,16 @@ final class LiveTVStreamControllerTests: XCTestCase {
             await pass(15)
             controller.pictureIsMoving()
         }
+        server.opening = ["news"]
         controller.pictureStopped(failed: false)
         await pass(1)
         XCTAssertEqual(server.askedForDirect, [true, false])
+        // The frozen picture stays until the next one, and says so again.
+        controller.pictureStopped(failed: false)
+        await pass(2)
+        controller.pictureStopped(failed: false)
+        server.opening = []
+        await pass(1)
         guard case .ready(let next) = controller.state else { return XCTFail("not ready") }
         XCTAssertFalse(next.isDirect)
     }
@@ -360,6 +367,29 @@ final class LiveTVStreamControllerTests: XCTestCase {
         guard case .ready(let next) = controller.state else { return XCTFail("not ready") }
         XCTAssertTrue(next.isDirect)
         XCTAssertTrue(controller.triedFormsAgain)
+    }
+
+    func testAReceiverChosenInAPauseDoesNotEndAChannelWithoutAPlaylist() async {
+        server.takesDirect = true
+        await play("news")
+        controller.isPaused = true
+        server.isOnReceiver = true
+        server.refusesH264 = LiveTVFixtures.problem("tv_unsupported_source", status: 422)
+        controller.leaveOutDirect()
+        await pass(1)
+        XCTAssertEqual(server.askedForDirect, [true, false, true])
+        XCTAssertEqual(load, 2)
+        XCTAssertTrue(controller.isPaused)
+    }
+
+    func testAChannelWithoutAPlaylistStartsOnAReceiver() async {
+        server.takesDirect = true
+        server.isOnReceiver = true
+        server.refusesH264 = LiveTVFixtures.problem("tv_unsupported_source", status: 422)
+        controller.watch(channel("news"))
+        await pass(1)
+        XCTAssertEqual(server.askedForDirect, [false, true])
+        XCTAssertEqual(load, 1)
     }
 
     func testTheReplacedSessionIsStoppedWhenTheViewerLeavesBeforeTheNewOneIsReady() async {
