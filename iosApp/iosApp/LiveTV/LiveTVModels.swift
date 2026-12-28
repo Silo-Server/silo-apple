@@ -15,6 +15,12 @@ struct LiveTVCapabilities: Decodable, Equatable, Sendable {
     /// Whether a heartbeat may carry ``LiveTVStalls``. A server without this
     /// refuses the members, and a refused heartbeat costs the session.
     var liveStallReports: Bool? = nil
+    /// Whether a start may declare HEVC and HDR (``LiveTVHEVC``). A server
+    /// without this refuses the members.
+    var liveHevc: Bool? = nil
+    /// Whether a start may ask for the channel's own stream (``LiveTVDirect``).
+    /// A server without this refuses the member.
+    var liveDirect: Bool? = nil
     /// The administrator's extra buffer for whoever has not chosen one. A
     /// server without this has no such setting.
     var liveBufferDefaultSeconds: Int? = nil
