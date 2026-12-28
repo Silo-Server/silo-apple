@@ -182,7 +182,7 @@ struct HUDSubtitlesPane: View {
         }
         let appearance = viewModel.settings.subtitleAppearance
         return [appearance.fontSize.label, appearance.backgroundStyle.label,
-                AppLanguage.string(appearance.placement.label, locale: locale)]
+                AppLanguage.string(viewModel.subtitlePlacement.label, locale: locale)]
             .joined(separator: " · ")
     }
 
@@ -411,18 +411,18 @@ struct HUDSubtitlesPane: View {
         }
     }
 
-    /// Moving happens on the picture, so Position closes this menu; it opens
-    /// again on the same row. Reset stays while the text is in its normal
-    /// place, so using it never takes focus away.
+    /// Moving happens on the picture, so its row closes this menu; it opens
+    /// again on the same row. Reset stays while the text is not moved, so
+    /// using it never takes focus away.
     @ViewBuilder
     private var positionRows: some View {
         let availability = viewModel.subtitleMoveAvailability
         if availability != .hidden {
             HUDSettingRow(
-                label: .playerSubtitlesMoveRow,
+                label: .playerSubtitlesMoveTitle,
                 value: "",
                 detail: AppLanguage.string(
-                    availability.reason ?? viewModel.settings.subtitleAppearance.placement.label, locale: locale
+                    availability.reason ?? viewModel.subtitlePlacement.label, locale: locale
                 ),
                 systemImage: "arrow.up.and.down.and.arrow.left.and.right"
             ) {
@@ -433,25 +433,22 @@ struct HUDSubtitlesPane: View {
             .disabled(availability != .available)
             .opacity(availability == .available ? 1 : 0.5)
         }
-        let resetsOnly = viewModel.settings.offersOnlySubtitlePositionReset
-            && !viewModel.settings.subtitleMatchesSystemAppearance
-        if availability == .available || resetsOnly {
+        if availability == .available {
             HUDSettingRow(
                 label: .playerSubtitlesMoveReset,
                 value: "",
+                detail: AppLanguage.string(.playerSubtitlesMoveDeviceNote, locale: locale),
                 systemImage: "arrow.counterclockwise",
                 showsChevron: false
             ) {
-                // On its own, the row goes away once it has been used.
-                if resetsOnly { focusedOption = .appearance }
-                viewModel.settings.stageSubtitlePlacement(.normal)
+                viewModel.settings.resetSubtitlePlace()
             }
             .focused($focusedOption, equals: .resetPosition)
             .id(Option.resetPosition)
         }
     }
 
-    /// The appearance dialog holds every style setting, size
+    /// The appearance dialog holds every style setting, size and position
     /// included; its row names the current style. The switch under it says
     /// whether that style is this Apple TV's own.
     @ViewBuilder

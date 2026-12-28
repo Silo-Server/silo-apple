@@ -851,6 +851,7 @@ struct TheatreGlassSubtitlePreview: View {
     let offersBrightness: Bool
     let brightnessPercent: Int
     @Binding var previewRange: SubtitleDynamicRange
+    let placement: SubtitlePlacement
     let measurement: SubtitleStackMeasurement
 
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -868,6 +869,7 @@ struct TheatreGlassSubtitlePreview: View {
                     brightnessPercent: brightnessPercent,
                     height: 154,
                     showsBackdrop: false,
+                    placement: placement,
                     measurement: measurement
                 )
             }

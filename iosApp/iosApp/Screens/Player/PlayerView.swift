@@ -1363,11 +1363,12 @@ private struct PlayerSubtitleLayer: View {
             liveSecondaryCues: viewModel.selectedSecondarySubtitleId.map(SubtitleTrackIdSpace.isAILive) == true
                 ? viewModel.liveSecondarySubtitleCues
                 : [],
-            appearance: viewModel.drawnSubtitleAppearance,
+            appearance: viewModel.settings.effectiveSubtitleAppearance,
             subtitleSyncMs: viewModel.settings.subtitleSyncMs,
             brightnessPercent: viewModel.activeSubtitleBrightness,
             bottomObstruction: channelSubtitleClearance,
             trailingObstruction: channelSubtitleTrailingClearance,
+            placement: viewModel.subtitlePlacement,
             isMoving: viewModel.subtitleMove != nil,
             measurement: viewModel.subtitleMove?.measurement ?? viewModel.subtitlePanelMeasurement,
             primaryIsFixed: viewModel.subtitleTrackIsFixed

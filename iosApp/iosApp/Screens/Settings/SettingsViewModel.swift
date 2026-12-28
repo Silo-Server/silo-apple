@@ -328,14 +328,25 @@ final class SettingsViewModel {
         PlayerSettings.shared.effectiveSubtitleBrightness(for: range)
     }
 
-    /// True only once the server is known to store a free position.
-    var offersSubtitlePosition: Bool { PlayerSettings.shared.offersSubtitlePosition }
-    var offersOnlySubtitlePositionReset: Bool { PlayerSettings.shared.offersOnlySubtitlePositionReset }
-    var offersSubtitlePositionReset: Bool { PlayerSettings.shared.offersSubtitlePositionReset }
+    /// True only once the server is known to store this device's place.
+    var offersSubtitlePlace: Bool { PlayerSettings.shared.offersSubtitlePlace }
+    var subtitlePlacement: SubtitlePlacement { PlayerSettings.shared.subtitlePlacement }
+    var chosenSubtitlePreset: SubtitlePositionPreset? { PlayerSettings.shared.chosenSubtitlePreset }
 
     @MainActor
-    func updateSubtitlePlacement(_ mutate: (inout SubtitlePlacement) -> Void) {
-        PlayerSettings.shared.updateSubtitlePlacement(mutate)
+    func setSubtitlePreset(_ preset: SubtitlePositionPreset) async {
+        PlayerSettings.shared.stageSubtitlePreset(preset)
+        await PlayerSettings.shared.flushPendingDeviceSettings()
+    }
+
+    @MainActor
+    func updateSubtitlePlace(_ mutate: (inout SubtitlePlace) -> Void) {
+        PlayerSettings.shared.updateSubtitlePlace(mutate)
+    }
+
+    @MainActor
+    func resetSubtitlePlace() {
+        PlayerSettings.shared.resetSubtitlePlace()
     }
 
     /// False only when the server is known to predate manifest revision 32.

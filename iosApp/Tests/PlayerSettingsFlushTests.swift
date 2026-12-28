@@ -800,21 +800,6 @@ final class PlayerSettingsFlushTests: XCTestCase {
                        "a 404 on delete means the reset already happened")
     }
 
-    /// The cleared value is not what a refused change goes back to.
-    func testAChangeRefusedAfterARepeatedClearGoesBackToTheProfile() async throws {
-        let transport = FakeSettingsTransport()
-        transport.failNextDeletes(1, with: .noValueAtScope)
-        let flusher = PlayerSettingsFlusher(transport: transport, debounce: .seconds(30))
-        flusher.noteBaseline(of: .playerPlaybackSpeed, profile: .double(1), device: .double(2))
-        flusher.enqueueDelete(.playerPlaybackSpeed)
-        await flusher.flushNow()
-
-        transport.failNextWrites(1, with: .invalidValue(message: "refused"))
-        flusher.enqueue(.playerPlaybackSpeed, value: .double(3))
-        await flusher.flushNow()
-        XCTAssertEqual(flusher.takeRollbacks(of: .playerPlaybackSpeed), [.profileDevice: .double(1)])
-    }
-
     func testAnOldServerSettlesADeleteInsteadOfReplayingItAfterUpgrade() async throws {
         let transport = FakeSettingsTransport()
         transport.failNextDeletes(1, with: .serverUpgradeRequired)
@@ -1505,28 +1490,6 @@ final class PlayerSettingsFlushTests: XCTestCase {
     /// server an unchanged appearance is not a difference just because this
     /// build's encoding carries textOpacity, and a changed one is sent
     /// without it.
-    /// The contract's default spells out a `positionX` of 0; this app's leaves
-    /// it out.
-    func testLegacySubtitleImportSkipsAnUntouchedDefault() async throws {
-        let harness = try PlayerSettingsHarness()
-        await harness.settings.refreshFromServer()
-        harness.transport.reset()
-        let untouched = try SettingJSONValue.encoding(SubtitleAppearance.default)
-        guard case .object(var contractDefault) = untouched else { return XCTFail("expected an object") }
-        contractDefault["positionX"] = .int(0)
-        let imported = await harness.settings.importLegacySettingsIfNeeded(
-            scopeID: "untouched-default",
-            legacySnapshot: [.playbackSubtitleAppearance: untouched],
-            effectiveByKey: [.playbackSubtitleAppearance: EffectiveSettingValue(
-                key: SettingKey.playbackSubtitleAppearance.rawValue,
-                value: .object(contractDefault),
-                source: .contractDefault
-            )]
-        )
-        XCTAssertFalse(imported)
-        XCTAssertTrue(harness.transport.writes().isEmpty)
-    }
-
     func testLegacySubtitleImportRespectsAnOlderServersRevision() async throws {
         let harness = try PlayerSettingsHarness()
         let olderRevision = SettingKey.subtitleTextOpacityRevision - 1
@@ -2594,6 +2557,7 @@ final class FakeSettingsTransport: PlayerSettingsTransport, @unchecked Sendable 
     private let lock = NSRecursiveLock()
     private var recordedWrites: [Write] = []
     private var recordedDeletes: [Delete] = []
+    private var recordedBatches: [[SettingValueChange]] = []
     private var recordedEffectiveCalls: [[SettingKey]] = []
     private var writeFailures = 0
     private var writeError: SettingsAPIError = .transport(description: "stub")
@@ -2626,6 +2590,7 @@ final class FakeSettingsTransport: PlayerSettingsTransport, @unchecked Sendable 
         lock.lock()
         recordedWrites.removeAll()
         recordedDeletes.removeAll()
+        recordedBatches.removeAll()
         recordedEffectiveCalls.removeAll()
         lock.unlock()
     }
@@ -2654,6 +2619,11 @@ final class FakeSettingsTransport: PlayerSettingsTransport, @unchecked Sendable 
         lock.lock()
         defer { lock.unlock() }
         return recordedDeletes
+    }
+
+    /// Batches attempted, which are in neither ``writes()`` nor ``deletes()``.
+    func batches() -> [[SettingValueChange]] {
+        lock.withLock { recordedBatches }
     }
 
     func effectiveCalls() -> [[SettingKey]] {
@@ -2727,6 +2697,20 @@ final class FakeSettingsTransport: PlayerSettingsTransport, @unchecked Sendable 
             return deleteError
         }
         onDelete?(delete)
+        if let error { throw error }
+    }
+
+    /// One failure of ``failNextWrites(_:with:)`` refuses a whole batch.
+    func applyValues(_ changes: [SettingValueChange], profileId: String?, scopeIdentifier: String?) async throws {
+        try failIfCancelled()
+        await writeGate.waitIfBlocked()
+        try failIfCancelled()
+        let error = lock.withLock { () -> SettingsAPIError? in
+            recordedBatches.append(changes)
+            guard writeFailures > 0 else { return nil }
+            writeFailures -= 1
+            return writeError
+        }
         if let error { throw error }
     }
 

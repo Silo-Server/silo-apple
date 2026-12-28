@@ -151,10 +151,22 @@ enum SubtitleBackgroundStylePreset: String, Codable, CaseIterable, Identifiable 
     var label: String { AppLanguage.string(labelResource) }
 }
 
-enum SubtitlePositionPreset: String, Codable, CaseIterable {
+enum SubtitlePositionPreset: String, Codable, CaseIterable, Identifiable {
     case bottom
     case lowerThird = "lower-third"
     case top
+
+    var id: String { rawValue }
+
+    var labelResource: LocalizedStringResource {
+        switch self {
+        case .bottom: return .playerSubtitlesPositionBottom
+        case .lowerThird: return .playerSubtitlesPositionLowerThirdTitleCase
+        case .top: return .playerSubtitlesPositionTop
+        }
+    }
+
+    var label: String { AppLanguage.string(labelResource) }
 }
 
 /// Apple exposes five distinct caption edge treatments. This value is
@@ -208,15 +220,7 @@ struct SubtitleAppearance: Codable, Equatable {
     var textOpacity: Int
     var textOutline: Bool
     var textOutlineColor: String
-    /// Where text sits while ``positionY`` is absent. A move leaves it alone,
-    /// for live captions and for apps that only know presets.
     var position: SubtitlePositionPreset
-    /// Shift of the text's centre in percent of the player's width, positive
-    /// to the right in every language. Absent means 0.
-    var positionX: Int?
-    /// Height of the text, 0 (lowest) to 100 (highest). Absent means
-    /// ``position`` decides, which is why no default fills it in.
-    var positionY: Int?
 
     // Runtime-only MediaAccessibility details. These are intentionally not
     // CodingKeys: a device caption profile must never leak into the user's
@@ -240,8 +244,6 @@ struct SubtitleAppearance: Codable, Equatable {
         textOutline: Bool,
         textOutlineColor: String,
         position: SubtitlePositionPreset,
-        positionX: Int? = nil,
-        positionY: Int? = nil,
         fontOpacity: Int = 100,
         systemRelativeFontScale: Double? = nil,
         systemTextEdgeStyle: SystemCaptionTextEdgeStyle? = nil,
@@ -260,8 +262,6 @@ struct SubtitleAppearance: Codable, Equatable {
         self.textOutline = textOutline
         self.textOutlineColor = textOutlineColor
         self.position = position
-        self.positionX = positionX
-        self.positionY = positionY
         self.fontOpacity = fontOpacity
         self.systemRelativeFontScale = systemRelativeFontScale
         self.systemTextEdgeStyle = systemTextEdgeStyle
@@ -326,8 +326,6 @@ struct SubtitleAppearance: Codable, Equatable {
         case textOutline
         case textOutlineColor
         case position
-        case positionX
-        case positionY
     }
 
     init(from decoder: Decoder) throws {
@@ -342,8 +340,6 @@ struct SubtitleAppearance: Codable, Equatable {
         self.textOutline = try container.decodeIfPresent(Bool.self, forKey: .textOutline) ?? Self.default.textOutline
         self.textOutlineColor = try container.decodeIfPresent(String.self, forKey: .textOutlineColor) ?? Self.default.textOutlineColor
         self.position = try container.decodeIfPresent(SubtitlePositionPreset.self, forKey: .position) ?? Self.default.position
-        self.positionX = try container.decodeIfPresent(Int.self, forKey: .positionX)
-        self.positionY = try container.decodeIfPresent(Int.self, forKey: .positionY)
         self.fontOpacity = 100
         self.systemRelativeFontScale = nil
         self.systemTextEdgeStyle = nil
@@ -380,8 +376,6 @@ struct SubtitleAppearance: Codable, Equatable {
         if !Self.isValidHex(copy.captionWindowColor) { copy.captionWindowColor = "#000000" }
         copy.backgroundOpacity = max(0, min(100, copy.backgroundOpacity))
         copy.textOpacity = max(1, min(100, copy.textOpacity))
-        copy.positionX = copy.positionX.map(SubtitlePlacement.clampedX)
-        copy.positionY = copy.positionY.map(SubtitlePlacement.clampedY)
         copy.fontOpacity = max(0, min(100, copy.fontOpacity))
         copy.captionWindowOpacity = max(0, min(100, copy.captionWindowOpacity))
         if let scale = copy.systemRelativeFontScale {
@@ -418,7 +412,7 @@ struct SubtitleAppearance: Codable, Equatable {
         return values
     }
 
-    /// One-word style descriptor for summary rows ("Large · Box · Height 20").
+    /// One-word style descriptor for summary rows ("Large · Box · Bottom").
     var styleDescription: String {
         let resource: LocalizedStringResource
         if backgroundStyle == .box {

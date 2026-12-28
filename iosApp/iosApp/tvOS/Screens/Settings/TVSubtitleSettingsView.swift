@@ -226,39 +226,53 @@ struct TVSubtitleSettingsPane: View {
                 .focused(detailFocus, equals: .subtitleOutlineColor)
             }
 
-            if viewModel.offersSubtitlePosition { positionRows }
-            if viewModel.offersSubtitlePositionReset { resetPositionRow }
+            TVSettingsSegmentedCycleRow(
+                title: .settingsSubtitlesPosition,
+                options: SubtitlePositionPreset.allCases.map {
+                    TVSegmentedOption(id: Optional($0), label: $0.labelResource)
+                },
+                selection: viewModel.chosenSubtitlePreset,
+                unselectedLabel: .playerSubtitlesMoveMoved
+            ) { preset in
+                guard let preset else { return }
+                Task { await viewModel.setSubtitlePreset(preset) }
+            }
+            .focused(detailFocus, equals: .subtitlePosition)
+
+            if viewModel.offersSubtitlePlace {
+                placeRows
+                resetPlaceRow
+            }
         }
     }
 
+    /// This device's place for the text, over the preset.
     @ViewBuilder
-    private var positionRows: some View {
-        let placement = viewModel.subtitleAppearance.placement
+    private var placeRows: some View {
+        let placement = viewModel.subtitlePlacement
         let height = previewMeasurement.height(of: placement)
         pickerRow(
             .playerSubtitlesMoveHeight,
             focus: .subtitleHeight,
             value: LocaleFormat.integer(height),
-            selection: placementBinding(value: height) { $0.setHeight($1) }
+            selection: placeBinding(value: height) { $0.y = $1 }
         ) {
-            TVSettingsOptions.steps(SubtitlePlacement.yRange) { LocaleFormat.integer($0) }
+            TVSettingsOptions.steps(SubtitlePlace.yRange) { LocaleFormat.integer($0) }
         }
 
         pickerRow(
             .playerSubtitlesMoveHorizontal,
             focus: .subtitleShift,
             value: SubtitlePlacement.shiftLabel(placement.shift),
-            selection: placementBinding(value: placement.shift) { $0.setShift($1) }
+            selection: placeBinding(value: placement.shift) { $0.x = $1 }
         ) {
-            TVSettingsOptions.steps(SubtitlePlacement.xRange, label: SubtitlePlacement.shiftLabel)
+            TVSettingsOptions.steps(SubtitlePlace.xRange, label: SubtitlePlacement.shiftLabel)
         }
     }
 
-    private var resetPositionRow: some View {
+    private var resetPlaceRow: some View {
         Button {
-            // On its own, the row goes away once it has been used.
-            if viewModel.offersOnlySubtitlePositionReset { detailFocus.wrappedValue = .subtitleTextOutline }
-            viewModel.updateSubtitlePlacement { $0 = .normal }
+            viewModel.resetSubtitlePlace()
         } label: {
             HStack(spacing: 16) {
                 Text(.playerSubtitlesMoveReset)
@@ -270,14 +284,14 @@ struct TVSubtitleSettingsPane: View {
         .focused(detailFocus, equals: .subtitleResetPosition)
     }
 
-    private func placementBinding(
-        value: Int, set: @escaping (inout SubtitlePlacement, Int) -> Void
+    private func placeBinding(
+        value: Int, set: @escaping (inout SubtitlePlace, Int) -> Void
     ) -> Binding<String> {
         Binding(
             get: { String(value) },
             set: { raw in
                 guard let value = Int(raw) else { return }
-                viewModel.updateSubtitlePlacement { set(&$0, value) }
+                viewModel.updateSubtitlePlace { set(&$0, value) }
             }
         )
     }
@@ -477,6 +491,7 @@ struct TVDockedSubtitlePreviewCard: View {
     let previewRange: SubtitleDynamicRange
     let isLowLegibility: Bool
     let usesSystemCaptions: Bool
+    let placement: SubtitlePlacement
     let measurement: SubtitleStackMeasurement
 
     var body: some View {
@@ -490,6 +505,7 @@ struct TVDockedSubtitlePreviewCard: View {
                         brightnessPercent: brightnessPercent,
                         height: 230,
                         showsBackdrop: false,
+                        placement: placement,
                         measurement: measurement
                     )
                 }

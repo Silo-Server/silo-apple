@@ -56,14 +56,19 @@ final class LiveChannelSeekTests: XCTestCase {
         XCTAssertLessThan(value, live + 5, "past the point the channel has reached", file: file, line: line)
     }
 
-    /// Live captions only follow the preset, whatever place films use.
-    func testLiveCaptionsIgnoreTheViewersPlace() throws {
+    /// Live captions only follow the preset. One picked for them leaves the
+    /// place films use alone.
+    func testLiveCaptionsOnlyHavePresets() async throws {
         let harness = try PlayerSettingsHarness()
-        var appearance = SubtitleAppearance.default
-        appearance.placement = SubtitlePlacement(preset: .lowerThird, x: 5, y: 60)
-        harness.settings.stageSubtitleAppearance(appearance)
-        let drawn = try channelPlayer(settings: harness.settings).drawnSubtitleAppearance
-        XCTAssertEqual(drawn.placement, SubtitlePlacement(preset: .lowerThird, x: nil, y: nil))
+        await harness.settings.refreshFromServer()
+        harness.settings.updateSubtitlePlace { $0.y = 60 }
+        let player = try channelPlayer(settings: harness.settings)
+        player.selectedSubtitleId = 1
+        XCTAssertEqual(player.subtitleMoveAvailability, .hidden)
+        XCTAssertEqual(player.chosenSubtitlePreset, .bottom)
+        player.pickSubtitlePreset(.lowerThird)
+        XCTAssertEqual(player.subtitlePlacement, SubtitlePlacement(preset: .lowerThird))
+        XCTAssertEqual(harness.settings.subtitlePlace, SubtitlePlace(y: 60))
     }
 
     // MARK: The limit

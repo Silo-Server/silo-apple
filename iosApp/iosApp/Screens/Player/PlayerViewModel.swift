@@ -6567,17 +6567,33 @@ class PlayerViewModel {
 
     /// A preset from a remote control. It replaces any place the viewer chose.
     func setSubtitlePosition(_ position: SubtitlePositionPreset) {
-        settings.stageSubtitlePlacement(SubtitlePlacement(preset: position, x: nil, y: nil))
+        settings.stageSubtitlePreset(position)
+        Task { [settings] in await settings.flushPendingDeviceSettings() }
     }
 
-    /// The style subtitles are drawn with. Live captions only follow the preset.
-    var drawnSubtitleAppearance: SubtitleAppearance {
-        var appearance = settings.effectiveSubtitleAppearance
-        if isLiveChannelPlayback {
-            appearance.positionX = nil
-            appearance.positionY = nil
-        }
-        return appearance
+    /// A preset picked in this player. Pictures and live captions leave the
+    /// place of moved text alone.
+    func pickSubtitlePreset(_ position: SubtitlePositionPreset) {
+        settings.stageSubtitlePreset(position, keepsPlace: subtitlesOnlyFollowPreset)
+        Task { [settings] in await settings.flushPendingDeviceSettings() }
+    }
+
+    /// Live captions and picture subtitles have presets only.
+    var subtitlesOnlyFollowPreset: Bool {
+        isLiveChannelPlayback
+            || SubtitleCodecClassifier.isBitmap(subtitleTracks.first { $0.trackId == selectedSubtitleId }?.codec)
+    }
+
+    /// The preset and place that apply to what is showing.
+    var subtitlePlacement: SubtitlePlacement {
+        let placement = settings.subtitlePlacement
+        return subtitlesOnlyFollowPreset ? SubtitlePlacement(preset: placement.preset) : placement
+    }
+
+    /// The preset to show as chosen in this player's menus; nil while the text
+    /// is moved.
+    var chosenSubtitlePreset: SubtitlePositionPreset? {
+        subtitlesOnlyFollowPreset ? settings.subtitleAppearance.position : settings.chosenSubtitlePreset
     }
 
     /// Whether the main subtitles are drawn by AVPlayer, burned into the
@@ -6592,13 +6608,14 @@ class PlayerViewModel {
 
     /// Whether what is on screen now can be moved.
     var subtitleMoveAvailability: SubtitleMoveAvailability {
-        guard settings.offersSubtitlePosition, selectedSubtitleId != nil else { return .hidden }
+        guard settings.offersSubtitlePlace, !isLiveChannelPlayback, selectedSubtitleId != nil else { return .hidden }
         if isPictureElsewhere { return .fixedOutput }
         #if os(iOS)
         if PictureInPictureCoordinator.shared.isEngaged { return .fixedOutput }
         #endif
         if settings.subtitleMatchesSystemAppearance { return .followsDevice }
-        return isLiveChannelPlayback || subtitleTrackIsFixed ? .fixedTrack : .available
+        if subtitlesOnlyFollowPreset { return .pictureTrack }
+        return subtitleTrackIsFixed ? .fixedTrack : .available
     }
 
     /// False once something takes the picture the subtitles are moved on.
@@ -6643,11 +6660,12 @@ class PlayerViewModel {
         #endif
     }
 
-    /// Tells the viewer that a move was undone because it could not be saved.
+    /// Tells the viewer that a change of the place was undone because it could
+    /// not be saved.
     func showSubtitlePlacementFailure() {
         showNotice(
             title: AppLanguage.string(.playerSubtitlesMoveTitle),
-            message: AppLanguage.string(.playerSubtitlesMoveSaveFailed),
+            message: AppLanguage.string(settings.subtitlePlaceFailureMessage),
             tone: .warning, duration: 6
         )
     }

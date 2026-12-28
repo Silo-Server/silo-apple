@@ -22,6 +22,7 @@ struct TVSubtitleAppearanceDialog: View {
         case outlineColor
         case backgroundColor
         case opacity
+        case position
     }
 
     var body: some View {
@@ -240,6 +241,25 @@ struct TVSubtitleAppearanceDialog: View {
                         }
                         .focused($focusedField, equals: .opacity)
                         .id(Field.opacity)
+
+                        HUDSettingRow(
+                            label: .playerSubtitlesStylePosition,
+                            value: viewModel.chosenSubtitlePreset?.label ?? AppLanguage.string(.playerSubtitlesMoveMoved)
+                        ) {
+                            activePicker = HUDPickerPresentation(
+                                returnField: .position,
+                                title: .playerHudPickerSubtitlePosition,
+                                options: HUDPickerOptions.subtitlePositions,
+                                selection: viewModel.chosenSubtitlePreset?.rawValue ?? "",
+                                onSelect: { value in
+                                    if let position = SubtitlePositionPreset(rawValue: value) {
+                                        viewModel.pickSubtitlePreset(position)
+                                    }
+                                }
+                            )
+                        }
+                        .focused($focusedField, equals: .position)
+                        .id(Field.position)
                     }
                     .padding(.trailing, 8)
                 }

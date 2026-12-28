@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// Lays the subtitle text a viewer moved out as one stack, both languages
-/// sharing one centre line. The secondary is above the primary, or below it
-/// for text that started at the top, as it is there before any move.
+/// Lays out the subtitle text with no place of its own as one stack, both
+/// languages sharing one centre line. The secondary is above the primary, or
+/// below it for text that starts at the top. Moved or not, the text is laid
+/// out the same way, so moving never makes a language jump.
 ///
 /// The stack is measured at its final line width before it is placed, so a
 /// line that wraps never leaves the pane.
@@ -12,8 +13,8 @@ struct SubtitleStackLayout: Layout {
         case secondary
         /// Drawn around the stack while it is being moved.
         case outline
-        /// Drawn at the normal place while the stack is being moved.
-        case normalPlace
+        /// Drawn around the frame the stack can be moved in.
+        case frame
     }
 
     struct RoleKey: LayoutValueKey {
@@ -25,6 +26,8 @@ struct SubtitleStackLayout: Layout {
     static let languageSpacing: CGFloat = 0.09
     /// The widest line of centred text, as a fraction of the text area's width.
     static let lineWidth: CGFloat = 0.86
+    /// Between a preset's text and the sides, as a fraction of the width.
+    static let sideInset: CGFloat = 0.04
     /// Between a preset's place and the edge, as fractions of the height.
     static let edgeInset: CGFloat = 0.08
     static let lowerThirdInset: CGFloat = 0.27
@@ -78,13 +81,13 @@ struct SubtitleStackLayout: Layout {
                 continue
             case .outline:
                 frame = drawn
-            case .normalPlace:
-                let size = drawn.isNull ? .zero : drawn.size
-                frame = CGRect(
-                    x: pane.rect.midX - size.width / 2,
-                    y: textRect.maxY - textRect.height * Self.inset(.bottom) - size.height,
-                    width: size.width, height: size.height
+            case .frame:
+                let room = pane.room(for: arrangement.height)
+                subview.place(
+                    at: CGPoint(x: bounds.minX + pane.frame.minX, y: bounds.minY + room.lowerBound),
+                    proposal: .init(width: pane.frame.width, height: room.upperBound - room.lowerBound)
                 )
+                continue
             }
             let outlined = frame.isNull ? .zero : frame.insetBy(dx: -Self.outlineOutset, dy: -Self.outlineOutset)
             subview.place(
@@ -110,7 +113,7 @@ struct SubtitleStackLayout: Layout {
 
     /// The vertical place of every cue, given their measured heights.
     func arrange(primary: [CGFloat], secondary: [CGFloat]) -> Arrangement {
-        let limit = pane.rect.height
+        let limit = pane.safe.height
         let spacing = textRect.height * Self.languageSpacing
         let primaryHeight = min(limit, primary.reduce(0, +))
         let secondaryIdeal = secondary.reduce(0, +)
@@ -121,8 +124,7 @@ struct SubtitleStackLayout: Layout {
 
         let secondaryBelow = placement.preset == .top
         let free = placement.y.map { pane.top(height: $0, stackHeight: height) } ?? presetTop(stackHeight: height)
-        let highest = pane.rect.minY
-        let top = max(highest, min(free, obstructionTop - height))
+        let top = max(pane.safe.minY, min(free, obstructionTop - height))
         return Arrangement(
             primary: Self.spans(primary, from: secondaryBelow ? top : top + height - primaryHeight, limit: primaryHeight),
             secondary: Self.spans(secondary, from: secondaryBelow ? top + primarySlot : top, limit: secondaryHeight),
@@ -131,11 +133,12 @@ struct SubtitleStackLayout: Layout {
         )
     }
 
-    /// Where the legacy preset puts the stack.
+    /// Where the preset puts the stack. That does not depend on the frame a
+    /// place is measured in, and can be outside it.
     private func presetTop(stackHeight: CGFloat) -> CGFloat {
         let inset = textRect.height * Self.inset(placement.preset)
         let top = placement.preset == .top ? textRect.minY + inset : textRect.maxY - inset - stackHeight
-        return max(pane.rect.minY, min(top, pane.rect.maxY - stackHeight))
+        return max(pane.safe.minY, min(top, pane.safe.maxY - stackHeight))
     }
 
     private static func inset(_ preset: SubtitlePositionPreset) -> CGFloat {
@@ -155,11 +158,18 @@ struct SubtitleStackLayout: Layout {
 
     /// The centre and widest extent of a line, clear of an open menu.
     var lineSpan: (center: CGFloat, width: CGFloat) {
-        let center = pane.center(shift: placement.shift)
-        // Centred text wraps where it always has.
-        let width = min(maxLineWidth ?? textRect.width * Self.lineWidth, pane.lineWidth(shift: placement.shift))
+        let widest = maxLineWidth ?? textRect.width * Self.lineWidth
+        let center = placement.isMoved ? pane.center(shift: placement.shift) : textRect.midX
+        let width = placement.isMoved ? min(widest, pane.lineWidth(shift: placement.shift)) : widest
         guard obstructionLeading.isFinite, !placement.isHigh else { return (center, width) }
-        let available = max(0, obstructionLeading - pane.rect.minX)
+        guard placement.isMoved else {
+            // A preset's text is centred in what the menu leaves of its area.
+            let margin = textRect.width * Self.sideInset
+            let leading = textRect.minX + margin
+            let trailing = max(leading, min(textRect.maxX, obstructionLeading) - margin)
+            return ((leading + trailing) / 2, min(width, trailing - leading))
+        }
+        let available = max(0, obstructionLeading - pane.safe.minX)
         let fitted = min(width, available)
         return (min(center, obstructionLeading - fitted / 2), fitted)
     }
@@ -170,12 +180,25 @@ struct SubtitleStackLayout: Layout {
 @Observable
 final class SubtitleStackMeasurement: @unchecked Sendable {
     struct Value: Equatable {
-        var pane = SubtitlePane()
+        var pane = SubtitlePane(player: .zero)
         var stackHeight: CGFloat = 0
         /// The stack's top without any lift for player chrome.
         var top: CGFloat = 0
 
         var height: Int { pane.height(top: top, stackHeight: stackHeight) }
+
+        /// The height one step up (or down) from here; nil when the text cannot
+        /// go that way. A preset can put text outside the frame: a step back
+        /// in then ends at the frame's edge.
+        func stepped(up: Bool) -> Int? {
+            guard pane.travel(stackHeight) > 0 else { return nil }
+            let highest = pane.top(height: 100, stackHeight: stackHeight)
+            let lowest = pane.top(height: 0, stackHeight: stackHeight)
+            if top > lowest + 0.5 { return up ? 0 : nil }
+            if top < highest - 0.5 { return up ? nil : 100 }
+            let next = height + (up ? 1 : -1)
+            return SubtitlePlace.yRange.contains(next) ? next : nil
+        }
     }
 
     /// The height the text is drawn at, for a view to show. It follows
@@ -199,6 +222,14 @@ final class SubtitleStackMeasurement: @unchecked Sendable {
     @MainActor
     func height(of placement: SubtitlePlacement) -> Int {
         placement.y ?? height ?? placement.height
+    }
+
+    /// The height to store when a stepper that shows ``height(of:)`` asks for
+    /// `value`. Nil when the text has no room to move.
+    func height(steppingTo value: Int, from placement: SubtitlePlacement) -> Int? {
+        guard let current else { return value }
+        guard placement.y == nil else { return current.pane.travel(current.stackHeight) > 0 ? value : nil }
+        return current.stepped(up: value > current.height)
     }
 }
 

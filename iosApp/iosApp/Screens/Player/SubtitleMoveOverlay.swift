@@ -142,7 +142,7 @@ struct SubtitleMoveSupervision: ViewModifier {
             .onChange(of: viewModel.subtitleMove != nil && (isInterrupted || !viewModel.canKeepMovingSubtitles)) { _, ends in
                 if ends { viewModel.endMovingSubtitles(returnsToMenu: false) }
             }
-            .onChange(of: viewModel.settings.subtitlePlacementFailures) { _, _ in
+            .onChange(of: viewModel.settings.subtitlePlaceFailures) { _, _ in
                 viewModel.showSubtitlePlacementFailure()
             }
     }
@@ -217,9 +217,11 @@ struct SubtitleMoveBar: View {
     /// finger that taps them.
     private var value: some View {
         ZStack {
-            Text(SubtitlePlacement.normal.label).hidden()
-            Text(Self.farthest(SubtitlePlacement.xRange.lowerBound).label).hidden()
-            Text(Self.farthest(SubtitlePlacement.xRange.upperBound).label).hidden()
+            ForEach(SubtitlePositionPreset.allCases, id: \.self) { preset in
+                Text(preset.labelResource).hidden()
+            }
+            Text(Self.farthest(SubtitlePlace.xRange.lowerBound).label).hidden()
+            Text(Self.farthest(SubtitlePlace.xRange.upperBound).label).hidden()
             Text(session.label)
         }
         .font(.callout.weight(.semibold))
@@ -229,7 +231,7 @@ struct SubtitleMoveBar: View {
     }
 
     private static func farthest(_ shift: Int) -> SubtitlePlacement {
-        SubtitlePlacement(preset: .bottom, x: shift, y: SubtitlePlacement.yRange.upperBound)
+        SubtitlePlacement(preset: .bottom, place: SubtitlePlace(x: shift, y: SubtitlePlace.yRange.upperBound))
     }
 
     private var actions: some View {

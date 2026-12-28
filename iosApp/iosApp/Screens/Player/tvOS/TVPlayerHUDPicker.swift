@@ -13,6 +13,10 @@ enum HUDPickerOptions {
         SubtitleFontSizePreset.allCases.map { .init(id: $0.rawValue, label: $0.label) }
     }
 
+    static var subtitlePositions: [HUDDropdownOption] {
+        SubtitlePositionPreset.allCases.map { .init(id: $0.rawValue, label: $0.label) }
+    }
+
     static func boolLabel(_ value: Bool) -> LocalizedStringResource {
         value ? .optionsOn : .optionsOff
     }

@@ -208,6 +208,10 @@ extension SettingKey {
     /// ``SettingKey/nextUpEnabledRevision``.
     static let playerNextUpSettings: [SettingKey] = [.playbackNextUpEnabled]
 
+    /// `player.subtitle_place`, read in the revision-gated batch once the
+    /// server reports ``SettingKey/subtitlePlaceRevision``.
+    static let playerSubtitlePlaceSettings: [SettingKey] = [.playerSubtitlePlace]
+
     /// The TV channel settings, read in a batch of their own, so that a server
     /// that does not define them cannot refuse another read over them.
     static let playerChannelSettings: [SettingKey] = [.tvLiveBufferSeconds, .tvOnScreenLogos]
@@ -301,6 +305,7 @@ private extension SettingKey {
     static var nextUpEnabled: SettingKey { .playbackNextUpEnabled }
     static var subtitleAppearance: SettingKey { .playbackSubtitleAppearance }
     static var subtitleBrightness: SettingKey { .playbackSubtitleBrightness }
+    static var subtitlePlace: SettingKey { .playerSubtitlePlace }
     static var hdrEnabled: SettingKey { .playerHdrEnabled }
     static var dolbyVisionEnabled: SettingKey { .playerDolbyVisionEnabled }
     static var seekCacheEnabled: SettingKey { .playerSeekCacheEnabled }
@@ -654,6 +659,21 @@ final class PlayerSettings {
         subtitleMatchesSystemAppearance ? subtitleSystemAppearance : subtitleAppearance
     }
 
+    /// Where this device's subtitles were moved to. Kept apart from the
+    /// appearance, which other devices of the profile share.
+    private(set) var subtitlePlace = SubtitlePlace() {
+        didSet { cache(subtitlePlace.jsonString, for: Keys.subtitlePlace) }
+    }
+
+    /// The preset with this device's place over it. The device's own caption
+    /// style has a place of its own.
+    var subtitlePlacement: SubtitlePlacement {
+        SubtitlePlacement(
+            preset: effectiveSubtitleAppearance.position,
+            place: subtitleMatchesSystemAppearance ? SubtitlePlace() : subtitlePlace
+        )
+    }
+
     /// Where a subtitle display edit (appearance or timing) is saved: this
     /// device only while its override is on, otherwise the profile.
     var subtitleDisplayWriteScope: PlayerSettingWriteScope {
@@ -799,9 +819,10 @@ final class PlayerSettings {
     /// The change was dropped; the settings screen says so once.
     private(set) var rejectedDeviceSettingChange = false
 
-    /// Counts moves of the subtitles that were undone because the server
-    /// refused them; the player says so for each.
-    private(set) var subtitlePlacementFailures = 0
+    /// Counts moves, resets and presets of the subtitles that were undone
+    /// because the server refused them; the player says so for each.
+    private(set) var subtitlePlaceFailures = 0
+    private(set) var subtitlePlaceFailureMessage = LocalizedStringResource.playerSubtitlesMoveSaveFailed
 
     /// Designated initializer, non-private so tests can build an instance with
     /// an isolated `UserDefaults` and a fake transport rather than reaching for
@@ -828,7 +849,8 @@ final class PlayerSettings {
         flusher.observeRejections { [weak self] key in
             Task { @MainActor in
                 self?.rejectedDeviceSettingChange = true
-                if key == .subtitleAppearance { self?.rollBackRefusedSubtitlePlacement() }
+                guard key == .subtitlePlace || key == .subtitleAppearance else { return }
+                await self?.undoRefusedSubtitlePlacement()
             }
         }
 
@@ -912,20 +934,17 @@ final class PlayerSettings {
         return knownManifestRevision >= SettingKey.subtitleTextOpacityRevision
     }
 
-    /// Whether subtitles can be moved. Only once the server is known to store
-    /// a position: an older one would lose it on the next refresh.
-    var offersSubtitlePosition: Bool {
+    /// The preset to show as chosen, whatever the device's caption style says.
+    var chosenSubtitlePreset: SubtitlePositionPreset? {
+        subtitlePlace.isMoved ? nil : subtitleAppearance.position
+    }
+
+    /// Whether subtitles can be moved: only once the server is known to store
+    /// this device's place for them.
+    var offersSubtitlePlace: Bool {
         guard let knownManifestRevision else { return false }
-        return knownManifestRevision >= SettingKey.subtitlePositionRevision
+        return SettingKey.subtitlePlace.isServed(atRevision: knownManifestRevision)
     }
-
-    /// Whether to offer only the way back to the bottom, for a preset stored
-    /// before the choice of presets went away.
-    var offersOnlySubtitlePositionReset: Bool {
-        !offersSubtitlePosition && subtitleAppearance.position != .bottom
-    }
-
-    var offersSubtitlePositionReset: Bool { offersSubtitlePosition || offersOnlySubtitlePositionReset }
 
     /// Whether Show Next Up offers Off: once the server is known to store
     /// `playback.next_up_enabled`, and while this device's last choice is Off
@@ -1104,6 +1123,9 @@ final class PlayerSettings {
             if brightnessReadFresh {
                 effectiveByKey.merge(brightness) { _, brightnessValue in brightnessValue }
             }
+            if let place = gated[.subtitlePlace] {
+                flusher.confirmSubtitlePlace(place.value, ifSettingsWriteRevision: writesAtStart)
+            }
             let effective = overlaying(flusher.unsettledScopedValues(), on: effectiveByKey)
             // Check after the overlay: a write that settled during the read
             // may be absent from both the old answer and the queue.
@@ -1156,11 +1178,11 @@ final class PlayerSettings {
     }
 
     /// The key groups read only once the server reports the revision that
-    /// added them: the cellular pair (where this platform offers it) and Show
-    /// Next Up Off.
+    /// added them: the cellular pair (where this platform offers it), Show Next
+    /// Up Off and the subtitle place.
     private static var revisionGatedSettings: [[SettingKey]] {
         (offersCellularQuality ? [SettingKey.playerCellularQualitySettings] : [])
-            + [SettingKey.playerNextUpSettings]
+            + [SettingKey.playerNextUpSettings, SettingKey.playerSubtitlePlaceSettings]
     }
 
     /// The rows of every ``revisionGatedSettings`` group a server at
@@ -1534,7 +1556,10 @@ final class PlayerSettings {
     /// unless this device keeps its own appearance (the device override is
     /// on), in which case only this device's value changes.
     func stageSubtitleAppearance(_ appearance: SubtitleAppearance) {
-        noteSubtitleAppearanceBaseline()
+        stageSubtitleAppearance(appearance, clearingPlace: false)
+    }
+
+    private func stageSubtitleAppearance(_ appearance: SubtitleAppearance, clearingPlace: Bool) {
         ensureUnifiedSubtitleDeviceOverrideIfPartiallyActive()
         let sanitized = appearance.sanitized()
         // A manual edit takes over from the system-matching source.
@@ -1544,51 +1569,76 @@ final class PlayerSettings {
         } else {
             inheritedSubtitleAppearance = sanitized
         }
-        enqueueSubtitleAppearance(sanitized, scope: subtitleDisplayWriteScope)
+        enqueueSubtitleAppearance(sanitized, scope: subtitleDisplayWriteScope, clearingPlace: clearingPlace)
     }
 
+    /// Picks a preset, the current one included. It takes the text back from
+    /// where this device moved it, unless `keepsPlace`: pictures and live
+    /// captions only have presets, so a choice made for them says nothing
+    /// about moved text.
     @MainActor
-    func updateSubtitlePlacement(_ mutate: (inout SubtitlePlacement) -> Void) {
-        // Before the read, or the axis left alone would keep a refused place.
-        rollBackRefusedSubtitlePlacement()
-        var next = subtitleAppearance.placement
-        mutate(&next)
-        stageSubtitlePlacement(next)
-    }
-
-    /// Moves subtitles. The queue saves the last of a run of moves once it
-    /// pauses; leaving the control that moves them should flush at once.
-    @MainActor
-    func stageSubtitlePlacement(_ placement: SubtitlePlacement) {
-        // A refusal not yet handled belongs to the move before this one.
-        rollBackRefusedSubtitlePlacement()
+    func stageSubtitlePreset(_ preset: SubtitlePositionPreset, keepsPlace: Bool = false) {
         var next = subtitleAppearance
-        guard next.placement != placement else { return }
-        next.placement = placement
-        stageSubtitleAppearance(next)
-    }
-
-    /// Every change to the appearance, the device switch included, starts here,
-    /// so that a refused move has a place to go back to.
-    private func noteSubtitleAppearanceBaseline() {
-        guard let profile = try? SettingJSONValue.encoding(inheritedSubtitleAppearance) else { return }
-        let device = subtitleUsesDeviceAppearanceOverride ? try? SettingJSONValue.encoding(deviceSubtitleAppearance) : nil
-        flusher.noteBaseline(of: .subtitleAppearance, profile: profile, device: device)
-    }
-
-    /// Puts subtitles back where the server last stored them, at each scope
-    /// that refused a move. A newer move on its way stands or falls by itself.
-    @MainActor
-    private func rollBackRefusedSubtitlePlacement() {
-        let shown = subtitleAppearance.placement
-        for (scope, value) in flusher.takeRollbacks(of: .subtitleAppearance) {
-            guard let placement = try? value.decoded(as: SubtitleAppearance.self).placement else { continue }
-            switch scope {
-            case .profile: inheritedSubtitleAppearance.placement = placement
-            case .profileDevice: deviceSubtitleAppearance.placement = placement
-            }
+        next.position = preset
+        if keepsPlace {
+            if next != subtitleAppearance { stageSubtitleAppearance(next) }
+            return
         }
-        if subtitleAppearance.placement != shown { subtitlePlacementFailures += 1 }
+        prepareSubtitlePlaceChange()
+        subtitlePlace = SubtitlePlace()
+        stageSubtitleAppearance(next, clearingPlace: true)
+    }
+
+    /// Moves subtitles on this device. The queue saves the last of a run of
+    /// moves once it pauses; leaving the control that moves them should flush
+    /// at once.
+    @MainActor
+    func updateSubtitlePlace(_ mutate: (inout SubtitlePlace) -> Void) {
+        guard offersSubtitlePlace else { return }
+        // Before the read, or the axis left alone would keep a refused place.
+        prepareSubtitlePlaceChange()
+        var next = subtitlePlace
+        mutate(&next)
+        guard next != subtitlePlace else { return }
+        subtitlePlace = next
+        if next.isMoved {
+            enqueueDeviceValue(.subtitlePlace, value: next.json)
+        } else {
+            enqueueDeviceClear(.subtitlePlace)
+        }
+    }
+
+    /// Takes the text back to the preset. Also clears a place this device
+    /// does not know of, such as a stored `null`.
+    @MainActor
+    func resetSubtitlePlace() {
+        prepareSubtitlePlaceChange(failure: .playerSubtitlesMoveResetFailed)
+        subtitlePlace = SubtitlePlace()
+        enqueueDeviceClear(.subtitlePlace)
+    }
+
+    @MainActor
+    private func prepareSubtitlePlaceChange(failure: LocalizedStringResource = .playerSubtitlesMoveSaveFailed) {
+        // A refusal not yet handled belongs to the change before this one.
+        restoreRefusedSubtitlePlace()
+        subtitlePlaceFailureMessage = failure
+        flusher.noteSubtitlePlace(subtitlePlace.json)
+    }
+
+    /// Puts subtitles back where the server has them. A newer change on its
+    /// way stands or falls by itself.
+    @MainActor
+    private func restoreRefusedSubtitlePlace() {
+        guard let stored = flusher.takeRefusedSubtitlePlace() else { return }
+        subtitlePlace = SubtitlePlace(json: stored)
+        subtitlePlaceFailures += 1
+    }
+
+    @MainActor
+    private func undoRefusedSubtitlePlacement() async {
+        restoreRefusedSubtitlePlace()
+        // The preset is shared, so only the server knows it.
+        if flusher.takeRefusedSubtitlePreset() { await refreshFromServer() }
     }
 
     @MainActor
@@ -1644,8 +1694,6 @@ final class PlayerSettings {
     ///   and `player.subtitle_sync_ms`, then reconciles from the server.
     @MainActor
     func setUnifiedSubtitleDeviceOverrideEnabled(_ enabled: Bool) async {
-        rollBackRefusedSubtitlePlacement()
-        noteSubtitleAppearanceBaseline()
         if enabled {
             let currentAppearance = subtitleAppearance.sanitized()
             deviceSubtitleAppearance = currentAppearance
@@ -1701,8 +1749,6 @@ final class PlayerSettings {
             enqueueDeviceValue(.subtitleSyncMs, value: .int(subtitleSyncMs))
         }
         if !subtitleUsesDeviceAppearanceOverride {
-            // Timing and brightness edits get here without one.
-            noteSubtitleAppearanceBaseline()
             let current = inheritedSubtitleAppearance.sanitized()
             deviceSubtitleAppearance = current
             subtitleUsesDeviceAppearanceOverride = true
@@ -1873,9 +1919,9 @@ final class PlayerSettings {
     }
 
     /// Queue this device's own value for `key`.
-    private func enqueueDeviceValue(_ key: SettingKey, value: SettingJSONValue) {
+    private func enqueueDeviceValue(_ key: SettingKey, value: SettingJSONValue, clearingSubtitlePlace: Bool = false) {
         deviceOverriddenKeys.insert(key)
-        flusher.enqueue(key, value: value)
+        flusher.enqueue(key, value: value, clearingSubtitlePlace: clearingSubtitlePlace)
     }
 
     /// Queue the profile's value for `key`. A value this device holds for the
@@ -1885,14 +1931,15 @@ final class PlayerSettings {
     /// is only as fresh as the last refresh, and an edit made before one (an
     /// offline launch, a reinstall) cannot see a device value already on the
     /// server. The flusher treats "no device value" as success.
-    private func enqueueProfileValue(_ key: SettingKey, value: SettingJSONValue) {
+    private func enqueueProfileValue(_ key: SettingKey, value: SettingJSONValue, clearingSubtitlePlace: Bool = false) {
         deviceOverriddenKeys.remove(key)
         // An unfinished one-time import must not later bring back this
         // device's older cached value as a device value over this edit.
         if let scopeID = scopeIdentifier() {
             retireMigration(of: [key], for: scopeID)
         }
-        flusher.enqueue(key, value: value, scope: .profile, clearingDeviceValue: true)
+        flusher.enqueue(key, value: value, scope: .profile, clearingDeviceValue: true,
+                        clearingSubtitlePlace: clearingSubtitlePlace)
     }
 
     /// Queue clearing this device's own value for `key`, so it inherits again.
@@ -1978,7 +2025,7 @@ final class PlayerSettings {
     /// the hold would leave playback using that value with nothing saying it
     /// is unsaved. The hold stays until the server can be reached. Returns
     /// false when the discard did not happen for that reason. The
-    /// revision-gated keys (the cellular pair and Show Next Up Off) are read
+    /// revision-gated keys (such as the cellular pair) are read
     /// too, where the server has them, so a discarded edit to one is
     /// repainted like any other; if only that read fails, the holds stay too.
     ///
@@ -2069,7 +2116,9 @@ final class PlayerSettings {
     /// keys (`fontSize`, `backgroundOpacity`) reach the server verbatim.
     /// Members an older server does not know are removed by the flusher at
     /// send time, not here (see ``SettingKey/revisionGatedMembers``).
-    private func enqueueSubtitleAppearance(_ appearance: SubtitleAppearance, scope: PlayerSettingWriteScope) {
+    private func enqueueSubtitleAppearance(
+        _ appearance: SubtitleAppearance, scope: PlayerSettingWriteScope, clearingPlace: Bool = false
+    ) {
         guard let value = try? SettingJSONValue.encoding(appearance) else {
             // Unreachable for a struct of scalars, and dropping the write is
             // the right failure: the server would reject a value that cannot
@@ -2077,8 +2126,8 @@ final class PlayerSettings {
             return
         }
         switch scope {
-        case .profile: enqueueProfileValue(.subtitleAppearance, value: value)
-        case .profileDevice: enqueueDeviceValue(.subtitleAppearance, value: value)
+        case .profile: enqueueProfileValue(.subtitleAppearance, value: value, clearingSubtitlePlace: clearingPlace)
+        case .profileDevice: enqueueDeviceValue(.subtitleAppearance, value: value, clearingSubtitlePlace: clearingPlace)
         }
     }
 
@@ -2173,6 +2222,7 @@ final class PlayerSettings {
         ) ?? .landscapeLocked
 
         applyEffectiveSubtitleAppearance(effectiveByKey[.subtitleAppearance])
+        applyEffectiveSubtitlePlace(effectiveByKey[.subtitlePlace])
         applyEffectiveSubtitleBrightness(
             effectiveByKey[.subtitleBrightness],
             readSucceeded: subtitleBrightnessReadSucceeded
@@ -2208,6 +2258,19 @@ final class PlayerSettings {
             overrides.remove(.nextUpEnabled)
         }
         deviceOverriddenKeys = overrides
+    }
+
+    /// A missing row keeps the place this device shows, as a failed read does.
+    private func applyEffectiveSubtitlePlace(_ entry: EffectiveSettingValue?) {
+        if knownManifestRevision != nil, !offersSubtitlePlace {
+            subtitlePlace = SubtitlePlace()
+            // Moves made before the revision was known have nowhere to go.
+            flusher.forgetPendingWrite(for: .subtitlePlace)
+            return
+        }
+        // The answer still has the place a clear on its way is removing.
+        guard let entry, !flusher.unsettledClears.contains(.subtitlePlace) else { return }
+        subtitlePlace = SubtitlePlace(json: entry.value)
     }
 
     /// Split the resolved appearance between the device override and the
@@ -2482,6 +2545,7 @@ final class PlayerSettings {
             defaultValue: false
         )
         deviceSubtitleAppearance = SubtitleAppearance.decode(from: defaults.string(forKey: Self.cacheKey(Keys.subtitleAppearance)))
+        subtitlePlace = SubtitlePlace(jsonString: defaults.string(forKey: Self.cacheKey(Keys.subtitlePlace)))
         inheritedSubtitleAppearance = SubtitleAppearance.decode(
             from: defaults.string(forKey: Self.cacheKey(Keys.inheritedSubtitleAppearance))
         )
@@ -2538,7 +2602,7 @@ final class PlayerSettings {
             let comparable = flusher.knownManifestRevision.map {
                 key.wireValue(legacyValue, forServerRevision: $0)
             } ?? legacyValue
-            if Self.withoutZeroShift(comparable).isSemanticallyEquivalent(to: Self.withoutZeroShift(entry.value)) {
+            if comparable.isSemanticallyEquivalent(to: entry.value) {
                 continue
             }
             flusher.enqueue(key, value: legacyValue)
@@ -2571,14 +2635,6 @@ final class PlayerSettings {
         // Only complete when every op drained. Anything still queued failed and
         // will be retried, and marking the migration done would strand it.
         return !flusher.hasPendingWrites
-    }
-
-    /// Subtitles without a `positionX` are centred, which the contract's
-    /// default spells out as 0.
-    private static func withoutZeroShift(_ value: SettingJSONValue) -> SettingJSONValue {
-        guard case .object(var fields) = value, fields["positionX"] == .int(0) else { return value }
-        fields["positionX"] = nil
-        return .object(fields)
     }
 
     /// The (server, account, profile, device) this device's settings belong
@@ -3087,6 +3143,7 @@ final class PlayerSettings {
         static let subtitleBrightness = "player.subtitleBrightness"
         static let inheritedSubtitleBrightness = "player.inheritedSubtitleBrightness"
         static let subtitleUsesDeviceBrightnessOverride = "player.subtitleUsesDeviceBrightnessOverride"
+        static let subtitlePlace = "player.subtitlePlace"
         static let subtitleMatchesSystemAppearance = "player.subtitleMatchesSystemAppearance"
         static let subtitleSyncMs = "player.subtitleSyncMs"
         static let playbackSpeed = "player.playbackSpeed"

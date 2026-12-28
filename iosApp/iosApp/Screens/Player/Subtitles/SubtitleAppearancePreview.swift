@@ -15,6 +15,8 @@ struct SubtitleAppearancePreview: View {
     var brightnessPercent: Int = SubtitleBrightness.maxPercent
     var height: CGFloat = Self.defaultHeight
     var showsBackdrop: Bool = true
+    /// Where the sample goes, instead of the appearance's own preset.
+    var placement: SubtitlePlacement?
     /// Learns where the sample is, for steppers beside the preview.
     var measurement: SubtitleStackMeasurement?
 
@@ -58,9 +60,9 @@ struct SubtitleAppearancePreview: View {
         GeometryReader { geometry in
             let bounds = CGRect(origin: .zero, size: geometry.size)
             SubtitleStackLayout(
-                pane: SubtitlePane(rect: bounds.insetBy(dx: 0, dy: 8)),
+                pane: SubtitlePane(preview: bounds.insetBy(dx: 0, dy: 8)),
                 textRect: bounds,
-                placement: appearance.placement,
+                placement: placement ?? SubtitlePlacement(preset: appearance.position),
                 maxLineWidth: geometry.size.width - 32,
                 measurement: measurement
             ) {

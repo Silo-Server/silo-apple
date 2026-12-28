@@ -84,6 +84,7 @@ struct SubtitleSettingsView: View {
                 offersBrightness: viewModel.offersSubtitleBrightness,
                 brightnessPercent: viewModel.effectiveSubtitleBrightness(for: previewRange),
                 previewRange: $previewRange,
+                placement: viewModel.subtitlePlacement,
                 measurement: previewMeasurement
             )
             .frame(maxWidth: 620)
@@ -295,40 +296,61 @@ struct SubtitleSettingsView: View {
                     )
                 }
 
-                if viewModel.offersSubtitlePosition {
-                    let placement = viewModel.subtitleAppearance.placement
-                    TheatreGlassDivider()
+                TheatreGlassDivider()
 
-                    TheatreGlassStepperRow(
-                        title: .playerSubtitlesMoveHeight,
-                        value: previewMeasurement.height(of: placement),
-                        range: SubtitlePlacement.yRange,
-                        display: { LocaleFormat.integer($0) }
-                    ) { height in
-                        viewModel.updateSubtitlePlacement { $0.setHeight(height) }
-                    }
+                TheatreGlassSegmentedRow(
+                    title: .settingsSubtitlesPosition,
+                    subtitle: viewModel.chosenSubtitlePreset == nil ? .playerSubtitlesMoveMoved : nil,
+                    options: SubtitlePositionPreset.allCases.map {
+                        TheatreGlassSegmentedOption(id: Optional($0), label: $0.labelResource)
+                    },
+                    selection: Binding(
+                        get: { viewModel.chosenSubtitlePreset },
+                        set: { preset in
+                            guard let preset else { return }
+                            Task { await viewModel.setSubtitlePreset(preset) }
+                        }
+                    )
+                )
 
-                    TheatreGlassDivider()
-
-                    TheatreGlassStepperRow(
-                        title: .playerSubtitlesMoveHorizontal,
-                        value: placement.shift,
-                        range: SubtitlePlacement.xRange,
-                        display: SubtitlePlacement.shiftLabel
-                    ) { shift in
-                        viewModel.updateSubtitlePlacement { $0.setShift(shift) }
-                    }
-                }
-                if viewModel.offersSubtitlePositionReset {
-                    TheatreGlassDivider()
-
-                    TheatreGlassActionRow(title: .playerSubtitlesMoveReset) {
-                        viewModel.updateSubtitlePlacement { $0 = .normal }
-                    }
-                    .disabled(!viewModel.subtitleAppearance.placement.isMoved)
-                }
+                if viewModel.offersSubtitlePlace { placeRows }
             }
         }
+    }
+
+    /// This device's place for the text, over the preset.
+    @ViewBuilder
+    private var placeRows: some View {
+        let placement = viewModel.subtitlePlacement
+        TheatreGlassDivider()
+
+        TheatreGlassStepperRow(
+            title: .playerSubtitlesMoveHeight,
+            value: previewMeasurement.height(of: placement),
+            range: SubtitlePlace.yRange,
+            display: { LocaleFormat.integer($0) }
+        ) { value in
+            guard let height = previewMeasurement.height(steppingTo: value, from: placement) else { return }
+            viewModel.updateSubtitlePlace { $0.y = height }
+        }
+
+        TheatreGlassDivider()
+
+        TheatreGlassStepperRow(
+            title: .playerSubtitlesMoveHorizontal,
+            value: placement.shift,
+            range: SubtitlePlace.xRange,
+            display: SubtitlePlacement.shiftLabel
+        ) { shift in
+            viewModel.updateSubtitlePlace { $0.x = shift }
+        }
+
+        TheatreGlassDivider()
+
+        TheatreGlassActionRow(title: .playerSubtitlesMoveReset, subtitle: .playerSubtitlesMoveDeviceNote) {
+            viewModel.resetSubtitlePlace()
+        }
+        .disabled(!placement.isMoved)
     }
 
     // MARK: - Brightness (rev 32+)

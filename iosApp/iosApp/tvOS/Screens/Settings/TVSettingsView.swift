@@ -487,6 +487,7 @@ struct TVSettingsView: View {
                     isLowLegibility: viewModel.subtitleAppearance.isLowLegibilityRisk
                         || (viewModel.offersSubtitleBrightness && viewModel.subtitleBrightness.isLowLegibilityRisk),
                     usesSystemCaptions: viewModel.subtitleMatchesSystemAppearance,
+                    placement: viewModel.subtitlePlacement,
                     measurement: subtitlePreviewMeasurement
                 )
                 .frame(width: 390)
@@ -703,8 +704,10 @@ struct TVSettingsView: View {
             return AppLanguage.string(.settingsSubtitlesFollowsSystemAppearanceAppleTv, locale: locale)
         case .subtitleFontSize, .subtitleFontFamily, .subtitleFontColor, .subtitleTextOpacity,
              .subtitleBackgroundStyle, .subtitleBackgroundOpacity, .subtitleBackgroundColor,
-             .subtitleTextOutline, .subtitleOutlineColor, .subtitleHeight, .subtitleShift, .subtitleResetPosition:
+             .subtitleTextOutline, .subtitleOutlineColor, .subtitlePosition:
             return AppLanguage.string(.settingsSubtitlesAuthoredStyle, locale: locale)
+        case .subtitleHeight, .subtitleShift, .subtitleResetPosition:
+            return AppLanguage.string(.playerSubtitlesMoveDeviceNote, locale: locale)
         case .subtitleBrightnessSdr, .subtitleBrightnessHdr, .subtitleBrightnessDolbyVision:
             return AppLanguage.string(.settingsSubtitlesBrightnessFooter, locale: locale)
         case .subtitleThisDeviceOnly:
@@ -788,6 +791,7 @@ enum TVSettingsDetailFocus: Hashable {
     case subtitleBackgroundColor
     case subtitleTextOutline
     case subtitleOutlineColor
+    case subtitlePosition
     case subtitleHeight
     case subtitleShift
     case subtitleResetPosition

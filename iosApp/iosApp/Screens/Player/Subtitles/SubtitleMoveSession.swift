@@ -3,11 +3,13 @@ import Foundation
 
 /// Whether the player's Position row can be used, and why not.
 enum SubtitleMoveAvailability: Equatable {
-    /// Subtitles are off, or the server does not store a position.
+    /// Subtitles are off, live captions show, or the server does not store a
+    /// place.
     case hidden
     case available
     /// The style comes from the device's caption settings.
     case followsDevice
+    case pictureTrack
     case fixedTrack
     case fixedOutput
 
@@ -15,6 +17,7 @@ enum SubtitleMoveAvailability: Equatable {
         switch self {
         case .hidden, .available: return nil
         case .followsDevice: return .playerSubtitlesUsingDevice
+        case .pictureTrack: return .playerSubtitlesMoveUnavailableImage
         case .fixedTrack: return .playerSubtitlesMoveUnavailableTrack
         case .fixedOutput: return .playerSubtitlesMoveUnavailableOutput
         }
@@ -46,55 +49,61 @@ final class SubtitleMoveSession {
         self.settings = settings
     }
 
-    var placement: SubtitlePlacement { settings.subtitleAppearance.placement }
+    var placement: SubtitlePlacement { settings.subtitlePlacement }
 
-    var label: LocalizedStringResource { placement.label(height: measurement.height(of: placement)) }
+    var label: LocalizedStringResource { placement.label }
 
-    /// The stored height, or the one that matches where the text is now. Unlike
-    /// ``SubtitleStackMeasurement/height(of:)``, which views show, it does not
-    /// wait for the layout pass to be over, or a quick second step would start
-    /// from the first one's place.
-    private var currentHeight: Int {
-        placement.y ?? measurement.current?.height ?? placement.height
+    /// The height a step up or down ends at. Unlike
+    /// ``SubtitleStackMeasurement/height(of:)``, which views show, a step from
+    /// a stored height does not wait for the layout pass to be over, or a
+    /// quick second one would start from the first one's place.
+    private func steppedHeight(up: Bool) -> Int? {
+        guard var measured = measurement.current else { return nil }
+        if let y = placement.y { measured.top = measured.pane.top(height: y, stackHeight: measured.stackHeight) }
+        return measured.stepped(up: up)
     }
 
     func canMove(_ direction: Direction) -> Bool {
         switch direction {
-        case .left: return placement.shift > SubtitlePlacement.xRange.lowerBound
-        case .right: return placement.shift < SubtitlePlacement.xRange.upperBound
-        case .down: return placement.y != SubtitlePlacement.yRange.lowerBound
-        case .up: return placement.y != SubtitlePlacement.yRange.upperBound
+        case .left: return placement.shift > SubtitlePlace.xRange.lowerBound
+        case .right: return placement.shift < SubtitlePlace.xRange.upperBound
+        case .down: return steppedHeight(up: false) != nil
+        case .up: return steppedHeight(up: true) != nil
         }
     }
 
     func move(_ direction: Direction) {
         guard canMove(direction) else { return }
-        switch direction {
-        // Sideways, the text keeps whatever sets its height now.
-        case .left: place(height: placement.y, shift: placement.shift - 1)
-        case .right: place(height: placement.y, shift: placement.shift + 1)
-        case .up: place(height: currentHeight + 1, shift: placement.shift)
-        case .down: place(height: currentHeight - 1, shift: placement.shift)
+        let height = direction == .up ? steppedHeight(up: true) : steppedHeight(up: false)
+        settings.updateSubtitlePlace { place in
+            switch direction {
+            // Sideways, the text keeps whatever sets its height now.
+            case .left: place.x -= 1
+            case .right: place.x += 1
+            case .up, .down: place.y = height
+            }
         }
     }
 
     /// `translation` is the whole distance since the drag began.
     func drag(by translation: CGSize) {
-        guard let measured = measurement.current, measured.pane.rect.width > 0 else { return }
+        guard let measured = measurement.current, measured.pane.frame.width > 0 else { return }
         let start = dragStart ?? (measured, placement.shift)
         dragStart = start
         if abs(translation.height) >= Self.slop { dragChangesHeight = true }
         if abs(translation.width) >= Self.slop { dragChangesShift = true }
         guard dragChangesHeight || dragChangesShift else { return }
-        let shift = start.shift + Int((translation.width / measured.pane.rect.width * 100).rounded())
+        let shift = start.shift + Int((translation.width / measured.pane.frame.width * 100).rounded())
         // By the stack as it was, because a line may wrap while it moves.
         let height = start.measured.pane.height(
             top: start.measured.top + translation.height, stackHeight: start.measured.stackHeight
         )
-        place(
-            height: dragChangesHeight ? height : placement.y,
-            shift: !dragChangesShift ? placement.shift : abs(shift) <= Self.snapDistance ? 0 : shift
-        )
+        // A stack that fills the room has one height, which says nothing.
+        let hasTravel = start.measured.pane.travel(start.measured.stackHeight) > 0
+        settings.updateSubtitlePlace { place in
+            if dragChangesHeight, hasTravel { place.y = height }
+            if dragChangesShift { place.x = abs(shift) <= Self.snapDistance ? 0 : shift }
+        }
     }
 
     func endDrag() {
@@ -105,13 +114,6 @@ final class SubtitleMoveSession {
 
     func reset() {
         endDrag()
-        settings.stageSubtitlePlacement(.normal)
-    }
-
-    private func place(height: Int?, shift: Int) {
-        var next = placement
-        if let height { next.setHeight(height) }
-        if shift != next.shift { next.setShift(shift) }
-        settings.stageSubtitlePlacement(next)
+        settings.resetSubtitlePlace()
     }
 }

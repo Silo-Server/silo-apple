@@ -1245,7 +1245,7 @@ final class BufferingQualityPlayerTests: XCTestCase {
     /// The remote moves the subtitles meanwhile, so nothing could answer it.
     func testMovingSubtitlesHoldsTheBufferingPill() async throws {
         let harness = try PlayerSettingsHarness()
-        harness.transport.revision = SettingKey.subtitlePositionRevision
+        harness.transport.revision = SettingKey.subtitlePlaceRevision
         await harness.settings.refreshFromServer()
         let clock = ManualBufferingQualityClock()
         let model = PlayerViewModel(bufferingQualityClock: clock, settings: harness.settings)

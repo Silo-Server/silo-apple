@@ -59,21 +59,47 @@ final class AetherSubtitleOverlayFillLayoutTests: XCTestCase {
     /// The second language would land on a line its author placed, which
     /// nothing moves out of the way.
     func testASecondLanguageStaysAtItsUsualPlaceBesideAnAuthoredLine() async throws {
-        var moved = SubtitleAppearance.default
-        moved.placement.setHeight(100)
         let drawn = try await drawnSubtitle(
-            "AUTHORED", cueSettings: "line:50%", secondary: "SECOND", appearance: moved,
+            "AUTHORED", cueSettings: "line:50%", secondary: "SECOND", place: SubtitlePlace(y: 100),
             surface: CGSize(width: 600, height: 337), gravity: .resizeAspect
         )
         XCTAssertGreaterThan(drawn.text.minY, 100, "nothing is drawn at the top, where the viewer put other text")
     }
 
+    /// Two lines are taller than the distance the languages keep. The second
+    /// one is clear of them before the text is moved, not only meanwhile.
+    func testTheSecondLanguageDoesNotJumpWhenMovingStarts() async throws {
+        let surface = CGSize(width: 600, height: 337)
+        let playing = try await drawnSubtitle(
+            "FIRST LINE", "SECOND LINE", secondary: "OTHER", surface: surface, gravity: .resizeAspect
+        )
+        let opened = try await drawnSubtitle(
+            "FIRST LINE", "SECOND LINE", secondary: "OTHER", isMeasured: true, surface: surface, gravity: .resizeAspect
+        )
+        XCTAssertEqual(playing.text.minY, opened.text.minY, accuracy: 1)
+        XCTAssertEqual(playing.text.maxY, opened.text.maxY, accuracy: 1)
+    }
+
+    /// On an upright phone a saved place is near the middle of the screen,
+    /// where a widescreen picture is, however the film is cropped.
+    func testASavedPlaceIsMeasuredInTheWidescreenFrame() async throws {
+        let surface = CGSize(width: 390, height: 700)
+        for (height, edge) in [(0, \CGRect.maxY), (100, \CGRect.minY)] {
+            let expected: CGFloat = height == 0 ? 459.7 : 240.3
+            for gravity in [AVLayerVideoGravity.resizeAspect, .resizeAspectFill] {
+                let drawn = try await drawnSubtitle(
+                    "LINE", place: SubtitlePlace(y: height), surface: surface, gravity: gravity
+                )
+                // The box around the letters is a little larger than they are.
+                XCTAssertEqual(drawn.text[keyPath: edge], expected, accuracy: 12, "\(height) \(gravity.rawValue)")
+            }
+        }
+    }
+
     /// Two places for the text at once would say nothing about either.
     func testNoSampleShowsWhileAnAuthoredLineIsOnScreen() async throws {
-        var low = SubtitleAppearance.default
-        low.placement.setHeight(0)
         let drawn = try await drawnSubtitle(
-            "AUTHORED", cueSettings: "line:10%", appearance: low, isMoving: true,
+            "AUTHORED", cueSettings: "line:10%", place: SubtitlePlace(y: 0), isMoving: true,
             surface: CGSize(width: 600, height: 337), gravity: .resizeAspect
         )
         // The outline crosses a column twice, two points thick; letters fill more.
@@ -99,7 +125,8 @@ final class AetherSubtitleOverlayFillLayoutTests: XCTestCase {
         live: Bool = false,
         cueSettings: String = "",
         secondary: String? = nil,
-        appearance: SubtitleAppearance = .default,
+        place: SubtitlePlace = SubtitlePlace(),
+        isMeasured: Bool = false,
         isMoving: Bool = false,
         surface: CGSize,
         gravity: AVLayerVideoGravity
@@ -112,7 +139,8 @@ final class AetherSubtitleOverlayFillLayoutTests: XCTestCase {
         let window = try makeTestWindow(frame: CGRect(origin: .zero, size: surface))
         window.rootViewController = UIHostingController(
             rootView: SurfaceWithSubtitles(
-                controller: controller, liveCues: liveCues, appearance: appearance, isMoving: isMoving
+                controller: controller, liveCues: liveCues, place: place, isMoving: isMoving,
+                isMeasured: isMoving || isMeasured
             ).ignoresSafeArea()
         )
         window.isHidden = false
@@ -207,8 +235,9 @@ private final class LiveCues {
 private struct SurfaceWithSubtitles: View {
     let controller: AetherPlaybackController
     let liveCues: LiveCues
-    var appearance = SubtitleAppearance.default
+    var place = SubtitlePlace()
     var isMoving = false
+    var isMeasured = false
     @State private var measurement = SubtitleStackMeasurement()
 
     var body: some View {
@@ -225,10 +254,11 @@ private struct SurfaceWithSubtitles: View {
                 secondaryUsesMovieTimeline: true,
                 livePrimaryCues: liveCues.cues,
                 liveSecondaryCues: liveCues.secondary,
-                appearance: appearance,
+                appearance: .default,
                 subtitleSyncMs: 0,
+                placement: SubtitlePlacement(preset: .bottom, place: place),
                 isMoving: isMoving,
-                measurement: isMoving ? measurement : nil
+                measurement: isMeasured ? measurement : nil
             )
         }
     }

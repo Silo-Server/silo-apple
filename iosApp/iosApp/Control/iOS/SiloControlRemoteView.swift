@@ -1183,6 +1183,7 @@ struct RemoteMenuModel: Equatable {
     let selectedAudioTrackId: Int64?
     let selectedSubtitleTrackId: Int64?
     let subtitleDelay: Int?
+    let subtitlePosition: String?
     let qualityOptions: [SiloControlOption]
     let activeQualityId: String
     let isQualitySwitching: Bool
@@ -1195,6 +1196,7 @@ struct RemoteMenuModel: Equatable {
         selectedAudioTrackId = state.selectedAudioTrackId
         selectedSubtitleTrackId = state.selectedSubtitleTrackId
         subtitleDelay = state.supportsSubtitleDelay == true ? state.subtitleSyncMs : nil
+        subtitlePosition = state.supportsSubtitlePosition == true ? state.subtitlePosition : nil
         qualityOptions = state.qualityOptions
         activeQualityId = state.activeQualityId
         isQualitySwitching = state.isQualitySwitching
@@ -1220,7 +1222,7 @@ private struct RemoteOptionMenus: View, Equatable {
         HStack(alignment: .top, spacing: 8) {
             if !model.qualityOptions.isEmpty { qualityMenu }
             if !model.audioTracks.isEmpty { audioMenu }
-            if !model.subtitleTracks.isEmpty || model.subtitleDelay != nil {
+            if !model.subtitleTracks.isEmpty || model.subtitleDelay != nil || model.subtitlePosition != nil {
                 subtitleMenu
             }
             if model.supportsPlaybackSpeed { speedMenu }
@@ -1266,6 +1268,17 @@ private struct RemoteOptionMenus: View, Equatable {
                 } label: {
                     Text(verbatim: AppLanguage.string(.playerSettingsSubtitleDelayTitle) + " · " + LocaleFormat.integer(current) + " ms")
                 }
+            }
+            if let position = model.subtitlePosition {
+                Menu {
+                    ForEach(SubtitlePositionPreset.allCases) { option in
+                        Button {
+                            onCommand(.setSubtitlePosition(option.rawValue))
+                        } label: {
+                            Label(option.labelResource, systemImage: option.rawValue == position ? "checkmark" : "captions.bubble")
+                        }
+                    }
+                } label: { Text(.playerHudPickerSubtitlePosition) }
             }
         } label: { RemoteChipLabel(systemImage: "captions.bubble", caption: .castSubtitlesTitle) }
         .accessibilityValue(model.subtitleTracks.first(where: { $0.trackId == model.selectedSubtitleTrackId }).map { Text($0.title) } ?? Text(.castSubtitlesOff))
