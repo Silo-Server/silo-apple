@@ -23,8 +23,12 @@ struct TVPhonePINCodeView: View {
             }
             .frame(width: Self.codeSize, height: Self.codeSize)
             .padding(Self.quietZone)
-            .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Color.white))
-            .shadow(color: .black.opacity(0.45), radius: 24, y: 14)
+            .background {
+                // The shadow is the card's alone: the quiet zone stays white.
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .fill(Color.white)
+                    .shadow(color: .black.opacity(0.45), radius: 24, y: 14)
+            }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(.phonePinTvCodeLabel)
             .accessibilityHidden(link == nil)
