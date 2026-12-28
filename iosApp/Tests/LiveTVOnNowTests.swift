@@ -1076,6 +1076,38 @@ final class LiveTVOnNowTests: XCTestCase {
         XCTAssertEqual(server.onNowQueries.count, reads)
     }
 
+    func testAChannelWithoutAPictureNamesTheProgramItWaitsFor() async throws {
+        let server = Server()
+        var quiet = item("a")
+        let start = scheduler.now.addingTimeInterval(26 * 3600)
+        quiet.next = LiveTVOnNowSlot(program: LiveTVProgram(
+            id: "late", channelId: "a", startAt: start, endAt: start.addingTimeInterval(3600), title: "Late Feature"
+        ))
+        server.items = { [quiet] }
+        let store = await opened(server)
+        defer { store.deactivate() }
+        store.watchChannel("a")
+        try await waitUntil("station loaded") { store.nowAndNext(for: "a").next?.program?.id == "late" }
+
+        let english = Locale(identifier: "en")
+        let waiting: [LiveChannelSession.Phase] = [
+            .nothingPlaying(between: false), .nothingPlaying(between: true), .startFailed(transient: false, reason: "Only 4K"),
+        ]
+        for phase in waiting {
+            XCTAssertEqual(store.awaited(on: "a", in: phase, locale: english), .init(start: start, title: "Late Feature"))
+        }
+        let others: [LiveChannelSession.Phase] = [.tuning, .playing, .unreachable, .channelGone, .startFailed(transient: true)]
+        for phase in others {
+            XCTAssertNil(store.awaited(on: "a", in: phase, locale: english), "\(phase)")
+        }
+
+        // A start on another day says which.
+        let format = LiveTVFormat(zone: .gmt, locale: english)
+        let next = LiveTVOnNowCard.UpNext(start: start, title: "Late Feature")
+        XCTAssertTrue(format.upNext(next, now: scheduler.now).contains(format.shortDay(start)))
+        XCTAssertFalse(format.upNext(next, now: start.addingTimeInterval(-60)).contains(format.shortDay(start)))
+    }
+
     func testNewerLineupWinsWhenTheStationReadFailsAfterAScheduleChange() async throws {
         let server = Server()
         let original = item("a")
