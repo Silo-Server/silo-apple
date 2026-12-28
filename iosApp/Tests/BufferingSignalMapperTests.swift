@@ -912,6 +912,21 @@ final class BufferingQualityPlayerTests: XCTestCase {
         XCTAssertEqual(model.error, "Nothing became playable")
     }
 
+    /// An item that fails while the controller's replan is out would be left
+    /// installed and dead when that replan gets no plan.
+    func testAnItemThatFailsDuringAControllerReplanRecoversWhenThatGetsNoPlan() async throws {
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        try play(try preparedPlan(), on: model, quality: "auto")
+
+        model.issueBufferingReplan(.init(qualityPreference: "auto", bandwidthEstimateKbps: 5_600))
+        model.recoverFailedProtocolV3Item(classification: "player_failure", message: "The item failed")
+        for _ in 0..<200 where model.error == nil {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(model.error, "The item failed")
+    }
+
     /// An audio-session interruption pauses playback for the controller on
     /// every route, until it ends with a resume or the viewer plays.
     func testAnAudioInterruptionIsAPause() throws {

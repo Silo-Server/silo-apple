@@ -27,6 +27,10 @@ struct DirectRouteComparison: Codable, Equatable, Sendable {
             && regularKbps >= directKbps * Self.regularMargin
     }
 
+    /// Whether the regular path measured fast enough for media of `kbps`,
+    /// with a quarter to spare.
+    func regularCarries(kbps: Int) -> Bool { regularKbps * 4 >= kbps * 5 }
+
     func isCurrent(at now: Date) -> Bool {
         // A clock set back leaves a comparison from the future, which would
         // stand for as long as the clock is behind.
@@ -66,6 +70,55 @@ struct DirectRouteComparisonStore {
     static func key(for account: AccountSelection) -> String {
         AccountScopedKeyAdoption.key(
             "silo.directConnections.routeComparisons", serverId: account.serverId,
+            localAccountId: account.localAccountId, profileId: "account")
+    }
+}
+
+/// The networks where playback on the direct path kept stalling, per saved
+/// account, on this device. A speed test is short and can miss a path that
+/// slows down later, so a start takes the regular path there whatever the
+/// test measured.
+struct DirectStallStore {
+    /// How long a network is remembered. Playback that stalls on the regular
+    /// path too forgets it sooner.
+    static let lifetime = DirectRouteComparison.regularLifetime
+
+    var defaults: SharedDefaults = .shared
+
+    func hasStalled(for account: AccountSelection, network: String, at now: Date = Date()) -> Bool {
+        current(for: account, at: now)[network] != nil
+    }
+
+    func note(for account: AccountSelection, network: String, at now: Date = Date()) {
+        var kept = current(for: account, at: now)
+        kept[network] = now
+        while kept.count > DirectRouteComparisonStore.networkLimit, let oldest = kept.min(by: { $0.value < $1.value }) {
+            kept[oldest.key] = nil
+        }
+        save(kept, for: account)
+    }
+
+    func forget(for account: AccountSelection, network: String, at now: Date = Date()) {
+        var kept = current(for: account, at: now)
+        guard kept.removeValue(forKey: network) != nil else { return }
+        save(kept, for: account)
+    }
+
+    private func current(for account: AccountSelection, at now: Date) -> [String: Date] {
+        let all = defaults.data(forKey: Self.key(for: account))
+            .flatMap { try? JSONDecoder().decode([String: Date].self, from: $0) } ?? [:]
+        // A clock set back leaves a date from the future, as for a comparison.
+        return all.filter { (0..<Self.lifetime).contains(now.timeIntervalSince($0.value)) }
+    }
+
+    private func save(_ networks: [String: Date], for account: AccountSelection) {
+        guard let data = try? JSONEncoder().encode(networks) else { return }
+        defaults.set(data, forKey: Self.key(for: account))
+    }
+
+    static func key(for account: AccountSelection) -> String {
+        AccountScopedKeyAdoption.key(
+            "silo.directConnections.stalls", serverId: account.serverId,
             localAccountId: account.localAccountId, profileId: "account")
     }
 }

@@ -76,6 +76,10 @@ final class DirectConnections {
         var routeComparison: @MainActor (AccountSelection, _ network: String) -> DirectRouteComparison? = { _, _ in nil }
         var saveRouteComparison: @MainActor (DirectRouteComparison, AccountSelection, _ network: String) -> Void
             = { _, _, _ in }
+        /// Whether playback on the direct path kept stalling on a network
+        /// (``DirectStallStore``), and where that is noted or forgotten.
+        var directStalled: @MainActor (AccountSelection, _ network: String) -> Bool = { _, _ in false }
+        var saveDirectStalled: @MainActor (Bool, AccountSelection, _ network: String) -> Void = { _, _, _ in }
         /// The network in use, by the same key.
         var network: @MainActor () -> String = { "" }
         /// Whether the Local route to the server `ServerEntry.id` names is in
@@ -322,7 +326,7 @@ final class DirectConnections {
             engineRenewal: environment.engineRenewal,
             appIsActive: environment.appIsActive,
             appIsInBackground: environment.appIsInBackground,
-            regularIsMuchFaster: { [weak self] in self?.regularIsMuchFaster(for: pair.account) ?? false })
+            prefersRegularPath: { [weak self] in self?.prefersRegularPath(for: pair.account) ?? false })
         coordinator = made
         Self.logger.info("client created")
         return made
@@ -447,10 +451,43 @@ final class DirectConnections {
         return await coordinator.hasDirectPathToMeasure(waits: waitsForPath)
     }
 
-    /// Whether the last comparison on the network in use found the regular
-    /// path much faster for `account`.
-    private func regularIsMuchFaster(for account: AccountSelection) -> Bool {
-        environment.routeComparison(account, environment.network())?.prefersRegular == true
+    /// Whether an Automatic start of `account` takes the regular path on the
+    /// network in use: playback on the direct one kept stalling there, or the
+    /// last comparison found the regular one much faster.
+    private func prefersRegularPath(for account: AccountSelection) -> Bool {
+        let network = environment.network()
+        return environment.directStalled(account, network)
+            || environment.routeComparison(account, network)?.prefersRegular == true
+    }
+
+    /// Whether a play of `owner`'s that keeps stalling on the direct path
+    /// should go on over the regular one. Not on a Direct-only device, and
+    /// not where a speed test found the regular path too slow for media of
+    /// `kbps`. The protocol of the regular path has no part in it: the engine
+    /// leaves a slow path for HTTP/1.1 or HTTP/2 only, and an Apple device
+    /// cannot turn HTTP/3 off.
+    func canLeaveStallingPath(for owner: CapturedOrdinaryRequestAuth, kbps: Int?) -> Bool {
+        guard let coordinator = coordinator(serving: owner), coordinator.connectionPath == .automatic else { return false }
+        guard let kbps, let comparison = environment.routeComparison(coordinator.pair.account, environment.network())
+        else { return true }
+        return comparison.regularCarries(kbps: kbps)
+    }
+
+    /// Notes for the network in use that playback of `owner`'s kept stalling
+    /// on the direct path, so the next starts take the regular one.
+    func noteDirectStalled(for owner: CapturedOrdinaryRequestAuth) {
+        guard let coordinator = coordinator(serving: owner) else { return }
+        environment.saveDirectStalled(true, coordinator.pair.account, environment.network())
+        Self.logger.notice("playback kept stalling on the direct path: starts here take the regular one")
+    }
+
+    /// The regular path stalls as well, so it is no better here and the next
+    /// start may take the direct one again. The note holds without a client,
+    /// so forgetting it asks for none.
+    func noteRegularStalled(for owner: CapturedOrdinaryRequestAuth) {
+        guard owner.credentialOwner != .temporary, let localAccountID = owner.account.localAccountId else { return }
+        let account = AccountSelection(serverId: owner.account.serverId, localAccountId: localAccountID)
+        environment.saveDirectStalled(false, account, environment.network())
     }
 
     /// Keeps what a test as `owner` measured on both paths over `network`.
@@ -518,7 +555,7 @@ final class DirectConnections {
             // much faster.
             guard choice == .advised, !environment.localRouteActive(owner.account.serverId),
                   let localAccountID = owner.account.localAccountId,
-                  !regularIsMuchFaster(
+                  !prefersRegularPath(
                     for: AccountSelection(serverId: owner.account.serverId, localAccountId: localAccountID)),
                   awaitsFirstRead(owner) else { return .unspecified }
             await waitForClient(serving: owner, readsAgain: false)
@@ -809,6 +846,14 @@ extension DirectConnections.Environment {
         saveConnectionPath: { DirectConnectionPathStore().set($0, for: $1) },
         routeComparison: { DirectRouteComparisonStore().comparison(for: $0, network: $1) },
         saveRouteComparison: { DirectRouteComparisonStore().set($0, for: $1, network: $2) },
+        directStalled: { DirectStallStore().hasStalled(for: $0, network: $1) },
+        saveDirectStalled: { stalled, account, network in
+            if stalled {
+                DirectStallStore().note(for: account, network: network)
+            } else {
+                DirectStallStore().forget(for: account, network: network)
+            }
+        },
         network: { BandwidthProbeScheduler.shared.network.key },
         localRouteActive: { LocalRoute.active?.serverID == $0 },
         startPathWait: liveStartPathWait,

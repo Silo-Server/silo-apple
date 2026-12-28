@@ -43,6 +43,21 @@ struct TVPlaybackSettingsPane: View {
                     isOn: viewModel.playerSettings.channelMatchDynamicRange
                 ) { viewModel.playerSettings.channelMatchDynamicRange.toggle() }
                 .focused(detailFocus, equals: .channelMatchDynamicRange)
+
+                TVSettingsToggleRow(
+                    title: .settingsManifestTvOnScreenLogosLabel,
+                    isOn: viewModel.showsChannelLogos,
+                    isCustom: !viewModel.usesProfileSetting(.channelLogos)
+                ) { viewModel.showsChannelLogos.toggle() }
+                .focused(detailFocus, equals: .channelLogos)
+
+                if viewModel.showsChannelLogos {
+                    TVSettingsPickerRow(
+                        title: .settingsPlaybackVirtualChannelsLogoHdrBrightness,
+                        value: SettingsViewModel.channelLogoHDRBrightnessLabel(viewModel.playerSettings.channelLogoHDRBrightness)
+                    ) { showPicker(.channelLogoHDRBrightness) }
+                    .focused(detailFocus, equals: .channelLogoHDRBrightness)
+                }
             }
             audioAndEpisodesSection
             skipIntervalsSection
@@ -422,6 +437,14 @@ struct TVPlaybackSettingsPane: View {
                     },
                 selection: selection(.liveBuffer)
             )
+        case .channelLogoHDRBrightness:
+            TVSettingsPickerRequest(
+                title: .settingsPlaybackVirtualChannelsLogoHdrBrightness,
+                options: PlayerSettings.channelLogoHDRBrightnessChoices.map {
+                    TVSettingsOption(id: String($0), label: SettingsViewModel.channelLogoHDRBrightnessLabel($0))
+                },
+                selection: $viewModel.channelLogoHDRBrightnessTag
+            )
         case .audioLanguage:
             TVSettingsPickerRequest(
                 title: .settingsControlAudioLanguage,
@@ -466,6 +489,7 @@ struct TVPlaybackSettingsPane: View {
         case resolution
         case maxBitrate
         case liveBuffer
+        case channelLogoHDRBrightness
         case audioLanguage
         case stillWatching
         case skipInterval(SeekMedia, SeekDirection)

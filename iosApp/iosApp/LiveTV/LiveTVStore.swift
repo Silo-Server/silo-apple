@@ -544,8 +544,9 @@ final class LiveTVStore {
     @ObservationIgnored private var watchedTimer: LiveTVTimer?
     @ObservationIgnored private var watchedReloader: LiveTVReloader!
     @ObservationIgnored private var onNowReloader: LiveTVReloader!
-    /// The channels whose cards are on screen now.
-    @ObservationIgnored private var onNowVisible: Set<String> = []
+    /// The channels whose cards are on screen now, and how many each has: a
+    /// new card can appear before the one it replaces has gone.
+    @ObservationIgnored private var onNowVisible: [String: Int] = [:]
     @ObservationIgnored private var onNowTimer: LiveTVTimer?
     /// The width, in pixels, pictures are asked for. Set by the screen.
     @ObservationIgnored var backdropWidth = 640
@@ -712,6 +713,12 @@ final class LiveTVStore {
 
     func channel(_ id: String) -> LiveTVChannel? {
         onNow?.item(for: id)?.channel ?? guide?.row(for: id)?.channel ?? channels.first { $0.id == id }
+    }
+
+    /// The channel being watched as last read, which an administrator can have
+    /// changed since it was opened.
+    func watchedChannel(_ id: String) -> LiveTVChannel? {
+        watchedItem?.id == id ? watchedItem?.channel : nil
     }
 
     /// Nothing narrows the lists, so they follow the lineup.
@@ -896,7 +903,7 @@ final class LiveTVStore {
         onNowReloader.cancel()
         onNowTimer?.cancel()
         onNowTimer = nil
-        onNowVisible = []
+        onNowVisible = [:]
         onNow = nil
         onNowLoad = .idle
         onNowFilter = nil
@@ -1091,8 +1098,10 @@ final class LiveTVStore {
     /// A card came on screen or left it. Only cards on screen decide when
     /// the clock reads On Now again.
     func noteOnNowCard(_ channelId: String, visible: Bool) {
-        let changed = visible ? onNowVisible.insert(channelId).inserted : onNowVisible.remove(channelId) != nil
-        if changed { armOnNowTimer() }
+        let before = onNowVisible[channelId] ?? 0
+        let after = max(0, before + (visible ? 1 : -1))
+        onNowVisible[channelId] = after == 0 ? nil : after
+        if (before == 0) != (after == 0) { armOnNowTimer() }
     }
 
     /// A list of On Now rows began to move, or came to rest.
@@ -1142,7 +1151,7 @@ final class LiveTVStore {
             return lastAttempt.addingTimeInterval(LiveTVOnNowRefresh.floor)
         }
         return LiveTVOnNowRefresh.nextRead(
-            items: onNow.items, visible: onNowVisible, lastRead: lastAttempt ?? serverNow
+            items: onNow.items, visible: Set(onNowVisible.keys), lastRead: lastAttempt ?? serverNow
         )
     }
 

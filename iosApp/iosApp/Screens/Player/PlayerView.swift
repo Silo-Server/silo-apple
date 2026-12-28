@@ -888,6 +888,18 @@ struct PlayerView: View {
     }
     #endif
 
+    #if os(tvOS)
+    /// The preview, or what is still fading of it.
+    private var isTimelinePreviewOnScreen: Bool { isTimelinePreviewVisible || timelinePreviewFade != nil }
+
+    /// Nothing stands in the picture's corners, where a channel's logo goes.
+    /// The channel list cuts off the picture's sides, corners included.
+    private var isPictureClear: Bool {
+        !showsChannelList && !isTimelinePreviewOnScreen && !viewModel.isHoldSeeking && !viewModel.isHUDPresented
+            && !viewModel.showControls && viewModel.channelControlsFade == nil
+    }
+    #endif
+
     /// Video surface. tvOS uses focus-driven transport; on iOS the touch
     /// gestures (tap-to-toggle, pinch, double-tap skip, …) live in
     /// `MobilePlayerGestureLayer`, mounted above this surface.
@@ -897,7 +909,7 @@ struct PlayerView: View {
         #if os(tvOS)
         PlayerVideoSurface(
             viewModel: viewModel, showsPlayerControls: !showsChannelList,
-            showsTimelinePreview: isTimelinePreviewVisible || timelinePreviewFade != nil
+            showsTimelinePreview: isTimelinePreviewOnScreen, isClearForLogo: isPictureClear
         )
         #else
         PlayerVideoSurface(viewModel: viewModel, bottomObstruction: mobileBottomInset)
@@ -1283,10 +1295,16 @@ struct PlayerVideoSurface: View {
     var showsPlayerControls = false
     var showsTimelinePreview = false
     var bottomObstruction: CGFloat = 0
+    /// Whether nothing else is drawn over the picture, where a channel's logo
+    /// can stand. Nil for a small picture, which shows none.
+    var isClearForLogo: Bool?
 
     var body: some View {
         AetherPlayerSurface(engine: viewModel.aetherEngine)
             .background(Color.black)
+            .overlay {
+                if let isClearForLogo { LiveChannelLogo(viewModel: viewModel, isClear: isClearForLogo) }
+            }
             .overlay {
                 PlayerSubtitleLayer(
                     viewModel: viewModel, showsPlayerControls: showsPlayerControls,

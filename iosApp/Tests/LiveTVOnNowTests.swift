@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Silo
 
@@ -441,6 +442,7 @@ final class LiveTVOnNowTests: XCTestCase {
     /// A store over a server whose on-now answers `items()`.
     private final class Server {
         var items: () -> [LiveTVOnNowItem] = { [] }
+        var supportsLive = false
         var revision = "rev-1"
         var onNowQueries: [LiveTVOnNowQuery] = []
         var collections: [LiveTVCollection] = []
@@ -483,6 +485,7 @@ final class LiveTVOnNowTests: XCTestCase {
         return LiveTVStore(
             service: LiveTVService(
                 channels: { LiveTVChannelList(items: server.current().map(\.channel), lineupRevision: server.revision) },
+                supportsLive: { server.supportsLive },
                 collections: { _ in LiveTVCollectionList(items: server.collections, lineupRevision: server.revision) },
                 guidePage: { query in
                     server.guideQueries += 1
@@ -965,6 +968,76 @@ final class LiveTVOnNowTests: XCTestCase {
         XCTAssertEqual(server.onNowQueries.count, 3)
         store.deactivate()
     }
+
+    /// The cards start over when their number of columns changes.
+    func testACardReplacedByANewOneIsStillOnScreen() async {
+        let server = Server()
+        let opening = scheduler.now
+        server.items = { [self.item("a", endsIn: 30, at: opening)] }
+        let store = await opened(server)
+        store.noteOnNowCard("a", visible: true)
+        store.noteOnNowCard("a", visible: true)
+        store.noteOnNowCard("a", visible: false)
+
+        scheduler.advance(by: 31)
+        await settle()
+        XCTAssertEqual(server.onNowQueries.count, 2, "read again when its program ends")
+        store.deactivate()
+    }
+
+    #if os(iOS) || os(tvOS)
+    /// Nothing else on screen shows the channel, so only the list's own row
+    /// can ask for the next program.
+    func testThePlayersListReadsAgainWhenAProgramInItEnds() async throws {
+        let server = Server()
+        let opening = scheduler.now
+        server.supportsLive = true
+        server.items = { [self.item("a", endsIn: 30, at: opening)] }
+        let store = await opened(server)
+        let window = try makeTestWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = UIHostingController(rootView: LiveTVChannelBrowser(store: store, channelID: "a", select: { _ in }))
+        window.isHidden = false
+        try await Task.sleep(for: .milliseconds(300))
+
+        let before = server.onNowQueries.count
+        scheduler.advance(by: 31)
+        await settle()
+        XCTAssertEqual(server.onNowQueries.count - before, 1)
+        window.isHidden = true
+        store.deactivate()
+    }
+
+    /// The player's list counts its rows only with live channels, which can be
+    /// switched on or off while it is up. A card behind it keeps its count.
+    func testThePlayersListGivesBackOnlyTheRowsItCounted() async throws {
+        for (opens, closes) in [(false, false), (true, false), (false, true), (true, true)] {
+            for behind in [true, false] {
+                let server = Server()
+                let opening = scheduler.now
+                server.supportsLive = opens
+                server.items = { [self.item("a", endsIn: 30, at: opening)] }
+                let store = await opened(server)
+                if behind { store.noteOnNowCard("a", visible: true) }
+
+                let window = try makeTestWindow(frame: UIScreen.main.bounds)
+                let host = UIHostingController(rootView: AnyView(LiveTVChannelBrowser(store: store, channelID: "a", select: { _ in })))
+                window.rootViewController = host
+                window.isHidden = false
+                try await Task.sleep(for: .milliseconds(300))
+                server.supportsLive = closes
+                host.rootView = AnyView(EmptyView())
+                try await Task.sleep(for: .milliseconds(300))
+                window.isHidden = true
+
+                let before = server.onNowQueries.count
+                scheduler.advance(by: 31)
+                await settle()
+                XCTAssertEqual(server.onNowQueries.count - before, behind ? 1 : 0, "\(opens) to \(closes)")
+                store.deactivate()
+            }
+        }
+    }
+    #endif
 
     func testAFailedRefreshIsTriedAgainWhileItsCardsAreOnScreen() async {
         let server = Server()

@@ -866984,247 +866984,727 @@
       }
     },
     "settings.playback.virtualChannels.help" : {
-      "comment" : "Apple TV Settings > Playback: help shown when either virtual channel switch has focus. Match Content is the name of the Apple TV system setting.",
+      "comment" : "Apple TV Settings > Playback: help shown when the Match Frame Rate or Match Dynamic Range switch for channels has focus. They apply to live channels and to virtual channels. Match Content is the name of the Apple TV system setting.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ينطبق على القنوات الافتراضية فقط. يجب أن يسمح خيار «مطابقة المحتوى» في إعدادات Apple TV بالمطابقة، وقد يؤدي تبديل التنسيقات إلى انطفاء شاشة التلفزيون لفترة وجيزة."
+            "value" : "يجب أن يسمح خيار «مطابقة المحتوى» في إعدادات Apple TV بالمطابقة، وقد يؤدي تبديل التنسيقات إلى انطفاء شاشة التلفزيون لفترة وجيزة."
           }
         },
         "bg" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Прилага се само за виртуалните канали. Опцията „Match Content“ в настройките на Apple TV трябва да разрешава съвпадението, а смяната на формата може за кратко да затъмни екрана на телевизора."
+            "value" : "Опцията „Match Content“ в настройките на Apple TV трябва да разрешава съвпадението, а смяната на формата може за кратко да затъмни екрана на телевизора."
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Només s’aplica als canals virtuals. L’opció Ajustar el contingut de la Configuració de l’Apple TV ha de permetre l’ajust, i en canviar de format la TV es pot quedar en negre un moment."
+            "value" : "L’opció Ajustar el contingut de la Configuració de l’Apple TV ha de permetre l’ajust, i en canviar de format la TV es pot quedar en negre un moment."
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Platí jen pro virtuální kanály. Možnost „Přizpůsobit obsahu“ v Nastavení Apple TV musí přizpůsobení povolovat a přepnutí formátu může televizi nakrátko zatemnit."
+            "value" : "Možnost „Přizpůsobit obsahu“ v Nastavení Apple TV musí přizpůsobení povolovat a přepnutí formátu může televizi nakrátko zatemnit."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Gælder kun virtuelle kanaler. Tilpas indhold i Indstillinger på Apple TV skal tillade tilpasning, og når formatet skiftes, kan tv’et blive sort et øjeblik."
+            "value" : "Tilpas indhold i Indstillinger på Apple TV skal tillade tilpasning, og når formatet skiftes, kan tv’et blive sort et øjeblik."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Gilt nur für virtuelle Kanäle. „Inhalt anpassen“ in den Apple TV-Einstellungen muss das Anpassen erlauben, und beim Formatwechsel kann der Fernseher kurz schwarz werden."
+            "value" : "„Inhalt anpassen“ in den Apple-TV-Einstellungen muss das Anpassen erlauben, und beim Formatwechsel kann der Fernseher kurz schwarz werden."
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ισχύει μόνο για τα εικονικά κανάλια. Η επιλογή «Αντιστοίχιση περιεχομένου» στις Ρυθμίσεις του Apple TV πρέπει να επιτρέπει την αντιστοίχιση, και η αλλαγή μορφής μπορεί να μαυρίσει για λίγο την οθόνη της τηλεόρασης."
+            "value" : "Η επιλογή «Αντιστοίχιση περιεχομένου» στις Ρυθμίσεις του Apple TV πρέπει να επιτρέπει την αντιστοίχιση, και η αλλαγή μορφής μπορεί να μαυρίσει για λίγο την οθόνη της τηλεόρασης."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Applies to virtual channels only. Match Content in Apple TV Settings must allow matching, and switching formats may briefly blank the TV."
+            "value" : "Match Content in Apple TV Settings must allow matching, and switching formats may briefly blank the TV."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Solo se aplica a los canales virtuales. La opción “Ajustar contenido” de la configuración del Apple TV debe permitir el ajuste, y al cambiar de formato la pantalla de la TV puede quedarse en negro un momento."
+            "value" : "La opción “Ajustar contenido” de la configuración del Apple TV debe permitir el ajuste, y al cambiar de formato la pantalla de la TV puede quedarse en negro un momento."
           }
         },
         "et" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kehtib ainult virtuaalkanalite puhul. Apple TV seadetes peab valik „Match Content“ sobitamist lubama ja vormingu vahetamisel võib teleri ekraan hetkeks tühjaks minna."
+            "value" : "Apple TV seadetes peab valik „Match Content“ sobitamist lubama ja vormingu vahetamisel võib teleri ekraan hetkeks tühjaks minna."
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Koskee vain virtuaalikanavia. Apple TV:n asetuksissa Match Content -asetuksen on sallittava sovitus, ja muodon vaihtaminen voi pimentää television hetkeksi."
+            "value" : "Apple TV:n asetuksissa Match Content -asetuksen on sallittava sovitus, ja muodon vaihtaminen voi pimentää television hetkeksi."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "S’applique uniquement aux chaînes virtuelles. L’option « Ajuster le contenu » des Réglages de l’Apple TV doit autoriser l’ajustement, et un changement de format peut brièvement afficher un écran noir sur la TV."
+            "value" : "L’option « Ajuster le contenu » des Réglages de l’Apple TV doit autoriser l’ajustement, et un changement de format peut brièvement afficher un écran noir sur la TV."
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ההגדרות האלה חלות על ערוצים וירטואליים בלבד. האפשרות ”Match Content” בהגדרות של Apple TV צריכה לאפשר התאמה, ומעבר בין פורמטים עלול להחשיך את מסך הטלוויזיה לרגע."
+            "value" : "האפשרות ”Match Content” בהגדרות של Apple TV צריכה לאפשר התאמה, ומעבר בין פורמטים עלול להחשיך את מסך הטלוויזיה לרגע."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "यह सिर्फ़ वर्चुअल चैनल पर लागू होता है। Apple TV की सेटिंग में Match Content के लिए मिलान की अनुमति होनी चाहिए, और फ़ॉर्मैट बदलते समय टीवी की स्क्रीन कुछ पल के लिए खाली हो सकती है।"
+            "value" : "Apple TV की सेटिंग में Match Content के लिए मिलान की अनुमति होनी चाहिए, और फ़ॉर्मैट बदलते समय टीवी की स्क्रीन कुछ पल के लिए खाली हो सकती है।"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vrijedi samo za virtualne kanale. Opcija „Match Content“ u postavkama Apple TV-a mora dopuštati usklađivanje, a promjena formata može nakratko zatamniti zaslon televizora."
+            "value" : "Opcija „Match Content“ u postavkama Apple TV-a mora dopuštati usklađivanje, a promjena formata može nakratko zatamniti zaslon televizora."
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Csak a virtuális csatornákra vonatkozik. Az Apple TV Beállítások alkalmazásában a Tartalomhoz igazítás lehetőségnek engedélyeznie kell az igazítást, és formátumváltáskor a TV képe rövid időre elsötétülhet."
+            "value" : "Az Apple TV Beállítások alkalmazásában a Tartalomhoz igazítás lehetőségnek engedélyeznie kell az igazítást, és formátumváltáskor a TV képe rövid időre elsötétülhet."
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Hanya berlaku untuk saluran virtual. Opsi “Match Content” di Pengaturan Apple TV harus mengizinkan pencocokan, dan peralihan format dapat membuat layar TV kosong sesaat."
+            "value" : "Opsi “Match Content” di Pengaturan Apple TV harus mengizinkan pencocokan, dan peralihan format dapat membuat layar TV kosong sesaat."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vale solo per i canali virtuali. L’opzione Adatta contenuto nelle Impostazioni di Apple TV deve consentire l’adattamento e il cambio di formato può oscurare brevemente la TV."
+            "value" : "L’opzione Adatta contenuto nelle Impostazioni di Apple TV deve consentire l’adattamento, e il cambio di formato può oscurare brevemente la TV."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "バーチャルチャンネルにのみ適用されます。Apple TVの「設定」にある「コンテンツに合わせる」で一致が許可されている必要があります。また、フォーマットの切り替え時にテレビの画面が一時的に暗くなることがあります。"
+            "value" : "Apple TVの「設定」にある「コンテンツに合わせる」で一致が許可されている必要があります。また、フォーマットの切り替え時にテレビの画面が一時的に暗くなることがあります。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "가상 채널에만 적용돼요. Apple TV 설정의 콘텐츠 일치에서 일치를 허용해야 하며, 포맷이 전환될 때 TV 화면이 잠시 꺼질 수 있어요."
+            "value" : "Apple TV 설정의 콘텐츠 일치에서 일치를 허용해야 하며, 포맷이 전환될 때 TV 화면이 잠시 꺼질 수 있어요."
           }
         },
         "lt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Taikoma tik virtualiesiems kanalams. „Apple TV“ nustatymuose parinktis „Match Content“ turi leisti derinimą, o perjungiant formatus televizoriaus ekranas gali trumpam užtemti."
+            "value" : "„Apple TV“ nustatymuose parinktis „Match Content“ turi leisti derinimą, o perjungiant formatus televizoriaus ekranas gali trumpam užtemti."
           }
         },
         "lv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Attiecas tikai uz virtuālajiem kanāliem. Apple TV iestatījumos opcijai „Match Content” ir jāatļauj saskaņošana, un, pārslēdzot formātus, televizora ekrāns uz brīdi var kļūt tukšs."
+            "value" : "Apple TV iestatījumos opcijai „Match Content” ir jāatļauj saskaņošana, un, pārslēdzot formātus, televizora ekrāns uz brīdi var kļūt tukšs."
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Digunakan pada saluran maya sahaja. “Padankan Kandungan” dalam Tetapan Apple TV mesti membenarkan pemadanan, dan penukaran format mungkin menyebabkan skrin TV kosong seketika."
+            "value" : "“Padankan Kandungan” dalam Tetapan Apple TV mesti membenarkan pemadanan, dan penukaran format mungkin menyebabkan skrin TV kosong seketika."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Gjelder bare virtuelle kanaler. «Tilpass innhold» i Innstillinger på Apple TV må tillate tilpasning, og når formatet byttes, kan TV-skjermen bli svart et øyeblikk."
+            "value" : "«Tilpass innhold» i Innstillinger på Apple TV må tillate tilpasning, og når formatet byttes, kan TV-skjermen bli svart et øyeblikk."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Geldt alleen voor virtuele kanalen. De instelling Match Content van de Apple TV moet afstemmen toestaan, en bij het wisselen van formaat kan het tv-beeld even zwart worden."
+            "value" : "De Apple TV-instelling Match Content moet afstemmen toestaan, en bij het wisselen van formaat kan het tv-beeld even zwart worden."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dotyczy tylko kanałów wirtualnych. Opcja „Dopasuj zawartość” w ustawieniach Apple TV musi zezwalać na dopasowanie, a zmiana formatu może na chwilę wygasić ekran telewizora."
+            "value" : "Opcja „Dopasuj zawartość” w ustawieniach Apple TV musi zezwalać na dopasowanie, a zmiana formatu może na chwilę wygasić ekran telewizora."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aplica-se somente a canais virtuais. A opção Correspondência de Conteúdo nos Ajustes da Apple TV precisa permitir a correspondência, e a troca de formato pode deixar a tela da TV preta por um instante."
+            "value" : "A opção Correspondência de Conteúdo nos Ajustes da Apple TV precisa permitir a correspondência, e a troca de formato pode deixar a tela da TV preta por um instante."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aplica-se apenas aos canais virtuais. A opção Corresponder ao conteúdo nas Definições da Apple TV tem de permitir a correspondência, e a mudança de formato pode deixar a TV momentaneamente sem imagem."
+            "value" : "A opção Corresponder ao conteúdo nas Definições da Apple TV tem de permitir a correspondência, e a mudança de formato pode deixar a TV momentaneamente sem imagem."
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Se aplică doar canalelor virtuale. Opțiunea „Potrivire conținut” din Setările Apple TV trebuie să permită potrivirea, iar schimbarea formatului poate face ca ecranul televizorului să devină negru pentru scurt timp."
+            "value" : "Opțiunea „Potrivire conținut” din setările Apple TV trebuie să permită potrivirea, iar schimbarea formatelor poate face ca ecranul televizorului să devină negru pentru scurt timp."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Действует только для виртуальных каналов. В настройках Apple TV параметр «Соответствие контенту» должен разрешать подстройку, а при смене формата экран телевизора может ненадолго погаснуть."
+            "value" : "В настройках Apple TV параметр «Соответствие контенту» должен разрешать подстройку, а при смене формата экран телевизора может ненадолго погаснуть."
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Platí iba pre virtuálne kanály. Možnosť „Prispôsobiť obsahu“ v nastaveniach Apple TV musí prispôsobovanie povoliť a pri prepnutí formátu môže obraz televízora nakrátko zmiznúť."
+            "value" : "Možnosť „Prispôsobiť obsahu“ v nastaveniach Apple TV musí prispôsobovanie povoliť a pri prepnutí formátu môže obraz televízora nakrátko zmiznúť."
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Velja samo za virtualne kanale. Možnost Match Content v nastavitvah naprave Apple TV mora dovoljevati ujemanje, ob preklopu formata pa lahko zaslon televizorja za kratek čas ostane črn."
+            "value" : "Možnost Match Content v nastavitvah naprave Apple TV mora dovoljevati ujemanje, ob preklopu formata pa lahko zaslon televizorja za kratek čas ostane črn."
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Gäller endast virtuella kanaler. ”Matcha innehåll” i Apple TV-inställningarna måste tillåta matchning, och när formatet byts kan tv:n bli svart en kort stund."
+            "value" : "”Matcha innehåll” i Apple TV-inställningarna måste tillåta matchning, och när formatet byts kan tv:n bli svart en kort stund."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ใช้กับช่องเสมือนเท่านั้น ตัวเลือก “จับคู่เนื้อหา” ในการตั้งค่าของ Apple TV ต้องอนุญาตให้จับคู่ และการสลับรูปแบบภาพอาจทำให้ทีวีแสดงหน้าจอว่างชั่วครู่"
+            "value" : "ตัวเลือก “จับคู่เนื้อหา” ในการตั้งค่าของ Apple TV ต้องอนุญาตให้จับคู่ และการสลับรูปแบบภาพอาจทำให้ทีวีแสดงหน้าจอว่างชั่วครู่"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Yalnızca sanal kanallar için geçerlidir. Apple TV ayarlarındaki “İçeriği Eşleştir” seçeneği eşleştirmeye izin vermelidir; biçim değiştirmek TV ekranını kısa süreliğine karartabilir."
+            "value" : "Apple TV ayarlarındaki “İçeriği Eşleştir” seçeneği eşleştirmeye izin vermelidir; biçim değiştirmek TV ekranını kısa süreliğine karartabilir."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Діє лише для віртуальних каналів. Параметр «Узгодження вмісту» в налаштуваннях Apple TV має дозволяти узгодження, а під час зміни формату екран телевізора може ненадовго згаснути."
+            "value" : "Параметр «Узгодження вмісту» в налаштуваннях Apple TV має дозволяти узгодження, а під час зміни формату екран телевізора може ненадовго згаснути."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Chỉ áp dụng cho kênh ảo. “Khớp nội dung” trong Cài đặt của Apple TV phải cho phép khớp, và việc chuyển định dạng có thể khiến TV tối màn hình trong giây lát."
+            "value" : "“Khớp nội dung” trong Cài đặt của Apple TV phải cho phép khớp, và việc chuyển định dạng có thể khiến TV tối màn hình trong giây lát."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "仅适用于虚拟频道。Apple TV“设置”中的“匹配内容”必须允许匹配，且切换格式时电视可能会短暂黑屏。"
+            "value" : "Apple TV设置中的“匹配内容”必须允许匹配，且切换格式时电视可能会短暂黑屏。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "僅適用於虛擬頻道。Apple TV「設定」中的「符合內容」必須允許比對，且切換格式時電視畫面可能會短暫變黑。"
+            "value" : "Apple TV「設定」中的「符合內容」必須允許比對，且切換格式時電視畫面可能會短暫變黑。"
+          }
+        }
+      }
+    },
+    "settings.playback.virtualChannels.logoHdrBrightness" : {
+      "comment" : "Settings > Playback > Virtual Channels: picker for how bright a channel's logo is drawn over HDR and Dolby Vision video. The choices are Off and percentages. Also the picker's title.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "سطوع الشعار في HDR"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Яркост на логото при HDR"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brillantor del logotip en HDR"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jas loga v HDR"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Logolysstyrke i HDR"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Logo-Helligkeit bei HDR"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Φωτεινότητα λογότυπου σε HDR"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Logo brightness in HDR"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brillo del logotipo en HDR"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Logo heledus HDR-is"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Logon kirkkaus HDR-kuvassa"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Luminosité du logo en HDR"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "בהירות הלוגו ב-HDR"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HDR में लोगो की ब्राइटनेस"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Svjetlina logotipa u HDR-u"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Logó fényereje HDR esetén"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kecerahan logo dalam HDR"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Luminosità del logo in HDR"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HDRでのロゴの明るさ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HDR 로고 밝기"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Logotipo ryškumas HDR vaizde"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Logotipa spilgtums HDR režīmā"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kecerahan logo dalam HDR"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Logoens lysstyrke i HDR"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Logohelderheid bij HDR"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jasność logo w HDR"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brilho do logotipo em HDR"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brilho do logótipo em HDR"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Luminozitatea siglei în HDR"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Яркость логотипа в HDR"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jas loga v HDR"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Svetlost logotipa pri HDR"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Logotypens ljusstyrka i HDR"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ความสว่างของโลโก้ใน HDR"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HDR’de logo parlaklığı"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Яскравість логотипа в HDR"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Độ sáng logo khi phát HDR"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HDR下的台标亮度"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HDR 下的標誌亮度"
+          }
+        }
+      }
+    },
+    "settings.playback.virtualChannels.logoHdrBrightnessHelp" : {
+      "comment" : "Settings > Playback > Virtual Channels: help text for the Logo brightness in HDR picker. 'Off' is the picker's Off choice. The logo is a TV channel's, shown in a corner of the picture.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لعناوين HDR وDolby Vision. يُخفي الخيار «معطّل» الشعار عليها. ينطبق على هذا الجهاز فقط."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "За заглавия с HDR и Dolby Vision. „Изключено“ скрива логото при тях. Прилага се само за това устройство."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Per a títols HDR i Dolby Vision. Desactivat amaga el logotip en aquests títols. S’aplica només a aquest dispositiu."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pro tituly v HDR a Dolby Vision. Možnost Vypnuto na nich logo skryje. Platí jen pro toto zařízení."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Til HDR- og Dolby Vision-titler. Fra skjuler logoet på dem. Gælder kun denne enhed."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Für Titel in HDR und Dolby Vision. „Aus“ blendet das Logo bei ihnen aus. Gilt nur für dieses Gerät."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Για τίτλους HDR και Dolby Vision. Η επιλογή «Ανενεργό» αποκρύπτει το λογότυπο σε αυτούς. Ισχύει μόνο για αυτή τη συσκευή."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "For HDR and Dolby Vision titles. Off hides the logo on them. Applies to this device only."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para títulos HDR y Dolby Vision. “Desactivado” oculta el logotipo en ellos. Solo se aplica a este dispositivo."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HDR- ja Dolby Visioni pealkirjadele. Valik „Väljas“ peidab neil logo. Kehtib ainult selles seadmes."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HDR- ja Dolby Vision -nimikkeille. Vaihtoehto Pois piilottaa logon niissä. Koskee vain tätä laitetta."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pour les titres HDR et Dolby Vision. L’option Désactivé masque le logo sur ces titres. S’applique à cet appareil uniquement."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "לפריטים ב-HDR וב-Dolby Vision. האפשרות ”כבוי” מסתירה בהם את הלוגו. ההגדרה חלה במכשיר הזה בלבד."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HDR और Dolby Vision टाइटल के लिए। “बंद” चुनने पर इन टाइटल पर लोगो नहीं दिखता। यह सिर्फ़ इस डिवाइस पर लागू होता है।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Za naslove u formatu HDR ili Dolby Vision. „Isključeno“ skriva logotip na njima. Primjenjuje se samo na ovaj uređaj."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HDR és Dolby Vision formátumú címekhez. A Ki lehetőség elrejti rajtuk a logót. Csak erre az eszközre vonatkozik."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Untuk judul HDR dan Dolby Vision. “Nonaktif” menyembunyikan logo pada judul tersebut. Hanya berlaku untuk perangkat ini."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Per i titoli HDR e Dolby Vision. “Disattivato” nasconde il logo su questi titoli. Si applica solo a questo dispositivo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HDRおよびDolby Visionのタイトルが対象です。「オフ」を選ぶと、これらのタイトルではロゴが表示されません。このデバイスにのみ適用されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HDR 및 Dolby Vision 작품에 쓰여요. “끔”으로 설정하면 해당 작품에서는 로고를 숨겨요. 이 기기에만 적용돼요."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skirta HDR ir Dolby Vision kūriniams. Pasirinkus „Išjungta“, juose logotipas nerodomas. Taikoma tik šiame įrenginyje."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Paredzēts HDR un Dolby Vision vienumiem. Ja izvēlēts „Izslēgts”, logotips tajos netiek rādīts. Attiecas tikai uz šo ierīci."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Untuk tajuk HDR dan Dolby Vision. Mati menyembunyikan logo pada tajuk itu. Digunakan pada peranti ini sahaja."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "For HDR- og Dolby Vision-titler. Av skjuler logoen på disse titlene. Gjelder bare denne enheten."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Voor titels in HDR en Dolby Vision. Met Uit wordt het logo bij deze titels verborgen. Geldt alleen voor dit apparaat."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dla tytułów HDR i Dolby Vision. Opcja Wył. ukrywa na nich logo. Dotyczy tylko tego urządzenia."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para títulos em HDR e Dolby Vision. A opção Desativado oculta o logotipo nesses títulos. Vale somente para este dispositivo."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para títulos HDR e Dolby Vision. A opção Desativado oculta o logótipo nesses títulos. Aplica-se apenas a este dispositivo."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pentru titlurile HDR și Dolby Vision. Opțiunea Dezactivat ascunde sigla pe acestea. Se aplică doar pe acest dispozitiv."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для фильмов и сериалов в HDR и Dolby Vision. При значении «Выкл.» логотип на них скрывается. Действует только на этом устройстве."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pre tituly v HDR a Dolby Vision. Možnosť Vypnuté na nich logo skryje. Platí iba pre toto zariadenie."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Za naslove HDR in Dolby Vision. Možnost „Izklopljeno“ na njih skrije logotip. Velja samo za to napravo."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "För HDR- och Dolby Vision-titlar. Med Av döljs logotypen i dem. Gäller endast den här enheten."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "สำหรับเรื่องที่เป็น HDR และ Dolby Vision ตัวเลือก “ปิด” จะซ่อนโลโก้ในเรื่องเหล่านั้น ใช้กับอุปกรณ์นี้เท่านั้น"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HDR ve Dolby Vision içerikler için. “Kapalı” seçeneği bu içeriklerde logoyu gizler. Yalnızca bu cihazda geçerlidir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для відео в HDR і Dolby Vision. Якщо вибрано «Вимк.», логотип на них не показується. Діє лише на цьому пристрої."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dành cho các tựa HDR và Dolby Vision. Chọn Tắt sẽ ẩn logo trên các tựa này. Chỉ áp dụng cho thiết bị này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "适用于HDR和Dolby Vision作品。选择“关闭”会在这些作品上隐藏台标。仅适用于此设备。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "適用於 HDR 和 Dolby Vision 作品。選擇「關閉」會在這些作品上隱藏標誌。僅套用至此裝置。"
           }
         }
       }
     },
     "settings.playback.virtualChannels.matchDynamicRange" : {
-      "comment" : "Apple TV Settings > Playback: switch to match the TV dynamic range (SDR, HDR or Dolby Vision) to the program on a virtual channel.",
+      "comment" : "Apple TV Settings > Playback: switch to match the TV dynamic range (SDR, HDR or Dolby Vision) to a live channel or to the program on a virtual channel.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -867464,7 +867944,7 @@
       }
     },
     "settings.playback.virtualChannels.matchFrameRate" : {
-      "comment" : "Apple TV Settings > Playback: switch to match the TV refresh rate to the program on a virtual channel.",
+      "comment" : "Apple TV Settings > Playback: switch to match the TV refresh rate to a live channel or to the program on a virtual channel.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -867704,241 +868184,241 @@
       }
     },
     "settings.playback.virtualChannels.section" : {
-      "comment" : "Apple TV Settings > Playback: section heading for matching the picture format on scheduled library channels.",
+      "comment" : "Apple TV Settings > Playback: section heading for matching the TV's picture format to live channels and to virtual channels (scheduled channels made from the library).",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "القنوات الافتراضية"
+            "value" : "التلفزيون المباشر والقنوات الافتراضية"
           }
         },
         "bg" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Виртуални канали"
+            "value" : "ТВ на живо и виртуални канали"
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Canals virtuals"
+            "value" : "TV en directe i canals virtuals"
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Virtuální kanály"
+            "value" : "Živá televize a virtuální kanály"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Virtuelle kanaler"
+            "value" : "Live-tv og virtuelle kanaler"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Virtuelle Kanäle"
+            "value" : "Live-TV und virtuelle Kanäle"
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Εικονικά κανάλια"
+            "value" : "Ζωντανή τηλεόραση και εικονικά κανάλια"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Virtual Channels"
+            "value" : "Live TV and Virtual Channels"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Canales virtuales"
+            "value" : "TV en directo y canales virtuales"
           }
         },
         "et" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Virtuaalkanalid"
+            "value" : "Otse-TV ja virtuaalkanalid"
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Virtuaalikanavat"
+            "value" : "Live-tv ja virtuaalikanavat"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Chaînes virtuelles"
+            "value" : "TV en direct et chaînes virtuelles"
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ערוצים וירטואליים"
+            "value" : "טלוויזיה בשידור חי וערוצים וירטואליים"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "वर्चुअल चैनल"
+            "value" : "लाइव टीवी और वर्चुअल चैनल"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Virtualni kanali"
+            "value" : "TV uživo i virtualni kanali"
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Virtuális csatornák"
+            "value" : "Élő TV és virtuális csatornák"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Saluran virtual"
+            "value" : "TV live dan saluran virtual"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Canali virtuali"
+            "value" : "TV in diretta e canali virtuali"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "バーチャルチャンネル"
+            "value" : "ライブTVとバーチャルチャンネル"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "가상 채널"
+            "value" : "라이브 TV 및 가상 채널"
           }
         },
         "lt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Virtualieji kanalai"
+            "value" : "Tiesioginė TV ir virtualieji kanalai"
           }
         },
         "lv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Virtuālie kanāli"
+            "value" : "Tiešraides TV un virtuālie kanāli"
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Saluran maya"
+            "value" : "TV langsung dan saluran maya"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Virtuelle kanaler"
+            "value" : "Direkte-TV og virtuelle kanaler"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Virtuele kanalen"
+            "value" : "Live-tv en virtuele kanalen"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kanały wirtualne"
+            "value" : "TV na żywo i kanały wirtualne"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Canais virtuais"
+            "value" : "TV ao vivo e canais virtuais"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Canais virtuais"
+            "value" : "TV em direto e canais virtuais"
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Canale virtuale"
+            "value" : "TV live și canale virtuale"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Виртуальные каналы"
+            "value" : "ТВ в прямом эфире и виртуальные каналы"
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Virtuálne kanály"
+            "value" : "Živá televízia a virtuálne kanály"
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Virtualni kanali"
+            "value" : "TV v živo in virtualni kanali"
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Virtuella kanaler"
+            "value" : "Live-tv och virtuella kanaler"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ช่องเสมือน"
+            "value" : "ทีวีสดและช่องเสมือน"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sanal kanallar"
+            "value" : "Canlı TV ve sanal kanallar"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Віртуальні канали"
+            "value" : "ТБ наживо й віртуальні канали"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kênh ảo"
+            "value" : "Truyền hình trực tiếp và kênh ảo"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "虚拟频道"
+            "value" : "直播电视和虚拟频道"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "虛擬頻道"
+            "value" : "直播電視與虛擬頻道"
           }
         }
       }

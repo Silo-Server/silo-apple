@@ -304,6 +304,10 @@ final class BufferingQualityController {
     /// of a shared link included: what a lowering sends as
     /// `observed_throughput_kbps`, else ``measuredThroughputKbps``.
     @ObservationIgnored var linkThroughputKbps: () -> Int? = { nil }
+    /// Asked at every trigger, ahead of the quality ladder: moves the plan to
+    /// another route that can carry it as it is. True when the player is
+    /// about to send that replan, which then stands for this trigger.
+    @ObservationIgnored var changesRoute: () -> Bool = { false }
 
     /// The actionable pill on screen, or nil.
     private(set) var pill: Pill?
@@ -731,6 +735,15 @@ final class BufferingQualityController {
         // stall lowers either way, but only evidence makes it a link fact.
         guard attemptStage == .played || arrivesSlowly(state.plan) else { return }
 
+        // A route change keeps the quality, so neither the mode nor an
+        // answer about quality holds it back. A pill on screen, which the
+        // viewer can still answer, does.
+        if !pickPending, rearmTimer == nil, pill == nil, changesRoute() {
+            withdrawPill()
+            holdTriggersUntilAdoption(at: now)
+            return
+        }
+
         // A suppressed trigger leaves history intact for a later evaluation.
         if answered || pickPending || rearmTimer != nil || presented != nil { return }
         if let until = state.cooldownUntil, now < until {
@@ -897,13 +910,17 @@ final class BufferingQualityController {
         pendingReplan = action == .restored ? nil : PendingReplan(
             automatic: action == .lowered, fromKbps: fromKbps, priorKeptEstimateKbps: priorKept
         )
-        // Triggers on this plan wait for the adoption, or for the rearm if the
-        // replan fails or its plan never arrives.
+        holdTriggersUntilAdoption(at: now)
+        emit(.replan(request))
+    }
+
+    /// Triggers on this plan wait for the adoption, or for the rearm if the
+    /// replan fails or its plan never arrives.
+    private func holdTriggersUntilAdoption(at now: Int) {
         suppressionTimer?.cancel()
         suppressionTimer = nil
         rearmTimer?.cancel()
         rearmTimer = schedule(at: now + Self.rearmAfterUnadoptedMs) { $0.rearm() }
-        emit(.replan(request))
     }
 
     private func rearm() {
