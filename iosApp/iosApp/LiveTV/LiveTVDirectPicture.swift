@@ -155,9 +155,8 @@ final class LiveTVEnginePicture: LiveTVDirectPicture {
         options.probesize = 8 << 20
         options.maxAnalyzeDuration = 3_000_000
         options.generatesBackgroundScrubPreviews = false
-        // Channels change often, and the screen must not go dark for each frame
-        // rate. LiveTVStreamPlayer asks for the range, and the engine then holds
-        // picture and sound until the screen is back.
+        // LiveTVStreamPlayer asks the TV for the mode, only when it is another,
+        // and the engine then holds picture and sound until the screen is back.
         if switchesScreen { options.displayCriteriaOwner = .host } else { options.suppressDisplayCriteria = true }
         options.deinterlaceMode = PlayerSettings.shared.deinterlaceMode == .software ? .software : .auto
         options.deinterlaceFieldRate = PlayerSettings.shared.deinterlaceFieldRate == .film ? .frame : .field

@@ -911,13 +911,39 @@ final class LiveTVStreamTests: XCTestCase {
         XCTAssertEqual(tv.requests, [true, false])
     }
 
-    func testAnSDRChannelDoesNotWaitForTheScreen() async throws {
+    func testTheScreenIsLeftAloneWithBothSwitchesOff() async throws {
+        let settings = PlayerSettings.shared
+        let rate = settings.channelMatchFrameRate, range = settings.channelMatchDynamicRange
+        defer {
+            settings.channelMatchFrameRate = rate
+            settings.channelMatchDynamicRange = range
+        }
+        settings.channelMatchFrameRate = false
+        settings.channelMatchDynamicRange = false
+        let tv = try StandInTV()
+        defer { tv.remove() }
         let picture = DirectPictureStub()
-        let stream = try await directPlayer(picture, window: 0)
+        let stream = try await directPlayer(picture, window: 0, range: "hdr10")
         XCTAssertEqual(picture.switched, [false])
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(tv.requests, [])
         stream.stop()
     }
     #endif
+
+    func testTheScreenRateIsOfThePicturesShown() {
+        func rate(_ frames: Double?, interlaced: Bool = false, smooth: Bool = true) -> Double? {
+            LiveTVStreamSession.Playback.Source(frameRate: frames, interlaced: interlaced).screenRate(smooth: smooth)
+        }
+        XCTAssertEqual(rate(50), 50)
+        XCTAssertEqual(rate(59.94), 59.94)
+        XCTAssertEqual(rate(25), 50)
+        XCTAssertEqual(rate(29.97, interlaced: true), 59.94)
+        XCTAssertEqual(rate(25, interlaced: true, smooth: false), 50)
+        XCTAssertEqual(rate(23.976), 23.976)
+        XCTAssertNil(rate(nil))
+        XCTAssertNil(rate(0))
+    }
 
     private func directPlayer(_ picture: DirectPictureStub, window: Int, range: String? = nil) async throws -> LiveTVStreamPlayer {
         func session(_ id: String, direct: Bool) -> LiveTVStreamSession {
@@ -925,7 +951,7 @@ final class LiveTVStreamTests: XCTestCase {
                 id: id, channelId: "live", state: "ready", heartbeatIntervalSeconds: 15, timeshiftWindowSeconds: window,
                 masterUrl: direct ? "" : "/api/v2/tv/live/s/\(id)/master.m3u8", delivery: direct ? "direct" : "hls",
                 streamUrl: direct ? "/api/v2/tv/live/s/\(id)/stream.ts" : nil,
-                playback: .init(source: .init(dynamicRange: range)))
+                playback: .init(source: .init(dynamicRange: range, frameRate: 50)))
         }
         let service = LiveTVStreamService(server: Self.silentServer, start: { _, _, _, forms in
             session(forms.direct == nil ? "hls" : "own", direct: forms.direct != nil)

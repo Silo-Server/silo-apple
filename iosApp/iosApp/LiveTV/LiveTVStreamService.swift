@@ -9,6 +9,17 @@ struct LiveTVStreamSession: Decodable, Sendable {
         struct Source: Decodable, Sendable {
             /// `hdr10` or `hlg`; nil for SDR.
             var dynamicRange: String?
+            var frameRate: Double?
+            var interlaced: Bool?
+
+            /// How often a TV shows a picture of this source, `smooth` with one
+            /// for each field. Twice as often shows 25 and 30 a second as well,
+            /// and keeps the app's own movement smooth.
+            func screenRate(smooth: Bool) -> Double? {
+                guard var rate = frameRate, rate > 0 else { return nil }
+                if interlaced == true, smooth { rate *= 2 }
+                return (24.5...30.5).contains(rate) ? rate * 2 : rate
+            }
         }
         var source: Source?
     }

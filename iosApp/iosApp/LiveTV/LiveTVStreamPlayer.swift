@@ -34,8 +34,12 @@ final class LiveTVStreamPlayer {
     private let makeDirect: @MainActor () throws -> any LiveTVDirectPicture
     #if os(tvOS)
     @ObservationIgnored private let display = ChannelDisplay()
-    /// The dynamic range last asked for.
-    @ObservationIgnored private var shownRange = "sdr"
+    /// What the TV was last asked for. Nil is what it is set to.
+    private struct ScreenMode: Equatable {
+        var range: String?
+        var rate: Double?
+    }
+    @ObservationIgnored private var screenMode = ScreenMode()
     #endif
     private(set) var showsDirectCaptions = false
     /// What a live channel can be rewound through; nil for one with no
@@ -616,14 +620,18 @@ final class LiveTVStreamPlayer {
         picture.open(url, window: live.session?.timeshiftWindowSeconds ?? 0, plays: !livePaused, switchesScreen: matchScreen())
     }
 
-    /// Asks the TV for the channel's dynamic range, before its picture is
-    /// opened. The frame rate is left alone. True when it was another before.
+    /// Asks the TV for the channel's dynamic range and frame rate, as far as
+    /// the settings say, before its picture is opened. True when that is
+    /// another mode than before.
     private func matchScreen() -> Bool {
         #if os(tvOS)
-        let range = live.session?.playback?.source?.dynamicRange ?? "sdr"
-        display.configure(rate: false, range: PlayerSettings.shared.channelMatchDynamicRange, fps: nil, format: range)
-        defer { shownRange = range }
-        return range != shownRange
+        let settings = PlayerSettings.shared, source = live.session?.playback?.source
+        let rate = settings.channelMatchFrameRate ? source?.screenRate(smooth: settings.deinterlaceFieldRate != .film) : nil
+        let mode = ScreenMode(range: settings.channelMatchDynamicRange ? source?.dynamicRange ?? "sdr" : nil,
+                              rate: rate.map { ($0 * 100).rounded() })
+        display.configure(rate: rate != nil, range: mode.range != nil, fps: rate, format: mode.range, asksForBoth: true)
+        defer { screenMode = mode }
+        return mode != screenMode
         #else
         return false
         #endif
@@ -633,7 +641,7 @@ final class LiveTVStreamPlayer {
     private func releaseScreen() {
         #if os(tvOS)
         display.clear()
-        shownRange = "sdr"
+        screenMode = ScreenMode()
         #endif
     }
 
