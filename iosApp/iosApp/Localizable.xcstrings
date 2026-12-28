@@ -904783,44 +904783,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "اختر لغة مفضّلة للترجمة. بدونها، لن تُعرض أي ترجمة."
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "Изберете предпочитан език на субтитрите. Без него не се показват субтитри."
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "Tria un idioma preferit per als subtítols. Si no n’hi ha cap, no es mostren subtítols."
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "Vyberte preferovaný jazyk titulků. Bez něj se titulky nezobrazí."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "Vælg et foretrukket undertekstsprog. Uden et vises der ingen undertekster."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "Wähle eine bevorzugte Untertitelsprache. Ohne sie werden keine Untertitel angezeigt."
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "Επιλέξτε μια προτιμώμενη γλώσσα υποτίτλων. Χωρίς αυτήν, δεν εμφανίζονται υπότιτλοι."
           }
         },
         "en" : {
@@ -904831,188 +904831,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "Elige un idioma de subtítulos preferido. Si no hay ninguno, no se muestran subtítulos."
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "Valige eelistatud subtiitrite keel. Kui keelt pole valitud, subtiitreid ei kuvata."
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "Valitse ensisijainen tekstityskieli. Ilman sitä tekstityksiä ei näytetä."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "Choisissez une langue de sous-titres préférée. Sans langue préférée, aucun sous-titre n’est affiché."
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "יש לבחור שפת כתוביות מועדפת. בלי שפה מועדפת, לא מוצגות כתוביות."
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "सबटाइटल की कोई पसंदीदा भाषा चुनें। भाषा चुने बिना कोई सबटाइटल नहीं दिखेगा।"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "Odaberite željeni jezik titlova. Bez njega se titlovi ne prikazuju."
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "Válasszon előnyben részesített feliratnyelvet. Enélkül nem jelennek meg feliratok."
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "Pilih bahasa subtitel pilihan. Tanpa bahasa pilihan, subtitel tidak ditampilkan."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "Scegli una lingua preferita per i sottotitoli. Se non la scegli, i sottotitoli non vengono mostrati."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "優先する字幕の言語を選択してください。選択しない場合、字幕は表示されません。"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "선호하는 자막 언어를 선택하세요. 선택하지 않으면 자막이 표시되지 않아요."
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "Pasirinkite pageidaujamą subtitrų kalbą. Jei kalba nepasirinkta, subtitrai nerodomi."
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "Izvēlieties vēlamo subtitru valodu. Ja tā nav izvēlēta, subtitri netiek rādīti."
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "Pilih bahasa sari kata pilihan. Tanpanya, tiada sari kata dipaparkan."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "Velg et foretrukket undertekstspråk. Uten et språk vises ingen undertekster."
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "Kies een voorkeurstaal voor ondertitels. Zonder voorkeurstaal worden er geen ondertitels getoond."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "Wybierz preferowany język napisów. Bez niego napisy nie będą wyświetlane."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "Escolha um idioma de legendas preferido. Sem ele, nenhuma legenda é exibida."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "Escolha um idioma preferido para as legendas. Sem um idioma, não são mostradas legendas."
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "Alegeți o limbă preferată pentru subtitrări. Fără una, nu se afișează subtitrări."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "Выберите предпочитаемый язык субтитров. Если он не выбран, субтитры не показываются."
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "Vyberte preferovaný jazyk titulkov. Bez neho sa titulky nezobrazia."
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "Izberite želeni jezik podnapisov. Brez njega podnapisi niso prikazani."
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "Välj ett önskat undertextspråk. Utan ett sådant visas inga undertexter."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "เลือกภาษาคำบรรยายที่ต้องการ หากไม่เลือก จะไม่มีการแสดงคำบรรยาย"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "Tercih ettiğiniz bir altyazı dili seçin. Dil seçilmezse altyazı gösterilmez."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "Виберіть бажану мову субтитрів. Якщо її не вибрано, субтитри не відображатимуться."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "Chọn ngôn ngữ phụ đề ưu tiên. Nếu không chọn, phụ đề sẽ không hiển thị."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "请选择首选字幕语言。未选择时不显示字幕。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a preferred subtitle language. Without one, no subtitles are shown."
+            "state" : "translated",
+            "value" : "請選擇偏好的字幕語言。若未選擇，將不會顯示字幕。"
           }
         }
       }
@@ -905023,44 +905023,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "اختيار لغة الترجمة"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "Изберете език на субтитрите"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "Tria un idioma per als subtítols"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "Vyberte jazyk titulků"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "Vælg et undertekstsprog"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "Untertitelsprache wählen"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "Επιλέξτε γλώσσα υποτίτλων"
           }
         },
         "en" : {
@@ -905071,188 +905071,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "Elige un idioma de subtítulos"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "Valige subtiitrite keel"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "Valitse tekstityskieli"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "Choisir une langue de sous-titres"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "בחירת שפת כתוביות"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "सबटाइटल की भाषा चुनें"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "Odaberite jezik titlova"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "Válasszon feliratnyelvet"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "Pilih bahasa subtitel"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "Scegli una lingua per i sottotitoli"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "字幕の言語を選択"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "자막 언어 선택"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "Pasirinkite subtitrų kalbą"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "Izvēlieties subtitru valodu"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "Pilih bahasa sari kata"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "Velg et undertekstspråk"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "Kies een ondertiteltaal"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "Wybierz język napisów"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "Escolha um idioma de legendas"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "Escolha um idioma de legendas"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "Alegeți o limbă pentru subtitrări"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "Выберите язык субтитров"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "Vyberte jazyk titulkov"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "Izberite jezik podnapisov"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "Välj ett undertextspråk"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "เลือกภาษาคำบรรยาย"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "Altyazı dili seçin"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "Виберіть мову субтитрів"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "Chọn ngôn ngữ phụ đề"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "选择字幕语言"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Choose a subtitle language"
+            "state" : "translated",
+            "value" : "選擇字幕語言"
           }
         }
       }
