@@ -965,7 +965,8 @@ private struct TVTopMenuCapsuleChrome: ViewModifier {
 /// page scrim to darken everything behind it.
 struct TVSkylinePanelChrome: ViewModifier {
     var cornerRadius: CGFloat = SiloTheme.Skyline.dropdownCornerRadius
-    /// Set where a video plays beside or under the panel. See `siloPlayerGlass`.
+    /// Set where a video can play beside or under the panel. See `siloPlayerGlass`.
+    /// Keep it the same while the panel is open: a change rebuilds the content.
     var overVideo = false
 
     func body(content: Content) -> some View {
