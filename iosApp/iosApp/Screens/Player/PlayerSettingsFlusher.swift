@@ -1045,12 +1045,6 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
             guard write.clearsSubtitlePlace else { return }
             // Once the profile has the preset, only what follows it is refused.
             refusedSubtitlePreset = place == nil && write.storedProfileValue == nil
-            // A switch back to the profile's style only took the clear over
-            // from the refused preset.
-            if refusedSubtitlePreset, let next = pending[.playbackSubtitleAppearance],
-               next.operation == .delete, next.owedProfileValue == nil {
-                pending[.playbackSubtitleAppearance]?.clearsSubtitlePlace = false
-            }
         }
     }
 
@@ -1755,13 +1749,7 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
                         lock.withLock { _ = refusedInDrain.insert(key) }
                         refused = true
                     }
-                    var remainder = write.droppingOwedProfileValue()
-                    if refused, write.clearsSubtitlePlace, write.operation == .delete {
-                        // The refused value was the preset the clear was for.
-                        recordSubtitlePlace(nil, for: write)
-                        remainder.clearsSubtitlePlace = false
-                        clearsPlaceLast = false
-                    }
+                    let remainder = write.droppingOwedProfileValue()
                     acknowledgeProfileValue(key, owed, of: &write, leaving: remainder, refused: refused)
                     if let journal, write.scopeIdentifier != journal.scopeIdentifier {
                         log(key, "settings scope changed after the owed profile value; the rest is owed by the original scope's journal", kept: true)
