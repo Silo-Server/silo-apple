@@ -466,6 +466,9 @@ private final class TVCardCell: UICollectionViewCell {
     /// Play/Pause went down on this card.
     private var isPlayHeld = false
     private var menuID: UUID?
+    /// A closed menu keeps its ID until the card's highlight has settled, a
+    /// little after focus is back. The card takes presses again before that.
+    private var menuTakesPresses: Bool { menuID != nil && !TVActionMenuPresenter.shared.isReturningFocus }
 
     /// The page keeps clear of the edges of the screen. A cell that knew of
     /// them would move its card off its place.
@@ -527,7 +530,7 @@ private final class TVCardCell: UICollectionViewCell {
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         let kinds = Set(presses.map(\.type))
         // The cell keeps focus under its menu until Select is let go.
-        if menuID != nil { return }
+        if menuTakesPresses { return }
         if kinds.contains(.select) {
             hold?.cancel()
             state.isPressed = true
@@ -545,7 +548,7 @@ private final class TVCardCell: UICollectionViewCell {
 
     override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         let kinds = Set(presses.map(\.type))
-        if menuID != nil { return }
+        if menuTakesPresses { return }
         if kinds.contains(.select) {
             let isClick = hold != nil
             releaseSelect()
