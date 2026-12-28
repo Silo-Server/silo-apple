@@ -4,6 +4,8 @@ import os
 /// What a channel session asks of the player it drives.
 @MainActor
 protocol LiveChannelPlayer: AnyObject {
+    /// Prepare the next title without starting a second session. Nil cancels it.
+    func preloadChannelProgram(_ program: LiveTVProgram?)
     /// Starts one play, after stopping the one before it. Called once per play
     /// and once more for each retry of a play that did not start.
     func startLiveChannelPlay(_ play: LiveChannelPlay)
@@ -38,8 +40,9 @@ final class LiveChannelSession {
         /// The channel is not in the profile's lineup.
         case channelGone
         /// The program did not start. `transient` tries the same program
-        /// again shortly; otherwise the channel continues with the next one.
-        case startFailed(transient: Bool)
+        /// again shortly; otherwise the channel continues with the next one,
+        /// and `reason` says why this one doesn't play, when that is known.
+        case startFailed(transient: Bool, reason: String? = nil)
 
         /// The tuner hands a program to the decoder before its picture moves.
         /// Keep the tuning feedback and the channel actions up until then.
@@ -63,6 +66,7 @@ final class LiveChannelSession {
         var watch: (_ channelId: String?) -> Void = { _ in }
         /// A new program started on the watched channel: "next" moved on.
         var programChanged: () -> Void = {}
+        var nextProgram: (String) -> LiveTVProgram? = { _ in nil }
         var scheduler: LiveTVScheduler
     }
 
@@ -79,9 +83,11 @@ final class LiveChannelSession {
     private(set) var phase: Phase = .tuning {
         didSet {
             guard phase != oldValue else { return }
+            // The reason is in the viewer's language, and logs are English.
+            let phase = if case .startFailed(let transient, _) = phase { Phase.startFailed(transient: transient) } else { phase }
             // One line per change of what the viewer sees, so a run can be
             // checked for a card between two programs.
-            Self.logger.info("[CMP-TV] phase=\(String(describing: self.phase), privacy: .public)")
+            Self.logger.info("[CMP-TV] phase=\(String(describing: phase), privacy: .public)")
         }
     }
     /// The play the player was last handed.
@@ -102,8 +108,12 @@ final class LiveChannelSession {
     @ObservationIgnored private var retryTimer: LiveTVTimer?
     @ObservationIgnored private var switchedAt = Date.distantPast
     @ObservationIgnored private var settleTimer: LiveTVTimer?
+    @ObservationIgnored private var preloadTimer: LiveTVTimer?
     @ObservationIgnored private var dwellTimer: LiveTVTimer?
     @ObservationIgnored private var dwellChannelId: String?
+    /// When the logo's showing for coming to this channel ends; nil until it
+    /// began. The next program, a retry and a pause are the same visit.
+    @ObservationIgnored private var tuneLogoEndsAt: Date?
     /// Undoes what `open` set up outside the session.
     @ObservationIgnored private var detach: (() -> Void)?
 
@@ -133,6 +143,7 @@ final class LiveChannelSession {
 
     /// Leaves the channel. The player stops its own session when it closes.
     func stop() {
+        cancelPreload()
         tuner.stop()
         settleTimer?.cancel()
         dependencies.watch(nil)
@@ -143,7 +154,9 @@ final class LiveChannelSession {
     /// Moves to another channel in the same player.
     func switchTo(channelId next: String) {
         guard next != channelId else { return }
+        cancelPreload()
         channelId = next
+        tuneLogoEndsAt = nil
         channel = dependencies.channel(next)
         startFailures = 0
         failure = nil
@@ -193,6 +206,15 @@ final class LiveChannelSession {
         dependencies.neighbour(channelId, 1) != nil
     }
 
+    /// Begins the one showing of the logo, of `seconds`, that the viewer gets
+    /// for coming to the channel, unless it has begun. Returns what is left.
+    func beginTuneLogo(for seconds: TimeInterval) -> TimeInterval {
+        let now = dependencies.scheduler.now
+        let end = tuneLogoEndsAt ?? now.addingTimeInterval(seconds)
+        tuneLogoEndsAt = end
+        return max(0, end.timeIntervalSince(now))
+    }
+
     // MARK: The world moved
 
     /// The app is in front again, the device woke, the network or the events
@@ -205,6 +227,8 @@ final class LiveChannelSession {
     /// The schedule may have changed. The tuner asks only when nothing is
     /// playing or the lineup changed.
     func scheduleMayHaveChanged(lineupChanged: Bool) {
+        cancelPreload()
+        if let play { schedulePreload(for: play) }
         tuner.scheduleMayHaveChanged(lineupChanged: lineupChanged)
     }
 
@@ -234,13 +258,13 @@ final class LiveChannelSession {
     }
 
     /// The play named `playKey` did not start, or stopped with an error.
-    func playerFailed(playKey: String, transient: Bool) {
+    func playerFailed(playKey: String, transient: Bool, reason: String? = nil) {
         guard let play, play.playKey == playKey else { return }
         let delay = Self.startRetry[min(startFailures, Self.startRetry.count - 1)]
         startFailures += 1
         startNotBefore = dependencies.scheduler.now.addingTimeInterval(delay)
         failure = (playKey, transient)
-        phase = .startFailed(transient: transient)
+        phase = .startFailed(transient: transient, reason: reason)
         Self.logger.info("[CMP-TV] start-failed play=\(playKey, privacy: .public) transient=\(transient)")
         clearRetry()
         // The same start may work in a moment. A refusal fails the same way
@@ -295,6 +319,7 @@ final class LiveChannelSession {
 
     /// Nothing plays any more: forget the play and stop the player.
     private func dropPlay() {
+        cancelPreload()
         clearRetry()
         failure = nil
         guard play != nil || awaitsPlay else { return }
@@ -314,6 +339,8 @@ final class LiveChannelSession {
             begin(next)
             return
         }
+        // The card of the program before says nothing about this one.
+        phase = .tuning
         retryTimer = dependencies.scheduler.schedule(after: wait) { [weak self] in
             guard let self else { return }
             self.retryTimer = nil
@@ -328,6 +355,27 @@ final class LiveChannelSession {
         awaitsPlay = false
         phase = .playing
         player?.startLiveChannelPlay(play)
+        schedulePreload(for: play)
+    }
+
+    private func cancelPreload() {
+        preloadTimer?.cancel()
+        preloadTimer = nil
+        player?.preloadChannelProgram(nil)
+    }
+
+    private func schedulePreload(for play: LiveChannelPlay) {
+        preloadTimer?.cancel()
+        let end = play.tune.slotEndsOnDevice
+        let delay = max(0, end.timeIntervalSince(dependencies.scheduler.now) - 8)
+        preloadTimer = dependencies.scheduler.schedule(after: delay) { [weak self] in
+            guard let self, self.play?.playKey == play.playKey,
+                  dependencies.scheduler.now < end,
+                  let next = dependencies.nextProgram(channelId),
+                  next.channelId == channelId, next.startAt == play.tune.slotEndAt,
+                  let id = next.mediaItemId, !id.isEmpty, id != play.contentId else { return }
+            player?.preloadChannelProgram(next)
+        }
     }
 
     private func clearRetry() {
@@ -449,6 +497,7 @@ extension LiveChannelSession.Dependencies {
             },
             watch: { store.watchChannel($0) },
             programChanged: { store.watchedProgramChanged() },
+            nextProgram: { store.nowAndNext(for: $0).next?.program },
             scheduler: LiveTVSystemScheduler.shared
         )
     }

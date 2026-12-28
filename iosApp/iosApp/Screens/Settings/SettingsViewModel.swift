@@ -184,6 +184,24 @@ final class SettingsViewModel {
         set { PlayerSettings.shared.setAutoSkipRecap(newValue) }
     }
 
+    var showsChannelLogos: Bool {
+        get { playerSettings.showsChannelLogos }
+        set { playerSettings.setShowsChannelLogos(newValue) }
+    }
+
+    /// The picker tag: the percentage, 0 for Off.
+    var channelLogoHDRBrightnessTag: String {
+        get { String(playerSettings.channelLogoHDRBrightness) }
+        set {
+            guard let percent = Int(newValue) else { return }
+            playerSettings.channelLogoHDRBrightness = percent
+        }
+    }
+
+    static func channelLogoHDRBrightnessLabel(_ percent: Int) -> LocalizedStringResource {
+        percent == 0 ? .settingsOff : .verbatim(LocaleFormat.percent(percent))
+    }
+
     var skipCredits: Bool {
         get { PlayerSettings.shared.autoSkipCredits }
         set { PlayerSettings.shared.setAutoSkipCredits(newValue) }
@@ -952,6 +970,7 @@ final class SettingsViewModel {
         case .cellularQuality: return cellularQualityPresetId ?? Self.customQualityTag
         case .bufferingQualityMode: return bufferingQualityMode.wireValue
         case .liveBuffer: return String(PlayerSettings.shared.liveBufferSeconds)
+        case .channelLogos: return showsChannelLogos ? Self.onTag : Self.offTag
         case .audioLanguage: return audioLanguageChoiceID
         case .introSkipMode: return introSkipMode.wireValue
         case .autoSkipRecap: return skipRecaps ? Self.onTag : Self.offTag
@@ -993,6 +1012,8 @@ final class SettingsViewModel {
         case .liveBuffer:
             guard let seconds = Int(tag) else { return }
             PlayerSettings.shared.setLiveBufferSeconds(seconds)
+        case .channelLogos:
+            showsChannelLogos = tag == Self.onTag
         case .audioLanguage:
             // "Original language" is stored as the contract's sentinel, not
             // as null: a null device row is also "Original language" from

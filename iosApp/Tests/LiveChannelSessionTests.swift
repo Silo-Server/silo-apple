@@ -14,6 +14,8 @@ final class LiveChannelSessionTests: XCTestCase {
         }
 
         var calls: [Call] = []
+        var prepared: LiveTVProgram?
+        func preloadChannelProgram(_ program: LiveTVProgram?) { prepared = program }
 
         var starts: [Call] {
             calls.filter { if case .start = $0 { return true } else { return false } }
@@ -52,7 +54,8 @@ final class LiveChannelSessionTests: XCTestCase {
     private var t0: Date { LiveTVManualScheduler.epoch }
 
     private func session(
-        _ stub: LiveTVTuneStub, channelId: String = "one", onSelect: ((LiveTVChannel) -> Void)? = nil
+        _ stub: LiveTVTuneStub, channelId: String = "one",
+        next: LiveTVProgram? = nil, onSelect: ((LiveTVChannel) -> Void)? = nil
     ) -> LiveChannelSession {
         let channels = self.channels
         let session = LiveChannelSession(
@@ -69,6 +72,7 @@ final class LiveChannelSessionTests: XCTestCase {
                 storedLastChannelId: { [unowned self] in self.storedLastChannel },
                 rememberChannel: { [unowned self] in self.remembered.append($0) },
                 noteAnswer: { _ in },
+                nextProgram: { _ in next },
                 scheduler: scheduler
             )
         )
@@ -88,7 +92,41 @@ final class LiveChannelSessionTests: XCTestCase {
         }])
     }
 
+    // MARK: On-screen logo
+
+    func testTheLogosShowingForComingToAChannelIsOnePerVisit() {
+        let session = session(rollingChannel(slot: 10))
+        session.start()
+        scheduler.advance(by: 4)
+        XCTAssertEqual(session.beginTuneLogo(for: 20), 20, "It begins when it can be seen")
+        // Through the next program, and hidden or not.
+        scheduler.advance(by: 15)
+        XCTAssertEqual(session.beginTuneLogo(for: 20), 5, accuracy: 0.01)
+        scheduler.advance(by: 30)
+        XCTAssertEqual(session.beginTuneLogo(for: 20), 0)
+        session.switchTo(channelId: "two")
+        session.switchTo(channelId: "one")
+        XCTAssertEqual(session.beginTuneLogo(for: 20), 20, "Coming back is a new visit")
+    }
+
     // MARK: Programs
+
+    func testPreloadKeepsOneSessionAndIsDroppedWhenChangingChannel() {
+        let end = t0.addingTimeInterval(60)
+        var next = LiveTVFixtures.program("p1", channelId: "one", start: end, end: end.addingTimeInterval(60))
+        next.mediaItemId = "item-p1"
+        let session = session(rollingChannel(slot: 60), next: next)
+        session.start()
+        scheduler.advance(by: 50)
+        XCTAssertNil(player.prepared)
+        scheduler.advance(by: 5)
+        XCTAssertEqual(player.prepared, next)
+        XCTAssertEqual(player.starts.count, 1)
+        session.switchTo(channelId: "two")
+        XCTAssertNil(player.prepared)
+        scheduler.advance(by: 2)
+        XCTAssertNil(player.prepared)
+    }
 
     func testAProgramStartsOnceWithItsCatalogItemAndTunedFile() {
         let session = session(LiveTVTuneStub([{ self.onAir("p", "4217", end: self.t0.addingTimeInterval(1800)) }]))
@@ -343,10 +381,11 @@ final class LiveChannelSessionTests: XCTestCase {
         session.start()
         let key = session.play?.playKey ?? ""
 
-        session.playerFailed(playKey: key, transient: false)
-        XCTAssertEqual(session.phase, .startFailed(transient: false))
+        session.playerFailed(playKey: key, transient: false, reason: "Only in 4K")
+        XCTAssertEqual(session.phase, .startFailed(transient: false, reason: "Only in 4K"))
         scheduler.advance(by: 4.5)
         XCTAssertEqual(player.starts.count, 1, "the next program started before the delay was over")
+        XCTAssertEqual(session.phase, .tuning, "the next program was not refused")
 
         scheduler.advance(by: 1)
 

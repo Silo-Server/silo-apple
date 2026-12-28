@@ -74,6 +74,56 @@ final class LiveChannelPlayerTests: XCTestCase {
     // MARK: The TV's picture mode
 
     #if os(tvOS)
+    func testChannelDisplayMatchesOnlyTheRequestedProperty() {
+        for rate in [50.0, 59.94] {
+            let home = ChannelDisplayMode(rate: rate, range: .sdr)
+            XCTAssertEqual(home.matching(rate: false, range: true, fps: 23.976, format: "dolby_vision"),
+                           ChannelDisplayMode(rate: rate, range: .dolbyVision))
+            XCTAssertEqual(home.matching(rate: true, range: false, fps: 23.976, format: "hdr10"),
+                           ChannelDisplayMode(rate: 23.976, range: .sdr))
+            XCTAssertNil(home.matching(rate: false, range: false, fps: 23.976, format: "hdr10"))
+        }
+        XCTAssertEqual(ChannelDisplayMode.outputFormat("dolby_vision", baseOnly: true, compatibility: 1, profile: 8),
+                       "hdr10")
+    }
+
+    func testRangeOnlyKeepsOneDisplayRequestAcrossFrameRateChanges() async throws {
+        let tv = try StandInTV()
+        defer { tv.remove() }
+        let display = ChannelDisplay()
+        defer { display.clear() }
+        display.configure(rate: false, range: true, fps: 24, format: "hdr10")
+        try await waitUntil { tv.requests == [true] }
+        display.configure(rate: false, range: true, fps: 50, format: "hdr10")
+        XCTAssertEqual(tv.requests, [true])
+        display.configure(rate: false, range: true, fps: 50, format: "sdr")
+        XCTAssertEqual(tv.requests, [true, true])
+        display.clear()
+        XCTAssertEqual(tv.requests, [true, true, false])
+    }
+
+    func testDisablingBothChannelSwitchesLeavesTheTVAloneAndStillMatchesMovies() async throws {
+        let settings = PlayerSettings.shared
+        let rate = settings.channelMatchFrameRate, range = settings.channelMatchDynamicRange
+        defer {
+            settings.channelMatchFrameRate = rate
+            settings.channelMatchDynamicRange = range
+        }
+        settings.channelMatchFrameRate = false
+        settings.channelMatchDynamicRange = false
+        let tv = try StandInTV()
+        defer { tv.remove() }
+        let channel = try player()
+        defer { channel.cleanup() }
+        try await load(.file, in: channel)
+        XCTAssertEqual(tv.requests, [])
+        channel.stopLiveChannelPlay()
+        let movie = try player(isChannel: false)
+        defer { movie.cleanup() }
+        try await load(.file, in: movie)
+        XCTAssertEqual(tv.requests, [true])
+    }
+
     /// Nothing else would clear the mode of the stream before.
     func testAServerStreamInSDRPlaysInTheTVsOwnMode() async throws {
         let tv = try StandInTV()
@@ -119,6 +169,23 @@ final class LiveChannelPlayerTests: XCTestCase {
         }
     }
     #endif
+
+    /// The channel's logo stays off during credits, which offer no skip: that
+    /// would jump ahead of the channel.
+    func testAChannelKnowsItsFilesCreditsAndOffersNoSkip() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let version = try decoder.decode(FileVersion.self, from: Data(
+            #"{"file_id": 42, "credits": {"start": 90, "end": 120}}"#.utf8
+        ))
+        for isChannel in [true, false] {
+            let player = try player(isChannel: isChannel)
+            defer { player.cleanup() }
+            player.adoptReplannedVersion(version)
+            XCTAssertEqual(player.fileMarkers.occurrences.map(\.range), [TimeRange(start: 90, end: 120)])
+            XCTAssertEqual(player.markerTimeline.occurrences.isEmpty, isChannel)
+        }
+    }
 
     // MARK: Support
 
@@ -222,7 +289,7 @@ final class LiveChannelPlayerTests: XCTestCase {
 /// change of picture mode the player asks for: true to one of the stream's,
 /// false back to the TV's own.
 @MainActor
-private final class StandInTV {
+final class StandInTV {
     var requests: [Bool] = []
     private var criteria: AVDisplayCriteria?
     private var originals: [(Method, IMP)] = []

@@ -252,6 +252,8 @@ struct TVMainTabView: View {
     /// Bar element to re-focus after Menu-ing out of a panel — its own
     /// anchor, so focus returns to the dwelled tab/avatar (§7).
     @State private var panelReturnFocus: TVTopMenuPanel?
+    /// The next bar focus request leaves focus on the element that has it.
+    @State private var barRequestKeepsFocus = false
     @State private var isTopMenuFocused = false
     /// The menu-bearing bar element focus rests on, as the bar reports it.
     @State private var barFocusedPanel: TVTopMenuPanel?
@@ -360,6 +362,7 @@ struct TVMainTabView: View {
                     focusRequest: topMenuFocusRequest,
                     focusResetRequest: topMenuFocusResetRequest,
                     focusRequestTarget: panelReturnFocus,
+                    focusRequestKeepsFocus: barRequestKeepsFocus,
                     focusReturnPending: pendingBarReturn,
                     openPanel: openPanel,
                     panelHasFocus: panelHasFocus,
@@ -585,8 +588,8 @@ struct TVMainTabView: View {
             .onChange(of: router.requestedSearch) { _, _ in
                 openRequestedSearch()
             }
-            .onChange(of: visibleRoots) { _, _ in
-                reconcileVisibleRootsChange()
+            .onChange(of: visibleRoots) { previous, _ in
+                reconcileVisibleRootsChange(from: previous)
             }
             .onDisappear {
                 controlReceiver.stop()
@@ -1458,24 +1461,28 @@ struct TVMainTabView: View {
     /// even when the selected page remains visible. Capture the owner before
     /// closing any panel, then explicitly re-arm that same focus zone after the
     /// graph changes so tvOS never has to repair from an ownerless state.
-    private func reconcileVisibleRootsChange() {
+    /// Bar focus stays on its button while that button is still there.
+    private func reconcileVisibleRootsChange(from previous: [TVRootDestination]) {
         let menuOwnedFocus = !isTopMenuFocusSuppressed || panelEntersFocus
         let isShowingRoot = router.path.isEmpty
-        let selectedRootWasRemoved = !visibleRoots.contains(selectedRoot)
+        // A personal page covers its tab, so it keeps focus when the tab goes.
+        let selectedRootWasRemoved = personalRoot == nil && !visibleRoots.contains(selectedRoot)
         let focusRearm = tvVisibleRootsFocusRearm(
             menuOwnedFocus: menuOwnedFocus,
             isShowingRoot: isShowingRoot,
             selectedRootWasRemoved: selectedRootWasRemoved
         )
 
-        closePanel()
         ensureSelectedRootIsVisible(requestContentFocus: false)
+        // Live has no menu and changes no library, so an open menu stays.
+        if openPanel != nil, Set(previous).symmetricDifference(visibleRoots) == [.liveTV] { return }
+        closePanel()
 
         switch focusRearm {
         case .none:
             break
         case .topMenu:
-            focusTopMenuIfVisible()
+            focusTopMenuIfVisible(keepingBarFocus: true)
         case .content:
             suppressTopMenuFocusForContentHandoff()
             contentFocusRequest += 1
@@ -1531,13 +1538,15 @@ struct TVMainTabView: View {
     /// bar lands on (used by panel-close to return to the panel's anchor,
     /// §7); the default `nil` falls back to the selected tab. Always written
     /// so a prior override can't leak into a later content-exit call.
-    private func focusTopMenuIfVisible(focusing target: TVTopMenuPanel? = nil) {
+    /// `keepingBarFocus` leaves focus on a bar element that already has it.
+    private func focusTopMenuIfVisible(focusing target: TVTopMenuPanel? = nil, keepingBarFocus: Bool = false) {
         // The custom top menu only exists on root pages. Pushed detail,
         // player, and settings routes should keep normal navigation-stack
         // back behavior instead of being intercepted by the root shell.
         guard router.path.isEmpty else { return }
 
         panelReturnFocus = target
+        barRequestKeepsFocus = keepingBarFocus
         unlockBar()
         // An open page panel blocks only native moves into the bar. The
         // watchdog's last-resort repair and a pop back from a Siri search
@@ -1566,6 +1575,7 @@ struct TVMainTabView: View {
     private func returnToHomeInMenu() {
         selectedRoot = .home
         panelReturnFocus = nil
+        barRequestKeepsFocus = false
         unlockBar()
         withAnimation(reduceMotion ? nil : SiloTheme.springAnimation) {
             // Un-suppress before requesting focus: requestMenuFocus drops the

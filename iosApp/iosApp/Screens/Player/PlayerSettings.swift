@@ -208,9 +208,9 @@ extension SettingKey {
     /// ``SettingKey/nextUpEnabledRevision``.
     static let playerNextUpSettings: [SettingKey] = [.playbackNextUpEnabled]
 
-    /// `tv.live_buffer_seconds`, read in a batch of its own, so that a server
-    /// that does not define it cannot refuse another read over it.
-    static let playerLiveBufferSettings: [SettingKey] = [.tvLiveBufferSeconds]
+    /// The TV channel settings, read in a batch of their own, so that a server
+    /// that does not define them cannot refuse another read over them.
+    static let playerChannelSettings: [SettingKey] = [.tvLiveBufferSeconds, .tvOnScreenLogos]
 
     /// The Playback keys cleared by "Reset playback for this device".
     /// Strictly scoped to Playback overrides — never clears subtitle appearance,
@@ -229,6 +229,7 @@ extension SettingKey {
             .playbackNextUpEnabled,
             .playbackBufferingQualityMode,
             .tvLiveBufferSeconds,
+            .tvOnScreenLogos,
         ]
         if PlayerSettings.offersCellularQuality {
             keys.append(contentsOf: playerCellularQualitySettings)
@@ -257,6 +258,7 @@ enum ProfileBackedPlaybackSetting: CaseIterable {
     case nextUpPrompt
     case bufferingQualityMode
     case liveBuffer
+    case channelLogos
 
     var keys: [SettingKey] {
         switch self {
@@ -264,7 +266,8 @@ enum ProfileBackedPlaybackSetting: CaseIterable {
         case .maxBitrate: return [.playbackMaxBitrateKbps]
         case .cellularQuality: return SettingKey.playerCellularQualitySettings
         case .bufferingQualityMode: return SettingKey.playerBufferingQualitySettings
-        case .liveBuffer: return SettingKey.playerLiveBufferSettings
+        case .liveBuffer: return [.tvLiveBufferSeconds]
+        case .channelLogos: return [.tvOnScreenLogos]
         case .audioLanguage: return [.playbackAudioLanguage]
         case .introSkipMode: return [.playbackIntroSkipMode]
         case .autoSkipRecap: return [.playbackAutoSkipRecap]
@@ -290,6 +293,7 @@ private extension SettingKey {
     static var introSkipMode: SettingKey { .playbackIntroSkipMode }
     static var bufferingQualityMode: SettingKey { .playbackBufferingQualityMode }
     static var liveBuffer: SettingKey { .tvLiveBufferSeconds }
+    static var channelLogos: SettingKey { .tvOnScreenLogos }
     static var autoSkipCredits: SettingKey { .playbackAutoSkipCredits }
     static var autoSkipRecap: SettingKey { .playbackAutoSkipRecap }
     static var autoPlayNext: SettingKey { .playbackAutoPlayNext }
@@ -315,6 +319,28 @@ final class PlayerSettings {
     }
 
     static let shared = PlayerSettings()
+
+    // Local to this display, scoped like the other hardware preferences.
+    var channelMatchFrameRate = true {
+        didSet { cache(channelMatchFrameRate, for: Keys.channelMatchFrameRate) }
+    }
+    var channelMatchDynamicRange = true {
+        didSet { cache(channelMatchDynamicRange, for: Keys.channelMatchDynamicRange) }
+    }
+    /// How bright a channel's logo is over HDR and Dolby Vision, in percent.
+    /// 0 is Off: no logo there.
+    var channelLogoHDRBrightness = defaultChannelLogoHDRBrightness {
+        didSet { cache(channelLogoHDRBrightness, for: Keys.channelLogoHDRBrightness) }
+    }
+    static let defaultChannelLogoHDRBrightness = 60
+    static let channelLogoHDRBrightnessChoices = [0, 20, 40, 60, 80, 100]
+
+    /// How bright to draw a channel's logo over `range`, up to 1, or nil for
+    /// no logo. SDR shows it as the administrator set it.
+    func channelLogoBrightness(for range: SubtitleDynamicRange) -> Double? {
+        guard range != .sdr else { return 1 }
+        return channelLogoHDRBrightness > 0 ? min(Double(channelLogoHDRBrightness) / 100, 1) : nil
+    }
 
     /// The resolution half of the quality preference: a member of the
     /// contract's `playback.preferred_quality` enum.
@@ -865,6 +891,11 @@ final class PlayerSettings {
     private(set) var liveBufferFollowsProfile = false {
         didSet { cache(liveBufferFollowsProfile, for: Keys.liveBufferFollowsProfile) }
     }
+    /// Whether the player draws a virtual channel's logo over its picture.
+    /// Off until this scope's server has said so, and so not cached: a viewer
+    /// who turned logos off to spare their screen sees none because the
+    /// setting could not be read.
+    private(set) var showsChannelLogos = false
 
     /// Whether to offer the subtitle text opacity control. Hidden only when the
     /// server is known to predate the member: such a server never receives it,
@@ -974,6 +1005,7 @@ final class PlayerSettings {
             flusher.forgetManifestRevision()
             knownManifestRevision = nil
             manifestRevisionScopeID = nil
+            showsChannelLogos = false
         }
 
         // Capture the pre-contract values before applying the normalized cache
@@ -1020,7 +1052,7 @@ final class PlayerSettings {
             async let gatedTask = revisionGatedValues(atRevision: response.revision)
             async let bufferingTask = bufferingQualityValues()
             async let brightnessTask = subtitleBrightnessValues(atRevision: response.revision)
-            async let liveBufferTask = liveBufferValues(atRevision: response.revision)
+            async let channelTask = channelValues(atRevision: response.revision)
             let gatedRead = try? await gatedTask
             let gated = gatedRead ?? [:]
             let buffering = await bufferingTask
@@ -1032,8 +1064,8 @@ final class PlayerSettings {
             // Play skip its own.
             var readEverything = gatedRead != nil && brightnessReadFresh
             if case .unread = buffering { readEverything = false }
-            let liveBuffer = await liveBufferTask
-            if case .unread = liveBuffer { readEverything = false }
+            let channels = await channelTask
+            if case .unread = channels { readEverything = false }
             // Applying caches under the scope active now. If it changed while
             // any read awaited, no response belongs to it, so nothing is
             // adopted; that scope's own refresh paints its values.
@@ -1046,7 +1078,7 @@ final class PlayerSettings {
             }
             effectiveByKey.merge(gated) { _, value in value }
             effectiveByKey.merge(adopt(buffering) ?? [:]) { _, bufferingValue in bufferingValue }
-            effectiveByKey.merge(adoptLiveBuffer(liveBuffer) ?? [:]) { _, value in value }
+            effectiveByKey.merge(adoptChannelSettings(channels) ?? [:]) { _, value in value }
             if brightnessReadFresh {
                 effectiveByKey.merge(brightness) { _, brightnessValue in brightnessValue }
             }
@@ -1155,9 +1187,10 @@ final class PlayerSettings {
     }
 
     @MainActor
-    private func liveBufferValues(atRevision revision: Int) async -> SingleSettingRead {
-        guard SettingKey.liveBuffer.isServed(atRevision: revision) else { return .notDefined }
-        return await values(of: SettingKey.playerLiveBufferSettings)
+    private func channelValues(atRevision revision: Int) async -> SingleSettingRead {
+        let keys = SettingKey.playerChannelSettings
+        guard keys.allSatisfy({ $0.isServed(atRevision: revision) }) else { return .notDefined }
+        return await values(of: keys)
     }
 
     @MainActor
@@ -1187,9 +1220,9 @@ final class PlayerSettings {
         }
     }
 
-    /// The same for the live buffer.
+    /// The same for the TV channel settings.
     @MainActor
-    private func adoptLiveBuffer(_ read: SingleSettingRead) -> [SettingKey: EffectiveSettingValue]? {
+    private func adoptChannelSettings(_ read: SingleSettingRead) -> [SettingKey: EffectiveSettingValue]? {
         switch read {
         case .served(let rows):
             if let row = rows[.liveBuffer], row.scope != .profileDevice {
@@ -1199,7 +1232,11 @@ final class PlayerSettings {
         case .notDefined:
             liveBufferSeconds = 0
             liveBufferFollowsProfile = false
-            deviceOverriddenKeys.remove(.liveBuffer)
+            showsChannelLogos = false
+            deviceOverriddenKeys.subtract(SettingKey.playerChannelSettings)
+            // Kept, a profile edit would overwrite a newer one once the server
+            // is upgraded.
+            flusher.forgetPendingWrite(for: .channelLogos)
             return [:]
         case .unread:
             return nil
@@ -1282,6 +1319,12 @@ final class PlayerSettings {
     func setLiveBufferSeconds(_ seconds: Int) {
         liveBufferSeconds = seconds
         enqueueDeviceValue(.liveBuffer, value: .int(seconds))
+    }
+
+    /// Saved for the profile, so it reaches the viewer's other devices.
+    func setShowsChannelLogos(_ enabled: Bool) {
+        showsChannelLogos = enabled
+        enqueueProfileValue(.channelLogos, value: .bool(enabled))
     }
 
     func setAutoSkipCredits(_ enabled: Bool) {
@@ -1710,6 +1753,9 @@ final class PlayerSettings {
             !losslessAudioEnabled,
             !backgroundPlaybackEnabled,
             bufferAhead != .automatic,
+            !channelMatchFrameRate,
+            !channelMatchDynamicRange,
+            channelLogoHDRBrightness != Self.defaultChannelLogoHDRBrightness,
             deinterlaceMode != .automatic,
             deinterlaceFieldRate != .deviceDefault,
             // A build without the object-audio components hides this setting.
@@ -1894,9 +1940,9 @@ final class PlayerSettings {
             return false
         }
         let bufferingRead = await bufferingQualityValues()
-        let liveBufferRead = await liveBufferValues(atRevision: response.revision)
+        let channelRead = await channelValues(atRevision: response.revision)
         guard scopeIdentifier() == discardScopeID, let buffering = adopt(bufferingRead),
-              let liveBuffer = adoptLiveBuffer(liveBufferRead) else {
+              let channels = adoptChannelSettings(channelRead) else {
             return false
         }
         guard let subtitleBrightness = try? await subtitleBrightnessValues(atRevision: response.revision),
@@ -1911,7 +1957,7 @@ final class PlayerSettings {
         var merged = response.byKey
             .merging(gated) { _, value in value }
             .merging(buffering) { _, bufferingValue in bufferingValue }
-            .merging(liveBuffer) { _, value in value }
+            .merging(channels) { _, value in value }
         if brightnessReadFresh {
             merged.merge(subtitleBrightness) { _, brightnessValue in brightnessValue }
         }
@@ -2024,6 +2070,7 @@ final class PlayerSettings {
             bufferingQualityMode = BufferingQualityMode(wireValue: entry.value.stringValue) ?? .default
         }
         if let entry = effectiveByKey[.liveBuffer] { liveBufferSeconds = entry.value.intValue ?? 0 }
+        if let entry = effectiveByKey[.channelLogos] { showsChannelLogos = entry.value.boolValue ?? false }
         autoSkipCredits = effectiveBool(.autoSkipCredits, in: effectiveByKey, default: false)
         autoSkipRecap = effectiveBool(.autoSkipRecap, in: effectiveByKey, default: false)
         autoPlayNextEpisode = effectiveBool(.autoPlayNext, in: effectiveByKey, default: true)
@@ -2071,7 +2118,7 @@ final class PlayerSettings {
                 + SettingKey.playerBufferingQualitySettings
                 + SettingKey.playerNextUpSettings
                 + SettingKey.playerSubtitleBrightnessSettings
-                + SettingKey.playerLiveBufferSettings
+                + SettingKey.playerChannelSettings
         ).subtracting(effectiveByKey.keys)
         if serverLacksBufferingQualityMode {
             unreadGated.subtract(SettingKey.playerBufferingQualitySettings)
@@ -2335,6 +2382,11 @@ final class PlayerSettings {
         )
         bufferAhead = cachedChoice(Keys.bufferAhead, default: .automatic)
         migrateLegacySeekCacheToBufferAheadIfNeeded()
+        channelMatchFrameRate = Self.cachedBool(defaults, key: Keys.channelMatchFrameRate, defaultValue: true)
+        channelMatchDynamicRange = Self.cachedBool(defaults, key: Keys.channelMatchDynamicRange, defaultValue: true)
+        channelLogoHDRBrightness = Self.cachedInt(
+            defaults, key: Keys.channelLogoHDRBrightness, defaultValue: Self.defaultChannelLogoHDRBrightness
+        )
         deinterlaceMode = cachedChoice(Keys.deinterlaceMode, default: .automatic)
         deinterlaceFieldRate = cachedChoice(Keys.deinterlaceFieldRate, default: .deviceDefault)
         trueHDAtmosEnabled = Self.cachedBool(
@@ -2944,6 +2996,9 @@ final class PlayerSettings {
         static let losslessAudioEnabled = "player.losslessAudioEnabled"
         static let backgroundPlaybackEnabled = "player.backgroundPlaybackEnabled"
         static let bufferAhead = "player.bufferAhead"
+        static let channelMatchFrameRate = "virtualChannels.matchFrameRate"
+        static let channelMatchDynamicRange = "virtualChannels.matchDynamicRange"
+        static let channelLogoHDRBrightness = "virtualChannels.logoHDRBrightness"
         static let deinterlaceMode = "player.deinterlaceMode"
         static let deinterlaceFieldRate = "player.deinterlaceFieldRate"
         static let trueHDAtmosEnabled = "player.trueHDAtmosEnabled"

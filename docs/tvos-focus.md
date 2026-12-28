@@ -348,9 +348,17 @@ menu, Back and other tabs return to the channel and time the viewer left
 
 Guide and On Now are switched on the page, first in the row of controls.
 Up is no way back to it from deep in a lineup, so Back goes from the list to the
-switch, and from the switch to the top bar. After the first Back the time button and
-the docked player are disabled until focus moves on (`returnsToList`), so Down
-returns to the channel the viewer left. Choosing a view enters its list there.
+switch, and from the switch to the top bar. While a channel plays in the dock, Back
+stops at the dock on the way, with its close button beside it. The dock is the last
+control of that row in both views: Right from the others leads to it, and Up from it to
+the top bar. Left returns to the control beside it in the guide, and to the card the
+viewer left in On Now. In the guide, what lies between the row and the list is
+disabled after Back until focus moves on (`returnsToList`), so Down returns to the
+channel the viewer left. Closing the dock returns there too. Reached with Right instead,
+Down from the dock goes to the time button first. Choosing a view enters its list there.
+
+Beside the dock there is no room for Earlier, Now and Later in the row that servers
+without live channels show. While a channel plays they use the time button too.
 
 While a channel plays in the dock, Play/Pause on the page returns to it full
 screen, whatever has focus. Without one it opens the focused program's details.

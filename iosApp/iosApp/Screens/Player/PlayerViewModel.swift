@@ -258,7 +258,10 @@ enum PlayerIdentityBoundary {
         PictureInPictureCoordinator.endEngagedSessionForIdentityChange()
         // A channel plays above the tabs and outside the app. No screen that
         // goes away stops it, not even when the session expired.
-        Task { @MainActor in LiveTVStore.shared.stream.reset() }
+        Task { @MainActor in
+            LiveTVStore.shared.stream.reset()
+            AirPlayPlayback.shared.stop()
+        }
         #endif
     }
 }
@@ -293,7 +296,7 @@ class PlayerViewModel {
     private var mountedPlannedDynamicRange: (source: String?, output: String?) = (nil, nil)
     @ObservationIgnored
     private var latestEngineDynamicRangeState: VideoDynamicRangeState = .confirmed(.sdr)
-    /// The dynamic range bucket currently driving subtitle brightness.
+    /// The dynamic range bucket currently driving subtitle and channel logo brightness.
     /// Observed by SwiftUI overlays, player settings UI, and native HLS text
     /// style rules.
     private(set) var activeDynamicRange: SubtitleDynamicRange = .sdr
@@ -761,6 +764,9 @@ class PlayerViewModel {
     private(set) var hasStartedPlayback = false
     /// Whether a channel shows its picture; its card stands before that.
     var showsChannelPicture: Bool { channelPicture.isShown }
+    /// The channel's picture is up, and is of the program ``currentTime`` and
+    /// ``fileMarkers`` are of. The next program loads behind the last picture.
+    var showsCurrentChannelPicture: Bool { showsChannelPicture && !isAwaitingFirstFrame && error == nil }
     private var channelPicture = LiveChannelPicture()
     @ObservationIgnored private var channelPictureLimit: Task<Void, Never>?
     @ObservationIgnored var channelPictureWait: Duration = .seconds(LiveChannelPicture.limit)
@@ -923,11 +929,14 @@ class PlayerViewModel {
     /// language group to the top of the displayed track lists.
     private var subtitleOrderingLanguage: String?
     var chapters: [PlayerChapterInfo] = []
-    /// Every marker occurrence of the playing file. The three ranges below
-    /// follow the playhead through it; see ``resolveMarkerOccurrences()``.
-    private(set) var markerTimeline: PlayerMarkerTimeline = .empty {
+    /// Every marker occurrence of the playing file.
+    private(set) var fileMarkers: PlayerMarkerTimeline = .empty {
         didSet { resolveMarkerOccurrences() }
     }
+    /// The occurrences the viewer can see and skip. A channel has none:
+    /// skipping would jump ahead of it. The three ranges below follow the
+    /// playhead through it; see ``resolveMarkerOccurrences()``.
+    var markerTimeline: PlayerMarkerTimeline { isLiveChannelPlayback ? .empty : fileMarkers }
     private(set) var introRange: TimeRange?
     private(set) var recapRange: TimeRange? {
         didSet { updateCreditsWindow() }
@@ -1379,10 +1388,18 @@ class PlayerViewModel {
     /// pipeline on a view that's already gone.
     private var isDisposed = false
     var needsReplacementForPresentation: Bool { isDisposed }
-    /// Whether Aether currently has a receiver-fetchable native video route.
-    /// Header-authenticated remote HLS remains false because the receiver
-    /// cannot reproduce the sender's AVURLAsset request headers.
-    private(set) var supportsExternalPlayback = false
+    /// Whether an AirPlay receiver can play this title: one the server
+    /// streams, on a device that may use the regular path. The receiver
+    /// fetches the media itself, so a download has nothing to give it.
+    var supportsExternalPlayback: Bool {
+        activePreparedProtocolV3 != nil && canHandOffVideo
+    }
+
+    /// A receiver controls its own seeks, which could take a channel past
+    /// its live point or a party away from its room.
+    private var canHandOffVideo: Bool {
+        !isLiveChannelPlayback && !isWatchPartyPlayback && DirectConnections.shared.connectionPath != .directOnly
+    }
     #if os(iOS)
     private var isPlayerPresentationVisible = false
     /// AVKit's restore completion handler, held while the re-presented cover
@@ -1590,6 +1607,9 @@ class PlayerViewModel {
     /// The replan in flight only reports a subtitle switch the player
     /// already made on the running stream (`keepsPlaying`).
     private var protocolV3ReplanIsReport = false
+    /// The replan in flight is the buffering controller's
+    /// (``recoverFailedProtocolV3Item(classification:message:)``).
+    @ObservationIgnored private var protocolV3ReplanIsForBuffering = false
     /// Runs before each replan asks the server. Internal for tests.
     @ObservationIgnored var replanWillAsk: (@MainActor () async throws -> Void)?
     /// A replan in flight that may replace the running transport. A subtitle
@@ -1803,7 +1823,13 @@ class PlayerViewModel {
     private var resolvedServerUrl: String = ""
     private var currentWatchDetail: WatchDetail?
     private var currentSelectedVersion: FileVersion? {
-        didSet { refreshStreamBadges() }
+        didSet {
+            refreshStreamBadges()
+            if let currentSelectedVersion, let currentWatchDetail, liveChannelPlay != nil {
+                liveChannelPlay?.tune.play(currentSelectedVersion, of: currentWatchDetail.versions, at: Date())
+                lastLoadRequest?.liveChannel = liveChannelPlay?.tune
+            }
+        }
     }
     private var activePreparedProtocolV3: PreparedPlaybackV3? {
         didSet {
@@ -1818,8 +1844,12 @@ class PlayerViewModel {
     /// What the Direct connections client asked for the plan on the open
     /// `route` while a replan, a reload or a start held the source. The
     /// client tells a player once, so the action waits here for that work
-    /// (``answerDeferredDirectPlanAction()``). The latest one wins.
+    /// (``answerDeferredDirectPlanAction()``). Leaving a slow path also waits
+    /// here for the buffer (``staysOnSlowPath``). The latest one wins.
     private var deferredDirectPlanAction: (route: UUID, action: PlaybackPlanAction)?
+    /// The last seek, and where the buffered media ended before the seeks
+    /// that have not landed yet.
+    private var lastSeek: (bufferedEnd: Double, sent: ContinuousClock.Instant)?
     /// The device was set to Direct only while a replan, a reload or a start
     /// held the source. The plan that work leaves is held to the choice when
     /// it ends (``holdPlanToDirectOnly()``).
@@ -1857,6 +1887,7 @@ class PlayerViewModel {
     var nominalPlaybackSpeed: Double { isWatchPartyPlayback ? 1 : effectivePlaybackSpeed }
     /// The channel session driving this player, while it shows a TV channel.
     @ObservationIgnored weak var liveChannelSession: LiveChannelSession?
+    @ObservationIgnored private var channelPreload: (program: LiveTVProgram, read: WatchDetailRead)?
     /// The program of the channel the player is playing or starting.
     var liveChannelPlay: LiveChannelPlay?
     /// The player shows a TV channel: one scheduled program after another,
@@ -2099,13 +2130,17 @@ class PlayerViewModel {
         /// item. Keeps the viewer's choices about it; a failure surfaces like
         /// a user pick.
         case resumeAfterEnd
+        /// The title starts again for another screen or for its subtitles
+        /// there: timeout-bounded like a recovery, but the viewer caused it,
+        /// so a failure offers Retry.
+        case handoff
 
         /// A Play, a Resume or an autoplay, as opposed to the app starting
         /// the same viewing again on its own.
         var isCommittedPlay: Bool {
             switch self {
             case .userInitiated, .autoplay, .resumeAfterEnd: true
-            case .recovery, .reconnect: false
+            case .recovery, .reconnect, .handoff: false
             }
         }
     }
@@ -2115,7 +2150,8 @@ class PlayerViewModel {
     }
 
     private static let autoplayStartSessionTimeout: TimeInterval = 15
-    private(set) var lastLoadRequest: LoadRequest?
+    /// Settable for tests.
+    var lastLoadRequest: LoadRequest?
     /// Where a Keep Watching remount resumes, until it shows a frame. Retry
     /// remounts there as Keep Watching did, keeping the viewer's choices,
     /// whichever way the load failed. The first frame clears it, as does any
@@ -2246,9 +2282,9 @@ class PlayerViewModel {
     private var explicitQualityPick: (contentId: String?, qualityId: String)?
 
     /// The connection tier playback uses right now. A Watch Party keeps
-    /// the main pair.
+    /// the main pair, and an AirPlay receiver has its own connection.
     private var activeNetworkTier: PlaybackNetworkTier {
-        isWatchPartyPlayback ? .unmetered : PlaybackNetworkMonitor.shared.tier
+        isWatchPartyPlayback || playsOnReceiver ? .unmetered : PlaybackNetworkMonitor.shared.tier
     }
 
     /// `bufferingQualityClock` drives the buffering controller's timers; tests
@@ -2387,6 +2423,9 @@ class PlayerViewModel {
                 guard let self,
                       let activeProtocolV3 = self.activePreparedProtocolV3,
                       !self.isDisposed,
+                      !self.followReceiver(),
+                      // One receiver or another, the media stays the same.
+                      !activeProtocolV3.isForReceiver,
                       !self.isLoading else { return }
                 let observedSnapshot = ApplePlaybackV3Capabilities.snapshot()
                 guard PlaybackSessionBridge.isMaterialOutputRouteChange(
@@ -2472,6 +2511,7 @@ class PlayerViewModel {
             guard let self, aetherPlaybackController.activeSpec?.options.nativeRemoteHLS == false else { return nil }
             return upstreamMeter.arrivalLowerBoundKbps
         }
+        bufferingQuality.changesRoute = { [weak self] in self?.leaveStallingDirectPath() ?? false }
         bufferingQuality.linkThroughputKbps = { [weak self] in
             guard let self, aetherPlaybackController.activeSpec?.options.nativeRemoteHLS == false else { return nil }
             return upstreamMeter.linkThroughputKbps
@@ -2488,7 +2528,8 @@ class PlayerViewModel {
     func replanForConnectionChange(
         _ axes: AppleQualityAxes
     ) -> PlaybackNetworkQualityController.ReplanOutcome {
-        guard !isDisposed, !isWatchPartyPlayback else { return .unavailable }
+        guard !isDisposed, !isWatchPartyPlayback,
+              activePreparedProtocolV3?.isForReceiver != true else { return .unavailable }
         // Checked before the session: a change that lands while the first
         // load is still starting waits and is checked again, not dropped.
         guard protocolV3ReplanTask == nil, !isLoading, !isQualitySwitching else { return .busy }
@@ -2706,10 +2747,11 @@ class PlayerViewModel {
                 movieTime,
                 currentTime: currentTime,
                 explicitSeekInFlight: seekTargetTime != nil
-            ) {
+            ), !receiverWentBack(to: movieTime) {
                 pushNowPlayingIfDue()
                 return
             }
+            receiverBackTime = nil
             if let origin = seekOriginTime, let target = seekTargetTime {
                 // A held room request is released by the room's seek to it,
                 // not by ticks: playback from an earlier room seek in the
@@ -2725,6 +2767,11 @@ class PlayerViewModel {
             }
             currentTime = movieTime
             sourceWatch.observePlayhead(movieTime, hasMediaAhead: engineHasMediaAhead)
+            leaveReceiverStreamOnSpeaker(at: .now)
+            #if os(iOS)
+            let onReceiver = isReceiverStream && aetherPlaybackController.isOnExternalScreen
+            if onReceiver != isShownOnReceiver { isShownOnReceiver = onReceiver }
+            #endif
             updateNextUpPresentation(for: movieTime)
             syncIntroSkipPrompt()
             // Not `movieTime`: an intro skip just above may have moved the
@@ -2804,8 +2851,10 @@ class PlayerViewModel {
         case .systemMediaChanged:
             syncNowPlayingDestination()
             refreshPlaybackStats(force: true)
-        case .externalPlaybackChanged(let supported):
-            supportsExternalPlayback = supported
+        case .externalPlaybackChanged:
+            #if os(iOS)
+            noteShownOnReceiver()
+            #endif
             refreshPlaybackStats(force: true)
         }
     }
@@ -2824,6 +2873,7 @@ class PlayerViewModel {
                 engineBufferMatchesPlayhead ? engineBufferedAheadSeconds ?? 0 : 0
             )
         if bufferedAheadSeconds != buffered { bufferedAheadSeconds = buffered }
+        if deferredDirectPlanAction?.action == .leaveSlowPath, !staysOnSlowPath { answerDeferredDirectPlanAction() }
 
         let now = Date()
         if !force, now.timeIntervalSince(playbackStatsRevisedAt) < 0.9 { return }
@@ -3102,6 +3152,9 @@ class PlayerViewModel {
         guard activePreparedProtocolV3 != nil,
               let epoch = activeAetherLoadEpoch else { return }
         committedProtocolV3LoadEpoch = epoch
+        #if os(iOS)
+        noteShownOnReceiver()
+        #endif
         restoreLocalProtocolV3SubtitleSelection()
         completeProtocolV3FirstFrameIfCommitted(epoch)
         publishWatchPartySnapshot()
@@ -3163,7 +3216,15 @@ class PlayerViewModel {
     /// A subtitle report in flight would refuse this recovery as busy, and
     /// its answer would keep the failed item in place. The recovery runs once
     /// the report settles, and the answer is dropped.
-    private func recoverFailedProtocolV3Item(classification: String, message: String) {
+    ///
+    /// A replan of the buffering controller's refuses it as busy too. Its plan
+    /// replaces the failed item, and the recovery runs only if none comes.
+    /// Internal for tests.
+    func recoverFailedProtocolV3Item(classification: String, message: String) {
+        if protocolV3ReplanTask != nil, protocolV3ReplanIsForBuffering {
+            holdStartDeadlineFailure(position: sourcePlayhead, classification: classification, message: message)
+            return
+        }
         guard protocolV3ReplanIsReport else {
             attemptProtocolV3Replan(position: sourcePlayhead, classification: classification, message: message)
             return
@@ -3208,6 +3269,7 @@ class PlayerViewModel {
         guard result == .success,
               protocolV3ReplanTask == nil,
               let protocolV3 = activePreparedProtocolV3,
+              !protocolV3.isForReceiver,
               protocolV3.serverFeatures.contains(
                   PlaybackProtocolV3.headerAuthenticatedMediaFeature
               ),
@@ -3254,6 +3316,8 @@ class PlayerViewModel {
     ) -> Bool {
         guard protocolV3ReplanTask == nil,
               let protocolV3 = activePreparedProtocolV3,
+              // A receiver's URL is signed and holds no credential to renew.
+              !protocolV3.isForReceiver,
               protocolV3.serverFeatures.contains(
                   PlaybackProtocolV3.headerAuthenticatedMediaFeature
               ),
@@ -3709,6 +3773,8 @@ class PlayerViewModel {
         // only reports it: playback is not shown loading unless the answer
         // needs a new transport, and a failed report leaves it playing.
         keepsPlaying: Bool = false,
+        // The path this replan must name, whatever the plan it replaces used.
+        mediaTransport: PlaybackMediaTransport? = nil,
         // The viewer's subtitle pick this replan switches to. A refusal of
         // that track leaves the current plan playing.
         subtitlePick: ReplannedSubtitlePick? = nil
@@ -3827,7 +3893,9 @@ class PlayerViewModel {
             )
         }
         let requestedEstimateKbps = bandwidthEstimateKbps ?? keptEstimateKbps
-        let joinsReconnectWhenUnanswered = classification != "output_route_changed"
+        // Leaving a stalling direct path is optional: without an answer the
+        // plan that plays goes on.
+        let joinsReconnectWhenUnanswered = classification != "output_route_changed" && !issuedByBufferingQuality
             && (resolvedOperation == PlaybackProtocolV3.ReplanOperation.failureRecovery
                 || resolvedOperation == PlaybackProtocolV3.ReplanOperation.seekReanchor)
         let playIntentAtRequest = aetherPlaybackController.shouldPlayWhenReady
@@ -3843,12 +3911,14 @@ class PlayerViewModel {
         let replanFreshLoadGeneration = freshLoadGeneration
         let qualityChange = viewerQualityChange ? sendViewerQualityChange() : nil
         protocolV3ReplanIsReport = keepsPlaying
+        protocolV3ReplanIsForBuffering = issuedByBufferingQuality
         protocolV3ReplanTask = Task { @MainActor [weak self] in
             guard let self, !self.isDisposed, currentStreamLoadGeneration == self.streamLoadGeneration else { return }
             let priorActivePlaybackSessionId = self.activePlaybackSessionId
             let priorAetherLoadEpoch = self.activeAetherLoadEpoch
             let priorWatchDetail = self.currentWatchDetail
             let priorSelectedVersion = self.currentSelectedVersion
+            let priorChannelVersion = self.liveChannelPlay?.tune.playing
             let priorPreparedProtocolV3 = self.activePreparedProtocolV3
             let priorLocalSubtitleSelection = self.localProtocolV3SubtitleSelection
             let priorLastLoadRequest = self.lastLoadRequest
@@ -3877,6 +3947,7 @@ class PlayerViewModel {
                 self.activePlaybackSessionId = priorActivePlaybackSessionId
                 self.currentWatchDetail = priorWatchDetail
                 self.currentSelectedVersion = priorSelectedVersion
+                self.liveChannelPlay?.tune.playing = priorChannelVersion
                 if let replacedMarkers {
                     self.restoreReplacedMarkers(replacedMarkers)
                 }
@@ -4025,12 +4096,13 @@ class PlayerViewModel {
                     subtitleTrackIndex: requestedSubtitleTrackIndex,
                     keepsSessionOnSubtitleRefusal: subtitlePick != nil,
                     outputRouteSnapshot: outputRouteSnapshot,
-                    bufferingQualityMode: self.settings.bufferingQualityMode,
+                    bufferingQualityMode: priorPreparedProtocolV3?.isForReceiver == true
+                        ? .never : self.settings.bufferingQualityMode,
                     bandwidthEstimateKbps: requestedEstimateKbps,
                     bandwidthEstimateSource: bandwidthEstimateSource,
                     learnedLimit: learnedLimit,
                     observedThroughputKbps: observedThroughputKbps,
-                    mediaTransport: PlaybackTransportChoice.forReplan(
+                    mediaTransport: mediaTransport.map(PlaybackTransportChoice.fixed) ?? PlaybackTransportChoice.forReplan(
                         viewerAsked: trackTarget != nil || subtitlePick != nil || viewerQualityChange
                             || classification == "output_route_changed",
                         watchParty: self.isWatchPartyPlayback, start: self.mediaTransportChoice)
@@ -4279,7 +4351,7 @@ class PlayerViewModel {
                                 )
                             }
                             chainedLoadFailureRecovery = (
-                                position,
+                                self.movieTime(for: uncommittedPrepared.session),
                                 loadFailure.classification,
                                 loadFailure.message
                             )
@@ -4500,6 +4572,8 @@ class PlayerViewModel {
         return remaining <= Self.nearEndPlaybackErrorThresholdSeconds || progress >= 0.985
     }
 
+    /// First-frame catalog work can run again for the same title. The load
+    /// already decided which viewer choices to keep.
     private func loadNextUpCandidate(for detail: WatchDetail) {
         guard !isWatchPartyPlayback, !isLiveChannelPlayback else { return }
         nextUpLookupTask?.cancel()
@@ -4507,8 +4581,6 @@ class PlayerViewModel {
         nextUpEpisode = nil
         nextUpLookupError = nil
         isLoadingNextUpEpisode = false
-        nextUpAutoplayCancelled = false
-        nextUpPromptDismissed = false
         cancelNextUpCountdown()
 
         // A shuffle replaces the series order: the server picks what follows.
@@ -4815,23 +4887,18 @@ class PlayerViewModel {
             updateNextUpCountdownForActivePlayback(at: movieTime)
             return
         }
-        guard shouldShowNextUpBeforeEnd(at: movieTime) else {
+        // A temporarily empty catalog during a handoff is not a seek back.
+        guard PlayerNextUpCompletionPolicy.isInPromptWindow(
+            currentTime: movieTime,
+            duration: duration,
+            promptSeconds: settings.nextUpPromptSeconds
+        ) else {
             nextUpPromptDismissed = false
             return
         }
-        guard !nextUpPromptDismissed else { return }
+        guard !nextUpPromptDismissed, canShowNextUpScreen,
+              !closesAtEndInsteadOfNextUp, nextShufflePart == nil else { return }
         beginNextUpPostroll(videoEnded: false, source: .automatic)
-    }
-
-    private func shouldShowNextUpBeforeEnd(at movieTime: Double) -> Bool {
-        canShowNextUpScreen
-            && closesAtEndInsteadOfNextUp == false
-            && nextShufflePart == nil
-            && PlayerNextUpCompletionPolicy.isInPromptWindow(
-                currentTime: movieTime,
-                duration: duration,
-                promptSeconds: settings.nextUpPromptSeconds
-            )
     }
 
     func showNextUpNow() {
@@ -4875,7 +4942,7 @@ class PlayerViewModel {
         showControls = false
         activeNotice = nil
         isHUDPresented = false
-        if !wasShowingBeforeEnd && !videoEnded {
+        if !wasShowingBeforeEnd && !videoEnded && source != .automatic {
             nextUpAutoplayCancelled = false
         }
         if videoEnded,
@@ -5543,6 +5610,7 @@ class PlayerViewModel {
         // From here the outgoing plan's source is being replaced: its waits
         // are a source reload, not stalls.
         bufferingSourceSwapGeneration = expectedStreamLoadGeneration
+        sourceNetworkKey = BandwidthProbeScheduler.shared.network.key
         // A plan's source opens within the start budget or fails, so the
         // server can offer another route. AetherEngine bounds server HLS
         // itself; nothing else bounds direct play or the software route
@@ -5742,6 +5810,7 @@ class PlayerViewModel {
             // A plan on the Direct gateway needs no credentials from the
             // player at all: the gateway holds the media authorization.
             let resolvesRequestCredentials = !streamRequest.isGateway
+                && !v3.isForReceiver
                 && v3.serverFeatures.contains(PlaybackProtocolV3.headerAuthenticatedMediaFeature)
                 && AetherAuthenticationRecoveryPolicy.resolvesRequestCredentials(
                     delivery: v3.plan.delivery,
@@ -5862,6 +5931,7 @@ class PlayerViewModel {
                 // fonts, on the address they are fetched from.
                 resolveURL: { raw in
                     if streamRequest.isGateway { return PlaybackGatewayURL.admit(raw) }
+                    if v3.isForReceiver { return streamRequest.url }
                     return StreamRequest.resolve(
                         rawURL: raw,
                         serverURL: streamRequest.serverUrl,
@@ -5880,7 +5950,8 @@ class PlayerViewModel {
                 deinterlaceMode: deinterlaceMode,
                 deinterlaceFieldRate: deinterlaceFieldRate,
                 dolbyVisionHandling: dolbyVisionHandling,
-                resumeSourcePosition: resumeSourcePosition
+                resumeSourcePosition: resumeSourcePosition,
+                isForReceiver: v3.isForReceiver
             )
         } else if streamRequest.url.isFileURL {
             let audioStreamIndex: Int32?
@@ -5978,7 +6049,15 @@ class PlayerViewModel {
         let plannedRange = SubtitleDynamicRange.from(
             plannedDynamicRange: prepared.protocolV3?.plan.effectiveRecipe.dynamicRange
         ) ?? .sdr
-        if isLiveChannelPlayback, spec.options.nativeRemoteHLS, plannedRange == .sdr {
+        if isLiveChannelPlayback {
+            aetherPlaybackController.configureChannelDisplay(
+                rate: settings.channelMatchFrameRate, range: settings.channelMatchDynamicRange,
+                plan: prepared.protocolV3?.plan, version: prepared.selectedVersion,
+                dolbyVision: dolbyVisionHandling
+            )
+        }
+        if isLiveChannelPlayback, settings.channelMatchFrameRate, settings.channelMatchDynamicRange,
+           spec.options.nativeRemoteHLS, plannedRange == .sdr {
             activeAetherLoadEpoch = nil
             aetherPlaybackController.returnPictureMode()
         }
@@ -7034,7 +7113,7 @@ class PlayerViewModel {
         livePrimarySubtitleCues = []
         liveSecondarySubtitleCues = []
         chapters = []
-        markerTimeline = .empty
+        fileMarkers = .empty
         markerReconcileTask?.cancel()
         markerReconcileTask = nil
         markerReconcileRequestId = nil
@@ -7046,6 +7125,8 @@ class PlayerViewModel {
         currentWatchDetail = nil
         currentSelectedVersion = nil
         activePreparedProtocolV3 = nil
+        receiverStreamHereSince = nil
+        receiverBackTime = nil
         autoSkippedCreditsKeys = []
         didSkipCreditsToEnd = false
         selectedAudioId = nil
@@ -7308,16 +7389,15 @@ class PlayerViewModel {
         // A reconnect or renewal of a Keep Watching remount that has not
         // played yet continues that remount: same choices, same retry.
         let continuesResumeAfterEnd = pendingResumeAfterEndPosition != nil
-            && (origin == .reconnect || origin == .recovery)
+            && (origin == .reconnect || origin == .recovery || origin == .handoff)
             && lastLoadRequest?.contentId == request.contentId
-        let resumesAfterEnd = origin == .resumeAfterEnd || continuesResumeAfterEnd
-        let carriedViewerChoices = resumesAfterEnd ? viewerChoices : nil
         recordCurrentPlaybackMutation()
         let pendingNaturalEndProgressTask = naturalEndProgressTask
         naturalEndProgressTask = nil
         // The handle stays set: a stop made after this point chains to it,
         // so no earlier stop can land on the session this load allocates.
         let pendingLiveChannelStop = liveChannelStopTask
+        let previousChannelLoad = request.liveChannel == nil ? nil : freshLoadTask
         // The plan playing now ends with this start, whatever it loads.
         sendBufferingPlanSummaryNow()
         // Every other start is a new attempt, which drops a kept step-down
@@ -7337,6 +7417,10 @@ class PlayerViewModel {
         // its end, and a recap the viewer went back to watch is not skipped
         // again.
         let isNewContent = lastLoadRequest.map { !request.repeats($0) } ?? true
+        // The receiver handoff, its retry and any recovery still play the
+        // same item. A replay from the beginning or an autoplay starts over.
+        let continuesViewing = !isNewContent && !request.startFromBeginning && origin != .autoplay
+        let carriedViewerChoices = continuesViewing ? viewerChoices : nil
         let isSwitchingContent = lastLoadRequest != nil && isNewContent
         if isNewContent {
             nowPlaying.setArtworkURL(nil)
@@ -7479,7 +7563,9 @@ class PlayerViewModel {
             }
 
             await pendingNaturalEndProgressTask?.value
-            // A channel's last session is stopped before the next start.
+            // The outgoing load may still be handing a late plan back to
+            // the bridge for cleanup, even at a scheduled slot boundary.
+            await previousChannelLoad?.value
             await pendingLiveChannelStop?.value
             guard !Task.isCancelled,
                   !self.isDisposed,
@@ -7582,7 +7668,8 @@ class PlayerViewModel {
                         return
                     }
                     #endif
-                    probeEstimateKbps = BandwidthProbeScheduler.shared.freshEstimateKbps(
+                    // It measured this device's connection, not a receiver's.
+                    probeEstimateKbps = self.playsOnReceiver ? nil : BandwidthProbeScheduler.shared.freshEstimateKbps(
                         forServer: startServerId,
                         overLocalRoute: !self.isRegularOnlyParty && startServerId != nil
                             && LocalRoute.active?.serverID == startServerId
@@ -7823,6 +7910,11 @@ class PlayerViewModel {
                     position: self.currentTime,
                     isPaused: true
                 )
+                // A switch during the stop must not report this failure
+                // against the replacement program or schedule its retry.
+                guard !Task.isCancelled, !self.isDisposed,
+                      currentFreshLoadGeneration == self.freshLoadGeneration,
+                      currentStreamLoadGeneration == self.streamLoadGeneration else { return }
                 Self.logger.error(
                     "Load failed: \(MediaLogRedactor.sanitize(error), privacy: .public)"
                 )
@@ -7912,14 +8004,17 @@ class PlayerViewModel {
         if !keepsViewerPick {
             explicitQualityPick = nil
         }
-        if isWatchPartyPlayback {
+        let forReceiver = playsOnReceiver
+        if isWatchPartyPlayback || forReceiver {
             networkQuality?.stop()
         } else {
             networkQuality?.sessionStarted(tier: networkTier, keepsViewerPick: keepsViewerPick)
         }
-        let bufferingQualityMode = settings.bufferingQualityMode
+        // This device does not see how the receiver's own stream arrives.
+        let bufferingQualityMode = forReceiver ? .never : settings.bufferingQualityMode
         let preparation = watchPartyAdapter?.preparation
-        let startSession = { [sessionBridge] () async throws -> PreparedPlayback in
+        var requestedFileId: Int?
+        let start = { [sessionBridge] (request: LoadRequest, resumePosition: Double?) async throws -> PreparedPlayback in
             let prefetchedDetail: WatchDetail?
             if let watchRead {
                 let candidate = try? await withTaskCancellationHandler {
@@ -7929,6 +8024,7 @@ class PlayerViewModel {
                 }
                 if let candidate,
                    candidate.contentId == request.contentId,
+                   request.liveChannel.map({ tune in candidate.versions.contains { $0.fileId == tune.fileId } }) ?? true,
                    watchRead.isCurrent(contentId: request.contentId, libraryId: request.libraryId) {
                     prefetchedDetail = candidate
                 } else {
@@ -7966,9 +8062,34 @@ class PlayerViewModel {
                 },
                 prefetchedWatchDetail: prefetchedDetail,
                 mediaTransport: self.mediaTransportChoice,
+                forReceiver: forReceiver,
                 remoteStart: remoteStart,
-                onVersionSelected: { [weak self] in self?.prepareDisplay(for: $0) }
+                onVersionSelected: { [weak self] in
+                    requestedFileId = $0.fileId
+                    self?.prepareDisplay(for: $0)
+                }
             )
+        }
+        let startSession = { () async throws -> PreparedPlayback in
+            do {
+                return try await start(request, resumePosition)
+            } catch {
+                // The version picked for a channel is gone from disk. The
+                // scheduled file may be there. Tracks and the place in the
+                // other file don't carry over.
+                guard let scheduledFileId = request.liveChannel?.fileId,
+                      let requestedFileId, requestedFileId != scheduledFileId,
+                      ErrorState(error).isNotFound else { throw error }
+                return try await start(request.copyForRecovery(
+                    preferredFileId: scheduledFileId,
+                    preferredAudioTrackIndex: nil,
+                    preferredSubtitleTrackIndex: DetailPlaybackFormatting.subtitleIndexAfterFileChange(
+                        request.preferredSubtitleTrackIndex) { nil },
+                    preferredSidecarSubtitleTrackId: nil,
+                    offlineDownloadId: nil,
+                    serverSubtitlesDisabled: true
+                ), nil)
+            }
         }
         guard let timeout else {
             return try await startSession()
@@ -8064,7 +8185,7 @@ class PlayerViewModel {
 
         let offersAutomatic = self.offersAutomatic(after: error)
         switch origin {
-        case .userInitiated, .resumeAfterEnd, .autoplay where offersAutomatic, .recovery where offersAutomatic:
+        case .userInitiated, .resumeAfterEnd, .handoff, .autoplay where offersAutomatic, .recovery where offersAutomatic:
             if origin == .autoplay {
                 // No countdown may start another episode behind the error.
                 cancelNextUpFlow()
@@ -8253,7 +8374,11 @@ class PlayerViewModel {
             // The next try has no picture yet.
             resetChannelPicture()
             stopLiveChannelSession(at: currentTime)
-            liveChannelSession?.playerFailed(playKey: play.playKey, transient: retryable)
+            // The words of a missing scheduled file are for the logs.
+            let hidesReason = retryable || message == PlaybackSessionBridge.channelSourceFailure().message
+            liveChannelSession?.playerFailed(
+                playKey: play.playKey, transient: retryable, reason: hidesReason ? nil : displayMessage
+            )
             return
         }
         // The server's own text for that failure is diagnostic English.
@@ -9054,6 +9179,7 @@ class PlayerViewModel {
     /// owner-scoped engagement; every ordinary dismissal still cleans up now.
     func playerPresentationDidDisappear() {
         isPlayerPresentationVisible = false
+        if AirPlayPlayback.shared.player === self { return }
         guard PictureInPictureCoordinator.shared.ownsEngagedSession(self) else {
             cleanup()
             return
@@ -9467,6 +9593,9 @@ class PlayerViewModel {
         // channel has reached.
         // One that may land a little off its target must not land past it either.
         let tolerance = liveChannelSeekTarget(target + tolerance) < target + tolerance ? 0 : tolerance
+        // Before a room or a group shows a target that it seeks to later.
+        let bufferedEnd = currentTime + (engineBufferedAheadSeconds ?? 0)
+        lastSeek = (engineBufferMatchesPlayhead ? bufferedEnd : lastSeek?.bufferedEnd ?? bufferedEnd, .now)
         let target = liveChannelSeekTarget(target)
         // Play goes on from a chosen place, also in a program that came up paused.
         if liveChannelWaitsForPlay { liveChannelPausedPlayKey = liveChannelPlay?.playKey }
@@ -9686,11 +9815,8 @@ class PlayerViewModel {
     }
 
     private func applyMarkerTimeline(_ timeline: PlayerMarkerTimeline) {
-        // A channel has no intro, recap or credits to skip: skipping would
-        // jump ahead of the channel.
-        let timeline = isLiveChannelPlayback ? PlayerMarkerTimeline.empty : timeline
-        markerTimeline = timeline
-        for occurrence in timeline.occurrences {
+        fileMarkers = timeline
+        for occurrence in markerTimeline.occurrences {
             Self.logger.info(
                 "[CMP-MARKERS] \(occurrence.kind.rawValue, privacy: .public) range active start=\(occurrence.range.start, privacy: .public) end=\(occurrence.range.end, privacy: .public)"
             )
@@ -9719,14 +9845,14 @@ class PlayerViewModel {
                 : currentWatchDetail.map(serverSubtitlePrefsSnapshot)
             prefsResolvedForCurrentItem = false
         }
-        let replaced = markerTimeline
+        let replaced = fileMarkers
         applyMarkerTimeline(PlayerMarkerTimeline(version: version))
         return replaced
     }
 
     /// Puts back the markers ``adoptReplannedVersion(_:)`` replaced.
     func restoreReplacedMarkers(_ timeline: PlayerMarkerTimeline) {
-        markerTimeline = timeline
+        fileMarkers = timeline
     }
 
     /// Test seam: the playback identity a marker reconcile is fenced on.
@@ -10354,7 +10480,29 @@ class PlayerViewModel {
             showUnsupportedSubtitleNotice()
             return
         }
+        if receiverCannotShow(track) {
+            showSubtitleChangeFailedNotice()
+            return
+        }
         choosePrimarySubtitle(track, savesPreference: savesPreference)
+    }
+
+    /// Whether an AirPlay receiver has the picture and `track` cannot reach
+    /// it. The server puts only a file's own tracks in a stream. Any other is
+    /// drawn on this device, where the viewer is not looking.
+    private func receiverCannotShow(_ track: PlayerTrack) -> Bool {
+        guard let playing = activePreparedProtocolV3, playing.isForReceiver else { return false }
+        return ProtocolV3SubtitleSelection(track: track, plan: playing.plan)?
+            .inventoryItem(in: playing.plan)?.source != "embedded"
+    }
+
+    private func showSubtitleChangeFailedNotice() {
+        showNotice(
+            title: AppLanguage.string(.playerNoticeSubtitleChangeFailedTitle),
+            message: AppLanguage.string(.playerNoticeSubtitleChangeFailed),
+            tone: .warning,
+            duration: 5
+        )
     }
 
     func disableSubtitles(savesPreference: Bool = true) {
@@ -10386,6 +10534,13 @@ class PlayerViewModel {
         }
 
         let isLive = track.map { SubtitleTrackIdSpace.isAILive($0.trackId) } ?? false
+        if let playing = activePreparedProtocolV3, playing.isForReceiver, !playing.carriesReceiverSubtitles,
+           track != nil, !isLive {
+            // The receiver's HDR stream has no room for subtitles.
+            if savesPreference { persistSubtitleSelection(track) }
+            _ = startAgainInPlace()
+            return
+        }
         if activePreparedProtocolV3 != nil, !isLive {
             if applyLocalProtocolV3SubtitleSelection(track, reason: "user_selection") {
                 if savesPreference { persistSubtitleSelection(track) }
@@ -10707,8 +10862,10 @@ class PlayerViewModel {
                 ) else {
                     return self.replanOntoStoredSubtitle(listing[position], ordinal: ordinal)
                 }
-                self.registerCompletedAISubtitle(descriptor, autoSelect: true)
-                return true
+                // A receiver cannot show it: the search says it is saved.
+                let selects = self.activePreparedProtocolV3?.isForReceiver != true
+                self.registerCompletedAISubtitle(descriptor, autoSelect: selects)
+                return selects
             }
         )
     }
@@ -11008,7 +11165,12 @@ class PlayerViewModel {
         // track as selectable WITHOUT hijacking the viewer's current choice.
         let trackId = SubtitleTrackIdSpace.makeSidecarTrackId(urlIndex: descriptor.index)
         if autoSelect {
-            pendingSidecarSubtitleTrackId = trackId
+            if activePreparedProtocolV3?.isForReceiver == true {
+                // The receiver cannot show it, so it keeps the track it has.
+                showSubtitleChangeFailedNotice()
+            } else {
+                pendingSidecarSubtitleTrackId = trackId
+            }
         }
 
         Self.logger.info(
@@ -11415,7 +11577,7 @@ class PlayerViewModel {
         currentWatchDetail = nil
         currentSelectedVersion = nil
         clearPlaybackStats()
-        markerTimeline = .empty
+        fileMarkers = .empty
         markerReconcileTask?.cancel()
         markerReconcileTask = nil
         markerReconcileRequestId = nil
@@ -11638,7 +11800,7 @@ class PlayerViewModel {
             guard payload.fileId == currentSelectedVersion?.fileId else {
                 return
             }
-            applyMarkerTimeline(markerTimeline.applying(payload))
+            applyMarkerTimeline(fileMarkers.applying(payload))
             // An in-flight reconcile snapshot may predate this event. Replace
             // it rather than drop it: the event can omit a kind whose update
             // was missed while the socket was down.
@@ -11987,21 +12149,111 @@ class PlayerViewModel {
 
     /// The transport a start, or a replan the viewer asked for, may take
     /// (``PlaybackTransportChoice/forStart(watchParty:airPlayRoute:directOnly:channel:)``).
-    private var mediaTransportChoice: PlaybackTransportChoice {
-        .forStart(
-            watchParty: isWatchPartyPlayback, airPlayRoute: Self.audioRouteIsAirPlay,
+    /// A title that left the direct path because it kept stalling does not go
+    /// back for another track, quality or version. One whose move got no plan
+    /// still plays on that path, and asks. Internal for tests.
+    var mediaTransportChoice: PlaybackTransportChoice {
+        if staysOnRegularPath, DirectConnections.shared.connectionPath != .directOnly { return .fixed(.regular) }
+        return .forStart(
+            watchParty: isWatchPartyPlayback, airPlayRoute: airPlayRouteID() != nil,
             directOnly: DirectConnections.shared.connectionPath == .directOnly, channel: isLiveChannelPlayback)
     }
 
-    /// Whether the audio route is one an AirPlay receiver may take the video
-    /// over on. Only an iPhone or iPad hands video to a receiver; an Apple
-    /// TV with AirPlay speakers still plays the video itself.
-    private static var audioRouteIsAirPlay: Bool {
+    /// Only an iPhone or iPad hands video to a receiver. An Apple TV with
+    /// AirPlay speakers still plays the video itself. Settable for tests.
+    @ObservationIgnored var airPlayRouteID: () -> String? = {
         #if os(iOS)
-        AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay }
+        AVAudioSession.sharedInstance().currentRoute.outputs.first { $0.portType == .airPlay }?.uid
         #else
-        false
+        nil
         #endif
+    }
+
+    #if os(iOS)
+    /// What the viewer calls the AirPlay device that has the route.
+    static var airPlayRouteName: String? {
+        AVAudioSession.sharedInstance().currentRoute.outputs.first { $0.portType == .airPlay }?.portName
+    }
+
+    /// The stream playing or loading is one an AirPlay receiver fetches.
+    var isReceiverStream: Bool { activePreparedProtocolV3?.isForReceiver == true }
+
+    /// A stream for this device's own screen plays. Neither is true while a
+    /// title is prepared.
+    var playsOnThisDevice: Bool { isPlaying && activePreparedProtocolV3?.isForReceiver == false }
+
+    /// An AirPlay receiver has the picture. Read on the playback clock, for
+    /// the controls; ``goesOnWithoutScreen(onReceiver:)`` decides with what is
+    /// true now.
+    private(set) var isShownOnReceiver = false
+
+    /// A paused title has no clock to read it on. Only the clock takes it
+    /// back, since the receiver lets go for a moment between two streams.
+    private func noteShownOnReceiver() {
+        if !isShownOnReceiver, isReceiverStream, aetherPlaybackController.isOnExternalScreen { isShownOnReceiver = true }
+    }
+
+    /// Whether the title can go on once this device's player closes: an
+    /// AirPlay TV shows it and it has not ended, failed or been stopped. From
+    /// the up-next screen, Close means leave. Tests say what is on the TV.
+    func goesOnWithoutScreen(onReceiver: Bool? = nil) -> Bool {
+        let isOnReceiver = isReceiverStream && onReceiver ?? aetherPlaybackController.isOnExternalScreen
+        // Between two streams, such as for other subtitles, the TV keeps the
+        // last picture and takes the next stream.
+        let isSwitchingStream = freshLoadTask != nil && isShownOnReceiver && playsOnReceiver
+        return (isOnReceiver || isSwitchingStream)
+            && !isDisposed && canHandOffVideo && error == nil
+            && !hasReachedEndOfFile && !showNextUpScreen
+            && !serverEndedSessionHandled && !isClosingForRemoteStop
+    }
+    #endif
+
+    /// AirPlay routes that turned out to be speakers. iOS names a speaker and
+    /// a TV alike, and only playing shows whether the video leaves the device.
+    private static var speakerRouteIDs: Set<String> = []
+
+    /// Shared by initial starts and route changes. Internal for tests.
+    var playsOnReceiver: Bool {
+        guard canHandOffVideo, let route = airPlayRouteID() else { return false }
+        return !Self.speakerRouteIDs.contains(route)
+    }
+
+    /// Where the clock first stood behind the position, on a receiver.
+    @ObservationIgnored private var receiverBackTime: Double?
+
+    /// Whether the viewer went back with the TV's own remote. Only the clock
+    /// tells: it stands behind the position and runs on from there, while a
+    /// stray tick has no successor. Internal for tests.
+    func receiverWentBack(to time: Double) -> Bool {
+        guard activePreparedProtocolV3?.isForReceiver == true else { return false }
+        if let first = receiverBackTime, time > first, time - first < 5 { return true }
+        receiverBackTime = time
+        return false
+    }
+
+    /// Since when a stream meant for a receiver has played on this device's
+    /// own screen.
+    @ObservationIgnored private var receiverStreamHereSince: (route: String, since: ContinuousClock.Instant)?
+
+    /// Returns to this device's own stream when the AirPlay route is a
+    /// speaker. A receiver takes the video before it plays, so a stream that
+    /// has played here for a few seconds has none.
+    func leaveReceiverStreamOnSpeaker(at now: @autoclosure () -> ContinuousClock.Instant) {
+        guard activePreparedProtocolV3?.isForReceiver == true, isPlaying, canHandOffVideo,
+              !aetherPlaybackController.isOnExternalScreen,
+              let route = airPlayRouteID() else {
+            receiverStreamHereSince = nil
+            return
+        }
+        let instant = now()
+        guard let observation = receiverStreamHereSince, observation.route == route else {
+            receiverStreamHereSince = (route, instant)
+            return
+        }
+        guard instant - observation.since >= .seconds(4) else { return }
+        receiverStreamHereSince = nil
+        Self.speakerRouteIDs.insert(route)
+        followReceiver()
     }
 
     /// The playing plan's route changed: names this player to the Direct
@@ -12036,6 +12288,11 @@ class PlayerViewModel {
         guard !isDisposed, let protocolV3 = activePreparedProtocolV3,
               protocolV3.plan.planId == planID, let route = protocolV3.route, route.usesGateway else { return }
         Self.logger.info("Direct connections asked the player to \(String(describing: action), privacy: .public)")
+        // A reopen loads the source again, so there is no buffer left to stay
+        // on a slow path for.
+        let leavesInstead = action == .reopen && deferredDirectPlanAction?.route == route.id
+            && deferredDirectPlanAction?.action == .leaveSlowPath && !isDirectOnly
+        let action = leavesInstead ? .replan : action
         // A replan, a reload or a start holds the source. A second
         // replacement beside it is refused, or races it, and the client
         // tells a player once: a replan or a reopen waits for that work. A
@@ -12045,7 +12302,48 @@ class PlayerViewModel {
             deferredDirectPlanAction = (route.id, action)
             return
         }
+        if action == .leaveSlowPath, staysOnSlowPath {
+            Self.logger.info("Slow direct path kept: \(self.engineBufferedAheadSeconds ?? 0, privacy: .public) s are buffered")
+            deferredDirectPlanAction = (route.id, action)
+            return
+        }
         answerDirectPlanAction(action)
+    }
+
+    /// Below this much buffered media a play leaves a slow direct path: before
+    /// it stalls, which could lower the quality instead. The replan's loading
+    /// screen covers what is left.
+    private static let slowPathBufferFloorSeconds: Double = 15
+
+    /// Whether the play has no reason to leave a slow direct path yet, or, on
+    /// a Direct-only device, no other path to go to.
+    private var staysOnSlowPath: Bool {
+        playsOnFromBuffer || isDirectOnly
+    }
+
+    private var isDirectOnly: Bool {
+        streamOwner.map { DirectConnections.shared.isDirectOnly(for: $0) } ?? false
+    }
+
+    /// Whether what the player holds keeps the title going without a faster
+    /// path for now. A seek decides once it lands. One that went past the
+    /// buffer has nothing to play from, but may be the first of a few skips
+    /// in a row, and a seek during a replan is lost to its load.
+    private var playsOnFromBuffer: Bool {
+        guard engineBufferMatchesPlayhead else {
+            // The timeline shows a seek that the room or the group runs
+            // later. Until then the engine plays where it was.
+            guard watchPartyHeldSeek == nil else { return true }
+            guard !aetherPlaybackController.seekHasStalled else { return false }
+            guard let lastSeek else { return true }
+            return sourcePlayhead <= lastSeek.bufferedEnd || lastSeek.sent.duration(to: .now) < .seconds(1)
+        }
+        // Not the scrubber's value: telemetry can count a range left behind by a seek.
+        let buffered = engineBufferedAheadSeconds ?? 0
+        if buffered >= Self.slowPathBufferFloorSeconds { return true }
+        // The rest of the title is here, give or take a segment. A player
+        // that waits for data is missing some of it.
+        return duration > 0 && !isBuffering && currentTime + buffered >= duration - 5
     }
 
     /// Replans, reopens or stops the playing plan as the client asked.
@@ -12062,7 +12360,7 @@ class PlayerViewModel {
             return false
         }
         switch action {
-        case .replan:
+        case .replan, .leaveSlowPath:
             // The direct path no longer carries the plan. The request names
             // the transport the action gives (``PlaybackTransportChoice/recovery``).
             return attemptProtocolV3Replan(
@@ -12096,6 +12394,65 @@ class PlayerViewModel {
             publishWatchPartySnapshot()
             return true
         }
+    }
+
+    /// This title already left the direct path because it kept stalling. It
+    /// does so once: where both paths stall, lowering the quality is what is
+    /// left.
+    @ObservationIgnored private var leftStallingDirectPath = false
+    /// That move got a plan on the regular path, which holds for the title.
+    @ObservationIgnored private var staysOnRegularPath = false
+    /// The network the playing source was opened on (``BandwidthProbeNetwork/key``).
+    @ObservationIgnored private var sourceNetworkKey: String?
+    /// Settable for tests.
+    @ObservationIgnored var stallingPathConnections = DirectConnections.shared
+
+    /// Playback keeps stalling. A plan on the direct path goes on over the
+    /// regular one, and the network is remembered where the path is to blame.
+    /// The buffer ran out to get here, so the reload throws little away. True
+    /// when that replan is about to be sent; false leaves the stall to the
+    /// quality ladder. Internal for tests.
+    func leaveStallingDirectPath() -> Bool {
+        guard !isDisposed, !isWatchPartyPlayback, !finishedAtEndOfFile,
+              freshLoadTask == nil, protocolV3ReplanTask == nil, !reconnectCycle.isActive,
+              let owner = streamOwner, let prepared = activePreparedProtocolV3 else { return false }
+        let kbps = prepared.plan.effectiveRecipe.bitrateKbps ?? prepared.plan.source.bitrateKbps
+        // A server that encodes slower than real time stalls on every path, so
+        // only the original file, or a measured slow arrival, blames this one.
+        // A source opened before a change of network says nothing about the new one.
+        let arrivesSlowly = if let kbps, let arrival = bufferingPlanArrivalKbps { arrival < kbps } else { false }
+        let networkKey = BandwidthProbeScheduler.shared.network.key
+        let blamesPath = (sourceNetworkKey ?? networkKey) == networkKey
+            && (prepared.plan.delivery == PlaybackProtocolV3.PlanDelivery.originalHTTP || arrivesSlowly)
+        guard let route = prepared.route, route.mediaTransport == .direct else {
+            if streamLocalRoute == nil, blamesPath { stallingPathConnections.noteRegularStalled(for: owner) }
+            return false
+        }
+        guard !leftStallingDirectPath,
+              stallingPathConnections.canLeaveStallingPath(for: owner, kbps: kbps) else { return false }
+        if blamesPath { stallingPathConnections.noteDirectStalled(for: owner) }
+        Self.logger.info("[CMP-BUFFERING] the direct path keeps stalling: moving to the regular one")
+        // On the next turn, as for a lowering: the controller is still inside
+        // the event that asked.
+        Task { @MainActor [weak self] in self?.moveStallingPlanToRegularPath(from: route.id) }
+        return true
+    }
+
+    /// A replan that fails leaves the current plan playing, as a lowering's
+    /// does.
+    private func moveStallingPlanToRegularPath(from routeID: UUID) {
+        let isSent = !isDisposed && !finishedAtEndOfFile && freshLoadTask == nil
+            && activePreparedProtocolV3?.route?.id == routeID
+            && attemptProtocolV3Replan(
+                position: sourcePlayhead,
+                classification: "network_degraded",
+                message: "The direct path kept stalling.", // i18n-ignore: English data: logged or sent to the server (D44)
+                // An earlier lowering holds on the new path.
+                bandwidthEstimateKbps: bufferingQuality.keptEstimateKbps,
+                issuedByBufferingQuality: true,
+                mediaTransport: .regular
+            )
+        if isSent { leftStallingDirectPath = true } else { bufferingQuality.replanRefused() }
     }
 
     /// The device was set to Direct only
@@ -12144,6 +12501,52 @@ class PlayerViewModel {
         )
     }
 
+    /// Starts the title again, where it is and with its tracks, when an
+    /// AirPlay receiver took the route or let go of it. A receiver plays the
+    /// server's own stream on a signed URL, and the server fixes how a session's
+    /// URLs sign in when it starts, so a replan cannot change it.
+    ///
+    /// iOS can name a receiver picked earlier only once the audio session
+    /// starts, so this also runs when work that held the source ends
+    /// (``answerDeferredDirectPlanAction()``). False when nothing started.
+    /// Internal for tests.
+    @discardableResult
+    func followReceiver() -> Bool {
+        guard freshLoadTask == nil, protocolV3ReplanTask == nil,
+              !isDisposed, !reconnectCycle.isActive, !hasReachedEndOfFile,
+              let playing = activePreparedProtocolV3, playing.isForReceiver != playsOnReceiver
+        else { return false }
+        #if os(iOS)
+        // No screen here shows it, so it waits for the viewer to press Play.
+        if playing.isForReceiver {
+            isShownOnReceiver = false
+            if AirPlayPlayback.shared.player === self { handleNowPlayingPause() }
+        }
+        #endif
+        guard startAgainInPlace() else { return false }
+        Self.logger.info("Starting the title again for \(playing.isForReceiver ? "this device" : "an AirPlay receiver", privacy: .public)")
+        return true
+    }
+
+    /// The same title from where it is, with the tracks chosen now, on a new
+    /// session. Never for a session an administrator ended or a stop is
+    /// closing: the load would also cancel that stop's pending dismiss.
+    private func startAgainInPlace() -> Bool {
+        guard !isLiveChannelPlayback, !isWatchPartyPlayback,
+              !serverEndedSessionHandled, !isClosingForRemoteStop,
+              let request = makeRecoveryLoadRequest() else { return false }
+        beginFreshLoad(
+            request: request,
+            progressPosition: sourcePlayhead,
+            initialPlayIntent: viewerWantsToPlay,
+            finalizeCurrentSession: true,
+            resumePositionOverride: sourcePlayhead,
+            allowNearEndResume: true,
+            origin: .handoff
+        )
+        return true
+    }
+
     /// A replan and a same-plan reload (including a gateway reopen) release
     /// the same queue. A route replacement goes first and inherits any Restore.
     private func answerDeferredPlanReplacement() -> Bool {
@@ -12166,11 +12569,16 @@ class PlayerViewModel {
     private func answerDeferredDirectPlanAction() -> Bool {
         guard freshLoadTask == nil, protocolV3ReplanTask == nil else { return false }
         if owesDirectOnlyHold, holdPlanToDirectOnly() { return true }
+        if followReceiver() { return true }
         guard let deferred = deferredDirectPlanAction else { return false }
         deferredDirectPlanAction = nil
         guard !isDisposed, !reconnectCycle.isActive,
               let route = activePreparedProtocolV3?.route, route.id == deferred.route, route.usesGateway else { return false }
-        Self.logger.info("Direct plan action answered after the replan or start in flight")
+        if deferred.action == .leaveSlowPath, staysOnSlowPath {
+            deferredDirectPlanAction = deferred
+            return false
+        }
+        Self.logger.info("Deferred Direct plan action answered")
         return answerDirectPlanAction(deferred.action)
     }
 
@@ -12680,7 +13088,10 @@ class PlayerViewModel {
     private func applyLocalProtocolV3SubtitleSelection(_ track: PlayerTrack?, reason: String) -> Bool {
         guard let plan = activePreparedProtocolV3?.plan,
               protocolV3ReplanTask == nil || protocolV3ReplanIsReport, isAetherLoadEstablished,
-              let selection = ProtocolV3SubtitleSelection(track: track, plan: plan) else { return false }
+              let selection = ProtocolV3SubtitleSelection(track: track, plan: plan),
+              // A receiver shows only what its stream carries.
+              activePreparedProtocolV3?.isForReceiver != true || selection.isStreamRenditionChoice(in: plan)
+        else { return false }
         let isMounted = track.map {
             registerProtocolV3EmbeddedSubtitleIfAvailable($0, plan: plan)
                 || aetherPlaybackController.containsSubtitle(appTrackID: $0.trackId)
@@ -13100,6 +13511,7 @@ class PlayerViewModel {
                 applySubtitleTrackSelection(nil, reason: "auto_preference")
             }
         case .select(let track):
+            guard !receiverCannotShow(track) else { return }
             if replanAutomaticProtocolV3SubtitleSelection(track) { return }
             if selectedSubtitleId != track.trackId {
                 selectedSubtitleId = track.trackId
@@ -13159,6 +13571,12 @@ class PlayerViewModel {
 
         selectedSubtitleId = track?.trackId
         lastLoadRequest?.preferredProtocolV3SubtitleIndex = combinedIndex
+        if track != nil, activePreparedProtocolV3.isForReceiver, !activePreparedProtocolV3.carriesReceiverSubtitles {
+            // As for an explicit pick: the receiver's HDR stream has no room
+            // for subtitles, and a replan keeps that stream.
+            _ = startAgainInPlace()
+            return true
+        }
         attemptProtocolV3Replan(
             position: currentTime,
             classification: "subtitle_track_changed",
@@ -13792,7 +14210,8 @@ extension PlayerViewModel {
     }
 
     /// Holds the failure of the load whose missed start deadline the
-    /// buffering controller answered with a lowering, until the lowering's
+    /// buffering controller answered with a lowering, or of an item that
+    /// failed while a replan of the controller's was out, until that replan's
     /// plan is adopted. Internal for tests.
     func holdStartDeadlineFailure(position: Double, classification: String, message: String) {
         heldStartDeadlineFailure = .init(
@@ -13811,7 +14230,7 @@ extension PlayerViewModel {
         heldStartDeadlineFailure = nil
         guard !isDisposed, freshLoadTask == nil, protocolV3ReplanTask == nil, !reconnectCycle.isActive,
               activePreparedProtocolV3 != nil, activeAetherLoadEpoch == held.loadEpoch else { return nil }
-        Self.logger.info("[CMP-BUFFERING] start-deadline lowering not adopted: failure recovery")
+        Self.logger.info("[CMP-BUFFERING] replan not adopted for a failed load: failure recovery")
         return held.recovery
     }
 
@@ -14091,8 +14510,13 @@ extension PlayerViewModel {
     /// as `owner` over `localRoute`.
     func installPlayingProtocolV3(
         watchDetail: WatchDetail, prepared: PreparedPlaybackV3,
-        owner: CapturedOrdinaryRequestAuth? = nil, localRoute: LocalRoute? = nil
+        owner: CapturedOrdinaryRequestAuth? = nil, localRoute: LocalRoute? = nil,
+        awaitingFirstFrame: Bool = false
     ) {
+        if awaitingFirstFrame {
+            activeAetherLoadEpoch = aetherPlaybackController.activeLoadEpoch
+            pendingStartupCatalogDetail = watchDetail
+        }
         currentWatchDetail = watchDetail
         activePreparedProtocolV3 = prepared
         streamOwner = owner
@@ -14108,6 +14532,13 @@ extension PlayerViewModel {
         controllerInitiated: Bool = false
     ) {
         guard !isAudioOnlyAetherLoad else { return }
+        // This device does not see how a receiver's stream arrives, so it
+        // neither judges the plan nor reports on it.
+        guard !v3.isForReceiver else {
+            endBufferingPlan()
+            return
+        }
+        if leftStallingDirectPath, v3.route?.mediaTransport == .regular { staysOnRegularPath = true }
         bufferingPlanRevision &+= 1
         let id = "\(bufferingPlanRevision):\(v3.plan.planId)"
         let entry = BufferingPlanEntry(
@@ -14186,6 +14617,8 @@ extension PlayerViewModel {
     /// Other content: every decision about buffering starts over.
     private func resetBufferingQuality() {
         bufferingQuality.reset()
+        leftStallingDirectPath = false
+        staysOnRegularPath = false
         pendingViewerQualityChange = nil
         heldStartDeadlineFailure = nil
         clearBufferingPlanState()
@@ -14503,6 +14936,9 @@ extension PlayerViewModel {
         guard !isDisposed else { return }
         isLiveChannelPlayback = true
         liveChannelSession = session
+        #if os(tvOS)
+        aetherPlaybackController.channelDisplay.sampleOutput()
+        #endif
         // AirPlay video hands the stream to the receiver, whose own seek
         // controls would pass the point the channel has reached. The picture
         // can still be mirrored.
@@ -14511,6 +14947,14 @@ extension PlayerViewModel {
         skipPrompts.forEach { $0.reset() }
         cancelNextUpFlow()
         applyMarkerTimeline(.empty)
+    }
+
+    func preloadChannelProgram(_ program: LiveTVProgram?) {
+        channelPreload?.read.task.cancel()
+        channelPreload = nil
+        guard !isDisposed, isLiveChannelPlayback, let program, let id = program.mediaItemId else { return }
+        aetherPlaybackController.preconnect()
+        channelPreload = (program, WatchDetailRead(contentId: id, libraryId: nil))
     }
 
     /// Starts one program of the channel. The session before it, if any, is
@@ -14527,18 +14971,30 @@ extension PlayerViewModel {
         displayedError = nil
         var request = LoadRequest(
             contentId: play.contentId,
-            preferredFileId: play.tune.fileId,
+            // The start picks the version (`DetailVersionSelection.channelVersion`).
+            preferredFileId: nil,
             preferredAudioTrackIndex: nil,
             preferredSubtitleTrackIndex: nil,
             preferredSidecarSubtitleTrackId: nil,
             startFromBeginning: false
         )
-        // The schedule was built from this file's length: no other version.
-        request.allowAlternateVersions = false
         request.liveChannel = play.tune
+        // Only a fresh tune authorizes the handoff. The normal start checks
+        // the read's owner and invalidation token again after the stop.
+        let read: WatchDetailRead?
+        if let preload = channelPreload, preload.program.id == play.program.id,
+           preload.program.channelId == play.channel.id,
+           preload.read.isCurrent(contentId: play.contentId, libraryId: nil) {
+            read = preload.read
+            channelPreload = nil
+        } else {
+            preloadChannelProgram(nil)
+            read = nil
+        }
         beginFreshLoad(
             request: request,
             progressPosition: outgoingPosition,
+            detailRead: read,
             finalizeCurrentSession: true,
             // No position: the start is where the channel is when the
             // request is built (`LiveChannelStart`).
@@ -14551,7 +15007,9 @@ extension PlayerViewModel {
     /// a newer measure of where the channel is.
     func updateLiveChannelTune(_ tune: LiveTVOnAir, playKey: String) {
         guard liveChannelPlay?.playKey == playKey, var play = liveChannelPlay else { return }
+        let playing = play.tune.playing
         play.tune = tune
+        play.tune.playing = playing
         liveChannelPlay = play
         // The tune is asked again when the app comes back in front. A stream
         // the system took away meanwhile comes back with it, at the viewer's
@@ -14611,9 +15069,10 @@ extension PlayerViewModel {
         seekReplanTask = nil
         cancelProtocolV3Replacement()
         cancelReconnect()
-        // The start in flight is abandoned; its cancellation retires the
-        // session it may have allocated.
-        freshLoadTask?.cancel()
+        // Let the cancelled load hand any provisional session back to the
+        // bridge before the next channel asks it to stop.
+        let cancelledLoad = freshLoadTask
+        cancelledLoad?.cancel()
         freshLoadTask = nil
         freshLoadOwnsFailureHandling = false
         freshLoadGeneration &+= 1
@@ -14632,17 +15091,18 @@ extension PlayerViewModel {
         isLoading = false
         isBuffering = false
         isPlaying = false
-        stopLiveChannelSession(at: position)
+        stopLiveChannelSession(at: position, after: cancelledLoad)
     }
 
     /// Stops the server session of the play that just ended or failed. The
     /// next start waits for it, so two sessions of one channel never overlap.
-    fileprivate func stopLiveChannelSession(at position: Double) {
+    fileprivate func stopLiveChannelSession(at position: Double, after load: Task<Void, Never>? = nil) {
         activePlaybackSessionId = nil
         activePreparedProtocolV3 = nil
         let earlier = liveChannelStopTask
         liveChannelStopTask = Task { [sessionBridge, realtimeClient] in
             await earlier?.value
+            await load?.value
             await realtimeClient?.unbind()
             await sessionBridge.stopSession(position: position, isPaused: true)
         }
@@ -14777,7 +15237,7 @@ extension PlayerViewModel {
         case .restart:
             restartLiveChannelPlay(play, at: nil, playing: true)
         case .nothing:
-            break
+            finishLiveChannelPlay(play)
         }
     }
 }
