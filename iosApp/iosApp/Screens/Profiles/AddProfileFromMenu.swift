@@ -65,6 +65,9 @@ private struct AddProfileFromMenuView: View {
                     }
                     .marqueeTransparentNavigation(showsNavigationBar: true)
             }
+            #elseif os(tvOS)
+            // The prompt is see-through, and here the page it covers is Home.
+            prompt.background { MarqueeBackdrop() }
             #else
             prompt
             #endif
