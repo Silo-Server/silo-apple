@@ -886,7 +886,12 @@ final class LiveTVStreamTests: XCTestCase {
         func close() { log.append("close") }
         func play() { log.append("play") }
         func pause() { log.append("pause") }
-        func seek(to seconds: Double) async { log.append("seek \(Int(seconds))") }
+        var holdsSeeks = false
+        var held: [CheckedContinuation<Void, Never>] = []
+        func seek(to seconds: Double) async {
+            log.append("seek \(Int(seconds))")
+            if holdsSeeks { await withCheckedContinuation { held.append($0) } }
+        }
         func report(_ next: LiveTVMotion) { motion = next; onChange() }
     }
 
@@ -917,6 +922,18 @@ final class LiveTVStreamTests: XCTestCase {
         XCTAssertEqual(picture.switched, [true])
         try await waitUntil { tv.requests == [true] }
         stream.stop()
+        XCTAssertEqual(tv.requests, [true, false])
+    }
+
+    /// The card that says why a channel stopped can stay for hours.
+    func testAChannelThatStoppedGivesTheScreenBack() async throws {
+        let tv = try StandInTV()
+        defer { tv.remove() }
+        let stream = try await directPlayer(DirectPictureStub(), window: 0, range: "hlg")
+        defer { stream.reset() }
+        try await waitUntil { tv.requests == [true] }
+        stream.ended(id: "own", reason: "stopped_by_admin")
+        XCTAssertEqual(stream.phase, .failed)
         XCTAssertEqual(tv.requests, [true, false])
     }
 
@@ -954,18 +971,19 @@ final class LiveTVStreamTests: XCTestCase {
         XCTAssertNil(rate(0))
     }
 
-    private func directPlayer(_ picture: DirectPictureStub, window: Int, range: String? = nil) async throws -> LiveTVStreamPlayer {
-        func session(_ id: String, direct: Bool) -> LiveTVStreamSession {
+    private func directPlayer(_ picture: DirectPictureStub, window: Int, laterWindow: Int? = nil, range: String? = nil) async throws -> LiveTVStreamPlayer {
+        func session(_ id: String, direct: Bool, later: Bool = false) -> LiveTVStreamSession {
             LiveTVStreamSession(
-                id: id, channelId: "live", state: "ready", heartbeatIntervalSeconds: 15, timeshiftWindowSeconds: window,
+                id: id, channelId: "live", state: "ready", heartbeatIntervalSeconds: 15,
+                timeshiftWindowSeconds: later ? laterWindow ?? window : window,
                 masterUrl: direct ? "" : "/api/v2/tv/live/s/\(id)/master.m3u8", delivery: direct ? "direct" : "hls",
                 streamUrl: direct ? "/api/v2/tv/live/s/\(id)/stream.ts" : nil,
                 playback: .init(source: .init(dynamicRange: range, frameRate: 50)))
         }
         let service = LiveTVStreamService(server: Self.silentServer, start: { _, _, _, forms in
             session(forms.direct == nil ? "hls" : "own", direct: forms.direct != nil)
-        }, read: { session($0, direct: $0 == "own") }, heartbeat: { id, _ in session(id, direct: id == "own") },
-           stop: { _ in }, forms: { LiveTVForms(direct: LiveTVDirect(videoCodecs: ["h264"])) })
+        }, read: { session($0, direct: $0 == "own") }, heartbeat: { id, _ in session(id, direct: id == "own", later: true) },
+           stop: { _ in }, forms: { _ in LiveTVForms(direct: LiveTVDirect(videoCodecs: ["h264"])) })
         let stream = LiveTVStreamPlayer(scheduler: clock, player: ObedientPlayer(), connect: { service }, makeDirect: { picture })
         var channel = LiveTVChannel(id: "live", name: "Cinema")
         channel.mode = "live"
@@ -1012,6 +1030,95 @@ final class LiveTVStreamTests: XCTestCase {
         try await waitUntil { picture.log.last == "seek 2" }
         XCTAssertEqual(LiveTVRewind.room(kept: 295, of: 300), 5)
         XCTAssertEqual(LiveTVRewind.room(kept: 301, of: 300), LiveTVRewind.margin)
+    }
+
+    func testAShortWindowCanBeRewound() {
+        XCTAssertEqual(LiveTVRewind.room(kept: 6, of: 10), 1)
+        XCTAssertEqual(LiveTVRewind.room(kept: 10, of: 10), 5)
+    }
+
+    /// Space can run out before the window is full.
+    func testWhatWasDroppedForSpaceIsNotOffered() async throws {
+        let picture = DirectPictureStub()
+        let stream = try await directPlayer(picture, window: 1800)
+        defer { stream.reset() }
+        picture.timeline = (100, 0...108)
+        picture.report(.moving)
+        XCTAssertEqual(stream.rewind?.earliest, 0)
+        stream.setPaused(true)
+        picture.report(.paused)
+        clock.advance(by: 600)
+        picture.timeline = (100, 300...708)
+        stream.setPaused(false)
+        XCTAssertEqual(stream.notice?.title, .tvLivePausedPastWindow)
+        try await waitUntil { picture.log.last == "seek 310" }
+    }
+
+    func testAWindowTheServerShortensCountsAtOnce() async throws {
+        let picture = DirectPictureStub()
+        let stream = try await directPlayer(picture, window: 1800, laterWindow: 300)
+        defer { stream.reset() }
+        picture.timeline = (1000, 0...1008)
+        picture.report(.moving)
+        XCTAssertEqual(stream.rewind?.earliest, 0)
+        clock.advance(by: 15)
+        try await waitUntil {
+            picture.report(.moving)
+            self.clock.advance(by: 1)
+            return stream.rewind?.length == 300
+        }
+        let rewind = try XCTUnwrap(stream.rewind)
+        XCTAssertEqual(rewind.earliest, rewind.live - 290)
+    }
+
+    /// Play can come before the player says what can be rewound.
+    func testAnEarlyPauseKeepsTheRewind() async throws {
+        let picture = DirectPictureStub()
+        let stream = try await directPlayer(picture, window: 300)
+        defer { stream.reset() }
+        picture.report(.moving)
+        stream.setPaused(true)
+        picture.report(.paused)
+        stream.setPaused(false)
+        XCTAssertEqual(picture.log, ["open stream.ts 300 true", "pause", "play"])
+    }
+
+    /// Opened again after a failure, the engine tells of that failure for a moment.
+    func testAStreamOpenedAgainDoesNotStartWithTheOldFailure() async throws {
+        let picture = try LiveTVEnginePicture()
+        defer { picture.close() }
+        let nobody = try XCTUnwrap(URL(string: "http://127.0.0.1:1/stream.ts"))
+        picture.open(nobody, window: 0, plays: true, switchesScreen: false)
+        for _ in 0..<300 where picture.motion != .failed { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(picture.motion, .failed)
+        XCTAssertEqual(picture.engine.state == .loading, false)
+        picture.open(nobody, window: 0, plays: true, switchesScreen: false)
+        XCTAssertEqual(picture.motion, .waiting)
+    }
+
+    func testAnOvertakenGoToLiveChangesNothing() async throws {
+        let picture = DirectPictureStub()
+        let stream = try await directPlayer(picture, window: 300)
+        defer { stream.reset() }
+        picture.timeline = (100, 0...108)
+        picture.report(.moving)
+        picture.holdsSeeks = true
+        stream.goLive()
+        stream.skip(by: -4)
+        try await waitUntil { picture.held.count == 2 }
+        picture.timeline = (96, 0...108)
+        picture.held.removeFirst().resume()
+        try await Task.sleep(for: .milliseconds(50))
+        picture.report(.waiting)
+        picture.report(.moving)
+        XCTAssertEqual(stream.rewind?.live, 100)
+        picture.held.removeFirst().resume()
+    }
+
+    func testOnlyAMissingAnswerIsNotReached() {
+        XCTAssertTrue(LiveTVStreamPlayer.isUnreached(NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut)))
+        XCTAssertFalse(LiveTVStreamPlayer.isUnreached(NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotDecodeContentData)))
+        XCTAssertFalse(LiveTVStreamPlayer.isUnreached(NSError(domain: "CoreMediaErrorDomain", code: -12927)))
     }
 
     func testAPauseWithoutRewindGoesOnWhereTheChannelIs() async throws {

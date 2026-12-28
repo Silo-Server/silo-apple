@@ -23,8 +23,13 @@ struct LiveTVRewind: Equatable {
     var earliest: Double { min(live, start + room) }
 
     /// The room on what this device keeps for itself: none until it is full, for
-    /// nothing is dropped before. Then the oldest goes as new comes.
-    static func room(kept: Double, of length: Double) -> Double { min(margin, max(0, margin - (length - kept))) }
+    /// nothing is dropped before. Then the oldest goes as new comes. A lack of
+    /// space can begin that sooner, with the first seconds already `dropped`.
+    /// Half of a short window always stays in reach.
+    static func room(kept: Double, of length: Double, dropped: Double = 0) -> Double {
+        let most = min(margin, length / 2)
+        return min(most, max(0, most - (length - kept), dropped))
+    }
 
     var behind: Double { max(0, live - position) }
     var isBehind: Bool { behind > Self.behindLive }

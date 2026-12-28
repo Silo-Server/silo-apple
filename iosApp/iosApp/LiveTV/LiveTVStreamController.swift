@@ -174,7 +174,7 @@ final class LiveTVStreamController {
     private var leavesOutDirect = false
     private var directBreaks: [Date] = []
     /// They were asked for once more, as the server had nothing else.
-    private var triedFormsAgain = false
+    private(set) var triedFormsAgain = false
     private var step: LiveTVTimer?
     private var beat: LiveTVTimer?
 
@@ -310,7 +310,7 @@ final class LiveTVStreamController {
             // Where the server has nothing else, a break is only that.
             let keepsBreaking = directBreaks.count >= Self.directBreaks.count && !triedFormsAgain
             if hadNone || keepsBreaking { return leaveOutDirect() }
-        } else if failed, session != nil, !sessionHadPicture, held?.forms.hevc != nil {
+        } else if failed, !notReached, session != nil, !sessionHadPicture, held?.forms.hevc != nil {
             leavesOutHEVC = true
             return startInAnotherForm()
         }
@@ -331,6 +331,9 @@ final class LiveTVStreamController {
         // The next start names the session, which keeps its place.
         set(.starting)
         drop()
+        // The stall was the old form's. The new one has nothing to wait for.
+        stalledSince = nil
+        streamFailed = false
         overtaken.append(gone)
         open()
     }
@@ -420,7 +423,7 @@ final class LiveTVStreamController {
             guard asked == pick else { return }
             self.service = service
             if lost == nil {
-                forms = service.forms()
+                forms = service.forms(triedFormsAgain)
                 if leavesOutHEVC {
                     forms.hevc = nil
                     forms.direct?.videoCodecs.removeAll { $0 == "hevc" }
@@ -451,9 +454,10 @@ final class LiveTVStreamController {
             follow(session)
         } catch {
             guard asked == pick else { return }
-            if forms.direct != nil, LiveTVTrouble.isInvalidRequest(error) {
-                // An older server, as while a cluster is updated.
-                leavesOutDirect = true
+            if forms != LiveTVForms(), LiveTVTrouble.isInvalidRequest(error) {
+                // An older server, as while a cluster is updated. It can be
+                // too old for HEVC as well.
+                if forms.direct != nil { leavesOutDirect = true } else { leavesOutHEVC = true }
                 Task { await LiveTVFeatureStore.shared.refresh() }
                 return await start(channel, asked: asked, grant: grant, again: again)
             }
@@ -748,7 +752,12 @@ final class LiveTVStreamController {
         stops.insert(grant)
         grants[grant] = Task {
             do {
-                try await end(made.session.id)
+                do {
+                    try await end(made.session.id)
+                } catch where LiveTVTrouble.isInvalidRequest(error) {
+                    // An older server of a cluster does not know `release`.
+                    try await made.service.stop(made.session.id)
+                }
             } catch {
                 Self.logger.notice("[CMP-TV] stop failed session=\(made.session.id, privacy: .public): \(MediaLogRedactor.sanitize(error), privacy: .public)")
             }

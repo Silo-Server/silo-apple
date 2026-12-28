@@ -29,6 +29,10 @@ private final class LiveServerStub {
     var takesDirect = false
     private(set) var askedForDirect: [Bool] = []
     var refusesDirect: Error?
+    var refusesHEVC: Error?
+    var refusesRelease: Error?
+    /// An AirPlay receiver has the sound.
+    var isOnReceiver = false
     /// Refuses a start that does not ask for HEVC.
     var refusesH264: Error?
     private var ended: [String: String] = [:]
@@ -78,6 +82,7 @@ private final class LiveServerStub {
             if self.offline { throw HTTPError.network(underlying: URLError(.notConnectedToInternet)) }
             if let refusal = self.refusals[channel] { throw refusal }
             if forms.direct != nil, let refusesDirect = self.refusesDirect { throw refusesDirect }
+            if forms.hevc != nil, let refusesHEVC = self.refusesHEVC { throw refusesHEVC }
             if forms == LiveTVForms(), let refusesH264 = self.refusesH264 { throw refusesH264 }
             self.replaces[id] = replacing
             self.live[id] = channel
@@ -103,10 +108,11 @@ private final class LiveServerStub {
             self.stopped.append(id)
         }, release: { @MainActor id in
             self.released.append(id)
+            if let refusesRelease = self.refusesRelease { throw refusesRelease }
             self.stopped.append(id)
-        }, reportsStalls: { self.reportsStalls }, forms: {
+        }, reportsStalls: { self.reportsStalls }, forms: { lastResort in
             LiveTVForms(hevc: self.takesHEVC ? LiveTVHEVC(maxWidth: 3840, maxHeight: 2160) : nil,
-                        direct: self.takesDirect ? LiveTVDirect(videoCodecs: ["h264", "hevc"]) : nil)
+                        direct: self.takesDirect && (lastResort || !self.isOnReceiver) ? LiveTVDirect(videoCodecs: ["h264", "hevc"]) : nil)
         })
     }
 }
@@ -291,6 +297,69 @@ final class LiveTVStreamControllerTests: XCTestCase {
         XCTAssertEqual(server.askedForDirect, [true, false])
         XCTAssertEqual(load, 1)
         XCTAssertEqual(server.running, ["s2"])
+    }
+
+    func testAServerTooOldForHEVCIsAskedForH264() async {
+        server.takesDirect = true
+        server.takesHEVC = true
+        server.refusesDirect = LiveTVFixtures.problem("validation_failed", status: 422)
+        server.refusesHEVC = server.refusesDirect
+        controller.watch(channel("news"))
+        await pass(1)
+        XCTAssertEqual(server.askedForDirect, [true, false, false])
+        XCTAssertEqual(server.askedForHEVC, [true, true, false])
+        XCTAssertEqual(load, 1)
+    }
+
+    /// An older server of a cluster does not know `release`, and the session goes on.
+    func testAChannelThatCannotBeReleasedIsStopped() async {
+        server.takesDirect = true
+        server.refusesRelease = LiveTVFixtures.problem("validation_failed", status: 422)
+        await play("news")
+        controller.watch(channel("sport"))
+        await settle()
+        XCTAssertEqual(server.released, ["s1"])
+        XCTAssertEqual(server.stopped, ["s1"])
+    }
+
+    /// The stall belonged to the stream that was given up.
+    func testThePlaylistAfterAFrozenStreamIsOpenedAtOnce() async {
+        server.takesDirect = true
+        await play("news")
+        for _ in 0..<2 {
+            controller.pictureStopped(failed: false)
+            await pass(15)
+            controller.pictureIsMoving()
+        }
+        controller.pictureStopped(failed: false)
+        await pass(1)
+        XCTAssertEqual(server.askedForDirect, [true, false])
+        guard case .ready(let next) = controller.state else { return XCTFail("not ready") }
+        XCTAssertFalse(next.isDirect)
+    }
+
+    func testHEVCThatWasNotReachedIsNotGivenUp() async {
+        server.takesHEVC = true
+        controller.watch(channel("uhd"))
+        await pass(1)
+        controller.pictureStopped(failed: true, notReached: true)
+        await pass(3)
+        XCTAssertEqual(server.askedForHEVC, [true])
+        XCTAssertEqual(load, 2)
+    }
+
+    /// A receiver gets the sound alone where the server does not convert.
+    func testAReceiverDoesNotEndAChannelWithoutAPlaylist() async {
+        server.takesDirect = true
+        await play("news")
+        server.isOnReceiver = true
+        server.refusesH264 = LiveTVFixtures.problem("tv_unsupported_source", status: 422)
+        controller.leaveOutDirect()
+        await pass(1)
+        XCTAssertEqual(server.askedForDirect, [true, false, true])
+        guard case .ready(let next) = controller.state else { return XCTFail("not ready") }
+        XCTAssertTrue(next.isDirect)
+        XCTAssertTrue(controller.triedFormsAgain)
     }
 
     func testTheReplacedSessionIsStoppedWhenTheViewerLeavesBeforeTheNewOneIsReady() async {

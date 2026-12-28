@@ -54,6 +54,8 @@ final class LiveTVEnginePicture: LiveTVDirectPicture {
     private var number = 0
     private var isLoaded = false
     private var hasFailed = false
+    /// The engine still tells of the stream before the one just opened.
+    private var isStale = false
     private var plays = false
     private var startTime = 0.0
     private var opened: (url: URL, window: Int)?
@@ -66,6 +68,10 @@ final class LiveTVEnginePicture: LiveTVDirectPicture {
         // Otherwise a pause outside the app ends what Play goes on with.
         engine.retainsVideoPipelineWhenBackgrounded = true
         claim = AetherAudioSessionOwnership.Claim(engine: engine)
+        engine.$state
+            .filter { $0 == .loading }
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.isStale = false } }
+            .store(in: &changes)
         // The values are read once they are set, not while they change.
         Publishers.MergeMany(
             engine.$state.map { _ in () }.eraseToAnyPublisher(),
@@ -85,6 +91,7 @@ final class LiveTVEnginePicture: LiveTVDirectPicture {
 
     var motion: LiveTVMotion {
         if hasFailed { return .failed }
+        if isStale { return .waiting }
         switch engine.state {
         case .error, .ended: return .failed
         case .idle: return isLoaded ? .failed : .waiting
@@ -117,6 +124,7 @@ final class LiveTVEnginePicture: LiveTVDirectPicture {
         let current = number
         isLoaded = false
         hasFailed = false
+        isStale = true
         self.plays = plays
         opened = (url, window)
         #if os(iOS)

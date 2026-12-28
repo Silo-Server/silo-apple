@@ -216,6 +216,10 @@ final class LiveTVStreamPlayer {
     /// the picture ran dry. It would have gone on from there at one second a second.
     private var undisturbed: (at: Date, position: Double)?
     private var isMoved = false
+    /// Where what this device keeps of the load began.
+    private var keptFrom: Double?
+    /// Tells a seek that a later one overtook.
+    private var seeks = 0
     /// `rewind` is from the moment `placed`: the pause, or a later rewind in it.
     private var pause: (at: Date, rewind: LiveTVRewind?, placed: Date)?
     /// When Play ended a pause, and how long that was. The buffer can play on
@@ -490,16 +494,19 @@ final class LiveTVStreamPlayer {
 
     /// The viewer put headphones on or chose another speaker while it plays.
     private func noteOutput() {
-        if direct != nil, LiveTVAirPlay.isOn, receiverCheck == nil {
+        if mustLeaveDirect, receiverCheck == nil {
             // The sound output changes before the screen says that it is mirrored.
             receiverCheck = scheduler.schedule(after: 1.5) { [weak self] in
                 guard let self else { return }
                 receiverCheck = nil
-                if direct != nil, LiveTVAirPlay.isOn { live.leaveOutDirect() }
+                if mustLeaveDirect { live.leaveOutDirect() }
             }
         }
         if isPlaying, !isAway, !isInterrupted { wasElsewhere = !isOnSpeaker() }
     }
+
+    /// Where the server has no playlist, the sound alone goes to the receiver.
+    private var mustLeaveDirect: Bool { direct != nil && LiveTVAirPlay.isOn && !live.triedFormsAgain }
 
     /// Headphones unplugged, out of reach or out of the ear: the viewer's
     /// pause, whatever the channel is doing. While it is brought back, and
@@ -571,7 +578,7 @@ final class LiveTVStreamPlayer {
 
     private func open(_ next: LiveTVStreamController.Load) {
         // A receiver was chosen while the channel started.
-        if next.isDirect, LiveTVAirPlay.isOn { return live.leaveOutDirect() }
+        if next.isDirect, LiveTVAirPlay.isOn, !live.triedFormsAgain { return live.leaveOutDirect() }
         load = next
         loadPlayed = false
         stalledSince = nil
@@ -579,6 +586,7 @@ final class LiveTVStreamPlayer {
         askedAt = nil
         undisturbed = nil
         isMoved = false
+        keptFrom = nil
         #if os(iOS)
         // A live tune can be the first media playback after launch.
         // AVPlayer activates the session when it starts playing.
@@ -691,6 +699,18 @@ final class LiveTVStreamPlayer {
         }
     }
 
+    /// It failed for want of an answer, which says nothing about the stream.
+    private var wasNotReached: Bool {
+        if let direct { return direct.wasNotReached }
+        return lastItem?.error.map(Self.isUnreached) ?? false
+    }
+
+    static func isUnreached(_ error: Error) -> Bool {
+        let codes: Set<URLError.Code> = [.timedOut, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed,
+                                         .networkConnectionLost, .notConnectedToInternet]
+        return (error as? URLError).map { codes.contains($0.code) } ?? false
+    }
+
     /// The player reports a change by itself.
     private func moved() {
         if !loadPlayed || (!livePaused && motion != .paused) { look() }
@@ -724,7 +744,7 @@ final class LiveTVStreamPlayer {
         if livePaused, runs, !isRecent(pause?.at) { play() }
         switch motion {
         case .failed:
-            breakOff(notReached: direct?.wasNotReached == true)
+            breakOff()
         case .moving:
             stalledSince = nil
             if !loadPlayed { pictureStarted() }
@@ -781,6 +801,7 @@ final class LiveTVStreamPlayer {
             liveStatus = .tuning
         case .stopped(let trouble):
             clearPicture()
+            releaseScreen()
             livePhase = .failed
             liveStatus = .stopped(trouble)
         case .ready, .waiting:
@@ -810,7 +831,7 @@ final class LiveTVStreamPlayer {
     }
 
     /// The picture cannot go on by itself.
-    private func breakOff(notReached: Bool = false) {
+    private func breakOff() {
         stalledSince = .distantPast
         if wasJustFoundPaused {
             // The pause was this failure. A later one leaves the pause alone.
@@ -818,7 +839,7 @@ final class LiveTVStreamPlayer {
             livePaused = false
             live.isPaused = false
         }
-        live.pictureStopped(failed: true, notReached: notReached)
+        live.pictureStopped(failed: true, notReached: wasNotReached)
         refresh()
     }
 
@@ -883,15 +904,16 @@ final class LiveTVStreamPlayer {
             sayRestarted(tooLong: found == .pausedTooLong)
         } else {
             resumed = ended.map { (scheduler.now, scheduler.now.timeIntervalSince($0.at)) }
+            if direct?.timeline != nil { measureRewind() }
             if let resumed, let ended, let held = ended.rewind,
-               held.isLost(after: resumed.at.timeIntervalSince(ended.placed)) {
+               isLost(held, after: resumed.at.timeIntervalSince(ended.placed)) {
                 notice = LiveTVMessage(title: .tvLivePausedPastWindow)
                 seek(to: rewind?.earliest ?? 0)
             } else if rewind == nil, direct == nil {
                 // Nothing was kept meanwhile: go on where the channel is.
                 player.seek(to: .positiveInfinity)
             }
-            if let direct, let load, rewind == nil, loadPlayed {
+            if let direct, let load, !keepsRewind, loadPlayed {
                 loadPlayed = false
                 direct.open(load.url, window: 0, plays: true, switchesScreen: false)
             } else if let direct {
@@ -901,6 +923,12 @@ final class LiveTVStreamPlayer {
             }
         }
         refresh()
+    }
+
+    /// What this device keeps can be less than the window, when space runs out.
+    private func isLost(_ held: LiveTVRewind, after pause: TimeInterval) -> Bool {
+        guard direct?.timeline != nil, let rewind else { return held.isLost(after: pause) }
+        return held.position < rewind.start
     }
 
     /// The stream ended in a pause: the channel comes back at live.
@@ -937,9 +965,11 @@ final class LiveTVStreamPlayer {
         let atLive = next.position >= next.live
         if let direct {
             let sought = load
+            seeks += 1
+            let seek = seeks
             Task {
                 await direct.seek(to: next.position)
-                if atLive, load == sought, !livePaused { isMoved = false }
+                if atLive, seek == seeks, load == sought, !livePaused { isMoved = false }
             }
             return
         }
@@ -972,7 +1002,13 @@ final class LiveTVStreamPlayer {
         if !isMoved { undisturbed = (now, position) }
         let live = min(range.upperBound, isMoved ? undisturbedNow ?? position : position)
         var next = LiveTVRewind(start: min(range.lowerBound, live), live: live, position: position, length: Double(window))
-        if direct != nil { next.room = LiveTVRewind.room(kept: range.upperBound - range.lowerBound, of: next.length) }
+        if direct != nil {
+            // The server can shorten the window while the channel plays.
+            next.start = max(next.start, live - next.length)
+            let from = keptFrom ?? range.lowerBound
+            keptFrom = from
+            next.room = LiveTVRewind.room(kept: range.upperBound - next.start, of: next.length, dropped: range.lowerBound - from)
+        }
         set(next)
     }
 

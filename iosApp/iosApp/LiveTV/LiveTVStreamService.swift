@@ -123,7 +123,8 @@ struct LiveTVStreamService {
     /// the old one's connection at once and keeps it for nobody.
     var release: ((_ id: String) async throws -> Void)?
     var reportsStalls: @MainActor () -> Bool = { false }
-    var forms: @MainActor () -> LiveTVForms = { LiveTVForms() }
+    /// `lastResort`: the server has the channel in no other form.
+    var forms: @MainActor (_ lastResort: Bool) -> LiveTVForms = { _ in LiveTVForms() }
 
     /// Names this app's one live player, so that a new start cancels the
     /// unfinished one before it.
@@ -167,6 +168,6 @@ struct LiveTVStreamService {
             try await session("POST", "sessions/\(try api.catalogPathSegment(id))/heartbeat",
                               body: JSONEncoder().encode(beat))
         }, stop: { try await end($0) }, release: { try await end($0, query: ["release": "true"]) },
-           reportsStalls: { LiveTVFeatureStore.shared.reportsStalls }, forms: LiveTVForms.now)
+           reportsStalls: { LiveTVFeatureStore.shared.reportsStalls }, forms: LiveTVForms.now(lastResort:))
     }
 }

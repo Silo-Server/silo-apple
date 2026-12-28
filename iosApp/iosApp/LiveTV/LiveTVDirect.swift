@@ -21,9 +21,10 @@ struct LiveTVDirect: Equatable {
     }
 
     /// Nil for a server without it, on an AirPlay receiver, and under a
-    /// bitrate limit, which nothing but a conversion can meet.
-    @MainActor static func now(hevc: LiveTVHEVC?) -> LiveTVDirect? {
-        guard LiveTVFeatureStore.shared.takesDirect, !LiveTVAirPlay.isOn, PlayerSettings.shared.liveBitrateLimit == nil
+    /// bitrate limit, which nothing but a conversion can meet. `lastResort`:
+    /// there is no playlist, so a receiver gets the sound alone.
+    @MainActor static func now(hevc: LiveTVHEVC?, lastResort: Bool = false) -> LiveTVDirect? {
+        guard LiveTVFeatureStore.shared.takesDirect, lastResort || !LiveTVAirPlay.isOn, PlayerSettings.shared.liveBitrateLimit == nil
         else { return nil }
         return LiveTVDirect(videoCodecs: ["h264", "mpeg2video"] + (hevc == nil ? [] : ["hevc"]),
                             dynamicRanges: hevc != nil && ApplePlaybackHDRAvailability.probe().hdrPlaybackEligible ? ["hdr10", "hlg"] : [])
@@ -43,9 +44,9 @@ struct LiveTVForms: Equatable {
 
     /// Asked at each start: the screen, the sound output and the connection
     /// can have changed.
-    @MainActor static func now() -> LiveTVForms {
+    @MainActor static func now(lastResort: Bool) -> LiveTVForms {
         let hevc = LiveTVHEVC.now()
-        return LiveTVForms(hevc: hevc, direct: .now(hevc: hevc))
+        return LiveTVForms(hevc: hevc, direct: .now(hevc: hevc, lastResort: lastResort))
     }
 }
 
@@ -67,7 +68,8 @@ enum LiveTVAirPlay {
         ports.contains(.airPlay) && !isMirrored
     }
 
-    /// True for a screen recording too.
+    /// True for a screen recording too, which then keeps the picture here when
+    /// a receiver is chosen.
     @MainActor private static var isMirrored: Bool {
         UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
