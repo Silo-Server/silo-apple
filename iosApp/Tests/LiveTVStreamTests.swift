@@ -246,7 +246,7 @@ final class LiveTVStreamTests: XCTestCase {
             store.stepChannel(1)
             try await waitUntil { lineup != nil }
 
-            if leaves { store.stream.expanded = false } else { scheduler.sleep(for: LiveTVStore.stepPatience) }
+            if leaves { store.stream.stop() } else { scheduler.sleep(for: LiveTVStore.stepPatience) }
             lineup?.resume()
             try await waitUntil { store.lineupIsComplete }
             XCTAssertEqual(store.stream.channel?.id, leaves ? nil : "40", "The player must not come back by itself")
@@ -366,7 +366,9 @@ final class LiveTVStreamTests: XCTestCase {
             XCTAssertEqual(stream.channel?.id, "two")
             if answers { stream.coverDismissed() } else { scheduler.advance(by: LiveTVStreamPlayer.coverLimit) }
             XCTAssertTrue(stream.expanded, "Also when nobody says that it closed")
-            XCTAssertEqual(stream.channel?.id, "two")
+            XCTAssertFalse(stream.coverPresented, "Nothing keeps a film away")
+            stream.expanded = false
+            XCTAssertEqual(stream.channel?.id, "two", "Also when it says so after the closing")
 
             stream.coverAppeared()
             stream.expanded = false
@@ -399,6 +401,7 @@ final class LiveTVStreamTests: XCTestCase {
             two.mode = "live"
             stream.tune(one)
             XCTAssertTrue(stream.expanded)
+            stream.coverAppeared()
             try await waitUntil { whileOpening ? starting != nil : scheduler.hasTimer(after: LiveTVStreamController.poll) }
 
             stream.expanded = false
@@ -408,6 +411,7 @@ final class LiveTVStreamTests: XCTestCase {
             XCTAssertFalse(stream.isOpen)
             XCTAssertTrue(stream.blocksLibraryPlayer)
             stream.expanded = false // Cover dismissal write-back.
+            stream.coverDismissed()
 
             stream.tune(two)
             if whileOpening {
@@ -662,6 +666,15 @@ final class LiveTVStreamTests: XCTestCase {
         store.resumeTVListing(.fullGuide, at: "20")
         try await waitUntil { !asked.isEmpty }
         XCTAssertEqual(asked.first, "20")
+
+        // Also one that no page read so far holds.
+        let later = try await storeOnTheFirstPage()
+        defer { later.reset() }
+        hidden = LiveTVChannel(id: "52", name: "Station 52", listed: false)
+        hidden.mode = "live"
+        later.stream.tune(hidden, store: later)
+        later.resumeTVListing(.onNow, at: "52")
+        try await waitUntil { later.channelBrowserItems(search: "")?.contains { $0.id == "52" } == true }
     }
     #endif
 

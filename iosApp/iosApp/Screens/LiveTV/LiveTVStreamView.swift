@@ -84,8 +84,7 @@ struct LiveTVStreamPresentation: ViewModifier {
         content
             .fullScreenCover(isPresented: $stream.expanded, onDismiss: {
                 stream.coverDismissed()
-                // Not when the next channel opens its player now.
-                if !stream.expanded { onReturn() }
+                onReturn()
             }) {
                 LiveTVStreamView(store: store)
                     .onAppear { stream.coverAppeared() }

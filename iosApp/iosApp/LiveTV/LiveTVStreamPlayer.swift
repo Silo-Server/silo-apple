@@ -57,16 +57,17 @@ final class LiveTVStreamPlayer {
     /// The player of a channel that ended is still on its way out.
     private var coverCloses = false
     @ObservationIgnored private var coverTimer: LiveTVTimer?
-    /// Far longer than it takes, so that a lost answer can't keep the next player away.
+    /// Far longer than it takes. A page that left can't say that its player
+    /// closed, which would keep the next one and a film away.
     static let coverLimit: TimeInterval = 5
 
     /// A channel is on only in the full screen player. Closing that for the
-    /// guide ends the channel. SwiftUI also says false once a player has
-    /// closed, when the next channel can be on already. That one waits for a
-    /// player of its own.
+    /// guide ends the channel. SwiftUI can also say false around the end of a
+    /// closing, when the next channel is on already. Only a player on screen
+    /// that isn't closing can end one, and the next waits for its own.
     var expanded: Bool {
         get { channel != nil && !coverCloses }
-        set { if !newValue, !coverCloses { stop() } }
+        set { if !newValue, coverPresented, !coverCloses { stop() } }
     }
 
     func coverAppeared() {
@@ -75,20 +76,16 @@ final class LiveTVStreamPlayer {
     }
 
     func coverDismissed() {
+        coverTimer?.cancel()
+        coverTimer = nil
         coverPresented = false
-        coverClosed()
+        coverCloses = false
     }
 
     private func closeCover() {
         coverCloses = true
         coverTimer?.cancel()
-        coverTimer = scheduler.schedule(after: Self.coverLimit) { [weak self] in self?.coverClosed() }
-    }
-
-    private func coverClosed() {
-        coverTimer?.cancel()
-        coverTimer = nil
-        coverCloses = false
+        coverTimer = scheduler.schedule(after: Self.coverLimit) { [weak self] in self?.coverDismissed() }
     }
 
     /// The channel that was on before the last stop, for the way back to it.

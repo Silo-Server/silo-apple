@@ -368,12 +368,11 @@ final class LiveTVStore {
         shownView = view
         guard (view == .onNow ? onNowLoad : guideLoad) != .loading else { return }
         // A channel the profile hid from its lists is in none of them.
-        // What was on can be older than the lists, so a row they hold counts.
-        let known = [stream.channel, stream.lastChannel].compactMap { $0 }.first { $0.id == channelID }
-        let isHidden = known.map {
-            !$0.listed && onNow?.item(for: $0.id) == nil && guide?.row(for: $0.id) == nil
-        } ?? false
-        let wanted = isHidden ? nil : channelID
+        // What was on is as old as its start, so ask what was read since first.
+        let known = channelID.flatMap { id in
+            channel(id) ?? watchedChannel(id) ?? [stream.channel, stream.lastChannel].compactMap { $0 }.first { $0.id == id }
+        }
+        let wanted = known?.listed == false ? nil : channelID
         switch view {
         case .onNow:
             let missing = wanted.flatMap { onNow?.item(for: $0) == nil ? $0 : nil }
