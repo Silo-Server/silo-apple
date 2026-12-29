@@ -5,7 +5,8 @@ import Foundation
 import UIKit
 #endif
 
-/// One player for the guide, the channel drawer and the full screen picture.
+/// One player for the channel drawer, the full screen picture and, on iPhone
+/// and iPad, the small one.
 /// Only an explicit selection starts a session. Focus never calls the tuner.
 @MainActor
 @Observable
@@ -48,33 +49,47 @@ final class LiveTVStreamPlayer {
     private var liveCanSeek = false
     private var liveBehindLive = false
     #if os(tvOS)
-    /// Back from the player docks it. Choosing Guide instead makes the
-    /// schedule a temporary detour with a return to the same stream.
-    enum Presentation { case docked, fullscreen, guide }
-    private(set) var presentation: Presentation = .docked
     // A phone title uses the root player cover. Wait for the guide's
     // cover dismissal and the old server slot to finish independently.
-    var coverPresented = false
+    private(set) var coverPresented = false
     private var pendingRetirements = 0
     var blocksLibraryPlayer: Bool { coverPresented || pendingRetirements > 0 }
+    /// The player of a channel that ended is still on its way out.
+    private var coverCloses = false
+    @ObservationIgnored private var coverTimer: LiveTVTimer?
+    /// Far longer than it takes. A page that left can't say that its player
+    /// closed, which would keep the next one and a film away.
+    static let coverLimit: TimeInterval = 5
 
+    /// A channel is on only in the full screen player. Closing that for the
+    /// guide ends the channel. SwiftUI can also say false around the end of a
+    /// closing, when the next channel is on already. Only a player on screen
+    /// that isn't closing can end one, and the next waits for its own.
     var expanded: Bool {
-        get { presentation == .fullscreen }
-        set {
-            // Dismissing the cover can write false back after Guide has
-            // already collapsed it. Only act on a visibility change.
-            if newValue != expanded { presentation = newValue ? .fullscreen : .docked }
-        }
+        get { channel != nil && !coverCloses }
+        set { if !newValue, coverPresented, !coverCloses { stop() } }
     }
 
-    func openGuide() {
-        guard expanded, channel != nil else { return }
-        presentation = .guide
+    func coverAppeared() {
+        coverPresented = true
+        if channel == nil { closeCover() }
     }
 
-    func leaveGuide() {
-        if presentation == .guide { presentation = .docked }
+    func coverDismissed() {
+        coverTimer?.cancel()
+        coverTimer = nil
+        coverPresented = false
+        coverCloses = false
     }
+
+    private func closeCover() {
+        coverCloses = true
+        coverTimer?.cancel()
+        coverTimer = scheduler.schedule(after: Self.coverLimit) { [weak self] in self?.coverDismissed() }
+    }
+
+    /// The channel that was on before the last stop, for the way back to it.
+    private(set) var lastChannel: LiveTVChannel?
     #else
     var expanded = false
     /// The full player is on screen.
@@ -330,7 +345,9 @@ final class LiveTVStreamPlayer {
     func tune(_ next: LiveTVChannel, store: LiveTVStore? = nil) {
         // A late retry or picker action can arrive as the room takes over.
         guard profileSwitches == 0, !WatchPartySession.shared.isEngaged else { return }
+        #if os(iOS)
         expanded = true
+        #endif
         if channel?.id == next.id, channel?.isLive == next.isLive, phase != .failed { return }
         begin(next, store: store ?? .shared)
     }
@@ -1102,15 +1119,17 @@ final class LiveTVStreamPlayer {
 
     func stop() {
         guard channel != nil else { return }
+        #if os(tvOS)
+        lastChannel = channel
+        if coverPresented { closeCover() }
+        #endif
         retire()
         channel = nil
         if followsStore {
             followsStore = false
             store?.deactivate()
         }
-        #if os(tvOS)
-        presentation = .docked
-        #else
+        #if os(iOS)
         expanded = false
         isAway = false
         #endif
@@ -1140,6 +1159,9 @@ final class LiveTVStreamPlayer {
         lineupRevision = nil
         stop()
         recent = []
+        #if os(tvOS)
+        lastChannel = nil
+        #endif
     }
 }
 #endif

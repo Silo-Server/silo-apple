@@ -77,19 +77,17 @@ private struct LiveTVDirectVideo: View {
 #if os(tvOS)
 struct LiveTVStreamPresentation: ViewModifier {
     let store: LiveTVStore
-    var presentingDetails = false
     let onReturn: () -> Void
 
     func body(content: Content) -> some View {
         @Bindable var stream = store.stream
         content
-            .environment(\.tvPlayerPresented, stream.coverPresented)
             .fullScreenCover(isPresented: $stream.expanded, onDismiss: {
-                stream.coverPresented = false
+                stream.coverDismissed()
                 onReturn()
             }) {
                 LiveTVStreamView(store: store)
-                    .onAppear { stream.coverPresented = true }
+                    .onAppear { stream.coverAppeared() }
             }
             .onChange(of: LiveTVFeatureStore.shared.supportsLive) { _, enabled in
                 if !enabled && stream.channel?.isLive == true { stream.reset() }
@@ -98,18 +96,13 @@ struct LiveTVStreamPresentation: ViewModifier {
                 if unavailable { stream.reset() }
             }
             .onChange(of: stream.channel?.id) { _, id in store.watchChannel(id) }
+            // A stop from another device can come between two players.
             .onChange(of: stream.scheduled?.model.remoteDismissToken) { _, token in
-                if token != nil && !stream.expanded { stream.stop() }
-            }
-            .onDisappear {
-                if !stream.expanded && !presentingDetails { stream.stop() }
+                if token != nil { stream.stop() }
             }
     }
 }
 
-private extension EnvironmentValues {
-    @Entry var tvPlayerPresented = false
-}
 #endif
 
 /// One message of the player: what it is doing, or why it stopped.
@@ -159,80 +152,6 @@ struct LiveTVMessageCard: View {
         .accessibilityElement(children: .contain)
     }
 }
-
-#if os(tvOS)
-struct LiveTVDock: View {
-    @Environment(\.tvPlayerPresented) private var playerPresented
-    let store: LiveTVStore
-    var large = false
-    enum Target: Hashable { case expand, close }
-    let focus: FocusState<Target?>.Binding
-    private var stream: LiveTVStreamPlayer { store.stream }
-
-    var body: some View {
-        if let channel = stream.channel {
-            let highlighted = focus.wrappedValue == .expand
-            let shape = RoundedRectangle(cornerRadius: large ? 22 : 16, style: .continuous)
-            HStack(spacing: 22) {
-                Button { stream.expanded = true } label: {
-                    Color.black
-                        .frame(width: large ? 516 : 304, height: large ? 290 : 171)
-                        .overlay {
-                            if !stream.expanded && !playerPresented { LiveTVVideo(stream: stream) }
-                            if stream.phase == .tuning || stream.phase == .reconnecting { ProgressView() }
-                            if stream.phase == .failed {
-                                if let title = stream.status?.title { Text(title).font(.caption) }
-                            }
-                        }
-                        .overlay(alignment: .top) {
-                            // Leave the bottom of the picture for captions.
-                            // The station name may truncate before the expand icon.
-                            HStack(alignment: .top, spacing: 8) {
-                                Label(channel.displayName, systemImage: stream.paused ? "pause.fill" : "waveform")
-                                    .font(.system(size: 20, weight: .semibold))
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.8)
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 6)
-                                    .background(.black.opacity(0.72), in: Capsule())
-                                Spacer(minLength: 0)
-                                // Play/Pause leads back here from anywhere on
-                                // the page. The small picture has no room for
-                                // the word beside the station name.
-                                HStack(spacing: 8) {
-                                    Image(systemName: "playpause.fill")
-                                    if large {
-                                        Text(.webPlayerControlsFullscreen).lineLimit(1).fixedSize()
-                                    } else {
-                                        Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                    }
-                                }
-                                    .font(.system(size: large ? 22 : 18, weight: .bold))
-                                    .foregroundStyle(highlighted ? Color.black : .white)
-                                    .padding(.horizontal, large ? 16 : 12)
-                                    .frame(height: large ? 50 : 40)
-                                    .background(highlighted ? Color.white : .black.opacity(0.72), in: Capsule())
-                                    .accessibilityHidden(true)
-                            }
-                            .padding(10)
-                        }
-                        .clipShape(shape)
-                        .overlay { shape.strokeBorder(highlighted ? .white : .white.opacity(0.18), lineWidth: highlighted ? 6 : 1) }
-                        .scaleEffect(highlighted ? 1.035 : 1)
-                }
-                .buttonStyle(.siloFlat)
-                .focused(focus, equals: .expand)
-                .accessibilityLabel(Text(.tvChannelWatch(channel.displayName)))
-                Button { stream.stop() } label: { Image(systemName: "xmark") }
-                    .buttonBorderShape(.circle)
-                    .focused(focus, equals: .close)
-                    .accessibilityLabel(Text(.playerAudioClose))
-            }
-        }
-    }
-}
-#endif
 
 struct LiveTVStreamView: View {
     let store: LiveTVStore
@@ -344,7 +263,7 @@ struct LiveTVStreamView: View {
                 .modifier(LiveTVChannelsLayout(
                     store: store, channelID: channel.id, presented: $drawer, select: select
                 ))
-                .onExitCommand { if drawer { drawer = false } else { stream.expanded = false } }
+                .onExitCommand { if drawer { drawer = false } else { stream.stop() } }
             } else {
                 fullScreen()
                     .onExitCommand(perform: back)
@@ -474,7 +393,7 @@ struct LiveTVStreamView: View {
         } else if takesFocus, stream.phase == .playing, !stream.paused {
             hideControls()
         } else {
-            stream.expanded = false
+            stream.stop()
         }
     }
 

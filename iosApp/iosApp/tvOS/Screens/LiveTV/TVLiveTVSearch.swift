@@ -5,13 +5,12 @@ struct TVLiveTVCardFace: View {
     let card: LiveTVOnNowCard
     let format: LiveTVFormat
     let now: Date
-    let playing: Bool
     @Environment(\.isFocused) private var isFocused
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
         LiveTVOnNowTile(card: card, format: format, now: now,
-                        playing: playing, focused: isFocused)
+                        playing: false, focused: isFocused)
             .padding(8)
             .background(isFocused ? Color.white : .clear, in: shape)
             .scaleEffect(isFocused ? 1.035 : 1)
@@ -264,8 +263,7 @@ struct TVLiveTVSearch: View {
     private func watchCard(_ item: LiveTVOnNowItem, now: Date) -> some View {
         let card = LiveTVOnNowCard(item)
         return Button { choose(.watch(item.channel), everywhere) } label: {
-            TVLiveTVCardFace(card: card, format: store.format(locale: locale), now: now,
-                             playing: store.stream.channel?.id == item.id)
+            TVLiveTVCardFace(card: card, format: store.format(locale: locale), now: now)
         }
         .accessibilityHint(Text(card.state == .nothingOn && !card.channel.isLive
             ? .tvPlayerNothingPlayingBody : .tvChannelWatch(card.channel.displayName)))

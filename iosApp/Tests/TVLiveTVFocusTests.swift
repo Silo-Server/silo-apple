@@ -367,76 +367,105 @@ final class TVLiveTVFocusTests: XCTestCase {
         }
     }
 
-    /// Closed there or stopped from another device, with focus on the picture
-    /// or in the list. On Now also goes from three columns to four.
-    func testStoppingTheSmallPlayerReturnsToTheViewersPlace() async throws {
-        for (view, onPicture) in [(LiveTVGuideViewChoice.fullGuide, true), (.onNow, true), (.onNow, false)] {
+    /// Back and the Guide button close the channel. Focus goes to it, also when
+    /// it is not the one the viewer opened, near it or far down the lineup.
+    func testLeavingThePlayerReturnsToTheChannelThatWasOn() async throws {
+        let remembered = LiveTVGuideViewChoice.remembered()
+        defer { remembered.remember() }
+        for (view, last, withGuideButton) in [(LiveTVGuideViewChoice.fullGuide, 30, false), (.fullGuide, 33, false), (.onNow, 33, false),
+                                              (.onNow, 1700, false), (.fullGuide, 33, true), (.onNow, 33, true)] {
+            let place = "\(view), channel \(last), Guide button: \(withGuideButton)"
             let store = makeStore()
             defer { store.reset() }
             store.selectTVView(view)
             store.tvPlace = TVLiveTVListingEntry(previousID: "c30", position: 30)
-            var playing = lineup[2]
-            playing.mode = "live"
-            store.stream.tune(playing, store: store)
-            store.stream.expanded = false
             try show(Guide(store: store, shell: shell))
-            try await wait("The list opens where the viewer left") { self.focusFrame != nil && store.tvPlace?.previousID == "c30" }
+            try await wait("\(place): the list opens") { self.focusFrame != nil && store.tvPlace?.previousID == "c30" }
             try await Task.sleep(for: .milliseconds(900))
-            let place = try XCTUnwrap(focusFrame)
-            if onPicture {
-                try await moveFocus(to: XCTUnwrap(targets.first {
-                    $0.frame.minX > 1000 && $0.frame.minY < 500 && abs($0.frame.width / $0.frame.height - 16 / 9) < 0.05
-                }))
-                XCTAssertEqual(store.tvPlace?.previousID, "c30")
+            for index in Set([30, last]).sorted() {
+                var channel = lineup[index]
+                channel.mode = "live"
+                store.stream.tune(channel, store: store)
+                try await wait("\(place): the player opens") { store.stream.coverPresented && store.returnChannelID == channel.id }
             }
+            try await Task.sleep(for: .milliseconds(900))
 
-            store.stream.stop()
-            try await Task.sleep(for: .milliseconds(1200))
-            XCTAssertEqual(store.tvPlace?.previousID, "c30", "\(view)")
-            let after = try XCTUnwrap(focusFrame)
-            if view == .fullGuide { XCTAssertEqual(after.midY, place.midY, accuracy: 4, "The guide stays where it was") }
-            XCTAssertGreaterThan(after.midY, 400, "\(view): a channel, not a control above the list")
-            if view == .onNow {
+            if withGuideButton { store.requestFullGuide(channelID: "c\(last)") } else { store.stream.expanded = false }
+            XCTAssertNil(store.stream.channel, place)
+            try await wait("\(place): the player closes") { !store.stream.coverPresented }
+            try await wait("\(place): focus is on its channel") { store.tvPlace?.previousID == "c\(last)" }
+            try await Task.sleep(for: .milliseconds(900))
+            XCTAssertEqual(store.tvPlace?.previousID, "c\(last)", place)
+            XCTAssertEqual(store.tvGuideView, withGuideButton ? .fullGuide : view, place)
+            XCTAssertNil(store.stream.channel, place)
+            XCTAssertGreaterThan(try XCTUnwrap(focusFrame, place).midY, 300, "\(place): a channel, not a control above the list")
+            // Far down, earlier rows arrive above the card meanwhile.
+            if store.tvGuideView == .onNow, last == 33 {
                 try await moveFocus(right: 1)
-                XCTAssertEqual(store.tvPlace?.previousID, "c31", "The page still hears where focus goes")
+                XCTAssertEqual(store.tvPlace?.previousID, "c\(last + 1)", "The page still hears where focus goes")
             }
+            window?.isHidden = true
         }
     }
 
-    /// The picture is beside the controls, no row of its own. It takes no room
-    /// they need, with live channels or without.
-    func testTheSmallPlayerIsTheLastControlOfTheRow() async throws {
-        for (view, live) in [(LiveTVGuideViewChoice.fullGuide, true), (.onNow, true), (.fullGuide, false), (.onNow, false)] {
-            let place = "\(view), live channels: \(live)"
-            let store = makeStore(live: live)
+    /// A phone can start one while the player still closes for the last.
+    func testAChannelStartedWhileThePlayerClosesStaysOn() async throws {
+        for delay in [0, 100, 200, 300, 400, 500, 700] {
+            let store = makeStore()
             defer { store.reset() }
-            store.selectTVView(view)
-            try show(Guide(store: store, shell: shell).ignoresSafeArea())
-            try await wait("\(place) opens in its list") { store.tvPlace != nil && self.focusFrame != nil }
+            store.selectTVView(.fullGuide)
+            try show(Guide(store: store, shell: shell))
+            try await wait("The guide opens") { self.focusFrame != nil && store.tvPlace != nil }
+            var one = lineup[2], two = lineup[3]
+            one.mode = "live"
+            two.mode = "live"
+            store.stream.tune(one, store: store)
+            try await wait("The player opens") { store.stream.coverPresented }
             try await Task.sleep(for: .milliseconds(900))
-            func lastControl(before edge: CGFloat) -> CGRect? {
-                let row: [CGRect] = targets.map(\.frame).filter { $0.height < 80 && $0.minY < 200 && $0.minX < edge }
-                return row.max { $0.maxX < $1.maxX }
-            }
-            let alone = try XCTUnwrap(lastControl(before: 1920), place)
 
-            var playing = lineup[2]
-            if live { playing.mode = "live" }
-            store.stream.tune(playing, store: store)
+            store.stream.stop()
+            try await Task.sleep(for: .milliseconds(delay))
+            store.stream.tune(two, store: store)
+            // The old player goes, then the new one comes.
+            try await Task.sleep(for: .milliseconds(2500))
+            XCTAssertEqual(store.stream.channel?.id, two.id, "\(delay) ms")
+            XCTAssertTrue(store.stream.coverPresented, "\(delay) ms: its player is on screen")
+            XCTAssertNotNil(window?.rootViewController?.presentedViewController, "\(delay) ms")
             store.stream.expanded = false
-            try await Task.sleep(for: .milliseconds(900))
-            let frames: [CGRect] = targets.map(\.frame)
-            let found: CGRect? = frames.first { (frame: CGRect) -> Bool in
-                let ratio: CGFloat = frame.width / frame.height
-                return frame.minX > 1000 && frame.minY < 500 && abs(ratio - 16 / 9) < 0.05
-            }
-            let picture = try XCTUnwrap(found, place)
-            let last = try XCTUnwrap(lastControl(before: picture.minX), place)
-            XCTAssertLessThan(last.maxX, picture.minX, "\(place): clear of the picture")
-            XCTAssertEqual(last.width, alone.width, accuracy: 2, "\(place): its label is not cut short")
-            XCTAssertLessThan(picture.minY, last.midY, "\(place): beside the controls, not below them")
-            XCTAssertEqual(frames.map(\.minY).min() ?? 0, last.minY, accuracy: 12, "\(place): the row stays in place")
+            try await wait("\(delay) ms: that one closes too") { !store.stream.coverPresented && store.stream.channel == nil }
+            window?.isHidden = true
         }
+    }
+
+    /// The player of the last channel is gone and the next has none yet, so no player hears it.
+    func testAStopBetweenTwoPlayersEndsAScheduledChannel() async throws {
+        let store = makeStore()
+        defer { store.reset() }
+        store.selectTVView(.fullGuide)
+        try show(Guide(store: store, shell: shell))
+        try await wait("The guide opens") { self.focusFrame != nil && store.tvPlace != nil }
+        var one = lineup[2], two = lineup[3]
+        one.mode = "live"
+        two.mode = "scheduled"
+        store.stream.tune(one, store: store)
+        try await wait("The player opens") { store.stream.coverPresented }
+        try await Task.sleep(for: .milliseconds(900))
+
+        store.stream.stop()
+        store.stream.tune(two, store: store)
+        try await wait("It opens while the last player closes") { store.stream.scheduled != nil }
+        XCTAssertTrue(store.stream.coverPresented)
+        let model = try XCTUnwrap(store.stream.scheduled?.model)
+        let gone = expectation(description: "The last player is gone")
+        withObservationTracking { _ = store.stream.coverPresented } onChange: {
+            MainActor.assumeIsolated {
+                model.remoteDismissToken = UUID()
+                gone.fulfill()
+            }
+        }
+        await fulfillment(of: [gone], timeout: 6)
+        try await wait("The channel ends") { store.stream.channel == nil }
+        try await wait("No player stays") { !store.stream.coverPresented }
     }
 
     func testTheNextChannelIsEnteredAtTheTimeTheViewerIsAt() async throws {

@@ -187,7 +187,6 @@ final class LiveTVStore {
         homeDestination = nil
         returnChannelID = nil
         #if os(tvOS)
-        stream.leaveGuide()
         tvPanel = nil
         tvGuideView = .onNow
         #endif
@@ -214,8 +213,10 @@ final class LiveTVStore {
         returnChannelID = channelID
         fullGuideRequests &+= 1
         #if os(tvOS)
-        stream.openGuide()
+        stream.stop()
         tvGuideView = .fullGuide
+        // On the channel, at now, wherever the viewer opened it from.
+        tvPlace = nil
         #elseif os(iOS)
         stream.expanded = false
         #endif
@@ -247,7 +248,6 @@ final class LiveTVStore {
     @ObservationIgnored var tvPlace: TVLiveTVListingEntry?
 
     func selectTVView(_ choice: LiveTVGuideViewChoice) {
-        stream.leaveGuide()
         tvPanel = nil
         tvGuideView = choice
         choice.remember()
@@ -309,7 +309,6 @@ final class LiveTVStore {
     /// Opens the guide on a later program a search found. The guide is not
     /// narrowed to the search, so what surrounds the program is there too.
     func showTVProgram(on channelID: String, at date: Date, everywhere: Bool = false) -> TVLiveTVListingEntry {
-        stream.leaveGuide()
         tvPanel = nil
         tvGuideView = .fullGuide
         shownView = .fullGuide
@@ -338,7 +337,6 @@ final class LiveTVStore {
     /// Events can be missed while the guide is off screen.
     func leaveTVGuide() {
         returnChannelID = nil
-        stream.leaveGuide()
         tvGuideView = .remembered()
         tvPanel = nil
         guideStale = windowStart != nil
@@ -370,7 +368,11 @@ final class LiveTVStore {
         shownView = view
         guard (view == .onNow ? onNowLoad : guideLoad) != .loading else { return }
         // A channel the profile hid from its lists is in none of them.
-        let wanted = stream.channel?.id == channelID && stream.channel?.listed == false ? nil : channelID
+        // What was on is as old as its start, so ask what was read since first.
+        let known = channelID.flatMap { id in
+            channel(id) ?? watchedChannel(id) ?? [stream.channel, stream.lastChannel].compactMap { $0 }.first { $0.id == id }
+        }
+        let wanted = known?.listed == false ? nil : channelID
         switch view {
         case .onNow:
             let missing = wanted.flatMap { onNow?.item(for: $0) == nil ? $0 : nil }
@@ -1499,7 +1501,7 @@ final class LiveTVStore {
             lineupLoaded = true
             overlayFavorites(readStarted: sequence)
             #if os(tvOS)
-            if !stream.expanded {
+            if stream.channel == nil {
                 dropWaitingSteps()
             } else if pendingSteps.count != 0 {
                 stepChannel(0)
