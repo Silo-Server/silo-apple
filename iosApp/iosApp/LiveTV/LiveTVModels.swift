@@ -171,6 +171,8 @@ struct LiveTVProgram: Decodable, Hashable, Identifiable, Sendable {
     var isPremiere: Bool? = nil
     var year: Int?
     var categories: [String]?
+    /// What the program is, as the server names it. Read through ``programKind``.
+    var kind: String? = nil
     var description: String?
     @ArtworkURL var imageUrl: String? = nil
     /// The catalog item the slot plays. Carried by a program read, by on-now
@@ -195,6 +197,18 @@ struct LiveTVProgram: Decodable, Hashable, Identifiable, Sendable {
         let mark = mark(at: now)
         return mark == .live ? nil : mark
     }
+}
+
+/// What a program is, for coloring the guide, naming the type and filtering.
+/// A kind this app does not know reads as none.
+enum LiveTVProgramKind: String, CaseIterable, Identifiable, Sendable {
+    case movie, series, sports, news, kids, music, documentary, shopping
+
+    var id: Self { self }
+}
+
+extension LiveTVProgram {
+    var programKind: LiveTVProgramKind? { kind.flatMap(LiveTVProgramKind.init(rawValue:)) }
 }
 
 /// The word beside a program's title.

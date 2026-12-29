@@ -84,9 +84,9 @@ struct LiveTVBrowseButtons: View {
         LiveTVSideButton(
             .tvGuideFilterLabel,
             systemImage: store.filter == .favorites ? "star.fill" : "line.3.horizontal.decrease",
-            isOn: store.filter != .all || store.listing.group != nil
+            isOn: store.filter != .all || store.listing.completeScope != nil
         ) { open(.filters) }
-            .accessibilityValue(Text(verbatim: store.scopeName(locale: locale)))
+            .accessibilityValue(Text(verbatim: store.filterSummary(locale: locale)))
         LiveTVSideButton(.searchTitle, systemImage: "magnifyingglass") { open(.search) }
     }
 }

@@ -34,7 +34,14 @@ struct LiveTVFilters: View {
         #else
         NavigationStack {
             List {
-                if groupSearch.isEmpty { primaryChoices }
+                if groupSearch.isEmpty {
+                    Section {
+                        kindPicker
+                        // Only the guide page has cells to color.
+                        if manageCollections != nil { LiveTVGuideColorPicker(store: store) }
+                    }
+                    primaryChoices
+                }
                 if groupSearch.isEmpty, let manageCollections {
                     Button { manageCollections() } label: {
                         Label(AppLanguage.string(.tvMenuCollectionsDetail, locale: locale), systemImage: "square.stack.3d.up")
@@ -60,6 +67,17 @@ struct LiveTVFilters: View {
         .task { await load() }
         #endif
     }
+
+    #if os(iOS)
+    /// A page of its own: each type stands beside its color in the guide.
+    private var kindPicker: some View {
+        Picker(selection: Binding(get: { store.listing.kind }, set: { store.setKind($0) })) {
+            Text(.webTvTypeFilterAll).tag(nil as LiveTVProgramKind?)
+            ForEach(LiveTVProgramKind.allCases) { LiveTVKindLabel(kind: $0).tag($0 as LiveTVProgramKind?) }
+        } label: { Text(.webTvTypeFilterLabel) }
+        .pickerStyle(.navigationLink)
+    }
+    #endif
 
     @ViewBuilder private var primaryChoices: some View {
         choice(AppLanguage.string(.tvGuideAll, locale: locale), icon: "rectangle.stack", filter: .all)
@@ -259,6 +277,15 @@ extension LiveTVStore {
         case .collection(let id):
             return collections.first { $0.id == id }?.name ?? AppLanguage.string(.tvCollectionsTitle, locale: locale)
         }
+    }
+
+    /// The scope and the kind it is narrowed to. The kind comes first, since
+    /// a long group name is cut at its end.
+    func filterSummary(locale: Locale) -> String {
+        guard let kind = listing.kind else { return scopeName(locale: locale) }
+        let name = AppLanguage.string(kind.name, locale: locale)
+        guard filter != .all || listing.group != nil else { return name }
+        return "\(name) · \(scopeName(locale: locale))" // i18n-ignore: punctuation between two filters
     }
 
 }
@@ -533,7 +560,7 @@ struct LiveTVBrowseBar: View {
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: store.filter == .favorites ? "star.fill" : "line.3.horizontal.decrease")
-                Text(verbatim: store.scopeName(locale: locale)).lineLimit(1)
+                Text(verbatim: store.filterSummary(locale: locale)).lineLimit(1)
                     #if os(tvOS)
                     .minimumScaleFactor(0.8)
                     #endif
@@ -615,6 +642,48 @@ struct LiveTVNoMatches: View {
 }
 #endif
 
+#endif
+
+/// Nothing on air is of the chosen kind.
+struct LiveTVNothingOfKind: View {
+    let store: LiveTVStore
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        let checking = store.isCheckingPrograms
+        EmptyStateView(
+            icon: "tv", title: AppLanguage.string(checking ? store.emptySearchTitle : .webTvTypeFilterEmptyTitle, locale: locale),
+            subtitle: checking ? nil : AppLanguage.string(.webTvTypeFilterEmptyBody, locale: locale)
+        ) {
+            Button(.webTvTypeFilterAll) { store.setKind(nil) }.buttonStyle(.bordered)
+        }
+    }
+}
+
+#if !os(tvOS)
+/// The kinds as a part of another menu.
+struct LiveTVKindMenu: View {
+    let store: LiveTVStore
+
+    var body: some View {
+        Picker(selection: Binding(get: { store.listing.kind }, set: { store.setKind($0) })) {
+            Text(.webTvTypeFilterAll).tag(nil as LiveTVProgramKind?)
+            ForEach(LiveTVProgramKind.allCases) { Text($0.name).tag($0 as LiveTVProgramKind?) }
+        } label: { Text(.webTvTypeFilterLabel) }
+        .pickerStyle(.menu)
+    }
+}
+
+struct LiveTVGuideColorPicker: View {
+    let store: LiveTVStore
+
+    var body: some View {
+        Picker(selection: Binding(get: { store.guideColor }, set: { store.guideColor = $0 })) {
+            ForEach(LiveTVGuideColor.allCases) { Text($0.name).tag($0) }
+        } label: { Text(.webTvGuideColorByLabel) }
+        .pickerStyle(.menu)
+    }
+}
 #endif
 
 struct LiveTVElapsed: View {
@@ -921,7 +990,13 @@ struct LiveTVChannelBrowser: View {
             preparedPagedList = paged
             #endif
         }
-        .onDisappear { store.closeChannelList() }
+        #if !os(tvOS)
+        .onAppear { store.noteKindList(.player, onScreen: true) }
+        #endif
+        .onDisappear {
+            store.noteKindList(.player, onScreen: false)
+            store.closeChannelList()
+        }
     }
 
     private var isFieldOnly: Bool {
@@ -1004,8 +1079,10 @@ struct LiveTVChannelBrowser: View {
                     ForEach(store.collections) { collection in
                         Button { store.setFilter(.collection(collection.id)) } label: { Text(verbatim: collection.name) }
                     }
+                    Divider()
+                    LiveTVKindMenu(store: store)
                 } label: {
-                    Label(store.scopeName(locale: locale), systemImage: store.filter == .favorites ? "star.fill" : "line.3.horizontal.decrease")
+                    Label(store.filterSummary(locale: locale), systemImage: store.filter == .favorites ? "star.fill" : "line.3.horizontal.decrease")
                 }
                 .fixedSize()
                 HStack(spacing: 6) {
@@ -1066,7 +1143,9 @@ struct LiveTVChannelBrowser: View {
                             LiveTVPageEnd(store: store, view: .onNow, count: page.items.count)
                         }
                         #endif
-                        if items.isEmpty {
+                        if items.isEmpty, store.isEmptyOfKind, localSearch.isEmpty {
+                            LiveTVNothingOfKind(store: store).padding(.vertical, 24)
+                        } else if items.isEmpty {
                             Text(store.emptySearchTitle).font(.headline).multilineTextAlignment(.center).padding()
                             let query = store.usesLiveGuide ? store.listing.search : localSearch
                             Button(query.isEmpty ? LocalizedStringResource.filtersClear : .settingsSearchClear) {
