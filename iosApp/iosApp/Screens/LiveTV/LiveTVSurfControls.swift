@@ -540,7 +540,10 @@ struct LiveTVBrowseBar: View {
                                 zoneCaption(guideZone)
                             }
                             Spacer(minLength: 0)
-                            browseActions(spread: false)
+                            // A name that would be cut short here takes the
+                            // second layout instead.
+                            browseActions(spread: false).fixedSize()
+                            HeaderProfileMenu()
                         }
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: Self.spacing) {
@@ -548,6 +551,7 @@ struct LiveTVBrowseBar: View {
                                 Spacer(minLength: 0)
                                 zoneCaption(guideZone)
                                     .multilineTextAlignment(.trailing)
+                                HeaderProfileMenu()
                             }
                             HStack(spacing: Self.spacing) {
                                 browseActions()

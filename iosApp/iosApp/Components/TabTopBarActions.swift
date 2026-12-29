@@ -303,12 +303,7 @@ private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
     }
 
     private func open(_ tab: AppTab, route: Route) {
-        if UIDevice.current.userInterfaceIdiom == .pad && horizontalSizeClass == .regular && tabBarPlacement != .topBar {
-            router.popToRoot(for: .app(tab))
-            router.activeDestinationID = .app(tab)
-        } else {
-            router.navigate(to: route)
-        }
+        router.openRootPage(tab, route: route, sizeClass: horizontalSizeClass, tabBarPlacement: tabBarPlacement)
     }
 
     private var remoteToolbarControl: some View {
@@ -324,6 +319,59 @@ private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
 #endif
 
 #if os(iOS)
+private extension AppRouter {
+    /// Selects the page's sidebar row on an iPad that shows one, and pushes
+    /// the page everywhere else.
+    func openRootPage(
+        _ tab: AppTab, route: Route,
+        sizeClass: UserInterfaceSizeClass?, tabBarPlacement: TabBarPlacement?
+    ) {
+        if UIDevice.current.userInterfaceIdiom == .pad && sizeClass == .regular && tabBarPlacement != .topBar {
+            popToRoot(for: .app(tab))
+            activeDestinationID = .app(tab)
+        } else {
+            navigate(to: route)
+        }
+    }
+}
+
+/// The toolbar's Profile menu for a root page that hides the navigation bar
+/// and draws its own header.
+struct HeaderProfileMenu: View {
+    @Environment(AppRouter.self) private var router
+    @Environment(\.tabBarPlacement) private var tabBarPlacement
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    private let profileStore = CurrentProfileStore.shared
+
+    var body: some View {
+        ProfileAvatarMenu(
+            profile: profileStore.profile,
+            onOpenSettings: { router.navigate(to: .settings) },
+            onOpenRequests: {
+                router.openRootPage(
+                    .requests, route: .requestsHub,
+                    sizeClass: horizontalSizeClass, tabBarPlacement: tabBarPlacement
+                )
+            },
+            onSignOut: { router.signOutAndReset() }
+        )
+        .labelStyle(.iconOnly)
+        .buttonStyle(CircleStyle())
+        .siloGlass(in: Circle())
+        .task { await profileStore.refresh() }
+    }
+
+    /// The whole circle takes the tap, not only the picture in it.
+    private struct CircleStyle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+                .opacity(configuration.isPressed ? 0.6 : 1)
+        }
+    }
+}
+
 extension EnvironmentValues {
     @Entry var hasCalendarTab = true
 }
@@ -361,9 +409,10 @@ struct ProfileAvatarMenu: View {
     /// Whether the menu has a group above the account's own actions.
     private var showsFeatures: Bool {
         #if os(iOS)
-        if !hasCalendarTab { return true }
-        #endif
+        return !hasCalendarTab || requestsEnabled || showsWatchParty
+        #else
         return requestsEnabled || showsWatchParty || LiveTVFeatureStore.shared.isEnabled
+        #endif
     }
 
     private func menuButton(
@@ -394,18 +443,14 @@ struct ProfileAvatarMenu: View {
 
     @ViewBuilder
     private var featureActions: some View {
-        if LiveTVFeatureStore.shared.isEnabled {
-            menuButton(.tvTitle, systemImage: "tv") {
-                #if os(iOS)
-                router.switchTab(to: .liveTV)
-                #else
-                router.navigate(to: .liveTV)
-                #endif
-            }
-        }
         #if os(iOS)
+        // Live always has its own tab here.
         if !hasCalendarTab {
             menuButton(.topBarCalendar, systemImage: "calendar") { router.navigate(to: .calendar) }
+        }
+        #else
+        if LiveTVFeatureStore.shared.isEnabled {
+            menuButton(.tvTitle, systemImage: "tv") { router.navigate(to: .liveTV) }
         }
         #endif
         if requestsEnabled {
