@@ -1085,7 +1085,7 @@ final class LiveTVStreamTests: XCTestCase {
         XCTAssertNil(rate(0))
     }
 
-    private func directPlayer(_ picture: DirectPictureStub, window: Int, laterWindow: Int? = nil, range: String? = nil) async throws -> LiveTVStreamPlayer {
+    private func directPlayer(_ picture: any LiveTVDirectPicture, window: Int, laterWindow: Int? = nil, range: String? = nil) async throws -> LiveTVStreamPlayer {
         func session(_ id: String, direct: Bool, later: Bool = false) -> LiveTVStreamSession {
             LiveTVStreamSession(
                 id: id, channelId: "live", state: "ready", heartbeatIntervalSeconds: 15,
@@ -1234,6 +1234,26 @@ final class LiveTVStreamTests: XCTestCase {
         picture.open(nobody, window: 0, plays: true, switchesScreen: false)
         XCTAssertEqual(picture.motion, .waiting)
     }
+
+    #if os(iOS)
+    /// The full player closes as the window lifts off. A channel that goes on in
+    /// a playlist then loses the window.
+    func testAChannelThatLosesItsWindowToAPlaylistGetsItsPlayerBack() async throws {
+        let stream = try await directPlayer(LiveTVEnginePicture(), window: 0)
+        defer { stream.reset() }
+        let window = PictureInPictureCoordinator.shared
+        XCTAssertNotNil(stream.direct)
+        window.isStartingFromControl = true
+        window.handleWillStart()
+        window.windowDidLiftOff()
+        XCTAssertTrue(window.isLeavingPlayer && window.ownsEngagedSession(stream))
+        stream.expanded = false
+        stream.live.leaveOutDirect()
+        try await waitUntil { stream.direct == nil && stream.isOpen }
+        XCTAssertTrue(stream.expanded)
+        XCTAssertFalse(window.isEngaged)
+    }
+    #endif
 
     func testAnOvertakenGoToLiveChangesNothing() async throws {
         let picture = DirectPictureStub()

@@ -188,7 +188,7 @@ final class LiveTVStreamPlayer {
         return livePaused || liveBehindLive
     }
 
-    private let live: LiveTVStreamController
+    let live: LiveTVStreamController
     private let scheduler: LiveTVScheduler
     private var lineupRevision: String?
     private var generation = 0
