@@ -17,8 +17,8 @@ struct SubtitleAppearancePreview: View {
     var showsBackdrop: Bool = true
     /// Where the sample goes, instead of the appearance's own preset.
     var placement: SubtitlePlacement?
-    /// Learns where the player would draw a line, for steppers beside the
-    /// preview. The preview shows a preset at that height too.
+    /// Learns where the player would draw the preset, for steppers beside the
+    /// preview.
     var measurement: SubtitleStackMeasurement?
 
     static let sampleLine: LocalizedStringResource = .playerSubtitlesPreviewSample
@@ -52,7 +52,7 @@ struct SubtitleAppearancePreview: View {
         .frame(height: height)
         .background {
             if let measurement {
-                SubtitlePlayerSample(appearance: appearance, placement: shownPlacement, measurement: measurement)
+                SubtitlePlayerSample(appearance: appearance, placement: presetPlacement, measurement: measurement)
             }
         }
         .clipped()
@@ -65,14 +65,20 @@ struct SubtitleAppearancePreview: View {
         placement ?? SubtitlePlacement(preset: appearance.position)
     }
 
+    /// Without the height the text was moved to.
+    private var presetPlacement: SubtitlePlacement {
+        SubtitlePlacement(preset: shownPlacement.preset, place: SubtitlePlace(x: shownPlacement.shift))
+    }
+
     private var placedSample: some View {
         GeometryReader { geometry in
             let bounds = CGRect(origin: .zero, size: geometry.size)
             SubtitleStackLayout(
                 pane: SubtitlePane(preview: bounds),
                 textRect: bounds,
-                placement: measurement?.drawn(shownPlacement) ?? shownPlacement,
-                maxLineWidth: geometry.size.width - 32
+                placement: shownPlacement,
+                maxLineWidth: geometry.size.width - 32,
+                playerPresetHeight: measurement?.height(of: presetPlacement)
             ) {
                 sampleText.subtitleBrightnessDimming(brightnessPercent)
             }

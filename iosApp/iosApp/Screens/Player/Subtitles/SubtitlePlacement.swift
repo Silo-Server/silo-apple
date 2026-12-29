@@ -143,14 +143,33 @@ struct SubtitlePane: Equatable {
 
     /// The top of a stack placed at height `y`.
     func top(height y: Int, stackHeight: CGFloat) -> CGFloat {
-        frame.minY + (1 - CGFloat(y) / 100) * travel(stackHeight)
+        top(height: CGFloat(y), stackHeight: stackHeight)
+    }
+
+    func top(height y: CGFloat, stackHeight: CGFloat) -> CGFloat {
+        frame.minY + (1 - y / 100) * travel(stackHeight)
     }
 
     /// The height at which a stack starts nearest to `top`.
     func height(top: CGFloat, stackHeight: CGFloat) -> Int {
+        SubtitlePlace.clampedY(Int(exactHeight(top: top, stackHeight: stackHeight).rounded()))
+    }
+
+    func exactHeight(top: CGFloat, stackHeight: CGFloat) -> CGFloat {
         let travel = travel(stackHeight)
-        guard travel > 0 else { return 0 }
-        return SubtitlePlace.clampedY(Int((100 * (1 - (top - frame.minY) / travel)).rounded()))
+        return travel > 0 ? 100 * (1 - (top - frame.minY) / travel) : 0
+    }
+
+    /// Where a settings preview draws height `y`. A preset is at one height in
+    /// the player and at another in the preview, whose shape and text size
+    /// differ. The heights on either side of it are stretched to meet there,
+    /// so a step from the preset never jumps.
+    static func previewHeight(_ y: Int, playerPreset: Int, previewPreset: CGFloat) -> CGFloat {
+        let y = CGFloat(y), player = CGFloat(playerPreset)
+        guard player > 0, player < 100, previewPreset > 0, previewPreset < 100 else { return y }
+        return y <= player
+            ? y * previewPreset / player
+            : 100 - (100 - y) * (100 - previewPreset) / (100 - player)
     }
 
     func center(shift x: Int) -> CGFloat {

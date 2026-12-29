@@ -46,6 +46,8 @@ struct SubtitleStackLayout: Layout {
     var obstructionLeading: CGFloat = .infinity
     /// Where centred text wraps, when not where it does in the player.
     var maxLineWidth: CGFloat?
+    /// In a settings preview, the height the player has the preset at.
+    var playerPresetHeight: Int?
     var measurement: SubtitleStackMeasurement?
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -145,7 +147,14 @@ struct SubtitleStackLayout: Layout {
         let height = primarySlot + secondaryHeight
 
         let secondaryBelow = placement.preset == .top
-        let free = placement.y.map { pane.top(height: $0, stackHeight: height) } ?? presetTop(stackHeight: height)
+        let presetTop = self.presetTop(stackHeight: height)
+        let free = placement.y.map { y in
+            let shown = playerPresetHeight.map {
+                let previewPreset = pane.exactHeight(top: presetTop, stackHeight: height)
+                return SubtitlePane.previewHeight(y, playerPreset: $0, previewPreset: previewPreset)
+            }
+            return pane.top(height: shown ?? CGFloat(y), stackHeight: height)
+        } ?? presetTop
         let top = max(room.minY, min(free, obstructionTop - height))
         return Arrangement(
             primary: Self.spans(primary, from: secondaryBelow ? top : top + height - primaryHeight, limit: primaryHeight),

@@ -252,6 +252,16 @@ final class SubtitlePlacementTests: XCTestCase {
         }
     }
 
+    /// The numbers every client has to match.
+    func testThePreviewStretchesHeightsAroundThePreset() {
+        for (y, shown) in [(0, 0), (40, 45), (80, 90), (81, 90.5), (90, 95), (100, 100)] as [(Int, CGFloat)] {
+            XCTAssertEqual(SubtitlePane.previewHeight(y, playerPreset: 80, previewPreset: 90), shown, accuracy: 0.001)
+        }
+        for (player, preview) in [(0, 90), (100, 90), (80, 0), (80, 100)] as [(Int, CGFloat)] {
+            XCTAssertEqual(SubtitlePane.previewHeight(40, playerPreset: player, previewPreset: preview), 40)
+        }
+    }
+
     /// The settings preview is narrow on a television, where the sample only
     /// just fits on one line.
     @MainActor

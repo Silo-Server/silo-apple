@@ -2,14 +2,15 @@ import SwiftUI
 
 /// Lays out one line of text as the player would on this screen, out of
 /// sight, so `measurement` holds the player's own height for a preset. The
-/// film is taken to be widescreen, and a phone to stay the way it is held.
+/// film is taken to be widescreen, and the device to be held sideways, as it
+/// is for most films.
 struct SubtitlePlayerSample: View {
     let appearance: SubtitleAppearance
     let placement: SubtitlePlacement
     let measurement: SubtitleStackMeasurement
 
     #if !os(macOS)
-    @State private var screen: WindowGeometry?
+    @State private var screen: ScreenGeometry?
     #endif
 
     var body: some View {
@@ -17,7 +18,7 @@ struct SubtitlePlayerSample: View {
         // Settings has a window of its own, so the player's is not known.
         sample(on: CGSize(width: 1280, height: 720), insets: SubtitleInsets())
         #else
-        WindowGeometryReader { screen = $0 }
+        ScreenGeometryReader { screen = $0 }
             .overlay {
                 if let screen { sample(on: screen) }
             }
@@ -25,7 +26,7 @@ struct SubtitlePlayerSample: View {
     }
 
     #if !os(macOS)
-    private func sample(on screen: WindowGeometry) -> some View {
+    private func sample(on screen: ScreenGeometry) -> some View {
         typealias Surface = PlayerSurfaceLayout<EmptyView, EmptyView>
         let frame = Surface.playingFrame(
             in: screen.size, insets: screen.insets, fitsSafeArea: PlayerSettings.shared.videoGravity == .fit
@@ -55,15 +56,16 @@ struct SubtitlePlayerSample: View {
 }
 
 #if !os(macOS)
-private struct WindowGeometry: Equatable {
+/// The screen held sideways.
+private struct ScreenGeometry: Equatable {
     let size: CGSize
     let insets: EdgeInsets
 }
 
-/// The window's own size and safe area. Settings' bars and columns add to the
-/// safe area SwiftUI reports, and the player has none of them.
-private struct WindowGeometryReader: UIViewRepresentable {
-    let onChange: (WindowGeometry) -> Void
+/// Reads the safe area from the window: Settings' bars and columns add to the
+/// one SwiftUI reports, and the player has none of them.
+private struct ScreenGeometryReader: UIViewRepresentable {
+    let onChange: (ScreenGeometry) -> Void
 
     func makeUIView(context: Context) -> ReaderView { ReaderView() }
 
@@ -73,8 +75,8 @@ private struct WindowGeometryReader: UIViewRepresentable {
     }
 
     final class ReaderView: UIView {
-        var onChange: ((WindowGeometry) -> Void)?
-        private var reported: WindowGeometry?
+        var onChange: ((ScreenGeometry) -> Void)?
+        private var reported: ScreenGeometry?
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
@@ -95,10 +97,13 @@ private struct WindowGeometryReader: UIViewRepresentable {
         func report() {
             DispatchQueue.main.async { [weak self] in
                 guard let self, let window else { return }
-                let insets = window.safeAreaInsets
-                let geometry = WindowGeometry(size: window.bounds.size, insets: EdgeInsets(
-                    top: insets.top, leading: insets.left, bottom: insets.bottom, trailing: insets.right
-                ))
+                let screen = window.screen.bounds.size
+                // Another one than now applies once an upright device is turned.
+                let insets = screen.width > screen.height ? window.safeAreaInsets : .zero
+                let geometry = ScreenGeometry(
+                    size: CGSize(width: max(screen.width, screen.height), height: min(screen.width, screen.height)),
+                    insets: EdgeInsets(top: insets.top, leading: insets.left, bottom: insets.bottom, trailing: insets.right)
+                )
                 guard geometry != reported else { return }
                 reported = geometry
                 onChange?(geometry)

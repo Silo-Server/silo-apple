@@ -120,42 +120,57 @@ final class AetherSubtitleOverlayFillLayoutTests: XCTestCase {
     #endif
 
     /// Settings has no picture, so it works out where the player would draw a
-    /// preset on this screen. A step up there must not lower the text in the
-    /// player, nor a step down raise it.
-    func testSettingsKnowsWhereThePlayerDrawsAPreset() async throws {
+    /// preset on this device held sideways, however it is held now.
+    func testSettingsKnowsWhereThePlayerDrawsAPresetSideways() async throws {
         let screen = try makeTestWindow(frame: .zero).screen.bounds.size
+        let sideways = CGSize(width: max(screen.width, screen.height), height: min(screen.width, screen.height))
         #if os(tvOS)
-        let shapes = [screen]
+        let shapes = [sideways]
         #else
-        // Also the upright shapes of phones and tablets other than this one.
-        let shapes = [screen, CGSize(width: screen.height, height: screen.width),
-                      CGSize(width: 390, height: 844), CGSize(width: 768, height: 1024)]
+        let shapes = [sideways, CGSize(width: sideways.height, height: sideways.width)]
         #endif
-        for shape in shapes {
-            for preset in SubtitlePositionPreset.allCases {
-                let placement = SubtitlePlacement(preset: preset)
-                var appearance = SubtitleAppearance.default
-                appearance.position = preset
-                let playing = try await measuredInThePlayer(placement, on: shape)
+        for preset in SubtitlePositionPreset.allCases {
+            let placement = SubtitlePlacement(preset: preset)
+            let playing = try await measuredInThePlayer(placement, on: sideways)
+            for shape in shapes {
                 let settings = SubtitleStackMeasurement()
-                let window = try host(
-                    SubtitleAppearancePreview(appearance: appearance, placement: placement, measurement: settings)
-                        .frame(width: 350), on: shape
-                )
-                defer { window.isHidden = true; window.rootViewController = nil }
-                try await wait { settings.settled != nil }
                 let name = "\(preset) on \(shape)"
+                let untouched = try await previewText(placement, settings, on: shape)
                 let shown = settings.height(of: placement)
                 XCTAssertEqual(shown, playing.height, name)
-                func top(_ height: Int) -> CGFloat { playing.pane.top(height: height, stackHeight: playing.stackHeight) }
-                if let up = settings.height(steppingTo: shown + 1, from: placement) {
-                    XCTAssertLessThanOrEqual(top(up), playing.top + 0.5, "up, \(name)")
-                }
-                if let down = settings.height(steppingTo: shown - 1, from: placement) {
-                    XCTAssertGreaterThanOrEqual(top(down), playing.top - 0.5, "down, \(name)")
+                XCTAssertEqual(settings.height(steppingTo: shown + 1, from: placement), playing.stepped(up: true), name)
+                XCTAssertEqual(settings.height(steppingTo: shown - 1, from: placement), playing.stepped(up: false), name)
+
+                // The preview is a small widescreen picture with its own
+                // presets, and goes on from there.
+                let own = try await previewText(placement, nil, on: shape)
+                XCTAssertEqual(untouched, own, name)
+                for steps in [3, -3] {
+                    let stepped = SubtitlePlacement(preset: preset, place: SubtitlePlace(y: shown + steps))
+                    let moved = try await previewText(stepped, SubtitleStackMeasurement(), on: shape)
+                    XCTAssertTrue((1...8).contains((untouched.minY - moved.minY) * CGFloat(steps.signum())), "\(steps), \(name)")
                 }
             }
         }
+    }
+
+    /// Where the settings preview draws its sample, once the player's height
+    /// for it is known.
+    private func previewText(
+        _ placement: SubtitlePlacement, _ measurement: SubtitleStackMeasurement?, on shape: CGSize
+    ) async throws -> CGRect {
+        var appearance = SubtitleAppearance.default
+        appearance.position = placement.preset
+        let window = try host(
+            Color.black.ignoresSafeArea().overlay {
+                SubtitleAppearancePreview(
+                    appearance: appearance, showsBackdrop: false, placement: placement, measurement: measurement
+                ).frame(width: 350)
+            }, on: shape
+        )
+        defer { window.isHidden = true; window.rootViewController = nil }
+        try await wait { (measurement == nil || measurement?.settled != nil) && lightPixelBounds(in: window) != nil }
+        return try XCTUnwrap(lightPixelBounds(in: window)).bounds
     }
 
     /// The player's own surface with the bundled widescreen film.
@@ -171,7 +186,7 @@ final class AetherSubtitleOverlayFillLayoutTests: XCTestCase {
                 SurfaceWithSubtitles(
                     controller: controller, liveCues: liveCues, preset: placement.preset, measurement: measurement
                 )
-            } content: { Color.black }, on: shape
+            } content: { Color.black }, on: shape, safeArea: Self.sidewaysSafeArea
         )
         defer { window.isHidden = true; window.rootViewController = nil }
         let video = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "v3_h264_aac", withExtension: "mp4"))
@@ -185,9 +200,22 @@ final class AetherSubtitleOverlayFillLayoutTests: XCTestCase {
         return try XCTUnwrap(measurement.settled)
     }
 
-    private func host<Content: View>(_ content: Content, on shape: CGSize) throws -> UIWindow {
+    /// What a phone's housing covers when it is held sideways. The test's
+    /// window has the safe area of the way the simulator is held.
+    private static var sidewaysSafeArea: EdgeInsets? {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .phone
+            ? EdgeInsets(top: 0, leading: 59, bottom: 21, trailing: 59) : EdgeInsets(top: 24, leading: 0, bottom: 20, trailing: 0)
+        #else
+        nil
+        #endif
+    }
+
+    private func host<Content: View>(_ content: Content, on shape: CGSize, safeArea: EdgeInsets? = nil) throws -> UIWindow {
         let window = try makeTestWindow(frame: CGRect(origin: .zero, size: shape))
-        window.rootViewController = UIHostingController(rootView: content)
+        let host = UIHostingController(rootView: content.safeAreaPadding(safeArea ?? EdgeInsets()))
+        if safeArea != nil { host.safeAreaRegions = [] }
+        window.rootViewController = host
         window.isHidden = false
         return window
     }
