@@ -437,6 +437,37 @@ final class TVLiveTVFocusTests: XCTestCase {
         }
     }
 
+    /// The player of the last channel is gone and the next has none yet, so no player hears it.
+    func testAStopBetweenTwoPlayersEndsAScheduledChannel() async throws {
+        let store = makeStore()
+        defer { store.reset() }
+        store.selectTVView(.fullGuide)
+        try show(Guide(store: store, shell: shell))
+        try await wait("The guide opens") { self.focusFrame != nil && store.tvPlace != nil }
+        var one = lineup[2], two = lineup[3]
+        one.mode = "live"
+        two.mode = "scheduled"
+        store.stream.tune(one, store: store)
+        try await wait("The player opens") { store.stream.coverPresented }
+        try await Task.sleep(for: .milliseconds(900))
+
+        store.stream.stop()
+        store.stream.tune(two, store: store)
+        try await wait("It opens while the last player closes") { store.stream.scheduled != nil }
+        XCTAssertTrue(store.stream.coverPresented)
+        let model = try XCTUnwrap(store.stream.scheduled?.model)
+        let gone = expectation(description: "The last player is gone")
+        withObservationTracking { _ = store.stream.coverPresented } onChange: {
+            MainActor.assumeIsolated {
+                model.remoteDismissToken = UUID()
+                gone.fulfill()
+            }
+        }
+        await fulfillment(of: [gone], timeout: 6)
+        try await wait("The channel ends") { store.stream.channel == nil }
+        try await wait("No player stays") { !store.stream.coverPresented }
+    }
+
     func testTheNextChannelIsEnteredAtTheTimeTheViewerIsAt() async throws {
         starts = { Array(stride(from: 0, to: 360, by: $0.isMultiple(of: 2) ? 25 : 40)) }
         let store = makeStore()

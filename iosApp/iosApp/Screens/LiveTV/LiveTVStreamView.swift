@@ -96,6 +96,10 @@ struct LiveTVStreamPresentation: ViewModifier {
                 if unavailable { stream.reset() }
             }
             .onChange(of: stream.channel?.id) { _, id in store.watchChannel(id) }
+            // A stop from another device can come between two players.
+            .onChange(of: stream.scheduled?.model.remoteDismissToken) { _, token in
+                if token != nil { stream.stop() }
+            }
     }
 }
 
