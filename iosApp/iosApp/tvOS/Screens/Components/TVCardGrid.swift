@@ -5,14 +5,14 @@ import UIKit
 /// A grid of cards in a page's own scroll view, for as many titles as there
 /// are. The focus system owns the cells, and SwiftUI draws what is in them.
 /// See "The Card Grid" in docs/tvos-focus.md.
-struct TVCardGrid<Content: Equatable, Card: View>: UIViewRepresentable {
+struct TVCardGrid<Content: Equatable>: UIViewRepresentable {
     /// What the cards are drawn from. When it changes, they are laid out and
     /// the ones on screen set up again.
     let content: Content
     /// The title of each card, which keeps its focus as the list changes.
     let ids: () -> [String]
     let metrics: () -> TVCardGridMetrics
-    let card: (Int, TVCardCellState) -> Card
+    let card: (Int, TVCardCellState) -> any View & Equatable
     let actions: (Int) -> TVCardActions
     let onShow: (Int) -> Void
     var onRowVisibilityChange: ((Range<Int>, Bool) -> Void)?
@@ -42,7 +42,7 @@ struct TVCardGrid<Content: Equatable, Card: View>: UIViewRepresentable {
         context.coordinator.update(to: self)
         view.update(
             to: context.coordinator.layout, environment: context.environment,
-            card: { index, state in AnyView(card(index, state)) },
+            card: card,
             actions: actions, onShow: onShow, onRowVisibilityChange: onRowVisibilityChange
         )
         view.setRowAbove(focusedColumn: columnAbove, focus: focusAbove)
@@ -172,12 +172,14 @@ final class TVCardGridView: UIView, UICollectionViewDelegate {
     private var scrolling: NSKeyValueObservation?
     /// Environment values a cell draws from or takes focus by. Cells on screen
     /// are set up again when one changes.
-    private struct Appearance: Equatable {
+    fileprivate struct Appearance: Equatable {
         let isEnabled: Bool
         let locale: Locale
         let layoutDirection: LayoutDirection
         let legibilityWeight: LegibilityWeight?
         let reducesMotion: Bool
+        let scale: CGFloat
+        let loadsArtwork: Bool
 
         init(_ environment: EnvironmentValues) {
             isEnabled = environment.isEnabled && !environment.isTVPageBehindMenu
@@ -185,6 +187,8 @@ final class TVCardGridView: UIView, UICollectionViewDelegate {
             layoutDirection = environment.layoutDirection
             legibilityWeight = environment.legibilityWeight
             reducesMotion = environment.accessibilityReduceMotion
+            scale = environment.displayScale
+            loadsArtwork = environment.tvArtworkLoadingEnabled
         }
     }
 
@@ -194,7 +198,7 @@ final class TVCardGridView: UIView, UICollectionViewDelegate {
     /// Goes up when cells have to be set up again. The ones that wait off
     /// screen are set up as they appear.
     private var revision = 0
-    private var card: (Int, TVCardCellState) -> AnyView = { _, _ in AnyView(EmptyView()) }
+    private var card: (Int, TVCardCellState) -> any View & Equatable = { _, _ in Color.clear }
     private var actions: ((Int) -> TVCardActions)?
     private var isMirrored: Bool { appearance.layoutDirection == .rightToLeft }
     private var onShow: (Int) -> Void = { _ in }
@@ -243,7 +247,7 @@ final class TVCardGridView: UIView, UICollectionViewDelegate {
 
     func update(
         to new: Layout, environment: EnvironmentValues,
-        card: @escaping (Int, TVCardCellState) -> AnyView, actions: @escaping (Int) -> TVCardActions,
+        card: @escaping (Int, TVCardCellState) -> any View & Equatable, actions: @escaping (Int) -> TVCardActions,
         onShow: @escaping (Int) -> Void, onRowVisibilityChange: ((Range<Int>, Bool) -> Void)?
     ) {
         // The page counts the rows by its own columns, so the old ones go first.
@@ -298,7 +302,7 @@ final class TVCardGridView: UIView, UICollectionViewDelegate {
               cell.revision != revision || cell.id != AnyHashable(id) else { return }
         cell.revision = revision
         // Looked up when a button is pressed: the page can have moved on since.
-        cell.show(card(index, cell.state), id: id, environment: environment) { [weak self] in
+        cell.show(card(index, cell.state), id: id, environment: environment, appearance: appearance) { [weak self] in
             guard let self, let index = source.indexPath(for: id)?.item, index < layout.metrics.artwork.count else { return nil }
             return self.actions?(index)
         }
@@ -472,7 +476,9 @@ private final class TVCardCell: UICollectionViewCell {
     private(set) var id: AnyHashable?
     var revision = -1
     private var actions: () -> TVCardActions? = { nil }
-    private var environment = EnvironmentValues()
+    /// What the cell last drew. A new page often leaves it unchanged.
+    private var face: (any Equatable)?
+    private var appearance = TVCardGridView.Appearance(EnvironmentValues())
     /// Opens the menu while Select is held.
     private var hold: Task<Void, Never>?
     /// Play/Pause went down on this card.
@@ -486,11 +492,16 @@ private final class TVCardCell: UICollectionViewCell {
     /// them would move its card off its place.
     override var safeAreaInsets: UIEdgeInsets { .zero }
 
-    func show(_ card: AnyView, id: AnyHashable, environment: EnvironmentValues, actions: @escaping () -> TVCardActions?) {
+    func show<Card: View & Equatable>(
+        _ card: Card, id: AnyHashable, environment: EnvironmentValues, appearance: TVCardGridView.Appearance,
+        actions: @escaping () -> TVCardActions?
+    ) {
         if self.id != id { letGo() }
-        self.id = id
         self.actions = actions
-        self.environment = environment
+        if self.id == id, face as? Card == card, self.appearance == appearance { return }
+        self.id = id
+        face = card
+        self.appearance = appearance
         backgroundConfiguration = .clear()
         contentConfiguration = UIHostingConfiguration {
             Color.clear
@@ -507,6 +518,8 @@ private final class TVCardCell: UICollectionViewCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        face = nil
+        revision = -1
         letGo()
         state.isFocused = false
     }
@@ -601,7 +614,7 @@ private final class TVCardCell: UICollectionViewCell {
         guard let items = actions()?.menu(), !items.isEmpty else { return }
         let id = UUID()
         guard TVCardMenu.present(
-            items, id: id, locale: environment.locale, layoutDirection: environment.layoutDirection,
+            items, id: id, locale: appearance.locale, layoutDirection: appearance.layoutDirection,
             onFocusReturned: { [weak self] in
                 guard let self, menuID == id else { return }
                 menuID = nil
@@ -622,7 +635,7 @@ private final class TVCardCell: UICollectionViewCell {
     override var accessibilityIdentifier: String? { get { actions()?.accessibilityIdentifier } set {} }
     override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
         get {
-            [UIAccessibilityCustomAction(name: AppLanguage.string(.detailMoreOptions, locale: environment.locale)) { [weak self] _ in
+            [UIAccessibilityCustomAction(name: AppLanguage.string(.detailMoreOptions, locale: appearance.locale)) { [weak self] _ in
                 self?.openMenu()
                 return true
             }]
