@@ -39,7 +39,7 @@ struct SubtitleStackLayout: Layout {
     let pane: SubtitlePane
     /// The area text without a stored height is laid out in.
     let textRect: CGRect
-    let placement: SubtitlePlacement
+    var placement: SubtitlePlacement
     /// Text stays above this line while player chrome is up.
     var obstructionTop: CGFloat = .infinity
     /// Low text stays left of this line while a player menu is open.
@@ -56,13 +56,27 @@ struct SubtitleStackLayout: Layout {
         let primary = subviews.filter { $0[RoleKey.self] == .primary }
         let secondary = subviews.filter { $0[RoleKey.self] == .secondary }
         let line = lineSpan
-        func heights(_ group: [LayoutSubview]) -> [CGFloat] {
-            group.map { $0.sizeThatFits(.init(width: line.width, height: nil)).height }
+        func arranged(by layout: Self) -> Arrangement {
+            let width = layout.lineSpan.width
+            func heights(_ group: [LayoutSubview]) -> [CGFloat] {
+                group.map { $0.sizeThatFits(.init(width: width, height: nil)).height }
+            }
+            return layout.arrange(primary: heights(primary), secondary: heights(secondary))
         }
-        let arrangement = arrange(primary: heights(primary), secondary: heights(secondary))
-        measurement?.record(.init(
-            pane: pane, stackHeight: arrangement.movedHeight, top: arrangement.unobstructedTop
-        ))
+        let arrangement = arranged(by: self)
+        if let measurement {
+            var top = arrangement.unobstructedTop
+            var stackHeight = arrangement.movedHeight
+            if !placement.isMoved {
+                // The first step can wrap the lines anew. The stack then grows
+                // or shrinks away from the edge the preset is measured from.
+                var moved = self
+                moved.placement.place.y = placement.height
+                stackHeight = arranged(by: moved).movedHeight
+                if placement.preset != .top { top += arrangement.movedHeight - stackHeight }
+            }
+            measurement.record(.init(pane: pane, stackHeight: stackHeight, top: top))
+        }
 
         var drawn = CGRect.null
         for (subview, span) in zip(secondary + primary, arrangement.secondary + arrangement.primary) {

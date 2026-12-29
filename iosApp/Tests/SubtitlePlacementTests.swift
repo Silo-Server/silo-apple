@@ -261,14 +261,56 @@ final class SubtitlePlacementTests: XCTestCase {
         XCTAssertEqual(CGFloat(moved.count), CGFloat(normal.count), accuracy: 2)
     }
 
+    /// A film narrower than 16:9 wraps a preset's line where moved text does
+    /// not. One zoomed in on a wider screen does the opposite. A step still moves the edge the
+    /// preset is measured from by about one hundredth of the way.
+    @MainActor
+    func testTheFirstStepGoesItsWayWhenItWrapsTheLineAnew() throws {
+        let phone = CGSize(width: 844, height: 390), ultrawide = CGSize(width: 1720, height: 620)
+        for (name, words, player, film) in [
+            ("4:3", 7, phone, CGRect(x: 162, y: 0, width: 520, height: 390)),
+            ("zoomed in", 9, phone, CGRect(origin: .zero, size: phone)),
+            ("ultrawide", 16, ultrawide, CGRect(origin: .zero, size: ultrawide)),
+        ] {
+            let line = Array(repeating: "MMMM", count: words).joined(separator: " ")
+            func rows(_ placement: SubtitlePlacement, _ measurement: SubtitleStackMeasurement?) throws -> ClosedRange<Int> {
+                try drawnRows(SubtitleStackLayout(
+                    pane: SubtitlePane(player: player), textRect: film, placement: placement, measurement: measurement
+                ) {
+                    Text(verbatim: line).font(.system(size: 20, weight: .semibold)).multilineTextAlignment(.center)
+                }.frame(width: player.width, height: player.height))
+            }
+            for preset in SubtitlePositionPreset.allCases {
+                let placement = SubtitlePlacement(preset: preset)
+                let measurement = SubtitleStackMeasurement()
+                let before = try rows(placement, measurement)
+                let shown = try XCTUnwrap(measurement.current).height
+                for direction in [1, -1] {
+                    let height = try XCTUnwrap(measurement.height(steppingTo: shown + direction, from: placement))
+                    let after = try rows(SubtitlePlacement(preset: preset, x: 0, y: height), nil)
+                    XCTAssertGreaterThan(abs(after.count - before.count), 15, "the line wraps anew, \(name)")
+                    let edge = preset == .top ? \ClosedRange<Int>.lowerBound : \.upperBound
+                    let moved = (before[keyPath: edge] - after[keyPath: edge]) * direction
+                    XCTAssertGreaterThan(moved, 0, "\(name), \(preset), \(direction)")
+                    XCTAssertLessThan(CGFloat(moved), player.height * 0.015 + 1, "\(name), \(preset), \(direction)")
+                }
+            }
+        }
+    }
+
     /// The rows of the preview's picture the sample is drawn on.
     @MainActor
     private func sampleRows(
         _ placement: SubtitlePlacement
     ) throws -> ClosedRange<Int> {
-        let renderer = ImageRenderer(content: SubtitleAppearancePreview(
+        try drawnRows(SubtitleAppearancePreview(
             appearance: .default, height: 230, showsBackdrop: false, placement: placement
         ).frame(width: 390))
+    }
+
+    @MainActor
+    private func drawnRows(_ content: some View) throws -> ClosedRange<Int> {
+        let renderer = ImageRenderer(content: content)
         renderer.scale = 1
         let image = try XCTUnwrap(renderer.cgImage)
         var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
