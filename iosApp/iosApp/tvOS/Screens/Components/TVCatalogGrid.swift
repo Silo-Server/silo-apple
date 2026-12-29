@@ -286,13 +286,17 @@ private extension BrowseItem {
 }
 
 /// A title in the grid.
-private struct TVCatalogGridCell: View {
+private struct TVCatalogGridCell: View, Equatable {
     let item: BrowseItem
     let size: CGSize
     let state: MediaCardState
     let cell: TVCardCellState
 
     @Environment(\.locale) private var locale
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.item == rhs.item && lhs.size == rhs.size && lhs.state === rhs.state && lhs.cell === rhs.cell
+    }
 
     var body: some View {
         let boxSet = item.shownBoxSet
@@ -324,9 +328,12 @@ private struct TVCatalogGridCell: View {
             ?? CardYears.caption(for: item, locale: locale)
     }
 
-    /// Most titles have a year, which saves writing the line out.
+    /// A numbered episode shows its code or air date even without a title.
+    /// Skip formatting it when measuring the rows.
     static func hasSecondLine(_ item: BrowseItem) -> Bool {
-        item.year != nil || secondLine(for: item, locale: .current) != nil
+        if item.year != nil { return true }
+        if item.seasonNumber != nil, item.episodeNumber != nil, EpisodeCardCaption.isEpisode(item) { return true }
+        return secondLine(for: item, locale: .current) != nil
     }
 }
 

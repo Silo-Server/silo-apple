@@ -38,6 +38,33 @@ final class TVCardGridTests: XCTestCase {
         XCTAssertTrue(metrics.rows(from: -900, to: 0).isEmpty)
     }
 
+    func testAnEpisodeCodeIsEnoughForASecondLine() throws {
+        let decoder = HTTPClient.makeJSONDecoder()
+        func height(season: Int? = nil, episode: Int? = nil, type: String = "episode", series: String = "Series") throws -> CGFloat {
+            // The first row is SwiftUI. The grid measures the row below it.
+            var items = try (0..<7).map {
+                let kind = $0 == 6 ? type : "episode"
+                let json = #"{"content_id":"\#($0)","type":"\#(kind)","title":"Series","series_title":"Series"}"#
+                return try decoder.decode(BrowseItem.self, from: Data(json.utf8))
+            }
+            items[6].seasonNumber = season
+            items[6].episodeNumber = episode
+            items[6].seriesTitle = series
+            let grid = TVCatalogGrid(items: items, isLoading: false, hasMore: false, onItemTap: { _ in }, onNearEnd: { _ in })
+            let host = UIHostingController(rootView: grid.environment(AppRouter()).environmentObject(OverlayPrefsStore.shared))
+            return host.sizeThatFits(in: CGSize(width: 1760, height: 2000)).height
+        }
+
+        let oneLine = try height()
+        XCTAssertEqual(try height(season: 0), oneLine)
+        XCTAssertEqual(try height(episode: 1), oneLine)
+        XCTAssertEqual(try height(season: 0, episode: 1, type: "movie"), oneLine)
+
+        let twoLines = try height(season: 0, episode: 1)
+        XCTAssertGreaterThan(twoLines, oneLine)
+        XCTAssertEqual(try height(series: "Another series"), twoLines)
+    }
+
     // MARK: Focus
 
     @Observable final class Page {
@@ -134,10 +161,14 @@ final class TVCardGridTests: XCTestCase {
             page.addSubview(grid)
         }
 
-        func show(_ ids: [String], columns: Int = 5, direction: LayoutDirection = .leftToRight) {
+        func show(
+            _ ids: [String], columns: Int = 5, direction: LayoutDirection = .leftToRight,
+            locale: Locale = .current, card: @escaping (String) -> any View & Equatable = { _ in Color.red }
+        ) {
             revision += 1
             var environment = EnvironmentValues()
             environment.layoutDirection = direction
+            environment.locale = locale
             let metrics = TVCardGridMetrics(
                 columnCount: columns, columnSpacing: 40, rowSpacing: 60,
                 artwork: ids.map { _ in CGSize(width: 200, height: 300) }, captions: ids.map { _ in 57 }
@@ -145,7 +176,7 @@ final class TVCardGridTests: XCTestCase {
             grid.frame = CGRect(x: 80, y: 100, width: 1760, height: metrics.height)
             grid.update(
                 to: .init(ids: ids, metrics: metrics, revision: revision), environment: environment,
-                card: { _, _ in AnyView(Color.red) },
+                card: { index, _ in card(ids[index]) },
                 actions: { TVCardActions(select: {}, accessibilityLabel: { "" }, accessibilityIdentifier: "card.\(ids[$0])") },
                 onShow: { _ in }, onRowVisibilityChange: nil
             )
@@ -213,6 +244,38 @@ final class TVCardGridTests: XCTestCase {
         for row in 1...12 { try await go(to: row) }
         for row in (2...11).reversed() { try await go(to: row) }
         XCTAssertLessThanOrEqual(cells.count, 35, "seven rows: the ones on screen, one on each side and spares")
+    }
+
+    func testAnExistingTitleCanChangeAsTheNextPageArrives() async throws {
+        struct Title: UIViewRepresentable, Equatable {
+            static let tag = 1
+            let text: String
+            func makeUIView(context: Context) -> UILabel { UILabel() }
+            func updateUIView(_ label: UILabel, context: Context) {
+                label.tag = Self.tag
+                label.text = text
+                label.accessibilityLanguage = context.environment.locale.identifier
+            }
+        }
+
+        let host = Host()
+        try show(host)
+        func label() -> UILabel? { cell("a")?.viewWithTag(Title.tag) as? UILabel }
+        let english = Locale(identifier: "en"), french = Locale(identifier: "fr")
+
+        host.show(["a"], locale: english) { _ in Title(text: "First") }
+        try await wait("the first title is on screen") { label()?.text == "First" }
+        let original = try XCTUnwrap(cell("a"))
+
+        func page(_ id: String) -> Title { Title(text: id == "a" ? "Changed" : "Second") }
+        host.show(["a", "b"], locale: english, card: page)
+        try await wait("the same card shows its new title") { label()?.text == "Changed" }
+        XCTAssertTrue(cell("a") === original)
+        XCTAssertEqual(label()?.accessibilityLanguage, "en")
+
+        host.show(["a", "b"], locale: french, card: page)
+        try await wait("the unchanged title follows the language of the page") { label()?.accessibilityLanguage == "fr" }
+        XCTAssertTrue(cell("a") === original)
     }
 
     func testATitleCanBeListedTwice() throws {
