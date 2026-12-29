@@ -107,6 +107,18 @@ final class PictureInPictureForegroundReturnTests: XCTestCase {
         XCTAssertFalse(window.isLeavingPlayer)
     }
 
+    func testASourceChangedDuringTheStartBringsThePlayerBackOnce() {
+        let owner = Owner()
+        var restores = 0
+        let window = liftedOff(owner) { restores += 1 }
+        defer { window.endSession(owner: owner) }
+        window.shouldStopForSourceChange = true
+        window.handleDidStart()
+        XCTAssertEqual(restores, 1)
+        window.handleDidStop()
+        XCTAssertEqual(restores, 1)
+    }
+
     func testAnInterruptedStartDoesNotMarkTheNextOne() {
         let first = Owner(), next = Owner()
         var window = liftedOff(first)

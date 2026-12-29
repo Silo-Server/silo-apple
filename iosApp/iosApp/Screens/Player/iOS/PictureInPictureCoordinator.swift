@@ -95,7 +95,7 @@ final class PictureInPictureCoordinator {
     /// A source disappeared while PiP was engaged. Re-read Aether when PiP stops.
     @ObservationIgnored private var pendingRebind = false
     /// A backend-class transition cannot reuse the active controller safely.
-    @ObservationIgnored private var shouldStopForSourceChange = false
+    @ObservationIgnored var shouldStopForSourceChange = false
     /// The app came back to its on-screen player while PiP was still starting.
     @ObservationIgnored private var shouldStopForForegroundReturn = false
     /// Offer no skips in the window. A scheduled channel must not be moved
