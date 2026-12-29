@@ -290,7 +290,9 @@ struct PlayerSettingsSheet: View {
                 SubtitleAppearancePreview(
                     appearance: viewModel.settings.effectiveSubtitleAppearance,
                     brightnessPercent: viewModel.activeSubtitleBrightness,
-                    placement: subtitleMeasurement.drawn(viewModel.subtitlePlacement)
+                    placement: viewModel.subtitlePlacement,
+                    measurement: subtitleMeasurement,
+                    isInPlayer: true
                 )
                 .listRowInsets(EdgeInsets())
             } footer: {

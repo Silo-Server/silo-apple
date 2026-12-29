@@ -17,9 +17,11 @@ struct SubtitleAppearancePreview: View {
     var showsBackdrop: Bool = true
     /// Where the sample goes, instead of the appearance's own preset.
     var placement: SubtitlePlacement?
-    /// Learns where the player would draw the preset, for steppers beside the
-    /// preview.
+    /// Where the player draws the preset, for steppers beside the preview.
     var measurement: SubtitleStackMeasurement?
+    /// Whether a player on screen fills `measurement`. The preview works it
+    /// out otherwise.
+    var isInPlayer = false
 
     static let sampleLine: LocalizedStringResource = .playerSubtitlesPreviewSample
 
@@ -51,7 +53,7 @@ struct SubtitleAppearancePreview: View {
         }
         .frame(height: height)
         .background {
-            if let measurement {
+            if let measurement, !isInPlayer {
                 SubtitlePlayerSample(appearance: appearance, placement: presetPlacement, measurement: measurement)
             }
         }
@@ -78,7 +80,7 @@ struct SubtitleAppearancePreview: View {
                 textRect: bounds,
                 placement: shownPlacement,
                 maxLineWidth: geometry.size.width - 32,
-                playerPresetHeight: measurement?.height(of: presetPlacement)
+                playerPresetHeight: measurement?.presetHeight(of: shownPlacement)
             ) {
                 sampleText.subtitleBrightnessDimming(brightnessPercent)
             }

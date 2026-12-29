@@ -67,17 +67,19 @@ struct SubtitleStackLayout: Layout {
         }
         let arrangement = arranged(by: self)
         if let measurement {
-            var top = arrangement.unobstructedTop
-            var stackHeight = arrangement.movedHeight
-            if !placement.isMoved {
-                // The first step can wrap the lines anew. The stack then grows
-                // or shrinks away from the edge the preset is measured from.
-                var moved = self
-                moved.placement.place.y = placement.height
-                stackHeight = arranged(by: moved).movedHeight
-                if placement.preset != .top { top += arrangement.movedHeight - stackHeight }
-            }
-            measurement.record(.init(pane: pane, stackHeight: stackHeight, top: top))
+            var preset = self, moved = self
+            preset.placement.place.y = nil
+            moved.placement.place.y = placement.height
+            let untouched = arranged(by: preset)
+            let stackHeight = arranged(by: moved).movedHeight
+            // The first step can wrap the lines anew. The stack then grows or
+            // shrinks away from the edge the preset is measured from.
+            var presetTop = untouched.unobstructedTop
+            if placement.preset != .top { presetTop += untouched.movedHeight - stackHeight }
+            measurement.record(.init(
+                pane: pane, stackHeight: stackHeight,
+                top: placement.y == nil ? presetTop : arrangement.unobstructedTop, presetTop: presetTop
+            ))
         }
 
         var drawn = CGRect.null
@@ -215,8 +217,11 @@ final class SubtitleStackMeasurement: @unchecked Sendable {
         var stackHeight: CGFloat = 0
         /// The stack's top without any lift for player chrome.
         var top: CGFloat = 0
+        /// Where it would be without a stored height.
+        var presetTop: CGFloat = 0
 
         var height: Int { pane.height(top: top, stackHeight: stackHeight) }
+        var presetHeight: Int { pane.height(top: presetTop, stackHeight: stackHeight) }
         var hasTravel: Bool { pane.travel(stackHeight) > 0 }
 
         /// The height one step up (or down) from here; nil when the text cannot
@@ -252,13 +257,10 @@ final class SubtitleStackMeasurement: @unchecked Sendable {
         placement.y ?? settled?.height ?? placement.height
     }
 
-    /// `placement` at the height its text is drawn at, for a preview that
-    /// cannot tell how high a preset is in the player.
+    /// The height the preset alone puts the text at.
     @MainActor
-    func drawn(_ placement: SubtitlePlacement) -> SubtitlePlacement {
-        var place = placement.place
-        place.y = height(of: placement)
-        return SubtitlePlacement(preset: placement.preset, place: place)
+    func presetHeight(of placement: SubtitlePlacement) -> Int {
+        settled?.presetHeight ?? SubtitlePlacement(preset: placement.preset).height
     }
 
     /// Whether the text has room to go up or down.

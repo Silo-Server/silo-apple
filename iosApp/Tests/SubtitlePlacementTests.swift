@@ -1321,22 +1321,10 @@ final class SubtitleMoveSessionTests: XCTestCase {
             player.subtitleTracks = [track(codec)]
             player.selectedSubtitleId = selected
             let window = try makeTestWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 2400))
-            window.rootViewController = UIHostingController(
-                rootView: PlayerSettingsSheet(viewModel: player, sleepTimer: player.sleepTimer)
-            )
-            window.isHidden = false
             defer { window.isHidden = true; window.rootViewController = nil }
-            func all<V: UIView>(_: V.Type, in view: UIView) -> [V] {
-                (view as? V).map { [$0] } ?? view.subviews.flatMap { all(V.self, in: $0) }
-            }
-            try await waitUntil("the sheet's list") { all(UICollectionView.self, in: window).first?.numberOfSections ?? 0 > 2 }
-            let list = try XCTUnwrap(all(UICollectionView.self, in: window).first)
-            let before = Set(all(UIStepper.self, in: window).map(ObjectIdentifier.init))
-            let link = IndexPath(item: 0, section: 2)
-            list.delegate?.collectionView?(list, didSelectItemAt: link)
-            list.delegate?.collectionView?(list, performPrimaryActionForItemAt: link)
+            let before = try await openAppearancePage(of: player, in: window)
             func steppers() -> [UIStepper] {
-                all(UIStepper.self, in: window).filter { !before.contains(ObjectIdentifier($0)) }
+                views(UIStepper.self, in: window).filter { !before.contains(ObjectIdentifier($0)) }
             }
             try await waitUntil("the page's steppers") { steppers().count >= 2 }
             let place = steppers().sorted { $0.convert(CGPoint.zero, to: window).y < $1.convert(CGPoint.zero, to: window).y }.suffix(2)
@@ -1349,6 +1337,97 @@ final class SubtitleMoveSessionTests: XCTestCase {
             ))
             try await waitUntil("no way up or down") { place.map(\.isEnabled) == [false, true] }
         }
+    }
+
+    /// An upright player has its film in the middle of the screen, so Bottom is
+    /// at about 40 there. The page's small preview is not upright: it shows a
+    /// preset in its own place, and a step from there goes the way it was asked.
+    func testTheAppearancePagesPreviewDoesNotFollowTheUprightPlayer() async throws {
+        let harness = try await movableHarness()
+        let player = PlayerViewModel(settings: harness.settings)
+        defer { player.cleanup() }
+        player.subtitleTracks = [track("subrip")]
+        player.selectedSubtitleId = 7
+        let window = try makeTestWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 2400))
+        defer { window.isHidden = true; window.rootViewController = nil }
+        _ = try await openAppearancePage(of: player, in: window)
+        try await waitUntil("the page's measurement") { player.subtitlePanelMeasurement != nil }
+        let measurement = try XCTUnwrap(player.subtitlePanelMeasurement)
+
+        /// Lays the text out as the player behind the page does.
+        func play() async throws {
+            let upright = CGSize(width: 402, height: 874)
+            let renderer = ImageRenderer(content: SubtitleStackLayout(
+                pane: SubtitlePane(player: upright), textRect: SubtitlePane.widescreen(in: upright),
+                placement: player.subtitlePlacement, measurement: measurement
+            ) {
+                Text(verbatim: "A line of the film").font(.system(size: 14))
+            }.frame(width: upright.width, height: upright.height))
+            XCTAssertNotNil(renderer.cgImage)
+            try await waitUntil("the layout pass") { measurement.settled == measurement.current }
+            // One more turn for the page to draw what it learned.
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        func shown() throws -> CGFloat {
+            let cell = try XCTUnwrap(views(UICollectionView.self, in: window).last?.cellForItem(at: IndexPath(item: 0, section: 0)))
+            return try textMiddle(in: cell.convert(cell.bounds, to: window), of: window)
+        }
+
+        for (preset, place) in [(SubtitlePositionPreset.bottom, 0.70...1), (.lowerThird, 0.45...0.75), (.top, 0...0.30)]
+            as [(SubtitlePositionPreset, ClosedRange<CGFloat>)] {
+            player.pickSubtitlePreset(preset)
+            try await play()
+            let untouched = try shown()
+            XCTAssertTrue(place.contains(untouched / SubtitleAppearancePreview.defaultHeight), "\(preset) at \(untouched)")
+            let height = measurement.height(of: player.subtitlePlacement)
+            XCTAssertTrue((35...65).contains(height), "\(preset) is stored at its upright height, \(height)")
+            // One step can be less than a point beyond the preset.
+            for steps in [10, -10] {
+                harness.settings.move(y: height + steps)
+                try await play()
+                let moved = try shown()
+                XCTAssertTrue((1...16).contains((untouched - moved) * CGFloat(steps.signum())), "\(preset), \(steps): \(untouched) to \(moved)")
+            }
+        }
+    }
+
+    private func views<V: UIView>(_: V.Type, in view: UIView) -> [V] {
+        (view as? V).map { [$0] } ?? view.subviews.flatMap { views(V.self, in: $0) }
+    }
+
+    /// Opens the player's settings on their Appearance page. Returns the
+    /// steppers of the page before it.
+    private func openAppearancePage(of player: PlayerViewModel, in window: UIWindow) async throws -> Set<ObjectIdentifier> {
+        window.rootViewController = UIHostingController(
+            rootView: PlayerSettingsSheet(viewModel: player, sleepTimer: player.sleepTimer)
+        )
+        window.isHidden = false
+        try await waitUntil("the sheet's list") { views(UICollectionView.self, in: window).first?.numberOfSections ?? 0 > 2 }
+        let list = try XCTUnwrap(views(UICollectionView.self, in: window).first)
+        let before = Set(views(UIStepper.self, in: window).map(ObjectIdentifier.init))
+        let link = IndexPath(item: 0, section: 2)
+        list.delegate?.collectionView?(list, didSelectItemAt: link)
+        list.delegate?.collectionView?(list, performPrimaryActionForItemAt: link)
+        return before
+    }
+
+    /// The middle of the white text in `rect`, in points from its top.
+    private func textMiddle(in rect: CGRect, of window: UIWindow) throws -> CGFloat {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(bounds: rect, format: format).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        let width = Int(rect.width), height = Int(rect.height)
+        var pixels = [UInt8](repeating: 0, count: width * height)
+        let context = try XCTUnwrap(CGContext(
+            data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+        ))
+        context.draw(try XCTUnwrap(image.cgImage), in: CGRect(origin: .zero, size: CGSize(width: width, height: height)))
+        // Not the cell's rounded corners.
+        let rows = (0..<height).filter { row in (40..<(width - 40)).contains { pixels[row * width + $0] > 200 } }
+        return CGFloat(try XCTUnwrap(rows.first) + XCTUnwrap(rows.last)) / 2
     }
 
     /// Where the drawn left arrow starts: the first white in the bar's top
