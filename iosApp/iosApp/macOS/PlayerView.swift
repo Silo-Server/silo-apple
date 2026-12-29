@@ -422,13 +422,19 @@ private struct MacPlayerScreen: View {
         return viewModel.showControls || !viewModel.offersPause || openPanel != nil || isTrackingMenu
     }
 
+    /// The title bar belongs to the window, so no text goes under it.
+    private var titleBarInsets: SubtitleInsets {
+        let height = isFullScreen ? 0 : titleBarHeight
+        return SubtitleInsets(safe: EdgeInsets(top: height, leading: 0, bottom: 0, trailing: 0), top: height)
+    }
+
     private var playerSurface: some View {
         ZStack {
             AetherPlayerSurface(engine: viewModel.aetherEngine)
             LiveChannelLogo(viewModel: viewModel, isClear: !shouldShowControls)
             // Subtitles rise above the control bar while it shows.
             MacSubtitleLayer(viewModel: viewModel, bottomObstruction: shouldShowControls ? controlBarHeight : 0)
-                .environment(\.subtitleSafeInsets, EdgeInsets(top: isFullScreen ? 0 : titleBarHeight, leading: 0, bottom: 0, trailing: 0))
+                .environment(\.subtitleInsets, titleBarInsets)
         }
         // Keep the leading inset: ignoring it centred the picture on the
         // whole window, so part of it sat behind the sidebar and the

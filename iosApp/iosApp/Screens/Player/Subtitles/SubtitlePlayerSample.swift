@@ -15,7 +15,7 @@ struct SubtitlePlayerSample: View {
     var body: some View {
         #if os(macOS)
         // Settings has a window of its own, so the player's is not known.
-        sample(on: CGSize(width: 1280, height: 720), covered: EdgeInsets())
+        sample(on: CGSize(width: 1280, height: 720), insets: SubtitleInsets())
         #else
         WindowGeometryReader { screen = $0 }
             .overlay {
@@ -31,17 +31,17 @@ struct SubtitlePlayerSample: View {
             in: screen.size, insets: screen.insets, fitsSafeArea: PlayerSettings.shared.videoGravity == .fit
         )
         return sample(
-            on: frame.size, covered: Surface.coveredInsets(of: frame, in: screen.size, insets: screen.insets)
+            on: frame.size, insets: Surface.subtitleInsets(of: frame, in: screen.size, insets: screen.insets)
         )
     }
     #endif
 
-    private func sample(on surface: CGSize, covered: EdgeInsets) -> some View {
+    private func sample(on surface: CGSize, insets: SubtitleInsets) -> some View {
         let bounds = CGRect(origin: .zero, size: surface)
-        let textRect = PlayerSettings.shared.videoGravity == .fit ? SubtitlePane(player: surface).frame : bounds
+        let textRect = PlayerSettings.shared.videoGravity == .fit ? SubtitlePane.widescreen(in: surface) : bounds
         let style = AetherSubtitleRenderStyle(appearance: appearance)
         return SubtitleStackLayout(
-            pane: SubtitlePane(player: surface, safeInsets: covered),
+            pane: SubtitlePane(player: surface, insets: insets),
             textRect: textRect, placement: placement, measurement: measurement
         ) {
             style.decorated(

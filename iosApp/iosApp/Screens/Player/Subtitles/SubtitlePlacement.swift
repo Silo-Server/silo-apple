@@ -89,6 +89,17 @@ struct SubtitlePlacement: Equatable {
     }
 }
 
+/// How the player's surface lies on the screen, in points from its edges.
+struct SubtitleInsets: Equatable {
+    /// What the screen's housing, overscan or a title bar can cover. Presets
+    /// stay out of it, and moved text does at the sides.
+    var safe = EdgeInsets()
+    /// To the highest and lowest place moved text can go: the screen's own
+    /// edges, or a title bar. Negative where the surface ends before them.
+    var top: CGFloat = 0
+    var bottom: CGFloat = 0
+}
+
 /// The parts of the player text may use, and the conversions between a stored
 /// place and points in them.
 struct SubtitlePane: Equatable {
@@ -97,22 +108,23 @@ struct SubtitlePane: Equatable {
 
     /// Everything the screen's housing, overscan or a title bar leaves free.
     let safe: CGRect
-    /// What a place is measured in: the largest centred 16:9 rectangle in the
-    /// player, less what is outside ``safe``. It depends on neither the film's
-    /// shape nor the zoom, so a place holds when the phone turns.
+    /// What a place is measured in: as wide as the largest centred 16:9
+    /// picture, less what is outside ``safe``, and as high as the screen. It
+    /// depends on neither the film's shape nor the zoom.
     let frame: CGRect
 
-    init(player: CGSize, safeInsets: EdgeInsets = EdgeInsets()) {
+    init(player: CGSize, insets: SubtitleInsets = SubtitleInsets()) {
         safe = CGRect(
-            x: safeInsets.leading, y: safeInsets.top,
-            width: max(0, player.width - safeInsets.leading - safeInsets.trailing),
-            height: max(0, player.height - safeInsets.top - safeInsets.bottom)
+            x: insets.safe.leading, y: insets.safe.top,
+            width: max(0, player.width - insets.safe.leading - insets.safe.trailing),
+            height: max(0, player.height - insets.safe.top - insets.safe.bottom)
         )
-        let width = min(player.width, player.height * 16 / 9)
-        let height = width * 9 / 16
-        let widescreen = CGRect(x: (player.width - width) / 2, y: (player.height - height) / 2, width: width, height: height)
-        let visible = widescreen.intersection(safe)
-        frame = visible.isNull ? safe : visible
+        let widescreen = Self.widescreen(in: player)
+        let left = max(widescreen.minX, safe.minX)
+        let right = max(left, min(widescreen.maxX, safe.maxX))
+        frame = CGRect(
+            x: left, y: insets.top, width: right - left, height: max(0, player.height - insets.top - insets.bottom)
+        )
     }
 
     /// A preview is a wide strip of a picture, so all of it stands in for the
@@ -122,25 +134,23 @@ struct SubtitlePane: Equatable {
         frame = preview
     }
 
-    /// The vertical room for a stack. One taller than the frame gets as much
-    /// more on both sides as it needs and ``safe`` has.
-    func room(for stackHeight: CGFloat) -> ClosedRange<CGFloat> {
-        let height = min(max(frame.height, stackHeight), safe.height)
-        let top = max(safe.minY, min(frame.midY - height / 2, safe.maxY - height))
-        return top...(top + height)
+    /// The largest centred 16:9 picture in the player.
+    static func widescreen(in player: CGSize) -> CGRect {
+        let width = min(player.width, player.height * 16 / 9)
+        let height = width * 9 / 16
+        return CGRect(x: (player.width - width) / 2, y: (player.height - height) / 2, width: width, height: height)
     }
 
     /// The top of a stack placed at height `y`.
     func top(height y: Int, stackHeight: CGFloat) -> CGFloat {
-        room(for: stackHeight).lowerBound + (1 - CGFloat(y) / 100) * travel(stackHeight)
+        frame.minY + (1 - CGFloat(y) / 100) * travel(stackHeight)
     }
 
     /// The height at which a stack starts nearest to `top`.
     func height(top: CGFloat, stackHeight: CGFloat) -> Int {
         let travel = travel(stackHeight)
         guard travel > 0 else { return 0 }
-        let highest = room(for: stackHeight).lowerBound
-        return SubtitlePlace.clampedY(Int((100 * (1 - (top - highest) / travel)).rounded()))
+        return SubtitlePlace.clampedY(Int((100 * (1 - (top - frame.minY) / travel)).rounded()))
     }
 
     func center(shift x: Int) -> CGFloat {
@@ -154,7 +164,6 @@ struct SubtitlePane: Equatable {
 
     /// How far a stack can go up and down.
     func travel(_ stackHeight: CGFloat) -> CGFloat {
-        let room = room(for: stackHeight)
-        return max(0, room.upperBound - room.lowerBound - stackHeight)
+        max(0, frame.height - stackHeight)
     }
 }

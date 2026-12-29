@@ -80,21 +80,44 @@ final class AetherSubtitleOverlayFillLayoutTests: XCTestCase {
         XCTAssertEqual(playing.text.maxY, opened.text.maxY, accuracy: 1)
     }
 
-    /// On an upright phone a saved place is near the middle of the screen,
-    /// where a widescreen picture is, however the film is cropped.
-    func testASavedPlaceIsMeasuredInTheWidescreenFrame() async throws {
+    /// The height is that of the screen, whatever the film's shape and zoom.
+    func testASavedPlaceReachesTheEdgesInFitAndFill() async throws {
         let surface = CGSize(width: 390, height: 700)
         for (height, edge) in [(0, \CGRect.maxY), (100, \CGRect.minY)] {
-            let expected: CGFloat = height == 0 ? 459.7 : 240.3
             for gravity in [AVLayerVideoGravity.resizeAspect, .resizeAspectFill] {
                 let drawn = try await drawnSubtitle(
                     "LINE", place: SubtitlePlace(y: height), surface: surface, gravity: gravity
                 )
                 // The box around the letters is a little larger than they are.
-                XCTAssertEqual(drawn.text[keyPath: edge], expected, accuracy: 15, "\(height) \(gravity.rawValue)")
+                XCTAssertEqual(drawn.text[keyPath: edge], height == 0 ? 700 : 0, accuracy: 15, "\(height) \(gravity.rawValue)")
             }
         }
     }
+
+    #if os(iOS)
+    /// Fit keeps the picture clear of the housing. Moved text goes past it and
+    /// is not cut off there.
+    func testMovedTextIsDrawnBeyondThePictureOfAnUprightPhone() async throws {
+        let shape = CGSize(width: 390, height: 844)
+        let controller = try AetherPlaybackController()
+        defer { controller.stop() }
+        let liveCues = LiveCues()
+        liveCues.cues = [LiveSubtitleCue(text: "LINE", startMs: 0, endMs: 10_000)]
+        for (height, edge) in [(0, \CGRect.maxY), (100, \CGRect.minY)] {
+            let host = UIHostingController(rootView: PlayerSurfaceLayout(isPreview: false, fitsSafeArea: true) {
+                SurfaceWithSubtitles(controller: controller, liveCues: liveCues, place: SubtitlePlace(y: height))
+            } content: { Color.black })
+            host.additionalSafeAreaInsets = UIEdgeInsets(top: 59, left: 0, bottom: 34, right: 0)
+            let window = try makeTestWindow(frame: CGRect(origin: .zero, size: shape))
+            window.rootViewController = host
+            window.isHidden = false
+            defer { window.isHidden = true; window.rootViewController = nil }
+            var text: CGRect?
+            try await wait { text = lightPixelBounds(in: window)?.bounds; return text != nil }
+            XCTAssertEqual(try XCTUnwrap(text)[keyPath: edge], height == 0 ? 844 : 0, accuracy: 15, "\(height)")
+        }
+    }
+    #endif
 
     /// Settings has no picture, so it works out where the player would draw a
     /// preset on this screen. A step up there must not lower the text in the
@@ -104,7 +127,9 @@ final class AetherSubtitleOverlayFillLayoutTests: XCTestCase {
         #if os(tvOS)
         let shapes = [screen]
         #else
-        let shapes = [screen, CGSize(width: screen.height, height: screen.width)]
+        // Also the upright shapes of phones and tablets other than this one.
+        let shapes = [screen, CGSize(width: screen.height, height: screen.width),
+                      CGSize(width: 390, height: 844), CGSize(width: 768, height: 1024)]
         #endif
         for shape in shapes {
             for preset in SubtitlePositionPreset.allCases {

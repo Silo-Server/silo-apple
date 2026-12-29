@@ -58,49 +58,61 @@ final class SubtitlePlacementTests: XCTestCase {
         }
     }
 
-    /// The numbers every client's frame has to match.
-    func testTheFrameIsTheLargestCentredWidescreenRectangle() {
-        for (player, expected) in [
-            (CGSize(width: 1920, height: 1080), CGRect(x: 0, y: 0, width: 1920, height: 1080)),
-            (CGSize(width: 3440, height: 1240), CGRect(x: 617.8, y: 0, width: 2204.4, height: 1240)),
-            (CGSize(width: 390, height: 844), CGRect(x: 0, y: 312.3, width: 390, height: 219.4)),
-            (CGSize(width: 1024, height: 768), CGRect(x: 0, y: 96, width: 1024, height: 576)),
-        ] {
-            let frame = SubtitlePane(player: player).frame
-            XCTAssertEqual(frame.minX, expected.minX, accuracy: 0.05)
-            XCTAssertEqual(frame.minY, expected.minY, accuracy: 0.05)
-            XCTAssertEqual(frame.width, expected.width, accuracy: 0.05)
-            XCTAssertEqual(frame.height, expected.height, accuracy: 0.05)
+    /// The numbers every client has to match: the frame's sides, and the top
+    /// of a stack 100 points high at 0, 50 and 100.
+    func testMovedTextReachesTheScreensEdgesInEveryShape() {
+        let overscan = SubtitleInsets(safe: EdgeInsets(top: 54, leading: 96, bottom: 54, trailing: 96))
+        for (width, height, insets, x, frameWidth, tops) in [
+            (1920, 1080, SubtitleInsets(), 0, 1920, [980, 490, 0]),
+            (3440, 1240, SubtitleInsets(), 617.8, 2204.4, [1140, 570, 0]),
+            (390, 844, SubtitleInsets(), 0, 390, [744, 372, 0]),
+            (1024, 768, SubtitleInsets(), 0, 1024, [668, 334, 0]),
+            (768, 1024, SubtitleInsets(), 0, 768, [924, 462, 0]),
+            (1920, 1080, overscan, 96, 1728, [980, 490, 0]),
+        ] as [(CGFloat, CGFloat, SubtitleInsets, CGFloat, CGFloat, [CGFloat])] {
+            let pane = SubtitlePane(player: CGSize(width: width, height: height), insets: insets)
+            XCTAssertEqual(pane.frame.minX, x, accuracy: 0.05)
+            XCTAssertEqual(pane.frame.width, frameWidth, accuracy: 0.05)
+            for (y, top) in zip([0, 50, 100], tops) {
+                XCTAssertEqual(pane.top(height: y, stackHeight: 100), top, accuracy: 0.01, "\(width)x\(height) at \(y)")
+                XCTAssertEqual(pane.height(top: top, stackHeight: 100), y)
+            }
         }
     }
 
-    func testTheFrameLeavesOutWhatTheScreenCoversOnEverySide() {
+    func testTheHousingNarrowsTheFrameAndDoesNotLowerIt() {
         // The rectangle is fitted to the whole player first, then cut.
-        let pane = SubtitlePane(
-            player: CGSize(width: 1600, height: 900), safeInsets: EdgeInsets(top: 10, leading: 60, bottom: 21, trailing: 50)
-        )
-        XCTAssertEqual(pane.frame, CGRect(x: 60, y: 10, width: 1490, height: 869))
-        // On an upright phone the housing is far from it.
-        let upright = SubtitlePane(
-            player: CGSize(width: 390, height: 844), safeInsets: EdgeInsets(top: 59, leading: 0, bottom: 34, trailing: 0)
-        )
-        XCTAssertEqual(upright.frame, SubtitlePane(player: CGSize(width: 390, height: 844)).frame)
-        XCTAssertEqual(upright.safe, CGRect(x: 0, y: 59, width: 390, height: 751))
+        let pane = SubtitlePane(player: CGSize(width: 1600, height: 900), insets: SubtitleInsets(
+            safe: EdgeInsets(top: 10, leading: 60, bottom: 21, trailing: 50)
+        ))
+        XCTAssertEqual(pane.frame, CGRect(x: 60, y: 0, width: 1490, height: 900))
+        XCTAssertEqual(pane.safe, CGRect(x: 60, y: 10, width: 1490, height: 869))
+        // A title bar is not part of the picture.
+        let window = SubtitlePane(player: CGSize(width: 1600, height: 900), insets: SubtitleInsets(
+            safe: EdgeInsets(top: 52, leading: 0, bottom: 0, trailing: 0), top: 52
+        ))
+        XCTAssertEqual(window.top(height: 100, stackHeight: 100), 52)
+        XCTAssertEqual(window.top(height: 0, stackHeight: 100), 800)
     }
 
-    func testAStackTallerThanTheFrameGetsRoomOnBothSides() {
-        let pane = SubtitlePane(player: CGSize(width: 390, height: 844))
-        XCTAssertEqual(pane.room(for: 100).lowerBound, 312.3, accuracy: 0.05)
-        let grown = pane.room(for: 300)
-        XCTAssertEqual(grown.lowerBound, 272, accuracy: 0.01)
-        XCTAssertEqual(grown.upperBound, 572, accuracy: 0.01)
-        XCTAssertEqual(pane.travel(300), 0)
-        // Only the safe area cuts it, and it uses all of that.
-        let covered = SubtitlePane(
-            player: CGSize(width: 390, height: 844), safeInsets: EdgeInsets(top: 300, leading: 0, bottom: 0, trailing: 0)
-        )
-        XCTAssertEqual(covered.room(for: 500), 300...800)
-        XCTAssertEqual(covered.room(for: 900), 300...844)
+    func testAStackAsHighAsTheScreenHasOnePlace() {
+        let pane = SubtitlePane(player: CGSize(width: 844, height: 390))
+        for height in [390, 500] as [CGFloat] {
+            XCTAssertEqual(pane.travel(height), 0)
+            for y in [0, 100] { XCTAssertEqual(pane.top(height: y, stackHeight: height), 0) }
+        }
+        // A preset stays clear of the home indicator. All of the text counts
+        // when that leaves out some of it, so a step does not store a height.
+        let covered = SubtitlePane(player: CGSize(width: 844, height: 390), insets: SubtitleInsets(
+            safe: EdgeInsets(top: 0, leading: 0, bottom: 21, trailing: 0)
+        ))
+        let preset = SubtitleStackLayout(
+            pane: covered, textRect: CGRect(x: 0, y: 0, width: 844, height: 390), placement: SubtitlePlacement(preset: .bottom)
+        ).arrange(primary: [500], secondary: [])
+        XCTAssertEqual(preset.primary[0].maxY, 369)
+        XCTAssertNil(SubtitleStackMeasurement.Value(
+            pane: covered, stackHeight: preset.movedHeight, top: preset.unobstructedTop
+        ).stepped(up: false))
     }
 
     /// Presets are drawn where they were before subtitles could be moved.
@@ -114,7 +126,7 @@ final class SubtitlePlacementTests: XCTestCase {
         XCTAssertEqual(preset.maxY, 844 * 0.92, accuracy: 0.01)
         XCTAssertEqual(preset.line.width, 390 * 0.86, accuracy: 0.01)
         XCTAssertEqual(bottom(SubtitlePlacement(preset: .bottom, x: 3, y: nil)).maxY, preset.maxY, "sideways keeps the height")
-        XCTAssertEqual(bottom(SubtitlePlacement(preset: .bottom, x: 0, y: 0)).maxY, 531.7, accuracy: 0.05)
+        XCTAssertEqual(bottom(SubtitlePlacement(preset: .bottom, x: 0, y: 0)).maxY, 844, accuracy: 0.01)
     }
 
     // MARK: - Geometry
@@ -278,6 +290,17 @@ final class SubtitlePlacementTests: XCTestCase {
         typealias Layout = PlayerSurfaceLayout<EmptyView, EmptyView>
         let full = Layout.coveredInsets(of: CGRect(origin: .zero, size: size), in: size, insets: insets)
         XCTAssertEqual(full, EdgeInsets(top: 0, leading: 60, bottom: 21, trailing: 60))
+        // Above and below, moved text goes on to the screen's edges, or to the
+        // fold with the controls under it.
+        let inset = CGRect(x: 0, y: 59, width: 390, height: 726)
+        let phone = CGSize(width: 390, height: 844)
+        let around = Layout.subtitleInsets(of: inset, in: phone, insets: EdgeInsets(top: 59, leading: 0, bottom: 34, trailing: 0))
+        XCTAssertEqual(around, SubtitleInsets(top: -59, bottom: -59))
+        XCTAssertEqual(SubtitlePane(player: inset.size, insets: around).frame, CGRect(x: 0, y: -59, width: 390, height: 844))
+        let folded = Layout.subtitleInsets(
+            of: CGRect(x: 0, y: 59, width: 390, height: 300), in: phone, insets: EdgeInsets(), foldY: 418
+        )
+        XCTAssertEqual(folded, SubtitleInsets(top: -59, bottom: -59))
         let clear = Layout.coveredInsets(of: CGRect(x: 60, y: 0, width: 680, height: 200), in: size, insets: insets)
         XCTAssertEqual(clear, EdgeInsets())
     }
@@ -345,27 +368,49 @@ final class SubtitleMoveSessionTests: XCTestCase {
         XCTAssertTrue(session.canMove(.down))
     }
 
-    /// On an upright phone a preset is above or below the frame.
-    func testTheFirstStepOfTextOutsideTheFrameGoesToTheNearestEdge() async throws {
+    /// Text higher than a preset has room for starts below the housing, and
+    /// all of it would reach past the bottom.
+    func testTheFirstStepOfTextReachingPastTheBottomGoesToTheBottom() async throws {
         let harness = try await movableHarness()
-        let upright = SubtitlePane(player: CGSize(width: 390, height: 844))
-        for (top, inward, outward, edge) in [
-            (CGFloat(736), SubtitleMoveSession.Direction.up, SubtitleMoveSession.Direction.down, 0), (67, .down, .up, 100),
-        ] {
-            harness.settings.resetSubtitlePlace()
-            let session = SubtitleMoveSession(settings: harness.settings)
-            session.measurement.record(.init(pane: upright, stackHeight: 40, top: top))
-            XCTAssertFalse(session.canMove(outward))
-            session.move(outward)
-            XCTAssertFalse(harness.settings.subtitlePlace.isMoved, "nothing is farther out")
-            XCTAssertNil(session.measurement.height(steppingTo: edge == 0 ? -1 : 101, from: session.placement))
-            session.move(inward)
-            XCTAssertEqual(harness.settings.subtitlePlace, SubtitlePlace(y: edge))
+        let session = SubtitleMoveSession(settings: harness.settings)
+        session.measurement.record(.init(
+            pane: SubtitlePane(player: CGSize(width: 390, height: 844)), stackHeight: 800, top: 59
+        ))
+        session.move(.down)
+        XCTAssertFalse(harness.settings.subtitlePlace.isMoved, "nothing is farther out")
+        XCTAssertNil(session.measurement.height(steppingTo: -1, from: session.placement))
+        session.move(.up)
+        XCTAssertEqual(harness.settings.subtitlePlace, SubtitlePlace(y: 0))
+    }
 
-            harness.settings.resetSubtitlePlace()
-            session.drag(by: CGSize(width: 0, height: edge == 0 ? -20 : 20))
-            XCTAssertEqual(harness.settings.subtitlePlace, SubtitlePlace(y: edge), "still outside, so at the edge")
-            session.endDrag()
+    /// A drag and its first step start where the preset draws the text, on a
+    /// screen of any shape, and a drag goes on to the screen's edges.
+    func testTextMovesFromItsPresetToBothEdgesOfAnUprightScreen() async throws {
+        let harness = try await movableHarness()
+        for (player, insets) in [
+            (CGSize(width: 390, height: 726), SubtitleInsets(top: -59, bottom: -59)), (CGSize(width: 768, height: 1024), SubtitleInsets()),
+        ] {
+            let pane = SubtitlePane(player: player, insets: insets)
+            for preset in SubtitlePositionPreset.allCases {
+                harness.settings.resetSubtitlePlace()
+                let session = SubtitleMoveSession(settings: harness.settings)
+                let drawn = SubtitleStackLayout(
+                    pane: pane, textRect: SubtitlePane.widescreen(in: player), placement: SubtitlePlacement(preset: preset)
+                ).arrange(primary: [60], secondary: [])
+                session.measurement.record(.init(pane: pane, stackHeight: 60, top: drawn.unobstructedTop))
+                for (direction, step) in [(SubtitleMoveSession.Direction.up, -1), (.down, 1)] as [(_, CGFloat)] {
+                    harness.settings.resetSubtitlePlace()
+                    session.move(direction)
+                    let top = pane.top(height: try XCTUnwrap(session.placement.y), stackHeight: 60)
+                    XCTAssertEqual(top, drawn.unobstructedTop + step * pane.travel(60) / 100, accuracy: pane.travel(60) / 200 + 0.01)
+                }
+                for (distance, edge) in [(CGFloat(2000), 0), (-2000, 100)] {
+                    harness.settings.resetSubtitlePlace()
+                    session.drag(by: CGSize(width: 0, height: distance))
+                    session.endDrag()
+                    XCTAssertEqual(session.placement.place, SubtitlePlace(y: edge), "\(preset)")
+                }
+            }
         }
     }
 

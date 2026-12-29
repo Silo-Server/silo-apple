@@ -61,7 +61,7 @@ struct SubtitleStackLayout: Layout {
         }
         let arrangement = arrange(primary: heights(primary), secondary: heights(secondary))
         measurement?.record(.init(
-            pane: pane, stackHeight: arrangement.height, top: arrangement.unobstructedTop
+            pane: pane, stackHeight: arrangement.movedHeight, top: arrangement.unobstructedTop
         ))
 
         var drawn = CGRect.null
@@ -83,14 +83,17 @@ struct SubtitleStackLayout: Layout {
             case .outline:
                 frame = drawn
             case .frame:
-                let room = pane.room(for: arrangement.height)
                 subview.place(
-                    at: CGPoint(x: bounds.minX + pane.frame.minX, y: bounds.minY + room.lowerBound),
-                    proposal: .init(width: pane.frame.width, height: room.upperBound - room.lowerBound)
+                    at: CGPoint(x: bounds.minX + pane.frame.minX, y: bounds.minY + pane.frame.minY),
+                    proposal: .init(pane.frame.size)
                 )
                 continue
             }
-            let outlined = frame.isNull ? .zero : frame.insetBy(dx: -Self.outlineOutset, dy: -Self.outlineOutset)
+            var outlined = frame.isNull ? .zero : frame.insetBy(dx: -Self.outlineOutset, dy: -Self.outlineOutset)
+            // At an edge the outline would be cut off.
+            let bottom = min(outlined.maxY, pane.frame.maxY)
+            outlined.origin.y = max(outlined.minY, pane.frame.minY)
+            outlined.size.height = max(0, bottom - outlined.minY)
             subview.place(
                 at: CGPoint(x: bounds.minX + outlined.minX, y: bounds.minY + outlined.minY),
                 proposal: .init(outlined.size)
@@ -108,13 +111,17 @@ struct SubtitleStackLayout: Layout {
         let primary: [Span]
         let secondary: [Span]
         let height: CGFloat
+        /// The stack's height with all the room moved text has. A preset cuts
+        /// it to less.
+        let movedHeight: CGFloat
         /// Where the stack starts when no player chrome lifts it.
         let unobstructedTop: CGFloat
     }
 
     /// The vertical place of every cue, given their measured heights.
     func arrange(primary: [CGFloat], secondary: [CGFloat]) -> Arrangement {
-        let limit = pane.safe.height
+        let room = placement.y == nil ? pane.safe : pane.frame
+        let limit = room.height
         let spacing = textRect.height * Self.languageSpacing
         let primaryHeight = min(limit, primary.reduce(0, +))
         let secondaryIdeal = secondary.reduce(0, +)
@@ -125,17 +132,17 @@ struct SubtitleStackLayout: Layout {
 
         let secondaryBelow = placement.preset == .top
         let free = placement.y.map { pane.top(height: $0, stackHeight: height) } ?? presetTop(stackHeight: height)
-        let top = max(pane.safe.minY, min(free, obstructionTop - height))
+        let top = max(room.minY, min(free, obstructionTop - height))
         return Arrangement(
             primary: Self.spans(primary, from: secondaryBelow ? top : top + height - primaryHeight, limit: primaryHeight),
             secondary: Self.spans(secondary, from: secondaryBelow ? top + primarySlot : top, limit: secondaryHeight),
             height: height,
+            movedHeight: min(pane.frame.height, max(primary.reduce(0, +), secondary.isEmpty ? 0 : spacing) + secondaryIdeal),
             unobstructedTop: free
         )
     }
 
-    /// Where the preset puts the stack. That does not depend on the frame a
-    /// place is measured in, and can be outside it.
+    /// Where the preset puts the stack, clear of what covers the screen.
     private func presetTop(stackHeight: CGFloat) -> CGFloat {
         let inset = textRect.height * Self.inset(placement.preset)
         let top = placement.preset == .top ? textRect.minY + inset : textRect.maxY - inset - stackHeight
@@ -191,14 +198,11 @@ final class SubtitleStackMeasurement: @unchecked Sendable {
         var hasTravel: Bool { pane.travel(stackHeight) > 0 }
 
         /// The height one step up (or down) from here; nil when the text cannot
-        /// go that way. A preset can put text outside the frame: a step back
-        /// in then ends at the frame's edge.
+        /// go that way. A preset cuts a stack that does not fit it, so the whole
+        /// one can reach below the frame: a step up ends at its edge.
         func stepped(up: Bool) -> Int? {
             guard hasTravel else { return nil }
-            let highest = pane.top(height: 100, stackHeight: stackHeight)
-            let lowest = pane.top(height: 0, stackHeight: stackHeight)
-            if top > lowest + 0.5 { return up ? 0 : nil }
-            if top < highest - 0.5 { return up ? nil : 100 }
+            if top > pane.top(height: 0, stackHeight: stackHeight) + 0.5 { return up ? 0 : nil }
             let next = height + (up ? 1 : -1)
             return SubtitlePlace.yRange.contains(next) ? next : nil
         }
@@ -254,7 +258,5 @@ final class SubtitleStackMeasurement: @unchecked Sendable {
 }
 
 extension EnvironmentValues {
-    /// The parts of the player surface that the screen's housing, overscan or
-    /// a title bar can cover. Moved subtitles stay out of them.
-    @Entry var subtitleSafeInsets = EdgeInsets()
+    @Entry var subtitleInsets = SubtitleInsets()
 }

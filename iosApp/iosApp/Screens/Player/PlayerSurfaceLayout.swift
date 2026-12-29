@@ -46,14 +46,22 @@ struct PlayerSurfaceLayout<Surface: View, Content: View>: View {
                             in: proxy.size, insets: insets, fitsSafeArea: fitsSafeArea, foldY: foldY(in: proxy)
                         )
                         let frame = isPreview ? geometry.bounds.map { proxy[$0] } ?? playing : playing
-                        let viewport = isPreview ? geometry.viewport.map { proxy[$0] } ?? playing : playing
+                        let subtitleInsets = isPreview ? SubtitleInsets()
+                            : Self.subtitleInsets(of: frame, in: proxy.size, insets: insets, foldY: foldY(in: proxy))
+                        // Moved subtitles go on above and below the picture.
+                        let drawn = CGRect(
+                            x: playing.minX, y: playing.minY + subtitleInsets.top, width: playing.width,
+                            height: playing.height - subtitleInsets.top - subtitleInsets.bottom
+                        )
+                        let viewport = isPreview ? geometry.viewport.map { proxy[$0] } ?? playing : drawn
                         // One structural identity in both modes. Only geometry changes;
                         // expansion must not load, seek, bind a second host, or resume.
                         surface()
-                            .environment(\.subtitleSafeInsets,
-                                         isPreview ? EdgeInsets() : Self.coveredInsets(of: frame, in: proxy.size, insets: insets))
+                            .environment(\.subtitleInsets, subtitleInsets)
                             .frame(width: frame.width, height: frame.height)
-                            .clipShape(RoundedRectangle(cornerRadius: isPreview ? 8 : 0))
+                            .clipShape(SurfaceShape(
+                                cornerRadius: isPreview ? 8 : 0, top: subtitleInsets.top, bottom: subtitleInsets.bottom
+                            ))
                             .overlay {
                                 RoundedRectangle(cornerRadius: isPreview ? 8 : 0)
                                     .stroke(.white.opacity(isPreview ? 0.16 : 0), lineWidth: 1)
@@ -74,6 +82,17 @@ struct PlayerSurfaceLayout<Surface: View, Content: View>: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(isPreview)
             }
+    }
+
+    /// Where subtitles can go around a picture in `frame`. The bottom of the
+    /// screen is the fold in the tabletop posture.
+    static func subtitleInsets(
+        of frame: CGRect, in size: CGSize, insets: EdgeInsets, foldY: CGFloat? = nil
+    ) -> SubtitleInsets {
+        let bottom = min(max(foldY ?? size.height, 0), size.height)
+        return SubtitleInsets(
+            safe: coveredInsets(of: frame, in: size, insets: insets), top: -frame.minY, bottom: frame.maxY - bottom
+        )
     }
 
     /// How far each safe-area inset reaches into `frame`. The sides match, so
@@ -114,6 +133,25 @@ struct PlayerSurfaceLayout<Surface: View, Content: View>: View {
         #else
         nil
         #endif
+    }
+}
+
+/// Cuts the picture and its subtitles, which can go beyond its top and bottom.
+private struct SurfaceShape: Shape {
+    var cornerRadius: CGFloat
+    /// As in ``SubtitleInsets``.
+    var top: CGFloat
+    var bottom: CGFloat
+
+    var animatableData: AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>> {
+        get { AnimatablePair(cornerRadius, AnimatablePair(top, bottom)) }
+        set { (cornerRadius, top, bottom) = (newValue.first, newValue.second.first, newValue.second.second) }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        Path(roundedRect: CGRect(
+            x: rect.minX, y: rect.minY + top, width: rect.width, height: max(0, rect.height - top - bottom)
+        ), cornerRadius: cornerRadius)
     }
 }
 

@@ -38,7 +38,7 @@ struct AetherSubtitleOverlay: View {
     /// stays where it does not cover them.
     var primaryIsFixed = false
 
-    @Environment(\.subtitleSafeInsets) private var safeInsets
+    @Environment(\.subtitleInsets) private var insets
     @Environment(\.layoutDirection) private var layoutDirection
 
     @State private var primary: [SubtitleCue] = []
@@ -232,7 +232,7 @@ struct AetherSubtitleOverlay: View {
             ? [style.plainText(AppLanguage.string(.playerSubtitlesMoveSample), videoRect: textRect)]
             : primary
         return SubtitleStackLayout(
-            pane: SubtitlePane(player: surface, safeInsets: safeInsets),
+            pane: SubtitlePane(player: surface, insets: insets),
             textRect: textRect,
             placement: placement,
             obstructionTop: bottomObstruction > 0 ? surface.height - bottomObstruction - SubtitleStackLayout.chromeSpacing : .infinity,
