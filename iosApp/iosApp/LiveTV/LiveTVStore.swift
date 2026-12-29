@@ -1106,6 +1106,9 @@ final class LiveTVStore {
         if (before == 0) != (after == 0) { armOnNowTimer() }
     }
 
+    /// Whether a list has the card loaded. The player's own list counts too.
+    func hasOnNowCard(_ channelId: String) -> Bool { onNowVisible[channelId] != nil }
+
     /// A list of On Now rows began to move, or came to rest.
     func rowsMove(_ moving: Bool, in list: AnyObject) {
         if moving { movingList = list } else if movingList === list { movingList = nil }

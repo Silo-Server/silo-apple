@@ -540,10 +540,11 @@ struct TVLiveTVGuideView: View {
 
     /// A player that closes can hand focus back to the card that opened it
     /// just after this claim. Ask until it holds. False when the entry is
-    /// no longer wanted.
-    private func claim(_ target: Focus) async -> Bool {
-        for _ in 0..<5 {
+    /// no longer wanted. `reveal` brings the target on screen for another try.
+    private func claim(_ target: Focus, reveal: () -> Void = {}) async -> Bool {
+        for attempt in 0..<5 {
             guard !Task.isCancelled, activeEntry != nil else { return false }
+            if attempt > 0 { reveal() }
             lastListingFocus = target
             setFocus(target)
             try? await Task.sleep(for: .milliseconds(80))
@@ -1001,13 +1002,19 @@ struct TVLiveTVGuideView: View {
                     // The first two rows show from the top, with the focus
                     // ring inside the padding. Aim at the whole grid: a card's
                     // own edge also moves the grid sideways by its padding.
-                    if index < columns.count * 2 {
-                        proxy.scrollTo(Self.gridTop, anchor: .top)
-                    } else {
-                        proxy.scrollTo(id, anchor: .center)
+                    func reveal() {
+                        if index < columns.count * 2 {
+                            proxy.scrollTo(Self.gridTop, anchor: .top)
+                        } else {
+                            proxy.scrollTo(id, anchor: .center)
+                        }
                     }
+                    reveal()
                     await Task.yield()
-                    guard await claim(.card(id)) else { return }
+                    // Focus can only reach a card that is loaded, and tvOS 26 can
+                    // drop a scroll away from the card that has it. A card that is
+                    // there stays where it is.
+                    guard await claim(.card(id), reveal: { if !store.hasOnNowCard(id) { reveal() } }) else { return }
                     pendingEntry = nil
                     notePlace(.card(id))
                     loadEarlierRows(before: .card(id))
