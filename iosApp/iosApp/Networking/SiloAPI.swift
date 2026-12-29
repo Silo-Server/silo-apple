@@ -262,11 +262,13 @@ actor SiloAPI {
     /// first page. A changed owner throws instead of returning their cards.
     /// When the server rejects the cursor because the list changed, this
     /// reads a fresh first page for the same owner and query instead, marked
-    /// `startsOver`, so the caller never resends a dead cursor.
-    func nextCatalogPage(_ continuation: APIv2CatalogContinuation) async throws -> CatalogListPage {
+    /// `startsOver`, so the caller never resends a dead cursor. Passing
+    /// `skipTotal` skips a count on this page only, never on a restart.
+    func nextCatalogPage(_ continuation: APIv2CatalogContinuation,
+                         skipTotal: Bool = false) async throws -> CatalogListPage {
         let page: CatalogListPage
         do {
-            page = CatalogListPage(try await apiV2Client.nextCatalogPage(continuation))
+            page = CatalogListPage(try await apiV2Client.nextCatalogPage(continuation, skipTotal: skipTotal))
         } catch where APIv2Error.isCatalogRestart(error) {
             page = CatalogListPage(try await apiV2Client.catalogPage(
                 query: continuation.query, operation: continuation.operation, auth: continuation.auth
