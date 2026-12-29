@@ -414,6 +414,10 @@ targets:
           - "WatchParty*Tests.swift"
           - "LiveTVTestSupport.swift"
           - "LiveTVOnNowTests.swift"
+          - "EpisodeMembershipTests.swift"
+          - "APIv2FixtureTestSupport.swift"
+          - "Fixtures/APIv2/get_catalog_search_capabilities_ok.json"
+          - "Fixtures/APIv2/not_found.json"
           # The Silo Direct bundle's key store needs a signed, provisioned
           # process on macOS, which this bundle's host app is.
           - "DirectConnections*Tests.swift"
