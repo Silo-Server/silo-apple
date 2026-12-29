@@ -121,6 +121,8 @@ public enum SettingKey: String, CaseIterable, Sendable {
     case playerSeekCacheEnabled = "player.seek_cache_enabled"
     /// Default sleep timer
     case playerSleepTimerDefaultMinutes = "player.sleep_timer_default_minutes"
+    /// Subtitle place
+    case playerSubtitlePlace = "player.subtitle_place"
     /// Subtitle sync offset
     case playerSubtitleSyncMs = "player.subtitle_sync_ms"
     /// Video sizing
@@ -200,7 +202,7 @@ public enum SettingKey: String, CaseIterable, Sendable {
 }
 
 public extension SettingKey {
-    static let revision = 39
+    static let revision = 40
 
     /// Keys the server stores. The rest never leave the device.
     static let remote: [SettingKey] = [
@@ -244,6 +246,7 @@ public extension SettingKey {
         .playerPlaybackSpeed,
         .playerSeekCacheEnabled,
         .playerSleepTimerDefaultMinutes,
+        .playerSubtitlePlace,
         .playerSubtitleSyncMs,
         .playerVideoGravity,
         .playerVideoSkipBackSeconds,

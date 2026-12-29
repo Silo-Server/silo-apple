@@ -95,6 +95,7 @@ enum APIv2MutationCatalog {
         .init("PUT", "/api/v2/subtitle-prefs/{series_id}", .naturalIdempotent),
         .init("DELETE", "/api/v2/subtitle-prefs/{series_id}", .naturalIdempotent),
         // Settings values
+        .init("PUT", "/api/v2/settings/values/batch", .naturalIdempotent),
         .init("PUT", "/api/v2/settings/values/{key}", .naturalIdempotent),
         .init("DELETE", "/api/v2/settings/values/{key}", .naturalIdempotent),
         // Catalog and home

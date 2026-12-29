@@ -780,7 +780,9 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
             "the player batch, gated keys, buffering mode, subtitle brightness, and the live buffer"
         )
         XCTAssertFalse(calls[0].contains(.playbackCellularPreferredQuality))
-        XCTAssertTrue(calls.dropFirst().contains(SettingKey.playerCellularQualitySettings + SettingKey.playerNextUpSettings))
+        XCTAssertTrue(calls.dropFirst().contains(
+            SettingKey.playerCellularQualitySettings + SettingKey.playerNextUpSettings + SettingKey.playerSubtitlePlaceSettings
+        ))
         XCTAssertEqual(harness.settings.cellularQualityAxes, AppleQualityAxes(resolution: "480p", bitrateKbps: 1_500))
         XCTAssertFalse(harness.settings.hasDeviceOverride(.cellularQuality), "the profile's value")
     }
@@ -821,7 +823,8 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         XCTAssertEqual(settings.cellularQualityAxes, edited)
 
         transport.onEffectiveValues = { [unowned transport] keys in
-            transport.effectiveError = keys == SettingKey.playerCellularQualitySettings + SettingKey.playerNextUpSettings
+            transport.effectiveError = keys == SettingKey.playerCellularQualitySettings
+                + SettingKey.playerNextUpSettings + SettingKey.playerSubtitlePlaceSettings
                 ? .transport(description: "offline")
                 : nil
         }
@@ -833,7 +836,8 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         // Any failure of the cellular read keeps the holds, including one
         // that would mean "no settings at all" if the player batch said it.
         transport.onEffectiveValues = { [unowned transport] keys in
-            transport.effectiveError = keys == SettingKey.playerCellularQualitySettings + SettingKey.playerNextUpSettings
+            transport.effectiveError = keys == SettingKey.playerCellularQualitySettings
+                + SettingKey.playerNextUpSettings + SettingKey.playerSubtitlePlaceSettings
                 ? .serverUpgradeRequired
                 : nil
         }

@@ -162,8 +162,9 @@ enum TVSettingsOptions {
     static let backgroundColor: [TVSettingsOption] =
         SubtitleAppearance.backgroundColors.map { .init(id: $0.hex, label: .verbatim($0.label)) }
 
-    static let position: [TVSettingsOption] =
-        SubtitlePositionPreset.allCases.map { .init(id: $0.rawValue, label: $0.labelResource) }
+    static func steps(_ range: ClosedRange<Int>, label: (Int) -> String) -> [TVSettingsOption] {
+        range.map { .init(id: String($0), label: .verbatim(label($0))) }
+    }
 
     static func label(for id: String, in options: [TVSettingsOption]) -> LocalizedStringResource {
         options.first(where: { $0.id.caseInsensitiveCompare(id) == .orderedSame })?.label ?? .verbatim("—")
@@ -434,6 +435,8 @@ struct TVSettingsSegmentedCycleRow<ID: Hashable>: View {
     var isCustom: Bool = false
     let options: [TVSegmentedOption<ID>]
     let selection: ID
+    /// Read out when no option is selected.
+    var unselectedLabel: LocalizedStringResource?
     let onSelect: (ID) -> Void
 
     var body: some View {
@@ -453,7 +456,7 @@ struct TVSettingsSegmentedCycleRow<ID: Hashable>: View {
 
     private var selectedAccessibilityLabel: LocalizedStringResource {
         let match = options.first(where: { $0.id == selection })
-        return match?.accessibilityLabel ?? match?.label ?? .verbatim("")
+        return match?.accessibilityLabel ?? match?.label ?? unselectedLabel ?? .verbatim("")
     }
 
     private func cycleToNext() {
@@ -1237,13 +1240,17 @@ struct TVSettingsSubtitlePreview: View {
     var brightnessPercent: Int = SubtitleBrightness.maxPercent
     var height: CGFloat = 148
     var showsBackdrop: Bool = true
+    var placement: SubtitlePlacement?
+    var measurement: SubtitleStackMeasurement?
 
     var body: some View {
         SubtitleAppearancePreview(
             appearance: appearance,
             brightnessPercent: brightnessPercent,
             height: height,
-            showsBackdrop: showsBackdrop
+            showsBackdrop: showsBackdrop,
+            placement: placement,
+            measurement: measurement
         )
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }

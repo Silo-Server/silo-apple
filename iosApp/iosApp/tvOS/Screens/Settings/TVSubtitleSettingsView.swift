@@ -6,6 +6,8 @@ import SwiftUI
 struct TVSubtitleSettingsPane: View {
     @Bindable var viewModel: SettingsViewModel
     @Binding var previewRange: SubtitleDynamicRange
+    /// Where the player would draw a line.
+    let previewMeasurement: SubtitleStackMeasurement
     let detailFocus: FocusState<TVSettingsDetailFocus?>.Binding
     let presentPicker: (TVSettingsPickerRequest) -> Void
     let presentResetConfirmation: () -> Void
@@ -227,16 +229,69 @@ struct TVSubtitleSettingsPane: View {
             TVSettingsSegmentedCycleRow(
                 title: .settingsSubtitlesPosition,
                 options: SubtitlePositionPreset.allCases.map {
-                    TVSegmentedOption(id: $0, label: $0.labelResource)
+                    TVSegmentedOption(id: Optional($0), label: $0.labelResource)
                 },
-                selection: viewModel.subtitleAppearance.position
-            ) { position in
-                var next = viewModel.subtitleAppearance
-                next.position = position
-                Task { await viewModel.setSubtitleAppearance(next) }
+                selection: viewModel.chosenSubtitlePreset,
+                unselectedLabel: .playerSubtitlesMoveMoved
+            ) { preset in
+                guard let preset else { return }
+                Task { await viewModel.setSubtitlePreset(preset) }
             }
             .focused(detailFocus, equals: .subtitlePosition)
+
+            if viewModel.offersSubtitlePlace {
+                placeRows
+                resetPlaceRow
+            }
         }
+    }
+
+    /// This device's place for the text, over the preset.
+    @ViewBuilder
+    private var placeRows: some View {
+        let placement = viewModel.subtitlePlacement
+        let height = previewMeasurement.height(of: placement)
+        pickerRow(
+            .playerSubtitlesMoveHeight,
+            focus: .subtitleHeight,
+            value: LocaleFormat.integer(height),
+            selection: placeBinding(value: height) { value in
+                guard let height = previewMeasurement.height(steppingTo: value, from: viewModel.subtitlePlacement) else { return }
+                viewModel.updateSubtitlePlace { $0.y = height }
+            }
+        ) {
+            TVSettingsOptions.steps(SubtitlePlace.yRange) { LocaleFormat.integer($0) }
+        }
+        .disabled(!previewMeasurement.hasTravel)
+
+        pickerRow(
+            .playerSubtitlesMoveHorizontal,
+            focus: .subtitleShift,
+            value: SubtitlePlacement.shiftLabel(placement.shift),
+            selection: placeBinding(value: placement.shift) { value in
+                viewModel.updateSubtitlePlace { $0.x = value }
+            }
+        ) {
+            TVSettingsOptions.steps(SubtitlePlace.xRange, label: SubtitlePlacement.shiftLabel)
+        }
+    }
+
+    private var resetPlaceRow: some View {
+        Button {
+            viewModel.resetSubtitlePlace()
+        } label: {
+            HStack(spacing: 16) {
+                Text(.playerSubtitlesMoveReset)
+                    .font(.system(size: 25, weight: .medium))
+                Spacer(minLength: 0)
+            }
+        }
+        .buttonStyle(TVSettingsPaneRowStyle())
+        .focused(detailFocus, equals: .subtitleResetPosition)
+    }
+
+    private func placeBinding(value: Int, set: @escaping (Int) -> Void) -> Binding<String> {
+        Binding(get: { String(value) }, set: { Int($0).map(set) })
     }
 
     // MARK: - Brightness (rev 32+)
@@ -307,15 +362,17 @@ struct TVSubtitleSettingsPane: View {
         ]
     }
 
+    /// Pass `value` where building a long list only for its label is a waste.
     private func pickerRow(
         _ title: LocalizedStringResource,
         focus: TVSettingsDetailFocus,
+        value: String? = nil,
         selection: Binding<String>,
         options: @escaping () -> [TVSettingsOption]
     ) -> some View {
         TVSettingsPickerRow(
             title: title,
-            value: TVSettingsOptions.label(for: selection.wrappedValue, in: options())
+            value: value.map { .verbatim($0) } ?? TVSettingsOptions.label(for: selection.wrappedValue, in: options())
         ) {
             presentPicker(TVSettingsPickerRequest(
                 title: title,
@@ -432,6 +489,8 @@ struct TVDockedSubtitlePreviewCard: View {
     let previewRange: SubtitleDynamicRange
     let isLowLegibility: Bool
     let usesSystemCaptions: Bool
+    let placement: SubtitlePlacement
+    let measurement: SubtitleStackMeasurement
 
     var body: some View {
         let cardShape = RoundedRectangle(cornerRadius: 22, style: .continuous)
@@ -443,7 +502,9 @@ struct TVDockedSubtitlePreviewCard: View {
                         appearance: appearance,
                         brightnessPercent: brightnessPercent,
                         height: 230,
-                        showsBackdrop: false
+                        showsBackdrop: false,
+                        placement: placement,
+                        measurement: measurement
                     )
                 }
                 .frame(height: 230)

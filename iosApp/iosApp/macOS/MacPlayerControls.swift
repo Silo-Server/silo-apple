@@ -242,7 +242,11 @@ struct MacPlayerControls: View {
                 PlayerSettingsSheet(
                     viewModel: viewModel,
                     sleepTimer: viewModel.sleepTimer,
-                    onDismiss: { openPanel = nil }
+                    onDismiss: { openPanel = nil },
+                    onMoveSubtitles: {
+                        openPanel = nil
+                        viewModel.beginMovingSubtitles()
+                    }
                 )
             }
 

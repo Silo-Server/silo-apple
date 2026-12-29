@@ -81,6 +81,8 @@ extension SettingKey {
             return 38
         case .tvLiveBufferSeconds:
             return Self.liveBufferRevision
+        case .playerSubtitlePlace:
+            return Self.subtitlePlaceRevision
         case .catalogMetadataLanguage, .downloadsDefaultQuality, .downloadsKeepWatched,
              .downloadsWifiOnly, .navShowAudiobooks, .playbackAudioLanguage,
              .playbackAutoPlayNext, .playbackAutoPlayNextPreview, .playbackAutoSkipCredits,
@@ -132,6 +134,9 @@ extension SettingKey {
 
     /// The manifest revision that added `tv.live_buffer_seconds`.
     static let liveBufferRevision = 39
+
+    /// The manifest revision that added `player.subtitle_place`.
+    static let subtitlePlaceRevision = 40
 
     /// Whether sending this key depends on the server's manifest revision
     /// because the key is newer than ``minimumServerRevision``: an older

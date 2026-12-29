@@ -1367,7 +1367,7 @@ final class PlayerSettingsFlushTests: XCTestCase {
         let cellular = PlayerSettings.offersCellularQuality ? SettingKey.playerCellularQualitySettings : []
         let switchingBatches = [
             SettingKey.playerReadSettings,
-            cellular + SettingKey.playerNextUpSettings,
+            cellular + SettingKey.playerNextUpSettings + SettingKey.playerSubtitlePlaceSettings,
             SettingKey.playerBufferingQualitySettings,
             SettingKey.playerSubtitleBrightnessSettings,
             SettingKey.playerChannelSettings,
@@ -1419,7 +1419,7 @@ final class PlayerSettingsFlushTests: XCTestCase {
         let cellular = PlayerSettings.offersCellularQuality ? SettingKey.playerCellularQualitySettings : []
         let switchingBatches = [
             SettingKey.playerReadSettings,
-            cellular + SettingKey.playerNextUpSettings,
+            cellular + SettingKey.playerNextUpSettings + SettingKey.playerSubtitlePlaceSettings,
             SettingKey.playerBufferingQualitySettings,
             SettingKey.playerSubtitleBrightnessSettings,
             SettingKey.playerChannelSettings,
@@ -1484,6 +1484,29 @@ final class PlayerSettingsFlushTests: XCTestCase {
         }
         XCTAssertNil(fields["textOpacity"])
         XCTAssertEqual(fields["fontSize"], .string("small"))
+    }
+
+    /// The contract's default and this app's are the same appearance, so one
+    /// nobody changed is not saved as a choice.
+    func testLegacySubtitleImportSkipsAnUntouchedDefault() async throws {
+        let harness = try PlayerSettingsHarness()
+        await harness.settings.refreshFromServer()
+        harness.transport.reset()
+        let contractDefault: SettingJSONValue = .object([
+            "fontSize": .string("large"), "fontFamily": .string("sans-serif"), "fontColor": .string("#ffffff"),
+            "backgroundColor": .string("#000000"), "backgroundStyle": .string("box"), "backgroundOpacity": .int(75),
+            "textOpacity": .int(100), "textOutline": .bool(false), "textOutlineColor": .string("#000000"),
+            "position": .string("bottom"),
+        ])
+        let imported = await harness.settings.importLegacySettingsIfNeeded(
+            scopeID: "untouched-default",
+            legacySnapshot: [.playbackSubtitleAppearance: try .encoding(SubtitleAppearance.default)],
+            effectiveByKey: [.playbackSubtitleAppearance: EffectiveSettingValue(
+                key: SettingKey.playbackSubtitleAppearance.rawValue, value: contractDefault, source: .contractDefault
+            )]
+        )
+        XCTAssertFalse(imported)
+        XCTAssertTrue(harness.transport.writes().isEmpty)
     }
 
     /// The one-time legacy import goes through the same gate. On an older
@@ -2038,13 +2061,13 @@ final class PlayerSettingsFlushTests: XCTestCase {
         await harness.settings.refreshFromServer()
 
         // One batch for the player's keys, one for the keys gated on the
-        // manifest revision (Show Next Up Off, plus the cellular pair on
-        // iPhone and iPad) and separate buffering, brightness and TV channel reads. A server that
+        // manifest revision (Show Next Up Off and the subtitle place, plus the
+        // cellular pair on iPhone and iPad) and separate buffering, brightness and TV channel reads. A server that
         // predates a newer key would refuse the whole first batch over it.
         let calls = harness.transport.effectiveCalls()
         let cellular = PlayerSettings.offersCellularQuality ? SettingKey.playerCellularQualitySettings : []
         let expectedFollowUps = [
-            cellular + SettingKey.playerNextUpSettings,
+            cellular + SettingKey.playerNextUpSettings + SettingKey.playerSubtitlePlaceSettings,
             SettingKey.playerBufferingQualitySettings,
             SettingKey.playerSubtitleBrightnessSettings,
             SettingKey.playerChannelSettings,
@@ -2543,6 +2566,11 @@ final class FakeSettingsTransport: PlayerSettingsTransport, @unchecked Sendable 
     /// Invoked as each write is attempted, before its outcome is decided —
     /// the seam a test uses to enqueue a newer value mid-drain.
     var onWrite: ((Write) -> Void)?
+    /// Decides the answer to each write, ahead of ``failNextWrites(_:with:)``.
+    var refuseWrite: ((Write) -> SettingsAPIError?)?
+    /// The same for deletes and batches.
+    var refuseDelete: ((Delete) -> SettingsAPIError?)?
+    var refuseBatch: (([SettingValueChange]) -> SettingsAPIError?)?
     /// Invoked as each delete is attempted, before its outcome is decided.
     var onDelete: ((Delete) -> Void)?
     let writeGate = SettingsWriteGate()
@@ -2555,6 +2583,8 @@ final class FakeSettingsTransport: PlayerSettingsTransport, @unchecked Sendable 
     private let lock = NSRecursiveLock()
     private var recordedWrites: [Write] = []
     private var recordedDeletes: [Delete] = []
+    private var recordedBatches: [[SettingValueChange]] = []
+    private var recordedRequests: [String] = []
     private var recordedEffectiveCalls: [[SettingKey]] = []
     private var writeFailures = 0
     private var writeError: SettingsAPIError = .transport(description: "stub")
@@ -2587,6 +2617,8 @@ final class FakeSettingsTransport: PlayerSettingsTransport, @unchecked Sendable 
         lock.lock()
         recordedWrites.removeAll()
         recordedDeletes.removeAll()
+        recordedBatches.removeAll()
+        recordedRequests.removeAll()
         recordedEffectiveCalls.removeAll()
         lock.unlock()
     }
@@ -2615,6 +2647,17 @@ final class FakeSettingsTransport: PlayerSettingsTransport, @unchecked Sendable 
         lock.lock()
         defer { lock.unlock() }
         return recordedDeletes
+    }
+
+    /// Batches attempted, which are in neither ``writes()`` nor ``deletes()``.
+    func batches() -> [[SettingValueChange]] {
+        lock.withLock { recordedBatches }
+    }
+
+    /// Every write, delete and batch attempted, in order: "put key",
+    /// "delete key" or "batch".
+    func requests() -> [String] {
+        lock.withLock { recordedRequests }
     }
 
     func effectiveCalls() -> [[SettingKey]] {
@@ -2667,6 +2710,8 @@ final class FakeSettingsTransport: PlayerSettingsTransport, @unchecked Sendable 
         )
         let error = lock.withLock { () -> SettingsAPIError? in
             recordedWrites.append(write)
+            recordedRequests.append("put \(key.rawValue)")
+            if let refused = refuseWrite?(write) { return refused }
             guard writeFailures > 0 else { return nil }
             writeFailures -= 1
             return writeError
@@ -2682,11 +2727,29 @@ final class FakeSettingsTransport: PlayerSettingsTransport, @unchecked Sendable 
         let delete = Delete(key: key, scope: scope)
         let error = lock.withLock { () -> SettingsAPIError? in
             recordedDeletes.append(delete)
+            recordedRequests.append("delete \(key.rawValue)")
+            if let refused = refuseDelete?(delete) { return refused }
             guard deleteFailures > 0 else { return nil }
             deleteFailures -= 1
             return deleteError
         }
         onDelete?(delete)
+        if let error { throw error }
+    }
+
+    /// One failure of ``failNextWrites(_:with:)`` refuses a whole batch.
+    func applyValues(_ changes: [SettingValueChange], profileId: String?, scopeIdentifier: String?) async throws {
+        try failIfCancelled()
+        await writeGate.waitIfBlocked()
+        try failIfCancelled()
+        let error = lock.withLock { () -> SettingsAPIError? in
+            recordedBatches.append(changes)
+            recordedRequests.append("batch")
+            if let refused = refuseBatch?(changes) { return refused }
+            guard writeFailures > 0 else { return nil }
+            writeFailures -= 1
+            return writeError
+        }
         if let error { throw error }
     }
 

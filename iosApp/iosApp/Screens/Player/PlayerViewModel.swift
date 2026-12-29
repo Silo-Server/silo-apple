@@ -860,6 +860,15 @@ class PlayerViewModel {
         showControls
     }
     #endif
+    /// Set while the viewer moves the subtitles on the picture. The controls
+    /// stay down and the player's own gestures and keys are off meanwhile.
+    private(set) var subtitleMove: SubtitleMoveSession?
+    /// Set while a panel with a height to step is open over the picture.
+    var subtitlePanelMeasurement: SubtitleStackMeasurement?
+    #if os(tvOS)
+    /// The Subtitles menu opens on its Position row once.
+    var focusesSubtitlePositionRow = false
+    #endif
     var activeNotice: PlayerNotice?
     /// False when the failure behind `error` is a `PlaybackV3TerminalFailure`
     /// marked not retryable (the server's terminal outcome for an empty or
@@ -1400,6 +1409,9 @@ class PlayerViewModel {
     private var canHandOffVideo: Bool {
         !isLiveChannelPlayback && !isWatchPartyPlayback && DirectConnections.shared.connectionPath != .directOnly
     }
+    /// Whether another device shows the picture. Sound over HDMI or AirPlay
+    /// does not count: this device still draws the picture and the subtitles.
+    private(set) var isPictureElsewhere = false
     #if os(iOS)
     private var isPlayerPresentationVisible = false
     /// AVKit's restore completion handler, held while the re-presented cover
@@ -2852,6 +2864,7 @@ class PlayerViewModel {
             syncNowPlayingDestination()
             refreshPlaybackStats(force: true)
         case .externalPlaybackChanged:
+            isPictureElsewhere = aetherPlaybackController.syncOutput.showsPictureElsewhere
             #if os(iOS)
             noteShownOnReceiver()
             #endif
@@ -6552,14 +6565,109 @@ class PlayerViewModel {
         Task { await setSubtitleAppearance(next) }
     }
 
+    /// A preset from a remote control. It replaces any place the viewer chose.
     func setSubtitlePosition(_ position: SubtitlePositionPreset) {
-        var next = settings.subtitleAppearance
-        guard next.position != position else { return }
-        next.position = position
-        settings.stageSubtitleAppearance(next)
-        Task { [settings] in
-            await settings.flushPendingDeviceSettings()
+        settings.stageSubtitlePreset(position)
+        Task { [settings] in await settings.flushPendingDeviceSettings() }
+    }
+
+    /// A preset picked in this player. Pictures and live captions leave the
+    /// place of moved text alone.
+    func pickSubtitlePreset(_ position: SubtitlePositionPreset) {
+        settings.stageSubtitlePreset(position, keepsPlace: subtitlesOnlyFollowPreset)
+        Task { [settings] in await settings.flushPendingDeviceSettings() }
+    }
+
+    /// Live captions and picture subtitles have presets only.
+    var subtitlesOnlyFollowPreset: Bool {
+        isLiveChannelPlayback
+            || SubtitleCodecClassifier.isBitmap(subtitleTracks.first { $0.trackId == selectedSubtitleId }?.codec)
+    }
+
+    /// The preset and place that apply to what is showing.
+    var subtitlePlacement: SubtitlePlacement {
+        let placement = settings.subtitlePlacement
+        return subtitlesOnlyFollowPreset ? SubtitlePlacement(preset: placement.preset) : placement
+    }
+
+    /// The preset to show as chosen in this player's menus; nil while the text
+    /// is moved.
+    var chosenSubtitlePreset: SubtitlePositionPreset? {
+        subtitlesOnlyFollowPreset ? settings.subtitleAppearance.position : settings.chosenSubtitlePreset
+    }
+
+    /// Whether the main subtitles are drawn by AVPlayer, burned into the
+    /// picture, or authored with their own layout. They keep their place, and
+    /// a second track keeps its own beside them, where it does not cover them.
+    var subtitleTrackIsFixed: Bool {
+        activePreparedProtocolV3?.plan.subtitle.mode == PlaybackProtocolV3.SubtitleMode.burnIn
+            || SubtitleCodecClassifier.placesItsOwnCues(subtitleTracks.first { $0.trackId == selectedSubtitleId }?.codec)
+            || assSubtitles.handlesCurrentTrack
+            || !backendCapabilities.supportsSubtitleStyling
+    }
+
+    /// Whether what is on screen now can be moved.
+    var subtitleMoveAvailability: SubtitleMoveAvailability {
+        guard settings.offersSubtitlePlace, !isLiveChannelPlayback, selectedSubtitleId != nil else { return .hidden }
+        if isPictureElsewhere { return .fixedOutput }
+        #if os(iOS)
+        if PictureInPictureCoordinator.shared.isEngaged { return .fixedOutput }
+        #endif
+        if settings.subtitleMatchesSystemAppearance { return .followsDevice }
+        if subtitlesOnlyFollowPreset { return .pictureTrack }
+        return subtitleTrackIsFixed ? .fixedTrack : .available
+    }
+
+    /// False once something takes the picture the subtitles are moved on.
+    var canKeepMovingSubtitles: Bool {
+        subtitleMoveAvailability == .available && error == nil && !isStartingPlayback && !showNextUpScreen
+    }
+
+    func beginMovingSubtitles() {
+        guard subtitleMove == nil, canKeepMovingSubtitles else { return }
+        #if os(tvOS)
+        // `closeHUD()` would bring the controls back.
+        isHUDPresented = false
+        tvPlaybackDetail = nil
+        #endif
+        subtitleMove = SubtitleMoveSession(settings: settings)
+        dismissControls()
+    }
+
+    /// Leaves the mode and saves at once. `returnsToMenu` puts focus back on
+    /// the row that opened it.
+    func endMovingSubtitles(returnsToMenu: Bool = true) {
+        guard subtitleMove != nil else { return }
+        subtitleMove = nil
+        Task { [settings] in await settings.flushPendingDeviceSettings() }
+        guard returnsToMenu else {
+            // Controls pinned meanwhile got no timer to hide them.
+            if showControls { scheduleHideControls() }
+            return
         }
+        #if os(tvOS)
+        focusesSubtitlePositionRow = true
+        openHUD(.subtitles)
+        #else
+        // A second tap on Done must not press a button that appears under it,
+        // nor count as the tap that hides the controls.
+        Task {
+            try? await Task.sleep(for: .milliseconds(400))
+            guard subtitleMove == nil else { return }
+            revealControls()
+            controlsRevealedByTapAt = .now
+        }
+        #endif
+    }
+
+    /// Tells the viewer that a change of the place was undone because it could
+    /// not be saved.
+    func showSubtitlePlacementFailure() {
+        showNotice(
+            title: AppLanguage.string(.playerSubtitlesMoveTitle),
+            message: AppLanguage.string(settings.subtitlePlaceFailureMessage),
+            tone: .warning, duration: 6
+        )
     }
 
     func setSubtitleDeviceOverrideEnabled(_ enabled: Bool) async {
@@ -11515,6 +11623,7 @@ class PlayerViewModel {
         SiloRemoteDevices.shared.detach(self)
         #endif
         guard !isDisposed else { return }
+        endMovingSubtitles(returnsToMenu: false)
         let partyAdapter = watchPartyAdapter
         watchPartyAdapter = nil
         partyAdapter?.playerDidExit()
@@ -13717,6 +13826,8 @@ class PlayerViewModel {
     @ObservationIgnored var keepsControlsPinned = false
 
     private func scheduleHideControls() {
+        // Nothing covers the picture while subtitles are moved on it.
+        guard subtitleMove == nil else { return }
         // The HUD (or a pinned posture/sheet) keeps its host visible.
         // Actions taken while pinned — track selection, play/pause, scrubbing —
         // funnel through here and must not re-arm the auto-hide out from
@@ -14825,12 +14936,13 @@ extension PlayerViewModel {
     private var bufferingHostInputs: (mode: BufferingQualityMode, suspended: Bool, competingPill: Bool) {
         #if os(macOS)
         // The Mac player draws the intro pill, but neither segment skip nor
-        // Next Up.
-        let competingPill = showIntroSkip
+        // Next Up. The surface that moves subtitles takes every click and key.
+        let competingPill = showIntroSkip || subtitleMove != nil
         #elseif os(iOS)
         let competingPill = touchesLocked || showIntroSkip || showSegmentSkip || showNextUpScreen
         #else
-        let competingPill = showIntroSkip || showSegmentSkip || showNextUpScreen
+        // Moving subtitles takes every press of the remote.
+        let competingPill = showIntroSkip || showSegmentSkip || showNextUpScreen || subtitleMove != nil
         #endif
         return (settings.bufferingQualityMode, isWatchPartyPlayback, competingPill || !canShowPlayerOverlays)
     }

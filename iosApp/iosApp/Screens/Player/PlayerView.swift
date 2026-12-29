@@ -189,6 +189,12 @@ struct PlayerView: View {
                 } else {
                     if showsChannelCard {
                         channelCard
+                    } else if let move = viewModel.subtitleMove, !viewModel.showNextUpScreen {
+                        #if os(iOS)
+                        SubtitleMoveOverlay(viewModel: viewModel, session: move, barStaysBelow: tabletopLayout != nil)
+                        #else
+                        SubtitleMoveOverlay(viewModel: viewModel, session: move)
+                        #endif
                     } else if !viewModel.showNextUpScreen {
 
                         #if os(tvOS)
@@ -393,6 +399,7 @@ struct PlayerView: View {
                         }
                         tvBufferingPill
                     }
+                    .besideSubtitleMoveBar(viewModel.subtitleMove)
                     .padding(.trailing, trailingMenuClearance)
                     // Slides in, and out when its timer runs out; an answer
                     // takes it down at once (see `selectBufferingPrimary`).
@@ -413,6 +420,7 @@ struct PlayerView: View {
                             }
                             mobileBufferingPill
                         }
+                        .besideSubtitleMoveBar(viewModel.subtitleMove, barStaysBelow: tabletopLayout != nil)
                         // Slides in, and out when its timer runs out; a tap
                         // takes it down at once (see `selectBufferingPrimary`).
                         .animation(.easeOut(duration: 0.2), value: viewModel.showBufferingPill)
@@ -445,6 +453,9 @@ struct PlayerView: View {
             .opacity(showsChannelList ? 0 : 1)
             #endif
         }
+        .modifier(SubtitleMoveSupervision(
+            viewModel: viewModel, isInterrupted: partyCountdown != nil || showsChannelCard
+        ))
         .playerLoadingSpinnerVisibility(isActive: isLoadingSpinnerActive, isVisible: $showsLoadingSpinner)
         #if os(iOS)
         .onPreferenceChange(MobileSpinnerPlacement.self) { spinnerPlacement = $0 }
@@ -474,14 +485,14 @@ struct PlayerView: View {
                 .accessibilityHidden(true)
                 .disabled(
                     viewModel.isStartingPlayback || viewModel.error != nil || viewModel.showNextUpScreen
-                        || showsPartyPanel || !viewModel.canRequestPlayPause
+                        || showsPartyPanel || !viewModel.canRequestPlayPause || viewModel.subtitleMove != nil
                 )
         }
         .gesture(
             PlayerTrackpadScrubRecognizer(
                 viewModel: viewModel,
                 isEnabled: !viewModel.isStartingPlayback && viewModel.error == nil
-                    && !viewModel.showNextUpScreen && !viewModel.touchesLocked
+                    && !viewModel.showNextUpScreen && !viewModel.touchesLocked && viewModel.subtitleMove == nil
             )
         )
         #endif
@@ -504,7 +515,9 @@ struct PlayerView: View {
         // `onExitCommand` handles the common case where focus is inside
         // it; this fallback keeps the user from getting stuck.
         .onExitCommand {
-            if showsChannelList {
+            if viewModel.subtitleMove != nil {
+                viewModel.endMovingSubtitles()
+            } else if showsChannelList {
                 showsChannelList = false
             } else if let countdown = partyCountdown, WatchPartySession.shared.room?.selfCanManageRoom == true,
                WatchPartySession.shared.room?.upNext != nil {
@@ -1344,7 +1357,11 @@ private struct PlayerSubtitleLayer: View {
             subtitleSyncMs: viewModel.settings.subtitleSyncMs,
             brightnessPercent: viewModel.activeSubtitleBrightness,
             bottomObstruction: channelSubtitleClearance,
-            trailingObstruction: channelSubtitleTrailingClearance
+            trailingObstruction: channelSubtitleTrailingClearance,
+            placement: viewModel.subtitlePlacement,
+            isMoving: viewModel.subtitleMove != nil,
+            measurement: viewModel.subtitleMove?.measurement ?? viewModel.subtitlePanelMeasurement,
+            primaryIsFixed: viewModel.subtitleTrackIsFixed
         )
     }
 }

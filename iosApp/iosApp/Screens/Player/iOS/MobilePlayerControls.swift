@@ -311,6 +311,10 @@ struct MobilePlayerControls: View {
                     }
                 ),
                 onDismiss: { activeSheet = nil },
+                onMoveSubtitles: {
+                    activeSheet = nil
+                    viewModel.beginMovingSubtitles()
+                },
                 onRotate: showsRotationControls ? rotatePlayer : nil,
                 onLockTouches: onLockTouches
             )

@@ -3,7 +3,8 @@
 //  Silo (iOS + tvOS + macOS)
 //
 //  Debounced, retried writer for the player's synced settings (PUT/DELETE
-//  `/api/v2/settings/values/{key}`). Most writes target `profile_device`; the
+//  `/api/v2/settings/values/{key}`, and one batch for a subtitle preset, which
+//  also clears the place subtitles were moved to). Most writes target `profile_device`; the
 //  subtitle display settings write `profile` so they follow the profile to
 //  every device. One pending value per key; transient failures retry on a
 //  bounded backoff, then the key is held until the user retries or discards it.
@@ -76,6 +77,8 @@ protocol PlayerSettingsTransport: AnyObject, Sendable {
     ) async throws
     func deleteValue(key: SettingKey, scope: PlayerSettingWriteScope, profileId: String?,
                      scopeIdentifier: String?) async throws
+    /// Stores and clears several values together, or none of them.
+    func applyValues(_ changes: [SettingValueChange], profileId: String?, scopeIdentifier: String?) async throws
 }
 
 extension PlayerSettingsTransport {
@@ -134,6 +137,11 @@ final class SiloPlayerSettingsTransport: PlayerSettingsTransport {
     func deleteValue(key: SettingKey, scope: PlayerSettingWriteScope, profileId: String?,
                      scopeIdentifier: String?) async throws {
         try await api.deleteValue(key: key, scope: scope.identity, profileId: profileId,
+                                  requestIdentity: Self.pinnedIdentity(profileId: profileId, scopeIdentifier: scopeIdentifier))
+    }
+
+    func applyValues(_ changes: [SettingValueChange], profileId: String?, scopeIdentifier: String?) async throws {
+        try await api.applyValues(changes, profileId: profileId,
                                   requestIdentity: Self.pinnedIdentity(profileId: profileId, scopeIdentifier: scopeIdentifier))
     }
 
@@ -202,6 +210,12 @@ struct PendingSettingWrite: Equatable, Codable {
     /// desired state.
     let storedProfileValue: SettingJSONValue?
 
+    /// For the subtitle appearance: someone picked a preset, so the place this
+    /// device's subtitles were moved to goes in the same request, or right
+    /// after it where the server cannot do both at once. Not sent to a server
+    /// that has no such place.
+    var clearsSubtitlePlace: Bool
+
     /// The (server, profile, device) identity this operation belongs to.
     /// Nil is retained for in-memory/test journals with no scoped identity;
     /// the production journal binds older encoded entries to the scope whose
@@ -230,6 +244,7 @@ struct PendingSettingWrite: Equatable, Codable {
         fallbackDeviceValue: SettingJSONValue? = nil,
         owedProfileValue: SettingJSONValue? = nil,
         storedProfileValue: SettingJSONValue? = nil,
+        clearsSubtitlePlace: Bool = false,
         scopeIdentifier: String? = nil,
         profileId: String? = nil,
         failedAttempts: Int = 0,
@@ -242,6 +257,7 @@ struct PendingSettingWrite: Equatable, Codable {
         self.fallbackDeviceValue = self.onlyWhereProfileScoped ? fallbackDeviceValue : nil
         self.owedProfileValue = scope == .profileDevice ? owedProfileValue : nil
         self.storedProfileValue = scope == .profileDevice && operation == .delete ? storedProfileValue : nil
+        self.clearsSubtitlePlace = clearsSubtitlePlace
         self.scopeIdentifier = scopeIdentifier
         self.profileId = profileId
         self.failedAttempts = failedAttempts
@@ -250,6 +266,7 @@ struct PendingSettingWrite: Equatable, Codable {
 
     private enum CodingKeys: String, CodingKey {
         case operation, scope, clearsDeviceValue, onlyWhereProfileScoped, fallbackDeviceValue, owedProfileValue, storedProfileValue
+        case clearsSubtitlePlace
         case scopeIdentifier, profileId, failedAttempts, isHeld
     }
 
@@ -262,6 +279,7 @@ struct PendingSettingWrite: Equatable, Codable {
         fallbackDeviceValue = try container.decodeIfPresent(SettingJSONValue.self, forKey: .fallbackDeviceValue)
         owedProfileValue = try container.decodeIfPresent(SettingJSONValue.self, forKey: .owedProfileValue)
         storedProfileValue = try container.decodeIfPresent(SettingJSONValue.self, forKey: .storedProfileValue)
+        clearsSubtitlePlace = try container.decodeIfPresent(Bool.self, forKey: .clearsSubtitlePlace) ?? false
         scopeIdentifier = try container.decodeIfPresent(String.self, forKey: .scopeIdentifier)
         profileId = try container.decodeIfPresent(String.self, forKey: .profileId)
         failedAttempts = try container.decodeIfPresent(Int.self, forKey: .failedAttempts) ?? 0
@@ -275,6 +293,7 @@ struct PendingSettingWrite: Equatable, Codable {
             && onlyWhereProfileScoped == other.onlyWhereProfileScoped
             && fallbackDeviceValue == other.fallbackDeviceValue
             && owedProfileValue == other.owedProfileValue
+            && clearsSubtitlePlace == other.clearsSubtitlePlace
     }
 
     /// This write once the profile value it owed has been stored.
@@ -286,6 +305,7 @@ struct PendingSettingWrite: Equatable, Codable {
             onlyWhereProfileScoped: onlyWhereProfileScoped,
             fallbackDeviceValue: fallbackDeviceValue,
             storedProfileValue: storedProfileValue,
+            clearsSubtitlePlace: clearsSubtitlePlace,
             scopeIdentifier: scopeIdentifier,
             profileId: profileId,
             failedAttempts: failedAttempts,
@@ -313,6 +333,7 @@ struct PendingSettingWrite: Equatable, Codable {
             fallbackDeviceValue: fallbackDeviceValue ?? olderDeviceValue,
             owedProfileValue: owedProfileValue ?? olderProfileValue,
             storedProfileValue: storedProfileValue ?? (owedProfileValue == nil ? older.storedProfileValue : nil),
+            clearsSubtitlePlace: clearsSubtitlePlace || older.clearsSubtitlePlace,
             scopeIdentifier: scopeIdentifier,
             profileId: profileId,
             failedAttempts: failedAttempts,
@@ -321,12 +342,13 @@ struct PendingSettingWrite: Equatable, Codable {
     }
 
     /// What a profile write that clears this device's value still owes once
-    /// it stored `profileValue`: the clear alone.
+    /// it stored `profileValue`: the clear, and a preset's clear of the place.
     func remainingDeviceClear(exposing profileValue: SettingJSONValue) -> PendingSettingWrite {
         PendingSettingWrite(
             operation: .delete,
             scope: .profileDevice,
             storedProfileValue: profileValue,
+            clearsSubtitlePlace: clearsSubtitlePlace,
             scopeIdentifier: scopeIdentifier,
             profileId: profileId,
             failedAttempts: failedAttempts,
@@ -344,6 +366,7 @@ struct PendingSettingWrite: Equatable, Codable {
             fallbackDeviceValue: fallbackDeviceValue,
             owedProfileValue: owedProfileValue,
             storedProfileValue: storedProfileValue,
+            clearsSubtitlePlace: clearsSubtitlePlace,
             scopeIdentifier: self.scopeIdentifier ?? scopeIdentifier,
             profileId: self.profileId ?? profileId,
             failedAttempts: failedAttempts,
@@ -583,6 +606,17 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
     )
 
     private let transport: PlayerSettingsTransport
+    /// The place this device's subtitles have on the server, `null` when they
+    /// were not moved, and whether it refused the latest change to it: what a
+    /// refused move goes back to. For the active partition, guarded by `lock`.
+    private var storedSubtitlePlace: SettingJSONValue = .null
+    private var refusedSubtitlePlaceChange = false
+    /// Whether the server refused a preset that was to replace the place.
+    private var refusedSubtitlePreset = false
+    /// The subtitle style the server holds for the profile and as this
+    /// device's own, as far as known: what a refused preset goes back to.
+    private var storedSubtitleStyles: [PlayerSettingWriteScope: SettingJSONValue] = [:]
+
     private let debounce: Duration
     private let retryPolicy: RetryPolicy
     private let journal: PlayerSettingsWriteJournal?
@@ -864,6 +898,10 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
         guard activeJournalScope != scopeIdentifier else { return }
         activeJournalScope = scopeIdentifier
         pending.removeAll()
+        storedSubtitlePlace = .null
+        refusedSubtitlePlaceChange = false
+        refusedSubtitlePreset = false
+        storedSubtitleStyles.removeAll()
         debounceTask?.cancel()
         debounceTask = nil
         debounceGeneration &+= 1
@@ -920,6 +958,94 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
     /// particular thread. The change has already been dropped.
     func observeRejections(_ observer: @escaping @Sendable (SettingKey) -> Void) {
         lock.withLock { rejectionObserver = observer }
+    }
+
+    /// Remember the subtitle place this device shows before a change to it. A
+    /// change on its way, or refused and not undone yet, means the caller's
+    /// place is not what the server holds.
+    func noteSubtitlePlace(_ place: SettingJSONValue) {
+        lock.withLock {
+            transitionScopeIfNeededLocked(to: journal?.scopeIdentifier)
+            guard !refusedSubtitlePlaceChange, !owesSubtitlePlaceChangeLocked() else { return }
+            storedSubtitlePlace = place
+        }
+    }
+
+    /// The server answered that it holds `place`, unless something was stored
+    /// since `revision`.
+    func confirmSubtitlePlace(_ place: SettingJSONValue, ifSettingsWriteRevision revision: UInt64) {
+        lock.withLock {
+            guard revision == settingsWriteGeneration else { return }
+            storedSubtitlePlace = place
+        }
+    }
+
+    /// The place to go back to, once, after the server refused the latest
+    /// change. Nil while a newer change is on its way.
+    func takeRefusedSubtitlePlace() -> SettingJSONValue? {
+        lock.withLock {
+            guard refusedSubtitlePlaceChange, activeJournalScope == journal?.scopeIdentifier,
+                  !owesSubtitlePlaceChangeLocked() else { return nil }
+            refusedSubtitlePlaceChange = false
+            return storedSubtitlePlace
+        }
+    }
+
+    /// The same for the subtitle style, by the scope that holds it.
+    func noteSubtitleStyles(_ styles: [PlayerSettingWriteScope: SettingJSONValue]) {
+        lock.withLock {
+            transitionScopeIfNeededLocked(to: journal?.scopeIdentifier)
+            guard !refusedSubtitlePreset, !owesSubtitleStyleLocked() else { return }
+            storedSubtitleStyles = styles
+        }
+    }
+
+    /// The server answered with the style that wins on this device.
+    func confirmSubtitleStyle(
+        _ style: SettingJSONValue, scope: PlayerSettingWriteScope, ifSettingsWriteRevision revision: UInt64
+    ) {
+        lock.withLock {
+            guard revision == settingsWriteGeneration else { return }
+            storedSubtitleStyles[.profileDevice] = nil
+            storedSubtitleStyles[scope] = style
+        }
+    }
+
+    /// The styles whose presets to go back to, once, after the server refused
+    /// a preset. Nil while a newer style is on its way.
+    func takeRefusedSubtitlePreset() -> [PlayerSettingWriteScope: SettingJSONValue]? {
+        lock.withLock {
+            guard refusedSubtitlePreset, activeJournalScope == journal?.scopeIdentifier,
+                  !owesSubtitleStyleLocked() else { return nil }
+            refusedSubtitlePreset = false
+            return storedSubtitleStyles
+        }
+    }
+
+    /// A clear of this device's own style brings no style. Caller must hold `lock`.
+    private func owesSubtitleStyleLocked() -> Bool {
+        unsettledLocked().contains {
+            $0.key == .playbackSubtitleAppearance && ($0.write.operation != .delete || $0.write.owedProfileValue != nil)
+        }
+    }
+
+    /// Caller must hold `lock`.
+    private func owesSubtitlePlaceChangeLocked() -> Bool {
+        unsettledLocked().contains { $0.key == .playerSubtitlePlace || $0.write.clearsSubtitlePlace }
+    }
+
+    /// Record the server's answer to a change of the subtitle place: the place
+    /// it holds now, or nil when it refused. It must run before the write
+    /// counts as settled, or an undo could miss it.
+    private func recordSubtitlePlace(_ place: SettingJSONValue?, for write: PendingSettingWrite) {
+        lock.withLock {
+            guard write.scopeIdentifier == activeJournalScope else { return }
+            if let place { storedSubtitlePlace = place }
+            refusedSubtitlePlaceChange = place == nil
+            guard write.clearsSubtitlePlace else { return }
+            // Once the profile has the preset, only what follows it is refused.
+            refusedSubtitlePreset = place == nil && write.storedProfileValue == nil
+        }
     }
 
     typealias ScopedValues = [SettingKey: (value: SettingJSONValue, scope: PlayerSettingWriteScope)]
@@ -989,6 +1115,11 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
                     keys.remove(key)
                 }
             }
+            let unsettled = unsettledLocked()
+            if unsettled.contains(where: { $0.write.clearsSubtitlePlace }),
+               !unsettled.contains(where: { $0.key == .playerSubtitlePlace }) {
+                keys.insert(.playerSubtitlePlace)
+            }
             return keys
         }
     }
@@ -1027,6 +1158,10 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
             pending = pending.filter { key, write in
                 !write.isHeld || preservedKeys.contains(key)
             }
+            // An earlier refusal goes with a discarded change, or a later one
+            // would go back past what the server holds now.
+            if !owesSubtitlePlaceChangeLocked() { refusedSubtitlePlaceChange = false }
+            if !owesSubtitleStyleLocked() { refusedSubtitlePreset = false }
             persistLocked()
             return unsettledScopedValuesLocked()
         }
@@ -1087,12 +1222,17 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
     /// newer profile write replacing one that still owes that clear, or a
     /// queued clear of the device value, keeps it, or a quick second edit
     /// would leave the old device value in place.
+    ///
+    /// `clearingSubtitlePlace` is for a preset: it replaces the place this
+    /// device's subtitles were moved to, moves not sent yet included.
     func enqueue(
         _ key: SettingKey,
         value: SettingJSONValue,
         scope: PlayerSettingWriteScope = .profileDevice,
-        clearingDeviceValue: Bool = false
+        clearingDeviceValue: Bool = false,
+        clearingSubtitlePlace: Bool = false
     ) {
+        if clearingSubtitlePlace { forgetPendingWrite(for: .playerSubtitlePlace) }
         schedule(key) { existing, draining, scopeIdentifier, profileId in
             // A clear of this device's value, queued or being sent, is owed
             // too: a profile edit right after turning the device override off
@@ -1107,6 +1247,7 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
                 scope: scope,
                 clearsDeviceValue: clearingDeviceValue || owedClear,
                 owedProfileValue: Self.owedProfileValue(existing ?? draining),
+                clearsSubtitlePlace: clearingSubtitlePlace || Self.owesSubtitlePlaceClear(existing, draining),
                 scopeIdentifier: scopeIdentifier,
                 profileId: profileId
             )
@@ -1134,6 +1275,7 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
                 onlyWhereProfileScoped: onlyWhereProfileScoped,
                 fallbackDeviceValue: fallback,
                 owedProfileValue: Self.owedProfileValue(existing ?? draining),
+                clearsSubtitlePlace: Self.owesSubtitlePlaceClear(existing, draining),
                 scopeIdentifier: scopeIdentifier,
                 profileId: profileId
             )
@@ -1148,6 +1290,10 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
         guard let replaced else { return nil }
         if replaced.scope == .profile, case .set(let value) = replaced.operation { return value }
         return replaced.owedProfileValue
+    }
+
+    private static func owesSubtitlePlaceClear(_ writes: PendingSettingWrite?...) -> Bool {
+        writes.contains { $0?.clearsSubtitlePlace == true }
     }
 
     /// `next` receives the op queued for `key`, the op for `key` a drain is
@@ -1171,6 +1317,14 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
         // explicitly asks for another try.
         if existing?.isHeld != false || existing?.hasSameDesiredState(as: write) != true {
             pending[key] = write
+        }
+        // A new move waits for a preset picked before it, so it asks for
+        // another try of a held one too.
+        if key == .playerSubtitlePlace, var preset = pending[.playbackSubtitleAppearance],
+           preset.clearsSubtitlePlace, preset.isHeld {
+            preset.isHeld = false
+            preset.failedAttempts = 0
+            pending[.playbackSubtitleAppearance] = preset
         }
         persistLocked()
         // The debounced drain below sends every queued op, so a pending retry
@@ -1370,6 +1524,14 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
                             settingsWriteGeneration &+= 1
                         }
                         failedInDrain.removeValue(forKey: key)
+                        if key == .playbackSubtitleAppearance, case .settled = outcome,
+                           write.scopeIdentifier == activeJournalScope {
+                            if case .set(let style) = write.operation, write.scope == .profileDevice {
+                                storedSubtitleStyles[.profileDevice] = style
+                            } else {
+                                storedSubtitleStyles[.profileDevice] = nil
+                            }
+                        }
                         journal?.retire(key, matching: write)
                     case .leftInOriginalJournal:
                         failedInDrain.removeValue(forKey: key)
@@ -1477,18 +1639,23 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
     /// device may have saved a newer value in between.
     ///
     /// One lock section, so an op queued meanwhile either sees the remainder
-    /// or has its owed copy of the stored value dropped here.
+    /// or has its owed copy of the stored value dropped here. `refused`: the
+    /// server did not take the value, and it is not owed either.
     private func acknowledgeProfileValue(
         _ key: SettingKey,
         _ profileValue: SettingJSONValue,
         of write: inout PendingSettingWrite,
-        leaving remainder: PendingSettingWrite?
+        leaving remainder: PendingSettingWrite?,
+        refused: Bool = false
     ) {
         let original = write
         if let remainder {
             write = remainder
         }
         lock.withLock {
+            if key == .playbackSubtitleAppearance, !refused, original.scopeIdentifier == activeJournalScope {
+                storedSubtitleStyles[.profile] = profileValue
+            }
             if inFlight[key] == original {
                 inFlight[key] = remainder
             }
@@ -1533,7 +1700,28 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
                 return .retryOnNextTrigger
             }
         }
+        // A preset picked before this move goes first, or it would clear the
+        // newer place.
+        if key == .playerSubtitlePlace, lock.withLock({
+            [failedInDrain, pending].contains { $0[.playbackSubtitleAppearance]?.clearsSubtitlePlace == true }
+        }) {
+            return .retryOnNextTrigger
+        }
         do {
+            var clearsPlaceLast = false
+            if write.clearsSubtitlePlace {
+                guard let revision = knownManifestRevision else {
+                    log(key, "server manifest revision not known yet", kept: true)
+                    return .retryOnNextTrigger
+                }
+                if SettingKey.playerSubtitlePlace.isServed(atRevision: revision) {
+                    do {
+                        return try await sendPreset(key, &write, forServerRevision: revision)
+                    } catch let error as SettingsAPIError where error.isUnsupportedCapability {
+                        clearsPlaceLast = true
+                    }
+                }
+            }
             if let owed = write.owedProfileValue {
                 var profileValue: SettingJSONValue? = owed
                 if !key.revisionGatedMembers.isEmpty || key.profileScopeRevision != nil {
@@ -1548,6 +1736,7 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
                         : nil
                 }
                 if let profileValue {
+                    var refused = false
                     do {
                         try await transport.putValue(key: key, scope: .profile, value: profileValue, profileId: write.profileId,
                                                      scopeIdentifier: write.scopeIdentifier)
@@ -1558,9 +1747,10 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
                         // the same write still goes.
                         log(key, "owed profile value refused: \(error)", kept: false)
                         lock.withLock { _ = refusedInDrain.insert(key) }
+                        refused = true
                     }
                     let remainder = write.droppingOwedProfileValue()
-                    acknowledgeProfileValue(key, owed, of: &write, leaving: remainder)
+                    acknowledgeProfileValue(key, owed, of: &write, leaving: remainder, refused: refused)
                     if let journal, write.scopeIdentifier != journal.scopeIdentifier {
                         log(key, "settings scope changed after the owed profile value; the rest is owed by the original scope's journal", kept: true)
                         return .leftInOriginalJournal
@@ -1599,6 +1789,7 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
                     profileId: write.profileId,
                     scopeIdentifier: write.scopeIdentifier
                 )
+                if key == .playerSubtitlePlace { recordSubtitlePlace(value, for: write) }
                 if scope == .profile {
                     // With a clear to follow, from here the clear is the only
                     // part owed.
@@ -1645,12 +1836,23 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
                         return .settled
                     }
                 }
-                try await transport.deleteValue(key: key, scope: write.scope, profileId: write.profileId,
-                                                scopeIdentifier: write.scopeIdentifier)
+                do {
+                    try await transport.deleteValue(key: key, scope: write.scope, profileId: write.profileId,
+                                                    scopeIdentifier: write.scopeIdentifier)
+                } catch SettingsAPIError.noValueAtScope {
+                    // Nothing stored at this scope, so the clear is already true: an
+                    // earlier attempt landed even if its response did not.
+                }
+                if key == .playerSubtitlePlace { recordSubtitlePlace(.null, for: write) }
             }
+            if clearsPlaceLast { return try await clearPlaceOfStoredPreset(write) }
             return .settled
         } catch let error as SettingsAPIError {
-            return outcome(for: error, key: key, write: write)
+            let outcome = outcome(for: error, key: key, write: write)
+            if case .rejected = outcome, key == .playerSubtitlePlace || write.clearsSubtitlePlace {
+                recordSubtitlePlace(nil, for: write)
+            }
+            return outcome
         } catch is CancellationError {
             // A cancelled flush must not lose the write: it goes back on the
             // queue and the next trigger replays it.
@@ -1661,6 +1863,53 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
         }
     }
 
+    /// Store a preset and clear the place this device's subtitles were moved
+    /// to in one request, so neither lands without the other.
+    private func sendPreset(
+        _ key: SettingKey, _ write: inout PendingSettingWrite, forServerRevision revision: Int
+    ) async throws -> FlushOutcome {
+        var changes: [SettingValueChange] = []
+        var profileValue = write.owedProfileValue
+        if case .set(let value) = write.operation, write.scope == .profile { profileValue = value }
+        if let profileValue {
+            changes.append(.init(key: key, scope: .profile, value: key.wireValue(profileValue, forServerRevision: revision)))
+        }
+        if case .set(let value) = write.operation, write.scope == .profileDevice {
+            changes.append(.init(key: key, scope: .profileDevice, value: key.wireValue(value, forServerRevision: revision)))
+        } else if write.clearsDeviceValue || write.operation == .delete {
+            changes.append(.init(key: key, scope: .profileDevice, value: nil))
+        }
+        changes.append(.init(key: .playerSubtitlePlace, scope: .profileDevice, value: nil))
+        try await transport.applyValues(changes, profileId: write.profileId, scopeIdentifier: write.scopeIdentifier)
+        recordSubtitlePlace(.null, for: write)
+        if let profileValue { acknowledgeProfileValue(key, profileValue, of: &write, leaving: nil) }
+        return .settled
+    }
+
+    /// The last step of a preset on a server that cannot store it and clear
+    /// the place in one request. Until it lands the preset's op stays owed, so
+    /// a retry sends the clear again and a newer move waits for it. A refusal
+    /// is the place's alone: the preset is stored.
+    private func clearPlaceOfStoredPreset(_ write: PendingSettingWrite) async throws -> FlushOutcome {
+        if let journal, write.scopeIdentifier != journal.scopeIdentifier { return .leftInOriginalJournal }
+        do {
+            try await transport.deleteValue(key: .playerSubtitlePlace, scope: .profileDevice, profileId: write.profileId,
+                                            scopeIdentifier: write.scopeIdentifier)
+        } catch SettingsAPIError.noValueAtScope {
+            // The text was not moved.
+        } catch let error as SettingsAPIError where error.writeFailure == .release {
+            log(.playerSubtitlePlace, "refused after its preset was stored: \(error)", kept: false)
+            lock.withLock {
+                guard write.scopeIdentifier == activeJournalScope else { return }
+                refusedSubtitlePlaceChange = true
+                refusedInDrain.insert(.playerSubtitlePlace)
+            }
+            return .settled
+        }
+        recordSubtitlePlace(.null, for: write)
+        return .settled
+    }
+
     private func outcome(
         for error: SettingsAPIError,
         key: SettingKey,
@@ -1668,10 +1917,6 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
     ) -> FlushOutcome {
         if case .delete = write.operation {
             switch error {
-            case .noValueAtScope:
-                // Nothing stored at this scope, so the clear is already true: an
-                // earlier attempt landed even if its response did not.
-                return .settled
             case .serverUpgradeRequired:
                 // A server with no canonical settings API cannot hold a row at
                 // this scope. Locally resetting is therefore final; retaining

@@ -12,6 +12,7 @@ struct SubtitleSettingsView: View {
     /// Which dynamic range's brightness the live preview displays; moves to
     /// whichever brightness stepper the viewer edits or chip they tap.
     @State private var previewRange: SubtitleDynamicRange = .sdr
+    @State private var previewMeasurement = SubtitleStackMeasurement()
     @State private var showResetConfirmation = false
 
     var body: some View {
@@ -72,6 +73,7 @@ struct SubtitleSettingsView: View {
         } message: {
             Text(.settingsSubtitlesResetStyleMessage)
         }
+        .modifier(SubtitlePlaceFailureAlert())
     }
 
     // MARK: - Sticky Preview Header
@@ -82,7 +84,9 @@ struct SubtitleSettingsView: View {
                 appearance: viewModel.effectiveSubtitleAppearance,
                 offersBrightness: viewModel.offersSubtitleBrightness,
                 brightnessPercent: viewModel.effectiveSubtitleBrightness(for: previewRange),
-                previewRange: $previewRange
+                previewRange: $previewRange,
+                placement: viewModel.subtitlePlacement,
+                measurement: previewMeasurement
             )
             .frame(maxWidth: 620)
             .padding(.horizontal, 18)
@@ -298,11 +302,65 @@ struct SubtitleSettingsView: View {
                 TheatreGlassSegmentedRow(
                     title: .settingsSubtitlesPosition,
                     options: SubtitlePositionPreset.allCases.map {
-                        TheatreGlassSegmentedOption(id: $0, label: $0.labelResource)
+                        TheatreGlassSegmentedOption(id: $0.rawValue, label: $0.labelResource)
                     },
-                    selection: appearanceBinding(\.position)
+                    selection: Binding(
+                        get: { viewModel.chosenSubtitlePreset?.rawValue ?? "" },
+                        set: { value in
+                            guard let preset = SubtitlePositionPreset(rawValue: value) else { return }
+                            Task { await viewModel.setSubtitlePreset(preset) }
+                        }
+                    )
                 )
+                // Beside the title: a line of its own would push the steppers
+                // from under the finger that taps them.
+                .overlay(alignment: .topTrailing) {
+                    if viewModel.chosenSubtitlePreset == nil {
+                        Text(.playerSubtitlesMoveMoved)
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(Color.siloSettingsTextSecondary)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 12)
+                    }
+                }
+
+                if viewModel.offersSubtitlePlace { placeRows }
             }
+        }
+    }
+
+    /// This device's place for the text, over the preset.
+    @ViewBuilder
+    private var placeRows: some View {
+        let placement = viewModel.subtitlePlacement
+        TheatreGlassDivider()
+
+        TheatreGlassStepperRow(
+            title: .playerSubtitlesMoveHeight,
+            value: previewMeasurement.height(of: placement),
+            range: SubtitlePlace.yRange,
+            display: { LocaleFormat.integer($0) }
+        ) { value in
+            guard let height = previewMeasurement.height(steppingTo: value, from: placement) else { return }
+            viewModel.updateSubtitlePlace { $0.y = height }
+        }
+        .disabled(!previewMeasurement.hasTravel)
+
+        TheatreGlassDivider()
+
+        TheatreGlassStepperRow(
+            title: .playerSubtitlesMoveHorizontal,
+            value: placement.shift,
+            range: SubtitlePlace.xRange,
+            display: SubtitlePlacement.shiftLabel
+        ) { shift in
+            viewModel.updateSubtitlePlace { $0.x = shift }
+        }
+
+        TheatreGlassDivider()
+
+        TheatreGlassActionRow(title: .playerSubtitlesMoveReset, subtitle: .playerSubtitlesMoveDeviceNote) {
+            viewModel.resetSubtitlePlace()
         }
     }
 

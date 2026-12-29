@@ -198,6 +198,33 @@ final class SettingValueWritesTests: XCTestCase {
         }
     }
 
+    // MARK: - Several values at once
+
+    /// The server says apart from its revision whether it can store several
+    /// values in one request. One that cannot is not asked to.
+    func testABatchGoesOnlyToAServerThatTakesIt() async throws {
+        let clear = SettingValueChange(key: .playerSubtitlePlace, scope: .profileDevice, value: nil)
+        func capabilities(_ member: String) -> String {
+            #"{"revision":"r1","state":"available","allowed":true,"manifest_revision":40,"client_families":["ios"],"supports_batched_effective":true\#(member)}"#
+        }
+        for member in [#","supports_batched_writes":false"#, ""] {
+            stub.reply(200, capabilities(member))
+            do {
+                try await api.applyValues([clear])
+                XCTFail("a server without batches must not take one")
+            } catch let error as SettingsAPIError {
+                guard case .server(status: 501, _, _) = error else { return XCTFail("\(error)") }
+            }
+            XCTAssertEqual(stub.requests.last?.path, "/api/v2/settings/contract/capabilities")
+        }
+        stub.sequence([
+            .json(200, capabilities(#","supports_batched_writes":true"#)),
+            .json(200, #"{"items":[{"key":"player.subtitle_place"}]}"#),
+        ])
+        try await api.applyValues([clear])
+        XCTAssertEqual(stub.requests.last?.path, "/api/v2/settings/values/batch")
+    }
+
     // MARK: - Expired bearer
 
     /// Value writes are `natural_idempotent`: an expired bearer refreshes once

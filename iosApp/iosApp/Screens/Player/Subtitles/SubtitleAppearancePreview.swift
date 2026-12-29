@@ -15,12 +15,20 @@ struct SubtitleAppearancePreview: View {
     var brightnessPercent: Int = SubtitleBrightness.maxPercent
     var height: CGFloat = Self.defaultHeight
     var showsBackdrop: Bool = true
+    /// Where the sample goes, instead of the appearance's own preset.
+    var placement: SubtitlePlacement?
+    /// Where the player draws the preset, for steppers beside the preview.
+    var measurement: SubtitleStackMeasurement?
+    /// Whether a player on screen fills `measurement`. The preview works it
+    /// out otherwise.
+    var isInPlayer = false
 
     static let sampleLine: LocalizedStringResource = .playerSubtitlesPreviewSample
 
     #if os(tvOS)
     static let defaultHeight: CGFloat = 150
-    private static let fontScale: CGFloat = 0.5
+    // Small enough that the sample has room to move sideways on one line.
+    private static let fontScale: CGFloat = 0.45
     #elseif os(macOS)
     static let defaultHeight: CGFloat = 130
     private static let fontScale: CGFloat = 0.6
@@ -30,7 +38,7 @@ struct SubtitleAppearancePreview: View {
     #endif
 
     var body: some View {
-        ZStack(alignment: alignment) {
+        ZStack {
             if showsBackdrop {
                 LinearGradient(
                     colors: [Color(white: 0.32), Color(white: 0.06)],
@@ -41,23 +49,43 @@ struct SubtitleAppearancePreview: View {
                 Color.clear
             }
 
-            sampleText
-                .subtitleBrightnessDimming(brightnessPercent)
-                .padding(.vertical, appearance.position == .lowerThird ? height * 0.22 : 12)
-                .padding(.horizontal, 16)
+            placedSample
         }
         .frame(height: height)
+        .background {
+            if let measurement, !isInPlayer {
+                SubtitlePlayerSample(appearance: appearance, placement: presetPlacement, measurement: measurement)
+            }
+        }
         .clipped()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(.playerSubtitlesPreviewLabel))
         .accessibilityValue(Text(Self.sampleLine))
     }
 
-    private var alignment: Alignment {
-        switch appearance.position {
-        case .top: return .top
-        case .lowerThird, .bottom: return .bottom
+    private var shownPlacement: SubtitlePlacement {
+        placement ?? SubtitlePlacement(preset: appearance.position)
+    }
+
+    /// Without the height the text was moved to.
+    private var presetPlacement: SubtitlePlacement {
+        SubtitlePlacement(preset: shownPlacement.preset, place: SubtitlePlace(x: shownPlacement.shift))
+    }
+
+    private var placedSample: some View {
+        GeometryReader { geometry in
+            let bounds = CGRect(origin: .zero, size: geometry.size)
+            SubtitleStackLayout(
+                pane: SubtitlePane(preview: bounds),
+                textRect: bounds,
+                placement: shownPlacement,
+                maxLineWidth: geometry.size.width - 32,
+                playerPresetHeight: measurement?.presetHeight(of: shownPlacement)
+            ) {
+                sampleText.subtitleBrightnessDimming(brightnessPercent)
+            }
         }
+        .environment(\.layoutDirection, .leftToRight)
     }
 
     private var sampleText: some View {

@@ -244,16 +244,16 @@ struct TVSubtitleAppearanceDialog: View {
 
                         HUDSettingRow(
                             label: .playerSubtitlesStylePosition,
-                            value: viewModel.settings.subtitleAppearance.position.label
+                            value: viewModel.chosenSubtitlePreset?.label ?? AppLanguage.string(.playerSubtitlesMoveMoved)
                         ) {
                             activePicker = HUDPickerPresentation(
                                 returnField: .position,
                                 title: .playerHudPickerSubtitlePosition,
                                 options: HUDPickerOptions.subtitlePositions,
-                                selection: viewModel.settings.subtitleAppearance.position.rawValue,
+                                selection: viewModel.chosenSubtitlePreset?.rawValue ?? "",
                                 onSelect: { value in
                                     if let position = SubtitlePositionPreset(rawValue: value) {
-                                        viewModel.updateSubtitleAppearance { $0.position = position }
+                                        viewModel.pickSubtitlePreset(position)
                                     }
                                 }
                             )

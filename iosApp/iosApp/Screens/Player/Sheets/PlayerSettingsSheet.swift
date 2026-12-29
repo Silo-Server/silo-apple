@@ -42,6 +42,9 @@ struct PlayerSettingsSheet: View {
     /// Explicit dismissal when embedded in a trailing inspector drawer, where
     /// `@Environment(\.dismiss)` would dismiss the parent player instead.
     var onDismiss: (() -> Void)? = nil
+    /// Closes this sheet and starts moving subtitles on the picture. Nil hides
+    /// the row, where the player cannot show that mode.
+    var onMoveSubtitles: (() -> Void)?
     #if os(iOS)
     var onRotate: (() -> Void)?
     /// Nil hides the row: the live player has no touch lock.
@@ -51,6 +54,7 @@ struct PlayerSettingsSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
+    @State private var subtitleMeasurement = SubtitleStackMeasurement()
 
     var body: some View {
         NavigationStack {
@@ -185,9 +189,11 @@ struct PlayerSettingsSheet: View {
     private var subtitlesSection: some View {
         let showsBrightness = viewModel.backendCapabilities.supportsSubtitleBrightness
             && viewModel.settings.offersSubtitleBrightness
+        let showsPosition = onMoveSubtitles != nil && viewModel.subtitleMoveAvailability != .hidden
         if viewModel.backendCapabilities.supportsSubtitleStyling
             || showsBrightness
-            || viewModel.backendCapabilities.supportsSubtitleDelay {
+            || viewModel.backendCapabilities.supportsSubtitleDelay
+            || showsPosition {
             Section {
                 if viewModel.backendCapabilities.supportsSubtitleStyling {
                     NavigationLink {
@@ -225,9 +231,32 @@ struct PlayerSettingsSheet: View {
                         display: { formatMs($0) }
                     )
                 }
+
+                if showsPosition { positionRows }
             } header: {
                 Text(.playerTracksSubtitles)
+            } footer: {
+                if showsPosition { Text(.playerSubtitlesMoveDeviceNote) }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var positionRows: some View {
+        let availability = viewModel.subtitleMoveAvailability
+        let placement = viewModel.subtitlePlacement
+        Button { onMoveSubtitles?() } label: {
+            LabeledContent {
+                Text(availability.reason ?? placement.label)
+            } label: {
+                Text(.playerSubtitlesMoveTitle)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(availability != .available)
+        if availability == .available, placement.isMoved {
+            Button(.playerSubtitlesMoveReset) { viewModel.settings.resetSubtitlePlace() }
         }
     }
 
@@ -241,7 +270,7 @@ struct PlayerSettingsSheet: View {
         return "\(rangeLabel) · \(percent)"
     }
 
-    /// "Large · Box · Bottom"-style value label for the Appearance row.
+    /// "Large · Box · Height 20"-style value label for the Appearance row.
     private var appearanceSummary: String {
         if viewModel.settings.subtitleMatchesSystemAppearance {
             return AppLanguage.string(.playerSubtitlesUsingDevice, locale: locale)
@@ -250,7 +279,7 @@ struct PlayerSettingsSheet: View {
         return [
             appearance.fontSize.label,
             appearance.styleDescription,
-            appearance.position.label,
+            AppLanguage.string(viewModel.subtitlePlacement.label, locale: locale),
         ].joined(separator: " · ")
     }
 
@@ -260,7 +289,10 @@ struct PlayerSettingsSheet: View {
             Section {
                 SubtitleAppearancePreview(
                     appearance: viewModel.settings.effectiveSubtitleAppearance,
-                    brightnessPercent: viewModel.activeSubtitleBrightness
+                    brightnessPercent: viewModel.activeSubtitleBrightness,
+                    placement: viewModel.subtitlePlacement,
+                    measurement: subtitleMeasurement,
+                    isInPlayer: true
                 )
                 .listRowInsets(EdgeInsets())
             } footer: {
@@ -369,9 +401,12 @@ struct PlayerSettingsSheet: View {
             .disabled(matchesSystem)
 
             Section {
-                Picker(selection: appearanceEnumBinding(\.position, SubtitlePositionPreset.self)) {
+                Picker(selection: presetBinding) {
+                    if viewModel.chosenSubtitlePreset == nil {
+                        Text(.playerSubtitlesMoveMoved).tag(SubtitlePositionPreset?.none)
+                    }
                     ForEach(SubtitlePositionPreset.allCases) { option in
-                        Text(option.label).tag(option.rawValue)
+                        Text(option.label).tag(Optional(option))
                     }
                 } label: {
                     Text(.playerSubtitlesStylePosition)
@@ -380,9 +415,60 @@ struct PlayerSettingsSheet: View {
                 Text(.playerSubtitlesStyleLayoutSection)
             }
             .disabled(matchesSystem)
+
+            // Live captions have presets only.
+            if viewModel.settings.offersSubtitlePlace, !viewModel.isLiveChannelPlayback {
+                placeSection
+                    .disabled(matchesSystem || viewModel.subtitleMoveAvailability.reason != nil)
+            }
         }
         .navigationTitle(Text(.playerSubtitlesAppearanceTitle))
         .siloNavigationTitleDisplayMode(.inline)
+        .onAppear { viewModel.subtitlePanelMeasurement = subtitleMeasurement }
+        .onDisappear { viewModel.subtitlePanelMeasurement = nil }
+    }
+
+    /// This device's place for the text, over the preset.
+    private var placeSection: some View {
+        let placement = viewModel.subtitlePlacement
+        return Section {
+            RangeSpinner(
+                title: .playerSubtitlesMoveHeight,
+                value: Binding(
+                    get: { subtitleMeasurement.height(of: placement) },
+                    set: { value in
+                        guard let height = subtitleMeasurement.height(steppingTo: value, from: placement) else { return }
+                        viewModel.settings.updateSubtitlePlace { $0.y = height }
+                    }
+                ),
+                range: SubtitlePlace.yRange,
+                step: 1,
+                display: { LocaleFormat.integer($0) }
+            )
+            .disabled(!subtitleMeasurement.hasTravel)
+            RangeSpinner(
+                title: .playerSubtitlesMoveHorizontal,
+                value: Binding(
+                    get: { placement.shift },
+                    set: { shift in viewModel.settings.updateSubtitlePlace { $0.x = shift } }
+                ),
+                range: SubtitlePlace.xRange,
+                step: 1,
+                display: { SubtitlePlacement.shiftLabel($0) }
+            )
+            Button(.playerSubtitlesMoveReset) { viewModel.settings.resetSubtitlePlace() }
+        } footer: {
+            Text(viewModel.subtitleMoveAvailability.reason ?? .playerSubtitlesMoveDeviceNote)
+        }
+    }
+
+    private var presetBinding: Binding<SubtitlePositionPreset?> {
+        Binding(
+            get: { viewModel.chosenSubtitlePreset },
+            set: { preset in
+                if let preset { viewModel.pickSubtitlePreset(preset) }
+            }
+        )
     }
 
     private var subtitleBrightnessPage: some View {

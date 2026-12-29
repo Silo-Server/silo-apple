@@ -213,6 +213,28 @@ extension SiloAPI {
         }
     }
 
+    /// Store and clear several values together, or none of them. A server that
+    /// says it cannot is not asked; it gets the error one that tries answers.
+    func applyValues(
+        _ changes: [SettingValueChange],
+        profileId: String? = nil,
+        requestIdentity: HTTPRequestIdentity? = nil
+    ) async throws {
+        if case .available(let capabilities) = await getContractCapabilities(requestIdentity: requestIdentity),
+           capabilities.supportsBatchedWrites != true {
+            throw SettingsAPIError.server(status: 501, code: "capability_unsupported", message: nil)
+        }
+        do {
+            try await apiV2Client.updateSettingValues(
+                changes,
+                profileID: try await writeProfile(explicit: profileId ?? requestIdentity?.profileId),
+                expectedIdentity: requestIdentity
+            )
+        } catch {
+            throw SettingsAPIError.from(error)
+        }
+    }
+
     // MARK: Profile
 
     /// The profile a write acts for: the caller's captured profile, or the

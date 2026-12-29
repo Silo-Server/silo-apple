@@ -18,6 +18,7 @@ struct TVSettingsView: View {
     @State private var launchPreferences = ProfileLaunchPreferences.shared
     @State private var selectedCategory: TVSettingsCategory = .general
     @State private var subtitlePreviewRange: SubtitleDynamicRange = .sdr
+    @State private var subtitlePreviewMeasurement = SubtitleStackMeasurement()
     @State private var modal: Modal?
     /// Set when closing a modal removes the row that opened it.
     @State private var focusAfterModal: TVSettingsDetailFocus?
@@ -464,6 +465,7 @@ struct TVSettingsView: View {
                         TVSubtitleSettingsPane(
                             viewModel: viewModel,
                             previewRange: $subtitlePreviewRange,
+                            previewMeasurement: subtitlePreviewMeasurement,
                             detailFocus: $detailFocus,
                             presentPicker: presentPicker,
                             presentResetConfirmation: { modal = .subtitleReset }
@@ -484,7 +486,9 @@ struct TVSettingsView: View {
                     previewRange: subtitlePreviewRange,
                     isLowLegibility: viewModel.subtitleAppearance.isLowLegibilityRisk
                         || (viewModel.offersSubtitleBrightness && viewModel.subtitleBrightness.isLowLegibilityRisk),
-                    usesSystemCaptions: viewModel.subtitleMatchesSystemAppearance
+                    usesSystemCaptions: viewModel.subtitleMatchesSystemAppearance,
+                    placement: viewModel.subtitlePlacement,
+                    measurement: subtitlePreviewMeasurement
                 )
                 .frame(width: 390)
                 .padding(.top, 26)
@@ -492,6 +496,7 @@ struct TVSettingsView: View {
             }
             .frame(maxHeight: .infinity, alignment: .top)
         }
+        .modifier(SubtitlePlaceFailureAlert())
         .id(TVSettingsCategory.subtitles)
         .transition(.opacity)
     }
@@ -702,6 +707,8 @@ struct TVSettingsView: View {
              .subtitleBackgroundStyle, .subtitleBackgroundOpacity, .subtitleBackgroundColor,
              .subtitleTextOutline, .subtitleOutlineColor, .subtitlePosition:
             return AppLanguage.string(.settingsSubtitlesAuthoredStyle, locale: locale)
+        case .subtitleHeight, .subtitleShift, .subtitleResetPosition:
+            return AppLanguage.string(.playerSubtitlesMoveDeviceNote, locale: locale)
         case .subtitleBrightnessSdr, .subtitleBrightnessHdr, .subtitleBrightnessDolbyVision:
             return AppLanguage.string(.settingsSubtitlesBrightnessFooter, locale: locale)
         case .subtitleThisDeviceOnly:
@@ -786,6 +793,9 @@ enum TVSettingsDetailFocus: Hashable {
     case subtitleTextOutline
     case subtitleOutlineColor
     case subtitlePosition
+    case subtitleHeight
+    case subtitleShift
+    case subtitleResetPosition
     case subtitleBrightnessSdr
     case subtitleBrightnessHdr
     case subtitleBrightnessDolbyVision
