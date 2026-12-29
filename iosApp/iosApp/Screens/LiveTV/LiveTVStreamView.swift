@@ -868,7 +868,7 @@ struct LiveTVStreamView: View {
                 Button { showTracks = true } label: { Label(.playerTracksTitle, systemImage: "captions.bubble") }
                 Button { showSettings = true } label: { Label(.playerSettingsSheetTitle, systemImage: "gearshape") }
             } label: {
-                Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
+                Image(systemName: "ellipsis.circle").frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .accessibilityLabel(Text(.playerSettingsSheetTitle))
         } else if stream.hasCaptions {
@@ -1278,7 +1278,8 @@ struct LiveTVStreamView: View {
                 item.select(selected == nil ? first : nil, in: group)
             }
         } label: {
-            Image(systemName: showsCaptions ? "captions.bubble.fill" : "captions.bubble").frame(width: 44, height: 44)
+            Image(systemName: showsCaptions ? "captions.bubble.fill" : "captions.bubble")
+                .frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .focused($focused, equals: "captions")
         .accessibilityLabel(Text(.playerHudSubtitles))
