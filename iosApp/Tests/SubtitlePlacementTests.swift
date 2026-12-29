@@ -246,7 +246,7 @@ final class SubtitlePlacementTests: XCTestCase {
     func testAPresetsPlaceConvertsToTheHeightThatDrawsItThere() {
         for preset in SubtitlePositionPreset.allCases {
             let before = layout(height: nil, preset: preset).arrange(primary: [60], secondary: [])
-            let height = SubtitlePane(preview: pane).height(top: before.unobstructedTop, stackHeight: before.height)
+            let height = SubtitlePane(preview: pane).height(top: before.unobstructedTop, stackHeight: before.movedHeight)
             let after = layout(height: height).arrange(primary: [60], secondary: [])
             XCTAssertEqual(after.primary[0].minY, before.primary[0].minY, accuracy: 0.01 * 440 / 2 + 0.01, "\(preset)")
         }

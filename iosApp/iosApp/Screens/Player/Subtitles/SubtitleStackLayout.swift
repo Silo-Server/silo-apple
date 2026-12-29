@@ -110,7 +110,6 @@ struct SubtitleStackLayout: Layout {
     struct Arrangement: Equatable {
         let primary: [Span]
         let secondary: [Span]
-        let height: CGFloat
         /// The stack's height with all the room moved text has. A preset cuts
         /// it to less.
         let movedHeight: CGFloat
@@ -123,7 +122,8 @@ struct SubtitleStackLayout: Layout {
         let room = placement.y == nil ? pane.safe : pane.frame
         let limit = room.height
         let spacing = textRect.height * Self.languageSpacing
-        let primaryHeight = min(limit, primary.reduce(0, +))
+        let primaryIdeal = primary.reduce(0, +)
+        let primaryHeight = min(limit, primaryIdeal)
         let secondaryIdeal = secondary.reduce(0, +)
         // Without a secondary there is no slot to keep for the primary.
         let primarySlot = secondary.isEmpty ? primaryHeight : min(limit, max(primaryHeight, spacing))
@@ -136,8 +136,7 @@ struct SubtitleStackLayout: Layout {
         return Arrangement(
             primary: Self.spans(primary, from: secondaryBelow ? top : top + height - primaryHeight, limit: primaryHeight),
             secondary: Self.spans(secondary, from: secondaryBelow ? top + primarySlot : top, limit: secondaryHeight),
-            height: height,
-            movedHeight: min(pane.frame.height, max(primary.reduce(0, +), secondary.isEmpty ? 0 : spacing) + secondaryIdeal),
+            movedHeight: min(pane.frame.height, max(primaryIdeal, secondary.isEmpty ? 0 : spacing) + secondaryIdeal),
             unobstructedTop: free
         )
     }
