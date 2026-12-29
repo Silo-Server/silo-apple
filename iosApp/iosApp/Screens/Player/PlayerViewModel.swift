@@ -1585,6 +1585,10 @@ class PlayerViewModel {
     /// reload whose only change is a refreshed bearer. Reusing this gate keeps
     /// credential recovery from racing route replans, seeks, or track changes.
     private var protocolV3ReplanTask: Task<Void, Never>?
+    /// The bridge taking over another connection's quality pair for a stream
+    /// that was kept. A replan waits for it, so it never asks within the old
+    /// limits.
+    private var qualityAxesAdoption: Task<Void, Never>?
 
     /// A fresh load can cancel a replacement and start another before the
     /// first one unwinds. Only the current owner may release or drain the queue.
@@ -2523,7 +2527,8 @@ class PlayerViewModel {
     }
 
     /// The connection moved between metered and unmetered and the other
-    /// quality pair applies. A Watch Party keeps the room's stream as it is.
+    /// quality pair applies. A Watch Party keeps the room's stream as it is,
+    /// and an original that fits the other pair too plays on.
     /// Internal for tests.
     func replanForConnectionChange(
         _ axes: AppleQualityAxes
@@ -2533,7 +2538,13 @@ class PlayerViewModel {
         // Checked before the session: a change that lands while the first
         // load is still starting waits and is checked again, not dropped.
         guard protocolV3ReplanTask == nil, !isLoading, !isQualitySwitching else { return .busy }
-        guard activePreparedProtocolV3 != nil else { return .unavailable }
+        guard let prepared = activePreparedProtocolV3 else { return .unavailable }
+        // A stream from the server's local address ends with that network, so
+        // it is kept only while the address is still in use.
+        if axes.keepOriginal(of: prepared.plan), streamLocalRoute == nil || streamLocalRoute == LocalRoute.active {
+            keepOriginal(prepared, at: axes)
+            return .kept
+        }
         let issued = attemptProtocolV3Replan(
             position: currentTime.isFinite ? max(0, currentTime) : 0,
             classification: "quality_changed",
@@ -2543,6 +2554,17 @@ class PlayerViewModel {
             viewerQualityChange: true
         )
         return issued ? .issued : .busy
+    }
+
+    /// The session takes over `axes` while its stream plays on.
+    private func keepOriginal(_ prepared: PreparedPlaybackV3, at axes: AppleQualityAxes) {
+        qualityAxesAdoption = Task { [sessionBridge] in
+            await sessionBridge.adoptQualityAxes(axes, forPlan: prepared.plan.planId)
+        }
+        activeQualityId = ApplePlaybackQuality.protocolV3QualityId(
+            ApplePlaybackQuality.protocolV3Selection(axes: axes).clientQualityId)
+        bufferingQuality.qualityChanged(
+            keepingPlanAt: Self.bufferingPlan(id: "", prepared: prepared, activeQualityId: activeQualityId).quality)
     }
 
     /// Best-effort, non-blocking write of the current resume point, outside
@@ -4083,6 +4105,7 @@ class PlayerViewModel {
             defer { finishReplan() }
             do {
                 try await self.replanWillAsk?()
+                await self.qualityAxesAdoption?.value
                 guard let prepared = try await self.sessionBridge.replanProtocolV3(
                     watchDetail: watchDetail,
                     position: position,

@@ -42,6 +42,24 @@ struct AppleQualityAxes: Equatable {
 
     static let auto = AppleQualityAxes(resolution: "auto", bitrateKbps: nil)
 
+    /// Whether `plan` sends the requested original file and that file fits
+    /// these limits, so a replan for them would only load the same stream
+    /// again. Matches the server's rule for sending a source as it is
+    /// (`ResolveQualityPolicyV3`). False whenever that is not certain: an
+    /// encode or a remux, a file the server chose in place of the requested
+    /// one, a learned limit, or an unknown bitrate or height.
+    func keepOriginal(of plan: PlaybackV3Plan) -> Bool {
+        guard plan.delivery == PlaybackProtocolV3.PlanDelivery.originalHTTP,
+              plan.requestedMediaFileId == plan.effectiveMediaFileId,
+              plan.bandwidthLimit == nil,
+              let sourceKbps = plan.source.bitrateKbps, sourceKbps > 0,
+              let height = plan.source.height, height > 0 else { return false }
+        if let bitrateKbps, bitrateKbps > 0, sourceKbps > bitrateKbps { return false }
+        let resolution = SiloQualityPresets.normalizeResolution(resolution)
+        if resolution == Self.auto.resolution { return true }
+        return Int(resolution.dropLast()).map { height <= $0 } ?? false
+    }
+
     /// Contract enum members this client writes, most to least constrained.
     static let resolutionMembers = ["auto", "480p", "720p", "1080p", "2160p"]
 

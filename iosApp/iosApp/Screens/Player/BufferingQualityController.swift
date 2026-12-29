@@ -679,6 +679,13 @@ final class BufferingQualityController {
         clearHistory(at: nowMs)
     }
 
+    /// The switch between the Wi-Fi and cellular qualities kept the plan that
+    /// plays, which now stands for `quality`: Auto, or a rung's label.
+    func qualityChanged(keepingPlanAt quality: String) {
+        current?.plan.quality = quality
+        qualityChanged()
+    }
+
     /// The viewer picked a quality from the menu and the player sent it. Any
     /// pill hides, and nothing prompts or lowers while the pick is pending.
     /// The answer, history and kept estimate change only when its plan is
