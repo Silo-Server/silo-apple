@@ -90,7 +90,7 @@ final class PictureInPictureCoordinator {
     @ObservationIgnored private var onStartFailure: ((StartFailure) -> Void)?
     @ObservationIgnored private var isRestoringUserInterface = false
     /// The pending start came from `toggle()` rather than automatic PiP.
-    @ObservationIgnored private var isStartingFromControl = false
+    @ObservationIgnored var isStartingFromControl = false
     @ObservationIgnored private var placeholderWatch: Task<Void, Never>?
     /// A source disappeared while PiP was engaged. Re-read Aether when PiP stops.
     @ObservationIgnored private var pendingRebind = false
@@ -571,6 +571,7 @@ final class PictureInPictureCoordinator {
         isPossible = false
         isActive = false
         isTransitioning = false
+        isStartingFromControl = false
         isRestoringUserInterface = false
         shouldStopForForegroundReturn = false
     }
@@ -684,15 +685,23 @@ final class PictureInPictureCoordinator {
             while !Task.isCancelled, let self, self.isTransitioning {
                 if self.placeholder != nil {
                     self.showPlaceholder(false)
-                    if self.isStartingFromControl, self.playsOnWithoutPlayer, !self.shouldStopForSourceChange {
-                        self.isLeavingPlayer = true
-                        self.controlStartToken &+= 1
-                    }
+                    self.windowDidLiftOff()
                     return
                 }
                 try? await Task.sleep(for: .milliseconds(8))
             }
         }
+    }
+
+    func windowDidLiftOff() {
+        guard isStartingFromControl, playsOnWithoutPlayer, !shouldStopForSourceChange else { return }
+        isLeavingPlayer = true
+        controlStartToken &+= 1
+    }
+
+    /// The channel's player has closed for a window that does not stay.
+    private func bringBackPlayer() {
+        onRestoreUserInterface?({ _ in })
     }
 
     /// A channel goes on in the small player when its window does not come. A
@@ -715,7 +724,7 @@ final class PictureInPictureCoordinator {
         isLeavingPlayer = false
     }
 
-    fileprivate func handleDidStart() {
+    func handleDidStart() {
         engine?.pictureInPictureActive = true
         isTransitioning = false
         isActive = true
@@ -730,6 +739,7 @@ final class PictureInPictureCoordinator {
         let stopsForForegroundReturn = shouldStopForForegroundReturn
         shouldStopForForegroundReturn = false
         if shouldStopForSourceChange || stopsForForegroundReturn {
+            if hasLeftPlayer { bringBackPlayer() }
             controller?.stopPictureInPicture()
         } else if startedFromControl, !hasLeftPlayer {
             controlStartToken &+= 1
@@ -763,10 +773,13 @@ final class PictureInPictureCoordinator {
         }
     }
 
-    fileprivate func handleDidStop() {
+    func handleDidStop() {
         // AVKit fades from its icon to the video, over the picture that the
         // window has just landed on.
         sourceLayer?.removeAnimation(forKey: kCATransition)
+        // Stopped before it had started.
+        if isLeavingPlayer { bringBackPlayer() }
+        isStartingFromControl = false
         releasePlaceholder()
         engine?.pictureInPictureActive = false
         isTransitioning = false
@@ -797,8 +810,7 @@ final class PictureInPictureCoordinator {
     }
 
     fileprivate func handleFailedToStart(_ error: Error) {
-        // The channel's player has closed for a window that never came.
-        if isLeavingPlayer { onRestoreUserInterface?({ _ in }) }
+        if isLeavingPlayer { bringBackPlayer() }
         releasePlaceholder()
         isStartingFromControl = false
         shouldStopForForegroundReturn = false
