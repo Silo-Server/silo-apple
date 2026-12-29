@@ -1562,6 +1562,13 @@ class ItemDetailViewModel {
                     selectedSeason = fallbackSeason
                     episodes = fallbackEpisodes
                     loadedSeasonNumber = fallbackSeasonNumber
+                    #if !os(tvOS)
+                    // Switching away invalidated this season's pending read.
+                    // The normal refresh below only covers the requested season.
+                    if refreshFavoriteStates, fallbackSeasonNumber != seasonNumber {
+                        scheduleEpisodePersonalListStateRefresh()
+                    }
+                    #endif
                 }
                 isLoadingEpisodes = false
             }

@@ -161,6 +161,38 @@ final class EpisodeMembershipTests: XCTestCase {
     }
     #endif
 
+    func testFailedSeasonSwitchRefreshesRestoredEpisodesAndRejectsTheOldRead() async throws {
+        stub.hold(path: batch)
+        stub.reply(path: batch, 200, #"{"items":[{"content_id":"s1e1","user_state":{"is_favorite":false,"in_watchlist":true}}]}"#)
+        let original = Task { try await read(2) }
+        await stub.waitUntilHeld()
+        stub.reply(path: batch, 200, #"{"items":[{"content_id":"s1e1","user_state":{"is_favorite":true,"in_watchlist":false}}]}"#)
+        await model.selectSeason(model.seasons[1], fetchEpisodes: { _, season in
+            XCTAssertEqual(season, 2)
+            throw URLError(.timedOut)
+        })
+        XCTAssertEqual(model.selectedSeason?.seasonNumber, 1)
+        XCTAssertEqual(model.episodes.map(\.contentId), ["s1e1", "s1e2"])
+        XCTAssertTrue(model.episodesLoadFailed)
+        XCTAssertFalse(model.isLoadingEpisodes)
+
+        #if os(tvOS)
+        // A season switch clears the active card. Only refocusing it reads flags.
+        let ids = ["s1e1"]
+        XCTAssertEqual(try batchIDs(), [ids])
+        await model.refreshSeriesEpisodePersonalLists(contentId: "s1e1")
+        #else
+        let ids = ["s1e1", "s1e2"]
+        try await waitUntil("restored season memberships") { self.model.episodeFavoriteStates["s1e1"] == true }
+        #endif
+        stub.release()
+        try await original.value
+        XCTAssertEqual(model.episodeFavoriteStates, ["s1e1": true])
+        XCTAssertEqual(model.episodeWatchlistStates, ["s1e1": false])
+        XCTAssertEqual(try batchIDs(), [ids, ids])
+        XCTAssertEqual(stub.requestedPaths, [capabilities, batch, batch])
+    }
+
     func testSameSeasonMetadataRefreshKeepsAnInFlightMembershipRead() async throws {
         stub.hold(path: batch)
         stub.reply(path: batch, 200, #"{"items":[{"content_id":"s1e1","user_state":{"is_favorite":true}}]}"#)
