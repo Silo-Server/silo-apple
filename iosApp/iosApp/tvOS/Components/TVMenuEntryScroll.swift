@@ -25,9 +25,10 @@ struct TVMenuEntryFocusState {
 #if os(tvOS)
 import SwiftUI
 
-/// A row to hold in place. Each one is a new request, also for the same row.
+/// A row to hold in place, or nil for the top of the page. Each one is a new
+/// request, also for the same row.
 struct TVHeldRow: Equatable {
-    let id: String
+    let id: String?
     private let request = UUID()
 }
 
@@ -36,17 +37,35 @@ struct TVHeldRow: Equatable {
 struct TVMenuEntryScroll: ViewModifier {
     let request: Int
     let isTopMenuFocused: Bool
+    /// The page can hold a row in place. The scroll view then keeps the row it
+    /// shows at the top there while the heights of new rows are still estimates.
+    /// tvOS 26 otherwise lands beside a held row, or unloads it with its focus.
+    /// The rows must be its scroll targets, with a `String` for their `id`.
+    let holdsRows: Bool
     /// Kept at the top when rows came or went above it.
-    var heldRow: TVHeldRow?
+    let heldRow: TVHeldRow?
     let onReady: (Int) -> Void
 
-    @State private var position = ScrollPosition(edge: .top)
+    @State private var position: ScrollPosition
     @State private var focusState = TVMenuEntryFocusState()
     @State private var isAtTop = false
 
+    init(
+        request: Int, isTopMenuFocused: Bool, holdsRows: Bool = false, heldRow: TVHeldRow? = nil,
+        onReady: @escaping (Int) -> Void
+    ) {
+        self.request = request
+        self.isTopMenuFocused = isTopMenuFocused
+        self.holdsRows = holdsRows
+        self.heldRow = heldRow
+        self.onReady = onReady
+        _position = State(initialValue: holdsRows
+            ? ScrollPosition(idType: String.self, edge: .top) : ScrollPosition(edge: .top))
+    }
+
     func body(content: Content) -> some View {
         content
-            .scrollPosition($position)
+            .scrollPosition($position, anchor: holdsRows ? .top : nil)
             .onScrollGeometryChange(for: Bool.self) { geometry in
                 geometry.contentOffset.y + geometry.contentInsets.top <= 1
             } action: { _, atTop in
@@ -64,7 +83,10 @@ struct TVMenuEntryScroll: ViewModifier {
                 if isAtTop { forwardPendingRequest() }
             }
             .onChange(of: heldRow) { _, row in
-                if let row { withoutAnimation { position.scrollTo(id: row.id, anchor: .top) } }
+                guard let row else { return }
+                withoutAnimation {
+                    if let id = row.id { position.scrollTo(id: id, anchor: .top) } else { position.scrollTo(edge: .top) }
+                }
             }
     }
 
