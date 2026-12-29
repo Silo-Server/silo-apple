@@ -128,9 +128,7 @@ struct LiveTVFormat: Equatable {
 
     /// What a screen reader says for one block of the grid: the channel, the
     /// title, and its time.
-    func accessibilityLabel(
-        for block: LiveTVGuideBlock, channel: LiveTVChannel, isOnNow: Bool, namesKind: Bool = false
-    ) -> String {
+    func accessibilityLabel(for block: LiveTVGuideBlock, channel: LiveTVChannel, isOnNow: Bool) -> String {
         let name = AppLanguage.isolated(channel.displayName)
         if block.shortProgramCount > 0 {
             let (start, end) = clockLabels(block.start, block.end, showZone: true)
@@ -150,7 +148,7 @@ struct LiveTVFormat: Equatable {
             ? AppLanguage.string(.tvGuideNoListings, locale: locale)
             : AppLanguage.isolated([
                 program.title,
-                (namesKind ? program.programKind : nil).map { AppLanguage.string($0.name, locale: locale) },
+                program.programKind.map { AppLanguage.string($0.name, locale: locale) },
                 program.mark(onNow: isOnNow).map { AppLanguage.string($0.name, locale: locale) },
                 episodeLine(program),
             ].compactMap { $0 }.joined(separator: ", "))
@@ -214,11 +212,17 @@ extension LiveTVGuideColor {
 struct LiveTVKindLabel: View {
     let kind: LiveTVProgramKind
 
+    #if os(tvOS)
+    private let swatch: CGFloat = 18
+    #else
+    private let swatch: CGFloat = 10
+    #endif
+
     var body: some View {
-        HStack(spacing: 6) {
-            RoundedRectangle(cornerRadius: 3, style: .continuous)
+        HStack(spacing: swatch * 0.6) {
+            RoundedRectangle(cornerRadius: swatch * 0.3, style: .continuous)
                 .fill(kind.color.accent)
-                .frame(width: 10, height: 10)
+                .frame(width: swatch, height: swatch)
                 .accessibilityHidden(true)
             Text(kind.name)
         }
@@ -415,7 +419,7 @@ struct LiveTVSearchField: View {
 }
 #endif
 
-#if os(iOS)
+#if !os(macOS)
 /// What the program is, under its title in the player. The guide on a phone
 /// has no room for New and Live.
 struct LiveTVPlayerFacts: View {

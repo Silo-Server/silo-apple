@@ -1104,9 +1104,6 @@ struct LiveTVStreamView: View {
                         .foregroundStyle(.white.opacity(0.84))
                         if let title = slot?.gridTitle(locale: locale), title != channel.name {
                             Text(verbatim: title).font(.headline)
-                                #if os(tvOS)
-                                .marked(slot?.detailProgram?.playerMark(at: instant))
-                                #endif
                                 .lineLimit(large ? nil : 2)
                                 .opacity(slot?.isUnlisted == true ? 0.7 : 1)
                         }
@@ -1115,8 +1112,8 @@ struct LiveTVStreamView: View {
                         if let line = slot?.detailProgram.flatMap(format.episodeLine) {
                             Text(verbatim: line).font(.caption).foregroundStyle(.white.opacity(0.84))
                         }
-                        if let program = slot?.detailProgram { LiveTVPlayerFacts(program: program, now: instant) }
                         #endif
+                        if let program = slot?.detailProgram { LiveTVPlayerFacts(program: program, now: instant) }
                         if slot?.isUnlisted != true, let next = programs.next?.gridTitle(locale: locale) {
                             Text(.tvPlayerNext(AppLanguage.isolated(next)))
                                 .font(.caption).foregroundStyle(.white.opacity(0.84))
