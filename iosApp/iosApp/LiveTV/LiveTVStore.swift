@@ -212,13 +212,13 @@ final class LiveTVStore {
     func requestFullGuide(channelID: String?) {
         returnChannelID = channelID
         fullGuideRequests &+= 1
-        #if os(iOS) || os(tvOS)
-        stream.expanded = false
-        #endif
         #if os(tvOS)
+        stream.stop()
         tvGuideView = .fullGuide
         // On the channel, at now, wherever the viewer opened it from.
         tvPlace = nil
+        #elseif os(iOS)
+        stream.expanded = false
         #endif
         LiveTVGuideViewChoice.fullGuide.remember()
         shownView = .fullGuide
@@ -1499,7 +1499,7 @@ final class LiveTVStore {
             lineupLoaded = true
             overlayFavorites(readStarted: sequence)
             #if os(tvOS)
-            if !stream.expanded {
+            if stream.channel == nil {
                 dropWaitingSteps()
             } else if pendingSteps.count != 0 {
                 stepChannel(0)

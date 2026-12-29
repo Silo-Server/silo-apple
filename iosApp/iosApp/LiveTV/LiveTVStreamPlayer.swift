@@ -51,16 +51,46 @@ final class LiveTVStreamPlayer {
     #if os(tvOS)
     // A phone title uses the root player cover. Wait for the guide's
     // cover dismissal and the old server slot to finish independently.
-    var coverPresented = false
+    private(set) var coverPresented = false
     private var pendingRetirements = 0
     var blocksLibraryPlayer: Bool { coverPresented || pendingRetirements > 0 }
+    /// The player of a channel that ended is still on its way out.
+    private var coverCloses = false
+    @ObservationIgnored private var coverTimer: LiveTVTimer?
+    /// Far longer than it takes, so that a lost answer can't keep the next player away.
+    static let coverLimit: TimeInterval = 5
 
     /// A channel is on only in the full screen player. Closing that for the
-    /// guide ends the channel.
+    /// guide ends the channel. SwiftUI also says false once a player has
+    /// closed, when the next channel can be on already. That one waits for a
+    /// player of its own.
     var expanded: Bool {
-        get { channel != nil }
-        set { if !newValue { stop() } }
+        get { channel != nil && !coverCloses }
+        set { if !newValue, !coverCloses { stop() } }
     }
+
+    func coverAppeared() {
+        coverPresented = true
+        if channel == nil { closeCover() }
+    }
+
+    func coverDismissed() {
+        coverPresented = false
+        coverClosed()
+    }
+
+    private func closeCover() {
+        coverCloses = true
+        coverTimer?.cancel()
+        coverTimer = scheduler.schedule(after: Self.coverLimit) { [weak self] in self?.coverClosed() }
+    }
+
+    private func coverClosed() {
+        coverTimer?.cancel()
+        coverTimer = nil
+        coverCloses = false
+    }
+
     /// The channel that was on before the last stop, for the way back to it.
     private(set) var lastChannel: LiveTVChannel?
     #else
@@ -1094,6 +1124,7 @@ final class LiveTVStreamPlayer {
         guard channel != nil else { return }
         #if os(tvOS)
         lastChannel = channel
+        if coverPresented { closeCover() }
         #endif
         retire()
         channel = nil

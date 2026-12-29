@@ -83,11 +83,12 @@ struct LiveTVStreamPresentation: ViewModifier {
         @Bindable var stream = store.stream
         content
             .fullScreenCover(isPresented: $stream.expanded, onDismiss: {
-                stream.coverPresented = false
-                onReturn()
+                stream.coverDismissed()
+                // Not when the next channel opens its player now.
+                if !stream.expanded { onReturn() }
             }) {
                 LiveTVStreamView(store: store)
-                    .onAppear { stream.coverPresented = true }
+                    .onAppear { stream.coverAppeared() }
             }
             .onChange(of: LiveTVFeatureStore.shared.supportsLive) { _, enabled in
                 if !enabled && stream.channel?.isLive == true { stream.reset() }

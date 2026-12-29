@@ -332,18 +332,47 @@ final class LiveTVStreamTests: XCTestCase {
         var channel = LiveTVChannel(id: "7", name: "Studio")
         channel.mode = "live"
         stream.tune(channel)
-        stream.coverPresented = true
+        stream.coverAppeared()
         try await waitUntil { started }
         stream.stop()
         try await waitUntil { stopping != nil }
         XCTAssertTrue(stream.blocksLibraryPlayer)
-        stream.coverPresented = false
+        stream.coverDismissed()
         XCTAssertTrue(stream.blocksLibraryPlayer)
         stopping?.resume()
         await stream.stopBeforeSwitch {}
         XCTAssertFalse(stream.blocksLibraryPlayer)
-        stream.coverPresented = true
+        stream.coverAppeared()
         XCTAssertTrue(stream.blocksLibraryPlayer)
+    }
+
+    /// SwiftUI says once more that a player closed when its picture is gone.
+    /// The channel started meanwhile is another one, and opens its own.
+    func testAPlayerThatClosesLateLeavesTheNextChannelOn() {
+        for answers in [true, false] {
+            let scheduler = LiveTVManualScheduler()
+            let stream = LiveTVStreamPlayer(scheduler: scheduler) { throw CancellationError() }
+            var one = LiveTVChannel(id: "one", name: "One"), two = LiveTVChannel(id: "two", name: "Two")
+            one.mode = "live"
+            two.mode = "live"
+            stream.tune(one)
+            stream.coverAppeared()
+            stream.expanded = false
+            XCTAssertNil(stream.channel)
+
+            stream.tune(two)
+            XCTAssertFalse(stream.expanded, "The player of the last channel closes first")
+            stream.expanded = false
+            XCTAssertEqual(stream.channel?.id, "two")
+            if answers { stream.coverDismissed() } else { scheduler.advance(by: LiveTVStreamPlayer.coverLimit) }
+            XCTAssertTrue(stream.expanded, "Also when nobody says that it closed")
+            XCTAssertEqual(stream.channel?.id, "two")
+
+            stream.coverAppeared()
+            stream.expanded = false
+            XCTAssertNil(stream.channel, "Its own player still ends it")
+            stream.reset()
+        }
     }
 
     /// Also while the channel still opens. The next one waits until the server has the stream back.

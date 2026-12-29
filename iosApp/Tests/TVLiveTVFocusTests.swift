@@ -346,7 +346,7 @@ final class TVLiveTVFocusTests: XCTestCase {
 
     /// A phone can start one while the player still closes for the last.
     func testAChannelStartedWhileThePlayerClosesStaysOn() async throws {
-        for delay in [0, 100, 300, 500, 700] {
+        for delay in [0, 100, 200, 300, 400, 500, 700] {
             let store = makeStore()
             defer { store.reset() }
             store.selectTVView(.fullGuide)
@@ -362,7 +362,8 @@ final class TVLiveTVFocusTests: XCTestCase {
             store.stream.stop()
             try await Task.sleep(for: .milliseconds(delay))
             store.stream.tune(two, store: store)
-            try await Task.sleep(for: .milliseconds(1800))
+            // The old player goes, then the new one comes.
+            try await Task.sleep(for: .milliseconds(2500))
             XCTAssertEqual(store.stream.channel?.id, two.id, "\(delay) ms")
             XCTAssertTrue(store.stream.coverPresented, "\(delay) ms: its player is on screen")
             XCTAssertNotNil(window?.rootViewController?.presentedViewController, "\(delay) ms")
