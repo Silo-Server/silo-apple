@@ -6,12 +6,19 @@ struct LiveTVListing: Equatable, Sendable {
     static let pageSize = 40
     var search = ""
     var group: String?
+    /// Keeps the channels whose program on air now is of this kind.
+    var kind: LiveTVProgramKind?
     var offset = 0
     /// Opens the list with this channel near the middle of the first page.
     /// The answer says at which offset that page starts.
     var around: String?
     /// On a clock refresh keep the rows the viewer has already reached.
     var rowLimit = pageSize
+
+    /// The part of the scope a complete read sends: that client searches locally.
+    var completeScope: Self? {
+        group == nil && kind == nil ? nil : Self(group: group, kind: kind)
+    }
 
     func range(after count: Int, appending: Bool, from start: Int = 0) -> Self {
         var next = self
@@ -55,6 +62,7 @@ struct LiveTVListing: Equatable, Sendable {
     func apply(to query: inout [String: String]) {
         if !search.isEmpty { query["q"] = search }
         if let group { query["group"] = group }
+        if let kind { query["program_kind"] = kind.rawValue }
         guard query["cursor"] == nil else { return }
         if let around { query["around"] = around } else if offset > 0 { query["offset"] = String(offset) }
     }

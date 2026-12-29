@@ -119,8 +119,9 @@ extension View {
 
 extension LiveTVStore {
     /// Changes whenever rows of On Now may have come or gone.
-    struct OnNowRows: Equatable { let openings: Int, start: Int, revision: String }
+    struct OnNowRows: Equatable { let openings: Int, start: Int, revision: String, matches: String }
     var onNowRows: OnNowRows {
-        OnNowRows(openings: onNowOpenings, start: onNow?.startOffset ?? 0, revision: onNow?.lineupRevision ?? "")
+        OnNowRows(openings: onNowOpenings, start: onNow?.startOffset ?? 0, revision: onNow?.lineupRevision ?? "",
+                  matches: onNow?.searchRevision ?? "")
     }
 }
