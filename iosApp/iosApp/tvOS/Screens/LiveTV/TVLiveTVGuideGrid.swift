@@ -99,7 +99,6 @@ final class TVLiveTVGridController: UIViewController, UICollectionViewDelegate {
     /// The guide's rows with their short programs grouped, as they are drawn.
     private var rows: [LiveTVGuideChannelRow] = []
     private var rowIndex: [String: Int] = [:]
-    private var playing: String?
     /// Goes up when cells have to be set up again. The ones that wait off
     /// screen are set up as they appear.
     private var revision = 0
@@ -244,7 +243,6 @@ final class TVLiveTVGridController: UIViewController, UICollectionViewDelegate {
         }
         channelLayout.isRightToLeft = isRightToLeft
         programLayout.isRightToLeft = isRightToLeft
-        let playing = grid.store.stream.channel?.id
         let isNewGuide = old == nil || old?.guide != grid.guide
         if isNewGuide {
             // A data source refuses two cells with one id, which a guide's
@@ -259,8 +257,7 @@ final class TVLiveTVGridController: UIViewController, UICollectionViewDelegate {
             channelLayout.set(count: rows.count, startOffset: grid.guide.startOffset)
             applySnapshots()
         }
-        if isNewGuide || old?.onNow != grid.onNow || old?.format != grid.format || playing != self.playing {
-            self.playing = playing
+        if isNewGuide || old?.onNow != grid.onNow || old?.format != grid.format {
             revision += 1
             for case let cell as TVLiveTVGridCell in channels.visibleCells + programs.visibleCells { refresh(cell) }
         }
@@ -302,8 +299,7 @@ final class TVLiveTVGridController: UIViewController, UICollectionViewDelegate {
         switch target {
         case .channel(let id):
             guard let index = rowIndex[id] else { return }
-            cell.show(.channel(TVLiveTVChannelFace(channel: rows[index].channel, playing: playing == id)),
-                      as: target)
+            cell.show(.channel(TVLiveTVChannelFace(channel: rows[index].channel)), as: target)
         case .block(let id):
             guard let (row, block) = block(id) else { return }
             cell.show(.program(TVLiveTVProgramFace(
@@ -556,7 +552,7 @@ final class TVLiveTVGridController: UIViewController, UICollectionViewDelegate {
 /// the innermost list that is long enough, even one with scrolling disabled,
 /// and stops there. The focus system does not see this one as a list. It gets
 /// the cells on screen, and no others: a list builds what it is asked for.
-private final class TVLiveTVCellList: UICollectionView {
+final class TVLiveTVCellList: UICollectionView {
     private final class Cells: NSObject, UIFocusItemContainer {
         private weak var list: TVLiveTVCellList?
 
@@ -779,7 +775,6 @@ private final class TVLiveTVGridCell: UICollectionViewCell {
 
 private struct TVLiveTVChannelFace: View, Equatable {
     let channel: LiveTVChannel
-    let playing: Bool
     var isFocused = false
 
     func focused(_ isFocused: Bool) -> Self {
@@ -801,11 +796,6 @@ private struct TVLiveTVChannelFace: View, Equatable {
                 highlighted: isFocused
             )
             .minimumScaleFactor(0.82)
-            if playing {
-                Image(systemName: "waveform")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(isFocused ? Color.black : .white)
-            }
             if channel.favorite {
                 Image(systemName: "star.fill")
                     .font(.system(size: 20))

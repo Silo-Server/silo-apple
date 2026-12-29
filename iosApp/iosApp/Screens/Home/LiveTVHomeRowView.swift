@@ -110,8 +110,7 @@ struct LiveTVHomeRowView: View {
                 let format = LiveTVFormat(zone: rail.timeZone, locale: locale)
                 #if os(tvOS)
                 Face { focused in
-                    LiveTVOnNowTile(card: card, format: format, now: now,
-                                    playing: LiveTVStore.shared.stream.channel?.id == item.id,
+                    LiveTVOnNowTile(card: card, format: format, now: now, playing: false,
                                     focused: focused, homeRow: true)
                 }
                 #else

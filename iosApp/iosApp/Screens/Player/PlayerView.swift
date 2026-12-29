@@ -68,7 +68,7 @@ struct PlayerView: View {
         self.detailPlayback = detailPlayback
     }
 
-    /// The guide owns this tune, including while the video is docked. Set when
+    /// `LiveTVStreamPlayer` owns this tune. Set when
     /// the player shows a TV channel instead of a library title.
     private var scheduled: LiveTVStreamPlayer.Scheduled?
     private var channelSession: LiveChannelSession? { scheduled?.session }
@@ -306,7 +306,6 @@ struct PlayerView: View {
                                 onShowGuide: showFullGuide,
                                 channelsPresented: showsChannelList,
                                 onTimelineScrubbingChange: { isTimelineScrubbing = $0 },
-                                onBack: backFromPlayer,
                                 onDismiss: { dismissPlayer() }
                             )
                         }
@@ -542,7 +541,7 @@ struct PlayerView: View {
                 // load starts, and Menu answers it instead of exiting. The
                 // press ends there; the next Menu behaves normally.
             } else if viewModel.isStartingPlayback {
-                backFromPlayer()
+                dismissPlayer()
             } else if viewModel.dismissIntroSkipPrompt() || viewModel.dismissSegmentSkipPrompt() {
                 // A timed skip pill is the most transient thing on screen:
                 // Menu takes it down and the press ends there, so it can
@@ -553,11 +552,11 @@ struct PlayerView: View {
             } else if !viewModel.isPlaying {
                 // While paused, Menu exits the player instead of hiding the
                 // controls over a frozen frame.
-                backFromPlayer()
+                dismissPlayer()
             } else if viewModel.showControls {
                 viewModel.dismissControls()
             } else {
-                backFromPlayer()
+                dismissPlayer()
             }
         }
         #endif
@@ -789,15 +788,6 @@ struct PlayerView: View {
     }
 
     #if os(tvOS)
-    /// Menu docks either kind of channel. The close button still stops it.
-    private func backFromPlayer() {
-        if let scheduled, LiveTVStore.shared.stream.scheduled?.session === scheduled.session {
-            LiveTVStore.shared.stream.expanded = false
-        } else {
-            dismissPlayer()
-        }
-    }
-
     private func showFullGuide() {
         guard let channelSession else { return }
         LiveTVStore.shared.requestFullGuide(channelID: channelSession.channelId)

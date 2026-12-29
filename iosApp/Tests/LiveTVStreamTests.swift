@@ -246,13 +246,12 @@ final class LiveTVStreamTests: XCTestCase {
             store.stepChannel(1)
             try await waitUntil { lineup != nil }
 
-            if leaves { store.stream.expanded = false } else { scheduler.sleep(for: LiveTVStore.stepPatience) }
+            if leaves { store.stream.stop() } else { scheduler.sleep(for: LiveTVStore.stepPatience) }
             lineup?.resume()
             try await waitUntil { store.lineupIsComplete }
-            XCTAssertEqual(store.stream.channel?.id, "40")
-            XCTAssertEqual(store.stream.expanded, !leaves, "The player must not come back by itself")
+            XCTAssertEqual(store.stream.channel?.id, leaves ? nil : "40", "The player must not come back by itself")
 
-            store.stream.expanded = true
+            store.stream.tune(channels[39], store: store)
             store.stepChannel(1)
             XCTAssertEqual(store.stream.channel?.id, "41", "The old step must not add to a new one")
             store.reset()
@@ -333,44 +332,105 @@ final class LiveTVStreamTests: XCTestCase {
         var channel = LiveTVChannel(id: "7", name: "Studio")
         channel.mode = "live"
         stream.tune(channel)
-        stream.coverPresented = true
+        stream.coverAppeared()
         try await waitUntil { started }
         stream.stop()
         try await waitUntil { stopping != nil }
         XCTAssertTrue(stream.blocksLibraryPlayer)
-        stream.coverPresented = false
+        stream.coverDismissed()
         XCTAssertTrue(stream.blocksLibraryPlayer)
         stopping?.resume()
         await stream.stopBeforeSwitch {}
         XCTAssertFalse(stream.blocksLibraryPlayer)
-        stream.coverPresented = true
+        stream.coverAppeared()
         XCTAssertTrue(stream.blocksLibraryPlayer)
     }
 
-    func testOnlyExplicitGuideOpensAReturnPathToThePlayer() async {
-        let stream = LiveTVStreamPlayer { throw CancellationError() }
-        var channel = LiveTVChannel(id: "one", name: "One")
-        channel.mode = "live"
-        stream.tune(channel)
-        stream.openGuide()
-        XCTAssertFalse(stream.expanded)
-        stream.expanded = false // Cover dismissal write-back.
-        XCTAssertEqual(stream.presentation, .guide)
-        stream.expanded = true
-        XCTAssertEqual(stream.channel?.id, channel.id)
+    /// SwiftUI says once more that a player closed when its picture is gone.
+    /// The channel started meanwhile is another one, and opens its own.
+    func testAPlayerThatClosesLateLeavesTheNextChannelOn() {
+        for answers in [true, false] {
+            let scheduler = LiveTVManualScheduler()
+            let stream = LiveTVStreamPlayer(scheduler: scheduler) { throw CancellationError() }
+            var one = LiveTVChannel(id: "one", name: "One"), two = LiveTVChannel(id: "two", name: "Two")
+            one.mode = "live"
+            two.mode = "live"
+            stream.tune(one)
+            stream.coverAppeared()
+            stream.expanded = false
+            XCTAssertNil(stream.channel)
 
-        // A normal Back from fullscreen must not bounce back into playback.
-        stream.expanded = false
-        XCTAssertEqual(stream.presentation, .docked)
-        stream.expanded = true
-        stream.openGuide()
-        stream.leaveGuide()
-        XCTAssertEqual(stream.presentation, .docked)
-        stream.expanded = true
-        stream.openGuide()
-        await stream.stopBeforeSwitch {}
-        XCTAssertEqual(stream.presentation, .docked)
-        XCTAssertNil(stream.channel)
+            stream.tune(two)
+            XCTAssertFalse(stream.expanded, "The player of the last channel closes first")
+            stream.expanded = false
+            XCTAssertEqual(stream.channel?.id, "two")
+            if answers { stream.coverDismissed() } else { scheduler.advance(by: LiveTVStreamPlayer.coverLimit) }
+            XCTAssertTrue(stream.expanded, "Also when nobody says that it closed")
+            XCTAssertFalse(stream.coverPresented, "Nothing keeps a film away")
+            stream.expanded = false
+            XCTAssertEqual(stream.channel?.id, "two", "Also when it says so after the closing")
+
+            stream.coverAppeared()
+            stream.expanded = false
+            XCTAssertNil(stream.channel, "Its own player still ends it")
+            stream.reset()
+        }
+    }
+
+    /// Also while the channel still opens. The next one waits until the server has the stream back.
+    func testLeavingThePlayerForTheGuideEndsTheChannel() async throws {
+        for whileOpening in [false, true] {
+            var events: [String] = []
+            var starting: CheckedContinuation<Void, Never>?
+            var stopping: CheckedContinuation<Void, Never>?
+            let service = LiveTVStreamService(server: "https://example.org", start: { id, replacing, _, _ in
+                XCTAssertNil(replacing)
+                events.append("start " + id)
+                if whileOpening, id == "one" { await withCheckedContinuation { starting = $0 } }
+                return LiveTVStreamSession(id: "s-" + id, channelId: id, state: "starting",
+                                           heartbeatIntervalSeconds: 15, timeshiftWindowSeconds: 0)
+            }, read: { _ in throw CancellationError() }, heartbeat: { _, _ in throw CancellationError() },
+            stop: { id in
+                if id == "s-one" { await withCheckedContinuation { stopping = $0 } }
+                events.append("stop " + id)
+            })
+            let scheduler = LiveTVManualScheduler()
+            let stream = LiveTVStreamPlayer(scheduler: scheduler) { service }
+            var one = LiveTVChannel(id: "one", name: "One"), two = LiveTVChannel(id: "two", name: "Two")
+            one.mode = "live"
+            two.mode = "live"
+            stream.tune(one)
+            XCTAssertTrue(stream.expanded)
+            stream.coverAppeared()
+            try await waitUntil { whileOpening ? starting != nil : scheduler.hasTimer(after: LiveTVStreamController.poll) }
+
+            stream.expanded = false
+            XCTAssertNil(stream.channel)
+            XCTAssertFalse(stream.expanded)
+            XCTAssertEqual(stream.phase, .idle)
+            XCTAssertFalse(stream.isOpen)
+            XCTAssertTrue(stream.blocksLibraryPlayer)
+            stream.expanded = false // Cover dismissal write-back.
+            stream.coverDismissed()
+
+            stream.tune(two)
+            if whileOpening {
+                // A start nobody wants any more holds no place on the server yet.
+                try await waitUntil { events == ["start one", "start two"] }
+                starting?.resume()
+            } else {
+                try await waitUntil { stopping != nil }
+                try await Task.sleep(for: .milliseconds(50))
+                XCTAssertEqual(events, ["start one"], "The next channel waits for the stream")
+            }
+            try await waitUntil { stopping != nil }
+            stopping?.resume()
+            try await waitUntil { events.contains("stop s-one") && events.contains("start two") }
+            XCTAssertEqual(stream.channel?.id, "two")
+            await stream.stopBeforeSwitch {}
+            XCTAssertEqual(events.last, "stop s-two")
+            XCTAssertFalse(stream.blocksLibraryPlayer)
+        }
     }
 
     /// Where a page starts, as the server answers it.
@@ -531,8 +591,8 @@ final class LiveTVStreamTests: XCTestCase {
     }
 
     #if os(tvOS)
-    // On the phone: LiveTVPlaceTests.
-    func testSteppingPastTheFirstPageIncludesTheStationOnOpeningChannels() async throws {
+    /// On Now with the first 40 of 62 channels read.
+    private func storeOnTheFirstPage(onGuideRead: @escaping (String?) -> Void = { _ in }) async throws -> LiveTVStore {
         let channels = (1...62).map { LiveTVChannel(id: String($0), name: "Station \($0)") }
         var service = LiveTVService.live
         service.supportsLive = { true }
@@ -545,11 +605,20 @@ final class LiveTVStreamTests: XCTestCase {
             return LiveTVOnNowPage(items: items, page: .init(hasMore: offset + items.count < channels.count),
                                    position: .init(offset: offset), lineupRevision: "r", serverTime: .now, timezone: "UTC")
         }
-        service.guidePage = { _ in throw CancellationError() }
+        service.guidePage = { query in
+            onGuideRead(query.listing?.around)
+            throw CancellationError()
+        }
         let store = LiveTVStore(service: service)
         await store.loadLineup()
         store.showOnNow()
         try await waitUntil { store.onNow?.items.count == 40 }
+        return store
+    }
+
+    // On the phone: LiveTVPlaceTests.
+    func testSteppingPastTheFirstPageIncludesTheStationOnOpeningChannels() async throws {
+        let store = try await storeOnTheFirstPage()
         store.watchChannel("52")
         store.resumeTVListing(.onNow, at: "52")
         XCTAssertNil(store.channelBrowserItems(search: ""), "Wait for the tuned station before proposing initial focus")
@@ -561,6 +630,51 @@ final class LiveTVStreamTests: XCTestCase {
         try await waitUntil { store.onNow != nil }
         XCTAssertEqual(store.onNow?.startOffset, 0)
         store.reset()
+    }
+
+    /// A channel the profile hid is in no list, so none is read again for it.
+    func testAHiddenChannelLeavesTheListsAsTheyAre() async throws {
+        let store = try await storeOnTheFirstPage()
+        defer { store.reset() }
+        var hidden = LiveTVChannel(id: "hidden", name: "Hidden", listed: false)
+        hidden.mode = "live"
+        store.stream.tune(hidden, store: store)
+        store.watchChannel(hidden.id)
+        store.resumeTVListing(.onNow, at: hidden.id)
+        XCTAssertEqual(store.onNowLoad, .loaded, "Channels opened while it is on")
+        XCTAssertNotNil(store.channelBrowserItems(search: ""))
+
+        // Left before it had a picture.
+        store.stream.stop()
+        store.resumeTVListing(.onNow, at: store.returnChannelID)
+        XCTAssertEqual(store.returnChannelID, hidden.id)
+        XCTAssertEqual(store.onNowLoad, .loaded, "The way back from the player")
+        XCTAssertEqual(store.onNow?.startOffset, 0)
+        XCTAssertEqual(store.onNow?.items.count, 40)
+    }
+
+    /// The profile can show a channel again after it was watched.
+    func testAChannelShownAgainIsFoundInTheOtherView() async throws {
+        var asked: [String?] = []
+        let store = try await storeOnTheFirstPage { asked.append($0) }
+        defer { store.reset() }
+        var hidden = LiveTVChannel(id: "20", name: "Station 20", listed: false)
+        hidden.mode = "live"
+        store.stream.tune(hidden, store: store)
+        store.stream.stop()
+        XCTAssertNotNil(store.onNow?.item(for: "20"), "On Now has it")
+        store.resumeTVListing(.fullGuide, at: "20")
+        try await waitUntil { !asked.isEmpty }
+        XCTAssertEqual(asked.first, "20")
+
+        // Also one that no page read so far holds.
+        let later = try await storeOnTheFirstPage()
+        defer { later.reset() }
+        hidden = LiveTVChannel(id: "52", name: "Station 52", listed: false)
+        hidden.mode = "live"
+        later.stream.tune(hidden, store: later)
+        later.resumeTVListing(.onNow, at: "52")
+        try await waitUntil { later.channelBrowserItems(search: "")?.contains { $0.id == "52" } == true }
     }
     #endif
 
@@ -2060,7 +2174,9 @@ final class LiveTVStreamTests: XCTestCase {
         two.mode = "live"
         player.tune(one)
         XCTAssertTrue(player.expanded)
+        #if os(iOS)
         player.expanded = false
+        #endif
         await fulfillment(of: [first], timeout: 3)
         player.tune(two)
         XCTAssertTrue(player.expanded)

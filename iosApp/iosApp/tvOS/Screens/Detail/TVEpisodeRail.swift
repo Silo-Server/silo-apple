@@ -73,6 +73,18 @@ struct TVEpisodeRail: View {
     @State private var foldFocusChecks = 0
     @State private var scrollViewport = ScrollViewport()
     @State private var focusTrace = TVEpisodeRailFocusTrace()
+    @State private var actions = CardActions()
+
+    /// What the cards call, always from the rail's latest value. Moving to
+    /// another episode updates the page a few times over; a card that held the
+    /// page's closures itself would have to be rebuilt each time.
+    private final class CardActions {
+        var onSelect: (String) -> Void = { _ in }
+        var onPlay: ((String) -> Void)?
+        var onSetWatched: ((_ contentId: String, _ played: Bool) async -> PersonalStateOutcome)?
+        var onSetFavorite: ((_ contentId: String, _ isFavorite: Bool) async -> PersonalStateOutcome)?
+        var onSetWatchlist: ((_ contentId: String, _ inWatchlist: Bool) async -> PersonalStateOutcome)?
+    }
 
     /// Own the actual viewport for both card moves and season jumps. Binding a
     /// second SwiftUI ScrollPosition replays its stale point when pages change.
@@ -193,11 +205,20 @@ struct TVEpisodeRail: View {
 
     @ViewBuilder
     var body: some View {
+        let _ = updateActions()
         if anchorsFocusedCard {
             anchoredRail
         } else {
             legacyRail
         }
+    }
+
+    private func updateActions() {
+        actions.onSelect = onSelect
+        actions.onPlay = onPlay
+        actions.onSetWatched = onSetWatched
+        actions.onSetFavorite = onSetFavorite
+        actions.onSetWatchlist = onSetWatchlist
     }
 
     private var legacyEntryContentId: String? {
@@ -308,24 +329,26 @@ struct TVEpisodeRail: View {
         }
     }
 
-    private func regularEpisodeCard(_ episode: EpisodeListItem, spoilers: EpisodeSpoilerSettings) -> TVEpisodeCard {
-        TVEpisodeCard(
+    private func regularEpisodeCard(_ episode: EpisodeListItem, spoilers: EpisodeSpoilerSettings) -> some View {
+        let actions = actions
+        return TVEpisodeCard(
             episode: episode,
             spoilers: spoilers,
             isCurrent: currentContentId == episode.contentId,
             episodeLabels: episodeLabels,
             baseCardWidth: baseCardWidth,
             posterSize: uiCustomization.cardPresentation.posterSize,
-            onSelect: onSelect,
-            onPlay: onPlay,
-            onSetWatched: onSetWatched,
+            onSelect: { actions.onSelect($0) },
+            onPlay: onPlay == nil ? nil : { actions.onPlay?($0) },
+            onSetWatched: onSetWatched == nil ? nil : { await actions.onSetWatched?($0, $1) ?? .skipped },
             initialIsFavorite: favoriteStates[episode.contentId] ?? false,
-            onSetFavorite: onSetFavorite,
-            onSetWatchlist: onSetWatchlist,
+            onSetFavorite: onSetFavorite == nil ? nil : { await actions.onSetFavorite?($0, $1) ?? .skipped },
+            onSetWatchlist: onSetWatchlist == nil ? nil : { await actions.onSetWatchlist?($0, $1) ?? .skipped },
             initialInWatchlist: watchlistStates[episode.contentId] ?? false,
             cardHeightRatio: cardHeightRatio,
             usesAnchoredStyle: anchorsFocusedCard
         )
+        .equatable()
     }
 
     /// Native per-card focus: the focus engine moves between episode buttons
@@ -665,7 +688,7 @@ private extension View {
     }
 }
 
-struct TVEpisodeCard: View {
+struct TVEpisodeCard: View, Equatable {
     @Environment(\.locale) private var locale
     let episode: EpisodeListItem
     let spoilers: EpisodeSpoilerSettings
@@ -695,6 +718,19 @@ struct TVEpisodeCard: View {
     private var cardWidth: CGFloat { baseCardWidth * posterSize.scale }
     private var stillHeight: CGFloat { cardWidth * cardHeightRatio }
     private let stillCornerRadius: CGFloat = 18
+
+    /// By what the card shows and which actions it offers. `TVEpisodeRail`
+    /// keeps the actions themselves up to date.
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.episode == rhs.episode && lhs.spoilers == rhs.spoilers && lhs.isCurrent == rhs.isCurrent
+            && lhs.episodeLabels == rhs.episodeLabels && lhs.baseCardWidth == rhs.baseCardWidth
+            && lhs.posterSize == rhs.posterSize && lhs.cardHeightRatio == rhs.cardHeightRatio
+            && lhs.usesAnchoredStyle == rhs.usesAnchoredStyle
+            && lhs.initialIsFavorite == rhs.initialIsFavorite && lhs.initialInWatchlist == rhs.initialInWatchlist
+            && (lhs.onPlay == nil) == (rhs.onPlay == nil) && (lhs.onSetWatched == nil) == (rhs.onSetWatched == nil)
+            && (lhs.onSetFavorite == nil) == (rhs.onSetFavorite == nil)
+            && (lhs.onSetWatchlist == nil) == (rhs.onSetWatchlist == nil)
+    }
 
     var body: some View {
         let metadata = EpisodeRailMetadata(episode, locale: locale)

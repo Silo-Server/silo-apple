@@ -27,11 +27,32 @@ final class TVCardBadgesTests: XCTestCase {
         XCTAssertNil(badges.image(for: key(size, otherLocale)))
     }
 
+    /// A title's year or runtime isn't on its badges, so it must not cost
+    /// another image.
+    func testTitlesWithTheSameBadgesShareAnImage() {
+        let prefs = CardOverlayPrefs(
+            version: 2, preset: .vibrant, order: [],
+            items: [.resolution: OverlayItemConfig(enabled: true, position: .topLeft)]
+        )
+        func contents(_ resolution: String, year: Int) -> CardBadgeLayers.Contents {
+            CardOverlays(data: OverlayData(resolution: resolution, year: year), played: false, prefs: prefs).contents
+        }
+        XCTAssertFalse(contents("4K", year: 2024).isEmpty)
+        XCTAssertEqual(contents("4K", year: 2024), contents("4K", year: 1999))
+        XCTAssertNotEqual(contents("4K", year: 2024), contents("1080p", year: 2024))
+        XCTAssertTrue(
+            CardOverlays(data: OverlayData(year: 2024), played: false, prefs: prefs).contents.isEmpty,
+            "a title without any of the badges chosen draws nothing"
+        )
+    }
+
     private func key(_ posterSize: CardPosterSize, _ locale: Locale) -> TVCardBadges.Key {
         TVCardBadges.Key(
-            data: nil, played: true, episodesLeft: nil,
-            prefs: CardOverlayPrefs(version: 2, preset: .vibrant, order: [], items: [:]),
-            variant: .wide, hasProgressBar: false, width: 360, height: 202,
+            contents: CardOverlays(
+                data: nil, played: true,
+                prefs: CardOverlayPrefs(version: 2, preset: .vibrant, order: [], items: [:]), variant: .wide
+            ).contents,
+            width: 360, height: 202,
             posterSize: posterSize, scale: 1, locale: locale
         )
     }
