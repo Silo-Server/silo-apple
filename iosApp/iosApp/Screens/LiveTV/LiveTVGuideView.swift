@@ -253,6 +253,9 @@ struct LiveTVGuideView: View {
                     .keyboardShortcut(.defaultAction)
                 }
                 if !unavailable { filterMenu }
+                #if os(iOS)
+                HeaderProfileMenu()
+                #endif
             }
             .clearsWindowControls()
 
