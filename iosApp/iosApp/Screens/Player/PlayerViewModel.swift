@@ -290,6 +290,7 @@ class PlayerViewModel {
                 latestEngineDynamicRangeState = aetherPlaybackController.engine.dynamicRangeState
             }
             updateActiveDynamicRange()
+            applyReadAheadLimit()
         }
     }
     @ObservationIgnored
@@ -652,7 +653,15 @@ class PlayerViewModel {
 
     /// How far ahead of the picture it loads, in seconds.
     func limitReadAhead(to seconds: Double?) {
-        aetherPlaybackController.engine.readAheadLimitSeconds = isWatchPartyPlayback ? nil : seconds
+        groupReadAheadLimit = seconds
+        applyReadAheadLimit()
+    }
+
+    /// While a connection change waits for the buffer, the old quality loads
+    /// nothing the player does not ask for right now.
+    private func applyReadAheadLimit() {
+        let isHeld = connectionHold.map { $0.load == aetherPlaybackController.activeLoadEpoch } ?? false
+        aetherPlaybackController.engine.readAheadLimitSeconds = isWatchPartyPlayback ? nil : isHeld ? 0 : groupReadAheadLimit
     }
 
     /// The group's seek, on a screen that waits for nobody.
@@ -2280,6 +2289,11 @@ class PlayerViewModel {
     /// Read by tests.
     @ObservationIgnored private(set) var networkQuality: PlaybackNetworkQualityController?
     @ObservationIgnored private var networkPathObservation: PlaybackNetworkMonitor.ObserverToken?
+    /// The load that plays on from its buffer before a connection change
+    /// lowers its quality.
+    @ObservationIgnored private var connectionHold: (load: AetherPlaybackController.LoadEpoch?, hold: PlaybackConnectionHold)?
+    /// The limit the group of screens asks for (``limitReadAhead(to:)``).
+    @ObservationIgnored private var groupReadAheadLimit: Double?
     /// A fixed quality the viewer picked in the player, once it took effect,
     /// and the title it belongs to. Nil while playback follows the saved
     /// settings, which an Auto pick also means. See
@@ -2500,6 +2514,10 @@ class PlayerViewModel {
             pair: { [settings] tier in settings.playbackQualityAxes(for: tier) },
             replan: { [weak self] axes in self?.replanForConnectionChange(axes) ?? .unavailable }
         )
+        networkQuality.onHoldEnded = { [weak self] in
+            self?.connectionHold = nil
+            self?.applyReadAheadLimit()
+        }
         self.networkQuality = networkQuality
         networkPathObservation = PlaybackNetworkMonitor.shared.observe { [weak networkQuality] in
             Task { @MainActor in networkQuality?.connectionDidChange() }
@@ -2530,6 +2548,7 @@ class PlayerViewModel {
     /// The connection moved between metered and unmetered and the other
     /// quality pair applies. A Watch Party keeps the room's stream as it is,
     /// and an original that fits the other pair too plays on.
+    /// A lower quality waits while the player plays what it has.
     /// Internal for tests.
     func replanForConnectionChange(
         _ axes: AppleQualityAxes
@@ -2546,6 +2565,7 @@ class PlayerViewModel {
             keepOriginal(prepared, at: axes)
             return .kept
         }
+        if playsOnBeforeLowering(to: axes) { return .held }
         let issued = attemptProtocolV3Replan(
             position: currentTime.isFinite ? max(0, currentTime) : 0,
             classification: "quality_changed",
@@ -2568,6 +2588,30 @@ class PlayerViewModel {
         upstreamMeter.planAdopted(networkKey: BandwidthProbeScheduler.shared.network.key)
         bufferingQuality.qualityChanged(
             keepingPlanAt: Self.bufferingPlan(id: "", prepared: prepared, activeQualityId: activeQualityId).quality)
+    }
+
+    /// Whether the player first plays what it has before a connection change
+    /// takes it to `axes`. Only a lower quality waits: a better connection
+    /// raises it at once. While it waits nothing more may be downloaded at the
+    /// old quality, so either the rest of the title is here, or the engine
+    /// must be able to stop reading, which it is on the original file over
+    /// its own loopback route.
+    private func playsOnBeforeLowering(to axes: AppleQualityAxes) -> Bool {
+        guard !aetherPlaybackController.engine.isLive, let tier = networkQuality?.sessionTier,
+              axes.isWithin(settings.playbackQualityAxes(for: tier)) else { return false }
+        // A seek decides once it lands, unless it went past the buffer.
+        guard engineBufferMatchesPlayhead else { return playsOnFromBuffer }
+        let load = aetherPlaybackController.activeLoadEpoch
+        let bufferedEnd = currentTime + (engineBufferedAheadSeconds ?? 0)
+        let hold = connectionHold.flatMap { $0.load == load ? $0.hold : nil } ?? PlaybackConnectionHold(bufferedEnd: bufferedEnd)
+        let playsOn = holdsRestOfTitle
+            || activePreparedProtocolV3?.plan.delivery == PlaybackProtocolV3.PlanDelivery.originalHTTP
+            && aetherPlaybackController.engine.videoRoute == .loopback
+            && hold.lasts(playhead: currentTime, bufferedEnd: bufferedEnd)
+        guard playsOn else { return false }
+        connectionHold = (load, hold)
+        applyReadAheadLimit()
+        return true
     }
 
     /// Best-effort, non-blocking write of the current resume point, outside
@@ -12367,8 +12411,13 @@ class PlayerViewModel {
         // Not the scrubber's value: telemetry can count a range left behind by a seek.
         let buffered = engineBufferedAheadSeconds ?? 0
         if buffered >= Self.slowPathBufferFloorSeconds { return true }
-        // The rest of the title is here, give or take a segment. A player
-        // that waits for data is missing some of it.
+        return holdsRestOfTitle
+    }
+
+    /// Whether the rest of the title is here, give or take a segment. A
+    /// player that waits for data is missing some of it.
+    private var holdsRestOfTitle: Bool {
+        guard engineBufferMatchesPlayhead, let buffered = engineBufferedAheadSeconds else { return false }
         return duration > 0 && !isBuffering && currentTime + buffered >= duration - 5
     }
 

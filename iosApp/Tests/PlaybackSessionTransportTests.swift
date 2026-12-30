@@ -1436,6 +1436,48 @@ final class PlaybackSessionTransportTests: XCTestCase {
         try await waitUntil("leaves the path") { await MainActor.run { replans > 0 } }
     }
 
+    #if os(iOS)
+    /// A title that is all here plays to its end at the quality it has, and
+    /// nothing more is read. Once some of it is missing, the quality changes:
+    /// the simulator plays on the software route, whose reading cannot stop.
+    @MainActor func testAConnectionChangeDoesNotDropATitleThatIsAllBuffered() async throws {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try await loadPicture(in: model)
+        let engine = model.aetherPlaybackController.engine
+        let quality = try XCTUnwrap(model.networkQuality)
+        let low = AppleQualityAxes(resolution: "480p", bitrateKbps: 100)
+        model.replanWillAsk = { throw URLError(.timedOut) }
+        try await waitUntil("the rest is buffered") { await MainActor.run { model.currentTime + model.bufferedAheadSeconds >= model.duration - 4 } }
+
+        quality.sessionStarted(tier: .unmetered, keepsViewerPick: false)
+        model.limitReadAhead(to: 45)
+        XCTAssertEqual(model.replanForConnectionChange(low), .held)
+        XCTAssertFalse(model.isLoading)
+        XCTAssertEqual(engine.readAheadLimitSeconds, 0)
+        model.limitReadAhead(to: 60)
+        XCTAssertEqual(engine.readAheadLimitSeconds, 0, "the group's limit does not lift it")
+        quality.onHoldEnded?()
+        XCTAssertEqual(engine.readAheadLimitSeconds, 60)
+
+        model.duration = 7_200
+        XCTAssertEqual(model.replanForConnectionChange(low), .issued)
+        XCTAssertEqual(engine.readAheadLimitSeconds, 60)
+    }
+
+    /// A better connection raises the quality at once, whatever is buffered.
+    @MainActor func testABetterConnectionDoesNotWaitForTheBuffer() async throws {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try await loadPicture(in: model)
+        model.replanWillAsk = { throw URLError(.timedOut) }
+        try await waitUntil("the rest is buffered") { await MainActor.run { model.currentTime + model.bufferedAheadSeconds >= model.duration - 4 } }
+        try XCTUnwrap(model.networkQuality).sessionStarted(tier: .lowData, keepsViewerPick: false)
+        // More than Low Data Mode allows, and not the original as it is.
+        XCTAssertEqual(model.replanForConnectionChange(AppleQualityAxes(resolution: "480p", bitrateKbps: 5_000)), .issued)
+    }
+    #endif
+
     /// The timeline shows a group's seek before the group runs it, which can
     /// take longer than a skip. The engine still plays where it was, and a
     /// replan from the target would leave the group.
