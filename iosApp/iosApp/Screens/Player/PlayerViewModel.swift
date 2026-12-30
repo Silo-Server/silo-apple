@@ -393,7 +393,9 @@ class PlayerViewModel {
         committedProtocolV3LoadEpoch = nil
         pendingProtocolV3FirstFrameEpoch = nil
         pendingStartupMetadataPrepared = nil
-        pendingProtocolV3SeekReanchorPosition = nil
+        // A stream that failed to replace a lost path is followed by another
+        // one, which still has to go where the viewer went.
+        if protocolV3ReplanTask == nil || !protocolV3ReplanLeavesDirectPath { pendingProtocolV3SeekReanchorPosition = nil }
         pendingProtocolV3TrackChange = nil
         pendingProtocolV3SubtitleReport = nil
         protocolV3LocalPickDuringReport = false
@@ -1853,6 +1855,8 @@ class PlayerViewModel {
     /// The last seek, and where the buffered media ended before the seeks
     /// that have not landed yet.
     private var lastSeek: (bufferedEnd: Double, sent: ContinuousClock.Instant)?
+    /// Whether the engine stored the last seek's target when it was made.
+    private var lastSeekIsStored = true
     /// The device was set to Direct only while a replan, a reload or a start
     /// held the source. The plan that work leaves is held to the choice when
     /// it ends (``holdPlanToDirectOnly()``).
@@ -2934,7 +2938,8 @@ class PlayerViewModel {
         return stats
     }
 
-    private func handleAetherFailure(_ failure: PlaybackErrorInfo) {
+    /// Internal for tests.
+    func handleAetherFailure(_ failure: PlaybackErrorInfo) {
         if failure.kind == .audioTrackSwitchFailed {
             // The engine tore its pipeline down for the switch and the rebuild
             // failed, so there is nothing left playing whatever the phase. It
@@ -4057,7 +4062,8 @@ class PlayerViewModel {
                     self.attemptProtocolV3Replan(
                         position: recovery.position,
                         classification: recovery.classification,
-                        message: recovery.message
+                        message: recovery.message,
+                        leavesDirectPath: self.protocolV3ReplanLeavesDirectPath
                     )
                 } else if restoredDirectPlanEnded,
                           currentStreamLoadGeneration == self.streamLoadGeneration,
@@ -9624,6 +9630,7 @@ class PlayerViewModel {
         let bufferedEnd = currentTime + (engineBufferedAheadSeconds ?? 0)
         lastSeek = (engineBufferMatchesPlayhead ? bufferedEnd : lastSeek?.bufferedEnd ?? bufferedEnd, .now)
         let target = liveChannelSeekTarget(target)
+        lastSeekIsStored = isStored(sourceTime: target)
         // Play goes on from a chosen place, also in a program that came up paused.
         if liveChannelWaitsForPlay { liveChannelPausedPlayKey = liveChannelPlay?.playKey }
         if !roomCommand, let outcome = watchPartyAdapter?.submit(.seek(target), isPaused: requestedPaused, intent: intent),
@@ -9708,7 +9715,7 @@ class PlayerViewModel {
             isScrubbing = false
             scrubPreviewProvider.endInteraction()
             if requestedPaused == false {
-                holdLiveChannel(false)
+                noteViewerTransportCommand(play: true)
                 aetherPlaybackController.playWhenReplacementLoads()
             }
             return requestedPaused == false
@@ -12365,9 +12372,26 @@ class PlayerViewModel {
     private func waitsForBuffer(_ action: PlaybackPlanAction) -> Bool {
         switch action {
         case .leaveSlowPath: staysOnSlowPath
-        case .replan: activeAetherLoadEpoch != nil && currentTransportHasShownFrame && playsOnFromBuffer
+        case .replan: activeAetherLoadEpoch != nil && currentTransportHasShownFrame && playsOnFromBuffer && !seekNeedsPath
         case .stop, .reopen: false
         }
+    }
+
+    /// Whether a seek that has not landed asks for media the engine no longer
+    /// stores. ``playsOnFromBuffer`` knows only where the buffer ends.
+    private var seekNeedsPath: Bool {
+        guard !engineBufferMatchesPlayhead, watchPartyHeldSeek == nil, let lastSeek else { return false }
+        return !lastSeekIsStored && lastSeek.sent.duration(to: .now) >= .seconds(1)
+    }
+
+    /// Asked before the seek is sent: the software path forgets what it stored
+    /// once a seek misses it.
+    private func isStored(sourceTime: Double) -> Bool {
+        let stored = aetherPlaybackController.engine.residentRanges
+        guard !stored.isEmpty, let timeline = aetherPlaybackController.activeSpec?.timeline else {
+            return engineBufferMatchesPlayhead || lastSeekIsStored
+        }
+        return stored.contains { $0.contains(timeline.playerPosition(forSourceTime: sourceTime)) }
     }
 
     /// Whether the play has no reason to leave a slow direct path yet, or, on
@@ -12419,7 +12443,8 @@ class PlayerViewModel {
             // The direct path no longer carries the plan. The request names
             // the transport the action gives (``PlaybackTransportChoice/recovery``).
             return attemptProtocolV3Replan(
-                position: sourcePlayhead,
+                // Not a target that the group has yet to seek to.
+                position: watchPartyHeldSeek == nil ? sourcePlayhead : progressReportPosition,
                 classification: "network_degraded",
                 message: "The direct path stopped carrying the plan.", // i18n-ignore: English data: logged or sent to the server (D44)
                 leavesDirectPath: true
@@ -15617,12 +15642,16 @@ extension PlayerViewModel {
         ) ?? 0
         let transitioning = freshLoadTask != nil || isPreparingProtocolV3Replacement
         let seeking = seekReplanTask != nil || engine.playbackPhase == .seeking
+        // The engine's own position: the timeline may show a seek that the
+        // room has yet to run, for which this member has to stay ready.
+        let playsFromBuffer = engineHasMediaAhead && !engine.isSeeking && aetherPlaybackController.unlandedSeekID == nil
         let waitingForMedia: Bool
         switch engine.playbackPhase {
-        case .loading, .rebuffering, .stalled: waitingForMedia = true
+        case .loading, .rebuffering: waitingForMedia = true
+        case .stalled: waitingForMedia = !playsFromBuffer
         default: waitingForMedia = false
         }
-        let readyPhase = Self.isWatchPartyReadyPhase(engine.playbackPhase)
+        let readyPhase = Self.isWatchPartyReadyPhase(engine.playbackPhase, playsFromBuffer: playsFromBuffer)
         return WatchPartyPlaybackSnapshot(
             sessionId: committed ? activePlaybackSessionId : nil,
             fileId: committed ? currentSelectedVersion?.fileId : nil,
@@ -15645,10 +15674,15 @@ extension PlayerViewModel {
     /// paused and still movable: a room seek remounts it. Leaving `.ended` out
     /// stopped the member's reports and refused every command, so nothing
     /// could move it again.
-    nonisolated static func isWatchPartyReadyPhase(_ phase: PlaybackPhase) -> Bool {
+    /// A member whose source is lost plays on from its buffer, and Aether
+    /// reports the loss only when that runs low. If the room waited for it
+    /// instead, the pause would keep the buffer full and both would wait for
+    /// good.
+    nonisolated static func isWatchPartyReadyPhase(_ phase: PlaybackPhase, playsFromBuffer: Bool = false) -> Bool {
         switch phase {
         case .playing, .paused, .ended: return true
-        case .idle, .loading, .seeking, .rebuffering, .stalled, .error: return false
+        case .stalled: return playsFromBuffer
+        case .idle, .loading, .seeking, .rebuffering, .error: return false
         }
     }
 

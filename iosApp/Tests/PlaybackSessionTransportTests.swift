@@ -1,3 +1,4 @@
+import AetherEngine
 import AVFoundation
 import Foundation
 import SwiftUI
@@ -1480,6 +1481,78 @@ final class PlaybackSessionTransportTests: XCTestCase {
         hasFailed = true
         try await waitUntil("reconnects") { await MainActor.run { model.isReconnecting } }
         try await waitUntil("goes on at the seek") { await MainActor.run { model.reconnectCycle.position == 600 } }
+    }
+
+    /// A paused player has no clock that would notice the seek.
+    @MainActor func testAPausedSeekPastTheBufferLeavesTheLostPath() async throws {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try await loadPicture(in: model)
+        let planID = try bindDirectSession(to: model)
+        try await waitUntil("the rest is buffered") { await MainActor.run { model.currentTime + model.bufferedAheadSeconds >= model.duration - 4 } }
+        var replans = 0
+        model.replanWillAsk = { replans += 1; throw URLError(.timedOut) }
+        model.aetherPlaybackController.pause()
+        try await waitUntil("pauses") { await MainActor.run { !model.isPlaying } }
+        model.handleDirectPlanAction(.replan, planID: planID)
+        try await Task.sleep(for: .seconds(2))
+        XCTAssertEqual(replans, 0, "a pause does not leave the path")
+
+        model.duration = 7_200
+        let sent = ContinuousClock.now
+        model.seekTo(seconds: 600)
+        try await waitUntil("leaves the path") { await MainActor.run { replans > 0 } }
+        XCTAssertLessThan(sent.duration(to: .now), .seconds(4))
+    }
+
+    /// The engine gave up during the wait, while the timeline shows a seek
+    /// the group has yet to run: the title goes on where it played.
+    @MainActor func testALostSourceIsReplacedWhereTheGroupPlays() async throws {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in
+            model.cleanup()
+            ConnectionMonitor.shared.noteServerResponded()
+        }
+        try await loadPicture(in: model)
+        let planID = try bindDirectSession(to: model)
+        try await waitUntil("the rest is buffered") { await MainActor.run { model.currentTime + model.bufferedAheadSeconds >= model.duration - 4 } }
+        model.replanWillAsk = { throw URLError(.timedOut) }
+        model.handleDirectPlanAction(.replan, planID: planID)
+        XCTAssertFalse(model.isLoading)
+        model.duration = 7_200
+        model.sendGroupTransport = { _, _ in true }
+        model.seekTo(seconds: 600)
+        model.handleAetherFailure(PlaybackErrorInfo(kind: .vodSourceFailed, message: "Source read failed"))
+        try await waitUntil("reconnects") { await MainActor.run { model.isReconnecting } }
+        XCTAssertLessThan(model.reconnectCycle.position, 60)
+    }
+
+    /// The timeline on the TV pauses while the viewer picks a place. Playing
+    /// on from there is their command, also when the switch gets no answer.
+    @MainActor func testAScrubThatResumesWhileTheLostPathIsLeftPlaysOn() async throws {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in
+            model.cleanup()
+            ConnectionMonitor.shared.noteServerResponded()
+        }
+        try await loadPicture(in: model)
+        let planID = try bindDirectSession(to: model)
+        model.duration = 7_200
+        model.aetherPlaybackController.pause()
+        var hasFailed = false
+        model.replanWillAsk = {
+            while !hasFailed { try await Task.sleep(for: .milliseconds(10)) }
+            throw URLError(.timedOut)
+        }
+        model.handleDirectPlanAction(.replan, planID: planID)
+        XCTAssertTrue(model.isLoading)
+        model.beginScrub(fraction: 0.01)
+        model.updateScrub(fraction: 0.05)
+        model.endScrub(resumePlayback: true)
+        hasFailed = true
+        try await waitUntil("reconnects") { await MainActor.run { model.isReconnecting } }
+        XCTAssertTrue(model.isMeantToPlay)
+        XCTAssertEqual(model.reconnectCycle.position, 360)
     }
 
     /// The timeline shows a group's seek before the group runs it, which can
