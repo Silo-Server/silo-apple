@@ -10,6 +10,7 @@ struct TVPlayerItem: Equatable {
         case channelRow(TVPlayerChannelFace)
         case allChannels(scope: String)
         case picture(TVPlayerPictureFace)
+        case episode(TVPlayerEpisodeFace)
         case text(title: String, time: String, caption: String?)
     }
 
@@ -37,6 +38,13 @@ struct TVPlayerPictureFace: Equatable {
     var badge: String?
     var isCurrent = false
     let artwork: Artwork
+}
+
+/// A card that leaves what plays for something else.
+struct TVPlayerEpisodeFace: Equatable {
+    let name: TVPlayerEpisodeName
+    var runtime: String?
+    let artwork: TVPlayerPictureFace.Artwork
 }
 
 /// The timeline previews of a film, which chapters without a picture use.
@@ -141,12 +149,14 @@ final class TVPlayerCollectionView: UIView, UICollectionViewDelegate {
         let channelRow = registration(TVPlayerChannelRowCell.self)
         let allChannels = registration(TVPlayerAllChannelsCell.self)
         let picture = registration(TVPlayerPictureCell.self)
+        let episode = registration(TVPlayerEpisodeCell.self)
         let text = registration(TVPlayerTextCell.self)
         source = UICollectionViewDiffableDataSource(collectionView: list) { [weak self] list, path, id in
             switch self?.items[id]?.content {
             case .channelRow: list.dequeueConfiguredReusableCell(using: channelRow, for: path, item: id)
             case .allChannels: list.dequeueConfiguredReusableCell(using: allChannels, for: path, item: id)
             case .picture: list.dequeueConfiguredReusableCell(using: picture, for: path, item: id)
+            case .episode: list.dequeueConfiguredReusableCell(using: episode, for: path, item: id)
             case .text: list.dequeueConfiguredReusableCell(using: text, for: path, item: id)
             case .channelCard, nil: list.dequeueConfiguredReusableCell(using: channelCard, for: path, item: id)
             }

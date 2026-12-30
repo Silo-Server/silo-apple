@@ -1321,11 +1321,16 @@ class PlayerViewModel {
 
     #if os(tvOS)
     var tvMenu: TVPlayerMenu = .info
+    /// The season of the episode that plays.
+    var playingSeason: Int? { currentWatchDetail?.seasonNumber }
     var tvPlaybackDetail: TVPlaybackDetail?
     /// Where the viewer was before a long jump, offered for a few seconds.
     var returnPoint: Double? { returnOffer?.position }
     private(set) var returnOffer: TVReturnOffer?
     @ObservationIgnored private var returnPointTask: Task<Void, Never>?
+    /// What played before the viewer picked another title from a row.
+    private(set) var titleReturn: TVTitleReturn?
+    @ObservationIgnored private var titleReturnTask: Task<Void, Never>?
     /// Shorter jumps are skips, which the viewer takes back with the same button.
     private static let returnDistance: Double = 30
     private static let returnPointSeconds: Double = 6
@@ -5429,6 +5434,64 @@ class PlayerViewModel {
 
     func playOnDeckItemNow(_ item: PlayerOnDeckItem) { playInstead(contentId: item.contentId) }
 
+    #if os(tvOS)
+    /// Plays another title from a row of the controls, and offers the way back
+    /// for a wrong pick.
+    func switchTitle(_ play: () -> Void) {
+        // A second wrong pick still leads back to where the viewer was.
+        let left = titleReturn ?? currentWatchDetail.map {
+            TVTitleReturn(
+                detail: $0, fileId: currentSelectedVersion?.fileId, libraryId: lastLoadRequest?.libraryId,
+                position: currentTime > 0 ? currentTime : nil
+            )
+        }
+        let playing = lastLoadRequest?.contentId
+        play()
+        guard let left, let new = lastLoadRequest?.contentId, new != playing, new != left.detail.contentId else { return }
+        titleReturn = left
+        titleReturnTask = Task { [weak self] in
+            var remaining = TVTitleReturn.seconds
+            // It counts from the first picture, and never goes from under the
+            // viewer's hand.
+            while remaining > 0 || self?.showControls == true {
+                try? await Task.sleep(for: .seconds(0.5))
+                guard let self, !Task.isCancelled else { return }
+                if hasStartedPlayback { remaining -= 0.5 }
+            }
+            self?.titleReturn = nil
+        }
+    }
+
+    func titleReturnName(locale: Locale) -> String? { titleReturn?.name(playing: currentWatchDetail, locale: locale) }
+
+    func goToReturnTitle() {
+        guard let titleReturn, !isWatchPartyPlayback, !isLiveChannelPlayback else { return }
+        leaveShuffle()
+        var request = LoadRequest(
+            contentId: titleReturn.detail.contentId,
+            preferredFileId: titleReturn.fileId,
+            preferredAudioTrackIndex: nil,
+            preferredSubtitleTrackIndex: nil,
+            preferredSidecarSubtitleTrackId: nil,
+            startFromBeginning: false
+        )
+        request.libraryId = titleReturn.libraryId
+        beginFreshLoad(
+            request: request,
+            progressPosition: completionProgressPositionForCurrentItem(),
+            finalizeCurrentSession: true,
+            resumePositionOverride: titleReturn.position,
+            allowNearEndResume: true
+        )
+    }
+
+    private func dropTitleReturn() {
+        titleReturnTask?.cancel()
+        titleReturnTask = nil
+        if titleReturn != nil { titleReturn = nil }
+    }
+    #endif
+
     /// A later episode picked from the player's row.
     func playUpcomingEpisode(_ episode: PlayerNextUpEpisode) {
         if episode.contentId == nextUpEpisode?.contentId { return playNextEpisodeNow() }
@@ -7568,6 +7631,9 @@ class PlayerViewModel {
         let carriedViewerChoices = continuesViewing ? viewerChoices : nil
         let isSwitchingContent = lastLoadRequest != nil && isNewContent
         if isNewContent {
+            #if os(tvOS)
+            dropTitleReturn()
+            #endif
             nowPlaying.setArtworkURL(nil)
             skipPrompts.forEach { $0.reset() }
             resetBufferingQuality()

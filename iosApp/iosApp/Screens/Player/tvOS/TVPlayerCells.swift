@@ -398,6 +398,72 @@ final class TVPlayerPictureCell: TVPlayerCell {
     }
 }
 
+/// An episode or a title that Select plays instead. The picture stands on a
+/// solid strip with a play symbol, so that nobody takes it for a chapter.
+final class TVPlayerEpisodeCell: TVPlayerPlainCell {
+    static let size = TVPlayerPictureCell.size
+    private static let pictureHeight: CGFloat = 160
+    private let artwork = TVPlayerHosted()
+    private let play = UIImageView(image: UIImage(systemName: "play.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 17)))
+    private let mark = UILabel(24, .bold, monospacedDigits: true), runtime = UILabel(21, .medium, monospacedDigits: true)
+    private let title = TVPlayerTitle(24, lines: 2)
+    private var shown: TVPlayerPictureFace.Artwork?
+    private var spokenMark: String?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        artwork.backgroundColor = UIColor(white: 0.13, alpha: 1)
+        artwork.layer.cornerRadius = 20
+        artwork.layer.cornerCurve = .continuous
+        artwork.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        artwork.clipsToBounds = true
+        play.contentMode = .center
+        for view in [artwork, play, mark, runtime, title] { contentView.addSubview(view) }
+    }
+
+    required init?(coder: NSCoder) { fatalError("Not used from a storyboard.") }
+
+    override var spoken: [String?] { [spokenMark, title.text, runtime.text] }
+
+    override func fill(with item: TVPlayerItem, locale: Locale) {
+        guard case .episode(let face) = item.content else { return }
+        mark.text = face.name.mark
+        spokenMark = face.name.spoken
+        title.text = face.name.title
+        runtime.text = face.runtime
+        guard shown != face.artwork else { return }
+        shown = face.artwork
+        // A new identity: what the cell showed before is not a placeholder for it.
+        artwork.show(TVPlayerArtwork(artwork: face.artwork).environment(\.locale, locale).id(item.id))
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let size = Self.size, width = size.width - 32, top = Self.pictureHeight + 9
+        artwork.frame = CGRect(x: 0, y: 0, width: size.width, height: Self.pictureHeight)
+        let runtimeWidth = ceil(runtime.intrinsicContentSize.width)
+        place(play, x: 14, y: top, width: 24, height: 30)
+        place(mark, x: 45, y: top, width: width - 39 - runtimeWidth, height: 30)
+        place(runtime, x: 16 + width - runtimeWidth, y: top, width: runtimeWidth, height: 30)
+        place(title, x: 16, y: top + 34, width: width, height: title.height(in: width))
+        for label in [mark, runtime] { label.textAlignment = isMirrored ? .right : .left }
+        title.textAlignment = mark.textAlignment
+    }
+
+    override func draw(isLit: Bool) {
+        super.draw(isLit: isLit)
+        let ink = isLit ? UIColor.black : .white
+        play.tintColor = ink
+        mark.textColor = ink
+        title.textColor = ink
+        title.isLit = isLit
+        // Around the picture too, which the white behind it doesn't reach.
+        contentView.layer.borderWidth = isLit ? 5 : 1
+        if isLit { contentView.layer.borderColor = UIColor.white.cgColor }
+        runtime.textColor = ink.withAlphaComponent(0.74)
+    }
+}
+
 /// A channel of the list, with what is on and the way to its schedule.
 final class TVPlayerChannelRowCell: TVPlayerCell {
     static let height: CGFloat = 114

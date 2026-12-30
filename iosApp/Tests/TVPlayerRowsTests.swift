@@ -189,6 +189,58 @@ final class TVPlayerRowsTests: XCTestCase {
         XCTAssertEqual(PlayerViewModel.bufferedAhead(of: 20, before: 100, end: 160), 0, "Long before it")
     }
 
+    func testAnEpisodeIsNamedByItsSeasonOnlyWhenThatIsAnother() {
+        func name(_ season: Int?, _ episode: Int?, end: Int? = nil, labels: String? = nil) -> TVPlayerEpisodeName {
+            TVPlayerEpisodeName(
+                title: "The Return", season: season, episode: episode, end: end, playingSeason: 1,
+                labels: labels, airDate: "2026-11-20", locale: Locale(identifier: "en_US")
+            )
+        }
+        XCTAssertEqual(name(1, 3).mark, "E3")
+        XCTAssertEqual(name(1, 3).spoken, "Season 1, Episode 3")
+        XCTAssertEqual(name(2, 1).mark, "S2 E1", "Another season than the one playing")
+        XCTAssertEqual(name(1, 3, end: 4).mark, "S1·E3–E4")
+        XCTAssertEqual(name(2026, 296, labels: EpisodeLabel.airDateLabels).mark, "Nov 20, 2026", "Its number is made up")
+        XCTAssertNil(name(nil, nil).mark, "A film")
+    }
+
+    func testAWrongPickLeadsBackToWhatPlayed() throws {
+        let player = PlayerViewModel()
+        defer { player.cleanup() }
+        func pick(_ id: String) throws {
+            let item = try JSONDecoder().decode(SectionItem.self, from: Data(#"{"contentId":"\#(id)","type":"episode","title":"T"}"#.utf8))
+            player.switchTitle { player.playOnDeckItemNow(PlayerOnDeckItem(item: item)) }
+        }
+        XCTAssertNil(player.titleReturn)
+        let version = try JSONDecoder().decode(FileVersion.self, from: Data(#"{"fileId":7}"#.utf8))
+        player.bindMarkerReconciliationForTesting(sessionId: "s", detail: Self.episode("e1", season: 1, number: 1), version: version)
+        player.currentTime = 754
+        try pick("e3")
+        XCTAssertEqual(player.titleReturn?.detail.contentId, "e1")
+        XCTAssertEqual(player.titleReturn?.position, 754)
+        XCTAssertEqual(player.titleReturn?.fileId, 7)
+        try pick("e4")
+        XCTAssertEqual(player.titleReturn?.detail.contentId, "e1", "Not the first wrong pick")
+        player.goToReturnTitle()
+        XCTAssertNil(player.titleReturn)
+    }
+
+    func testTheWayBackNamesWhatItLeadsTo() {
+        let locale = Locale(identifier: "en_US")
+        let left = TVTitleReturn(detail: Self.episode("e1", season: 1, number: 1), fileId: nil, libraryId: nil, position: 1)
+        XCTAssertEqual(left.name(playing: Self.episode("e3", season: 1, number: 3), locale: locale), "E1")
+        XCTAssertEqual(left.name(playing: Self.episode("e9", season: 2, number: 1), locale: locale), "S1 E1")
+        XCTAssertEqual(left.name(playing: Self.episode("x", season: 1, number: 1, series: "other"), locale: locale), "Show")
+    }
+
+    private static func episode(_ id: String, season: Int, number: Int, series: String = "s") -> WatchDetail {
+        WatchDetail(
+            contentId: id, type: "episode", title: "T", year: nil, overview: nil, versions: [], subtitles: nil,
+            intro: nil, credits: nil, userData: nil, seriesId: series, seriesTitle: "Show", seasonNumber: season,
+            episodeNumber: number, effectiveShowForcedSubtitles: nil
+        )
+    }
+
     func testThePicturesReadyAreThoseTheRowOpensWith() {
         XCTAssertEqual(PlayerViewModel.chaptersOnScreen(around: 10, count: 30), 9..<17)
         XCTAssertEqual(PlayerViewModel.chaptersOnScreen(around: 0, count: 30), 0..<8)

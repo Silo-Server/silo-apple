@@ -107,6 +107,66 @@ private struct TVPlayerChapterPicture: View {
     }
 }
 
+/// How the player names an episode it can switch to: "E3", or "S2 E1" when
+/// that is not the season playing.
+struct TVPlayerEpisodeName: Equatable {
+    /// Nil for a film, which has only its title.
+    let mark: String?
+    let spoken: String?
+    let title: String
+
+    init(
+        title: String, season: Int?, episode: Int?, end: Int? = nil, playingSeason: Int?,
+        labels: String? = nil, airDate: String? = nil, locale: Locale
+    ) {
+        self.title = title
+        guard let season, let episode, episode > 0 else {
+            mark = nil
+            spoken = nil
+            return
+        }
+        // A series named by date has made-up numbers.
+        if let date = EpisodeLabel.airDate(labels: labels, airDate: airDate, locale: locale) {
+            mark = date
+            spoken = date
+            return
+        }
+        let isRange = (end ?? 0) > episode
+        mark = playingSeason == season && !isRange
+            ? AppLanguage.string(.calendarEpisodeShort(LocaleFormat.codeNumber(episode)), locale: locale)
+            : EpisodeLabel.code(season: season, episode: episode, end: end, style: isRange ? .dotted : .spaced, locale: locale)
+        spoken = EpisodeLabel.code(season: season, episode: episode, end: end, style: .spoken, locale: locale)
+    }
+
+    init(_ episode: PlayerNextUpEpisode, playingSeason: Int?, locale: Locale) {
+        self.init(
+            title: episode.title, season: episode.isEpisode ? episode.seasonNumber : nil, episode: episode.episodeNumber,
+            end: episode.episodeNumberEnd, playingSeason: playingSeason,
+            labels: episode.episodeLabels, airDate: episode.airDate, locale: locale
+        )
+    }
+}
+
+/// The way back from a title picked by mistake.
+struct TVTitleReturn {
+    static let seconds = 30.0
+    let detail: WatchDetail
+    let fileId: Int?
+    let libraryId: Int?
+    let position: Double?
+
+    /// "E1", "S1 E8" from another season, or the title of another series or film.
+    func name(playing: WatchDetail?, locale: Locale) -> String {
+        if let series = detail.seriesId, series == playing?.seriesId, let mark = TVPlayerEpisodeName(
+            title: detail.title, season: detail.seasonNumber, episode: detail.episodeNumber,
+            playingSeason: playing?.seasonNumber, labels: detail.episodeLabels, airDate: detail.airDate, locale: locale
+        ).mark { return mark }
+        let title = detail.seriesTitle ?? detail.title
+        // The button stands in a row with five others and the skip pill.
+        return title.count > 18 ? title.prefix(17).trimmingCharacters(in: .whitespaces) + "…" : title
+    }
+}
+
 /// The next episodes, or what else is on deck.
 struct TVPlayerUpNextRow: View, Equatable {
     nonisolated static func == (old: Self, new: Self) -> Bool { old.episodes == new.episodes }
@@ -120,14 +180,16 @@ struct TVPlayerUpNextRow: View, Equatable {
 
     var body: some View {
         TVPlayerCollection(
-            shape: .row(card: TVPlayerPictureCell.size), items: items, start: nil, place: place,
+            shape: .row(card: TVPlayerEpisodeCell.size), items: items, start: nil, place: place,
             onFocus: { _ in onMove() },
             onSelect: { id in
                 viewModel.dismissControls()
-                if let episode = episodes.first(where: { $0.contentId == id }) {
-                    viewModel.playUpcomingEpisode(episode)
-                } else if let item = viewModel.nextUpCarouselItems.first(where: { $0.contentId == id }) {
-                    viewModel.playOnDeckItemNow(item)
+                viewModel.switchTitle {
+                    if let episode = episodes.first(where: { $0.contentId == id }) {
+                        viewModel.playUpcomingEpisode(episode)
+                    } else if let item = viewModel.nextUpCarouselItems.first(where: { $0.contentId == id }) {
+                        viewModel.playOnDeckItemNow(item)
+                    }
                 }
             }
         )
@@ -138,9 +200,9 @@ struct TVPlayerUpNextRow: View, Equatable {
         let spoilers = EpisodeSpoilerPreferences.shared.settings
         guard episodes.isEmpty else {
             return episodes.map { episode in
-                TVPlayerItem(id: episode.contentId, content: .picture(TVPlayerPictureFace(
-                    title: episode.title, caption: episode.episodeLabel,
-                    badge: episode.runtime.flatMap { MediaTextFormatting.runtime(minutes: $0, locale: locale) },
+                TVPlayerItem(id: episode.contentId, content: .episode(TVPlayerEpisodeFace(
+                    name: TVPlayerEpisodeName(episode, playingSeason: viewModel.playingSeason, locale: locale),
+                    runtime: episode.runtime.flatMap { MediaTextFormatting.runtime(minutes: $0, locale: locale) },
                     artwork: .image(
                         url: episode.hidesArtwork(using: spoilers) ? nil : episode.stillUrl, thumbhash: episode.stillThumbhash
                     )
@@ -148,11 +210,12 @@ struct TVPlayerUpNextRow: View, Equatable {
             }
         }
         return viewModel.nextUpCarouselItems.map { item in
-            TVPlayerItem(id: item.contentId, content: .picture(TVPlayerPictureFace(
-                title: item.seriesTitle ?? item.title,
-                caption: item.seasonNumber.flatMap { season in
-                    item.episodeNumber.map { EpisodeLabel.code(season: season, episode: $0, style: .caption, locale: locale) }
-                },
+            TVPlayerItem(id: item.contentId, content: .episode(TVPlayerEpisodeFace(
+                // Of other series, so "E3" alone would say too little.
+                name: TVPlayerEpisodeName(
+                    title: item.seriesTitle ?? item.title, season: item.seasonNumber, episode: item.episodeNumber,
+                    playingSeason: nil, labels: item.sectionItem.episodeLabels, airDate: item.sectionItem.airDate, locale: locale
+                ),
                 artwork: .image(url: item.artworkUrl, thumbhash: item.artworkThumbhash)
             )))
         }

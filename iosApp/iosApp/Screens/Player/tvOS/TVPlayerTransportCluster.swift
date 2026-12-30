@@ -17,12 +17,13 @@ struct TVPlayerTransportCluster: View {
     @FocusState.Binding var focusedButton: FocusTarget?
 
     enum FocusTarget: Hashable {
-        case playPause, channels, menu(TVPlayerMenu), nextUp
+        case playPause, returnToTitle, channels, menu(TVPlayerMenu), nextUp
 
         @MainActor
         func isAvailable(in player: PlayerViewModel) -> Bool {
             switch self {
             case .playPause: true
+            case .returnToTitle: player.titleReturn != nil
             case .channels: player.isLiveChannelPlayback
             case .nextUp: player.offersNextEpisodeButton
             case .menu(let menu): TVPlayerMenu.controls(for: player).contains(menu)
@@ -33,6 +34,7 @@ struct TVPlayerTransportCluster: View {
         var identifier: String {
             switch self {
             case .playPause: "player.play-pause"
+            case .returnToTitle: "player.return-title"
             case .channels: "player.channels"
             case .nextUp: "player.next"
             case .menu(let menu): "player.\(menu)"
@@ -41,6 +43,7 @@ struct TVPlayerTransportCluster: View {
     }
 
     @State private var lastButton: FocusTarget = .playPause
+    @Environment(\.locale) private var locale
 
     var body: some View {
         HStack(spacing: 14) {
@@ -48,6 +51,9 @@ struct TVPlayerTransportCluster: View {
                 viewModel.offersPause ? .playerControlsPause : .playerControlsPlay,
                 viewModel.offersPause ? "pause.fill" : "play.fill", .playPause
             ) { viewModel.togglePlayPause() }
+            if let name = viewModel.titleReturnName(locale: locale) {
+                button(.playerReturnToTitle(name), "arrow.uturn.backward", .returnToTitle, action: viewModel.goToReturnTitle)
+            }
             if channelSession != nil {
                 // The browser can search beyond a single channel or a partial lineup.
                 button(.tvPlayerChannels, "list.bullet", .channels, action: onShowChannels)
