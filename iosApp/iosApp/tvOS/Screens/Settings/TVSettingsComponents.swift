@@ -1106,7 +1106,7 @@ struct TVSettingsPickerSheet: View {
             }
         }
         .padding(30)
-        .frame(width: width, alignment: .top)
+        .frame(width: width)
         .background(cardShape.fill(Color.siloSurfaceElevated.opacity(0.98)))
         .clipShape(cardShape)
         .overlay {

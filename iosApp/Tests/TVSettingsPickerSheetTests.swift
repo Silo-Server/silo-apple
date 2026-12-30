@@ -28,7 +28,8 @@ final class TVSettingsPickerSheetTests: XCTestCase {
         let options = (1...40).map { TVSettingsOption(id: "\($0)", label: .verbatim("Option \($0)")) }
         let list = try await optionList(options)
         XCTAssertGreaterThan(list.content, list.visible)
-        XCTAssertLessThan(list.visible, 760)
+        // The sheet stops at 760; its header and padding take over 160 of that.
+        XCTAssertLessThan(list.visible, 600)
         XCTAssertGreaterThan(list.visible, 400)
     }
 
