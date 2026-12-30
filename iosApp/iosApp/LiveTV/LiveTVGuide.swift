@@ -158,8 +158,8 @@ struct LiveTVGuideRequest: Equatable, Sendable {
     var start: Date
     var end: Date
     var collectionId: String? = nil
-    /// A Home group also scopes complete reads on clients with local search.
-    var group: String? = nil
+    /// A group and a kind also scope complete reads on clients with local search.
+    var scope: LiveTVListing? = nil
     var listing: LiveTVListing? = nil
     var favoritesOnly = false
     /// Read the catalog summaries of the programs too.
@@ -322,7 +322,7 @@ enum LiveTVGuideLoader {
                 let page = try await readPage(LiveTVGuideQuery(
                     start: passStart, end: request.end, limit: limit,
                     cursor: cursor, collectionId: request.collectionId,
-                    listing: request.listing ?? request.group.map { LiveTVListing(group: $0) }, favoritesOnly: request.favoritesOnly,
+                    listing: request.listing ?? request.scope, favoritesOnly: request.favoritesOnly,
                     includeSummary: request.includeSummary,
                     backdropWidth: request.backdropWidth
                 ))
