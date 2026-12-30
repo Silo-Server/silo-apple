@@ -168,7 +168,7 @@ struct AetherSubtitleOverlay: View {
         let renderClock = Self.renderClock(movieTime: sourceTime, engineTime: engineTime,
                                           usesMovieTimeline: usesMovieTimeline, delaySeconds: subtitleDelaySeconds)
         let active = cursor.active(at: renderClock)
-        return showsTwoTracks ? active.map(\.withoutPosition) : active
+        return showsTwoTracks ? active.map(\.inItsTracksSlot) : active
     }
 
     private func activeLiveCues(
@@ -659,9 +659,10 @@ extension View {
 }
 
 private extension SubtitleCue {
-    /// The same line, left to its track's own slot if it named a position.
-    var withoutPosition: SubtitleCue {
-        guard placement?.position != nil else { return self }
+    /// The same line, stacked with the others in its track's own slot if it
+    /// named a position or the bottom, where that slot is.
+    var inItsTracksSlot: SubtitleCue {
+        guard let placement, placement.position != nil || (1...3).contains(placement.alignment ?? 0) else { return self }
         return SubtitleCue(id: id, startTime: startTime, endTime: endTime, body: body)
     }
 }
