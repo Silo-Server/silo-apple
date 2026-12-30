@@ -173,6 +173,9 @@ final class PlaybackNetworkQualityController {
         case issued
         /// Another replan is running; try again after the next wait.
         case busy
+        /// The original file already playing fits the other pair: the session
+        /// took that pair over and nothing was reloaded.
+        case kept
         /// No session this can replan (none yet, offline, Watch Party).
         case unavailable
     }
@@ -301,6 +304,9 @@ final class PlaybackNetworkQualityController {
             case .lowData:
                 cmpLog("[CMP-NET] connection stayed in low data mode; reloading at the low-data ceiling")
             }
+        case .kept:
+            sessionTier = nextTier
+            cmpLog("[CMP-NET] connection stayed \(nextTier.logLabel); the playing original fits its quality, nothing to reload")
         case .busy:
             // The change has already held; only the reload in flight is in
             // the way, so ask again soon rather than waiting out the debounce.

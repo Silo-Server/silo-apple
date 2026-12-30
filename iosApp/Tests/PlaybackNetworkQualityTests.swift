@@ -476,6 +476,127 @@ final class PlaybackNetworkQualityTests: XCTestCase {
         XCTAssertEqual(model.replanForConnectionChange(cellularPair), .unavailable, "no session to replan")
     }
 
+    /// Only an original file known to fit the other pair is kept. Anything
+    /// less certain asks the server.
+    func testOnlyAnOriginalThatFitsTheOtherPairIsKept() throws {
+        let fits = try originalPlan()
+        XCTAssertTrue(cellularPair.keepOriginal(of: fits))
+        XCTAssertTrue(mainPair.keepOriginal(of: fits))
+        XCTAssertTrue(AppleQualityAxes.auto.keepOriginal(of: fits))
+        XCTAssertTrue(AppleQualityAxes(resolution: "1080p", bitrateKbps: 3_500).keepOriginal(of: fits), "both limits met exactly")
+
+        XCTAssertFalse(lowDataPair.keepOriginal(of: fits), "Low Data Mode's 2 Mbps is under the file's bitrate")
+        XCTAssertFalse(AppleQualityAxes(resolution: "720p", bitrateKbps: nil).keepOriginal(of: fits))
+        XCTAssertFalse(AppleQualityAxes(resolution: "480p", bitrateKbps: nil).keepOriginal(of: try originalPlan(source: ["height": 480])),
+                       "the server's 480p stops at 1.5 Mbps")
+        for delivery in ["server_remux_hls", "server_remux_progressive", "server_transcode_hls"] {
+            XCTAssertFalse(AppleQualityAxes.auto.keepOriginal(of: try originalPlan { $0["delivery"] = delivery }), delivery)
+        }
+        XCTAssertFalse(AppleQualityAxes.auto.keepOriginal(of: try originalPlan(source: ["bitrate_kbps": nil])))
+        XCTAssertFalse(AppleQualityAxes.auto.keepOriginal(of: try originalPlan(source: ["height": nil])))
+        XCTAssertFalse(AppleQualityAxes.auto.keepOriginal(of: try originalPlan { $0["effective_media_file_id"] = "999999" }))
+        XCTAssertFalse(AppleQualityAxes.auto.keepOriginal(of: try originalPlan {
+            $0["bandwidth_limit"] = ["kbps": 4_000, "source": "observed_rebuffer", "expires_at": "2030-01-07T23:55:00Z"]
+        }))
+    }
+
+    /// The player carries on with an original that fits, now under the other
+    /// pair's quality, and still replans for one that doesn't.
+    func testAnOriginalThatFitsPlaysOnAcrossAConnectionChange() throws {
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        let plan = try originalPlan()
+        let prepared = PreparedPlaybackV3(
+            playbackAttemptId: "attempt", planAttemptId: "plan", planAttemptKey: plan.planAttemptKey,
+            outputContextId: nil, serverFeatures: [], plan: plan)
+        model.installPlayingProtocolV3(watchDetail: watchDetail(), prepared: prepared)
+        model.adoptBufferingPlan(prepared, sessionId: "session", activeQualityId: "2160p")
+        model.activeQualityId = "2160p"
+        model.isLoading = false
+        var cleanWindowRestarts = 0
+        model.bufferingQuality.onCleanWindowRestart = { cleanWindowRestarts += 1 }
+        let network = BandwidthProbeScheduler.shared.network.key
+        model.upstreamMeter.note(totalBytes: 0, atMs: 0, networkKey: "other network")
+
+        XCTAssertEqual(model.replanForConnectionChange(cellularPair), .kept)
+        model.upstreamMeter.note(totalBytes: 250_000, atMs: 1_000, networkKey: network)
+        XCTAssertEqual(model.upstreamMeter.throughputKbps, 2_000, "the new connection is measured")
+        XCTAssertEqual(cleanWindowRestarts, 1)
+        XCTAssertFalse(model.isLoading)
+        XCTAssertEqual(model.activeQualityId, "auto")
+        XCTAssertEqual(model.bufferingQuality.clientReplan(operation: "track_change")?.qualityPreference, "auto",
+                       "buffering is judged as Auto from here on")
+
+        XCTAssertEqual(model.replanForConnectionChange(lowDataPair), .issued)
+        XCTAssertTrue(model.isLoading)
+    }
+
+    /// A stream from the server's address on the home network can't follow
+    /// the device off it, and plays on while the address is in use.
+    func testAnOriginalFromTheHomeNetworkIsKeptOnlyWhileOnIt() throws {
+        let route = LocalRoute(serverID: "server", savedOrigin: "https://silo.example",
+                               localOrigin: "https://192.0.2.10:8443", generation: .max)
+        let previousRoute = LocalRoute.active
+        defer { LocalRoute.publish(previousRoute) }
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        let plan = try originalPlan()
+        let prepared = PreparedPlaybackV3(
+            playbackAttemptId: "attempt", planAttemptId: "plan", planAttemptKey: plan.planAttemptKey,
+            outputContextId: nil, serverFeatures: [], plan: plan)
+        model.installPlayingProtocolV3(
+            watchDetail: watchDetail(), prepared: prepared,
+            localRoute: route)
+        model.isLoading = false
+        LocalRoute.publish(route)
+        XCTAssertEqual(model.replanForConnectionChange(cellularPair), .kept)
+        LocalRoute.publish(nil)
+        XCTAssertEqual(model.replanForConnectionChange(cellularPair), .issued)
+    }
+
+    private func watchDetail() -> WatchDetail {
+        WatchDetail(
+            contentId: "movie", type: "movie", title: "Movie", year: nil, overview: nil,
+            versions: [], subtitles: nil, intro: nil, credits: nil, userData: nil,
+            seriesId: nil, seriesTitle: nil, seasonNumber: nil, episodeNumber: nil,
+            effectiveSubtitleLanguage: nil, effectiveSubtitleMode: nil,
+            effectiveShowForcedSubtitles: nil, effectiveSubtitleTrackSignature: nil)
+    }
+
+    /// A 1080p, 3.5 Mbps file sent as it is.
+    private func originalPlan(
+        source changes: [String: Any?] = [:], _ change: (inout [String: Any]) -> Void = { _ in }
+    ) throws -> PlaybackV3Plan {
+        let object = try PlaybackV3FixtureTestSupport.v2DecisionObject(bundleClass: Self.self)
+        var plan = try XCTUnwrap(object["playback_plan"] as? [String: Any])
+        var source = try XCTUnwrap(plan["source"] as? [String: Any])
+        source["bitrate_kbps"] = 3_500
+        source["height"] = 1_080
+        for (key, value) in changes { source[key] = value }
+        plan["source"] = source
+        plan["delivery"] = "original_http"
+        plan["effective_media_file_id"] = plan["requested_media_file_id"]
+        change(&plan)
+        return try PlaybackV3FixtureTestSupport.v2Plan(plan)
+    }
+
+    /// Kept counts as followed: the next change is compared with the
+    /// connection the session is on now.
+    func testAKeptStreamFollowsTheConnection() {
+        let (controller, player) = makeController()
+        player.outcomes = [.kept]
+        controller.sessionStarted(tier: .unmetered, keepsViewerPick: false)
+        player.tier = .metered
+        controller.checkConnection()
+        XCTAssertEqual(controller.sessionTier, .metered)
+        XCTAssertFalse(controller.hasPendingCheck)
+        controller.checkConnection()
+        XCTAssertEqual(player.replans, [cellularPair])
+        player.tier = .lowData
+        controller.checkConnection()
+        XCTAssertEqual(player.replans, [cellularPair, lowDataPair])
+    }
+
     func testPickingAutoKeepsFollowingTheConnection() {
         let (controller, player) = makeController()
         controller.sessionStarted(tier: .unmetered, keepsViewerPick: false)
