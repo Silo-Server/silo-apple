@@ -1496,8 +1496,8 @@ final class PlaybackSessionTransportTests: XCTestCase {
         XCTAssertEqual(model.replanForConnectionChange(AppleQualityAxes(resolution: "480p", bitrateKbps: 100)), .issued)
         XCTAssertEqual(model.lastReplan?.position, 6)
 
-        XCTAssertFalse(PlayerViewModel.isBeforeStart(1, start: 4, seekTarget: 1), "the viewer went back")
-        XCTAssertFalse(PlayerViewModel.isBeforeStart(0, start: 0, seekTarget: 6), "a title from its beginning")
+        XCTAssertFalse(PlayerViewModel.isBeforeStart(1.2, start: 4, currentTime: 1), "the viewer went back")
+        XCTAssertFalse(PlayerViewModel.isBeforeStart(0, start: 0, currentTime: 6), "a title from its beginning")
     }
 
     /// A lost or slow direct path and a lower quality that waits make one
@@ -1505,12 +1505,19 @@ final class PlaybackSessionTransportTests: XCTestCase {
     @MainActor func testALostPathTakesTheWaitingQualityWithIt() async throws {
         for pathFirst in [true, false] {
             let model = PlayerViewModel()
-            addTeardownBlock { @MainActor in model.cleanup() }
+            addTeardownBlock { @MainActor in
+                model.cleanup()
+                ConnectionMonitor.shared.noteServerResponded()
+            }
             try await loadPicture(in: model)
             let planID = try bindDirectSession(to: model), quality = try XCTUnwrap(model.networkQuality)
             try await waitUntil("the rest is buffered") { await MainActor.run { model.currentTime + model.bufferedAheadSeconds >= model.duration - 4 } }
-            var replans = 0
-            model.replanWillAsk = { replans += 1; try await Task.sleep(for: .seconds(60)) }
+            var replans = 0, fails = false
+            model.replanWillAsk = {
+                replans += 1
+                while !fails { try await Task.sleep(for: .milliseconds(10)) }
+                throw URLError(.timedOut)
+            }
             quality.sessionStarted(tier: .unmetered, keepsViewerPick: false)
             model.connectionTier = { .lowData }
             quality.checkConnection()
@@ -1521,12 +1528,20 @@ final class PlaybackSessionTransportTests: XCTestCase {
             model.duration = 7_200
             if pathFirst { model.handleDirectPlanAction(.leaveSlowPath, planID: planID) } else { quality.checkConnection() }
             try await waitUntil("asks the server") { await MainActor.run { replans == 1 } }
-            XCTAssertEqual(model.lastReplan?.classification, pathFirst ? "network_degraded" : "quality_changed")
+            XCTAssertEqual(model.lastReplan?.classification, "network_degraded")
             XCTAssertEqual(model.lastReplan?.qualityAxes, model.settings.playbackQualityAxes(for: .lowData))
             XCTAssertEqual(quality.sessionTier, .lowData)
             try await Task.sleep(for: .seconds(1.5))
             XCTAssertEqual(replans, 1)
             XCTAssertFalse(quality.isHeld || quality.hasPendingCheck, "nothing is left to change")
+
+            fails = true
+            try await waitUntil("the change is due again") { await MainActor.run { quality.hasPendingCheck } }
+            XCTAssertEqual(quality.sessionTier, .unmetered, "no plan came, so the old quality plays on")
+            XCTAssertTrue(model.isReconnecting)
+            model.isLoading = false
+            XCTAssertEqual(model.replanForConnectionChange(AppleQualityAxes(resolution: "480p", bitrateKbps: 100)), .busy,
+                           "a reconnect comes first")
         }
     }
 

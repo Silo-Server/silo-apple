@@ -2584,13 +2584,21 @@ class PlayerViewModel {
               activePreparedProtocolV3?.isForReceiver != true else { return .unavailable }
         // Checked before the session: a change that lands while the first
         // load is still starting waits and is checked again, not dropped.
-        guard protocolV3ReplanTask == nil, !isLoading, !isQualitySwitching else { return .busy }
+        // A reconnect owns the position and the next stream until it ends.
+        guard protocolV3ReplanTask == nil, !isLoading, !isQualitySwitching,
+              !isReconnecting, !reconnectCycle.isHandingOff else { return .busy }
         guard let prepared = activePreparedProtocolV3 else { return .unavailable }
         if axes.keepOriginal(of: prepared.plan), streamAddressIsInUse {
             keepOriginal(prepared, at: axes)
             return .kept
         }
         if playsOnBeforeLowering(to: axes) { return .held }
+        // A slow direct path that is still to be left is left now, too.
+        if let deferred = deferredDirectPlanAction, deferred.action == .leaveSlowPath || deferred.action == .replan,
+           deferred.route == prepared.route?.id, !isDirectOnly {
+            deferredDirectPlanAction = nil
+            return answerDirectPlanAction(deferred.action, carrying: axes) ? .issued : .busy
+        }
         let issued = attemptProtocolV3Replan(
             // A seek that has yet to land is where the viewer wants to be.
             position: sourcePlayhead.isFinite ? max(0, sourcePlayhead) : 0,
@@ -2862,7 +2870,7 @@ class PlayerViewModel {
             // report 0. Taken for the position, a replan or a progress report
             // would start the title over.
             if startedAetherLoadEpoch != scopedEvent.epoch, let start = aetherPlaybackController.activeSpec?.aetherStartPosition,
-               Self.isBeforeStart(movieTime, start: timeline.sourcePosition(forPlayerTime: start), seekTarget: seekTargetTime) {
+               Self.isBeforeStart(movieTime, start: timeline.sourcePosition(forPlayerTime: start), currentTime: currentTime) {
                 return
             }
             if Self.isUnexpectedBackwardPlaybackTime(
@@ -4003,7 +4011,8 @@ class PlayerViewModel {
         // A displaced Restore's clear rides on this replan, once.
         let learnedLimit = learnedLimit ?? takeOwedBufferingLearnedLimitClear()
         if learnedLimit == PlaybackProtocolV3.LearnedLimit.clear { owesBufferingLearnedLimitClear = false }
-        let keptEstimateKbps = bandwidthEstimateKbps == nil
+        // Nor does one from the old connection go with the new one's limits.
+        let keptEstimateKbps = bandwidthEstimateKbps == nil && qualityAxes == nil
             ? Self.keptReplanEstimateKbps(
                 operation: resolvedOperation, issuedByBufferingQuality: issuedByBufferingQuality,
                 controller: bufferingQuality
@@ -4136,6 +4145,7 @@ class PlayerViewModel {
                     Self.logger.info("[CMP-BUFFERING] replan failed or was not adopted")
                     self.bufferingQuality.replanFailed()
                 }
+                if qualityAxes != nil { self.networkQuality?.changeSettled(adopted: adoptedPlan) }
                 // Settled already if it owns the session; otherwise refused.
                 self.settleViewerQualityChange(qualityChange, adopted: false)
                 self.syncBufferingQualitySignals()
@@ -11217,9 +11227,9 @@ class PlayerViewModel {
 
     /// Whether a clock tick of a load that has shown no frame is from before
     /// anywhere it can play from: where it starts, or an earlier place the
-    /// viewer went to.
-    nonisolated static func isBeforeStart(_ time: Double, start: Double, seekTarget: Double?) -> Bool {
-        time + 0.75 < min(start, seekTarget ?? start)
+    /// viewer went to, which the timeline shows.
+    nonisolated static func isBeforeStart(_ time: Double, start: Double, currentTime: Double) -> Bool {
+        time + 0.75 < min(start, currentTime)
     }
 
     static func isUnexpectedBackwardPlaybackTime(
@@ -12493,7 +12503,7 @@ class PlayerViewModel {
     /// would cover Next Up with an error. Keep Watching and the next title
     /// are loads, which ask for their own transport.
     @discardableResult
-    private func answerDirectPlanAction(_ action: PlaybackPlanAction) -> Bool {
+    private func answerDirectPlanAction(_ action: PlaybackPlanAction, carrying axes: AppleQualityAxes? = nil) -> Bool {
         guard !finishedAtEndOfFile else {
             Self.logger.info("Direct plan action not answered: the title has ended")
             return false
@@ -12504,13 +12514,13 @@ class PlayerViewModel {
             // the transport the action gives (``PlaybackTransportChoice/recovery``).
             // A lower quality that waits goes with it, or it would load the
             // title again right after.
-            let waiting = networkQuality?.heldChange
+            let waiting = axes == nil ? networkQuality?.heldChange : nil
             let issued = attemptProtocolV3Replan(
                 position: sourcePlayhead,
                 classification: "network_degraded",
                 message: "The direct path stopped carrying the plan.", // i18n-ignore: English data: logged or sent to the server (D44)
-                qualityAxes: waiting?.axes,
-                viewerQualityChange: waiting != nil
+                qualityAxes: axes ?? waiting?.axes,
+                viewerQualityChange: axes != nil || waiting != nil
             )
             if issued, let waiting { networkQuality?.heldChangeWentOut(for: waiting.tier) }
             return issued

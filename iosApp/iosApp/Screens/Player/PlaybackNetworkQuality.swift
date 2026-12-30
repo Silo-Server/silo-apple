@@ -207,6 +207,9 @@ final class PlaybackNetworkQualityController {
     /// there is no session to follow.
     private(set) var sessionTier: PlaybackNetworkTier?
 
+    /// What ``sessionTier`` was before the change that is out now.
+    private var tierBeforeChange: PlaybackNetworkTier?
+
     /// Set while a fixed quality the viewer picked in the player applies: for
     /// the rest of that title, reloads included. Picking Auto is not such a
     /// pick; it hands quality back to the saved settings for the connection.
@@ -232,9 +235,15 @@ final class PlaybackNetworkQualityController {
     /// The change held back now, for a replan that goes out for another
     /// reason and can carry it (``heldChangeWentOut(for:)``).
     var heldChange: (tier: PlaybackNetworkTier, axes: AppleQualityAxes)? {
-        guard let sessionTier, let tier = held.map({ .now < $0.newerCountsAt ? $0.tier : currentTier() }),
-              tier != sessionTier else { return nil }
-        return (tier, pair(tier))
+        guard held != nil, let sessionTier, pair(dueTier) != pair(sessionTier) else { return nil }
+        return (dueTier, pair(dueTier))
+    }
+
+    /// The connection to follow now: the one whose change is held back, until
+    /// a newer one has lasted.
+    private var dueTier: PlaybackNetworkTier {
+        if let held, .now < held.newerCountsAt { return held.tier }
+        return currentTier()
     }
     /// The held change was made, or dropped because the connection came back,
     /// the viewer picked a quality, or the session ended.
@@ -260,6 +269,7 @@ final class PlaybackNetworkQualityController {
     /// a fixed quality for; any other title starts on the saved settings.
     func sessionStarted(tier: PlaybackNetworkTier, keepsViewerPick: Bool) {
         held = nil
+        tierBeforeChange = nil
         sessionTier = tier
         viewerPickedQuality = keepsViewerPick
     }
@@ -344,8 +354,19 @@ final class PlaybackNetworkQualityController {
         pendingCheck?.cancel()
         pendingCheck = nil
         held = nil
+        tierBeforeChange = sessionTier
         sessionTier = tier
         followNewerConnection(than: tier, at: newerCountsAt)
+    }
+
+    /// The replan that carried a change ended. One that brought no plan
+    /// leaves the session on the pair it had, and the change is due again.
+    func changeSettled(adopted: Bool) {
+        guard let tier = tierBeforeChange else { return }
+        tierBeforeChange = nil
+        guard !adopted, sessionTier != nil, !viewerPickedQuality else { return }
+        sessionTier = tier
+        if currentTier() != tier { scheduleCheck(after: debounce) }
     }
 
     /// The connection may have changed again during a wait, without having
@@ -358,8 +379,7 @@ final class PlaybackNetworkQualityController {
     /// Internal so tests can run a check without waiting out the debounce.
     func checkConnection() {
         guard !viewerPickedQuality, let current = sessionTier else { return }
-        var nextTier = currentTier()
-        if let held, .now < held.newerCountsAt { nextTier = held.tier }
+        let nextTier = dueTier
         guard nextTier != current else {
             held = nil
             return
