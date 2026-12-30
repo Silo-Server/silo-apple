@@ -847,7 +847,7 @@ private struct TVLiveTVProgramFace: View, Equatable {
     let format: LiveTVFormat
     let place: TVLiveTVLabelPlace
     private var label: TVLiveTVProgramLabel
-    private let markedWidth: CGFloat
+    private let markWidths: TVLiveTVProgramLabel.MarkWidths
     private var isFocused = false
 
     init(
@@ -866,7 +866,7 @@ private struct TVLiveTVProgramFace: View, Equatable {
             line: block.shortProgramCount == 0 ? block.program.flatMap(format.episodeLine) : nil,
             mark: block.detailProgram?.mark(onNow: isNow), isUnlisted: block.isUnlisted
         )
-        markedWidth = label.markedWidth
+        markWidths = label.markWidths
     }
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
@@ -900,7 +900,7 @@ private struct TVLiveTVProgramFace: View, Equatable {
                 Capsule().fill(tint.accent.opacity(isNow ? 0.95 : 0.6)).frame(width: 4, height: 44).padding(.leading, 5)
             }
             if available >= 110 {
-                label.marked(markedWidth <= available - TVLiveTVGuideGrid.gap.width - 2 * Self.inset)
+                label.marked(markWidths.place(in: available - TVLiveTVGuideGrid.gap.width - 2 * Self.inset))
                     .equatable()
                     .padding(.horizontal, Self.inset)
                     .padding(.leading, place.hasRoom ? 0 : hidden)
@@ -927,10 +927,22 @@ private struct TVLiveTVProgramLabel: View, Equatable {
     let mark: LiveTVMark?
     let isUnlisted: Bool
     var isFocused = false
-    /// The title wraps to make room for the mark, down to its longest word.
-    var showsMark = true
+    enum MarkPlace { case title, line, nowhere }
+    var markPlace = MarkPlace.title
+
+    /// The least room the mark takes in each place.
+    struct MarkWidths {
+        let title: CGFloat
+        let line: CGFloat?
+
+        func place(in room: CGFloat) -> MarkPlace {
+            if title <= room { return .title }
+            return line.map { $0 <= room } == true ? .line : .nowhere
+        }
+    }
 
     private static let titleFont = UIFont.systemFont(ofSize: 26, weight: .semibold)
+    private static let lineFont = UIFont.systemFont(ofSize: 23)
     private func width(of text: String, _ font: UIFont) -> CGFloat {
         (text as NSString).size(withAttributes: [.font: font]).width
     }
@@ -939,16 +951,21 @@ private struct TVLiveTVProgramLabel: View, Equatable {
         32 + width(of: AppLanguage.string(mark.name).uppercased(), .systemFont(ofSize: 18, weight: .heavy))
     }
 
-    /// The least the mark takes with a title that does not break inside a word.
-    var markedWidth: CGFloat {
-        guard let mark else { return 0 }
-        let word = title.split(separator: " ").map { width(of: String($0), Self.titleFont) }.max() ?? 0
-        return (word + width(of: mark)).rounded(.up)
+    /// The title wraps to make room for the mark, but not inside a word. A cell
+    /// has two lines, so above an episode line the title keeps to one, and the
+    /// mark goes down to that line, of which it leaves the start.
+    var markWidths: MarkWidths {
+        guard let mark else { return MarkWidths(title: 0, line: nil) }
+        let words = line == nil ? title.split(separator: " ").map(String.init) : [title]
+        let word = words.map { width(of: $0, Self.titleFont) }.max() ?? 0
+        let episode = line.map { min(120, width(of: $0, Self.lineFont)) }
+        let badge = width(of: mark)
+        return MarkWidths(title: (word + badge).rounded(.up), line: episode.map { ($0 + badge).rounded(.up) })
     }
 
-    func marked(_ showsMark: Bool) -> Self {
+    func marked(_ place: MarkPlace) -> Self {
         var label = self
-        label.showsMark = showsMark
+        label.markPlace = place
         return label
     }
 
@@ -956,14 +973,14 @@ private struct TVLiveTVProgramLabel: View, Equatable {
     var width: CGFloat {
         var title = width(of: title, Self.titleFont)
         if let mark { title += width(of: mark) }
-        return max(title, line.map { width(of: $0, .systemFont(ofSize: 23)) } ?? 0).rounded(.up) + 4
+        return max(title, line.map { width(of: $0, Self.lineFont) } ?? 0).rounded(.up) + 4
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(verbatim: title)
                 .font(.system(size: 26, weight: .semibold))
-                .marked(showsMark ? mark : nil, orElse: .shortensTitle)
+                .marked(markPlace == .title ? mark : nil, orElse: .shortensTitle)
                 .minimumScaleFactor(0.85)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
@@ -973,6 +990,7 @@ private struct TVLiveTVProgramLabel: View, Equatable {
                     .font(.system(size: 23))
                     .opacity(0.75)
                     .lineLimit(1)
+                    .marked(markPlace == .line ? mark : nil, orElse: .shortensTitle)
             }
         }
         .foregroundStyle(isFocused ? Color.black : Color.white.opacity(isUnlisted ? 0.6 : 1))

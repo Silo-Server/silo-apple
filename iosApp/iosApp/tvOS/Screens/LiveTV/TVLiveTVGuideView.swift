@@ -380,7 +380,10 @@ struct TVLiveTVGuideView: View {
         .onReceive(clock) { _ in refreshOnNow() }
         .onAppear { applyFocusRequest(focusRequest) }
         .onChange(of: focusRequest) { _, request in applyFocusRequest(request) }
-        .onChange(of: focus) { _, _ in focusMoved() }
+        .onChange(of: focus) { old, _ in
+            if old == .clear, leavesEmptyList { pendingEntry = nil }
+            focusMoved()
+        }
         // One remote handler for the guide: Play/Pause opens the details.
         .onPlayPauseCommand {
             guard !store.stream.expanded, !store.stream.coverPresented, !showingPanel else { return }
@@ -418,6 +421,17 @@ struct TVLiveTVGuideView: View {
         }
         .fullScreenCover(isPresented: $showsCollections, onDismiss: restoreListingFocus) {
             TVLiveTVCollectionsView(store: store)
+        }
+    }
+
+    /// An empty list holds focus on Clear while programs are checked. A viewer
+    /// who goes on to another control stays there, whatever the check finds.
+    private var leavesEmptyList: Bool {
+        // Without Clear on the page, focus had to go somewhere.
+        guard filtered, activeEntry != nil, let focus else { return false }
+        return switch focus {
+        case .clear, .retry, .card, .grid: false
+        default: true
         }
     }
 
