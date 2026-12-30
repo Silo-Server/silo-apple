@@ -1,4 +1,5 @@
 #if os(tvOS)
+import AetherEngine
 import OSLog
 import QuartzCore
 
@@ -27,10 +28,28 @@ final class TVControlsTiming: NSObject {
         return question()
     }
 
+    /// Every other playback writes the video past the system's file cache, to
+    /// compare the two in the log.
+    func playbackLoads() {
+        let plays = UserDefaults.standard.integer(forKey: "trialPlays") + 1
+        UserDefaults.standard.set(plays, forKey: "trialPlays")
+        SegmentFileCaching.bypassesFileCache = plays.isMultiple(of: 2)
+        logger.notice("[ControlsTiming] playback \(plays, privacy: .public) \(plays.isMultiple(of: 2) ? "NEW: keeps video out of memory" : "OLD: as before", privacy: .public)")
+    }
+
+    /// Pages the app had to read back from storage so far.
+    private static func pageReads() -> Int {
+        var usage = rusage()
+        getrusage(RUSAGE_SELF, &usage)
+        return usage.ru_majflt
+    }
+    private var pages = 0
+
     func pressed(_ what: String) {
         start = (what, CACurrentMediaTime())
         used = Self.processorTime()
         asked = (0, 0, 0)
+        pages = Self.pageReads()
         sampler.start()
         note("pressed")
     }
@@ -42,7 +61,7 @@ final class TVControlsTiming: NSObject {
         // the main thread waited, for a core or for something else.
         let now = Self.processorTime()
         let main = Int((now.main - used.main) * 1000), app = Int((now.app - used.app) * 1000)
-        logger.notice("[ControlsTiming] \(start.what, privacy: .public): \(event, privacy: .public) +\(elapsed, privacy: .public) ms, main thread ran \(main, privacy: .public) ms, whole app \(app, privacy: .public) ms, asked the player \(self.asked.count, privacy: .public) times for \(Int(self.asked.seconds * 1000), privacy: .public) ms, longest \(Int(self.asked.longest * 1000), privacy: .public) ms")
+        logger.notice("[ControlsTiming] \(start.what, privacy: .public): \(event, privacy: .public) +\(elapsed, privacy: .public) ms, main thread ran \(main, privacy: .public) ms, whole app \(app, privacy: .public) ms, read \(Self.pageReads() - self.pages, privacy: .public) pages back, asked the player \(self.asked.count, privacy: .public) times for \(Int(self.asked.seconds * 1000), privacy: .public) ms, longest \(Int(self.asked.longest * 1000), privacy: .public) ms")
     }
 
     /// Seconds of processor time so far.
