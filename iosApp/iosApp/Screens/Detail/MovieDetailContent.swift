@@ -92,6 +92,12 @@ struct MovieDetailContent<BelowOverview: View>: View {
     /// The viewer opened the Media Info section.
     @State private var showsMediaInfo = false
 
+    @State private var issueDraft: IssueDraft?
+
+    private var issueSubjects: [IssueSubject] {
+        IssueSubject.movie(detail, selected: selectedVersionFileId)
+    }
+
     var body: some View {
         PhoneDetailPage(
             backdropURL: detail.backdropUrl,
@@ -124,6 +130,7 @@ struct MovieDetailContent<BelowOverview: View>: View {
         #else
         .downloadActionsHost(downloads, target: showsDownloadButton ? downloadTarget : nil)
         #endif
+        .issueForm($issueDraft)
         .siloResumePlaybackAlert(
             isPresented: Binding(
                 get: { pendingResumePosition != nil },
@@ -430,6 +437,7 @@ struct MovieDetailContent<BelowOverview: View>: View {
     /// Menu contents for the action row's named "More" entry.
     @ViewBuilder
     private var overflowMenuItems: some View {
+        IssueMenu(subjects: issueSubjects, draft: $issueDraft)
         WatchPartyMenuButton(contentId: detail.contentId, title: detail.title, type: detail.type,
             fileId: watchPartyFileId, preview: WatchPartySelectedItem(previewing: detail))
         Button {

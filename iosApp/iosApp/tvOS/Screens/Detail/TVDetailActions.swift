@@ -450,7 +450,8 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
     /// Receives the row's focus; apply `tvDetailActionFocus(_:_:)` to each
     /// selector so the row can restore it.
     @ViewBuilder let playbackSelectors: (TVDetailActionFocus) -> PlaybackSelectors
-    @ViewBuilder let moreMenu: () -> MoreMenu
+    @ViewBuilder let moreMenu: (Binding<IssueDraft?>) -> MoreMenu
+    @State private var issueDraft: IssueDraft?
 
     @Environment(\.resetFocus) private var resetFocus
     @Environment(\.locale) private var locale
@@ -559,7 +560,7 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
                 .tvDetailActionFocus(.rating, actionFocus)
             }
 
-            moreMenu()
+            moreMenu($issueDraft)
                 .disabled(isEditingRating)
                 .tvDetailActionFocus(.more, actionFocus)
         }
@@ -624,6 +625,11 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
                 didResetInitialPlayFocus = true
                 cancelInitialPlayFocusRetry()
             }
+        }
+        .issueForm($issueDraft) {
+            cancelInitialPlayFocusRetry()
+            didResetInitialPlayFocus = true
+            focusedAction = .more
         }
         .task(id: focusResetKey) {
             cancelInitialPlayFocusRetry()

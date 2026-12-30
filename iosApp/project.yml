@@ -412,6 +412,7 @@ targets:
       - path: Tests
         includes:
           - "WatchParty*Tests.swift"
+          - "MediaIssueTests.swift"
           - "LiveTVTestSupport.swift"
           - "LiveTVOnNowTests.swift"
           - "EpisodeMembershipTests.swift"

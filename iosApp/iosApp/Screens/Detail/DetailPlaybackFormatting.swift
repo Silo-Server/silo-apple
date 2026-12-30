@@ -62,11 +62,15 @@ enum DetailPlaybackFormatting {
     }
 
     static func versionPrimaryText(_ version: FileVersion) -> String {
+        versionPrimaryText(version, includeFileName: true)
+    }
+
+    static func versionPrimaryText(_ version: FileVersion, includeFileName: Bool) -> String {
         let tokens = qualityTokens(version)
         if !tokens.isEmpty {
             return tokens.joined(separator: " · ")
         }
-        if let fileName = normalizedFileName(version.fileName) {
+        if includeFileName, let fileName = normalizedFileName(version.fileName) {
             return fileName
         }
         return AppLanguage.string(.detailVersionFileId(String(version.fileId)))

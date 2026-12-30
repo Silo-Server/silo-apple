@@ -55,6 +55,7 @@ struct PlayerSettingsSheet: View {
     var body: some View {
         NavigationStack {
             List {
+                PlaybackIssueButton(viewModel: viewModel)
                 #if os(iOS)
                 playbackSection
                     .listRowInsets(verticalSizeClass == .compact

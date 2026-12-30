@@ -98,7 +98,10 @@ struct TVPlayerInfoHUD: View {
     }
 
     private var infoPanel: some View {
-        HUDInfoPane(viewModel: viewModel)
+        VStack(alignment: .leading, spacing: 22) {
+            HUDInfoPane(viewModel: viewModel)
+            PlaybackIssueButton(viewModel: viewModel)
+        }
             .padding(30)
             .frame(width: 1100)
             .tvPlayerGlassPanel(isDialog: false)
