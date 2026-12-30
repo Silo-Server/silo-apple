@@ -1515,6 +1515,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
         XCTAssertEqual(model.currentTime, 0)
         hasFailed = true
         try await waitUntil("reconnects") { await MainActor.run { model.isReconnecting } }
+        XCTAssertEqual(model.reconnectCycle.position, 0, "the reconnect takes the seek")
     }
 
     /// A paused player has no clock that would notice the seek.

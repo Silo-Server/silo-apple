@@ -4128,7 +4128,12 @@ class PlayerViewModel {
                     // That report's own completion drains what is still queued.
                 } else if let queuedTarget = self.pendingProtocolV3SeekReanchorPosition {
                     self.pendingProtocolV3SeekReanchorPosition = nil
-                    if !self.isDisposed, self.activePreparedProtocolV3 != nil {
+                    if self.protocolV3ReplanLeavesDirectPath, !self.reconnectCycle.isActive,
+                       self.aetherPlaybackController.engine.state == .ended,
+                       self.remountCurrentPlayback(at: queuedTarget) {
+                        // The new stream was over before this seek could run,
+                        // and an ended one takes no seek.
+                    } else if !self.isDisposed, self.activePreparedProtocolV3 != nil {
                         self.commitQueuedSeek(to: queuedTarget, source: "queuedReanchor")
                     }
                 } else if currentStreamLoadGeneration == self.streamLoadGeneration {
@@ -4293,7 +4298,8 @@ class PlayerViewModel {
                 // from where it is, not from where the request was sent.
                 self.pendingExternalSubtitles = prepared.session.subtitleUrls ?? []
                 self.knownExternalSubtitles = self.pendingExternalSubtitles
-                self.currentTime = self.movieTime(for: prepared.session)
+                // The next skip builds on a seek that still waits.
+                if !self.seekWaitsForNewPath { self.currentTime = self.movieTime(for: prepared.session) }
                 try self.requireCurrentStreamLoad(currentStreamLoadGeneration)
                 // The server planned Direct and the direct path cannot carry
                 // the plan. It is never fetched on the regular stack: as a
@@ -6139,7 +6145,8 @@ class PlayerViewModel {
         // the caller just published. Clock updates earlier than `currentTime`
         // are dropped as stale, so move it back to where the engine starts or
         // the scrubber and progress stay frozen until playback catches up.
-        if spec.delivery == PlaybackProtocolV3.PlanDelivery.remuxProgressive {
+        // A seek that still waits moves it anyway.
+        if spec.delivery == PlaybackProtocolV3.PlanDelivery.remuxProgressive, !seekWaitsForNewPath {
             currentTime = min(currentTime, spec.timeline.sourcePosition(forPlayerTime: spec.aetherStartPosition))
         }
         // A new transport starts at its own position with its own reader.
