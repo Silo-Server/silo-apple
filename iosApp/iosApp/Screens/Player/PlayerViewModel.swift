@@ -967,7 +967,8 @@ class PlayerViewModel {
     @ObservationIgnored private let bufferingClock: PlayerPromptClock
     /// What the engine's reader receives from the origin: outage silence and
     /// the plan's `throughput_kbps`.
-    @ObservationIgnored private var upstreamMeter = UpstreamReadMeter()
+    /// Internal for tests.
+    @ObservationIgnored var upstreamMeter = UpstreamReadMeter()
     /// On server HLS, what the plan's segments arrived at while they were
     /// arriving, from the engine relay's transfer totals.
     @ObservationIgnored private var relayMeter = RelayPlanThroughput()
@@ -2563,6 +2564,8 @@ class PlayerViewModel {
         }
         activeQualityId = ApplePlaybackQuality.protocolV3QualityId(
             ApplePlaybackQuality.protocolV3Selection(axes: axes).clientQualityId)
+        // The meter gives no rate once the network changed under a plan.
+        upstreamMeter.planAdopted(networkKey: BandwidthProbeScheduler.shared.network.key)
         bufferingQuality.qualityChanged(
             keepingPlanAt: Self.bufferingPlan(id: "", prepared: prepared, activeQualityId: activeQualityId).quality)
     }

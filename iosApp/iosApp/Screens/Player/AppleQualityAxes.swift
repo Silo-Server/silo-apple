@@ -43,11 +43,11 @@ struct AppleQualityAxes: Equatable {
     static let auto = AppleQualityAxes(resolution: "auto", bitrateKbps: nil)
 
     /// Whether `plan` sends the requested original file and that file fits
-    /// these limits, so a replan for them would only load the same stream
-    /// again. Matches the server's rule for sending a source as it is
-    /// (`ResolveQualityPolicyV3`). False whenever that is not certain: an
-    /// encode or a remux, a file the server chose in place of the requested
-    /// one, a learned limit, or an unknown bitrate or height.
+    /// these limits. Follows `ResolveQualityPolicyV3` on the server, without
+    /// what only the server knows: a limit it learned for the new connection,
+    /// and an admin limit, which counts the audio too. False for an encode or
+    /// a remux, a file the server chose in place of the requested one, a
+    /// learned limit, or an unknown bitrate or height.
     func keepOriginal(of plan: PlaybackV3Plan) -> Bool {
         guard plan.delivery == PlaybackProtocolV3.PlanDelivery.originalHTTP,
               plan.requestedMediaFileId == plan.effectiveMediaFileId,
@@ -57,6 +57,8 @@ struct AppleQualityAxes: Equatable {
         if let bitrateKbps, bitrateKbps > 0, sourceKbps > bitrateKbps { return false }
         let resolution = SiloQualityPresets.normalizeResolution(resolution)
         if resolution == Self.auto.resolution { return true }
+        // To the server, 480p is a menu rung with its own bitrate and width limits.
+        if resolution == "480p" { return false }
         return Int(resolution.dropLast()).map { height <= $0 } ?? false
     }
 

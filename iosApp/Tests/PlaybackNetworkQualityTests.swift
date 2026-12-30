@@ -487,6 +487,8 @@ final class PlaybackNetworkQualityTests: XCTestCase {
 
         XCTAssertFalse(lowDataPair.keepOriginal(of: fits), "Low Data Mode's 2 Mbps is under the file's bitrate")
         XCTAssertFalse(AppleQualityAxes(resolution: "720p", bitrateKbps: nil).keepOriginal(of: fits))
+        XCTAssertFalse(AppleQualityAxes(resolution: "480p", bitrateKbps: nil).keepOriginal(of: try originalPlan(source: ["height": 480])),
+                       "the server's 480p stops at 1.5 Mbps")
         for delivery in ["server_remux_hls", "server_remux_progressive", "server_transcode_hls"] {
             XCTAssertFalse(AppleQualityAxes.auto.keepOriginal(of: try originalPlan { $0["delivery"] = delivery }), delivery)
         }
@@ -511,8 +513,15 @@ final class PlaybackNetworkQualityTests: XCTestCase {
         model.adoptBufferingPlan(prepared, sessionId: "session", activeQualityId: "2160p")
         model.activeQualityId = "2160p"
         model.isLoading = false
+        var cleanWindowRestarts = 0
+        model.bufferingQuality.onCleanWindowRestart = { cleanWindowRestarts += 1 }
+        let network = BandwidthProbeScheduler.shared.network.key
+        model.upstreamMeter.note(totalBytes: 0, atMs: 0, networkKey: "other network")
 
         XCTAssertEqual(model.replanForConnectionChange(cellularPair), .kept)
+        model.upstreamMeter.note(totalBytes: 250_000, atMs: 1_000, networkKey: network)
+        XCTAssertEqual(model.upstreamMeter.throughputKbps, 2_000, "the new connection is measured")
+        XCTAssertEqual(cleanWindowRestarts, 1)
         XCTAssertFalse(model.isLoading)
         XCTAssertEqual(model.activeQualityId, "auto")
         XCTAssertEqual(model.bufferingQuality.clientReplan(operation: "track_change")?.qualityPreference, "auto",
@@ -523,8 +532,12 @@ final class PlaybackNetworkQualityTests: XCTestCase {
     }
 
     /// A stream from the server's address on the home network can't follow
-    /// the device off it.
-    func testAnOriginalFromALeftHomeNetworkIsNotKept() throws {
+    /// the device off it, and plays on while the address is in use.
+    func testAnOriginalFromTheHomeNetworkIsKeptOnlyWhileOnIt() throws {
+        let route = LocalRoute(serverID: "server", savedOrigin: "https://silo.example",
+                               localOrigin: "https://192.0.2.10:8443", generation: .max)
+        let previousRoute = LocalRoute.active
+        defer { LocalRoute.publish(previousRoute) }
         let model = PlayerViewModel()
         defer { model.cleanup() }
         let plan = try originalPlan()
@@ -533,9 +546,11 @@ final class PlaybackNetworkQualityTests: XCTestCase {
             outputContextId: nil, serverFeatures: [], plan: plan)
         model.installPlayingProtocolV3(
             watchDetail: watchDetail(), prepared: prepared,
-            localRoute: LocalRoute(serverID: "server", savedOrigin: "https://silo.example",
-                                   localOrigin: "https://192.0.2.10:8443", generation: .max))
+            localRoute: route)
         model.isLoading = false
+        LocalRoute.publish(route)
+        XCTAssertEqual(model.replanForConnectionChange(cellularPair), .kept)
+        LocalRoute.publish(nil)
         XCTAssertEqual(model.replanForConnectionChange(cellularPair), .issued)
     }
 
