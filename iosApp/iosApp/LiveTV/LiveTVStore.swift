@@ -195,10 +195,10 @@ final class LiveTVStore {
             ?? (destination.favoritesOnly ? .favorites : .all)
         let requested = LiveTVListing(group: destination.group)
         if filter != scope || listing != requested {
-            let changedGroup = listing.group != requested.group
+            let changedScope = listing.completeScope != requested.completeScope
             listing = requested
             filter = scope
-            reloadListing(groupChanged: changedGroup)
+            reloadListing(scopeChanged: changedScope)
         }
         return destination
     }
@@ -400,6 +400,37 @@ final class LiveTVStore {
     /// The search on screen may find more in a moment, so nothing found is not
     /// an answer yet.
     private(set) var isCheckingPrograms = false
+    /// The kind explains an empty list, where no search does.
+    var isEmptyOfKind: Bool { listing.kind != nil && listing.search.isEmpty }
+
+    /// A list that a player over it hides, or that is on another tab.
+    enum KindList { case guide, player }
+    @ObservationIgnored private var kindListsOnScreen: Set<KindList> = []
+    func noteKindList(_ list: KindList, onScreen: Bool) {
+        if onScreen { kindListsOnScreen.insert(list) } else { kindListsOnScreen.remove(list) }
+    }
+
+    /// A channel joins a list of one kind when its next program starts, which
+    /// no row on screen can tell. So the clock reads such a list again.
+    private func refreshKind() {
+        guard listing.kind != nil, loadingMore.isEmpty else { return }
+        var guideShows = kindListsOnScreen.contains(.guide)
+        #if os(iOS)
+        guideShows = guideShows && !stream.expanded
+        #endif
+        if guideShows || kindListsOnScreen.contains(.player) {
+            refreshViews()
+        } else {
+            guideStale = true
+        }
+        if channelListOpen { channelListReloader.request() }
+    }
+
+    /// The server did not learn in time what is on, and says so with no
+    /// channels. Rows that are held say more than that.
+    private func isUnread(_ partial: Bool, rows: Int, in listing: LiveTVListing) -> Bool {
+        partial && rows == 0 && listing.kind != nil
+    }
     var emptySearchTitle: LocalizedStringResource { isCheckingPrograms ? .tvSearchCheckingPrograms : .searchEmpty }
     @ObservationIgnored private var searchPartialSince: Date?
     @ObservationIgnored private var searchTimer: LiveTVTimer?
@@ -418,6 +449,20 @@ final class LiveTVStore {
             case .onNow: if shownView == .onNow { onNowReloader.requestNow() } else { onNowStale = true }
             case .fullGuide: if shownView == .fullGuide { guideReloader.requestNow() } else { guideStale = true }
             }
+        }
+    }
+
+    /// What the guide's cells are tinted by, for each profile on this device.
+    private var guideColors: [String: LiveTVGuideColor] = [:]
+    var guideColor: LiveTVGuideColor {
+        get {
+            let profile = ServerRegistry.shared.activeProfileId ?? ""
+            return guideColors[profile] ?? .remembered(for: profile)
+        }
+        set {
+            let profile = ServerRegistry.shared.activeProfileId ?? ""
+            guideColors[profile] = newValue
+            newValue.remember(for: profile)
         }
     }
 
@@ -569,7 +614,7 @@ final class LiveTVStore {
     /// answered or failed. The floor between two reads counts from it.
     @ObservationIgnored private var onNowAttemptedAt: Date?
     @ObservationIgnored private var channelListOpen = false
-    @ObservationIgnored private var channelListGroup: String?
+    @ObservationIgnored private var channelListScope: LiveTVListing?
     @ObservationIgnored private var channelListCollectionID: String?
     @ObservationIgnored private var channelListTimer: LiveTVTimer?
     @ObservationIgnored private var channelListGeneration = 0
@@ -678,7 +723,7 @@ final class LiveTVStore {
             guard !ids.isEmpty else { return nil }
             members = Set(ids)
         }
-        if listing.group != nil && lineupOnNow == nil { return nil }
+        if listing.completeScope != nil && lineupOnNow == nil { return nil }
         let rows = lineupOnNow?.items ?? listedChannels.map { LiveTVOnNowItem(channel: $0) }
         let filtered = rows.filter { item in
             let channel = item.channel
@@ -724,7 +769,7 @@ final class LiveTVStore {
     }
 
     /// Nothing narrows the lists, so they follow the lineup.
-    private var listsEveryChannel: Bool { filter == .all && listing.search.isEmpty && listing.group == nil }
+    private var listsEveryChannel: Bool { filter == .all && listing.search.isEmpty && listing.completeScope == nil }
 
     /// Whether every channel is known, so a missing neighbour is final.
     var lineupIsComplete: Bool { lineupLoaded && !lineupHasMore }
@@ -870,6 +915,7 @@ final class LiveTVStore {
             self.clockTimer = nil
             guard self.activations > 0 else { return }
             self.followClock()
+            self.refreshKind()
             self.armClockTimer()
         }
     }
@@ -1024,20 +1070,20 @@ final class LiveTVStore {
     /// while visible.
     func openChannelList() {
         channelListOpen = true
-        channelListGroup = listing.group
+        channelListScope = listing.completeScope
         channelListCollectionID = filter.collectionID
         channelListReloader.requestNow()
     }
 
     private func updateChannelListScope() {
-        guard channelListOpen, channelListGroup != listing.group || channelListCollectionID != filter.collectionID else { return }
+        guard channelListOpen, channelListScope != listing.completeScope || channelListCollectionID != filter.collectionID else { return }
         closeChannelList()
         openChannelList()
     }
 
     func closeChannelList() {
         channelListOpen = false
-        channelListGroup = nil
+        channelListScope = nil
         channelListCollectionID = nil
         channelListGeneration &+= 1
         channelListTimer?.cancel()
@@ -1057,11 +1103,15 @@ final class LiveTVStore {
         let service = self.service
         do {
             let answer = try await LiveTVOnNowLoader.load(
-                LiveTVOnNowRequest(collectionId: channelListCollectionID, group: channelListGroup, backdropWidth: backdropWidth),
+                LiveTVOnNowRequest(collectionId: channelListCollectionID, scope: channelListScope, backdropWidth: backdropWidth),
                 now: { scheduler.now }, readPage: service.onNowPage
             )
             guard asked == channelListGeneration, channelListOpen else { return }
             clock.note(serverTime: answer.serverTime, receivedAt: answer.receivedAt)
+            if isUnread(answer.searchPartial, rows: answer.items.count, in: listing) {
+                armChannelListTimer(at: serverNow.addingTimeInterval(LiveTVOnNowRefresh.floor))
+                return
+            }
             lineupOnNow = answer
             overlayFavorites(readStarted: sequence)
             note(lineupRevision: answer.lineupRevision)
@@ -1199,7 +1249,7 @@ final class LiveTVStore {
                 loadingMore.remove(.onNow)
             }
         }
-        var request = LiveTVOnNowRequest(group: askedListing.group, backdropWidth: backdropWidth)
+        var request = LiveTVOnNowRequest(scope: askedListing.completeScope, backdropWidth: backdropWidth)
         if usesLiveGuide {
             var count = onNow?.items.count ?? 0
             if page == .rebuild { count += LiveTVListing.pageSize }
@@ -1227,6 +1277,20 @@ final class LiveTVStore {
             clock.note(serverTime: answer.serverTime, receivedAt: answer.receivedAt)
             zone = (answer.timezone, answer.utcOffsetSeconds)
             onNowAttemptedAt = scheduler.now
+            if !more, isUnread(answer.searchPartial, rows: answer.items.count, in: askedListing), onNow?.items.isEmpty == false {
+                onNowStale = false
+                onNowLoad = .loaded
+                noteSearch(partial: true, in: .onNow)
+                armOnNowTimer()
+                return
+            }
+            if !more, answer.items.isEmpty, answer.startOffset > 0 {
+                // The list became shorter than where these rows began.
+                onNow = nil
+                onNowLoad = .loading
+                onNowReloader.requestNow()
+                return
+            }
             if more, var held = onNow {
                 guard held.lineupRevision == answer.lineupRevision, held.searchRevision == answer.searchRevision else {
                     pendingPage[.onNow] = .rebuild
@@ -1597,7 +1661,15 @@ final class LiveTVStore {
         listing.group = group
         listing.offset = 0
         filter = next
-        reloadListing(groupChanged: changedGroup)
+        reloadListing(scopeChanged: changedGroup)
+    }
+
+    /// Narrows whatever else is chosen to channels showing `kind` now.
+    func setKind(_ kind: LiveTVProgramKind?) {
+        guard listing.kind != kind else { return }
+        listing.kind = kind
+        listing.offset = 0
+        reloadListing(scopeChanged: true)
     }
 
     func search(_ text: String) {
@@ -1651,21 +1723,21 @@ final class LiveTVStore {
     }
 
     func clearFilters() {
-        let changedGroup = listing.group != nil
+        let changedScope = listing.completeScope != nil
         listing = LiveTVListing()
         filter = .all
-        reloadListing(groupChanged: changedGroup)
+        reloadListing(scopeChanged: changedScope)
     }
 
-    private func reloadListing(groupChanged: Bool = false) {
+    private func reloadListing(scopeChanged: Bool = false) {
         #if os(tvOS)
         // A new scope starts at the top. A stopped player's old station can
         // otherwise make clearing a filter fetch thousands of unrelated rows.
         if watchedChannelId == nil { returnChannelID = nil }
         tvOpensAt = nil
         #endif
-        if groupChanged { updateChannelListScope() }
-        if usesLiveGuide || groupChanged {
+        if scopeChanged { updateChannelListScope() }
+        if usesLiveGuide || scopeChanged {
             clearPageRequests()
             onNow = nil
             guide = nil
@@ -1774,7 +1846,7 @@ final class LiveTVStore {
         }
         var request = LiveTVGuideRequest(
             start: start, end: start.addingTimeInterval(LiveTVGuideLoader.window),
-            group: askedListing.group, includeSummary: true, backdropWidth: backdropWidth
+            scope: askedListing.completeScope, includeSummary: true, backdropWidth: backdropWidth
         )
         if usesLiveGuide {
             var count = guide?.rows.count ?? 0
@@ -1812,6 +1884,20 @@ final class LiveTVStore {
             // server's time puts now in another half hour, read that one.
             followClock()
             guard start == windowStart else { return }
+            if !more, isUnread(window.searchPartial, rows: window.rows.count, in: askedListing),
+               let held = guide, !held.rows.isEmpty, held.start == window.start {
+                guideStale = false
+                guideLoad = .loaded
+                noteSearch(partial: true, in: .fullGuide)
+                return
+            }
+            if !more, window.rows.isEmpty, window.startOffset > 0 {
+                // As On Now.
+                guide = nil
+                guideLoad = .loading
+                guideReloader.requestNow()
+                return
+            }
             if more, var held = guide {
                 guard held.lineupRevision == window.lineupRevision, held.searchRevision == window.searchRevision else {
                     pendingPage[.fullGuide] = .rebuild
@@ -1833,6 +1919,10 @@ final class LiveTVStore {
                 guide = window
             }
             moreFailed.remove(.fullGuide)
+            #if !os(tvOS)
+            // A channel outside the filter must not move the grid when it joins later.
+            if !more, let returning = returnChannelID, window.row(for: returning) == nil { returnChannelID = nil }
+            #endif
             #if os(iOS)
             // The grid opens on the channel these rows were read around.
             if window.startOffset > 0, !more, let locate { returnChannelID = locate }

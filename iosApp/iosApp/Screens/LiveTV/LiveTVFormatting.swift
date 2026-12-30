@@ -128,7 +128,9 @@ struct LiveTVFormat: Equatable {
 
     /// What a screen reader says for one block of the grid: the channel, the
     /// title, and its time.
-    func accessibilityLabel(for block: LiveTVGuideBlock, channel: LiveTVChannel, isOnNow: Bool) -> String {
+    func accessibilityLabel(
+        for block: LiveTVGuideBlock, channel: LiveTVChannel, isOnNow: Bool, namesKind: Bool = false
+    ) -> String {
         let name = AppLanguage.isolated(channel.displayName)
         if block.shortProgramCount > 0 {
             let (start, end) = clockLabels(block.start, block.end, showZone: true)
@@ -148,6 +150,7 @@ struct LiveTVFormat: Equatable {
             ? AppLanguage.string(.tvGuideNoListings, locale: locale)
             : AppLanguage.isolated([
                 program.title,
+                (namesKind ? program.programKind : nil).map { AppLanguage.string($0.name, locale: locale) },
                 program.mark(onNow: isOnNow).map { AppLanguage.string($0.name, locale: locale) },
                 episodeLine(program),
             ].compactMap { $0 }.joined(separator: ", "))
@@ -179,6 +182,46 @@ extension LiveTVGuideBlock {
     /// of a run of short programs.
     var shownRange: (start: Date, end: Date) {
         shortProgramCount > 0 ? (start, end) : (shownStart, shownEnd)
+    }
+}
+
+extension LiveTVProgramKind {
+    var name: LocalizedStringResource {
+        switch self {
+        case .movie: .webTvKindMovie
+        case .series: .webTvKindSeries
+        case .sports: .webTvKindSports
+        case .news: .webTvKindNews
+        case .kids: .webTvKindKids
+        case .music: .webTvKindMusic
+        case .documentary: .webTvKindDocumentary
+        case .shopping: .webTvKindShopping
+        }
+    }
+}
+
+extension LiveTVGuideColor {
+    var name: LocalizedStringResource {
+        switch self {
+        case .type: .webTvGuideColorByType
+        case .channel: .webTvGuideColorByChannel
+        case .none: .webTvGuideColorByNone
+        }
+    }
+}
+
+/// A kind's color beside its name.
+struct LiveTVKindLabel: View {
+    let kind: LiveTVProgramKind
+
+    var body: some View {
+        HStack(spacing: 6) {
+            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                .fill(kind.color.accent)
+                .frame(width: 10, height: 10)
+                .accessibilityHidden(true)
+            Text(kind.name)
+        }
     }
 }
 
@@ -368,6 +411,41 @@ struct LiveTVSearchField: View {
                         .accessibilityHidden(true)
                 }
             }
+    }
+}
+#endif
+
+#if os(iOS)
+/// What the program is, under its title in the player. The guide on a phone
+/// has no room for New and Live.
+struct LiveTVPlayerFacts: View {
+    let program: LiveTVProgram
+    let now: Date
+
+    /// "Live" alone is the player's word for being at the live point.
+    private var mark: LocalizedStringResource? {
+        guard let mark = program.mark(at: now) else { return nil }
+        return mark == .live ? .tvProgramLiveBroadcast : mark.name
+    }
+
+    var body: some View {
+        if program.programKind != nil || mark != nil {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { facts }
+                VStack(alignment: .leading, spacing: 4) { facts }
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.white.opacity(0.84))
+        }
+    }
+
+    @ViewBuilder private var facts: some View {
+        if let kind = program.programKind { LiveTVKindLabel(kind: kind) }
+        if let mark {
+            Text(mark)
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+        }
     }
 }
 #endif

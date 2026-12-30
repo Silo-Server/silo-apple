@@ -52,6 +52,23 @@ enum LiveTVChannelColor: String, CaseIterable {
     }
 }
 
+extension LiveTVProgramKind {
+    /// The web guide's colors. Color is never the only sign: the details,
+    /// the player and VoiceOver name the kind.
+    var color: LiveTVChannelColor {
+        switch self {
+        case .movie: .purple
+        case .series: .blue
+        case .sports: .green
+        case .news: .amber
+        case .kids: .pink
+        case .music: .red
+        case .documentary: .teal
+        case .shopping: .slate
+        }
+    }
+}
+
 extension LiveTVChannel {
     /// The channel's color, when it has one this app knows.
     var tileColor: LiveTVChannelColor? { LiveTVChannelColor(name: color) }
