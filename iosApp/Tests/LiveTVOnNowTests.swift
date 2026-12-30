@@ -34,6 +34,8 @@ final class LiveTVOnNowTests: XCTestCase {
         XCTAssertEqual(try program(#","is_live":false,"is_new":true"#).mark(at: during), .new)
         XCTAssertEqual(try program(#","is_premiere":true"#).playerMark(at: during), .premiere)
         XCTAssertNil(try program("").mark(at: during))
+        XCTAssertEqual(try program(#","kind":"sports""#).programKind, .sports)
+        XCTAssertNil(try program(#","kind":"hologram""#).programKind, "A server can add kinds")
     }
 
     func testAScreenReaderSaysTheMarkAfterTheTitle() throws {
@@ -451,6 +453,8 @@ final class LiveTVOnNowTests: XCTestCase {
         var onNowFailure: Error?
         var guideQueries = 0
         var guideGroups: [String?] = []
+        var guideKinds: [LiveTVProgramKind?] = []
+        var onNowAnswer: ((LiveTVOnNowQuery) throws -> LiveTVOnNowPage)?
         /// While true an On Now read waits, holding the answer it had
         /// worked out when it was asked.
         var holdsOnNow = false
@@ -490,6 +494,7 @@ final class LiveTVOnNowTests: XCTestCase {
                 guidePage: { query in
                     server.guideQueries += 1
                     server.guideGroups.append(query.listing?.group)
+                    server.guideKinds.append(query.listing?.kind)
                     let scope = query.collectionId.flatMap { server.collectionMembers[$0] }
                     return LiveTVGuidePage(
                         items: server.current().filter { scope?.contains($0.id) ?? true }.map { LiveTVGuideRow(channel: $0.channel, cells: []) },
@@ -500,6 +505,7 @@ final class LiveTVOnNowTests: XCTestCase {
                 onNowPage: { query in
                     server.onNowQueries.append(query)
                     if let failure = server.onNowFailure { throw failure }
+                    if let answer = server.onNowAnswer { return try answer(query) }
                     // The answer is what the server knew when it was asked.
                     let scope = query.collectionId.flatMap { server.collectionMembers[$0] }
                     let items = server.current().filter { scope?.contains($0.id) ?? true }
@@ -645,6 +651,74 @@ final class LiveTVOnNowTests: XCTestCase {
         XCTAssertEqual(store.listing.search, "")
     }
     #endif
+
+    func testProgramKindNarrowsBothViewsAndIsReadAgainWhileOnScreen() async {
+        let server = Server()
+        let store = await opened(server)
+        defer { store.deactivate() }
+        store.setFilter(.favorites)
+        store.setKind(.sports)
+        store.showOnNow()
+        scheduler.advance(by: 1)
+        await settle()
+        XCTAssertEqual(store.filter, .favorites, "The type narrows the choice and does not replace it")
+        XCTAssertEqual(server.onNowQueries.last?.listing?.kind, .sports)
+
+        func ticks() async -> Int {
+            let before = server.onNowQueries.count
+            for _ in 0..<4 { scheduler.advance(by: LiveTVStore.clockTick); await settle() }
+            return server.onNowQueries.count - before
+        }
+        let hidden = await ticks()
+        XCTAssertEqual(hidden, 0, "Nobody sees the list")
+        store.noteKindList(.guide, onScreen: true)
+        let shown = await ticks()
+        XCTAssertGreaterThan(shown, 0, "A match that starts on another channel is in no row that is held")
+
+        store.showGuide()
+        scheduler.advance(by: 1)
+        await settle()
+        XCTAssertEqual(server.guideKinds.last, .sports)
+        store.clearFilters()
+        scheduler.advance(by: 1)
+        await settle()
+        XCTAssertEqual(server.guideKinds.last, .some(nil))
+    }
+
+    func testAListOfOneKindSurvivesGettingShorterAndAnAnswerThatCameTooLate() async throws {
+        let server = Server()
+        server.supportsLive = true
+        server.items = { ["a", "b", "c"].map { LiveTVOnNowItem(channel: LiveTVChannel(id: $0, name: $0)) } }
+        let store = await opened(server)
+        defer { store.deactivate() }
+        let all = server.current()
+        func page(_ items: [LiveTVOnNowItem], from start: Int, partial: Bool = false) throws -> LiveTVOnNowPage {
+            var page = LiveTVOnNowPage(items: items, lineupRevision: server.revision, serverTime: scheduler.now, timezone: "Europe/Berlin")
+            page.position = try decode(#"{"offset":\#(start),"total":\#(items.count)}"#)
+            page.searchPartial = partial
+            return page
+        }
+        func readAgain() async {
+            for _ in 0..<3 { scheduler.advance(by: LiveTVStore.clockTick); await settle() }
+        }
+        store.noteKindList(.guide, onScreen: true)
+        // The list opened further down.
+        server.onNowAnswer = { _ in try page(all, from: 60) }
+        store.setKind(.sports)
+        store.showOnNow()
+        scheduler.advance(by: 1)
+        await settle()
+        XCTAssertEqual(store.onNow?.startOffset, 60)
+
+        server.onNowAnswer = { _ in try page([], from: 60, partial: true) }
+        await readAgain()
+        XCTAssertEqual(store.onNow?.items.count, all.count, "The server did not say that nothing is on")
+
+        server.onNowAnswer = { ($0.listing?.offset ?? 0) > 0 ? try page([], from: 60) : try page(all, from: 0) }
+        await readAgain()
+        XCTAssertEqual(store.onNow?.startOffset, 0)
+        XCTAssertEqual(store.onNow?.items.count, all.count)
+    }
 
     func testHomeGroupScopesBothViewsAndThePlayerUntilCleared() async {
         let server = Server()

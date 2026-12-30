@@ -39,7 +39,10 @@ final class LiveTVSystemPlayback {
         let engine = (stream.direct as? LiveTVEnginePicture)?.engine
         if stream.isOpen, engine !== self.engine {
             // The channel goes on in another player, which has its own controls.
+            let hasLeftPlayer = pictureInPicture.isLeavingPlayer && pictureInPicture.ownsEngagedSession(stream)
             clearLive(stream)
+            // The window that the full player closed for ends here.
+            if hasLeftPlayer { stream.expanded = true }
             self.engine = engine
         }
         let ended = { [weak stream] in stream?.pictureInPictureEnded() ?? () }

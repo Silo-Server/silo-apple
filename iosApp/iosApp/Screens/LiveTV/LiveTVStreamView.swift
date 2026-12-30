@@ -868,7 +868,7 @@ struct LiveTVStreamView: View {
                 Button { showTracks = true } label: { Label(.playerTracksTitle, systemImage: "captions.bubble") }
                 Button { showSettings = true } label: { Label(.playerSettingsSheetTitle, systemImage: "gearshape") }
             } label: {
-                Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
+                Image(systemName: "ellipsis.circle").frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .accessibilityLabel(Text(.playerSettingsSheetTitle))
         } else if stream.hasCaptions {
@@ -1104,7 +1104,10 @@ struct LiveTVStreamView: View {
                         .foregroundStyle(.white.opacity(0.84))
                         if let title = slot?.gridTitle(locale: locale), title != channel.name {
                             Text(verbatim: title).font(.headline)
-                                .marked(slot?.detailProgram?.playerMark(at: instant)).lineLimit(large ? nil : 2)
+                                #if os(tvOS)
+                                .marked(slot?.detailProgram?.playerMark(at: instant))
+                                #endif
+                                .lineLimit(large ? nil : 2)
                                 .opacity(slot?.isUnlisted == true ? 0.7 : 1)
                         }
                         #if os(iOS)
@@ -1112,6 +1115,7 @@ struct LiveTVStreamView: View {
                         if let line = slot?.detailProgram.flatMap(format.episodeLine) {
                             Text(verbatim: line).font(.caption).foregroundStyle(.white.opacity(0.84))
                         }
+                        if let program = slot?.detailProgram { LiveTVPlayerFacts(program: program, now: instant) }
                         #endif
                         if slot?.isUnlisted != true, let next = programs.next?.gridTitle(locale: locale) {
                             Text(.tvPlayerNext(AppLanguage.isolated(next)))
@@ -1278,7 +1282,8 @@ struct LiveTVStreamView: View {
                 item.select(selected == nil ? first : nil, in: group)
             }
         } label: {
-            Image(systemName: showsCaptions ? "captions.bubble.fill" : "captions.bubble").frame(width: 44, height: 44)
+            Image(systemName: showsCaptions ? "captions.bubble.fill" : "captions.bubble")
+                .frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .focused($focused, equals: "captions")
         .accessibilityLabel(Text(.playerHudSubtitles))
