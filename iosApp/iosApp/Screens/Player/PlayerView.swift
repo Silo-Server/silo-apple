@@ -73,6 +73,8 @@ struct PlayerView: View {
     private var scheduled: LiveTVStreamPlayer.Scheduled?
     private var channelSession: LiveChannelSession? { scheduled?.session }
     @State private var showsChannelList = false
+    @State private var isChannelListHeld = false
+    @State private var doublePlayPause = TVDoublePlayPause()
 
     init(scheduled: LiveTVStreamPlayer.Scheduled, onDismissRequested: @escaping () -> Void) {
         self.init(contentId: "", onDismissRequested: onDismissRequested)
@@ -198,10 +200,11 @@ struct PlayerView: View {
                         // for the Siri Remote.
                         //
                         // Two modes:
-                        //   • Not in seek mode: Tap Left/Right = quick skip,
-                        //     Tap Down = show Info, Up or Select = reveal
+                        //   • Not in seek mode: Tap Left/Right = skip with
+                        //     only the timeline, Up, Down or Select = reveal
                         //     the transport controls without pausing,
-                        //     Hold Left/Right = enter seek mode.
+                        //     Hold Left/Right = enter seek mode, Hold Up/Down
+                        //     = the channel list (channels only).
                         //   • In seek mode: Tap Left/Right = adjust rate along
                         //     the signed ladder, Tap Select = commit + exit,
                         //     Menu = cancel + exit (handled in onExitCommand).
@@ -228,31 +231,25 @@ struct PlayerView: View {
                                         case .up, .down: break
                                         }
                                     } else if !moveBufferingSelectTarget(direction) {
-                                        // A channel answers the arrows as
-                                        // a live one does: Up and Down
-                                        // change it, Left lists the channels
-                                        // and Right brings up the controls.
-                                        let isChannel = channelSession != nil
                                         switch direction {
-                                        case .left where isChannel: showsChannelList = true
-                                        case .left:  viewModel.skipBackward()
-                                        case .right where isChannel: viewModel.revealControls()
-                                        case .right: viewModel.skipForward()
-                                        case .down where isChannel: LiveTVStore.shared.stepChannel(1)
-                                        case .down: viewModel.openHUD(.info)
-                                        case .up where isChannel: LiveTVStore.shared.stepChannel(-1)
-                                        case .up: viewModel.revealControls()
+                                        case .left: skipOverPicture(forward: false)
+                                        case .right: skipOverPicture(forward: true)
+                                        case .up, .down: viewModel.revealControls()
                                         }
                                     }
                                 },
                                 onArrowHoldBegin: { direction in
-                                    // Only Left / Right enter seek mode. Hold on
-                                    // Up / Down is ignored so it can't be
-                                    // accidentally triggered while skipping.
                                     switch direction {
                                     case .left:  viewModel.beginHoldSeek(forward: false)
                                     case .right: viewModel.beginHoldSeek(forward: true)
-                                    case .up, .down: break
+                                    case .up, .down:
+                                        if viewModel.isHoldSeeking || showsBufferingPill { break }
+                                        if channelSession != nil {
+                                            TVInputTrial.shared.note("held \(direction): channel list")
+                                            showsChannelList = true
+                                        } else {
+                                            viewModel.revealControls()
+                                        }
                                     }
                                 },
                                 onTouchSurfaceContactBegan: {
@@ -268,6 +265,13 @@ struct PlayerView: View {
                                     viewModel.handleTVSelect(selectBufferingTarget: selectBufferingTarget)
                                 }
                             )
+                            .background {
+                                TVVerticalSwipeObserver(isActive: !viewModel.isHoldSeeking) {
+                                    TVInputTrial.shared.note("swipe: controls")
+                                    viewModel.revealControls()
+                                }
+                                .frame(width: 1, height: 1)
+                            }
                             .ignoresSafeArea()
                         }
 
@@ -299,6 +303,7 @@ struct PlayerView: View {
                                 onShowChannels: { showsChannelList = true },
                                 onShowGuide: showFullGuide,
                                 channelsPresented: showsChannelList,
+                                onChannelsHeld: { isChannelListHeld = $0 },
                                 onTimelineScrubbingChange: { isTimelineScrubbing = $0 },
                                 onDismiss: { dismissPlayer() }
                             )
@@ -494,9 +499,10 @@ struct PlayerView: View {
             } else if viewModel.showNextUpScreen {
                 viewModel.playNextEpisodeNow()
             } else {
-                viewModel.togglePlayPause()
+                playPause()
             }
         }
+        .overlay { if channelSession == nil { TVInputTrialReadout() } }
         // Menu button: step seek-session → HUD → buffering pill → (starting:
         // dismiss) → timed skip pill → overlay → dismiss.
         // Matches the Infuse / Apple TV pattern. Runs at the shell level
@@ -536,11 +542,8 @@ struct PlayerView: View {
                 // normally, and so does Menu over the untimed pill. Below the
                 // starting escape because the controls, pill included, are not
                 // drawn while a load starts.
-            } else if !viewModel.isPlaying {
-                // While paused, Menu exits the player instead of hiding the
-                // controls over a frozen frame.
-                dismissPlayer()
             } else if viewModel.showControls {
+                // Also while paused: the first Menu only closes the controls.
                 viewModel.dismissControls()
             } else {
                 dismissPlayer()
@@ -612,6 +615,7 @@ struct PlayerView: View {
         #if os(tvOS)
         .modifier(LiveTVChannelsLayout(
             store: .shared, channelID: channelSession?.channelId, presented: $showsChannelList,
+            isHeld: isChannelListHeld,
             select: { channelSession?.select($0) }
         ))
         // Back in front, or awake again: ask what the channel shows now. The
@@ -844,6 +848,42 @@ struct PlayerView: View {
             if !isTimelinePreviewVisible {
                 isTimelinePreviewVisible = true
             }
+        }
+    }
+
+    /// Left and Right over the picture. Only the timeline shows, and a channel
+    /// stops at live.
+    private func skipOverPicture(forward: Bool) {
+        let isChannel = channelSession != nil
+        if isChannel, forward, !liveChannelIsBehind(viewModel) {
+            TVInputTrial.shared.note("right: at live")
+        } else if forward {
+            viewModel.skipForward(revealingControls: false)
+        } else {
+            viewModel.skipBackward(revealingControls: false)
+            let model = viewModel
+            TVInputTrial.shared.timePicture("left") { model.isScrubbing ? nil : model.currentTime }
+        }
+        timelinePreviewHideTask?.cancel()
+        timelinePreviewFade = nil
+        withAnimation(.easeOut(duration: SiloTheme.fastDuration)) { isTimelinePreviewVisible = true }
+        scheduleTimelinePreviewHide()
+    }
+
+    /// Pauses at once. On a channel a second press right after goes to the last
+    /// one, which plays: the pause belongs to the channel left behind.
+    private func playPause() {
+        guard let channelSession, !showsChannelCard, !showsChannelList, !viewModel.isHUDPresented,
+              !viewModel.isHoldSeeking, !isTimelineScrubbing,
+              let previous = LiveTVStore.shared.stream.previousChannel else {
+            doublePlayPause.forget()
+            return viewModel.togglePlayPause()
+        }
+        if doublePlayPause.press() {
+            TVInputTrial.shared.note("double Play/Pause: last channel")
+            channelSession.select(previous)
+        } else {
+            viewModel.togglePlayPause()
         }
     }
 

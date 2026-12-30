@@ -86,12 +86,12 @@ final class TVPlayerHUDNavigationTests: XCTestCase {
         XCTAssertTrue(player.showControls)
     }
 
-    func testRevealedControlsFocusPlayPauseButASkipFocusesTheTimeline() async throws {
+    func testControlsOpenOnPlayPauseAlsoRightAfterASkip() async throws {
         let revealed = try await focusedWidth(revealingWith: { $0.revealControls() })
         XCTAssertLessThan(revealed, 100, "Focus isn't on a transport button.")
 
         let skipped = try await focusedWidth(revealingWith: { $0.skipForward() })
-        XCTAssertGreaterThan(skipped, 1000, "Focus isn't on the timeline.")
+        XCTAssertLessThan(skipped, 100, "Focus isn't on a transport button.")
     }
 
     /// The width of what has focus once the controls are up: a transport disc

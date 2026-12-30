@@ -173,6 +173,10 @@ struct LiveTVStreamView: View {
     @State private var entryControl = "pause"
     /// A moment on the rewind bar waits for Select.
     @State private var scrubbing = false
+    @State private var doublePlayPause = TVDoublePlayPause()
+    /// What had focus when Up or Down went down, before tvOS moved it.
+    @State private var pressOrigin: String?
+    @State private var isDrawerHeld = false
     #endif
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSize
@@ -267,11 +271,12 @@ struct LiveTVStreamView: View {
             } else {
                 fullScreen()
                     .onExitCommand(perform: back)
-                    .onPlayPauseCommand { stream.togglePause() }
+                    .onPlayPauseCommand(perform: playPause)
             }
             #endif
             #if os(tvOS)
             notice
+            TVInputTrialReadout()
             #endif
         }
         .preferredColorScheme(.dark)
@@ -390,15 +395,56 @@ struct LiveTVStreamView: View {
     private func back() {
         if drawer {
             drawer = false
-        } else if takesFocus, stream.phase == .playing, !stream.paused {
+        } else if takesFocus, stream.phase == .playing {
             hideControls()
         } else {
             stream.stop()
         }
     }
 
-    /// Up and Down change the channel while no controls are open. They move
-    /// as in the guide: Down is the next channel.
+    /// Pauses at once. A second press right after goes to the last channel,
+    /// which plays: the pause belongs to the channel left behind.
+    private func playPause() {
+        guard !drawer, !scrubbing, stream.phase == .playing, let previous = stream.previousChannel else {
+            doublePlayPause.forget()
+            return stream.togglePause()
+        }
+        if doublePlayPause.press() {
+            TVInputTrial.shared.note("double Play/Pause: last channel")
+            select(previous)
+        } else {
+            stream.togglePause()
+        }
+    }
+
+    /// Left and Right over the picture. They stop at live and at the oldest
+    /// moment the channel keeps.
+    private func skipOverPicture(_ direction: TVPressCaptureView.ArrowDirection) {
+        guard direction == .left || direction == .right else { return }
+        defer { revealControls() }
+        guard stream.canSeek, stream.phase == .playing else {
+            return TVInputTrial.shared.note("\(direction): no rewind here")
+        }
+        let pair = SeekIntervalPreferences.shared.pair(for: .videoPlayer)
+        if direction == .right {
+            guard stream.behindLive else { return TVInputTrial.shared.note("right: at live") }
+            stream.skip(by: Double(pair.forward))
+        } else {
+            stream.skip(by: -Double(pair.backward))
+            let stream = stream
+            TVInputTrial.shared.timePicture("left") {
+                stream.direct?.timeline?.position ?? stream.player.currentTime().seconds
+            }
+        }
+    }
+
+    private func showChannels(from origin: String?) {
+        TVInputTrial.shared.note("held: channel list")
+        if let origin { entryControl = origin }
+        drawer = true
+    }
+
+    /// Up and Down go on through the channels from the row of a failed one.
     private func step(_ direction: MoveCommandDirection) {
         guard let id = stream.channel?.id, direction == .up || direction == .down else { return }
         guard store.canStep(from: id) else { return revealControls() }
@@ -915,14 +961,30 @@ struct LiveTVStreamView: View {
                     .focusEffectDisabled()
                     .onAppear { focused = "picture" }
                     .onTapGesture(perform: openControls)
-                    .onMoveCommand { direction in
-                        switch direction {
-                        case .left: drawer = true
-                        case .right: openControls()
-                        default: step(direction)
+                    .background {
+                        ZStack {
+                            TVDirectionalPressGestureView(isActive: true, onArrowTap: skipOverPicture)
+                            TVVerticalSwipeObserver(isActive: true) {
+                                TVInputTrial.shared.note("swipe: controls")
+                                openControls()
+                            }
                         }
+                        .frame(width: 1, height: 1)
                     }
             }
+            // Stays while the list is open, to hear the button come up.
+            TVVerticalPressObserver(
+                isActive: !drawer && !scrubbing && stream.phase != .failed,
+                onBegan: { pressOrigin = focused },
+                onTap: { _ in if !takesFocus { openControls() } },
+                onHold: { _ in
+                    isDrawerHeld = true
+                    showChannels(from: takesFocus ? pressOrigin ?? "pause" : nil)
+                },
+                onRelease: { isDrawerHeld = false }
+            )
+            .frame(width: 1, height: 1)
+            .accessibilityHidden(true)
             #else
             ZStack {
                 picture
@@ -1048,7 +1110,8 @@ struct LiveTVStreamView: View {
         LiveTVChannelsLayout(store: store, channelID: stream.channel?.id, presented: $drawer,
                              header: channelsHeader, select: select)
         #else
-        LiveTVChannelsLayout(store: store, channelID: stream.channel?.id, presented: $drawer, select: select)
+        LiveTVChannelsLayout(store: store, channelID: stream.channel?.id, presented: $drawer, isHeld: isDrawerHeld,
+                             select: select)
         #endif
     }
 
@@ -1220,7 +1283,7 @@ struct LiveTVStreamView: View {
         .buttonStyle(.bordered)
         .focusSection()
         // Also on the way down from the rewind bar.
-        .defaultFocus($focused, entry, priority: .userInitiated)
+        .defaultFocus($focused, entry == "rewind" ? "pause" : entry, priority: .userInitiated)
         .disabled(scrubbing)
         .modifier(LiveTVRowLanding(focus: $focused, entry: stream.phase == .failed ? entry : nil))
         .onAppear {

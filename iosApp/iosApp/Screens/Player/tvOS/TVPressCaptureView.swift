@@ -76,6 +76,212 @@ struct TVDirectionalPressGestureView: UIViewRepresentable {
     }
 }
 
+/// Up and Down over the player, where a tap and a hold mean different things.
+enum TVVerticalPress {
+    /// Longer than the hold on Left and Right: a slow press must stay a press.
+    static let holdThreshold: TimeInterval = 0.5
+}
+
+/// Watches Up and Down while SwiftUI's own controls have focus. tvOS moves
+/// focus as the button goes down, so `onBegan` runs at that moment and lets the
+/// caller remember which control had it.
+struct TVVerticalPressObserver: UIViewRepresentable {
+    var isActive: Bool
+    var onBegan: () -> Void = {}
+    var onTap: (TVPressCaptureView.ArrowDirection) -> Void = { _ in }
+    var onHold: (TVPressCaptureView.ArrowDirection) -> Void = { _ in }
+    /// The held button came up. tvOS goes on moving focus until then.
+    var onRelease: () -> Void = {}
+
+    func makeUIView(context: Context) -> VerticalPressObserverUIView {
+        let view = VerticalPressObserverUIView()
+        apply(to: view)
+        return view
+    }
+
+    func updateUIView(_ uiView: VerticalPressObserverUIView, context: Context) {
+        apply(to: uiView)
+    }
+
+    private func apply(to view: VerticalPressObserverUIView) {
+        view.recognizer.isActive = isActive
+        view.recognizer.onBegan = onBegan
+        view.recognizer.onTap = onTap
+        view.recognizer.onHold = onHold
+        view.recognizer.onRelease = onRelease
+    }
+}
+
+final class VerticalPressObserverUIView: UIView, UIGestureRecognizerDelegate {
+    let recognizer = VerticalPressRecognizer(target: nil, action: nil)
+    private weak var attachedWindow: UIWindow?
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard attachedWindow !== window else { return }
+        attachedWindow?.removeGestureRecognizer(recognizer)
+        recognizer.drop()
+        attachedWindow = window
+        recognizer.delegate = self
+        window?.addGestureRecognizer(recognizer)
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        true
+    }
+}
+
+/// Only looks on. It never recognizes, so it takes no press from the focus engine.
+final class VerticalPressRecognizer: UIGestureRecognizer {
+    var isActive = false
+    var onBegan: () -> Void = {}
+    var onTap: (TVPressCaptureView.ArrowDirection) -> Void = { _ in }
+    var onHold: (TVPressCaptureView.ArrowDirection) -> Void = { _ in }
+    var onRelease: () -> Void = {}
+    private var isHeld = false
+    private var holdTimer: DispatchWorkItem?
+    private var startedAt: TimeInterval = 0
+
+    override init(target: Any?, action: Selector?) {
+        super.init(target: target, action: action)
+        allowedPressTypes = [UIPress.PressType.upArrow, .downArrow].map { NSNumber(value: $0.rawValue) }
+        cancelsTouchesInView = false
+        delaysTouchesEnded = false
+    }
+
+    func drop() {
+        holdTimer?.cancel()
+        holdTimer = nil
+        guard isHeld else { return }
+        isHeld = false
+        onRelease()
+    }
+
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent) {
+        guard isActive, let direction = Self.direction(presses) else { return }
+        drop()
+        startedAt = ProcessInfo.processInfo.systemUptime
+        onBegan()
+        let timer = DispatchWorkItem { [weak self] in
+            guard let self, holdTimer != nil else { return }
+            holdTimer = nil
+            guard isActive else { return }
+            isHeld = true
+            onHold(direction)
+        }
+        holdTimer = timer
+        DispatchQueue.main.asyncAfter(deadline: .now() + TVVerticalPress.holdThreshold, execute: timer)
+    }
+
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent) {
+        let waited = holdTimer != nil
+        drop()
+        if startedAt > 0, let direction = Self.direction(presses) {
+            TVInputTrial.shared.press(direction, lasted: ProcessInfo.processInfo.systemUptime - startedAt)
+            startedAt = 0
+        }
+        if waited, isActive, let direction = Self.direction(presses) { onTap(direction) }
+        state = .failed
+    }
+
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent) {
+        drop()
+        state = .failed
+    }
+
+    private static func direction(_ presses: Set<UIPress>) -> TVPressCaptureView.ArrowDirection? {
+        for press in presses {
+            if press.type == .upArrow { return .up }
+            if press.type == .downArrow { return .down }
+        }
+        return nil
+    }
+}
+
+/// A flick Up or Down over the picture, reported once the finger has left. By
+/// then the flick can't carry focus on through the controls it opens.
+struct TVVerticalSwipeObserver: UIViewRepresentable {
+    var isActive: Bool
+    var onSwipe: () -> Void
+
+    func makeUIView(context: Context) -> VerticalSwipeObserverUIView {
+        let view = VerticalSwipeObserverUIView()
+        updateUIView(view, context: context)
+        return view
+    }
+
+    func updateUIView(_ uiView: VerticalSwipeObserverUIView, context: Context) {
+        uiView.isActive = isActive
+        uiView.onSwipe = onSwipe
+    }
+}
+
+final class VerticalSwipeObserverUIView: UIView, UIGestureRecognizerDelegate {
+    /// About a third of the touch surface. A click moves the finger a little too.
+    static let minimumDistance: CGFloat = 300
+
+    var isActive = false
+    var onSwipe: () -> Void = {}
+    private weak var attachedWindow: UIWindow?
+    private lazy var pan: UIPanGestureRecognizer = {
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(panned))
+        pan.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirect.rawValue)]
+        pan.cancelsTouchesInView = false
+        pan.delegate = self
+        return pan
+    }()
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard attachedWindow !== window else { return }
+        attachedWindow?.removeGestureRecognizer(pan)
+        attachedWindow = window
+        window?.addGestureRecognizer(pan)
+    }
+
+    static func isVertical(_ translation: CGPoint) -> Bool {
+        abs(translation.y) >= minimumDistance && abs(translation.y) > 2 * abs(translation.x)
+    }
+
+    @objc private func panned() {
+        guard pan.state == .ended, isActive, Self.isVertical(pan.translation(in: attachedWindow)) else { return }
+        onSwipe()
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        true
+    }
+}
+
+/// Two presses of Play/Pause within a moment go to the last channel. The first
+/// has paused already, so an ordinary press never waits.
+@MainActor
+struct TVDoublePlayPause {
+    static let window: TimeInterval = 0.4
+    private var firstAt: TimeInterval?
+    private var lastAt: TimeInterval? // TRIAL ONLY
+
+    /// Whether this press is the second of two. `now` counts in seconds of uptime.
+    mutating func press(at now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+        if let last = lastAt, now - last < 2 { TVInputTrial.shared.note("Play/Pause again after \(TVInputTrial.seconds(now - last))") }
+        lastAt = now
+        if let firstAt, now - firstAt <= Self.window {
+            self.firstAt = nil
+            return true
+        }
+        firstAt = now
+        return false
+    }
+
+    mutating func forget() { firstAt = nil }
+}
+
 /// Window-level trackpad pan bridge. SwiftUI on tvOS only surfaces the Siri
 /// Remote touch surface as discrete `.onMoveCommand` steps, so continuous
 /// drag-the-playhead scrubbing needs a `UIPanGestureRecognizer` reading the
@@ -305,10 +511,18 @@ final class PressCaptureUIView: UIView {
     /// that a natural press-and-release doesn't trip hold-seek.
     private static let holdThreshold: TimeInterval = 0.3
 
+    private static func holdThreshold(for direction: TVPressCaptureView.ArrowDirection) -> TimeInterval {
+        switch direction {
+        case .left, .right: holdThreshold
+        case .up, .down: TVVerticalPress.holdThreshold
+        }
+    }
+
     private struct Pending {
         let direction: TVPressCaptureView.ArrowDirection
         var holdTimer: DispatchWorkItem?
         var didFireHold: Bool
+        let startedAt = ProcessInfo.processInfo.systemUptime
     }
     /// In-flight arrow presses keyed by `UIPress.PressType` so multiple
     /// simultaneous presses (rare on the Siri Remote, but possible on a
@@ -403,12 +617,13 @@ final class PressCaptureUIView: UIView {
             self.onArrowHoldBegin(direction)
         }
         pending[type] = Pending(direction: direction, holdTimer: workItem, didFireHold: false)
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.holdThreshold, execute: workItem)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.holdThreshold(for: direction), execute: workItem)
     }
 
     private func endArrow(type: UIPress.PressType) {
         guard let entry = pending.removeValue(forKey: type) else { return }
         entry.holdTimer?.cancel()
+        TVInputTrial.shared.press(entry.direction, lasted: ProcessInfo.processInfo.systemUptime - entry.startedAt)
         if !entry.didFireHold {
             onArrowTap(entry.direction)
         }

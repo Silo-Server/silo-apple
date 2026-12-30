@@ -73,7 +73,8 @@ struct TVPlayerTransportCluster: View {
         }
         .onMoveCommand { direction in
             switch direction {
-            case .down where allowsFocus:
+            // A channel waits for the release, which tells a tap from a hold.
+            case .down where allowsFocus && channelSession == nil:
                 onOpenHUD(.info)
             default:
                 break

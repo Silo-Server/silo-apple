@@ -741,6 +741,10 @@ struct LiveTVChannelsLayout: ViewModifier {
     let store: LiveTVStore
     let channelID: String?
     @Binding var presented: Bool
+    #if os(tvOS)
+    /// The button that opened the list is still down.
+    var isHeld = false
+    #endif
     #if os(iOS)
     var header = LiveTVBrowserHeader.full
     #endif
@@ -801,6 +805,8 @@ struct LiveTVChannelsLayout: ViewModifier {
         )
         #if os(iOS)
         browser.headerStyle = header
+        #elseif os(tvOS)
+        browser.isHeld = isHeld
         #endif
         return browser
     }
@@ -845,6 +851,11 @@ struct LiveTVChannelBrowser: View {
     var close: (() -> Void)?
     /// Shown above the list and scrolled away with it.
     var lead: AnyView?
+    #if os(tvOS)
+    /// The list takes focus once the button that opened it is up. tvOS would
+    /// run on through the rows with it.
+    var isHeld = false
+    #endif
     #if os(iOS)
     var headerStyle = LiveTVBrowserHeader.full
     @Environment(\.layoutDirection) private var direction
@@ -892,7 +903,7 @@ struct LiveTVChannelBrowser: View {
         #if os(tvOS)
         .padding(.leading, 22)
         .focusScope(scope)
-        .disabled(showingFilters)
+        .disabled(showingFilters || isHeld)
         .onExitCommand { close?() }
         .overlay {
             if showingFilters {
@@ -1112,8 +1123,8 @@ struct LiveTVChannelBrowser: View {
             }
             // A short list is complete while the drawer still opens. tvOS can
             // then drop the claim and settle on the filter button above.
-            .task(id: positioned) {
-                for _ in 0..<4 where positioned && focused == nil {
+            .task(id: positioned && !isHeld) {
+                for _ in 0..<4 where positioned && !isHeld && focused == nil {
                     try? await Task.sleep(for: .milliseconds(60))
                     guard !Task.isCancelled, !showingFilters else { return }
                     if focused == nil { focused = entryID }

@@ -24,6 +24,8 @@ struct TVPlayerControls: View {
     var onShowChannels: () -> Void = {}
     var onShowGuide: () -> Void = {}
     var channelsPresented = false
+    /// The button that opened the channel list went down or came up.
+    var onChannelsHeld: (Bool) -> Void = { _ in }
     /// Reports the explicit timeline scrub, so the shell can take the
     /// buffering pill out of the focus graph during it as `skipPillLayer`
     /// does for the skip pill.
@@ -44,6 +46,11 @@ struct TVPlayerControls: View {
     @State private var isTimelineScrubbing: Bool = false
     @State private var infoReturnButton: TVPlayerTransportCluster.FocusTarget?
     @State private var channelBeforeBrowsing: String?
+    /// What had focus when Up or Down went down, before tvOS moved it.
+    private enum PressOrigin { case timeline, button(TVPlayerTransportCluster.FocusTarget) }
+    @State private var pressOrigin: PressOrigin?
+    /// Where Back from the channel list returns.
+    @State private var browsingOrigin = PressOrigin.button(.channels)
     @State private var channelMenuWidth: CGFloat = 0
     /// Bumped each time the controls hide, which replaces the skip pill's
     /// view (see `skipPillLayer`).
@@ -101,6 +108,7 @@ struct TVPlayerControls: View {
                 skipPillLayer
                     .transition(.opacity)
                 skipPillSeekPresses
+                channelPresses
             }
         }
         .animation(.easeOut(duration: SiloTheme.fastDuration), value: isHUDPresented)
@@ -113,7 +121,10 @@ struct TVPlayerControls: View {
             await Task.yield()
             guard !Task.isCancelled, previous == channelSession?.channelId,
                   viewModel.showControls, !isHUDPresented else { return }
-            focusedTransportButton = .channels
+            switch browsingOrigin {
+            case .timeline: isScrubberFocused = true
+            case .button(let button): focusedTransportButton = button.isAvailable(in: viewModel) ? button : .playPause
+            }
             viewModel.resumeAutoHide()
         }
         .onChange(of: isHUDPresented) { _, presented in
@@ -312,26 +323,13 @@ struct TVPlayerControls: View {
         }
         .onAppear {
             guard !isHUDPresented, !channelsPresented, channelBeforeBrowsing == nil else { return }
-            focusedTransportButton = nil
-            // When a buffering or timed skip pill is showing, let it own
-            // first focus instead of racing this seed — otherwise revealing
-            // the controls while it is up lands focus nondeterministically
-            // on the transport or the pill. The pills are disabled
-            // mid-scrub. The untimed skip pill that comes back with the
-            // controls leaves first focus to the transport.
+            // The controls always open on Play/Pause. A pill that is up never
+            // takes this focus; Select over the picture answers it.
             if isTimelineScrubbing {
                 focusTransport()
-            } else if viewModel.showBufferingPill {
-                isScrubberFocused = false
-                bufferingPillFocus.wrappedValue = .primary
-            } else if timedSkipPill != nil && !viewModel.isWorkingTimeline {
-                // Not when a skip brought the controls up: that viewer is
-                // working the timeline, and from the scrubber the next Left
-                // or Right skips again.
-                isScrubberFocused = false
-                isSkipPillFocused = true
             } else {
-                focusTransport()
+                isScrubberFocused = false
+                focusedTransportButton = .playPause
             }
         }
     }
@@ -461,6 +459,40 @@ struct TVPlayerControls: View {
         .accessibilityHidden(true)
     }
 
+    /// Up and Down inside a channel's controls: a tap keeps its native move,
+    /// a hold opens the channel list and takes that move back on return.
+    @ViewBuilder
+    private var channelPresses: some View {
+        if channelSession != nil {
+            TVVerticalPressObserver(
+                isActive: viewModel.showControls && !isHUDPresented && !channelsPresented && !isTimelineScrubbing,
+                onBegan: {
+                    pressOrigin = isScrubberFocused ? .timeline : focusedTransportButton.map { .button($0) }
+                },
+                onTap: { direction in
+                    // On release, so a hold doesn't open Info on its way.
+                    if direction == .down, case .button = pressOrigin { openHUD(.info) }
+                },
+                onHold: { direction in
+                    TVInputTrial.shared.note("held \(direction): channel list")
+                    onChannelsHeld(true)
+                    showChannels(from: pressOrigin ?? .button(.playPause))
+                },
+                onRelease: { onChannelsHeld(false) }
+            )
+            .frame(width: 1, height: 1)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+
+    private func showChannels(from origin: PressOrigin) {
+        browsingOrigin = origin
+        channelBeforeBrowsing = channelSession?.channelId
+        viewModel.pinControlsVisible()
+        onShowChannels()
+    }
+
     // MARK: - Transport stack
 
     private var footerClearance: CGFloat {
@@ -485,13 +517,7 @@ struct TVPlayerControls: View {
                     if viewModel.dismissBufferingPill() { return }
                     if viewModel.dismissIntroSkipPrompt() { return }
                     if viewModel.dismissSegmentSkipPrompt() { return }
-                    // While paused, Menu exits the player instead of hiding
-                    // the controls over a frozen frame.
-                    if viewModel.isPlaying {
-                        viewModel.dismissControls()
-                    } else {
-                        onDismiss()
-                    }
+                    viewModel.dismissControls()
                 },
                 isTimelineScrubbing: $isTimelineScrubbing,
                 cancelOnBlur: cancelPendingScrub
@@ -506,11 +532,7 @@ struct TVPlayerControls: View {
                 allowsFocus: !isHUDPresented && !channelsPresented && !isTimelineScrubbing
                     && !(isScrubberFocused && viewModel.isScrubbing),
                 channelSession: channelSession,
-                onShowChannels: {
-                    channelBeforeBrowsing = channelSession?.channelId
-                    viewModel.pinControlsVisible()
-                    onShowChannels()
-                },
+                onShowChannels: { showChannels(from: .button(.channels)) },
                 onShowGuide: onShowGuide,
                 focusedButton: $focusedTransportButton
             )

@@ -275,8 +275,16 @@ struct TVPlayerScrubber: View {
                     onExitWhenIdle()
                 }
             }
+            .accessibilityElement()
             .accessibilityLabel(Text(.playerControlsScrubber))
             .accessibilityValue(Text(PlayerTimeFormatter.formatHMS(displayTime)))
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: handleArrowTap(.right)
+                case .decrement: handleArrowTap(.left)
+                @unknown default: break
+                }
+            }
     }
 
     // MARK: - Bar

@@ -25,6 +25,8 @@ final class LiveTVStreamPlayer {
     private var livePhase = Phase.idle
     private(set) var channel: LiveTVChannel?
     private(set) var recent: [LiveTVChannel] = []
+    /// The channel before this one. A live channel is in ``recent`` as soon as it plays.
+    var previousChannel: LiveTVChannel? { recent.first { $0.id != channel?.id } }
     private var livePaused = false
     private var liveStatus: LiveTVMessage?
     private(set) var hasCaptions = false
