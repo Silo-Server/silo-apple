@@ -1462,6 +1462,10 @@ final class PlaybackSessionTransportTests: XCTestCase {
         XCTAssertEqual(engine.readAheadLimitSeconds, 60)
         XCTAssertGreaterThan(engine.maximumSubtitleAdvanceSeconds, 0)
 
+        model.hasReachedEndOfFile = true
+        XCTAssertEqual(model.replanForConnectionChange(low), .unavailable, "a finished title is not loaded again")
+        model.hasReachedEndOfFile = false
+
         XCTAssertEqual(model.replanForConnectionChange(low), .held)
         model.duration = 7_200
         XCTAssertEqual(model.replanForConnectionChange(low), .issued)

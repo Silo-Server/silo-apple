@@ -2574,7 +2574,9 @@ class PlayerViewModel {
     func replanForConnectionChange(
         _ axes: AppleQualityAxes
     ) -> PlaybackNetworkQualityController.ReplanOutcome {
-        guard !isDisposed, !isWatchPartyPlayback,
+        // A finished title only plays again as a new load, which asks for the
+        // connection's quality itself.
+        guard !isDisposed, !isWatchPartyPlayback, !finishedAtEndOfFile,
               activePreparedProtocolV3?.isForReceiver != true else { return .unavailable }
         // Checked before the session: a change that lands while the first
         // load is still starting waits and is checked again, not dropped.
