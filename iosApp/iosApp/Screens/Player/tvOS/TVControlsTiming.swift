@@ -13,32 +13,25 @@ final class TVControlsTiming: NSObject {
     private var frames = 0
     private var used = (app: 0.0, main: 0.0)
 
-    private var pacing: Task<Void, Never>?
+    private lazy var sampler = TVMainThreadSampler()
+    private var asked = (count: 0, seconds: 0.0, longest: 0.0)
 
-    /// Every other movie loads ahead a minute at a time for its first five
-    /// minutes instead of as fast as it can, to compare the two in the log.
-    func playbackStarted(_ player: PlayerViewModel) {
-        pacing?.cancel()
-        let plays = UserDefaults.standard.integer(forKey: "trialPlays") + 1
-        UserDefaults.standard.set(plays, forKey: "trialPlays")
-        let isPaced = !plays.isMultiple(of: 2)
-        logger.notice("[ControlsTiming] playback \(plays, privacy: .public) loads ahead \(isPaced ? "a minute at a time" : "at full speed", privacy: .public)")
-        player.limitReadAhead(to: isPaced ? 60 : nil)
-        guard isPaced else { return }
-        pacing = Task { [weak player] in
-            for minutes in 2...10 {
-                try? await Task.sleep(for: .seconds(30))
-                guard !Task.isCancelled else { return }
-                player?.limitReadAhead(to: Double(minutes) * 60)
-            }
-            try? await Task.sleep(for: .seconds(30))
-            if !Task.isCancelled { player?.limitReadAhead(to: nil) }
+    /// Times a question to the system's player, which the main thread waits for.
+    func timed<Answer>(_ question: () -> Answer) -> Answer {
+        guard start != nil else { return question() }
+        let began = CACurrentMediaTime()
+        defer {
+            let took = CACurrentMediaTime() - began
+            asked = (asked.count + 1, asked.seconds + took, max(asked.longest, took))
         }
+        return question()
     }
 
     func pressed(_ what: String) {
         start = (what, CACurrentMediaTime())
         used = Self.processorTime()
+        asked = (0, 0, 0)
+        sampler.start()
         note("pressed")
     }
 
@@ -49,7 +42,7 @@ final class TVControlsTiming: NSObject {
         // the main thread waited, for a core or for something else.
         let now = Self.processorTime()
         let main = Int((now.main - used.main) * 1000), app = Int((now.app - used.app) * 1000)
-        logger.notice("[ControlsTiming] \(start.what, privacy: .public): \(event, privacy: .public) +\(elapsed, privacy: .public) ms, main thread ran \(main, privacy: .public) ms, whole app \(app, privacy: .public) ms")
+        logger.notice("[ControlsTiming] \(start.what, privacy: .public): \(event, privacy: .public) +\(elapsed, privacy: .public) ms, main thread ran \(main, privacy: .public) ms, whole app \(app, privacy: .public) ms, asked the player \(self.asked.count, privacy: .public) times for \(Int(self.asked.seconds * 1000), privacy: .public) ms, longest \(Int(self.asked.longest * 1000), privacy: .public) ms")
     }
 
     /// Seconds of processor time so far.
@@ -69,6 +62,7 @@ final class TVControlsTiming: NSObject {
 
     @objc private func tick(_ link: CADisplayLink) {
         frames += 1
+        if frames == 1, let start { sampler.stop(report: CACurrentMediaTime() - start.at > (UserDefaults.standard.object(forKey: "trialReportAfter") as? Double ?? 0.3)) }
         if [1, 2, 3, 10, 30].contains(frames) { note("frame \(frames), \(Int(link.duration * 1000)) ms each") }
         guard frames >= 30 else { return }
         link.invalidate()

@@ -36,9 +36,21 @@ final class TVPressCaptureTouchContactTests: XCTestCase {
         super.tearDown()
     }
 
-    func testLeavingTheWindowMidTouchCancelsTheContactOnce() {
+    private func rest() async throws { try await Task.sleep(for: .seconds(TVPlayerMetrics.touchRests + 0.2)) }
+
+    func testABrushOfTheRemoteReportsNothing() async throws {
         let touch = IndirectTouch()
         view.touchesBegan([touch], with: nil)
+        view.touchesEnded([touch], with: nil)
+        try await rest()
+        XCTAssertEqual([began, ended, cancelled], [0, 0, 0])
+    }
+
+    func testLeavingTheWindowMidTouchCancelsTheContactOnce() async throws {
+        let touch = IndirectTouch()
+        view.touchesBegan([touch], with: nil)
+        XCTAssertEqual(began, 0, "The finger has to rest first")
+        try await rest()
         XCTAssertEqual(began, 1)
 
         view.removeFromSuperview()
@@ -50,9 +62,10 @@ final class TVPressCaptureTouchContactTests: XCTestCase {
         XCTAssertEqual(cancelled, 1)
     }
 
-    func testLiftInTheWindowEndsTheContactAndLeavingLaterReportsNothing() {
+    func testLiftInTheWindowEndsTheContactAndLeavingLaterReportsNothing() async throws {
         let touch = IndirectTouch()
         view.touchesBegan([touch], with: nil)
+        try await rest()
         view.touchesEnded([touch], with: nil)
         XCTAssertEqual(ended, 1)
 

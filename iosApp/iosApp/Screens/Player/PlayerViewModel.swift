@@ -1328,7 +1328,7 @@ class PlayerViewModel {
     @ObservationIgnored private var returnPointTask: Task<Void, Never>?
     /// Shorter jumps are skips, which the viewer takes back with the same button.
     private static let returnDistance: Double = 30
-    private static let returnPointSeconds: Double = 12
+    private static let returnPointSeconds: Double = 6
 
     /// A row under the Apple TV player's buttons has focus.
     var isTVShelfOpen = false
@@ -3243,10 +3243,6 @@ class PlayerViewModel {
             // offers Play. Its first picture is often black.
             showControls = liveChannelWaitsForPlay
             hasStartedPlayback = true
-            #if os(tvOS)
-            // TRIAL ONLY. Not for a pull request.
-            TVControlsTiming.shared.playbackStarted(self)
-            #endif
         }
         if let play = liveChannelPlay {
             liveChannelSession?.playerStarted(playKey: play.playKey)

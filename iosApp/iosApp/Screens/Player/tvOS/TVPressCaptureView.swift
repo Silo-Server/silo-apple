@@ -227,7 +227,7 @@ final class VerticalSwipeObserverUIView: UIView, UIGestureRecognizerDelegate {
     private weak var attachedWindow: UIWindow?
     private lazy var touch: UILongPressGestureRecognizer = {
         let touch = UILongPressGestureRecognizer(target: self, action: #selector(touched))
-        touch.minimumPressDuration = 0
+        touch.minimumPressDuration = TVPlayerMetrics.touchRests
         touch.allowableMovement = .greatestFiniteMagnitude
         touch.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirect.rawValue)]
         touch.allowedPressTypes = []
@@ -552,6 +552,10 @@ final class PressCaptureUIView: UIView {
     /// Bluetooth keyboard) track independently.
     private var pending: [UIPress.PressType: Pending] = [:]
     private var activeIndirectTouchIDs: Set<ObjectIdentifier> = []
+    /// Reports the contact once the finger has rested. One that ends sooner is
+    /// not reported at all.
+    private var contactRest: Task<Void, Never>?
+    private var hasReportedContact = false
 
     override var canBecomeFocused: Bool { true }
 
@@ -559,6 +563,7 @@ final class PressCaptureUIView: UIView {
         for entry in pending.values {
             entry.holdTimer?.cancel()
         }
+        contactRest?.cancel()
     }
 
     override func didMoveToWindow() {
@@ -573,7 +578,7 @@ final class PressCaptureUIView: UIView {
         // such as the timeline preview, stays up waiting for that report.
         guard !activeIndirectTouchIDs.isEmpty else { return }
         activeIndirectTouchIDs.removeAll()
-        onTouchSurfaceContactCancelled()
+        finishContact(cancelled: true)
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -581,7 +586,13 @@ final class PressCaptureUIView: UIView {
         let wasInactive = activeIndirectTouchIDs.isEmpty
         activeIndirectTouchIDs.formUnion(indirectTouches.map(ObjectIdentifier.init))
         if wasInactive, !activeIndirectTouchIDs.isEmpty {
-            onTouchSurfaceContactBegan()
+            contactRest?.cancel()
+            contactRest = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(TVPlayerMetrics.touchRests))
+                guard let self, !Task.isCancelled, !self.activeIndirectTouchIDs.isEmpty else { return }
+                self.hasReportedContact = true
+                self.onTouchSurfaceContactBegan()
+            }
         }
         super.touchesBegan(touches, with: event)
     }
@@ -670,13 +681,15 @@ final class PressCaptureUIView: UIView {
             .intersection(activeIndirectTouchIDs)
         guard !endedIDs.isEmpty else { return }
         activeIndirectTouchIDs.subtract(endedIDs)
-        if activeIndirectTouchIDs.isEmpty {
-            if cancelled {
-                onTouchSurfaceContactCancelled()
-            } else {
-                onTouchSurfaceContactEnded()
-            }
-        }
+        if activeIndirectTouchIDs.isEmpty { finishContact(cancelled: cancelled) }
+    }
+
+    private func finishContact(cancelled: Bool) {
+        contactRest?.cancel()
+        contactRest = nil
+        guard hasReportedContact else { return }
+        hasReportedContact = false
+        if cancelled { onTouchSurfaceContactCancelled() } else { onTouchSurfaceContactEnded() }
     }
 
     private static func arrowDirection(from type: UIPress.PressType) -> TVPressCaptureView.ArrowDirection? {

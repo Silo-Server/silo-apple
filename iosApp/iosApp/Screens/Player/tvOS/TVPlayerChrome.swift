@@ -27,6 +27,9 @@ enum TVPlayerMetrics {
     /// Seconds the timeline stays over the picture after a skip, and after a
     /// finger that rested on the remote has left.
     static let skippedTimelineStays = 3.0, touchedTimelineStays = 1.0
+    /// How long a finger rests on the remote before the timeline comes. A brush,
+    /// a swipe or a click is over by then.
+    static let touchRests = 0.4
     static let topShade: CGFloat = 280
     static let peekShade: CGFloat = 324
     static let bottomShade: CGFloat = 594

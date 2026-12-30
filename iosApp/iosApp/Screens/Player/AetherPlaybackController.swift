@@ -249,6 +249,15 @@ final class AetherPlaybackController {
     /// The native route's AVPlayer transport; nil on the software route or
     /// without a player.
     var nativeTransport: NativeTransport? {
+        #if os(tvOS)
+        // TRIAL ONLY. Not for a pull request.
+        TVControlsTiming.shared.timed { readNativeTransport }
+        #else
+        readNativeTransport
+        #endif
+    }
+
+    private var readNativeTransport: NativeTransport? {
         observedPlayer.map {
             NativeTransport(
                 status: $0.timeControlStatus,
