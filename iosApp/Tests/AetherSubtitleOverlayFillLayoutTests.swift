@@ -86,11 +86,15 @@ final class AetherSubtitleOverlayFillLayoutTests: XCTestCase {
         XCTAssertLessThan(long.text.maxX, Self.wide.width - 1, "no letter is cut at the picture's side")
     }
 
-    /// A line that starts close to a side stays on the picture.
+    /// A line that starts close to a side wraps in the room left there.
     func testAnAuthoredLineNearTheSideStaysOnThePicture() async throws {
-        let drawn = try await drawnSubtitle("ONE TWO SIX", cueSettings: "line:10% position:88% align:start",
+        let words = "WIDE WORD SIGN"
+        let one = try await drawnSubtitle(words, cueSettings: "line:10%", surface: Self.wide, gravity: .resizeAspect)
+        XCTAssertGreaterThan(one.text.width, Self.wide.width * 0.12, "one row is wider than the room at the side")
+        let drawn = try await drawnSubtitle(words, cueSettings: "line:10% position:88% align:start",
                                             surface: Self.wide, gravity: .resizeAspect)
         XCTAssertEqual(drawn.text.minX, Self.wide.width * 0.88, accuracy: 10)
+        XCTAssertGreaterThan(drawn.text.height, one.text.height * 1.8, "the line takes more than one row")
         XCTAssertLessThan(drawn.text.maxX, Self.wide.width - 1, "no letter is cut at the picture's side")
     }
 
