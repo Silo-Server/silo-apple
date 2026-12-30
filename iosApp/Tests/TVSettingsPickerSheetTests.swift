@@ -17,8 +17,9 @@ final class TVSettingsPickerSheetTests: XCTestCase {
 
     func testOptionsWithWrappedDetailShowInFull() async throws {
         let detail = String(repeating: "Ausführliche Beschreibung der Einstellung. ", count: 3)
+        // The short first row says nothing about the height of the rows after it.
         let options = (1...3).map {
-            TVSettingsOption(id: "\($0)", label: .verbatim("Option \($0)"), detail: .verbatim(detail))
+            TVSettingsOption(id: "\($0)", label: .verbatim("Option \($0)"), detail: $0 == 1 ? nil : .verbatim(detail))
         }
         let list = try await optionList(options)
         XCTAssertLessThanOrEqual(list.content, list.visible + 0.5)

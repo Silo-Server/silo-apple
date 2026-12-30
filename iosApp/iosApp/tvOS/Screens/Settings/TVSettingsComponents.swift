@@ -1073,8 +1073,7 @@ struct TVSettingsPickerSheet: View {
 
             ScrollViewReader { proxy in
                 ScrollView {
-                    // Not lazy: the card takes its height from all the rows.
-                    VStack(spacing: 10) {
+                    LazyVStack(spacing: 10) {
                         ForEach(options) { option in
                             TVSettingsPickerOptionRow(
                                 option: option,
