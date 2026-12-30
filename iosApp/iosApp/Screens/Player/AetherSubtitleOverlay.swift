@@ -264,14 +264,22 @@ struct AetherSubtitleOverlay: View {
         secondary: Bool,
         bottomClearance: CGFloat
     ) -> some View {
-        let rendered = decoratedText(text, style: style, videoRect: videoRect)
+        let rendered = decoratedText(
+            text, style: style, videoRect: videoRect,
+            alignment: placement?.position == nil ? .center : alignment(for: placement?.alignment)
+        )
 
         return Group {
             if let position = placement?.position {
+                let anchor = alignment(for: placement?.alignment)
+                // The anchor point offers the text no room, and text without
+                // room draws nothing, so the line brings its own width.
                 Color.clear
                     .frame(width: 0, height: 0)
-                    .overlay(alignment: alignment(for: placement?.alignment)) {
+                    .overlay(alignment: anchor) {
                         rendered
+                            .frame(width: videoRect.width * authoredLineWidth(anchor.horizontal, at: position.x))
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .position(
                         x: videoRect.minX + position.x * videoRect.width,
@@ -306,7 +314,20 @@ struct AetherSubtitleOverlay: View {
         }
     }
 
-    private func decoratedText(_ text: Text, style: AetherSubtitleRenderStyle, videoRect: CGRect) -> some View {
+    /// The share of the picture's width a line anchored at `x` can use before
+    /// it runs over the side. A line anchored close to a side keeps a quarter.
+    private func authoredLineWidth(_ anchor: HorizontalAlignment, at x: CGFloat) -> CGFloat {
+        let room = switch anchor {
+        case .leading: 1 - x
+        case .trailing: x
+        default: 2 * min(x, 1 - x)
+        }
+        return min(0.86, max(0.25, room))
+    }
+
+    private func decoratedText(
+        _ text: Text, style: AetherSubtitleRenderStyle, videoRect: CGRect, alignment: Alignment
+    ) -> some View {
         let scale = playfieldScale(for: videoRect)
         let edgeOffset = max(
             0.5,
@@ -354,7 +375,7 @@ struct AetherSubtitleOverlay: View {
                     .fill(color(style.windowColor, opacity: style.windowOpacity))
                 }
             }
-            .frame(maxWidth: videoRect.width * 0.86)
+            .frame(maxWidth: videoRect.width * 0.86, alignment: alignment)
     }
 
     private struct ResolvedPlacement {
