@@ -116,14 +116,17 @@ final class AetherSubtitleOverlayFillLayoutTests: XCTestCase {
         XCTAssertGreaterThan(two.text.height, one.text.height * 1.8, "the second line is above it")
     }
 
-    /// There, a line that asks for the bottom is not drawn over one that named
-    /// another place. The second track's own line is blank.
-    func testAnAuthoredLineKeepsClearOfABottomLineOfItsTrack() async throws {
+    /// There, lines of one track that name different places are not drawn over
+    /// each other, also when the viewer moved subtitles to the top. The second
+    /// track's own line is blank.
+    func testLinesOfOneTrackStackNextToASecondTrack() async throws {
         let one = try await drawnSubtitle("DIALOGUE", surface: Self.wide, gravity: .resizeAspect)
-        let two = try await drawnSubtitle("STREET SIGN", cueSettings: "line:10%", bottomLine: "DIALOGUE", secondary: " ",
-                                          surface: Self.wide, gravity: .resizeAspect)
-        XCTAssertGreaterThan(two.text.height, one.text.height * 1.8, "one line is above the other")
-        XCTAssertGreaterThan(two.text.minY, Self.wide.height / 2, "both are in the track's usual place")
+        for (settings, position) in [("line:10%", SubtitlePositionPreset.bottom), ("line:0", .top)] {
+            let two = try await drawnSubtitle("STREET SIGN", cueSettings: settings, bottomLine: "DIALOGUE", secondary: " ",
+                                              position: position, surface: Self.wide, gravity: .resizeAspect)
+            XCTAssertGreaterThan(two.text.height, one.text.height * 1.8, "one line is above the other, \(position)")
+            XCTAssertLessThan(two.text.height, one.text.height * 4, "both are in the track's place, \(position)")
+        }
     }
 
     private func assertFillKeepsTheLineAboveTheBottom(live: Bool) async throws {
@@ -140,14 +143,15 @@ final class AetherSubtitleOverlayFillLayoutTests: XCTestCase {
     /// picture's size with where their text was drawn, in the surface's
     /// points. The cues come from a sidecar, or are handed to the overlay as
     /// live cues. `cueSettings` are WebVTT cue settings for sidecar cues,
-    /// `bottomLine` a further cue that asks for the bottom, and `secondary` a
-    /// line of a second track.
+    /// `bottomLine` a further cue that asks for the bottom, `secondary` a line
+    /// of a second track, and `position` the viewer's setting.
     private func drawnSubtitle(
         _ lines: String...,
         live: Bool = false,
         cueSettings: String = "",
         bottomLine: String? = nil,
         secondary: String? = nil,
+        position: SubtitlePositionPreset = SubtitleAppearance.default.position,
         surface: CGSize,
         gravity: AVLayerVideoGravity
     ) async throws -> (pictureSize: CGSize, text: CGRect) {
@@ -155,10 +159,12 @@ final class AetherSubtitleOverlayFillLayoutTests: XCTestCase {
         defer { controller.stop() }
         let engine = controller.engine
         let liveCues = LiveCues()
+        var appearance = SubtitleAppearance.default
+        appearance.position = position
 
         let window = try makeTestWindow(frame: CGRect(origin: .zero, size: surface))
         window.rootViewController = UIHostingController(
-            rootView: SurfaceWithSubtitles(controller: controller, liveCues: liveCues).ignoresSafeArea()
+            rootView: SurfaceWithSubtitles(controller: controller, liveCues: liveCues, appearance: appearance).ignoresSafeArea()
         )
         window.isHidden = false
         defer { window.isHidden = true; window.rootViewController = nil }
@@ -248,6 +254,7 @@ private final class LiveCues {
 private struct SurfaceWithSubtitles: View {
     let controller: AetherPlaybackController
     let liveCues: LiveCues
+    let appearance: SubtitleAppearance
 
     var body: some View {
         ZStack {
@@ -263,7 +270,7 @@ private struct SurfaceWithSubtitles: View {
                 secondaryUsesMovieTimeline: true,
                 livePrimaryCues: liveCues.cues,
                 liveSecondaryCues: liveCues.secondary,
-                appearance: .default,
+                appearance: appearance,
                 subtitleSyncMs: 0
             )
         }

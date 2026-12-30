@@ -47,7 +47,7 @@ struct AetherSubtitleOverlay: View {
     }
 
     /// Two tracks keep apart only in their own slots, so with both on, their
-    /// lines leave the positions they were authored at.
+    /// lines leave the places they were authored at.
     private var showsTwoTracks: Bool {
         (assSubtitles.handlesCurrentTrack || !primary.isEmpty || !livePrimaryCues.isEmpty)
             && (!secondary.isEmpty || !liveSecondaryCues.isEmpty)
@@ -659,10 +659,10 @@ extension View {
 }
 
 private extension SubtitleCue {
-    /// The same line, stacked with the others in its track's own slot if it
-    /// named a position or the bottom, where that slot is.
+    /// The same line without a place of its own, so that it stacks with the
+    /// others in its track's slot.
     var inItsTracksSlot: SubtitleCue {
-        guard let placement, placement.position != nil || (1...3).contains(placement.alignment ?? 0) else { return self }
+        guard placement != nil else { return self }
         return SubtitleCue(id: id, startTime: startTime, endTime: endTime, body: body)
     }
 }
