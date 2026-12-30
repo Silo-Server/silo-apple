@@ -1,10 +1,11 @@
 import SwiftUI
 
-/// The brand splash (mark drops in, bars stack, the wordmark slides out from
-/// behind), played in full on every launch over the app as it loads. Drawn
-/// with a SwiftUI `Canvas` from the baked keyframes in `StartupSplashAnimation`.
+/// The Auger launch (the shaft extends, the ribbon winds on, the mark slides
+/// aside, the wordmark arrives), played in full on every launch over the app
+/// as it loads. Every layer is cut from the wordmark lockup and keeps its
+/// canvas, so the last frame is the lockup itself.
 struct StartupSplashView: View {
-    private static let displayDuration: Duration = .seconds(4)
+    private static let displayDuration: Duration = .seconds(3)
 
     let onFinished: () -> Void
 
@@ -16,11 +17,11 @@ struct StartupSplashView: View {
             Color.siloBackground.ignoresSafeArea()
 
             GeometryReader { proxy in
-                let size = surfaceSize(in: proxy.size)
+                let width = lockupWidth(in: proxy.size)
                 TimelineView(.animation(paused: reduceMotion)) { context in
-                    StartupSplashCanvas(frame: frame(at: context.date))
+                    StartupSplashCanvas(time: time(at: context.date))
                 }
-                .frame(width: size.width, height: size.height)
+                .frame(width: width, height: width * StartupSplashCanvas.lockup.height / StartupSplashCanvas.lockup.width)
                 .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
             }
             .ignoresSafeArea()
@@ -34,93 +35,92 @@ struct StartupSplashView: View {
         }
     }
 
-    /// Same footprint as the original 16:9 splash video on each platform.
-    private func surfaceSize(in container: CGSize) -> CGSize {
-        let width: CGFloat
-        #if os(tvOS)
-        width = min(container.width * 0.25, 440)
-        #elseif os(iOS)
-        width = min(container.width * 0.6, 320)
+    private func lockupWidth(in container: CGSize) -> CGFloat {
+        #if os(iOS)
+        min(container.width * 0.6, 320)
         #else
-        width = container.width
+        min(container.width * 0.25, 440)
         #endif
-        let aspect = StartupSplashAnimation.compositionSize.height
-            / StartupSplashAnimation.compositionSize.width
-        return CGSize(width: width, height: width * aspect)
     }
 
-    private func frame(at date: Date) -> Double {
-        let last = Double(StartupSplashAnimation.frameCount - 1)
-        if reduceMotion { return last }
-        guard let startDate else { return 0 }
-        let elapsed = date.timeIntervalSince(startDate)
-        return min(max(elapsed * StartupSplashAnimation.framesPerSecond, 0), last)
+    private func time(at date: Date) -> Double {
+        if reduceMotion { return .infinity }
+        return startDate.map { date.timeIntervalSince($0) } ?? 0
     }
 }
 
-/// Paints one frame of the splash. Layers are drawn in the generated order
-/// so the mark occludes the wordmark while it slides out from behind it.
+/// Paints the launch at one moment, back to front.
 private struct StartupSplashCanvas: View {
-    let frame: Double
+    static let lockup = CGSize(width: 1760.87, height: 720)
+    private static let markWidth: CGFloat = 323.2
+    private static let shaftWidth: CGFloat = 124.1
 
-    /// Each layer's outline, built once; a frame only transforms it.
-    private static let layerPaths: [Path] = StartupSplashAnimation.layers.map { layer in
-        var path = Path()
-        for shape in layer.paths {
-            path.move(to: CGPoint(x: shape.start.0, y: shape.start.1))
-            for segment in shape.segments {
-                path.addCurve(to: segment.end, control1: segment.c1, control2: segment.c2)
-            }
-            path.closeSubpath()
-        }
-        return path
-    }
+    /// Half turns of the ribbon in winding order. It crosses the front of the
+    /// shaft right to left and returns behind it left to right.
+    private static let halfTurns: [(image: String, isFront: Bool)] = [
+        ("AugerLaunchFlight1", true), ("AugerLaunchReturn1", false),
+        ("AugerLaunchFlight2", true), ("AugerLaunchReturn2", false),
+        ("AugerLaunchFlight3", true),
+    ]
 
-    private static let layerColors: [Color] = StartupSplashAnimation.layers.map {
-        Color(red: $0.color.r, green: $0.color.g, blue: $0.color.b)
-    }
+    let time: Double
 
     var body: some View {
-        Canvas(rendersAsynchronously: false) { context, size in
-            let scale = size.width / StartupSplashAnimation.compositionSize.width
-            context.scaleBy(x: scale, y: scale)
+        Canvas { context, size in
+            context.scaleBy(x: size.width / Self.lockup.width, y: size.width / Self.lockup.width)
 
-            for (index, layer) in StartupSplashAnimation.layers.enumerated() where frame >= layer.inPoint {
-                let position = Self.interpolate(layer.position, at: frame)
-                let layerScale = Self.interpolate(layer.scale, at: frame)
-                let transform = CGAffineTransform(translationX: position.x, y: position.y)
-                    .scaledBy(x: layerScale.x / 100, y: layerScale.y / 100)
-                    .translatedBy(x: -layer.anchor.x, y: -layer.anchor.y)
-                context.fill(
-                    Self.layerPaths[index].applying(transform),
-                    with: .color(Self.layerColors[index]),
-                    style: FillStyle(eoFill: true)
-                )
-            }
+            var word = context
+            let arrival = Self.eased(progress(from: 1.8, to: 2.25))
+            word.opacity = arrival
+            word.translateBy(x: (1 - arrival) * -40, y: 0)
+            draw("AugerLaunchWord", in: word)
+
+            // The mark starts in the middle of the screen.
+            let slide = Self.eased(progress(from: 1.35, to: 1.9))
+            context.translateBy(x: (1 - slide) * (Self.lockup.width - Self.markWidth) / 2, y: 0)
+
+            drawHalfTurns(front: false, in: context)
+
+            var shaft = context
+            let shaftHeight = Self.lockup.height * Self.eased(progress(from: 0, to: 0.45))
+            shaft.clip(to: Path(
+                roundedRect: CGRect(
+                    x: (Self.markWidth - Self.shaftWidth) / 2, y: (Self.lockup.height - shaftHeight) / 2,
+                    width: Self.shaftWidth, height: shaftHeight
+                ),
+                cornerRadius: Self.shaftWidth / 2
+            ))
+            draw("AugerLaunchShaft", in: shaft)
+
+            drawHalfTurns(front: true, in: context)
         }
     }
 
-    /// Linear interpolation between neighbouring keyframes; the source
-    /// animation bakes its easing into dense keyframes.
-    private static func interpolate(_ keyframes: [StartupSplashAnimation.K], at frame: Double) -> CGPoint {
-        guard let first = keyframes.first else { return .zero }
-        if frame <= first.t || keyframes.count == 1 { return point(first) }
-        for index in 1..<keyframes.count {
-            let next = keyframes[index]
-            guard frame <= next.t else { continue }
-            let previous = keyframes[index - 1]
-            let span = next.t - previous.t
-            let progress = span > 0 ? (frame - previous.t) / span : 1
-            return CGPoint(
-                x: previous.v[0] + (next.v[0] - previous.v[0]) * progress,
-                y: previous.v[1] + (next.v[1] - previous.v[1]) * progress
-            )
+    private func drawHalfTurns(front: Bool, in context: GraphicsContext) {
+        let length = (1.3 - 0.25) / Double(Self.halfTurns.count)
+        for (index, turn) in Self.halfTurns.enumerated() where turn.isFront == front {
+            let start = 0.25 + Double(index) * length
+            // A point on a turning helix crosses the shaft on a cosine.
+            let width = Self.markWidth * (1 - cos(.pi * progress(from: start, to: start + length))) / 2
+            guard width > 0 else { continue }
+            var clipped = context
+            clipped.clip(to: Path(CGRect(
+                x: turn.isFront ? Self.markWidth - width : 0, y: 0, width: width, height: Self.lockup.height
+            )))
+            draw(turn.image, in: clipped)
         }
-        return point(keyframes[keyframes.count - 1])
     }
 
-    private static func point(_ keyframe: StartupSplashAnimation.K) -> CGPoint {
-        CGPoint(x: keyframe.v[0], y: keyframe.v[1])
+    private func draw(_ image: String, in context: GraphicsContext) {
+        context.draw(Image(image), in: CGRect(origin: .zero, size: Self.lockup))
+    }
+
+    private func progress(from start: Double, to end: Double) -> Double {
+        min(max((time - start) / (end - start), 0), 1)
+    }
+
+    private static func eased(_ progress: Double) -> Double {
+        1 - pow(1 - progress, 3)
     }
 }
 

@@ -101,7 +101,7 @@ struct MarqueeTVSetupSteps: View {
     }
 }
 
-/// The phone app icon on the deep blue field.
+/// The phone the viewer opens Silo on.
 private struct SetupAppIcon: View {
     var body: some View {
         Image(systemName: "iphone")

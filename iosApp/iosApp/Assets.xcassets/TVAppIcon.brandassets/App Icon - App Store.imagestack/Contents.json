@@ -5,6 +5,12 @@
   },
   "layers": [
     {
+      "filename": "Layer3.imagestacklayer"
+    },
+    {
+      "filename": "Layer2.imagestacklayer"
+    },
+    {
       "filename": "Layer1.imagestacklayer"
     },
     {
