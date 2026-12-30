@@ -1619,6 +1619,9 @@ class PlayerViewModel {
     @ObservationIgnored private var protocolV3ReplanIsForBuffering = false
     /// The replan in flight leaves a slow or lost direct path.
     @ObservationIgnored private var protocolV3ReplanLeavesDirectPath = false
+    private var seekWaitsForNewPath: Bool {
+        protocolV3ReplanLeavesDirectPath && protocolV3ReplanTask != nil && pendingProtocolV3SeekReanchorPosition != nil
+    }
     /// Runs before each replan asks the server. Internal for tests.
     @ObservationIgnored var replanWillAsk: (@MainActor () async throws -> Void)?
     /// A replan in flight that may replace the running transport. A subtitle
@@ -2769,9 +2772,12 @@ class PlayerViewModel {
             // While reconnecting the transport is dead; its clock can still
             // tick or park, but the position is the reconnect's until the
             // replacement transport is installed.
+            // A seek made while a lost path is left waits for the replacement
+            // in the same way.
             guard !hasReachedEndOfFile,
                   !isReconnecting,
                   !reconnectCycle.isHandingOff,
+                  !seekWaitsForNewPath,
                   playerSeconds.isFinite,
                   let timeline = aetherPlaybackController.activeSpec?.timeline else { return }
             let movieTime = timeline.sourcePosition(forPlayerTime: playerSeconds)

@@ -1475,9 +1475,17 @@ final class PlaybackSessionTransportTests: XCTestCase {
         }
         model.handleDirectPlanAction(.replan, planID: planID)
         XCTAssertTrue(model.isLoading)
+        model.seekTo(seconds: 1_200)
         model.seekTo(seconds: 600)
-        try await Task.sleep(for: .milliseconds(500))
-        XCTAssertEqual(model.currentTime, 600, "the old stream's clock does not move the timeline back")
+        // Longer than the filter for ticks from before a seek lasts.
+        for wait in [0, 5.5] {
+            try await Task.sleep(for: .seconds(wait))
+            for tick in [5.0, 700] {
+                model.aetherPlaybackController.clockTicked(tick)
+                await Task.yield()
+                XCTAssertEqual(model.currentTime, 600, "the old stream's clock does not move the timeline, after \(wait) s")
+            }
+        }
         hasFailed = true
         try await waitUntil("reconnects") { await MainActor.run { model.isReconnecting } }
         try await waitUntil("goes on at the seek") { await MainActor.run { model.reconnectCycle.position == 600 } }
