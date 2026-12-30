@@ -323,12 +323,23 @@ final class EpisodeMembershipTests: XCTestCase {
         XCTAssertEqual(model.episodeWatchlistStates["s1e1"], true)
         #if os(tvOS)
         XCTAssertEqual(stub.requests.count, 3)
+        await model.refreshSeriesEpisodePersonalLists(contentId: "s1e2")
+        XCTAssertEqual(stub.requests.count, 5, "The next card asks for its two flags, not for support again")
         #else
         XCTAssertEqual(stub.requests.count, 49)
         XCTAssertEqual(model.episodeFavoriteStates["s1e24"], false)
         XCTAssertEqual(model.episodeWatchlistStates["s1e24"], false)
         #endif
         XCTAssertTrue(stub.requests.allSatisfy { $0.method == "GET" && $0.header("X-Profile-Id") == "first" })
+    }
+
+    func testServerWithoutPagedSearchReadsIndividually() async throws {
+        stub.reply(path: capabilities, 501, #"{"type":"https://siloserver.org/docs/api/v2/problems/capability_unsupported","title":"Not supported","status":501,"detail":"Unsupported index"}"#)
+        stub.reply(404, missing)
+        stub.reply(path: "/api/v2/favorites/s1e1", 200, #"{"item_id":"s1e1","added_at":"2026-01-01"}"#)
+        try await read()
+        XCTAssertEqual(model.episodeFavoriteStates, ["s1e1": true])
+        XCTAssertEqual(model.episodeWatchlistStates, ["s1e1": false])
     }
 
     func testMissingBatchRouteFallsBackAndChecksSupportAgain() async throws {

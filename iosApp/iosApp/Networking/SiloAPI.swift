@@ -534,8 +534,16 @@ actor SiloAPI {
         return features[keyPath: feature]
     }
 
+    /// A server that cannot answer the check (405, or 501 when its search
+    /// index cannot be paged) has the individual reads.
     func supportsCatalogItemsBatch(auth: CapturedOrdinaryRequestAuth) async throws -> Bool {
-        try await serverAdvertises(\.itemsBatch, auth: auth)
+        do {
+            return try await serverAdvertises(\.itemsBatch, auth: auth)
+        } catch APIv2Error.httpStatus(let status) where [405, 501].contains(status) {
+            return false
+        } catch APIv2Error.problem(let problem) where [405, 501].contains(problem.status) {
+            return false
+        }
     }
 
     /// A server downgraded since discovery can match the single-item GET

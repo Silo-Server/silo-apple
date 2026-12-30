@@ -199,6 +199,9 @@ class ItemDetailViewModel {
     /// finish after the user has already changed an episode's state.
     private var episodePersonalListMutationVersions: [String: Int] = [:]
     private var episodePersonalListRefreshGeneration = 0
+    /// The server that said it has no batch read. Asking it again for every
+    /// focused card would add a request to each.
+    private var serverWithoutMembershipBatch: String?
     /// A cached season can be selected immediately, including on return
     /// from playback. Its membership reads must not delay that selection.
     @ObservationIgnored
@@ -1652,7 +1655,10 @@ class ItemDetailViewModel {
         guard let owner = await currentPersonalStateOwner(), isCurrent() else { return }
         // A failed check must not turn into two reads for every episode. The
         // focused card, whose menu can open, still reads its own flags.
-        let supportsBatch = try? await personalStateAPI.supportsCatalogItemsBatch(auth: owner)
+        let server = owner.account.serverId
+        let supportsBatch = serverWithoutMembershipBatch == server
+            ? false : try? await personalStateAPI.supportsCatalogItemsBatch(auth: owner)
+        if supportsBatch == false { serverWithoutMembershipBatch = server }
         guard var useBatch = supportsBatch ?? (focusedId == nil ? nil : false) else { return }
 
         var states: [String: APIv2CatalogMembership] = [:]
