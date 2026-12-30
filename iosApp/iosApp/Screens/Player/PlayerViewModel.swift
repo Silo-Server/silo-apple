@@ -2624,14 +2624,18 @@ class PlayerViewModel {
         guard !engine.isLive, engine.nativeSubtitleSelectionState == .idle, let tier = networkQuality?.sessionTier,
               axes.isWithin(settings.playbackQualityAxes(for: tier)) else { return false }
         let load = aetherPlaybackController.activeLoadEpoch
-        let canStopReading = engine.videoRoute == .loopback
+        // The load that waited is gone, and its buffer with it. One that took
+        // its place, for another audio track say, gets no wait of its own.
+        if let connectionHold, connectionHold.load != load { return false }
+        // A source that cannot seek is read on whatever the limit.
+        let canStopReading = engine.videoRoute == .loopback && !engine.isSequentialOrigin
             && activePreparedProtocolV3?.plan.delivery == PlaybackProtocolV3.PlanDelivery.originalHTTP
         // A seek decides once it lands, unless it went past the buffer.
         guard engineBufferMatchesPlayhead else {
-            return (canStopReading || connectionHold.map { $0.load == load } == true) && playsOnFromBuffer
+            return (canStopReading || connectionHold != nil) && playsOnFromBuffer
         }
         let bufferedEnd = currentTime + (engineBufferedAheadSeconds ?? 0)
-        let hold = connectionHold.flatMap { $0.load == load ? $0.hold : nil } ?? PlaybackConnectionHold(bufferedEnd: bufferedEnd)
+        let hold = connectionHold?.hold ?? PlaybackConnectionHold(bufferedEnd: bufferedEnd)
         let playsOn = holdsRestOfTitle
             || canStopReading && hold.lasts(playhead: currentTime, bufferedEnd: bufferedEnd)
         guard playsOn else { return false }
@@ -12443,7 +12447,8 @@ class PlayerViewModel {
     /// Whether the rest of the title is here, give or take a segment. A
     /// player that waits for data is missing some of it.
     private var holdsRestOfTitle: Bool {
-        guard engineBufferMatchesPlayhead, let buffered = engineBufferedAheadSeconds else { return false }
+        guard engineBufferMatchesPlayhead else { return false }
+        let buffered = engineBufferedAheadSeconds ?? 0
         return duration > 0 && !isBuffering && currentTime + buffered >= duration - 5
     }
 

@@ -1471,6 +1471,21 @@ final class PlaybackSessionTransportTests: XCTestCase {
         XCTAssertGreaterThan(engine.maximumSubtitleAdvanceSeconds, 0)
     }
 
+    /// A load that replaces the one that waited, for another audio track say,
+    /// does not start the wait again with what it loads at the old quality.
+    @MainActor func testAReplacedLoadGetsNoWaitOfItsOwn() async throws {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        let low = AppleQualityAxes(resolution: "480p", bitrateKbps: 100)
+        model.replanWillAsk = { throw URLError(.timedOut) }
+        for expected in [PlaybackNetworkQualityController.ReplanOutcome.held, .issued] {
+            try await loadPicture(in: model)
+            try await waitUntil("the rest is buffered") { await MainActor.run { model.currentTime + model.bufferedAheadSeconds >= model.duration - 4 } }
+            try XCTUnwrap(model.networkQuality).sessionStarted(tier: .unmetered, keepsViewerPick: false)
+            XCTAssertEqual(model.replanForConnectionChange(low), expected)
+        }
+    }
+
     /// A better connection raises the quality at once, whatever is buffered.
     @MainActor func testABetterConnectionDoesNotWaitForTheBuffer() async throws {
         let model = PlayerViewModel()
