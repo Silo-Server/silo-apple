@@ -117,10 +117,19 @@ final class EpisodeMembershipTests: XCTestCase {
         await model.selectSeason(model.seasons[1])
         XCTAssertEqual(model.episodes.first?.contentId, "s2e1")
         try await waitUntil("prefetched season memberships") { self.model.episodeFavoriteStates["s2e1"] == true }
-        XCTAssertEqual(model.episodeFavoriteStates, ["s2e1": true])
-        XCTAssertTrue(model.episodeWatchlistStates.isEmpty)
+        XCTAssertEqual(model.episodeFavoriteStates.filter { $0.key.hasPrefix("s2") }, ["s2e1": true])
+        XCTAssertNil(model.episodeWatchlistStates["s2e1"])
         XCTAssertEqual(try batchIDs(), [ids, (1...24).map { "s2e\($0)" }])
         XCTAssertEqual(stub.requestedPaths, [capabilities, batch, batch])
+
+        // Back on the first season its menus must not offer to add what is
+        // already there, even when its flags cannot load again.
+        stub.reply(path: batch, 503, "{}")
+        await model.selectSeason(model.seasons[0])
+        try await waitUntil("the first season's failed read") { self.stub.requests.count == 4 }
+        XCTAssertEqual(model.episodes.first?.contentId, "s1e1")
+        XCTAssertEqual(model.episodeFavoriteStates["s1e2"], true)
+        XCTAssertEqual(model.episodeWatchlistStates["s1e3"], true)
     }
 
     func testUniqueChunksKeepPartialAndMissingAnswersSeparate() async throws {
@@ -271,6 +280,24 @@ final class EpisodeMembershipTests: XCTestCase {
         XCTAssertEqual(stub.requestedPaths, [capabilities, batch])
     }
 
+    #if os(tvOS)
+    /// The focused card's menu can open, so its flags load without the batch.
+    func testFocusedEpisodeReadsItsOwnFlagsWhenDiscoveryOrTheBatchFails() async throws {
+        stub.reply(path: "/api/v2/favorites/s1e1", 200, #"{"item_id":"s1e1","added_at":"2026-01-01"}"#)
+        stub.reply(path: "/api/v2/watchlist/s1e1", 404, missing)
+        stub.reply(path: capabilities, 503, "{}")
+        try await read(24)
+        XCTAssertEqual(model.episodeFavoriteStates, ["s1e1": true])
+        XCTAssertEqual(model.episodeWatchlistStates, ["s1e1": false])
+        XCTAssertEqual(stub.requests.count, 3)
+        model.episodeFavoriteStates = [:]
+        stub.reply(path: capabilities, 200, supported)
+        stub.reply(path: batch, 503, "{}")
+        try await read(24)
+        XCTAssertEqual(model.episodeFavoriteStates, ["s1e1": true])
+        XCTAssertEqual(stub.requests.count, 7)
+    }
+    #else
     func testFailedDiscoveryAndBatchDoNotStartIndividualReads() async throws {
         model.episodeFavoriteStates = ["s1e1": true]
         stub.reply(path: capabilities, 503, "{}")
@@ -283,6 +310,7 @@ final class EpisodeMembershipTests: XCTestCase {
         XCTAssertEqual(model.episodeFavoriteStates, ["s1e1": true])
         XCTAssertTrue(model.episodeWatchlistStates.isEmpty)
     }
+    #endif
 
     func testOlderServerReadsIndividuallyAndKeepsUnknownFlags() async throws {
         stub.reply(path: capabilities, 200, #"{"revision":"1","state":"available","allowed":true}"#)

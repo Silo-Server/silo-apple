@@ -1649,8 +1649,11 @@ class ItemDetailViewModel {
                 && series == seriesContentId
                 && selection == api.tokenStore.selectionRevision
         }
-        guard let owner = await currentPersonalStateOwner(), isCurrent(),
-              var useBatch = try? await personalStateAPI.supportsCatalogItemsBatch(auth: owner) else { return }
+        guard let owner = await currentPersonalStateOwner(), isCurrent() else { return }
+        // A failed check must not turn into two reads for every episode. The
+        // focused card, whose menu can open, still reads its own flags.
+        let supportsBatch = try? await personalStateAPI.supportsCatalogItemsBatch(auth: owner)
+        guard var useBatch = supportsBatch ?? (focusedId == nil ? nil : false) else { return }
 
         var states: [String: APIv2CatalogMembership] = [:]
         var remaining = ids[...]
@@ -1668,7 +1671,9 @@ class ItemDetailViewModel {
                 } catch {
                     // Keep completed chunks. Never turn a transient failure
                     // into two more requests for every remaining episode.
-                    break
+                    guard focusedId != nil else { break }
+                    useBatch = false
+                    continue
                 }
             } else {
                 let read = await api.legacyMemberships(ids: chunk, auth: owner)
@@ -1680,11 +1685,13 @@ class ItemDetailViewModel {
               episodeMembershipIds(focusedId: focusedId) == ids else { return }
 
         // The Apple TV rail crosses season boundaries. A single-card read
-        // must leave known flags for the other loaded cards alone.
+        // must leave known flags for the other loaded cards alone. A season
+        // read keeps every loaded season's, so going back to one shows its
+        // flags even while they load again or when that fails.
         var mergedStates = episodeFavoriteStates
         var mergedWatchlistStates = episodeWatchlistStates
         if focusedId == nil {
-            let currentIds = Set(ids)
+            let currentIds = Set(ids).union(episodesBySeason.values.joined().map(\.contentId))
             mergedStates = mergedStates.filter { currentIds.contains($0.key) }
             mergedWatchlistStates = mergedWatchlistStates.filter { currentIds.contains($0.key) }
         }
