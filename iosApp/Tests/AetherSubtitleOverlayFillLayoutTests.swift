@@ -86,6 +86,23 @@ final class AetherSubtitleOverlayFillLayoutTests: XCTestCase {
         XCTAssertLessThan(long.text.maxX, Self.wide.width - 1, "no letter is cut at the picture's side")
     }
 
+    /// A line that starts close to a side stays on the picture.
+    func testAnAuthoredLineNearTheSideStaysOnThePicture() async throws {
+        let drawn = try await drawnSubtitle("ONE TWO SIX", cueSettings: "line:10% position:88% align:start",
+                                            surface: Self.wide, gravity: .resizeAspect)
+        XCTAssertEqual(drawn.text.minX, Self.wide.width * 0.88, accuracy: 10)
+        XCTAssertLessThan(drawn.text.maxX, Self.wide.width - 1, "no letter is cut at the picture's side")
+    }
+
+    /// Two tracks would cover each other if one kept its authored position.
+    func testAnAuthoredLineKeepsClearOfASecondTrack() async throws {
+        let one = try await drawnSubtitle("FIRST", surface: Self.wide, gravity: .resizeAspect)
+        let two = try await drawnSubtitle("FIRST", cueSettings: "line:84%", secondary: "SECOND",
+                                          surface: Self.wide, gravity: .resizeAspect)
+        XCTAssertEqual(two.text.maxY, one.text.maxY, accuracy: 2, "the first line is in its usual place")
+        XCTAssertGreaterThan(two.text.height, one.text.height * 1.8, "the second line is above it")
+    }
+
     private func assertFillKeepsTheLineAboveTheBottom(live: Bool) async throws {
         let surface = CGSize(width: 600, height: 200)
         let drawn = try await drawnSubtitle("SUBTITLE LINE", live: live, surface: surface, gravity: .resizeAspectFill)
@@ -99,11 +116,13 @@ final class AetherSubtitleOverlayFillLayoutTests: XCTestCase {
     /// lines over it as cues on screen at the same time, and returns the
     /// picture's size with where their text was drawn, in the surface's
     /// points. The cues come from a sidecar, or are handed to the overlay as
-    /// live cues. `cueSettings` are WebVTT cue settings for sidecar cues.
+    /// live cues. `cueSettings` are WebVTT cue settings for sidecar
+    /// cues, and `secondary` a line of a second track.
     private func drawnSubtitle(
         _ lines: String...,
         live: Bool = false,
         cueSettings: String = "",
+        secondary: String? = nil,
         surface: CGSize,
         gravity: AVLayerVideoGravity
     ) async throws -> (pictureSize: CGSize, text: CGRect) {
@@ -138,6 +157,7 @@ final class AetherSubtitleOverlayFillLayoutTests: XCTestCase {
         if live {
             liveCues.cues = lines.map { LiveSubtitleCue(text: $0, startMs: 0, endMs: 10_000) }
         } else {
+            liveCues.secondary = secondary.map { [LiveSubtitleCue(text: $0, startMs: 0, endMs: 10_000)] } ?? []
             let cues = lines.map { "00:00:00.000 --> 00:00:10.000 \(cueSettings)\n\($0)\n\n" }.joined()
             try "WEBVTT\n\n\(cues)".write(to: sidecar, atomically: true, encoding: .utf8)
             let appID = SubtitleTrackIdSpace.makeSidecarTrackId(urlIndex: 3)
@@ -195,6 +215,7 @@ final class AetherSubtitleOverlayFillLayoutTests: XCTestCase {
 @Observable
 private final class LiveCues {
     var cues: [LiveSubtitleCue] = []
+    var secondary: [LiveSubtitleCue] = []
 }
 
 /// The player's surface under its subtitle overlay.
@@ -215,7 +236,7 @@ private struct SurfaceWithSubtitles: View {
                 primaryUsesMovieTimeline: true,
                 secondaryUsesMovieTimeline: true,
                 livePrimaryCues: liveCues.cues,
-                liveSecondaryCues: [],
+                liveSecondaryCues: liveCues.secondary,
                 appearance: .default,
                 subtitleSyncMs: 0
             )

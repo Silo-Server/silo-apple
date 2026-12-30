@@ -46,6 +46,13 @@ struct AetherSubtitleOverlay: View {
         Double(subtitleSyncMs) / 1_000
     }
 
+    /// Two tracks keep apart only in their own slots, so with both on, their
+    /// lines leave the positions they were authored at.
+    private var showsTwoTracks: Bool {
+        (assSubtitles.handlesCurrentTrack || !primary.isEmpty || !livePrimaryCues.isEmpty)
+            && (!secondary.isEmpty || !liveSecondaryCues.isEmpty)
+    }
+
     /// Only embedded cues read the engine clock. Without them, its ticks
     /// would rewrite state that nothing reads.
     private var needsEngineClock: Bool {
@@ -161,7 +168,8 @@ struct AetherSubtitleOverlay: View {
         // the served stream's clock, which may be rebased by a server remux.
         let renderClock = Self.renderClock(movieTime: sourceTime, engineTime: engineTime,
                                           usesMovieTimeline: usesMovieTimeline, delaySeconds: subtitleDelaySeconds)
-        return cursor.active(at: renderClock)
+        let active = cursor.active(at: renderClock)
+        return showsTwoTracks ? active.map(\.withoutPosition) : active
     }
 
     private func activeLiveCues(
@@ -264,14 +272,11 @@ struct AetherSubtitleOverlay: View {
         secondary: Bool,
         bottomClearance: CGFloat
     ) -> some View {
-        let rendered = decoratedText(
-            text, style: style, videoRect: videoRect,
-            alignment: placement?.position == nil ? .center : alignment(for: placement?.alignment)
-        )
+        let anchor = placement?.position == nil ? .center : alignment(for: placement?.alignment)
+        let rendered = decoratedText(text, style: style, videoRect: videoRect, anchor: anchor.horizontal)
 
         return Group {
             if let position = placement?.position {
-                let anchor = alignment(for: placement?.alignment)
                 // The anchor point offers the text no room, and text without
                 // room draws nothing, so the line brings its own width.
                 Color.clear
@@ -315,18 +320,18 @@ struct AetherSubtitleOverlay: View {
     }
 
     /// The share of the picture's width a line anchored at `x` can use before
-    /// it runs over the side. A line anchored close to a side keeps a quarter.
+    /// it runs over the side. A line anchored on a side keeps a tenth.
     private func authoredLineWidth(_ anchor: HorizontalAlignment, at x: CGFloat) -> CGFloat {
         let room = switch anchor {
         case .leading: 1 - x
         case .trailing: x
         default: 2 * min(x, 1 - x)
         }
-        return min(0.86, max(0.25, room))
+        return min(0.86, max(0.1, room))
     }
 
     private func decoratedText(
-        _ text: Text, style: AetherSubtitleRenderStyle, videoRect: CGRect, alignment: Alignment
+        _ text: Text, style: AetherSubtitleRenderStyle, videoRect: CGRect, anchor: HorizontalAlignment
     ) -> some View {
         let scale = playfieldScale(for: videoRect)
         let edgeOffset = max(
@@ -343,7 +348,7 @@ struct AetherSubtitleOverlay: View {
         let windowVerticalPadding = style.windowOpacity > 0 ? max(3, 4 * scale) : 0
 
         return text
-            .multilineTextAlignment(.center)
+            .multilineTextAlignment(anchor == .leading ? .leading : anchor == .trailing ? .trailing : .center)
             .shadow(color: outline, radius: 0, x: edgeOffset, y: edgeOffset)
             .shadow(color: outline, radius: 0, x: -edgeOffset, y: edgeOffset)
             .shadow(color: outline, radius: 0, x: edgeOffset, y: -edgeOffset)
@@ -375,7 +380,7 @@ struct AetherSubtitleOverlay: View {
                     .fill(color(style.windowColor, opacity: style.windowOpacity))
                 }
             }
-            .frame(maxWidth: videoRect.width * 0.86, alignment: alignment)
+            .frame(maxWidth: videoRect.width * 0.86, alignment: Alignment(horizontal: anchor, vertical: .center))
     }
 
     private struct ResolvedPlacement {
@@ -482,7 +487,7 @@ struct AetherSubtitleOverlay: View {
         case 7: return .topLeading
         case 8: return .top
         case 9: return .topTrailing
-        default: return .center
+        default: return .bottom
         }
     }
 
@@ -652,5 +657,13 @@ extension View {
         } else {
             self
         }
+    }
+}
+
+private extension SubtitleCue {
+    /// The same line, left to its track's own slot if it named a position.
+    var withoutPosition: SubtitleCue {
+        guard placement?.position != nil else { return self }
+        return SubtitleCue(id: id, startTime: startTime, endTime: endTime, body: body)
     }
 }
