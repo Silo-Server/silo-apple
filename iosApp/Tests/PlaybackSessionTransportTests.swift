@@ -1,3 +1,4 @@
+import AetherEngine
 import AVFoundation
 import Foundation
 import SwiftUI
@@ -1419,21 +1420,40 @@ final class PlaybackSessionTransportTests: XCTestCase {
 
     /// A title that is all here needs no other path, however little of it is
     /// left. While some is missing, the clock finds the buffer low.
-    @MainActor func testASlowPathIsNotLeftForATitleThatIsAllBuffered() async throws {
+    @MainActor func testASlowOrLostPathIsNotLeftForATitleThatIsAllBuffered() async throws {
+        for action in [PlaybackPlanAction.leaveSlowPath, .replan] {
+            let model = PlayerViewModel()
+            addTeardownBlock { @MainActor in model.cleanup() }
+            try await loadPicture(in: model)
+            let planID = try bindDirectSession(to: model)
+            try await waitUntil("the rest is buffered") { await MainActor.run { model.currentTime + model.bufferedAheadSeconds >= model.duration - 4 } }
+
+            model.handleDirectPlanAction(action, planID: planID)
+            let from = model.currentTime
+            try await waitUntil("plays on") { await MainActor.run { model.currentTime > from + 1 } }
+            XCTAssertFalse(model.isLoading, "\(action)")
+
+            var replans = 0
+            model.replanWillAsk = { replans += 1; throw URLError(.timedOut) }
+            model.duration = 7_200
+            try await waitUntil("leaves the path") { await MainActor.run { replans > 0 } }
+        }
+    }
+
+    /// The gateway's addresses are dead after a reopen, and the path was
+    /// already given up: the plan is not opened on it again.
+    @MainActor func testAReopenLeavesALostPathAtOnce() async throws {
         let model = PlayerViewModel()
         addTeardownBlock { @MainActor in model.cleanup() }
         try await loadPicture(in: model)
         let planID = try bindDirectSession(to: model)
         try await waitUntil("the rest is buffered") { await MainActor.run { model.currentTime + model.bufferedAheadSeconds >= model.duration - 4 } }
-
-        model.handleDirectPlanAction(.leaveSlowPath, planID: planID)
-        let from = model.currentTime
-        try await waitUntil("plays on") { await MainActor.run { model.currentTime > from + 1 } }
-        XCTAssertFalse(model.isLoading)
-
         var replans = 0
         model.replanWillAsk = { replans += 1; throw URLError(.timedOut) }
-        model.duration = 7_200
+
+        model.handleDirectPlanAction(.replan, planID: planID)
+        XCTAssertFalse(model.isLoading)
+        model.handleDirectPlanAction(.reopen, planID: planID)
         try await waitUntil("leaves the path") { await MainActor.run { replans > 0 } }
     }
 
@@ -1573,6 +1593,167 @@ final class PlaybackSessionTransportTests: XCTestCase {
     }
     #endif
 
+    /// The replacement loads where the path was left, so a seek made
+    /// meanwhile has to follow it there. Here it gets no answer and
+    /// reconnects, at the place the viewer chose.
+    @MainActor func testASeekWhileTheLostPathIsLeftIsKept() async throws {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in
+            model.cleanup()
+            ConnectionMonitor.shared.noteServerResponded()
+        }
+        try await loadPicture(in: model)
+        let planID = try bindDirectSession(to: model)
+        model.duration = 7_200
+        var hasFailed = false
+        model.replanWillAsk = {
+            while !hasFailed { try await Task.sleep(for: .milliseconds(10)) }
+            throw URLError(.timedOut)
+        }
+        model.handleDirectPlanAction(.replan, planID: planID)
+        XCTAssertTrue(model.isLoading)
+        model.seekTo(seconds: 1_200)
+        model.seekTo(seconds: 600)
+        // Longer than the filter for ticks from before a seek lasts.
+        for wait in [0, 5.5] {
+            try await Task.sleep(for: .seconds(wait))
+            for tick in [5.0, 700] {
+                model.aetherPlaybackController.clockTicked(tick)
+                await Task.yield()
+                XCTAssertEqual(model.currentTime, 600, "the old stream's clock does not move the timeline, after \(wait) s")
+            }
+        }
+        hasFailed = true
+        try await waitUntil("reconnects") { await MainActor.run { model.isReconnecting } }
+        try await waitUntil("goes on at the seek") { await MainActor.run { model.reconnectCycle.position == 600 } }
+    }
+
+    /// The switch ends while the viewer drags the timeline again. The seek
+    /// that waited runs, and what they choose now still counts.
+    @MainActor func testAWaitingSeekDoesNotEndTheNextScrub() async throws {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in
+            model.cleanup()
+            ConnectionMonitor.shared.noteServerResponded()
+        }
+        try await loadPicture(in: model)
+        let planID = try bindDirectSession(to: model)
+        model.duration = 7_200
+        var hasFailed = false
+        model.replanWillAsk = {
+            while !hasFailed { try await Task.sleep(for: .milliseconds(10)) }
+            throw URLError(.timedOut)
+        }
+        model.handleDirectPlanAction(.replan, planID: planID)
+        model.seekTo(seconds: 600)
+        model.beginScrub(fraction: 0.1)
+        model.updateScrub(fraction: 0.5)
+        hasFailed = true
+        try await waitUntil("the waiting seek runs") { await MainActor.run { model.isReconnecting && model.reconnectCycle.position == 600 } }
+        XCTAssertTrue(model.isScrubbing)
+        model.endScrub()
+        XCTAssertEqual(model.reconnectCycle.position, 3_600)
+    }
+
+    /// The old stream plays on to its end while the switch takes its time.
+    /// The viewer went back, so the title is not finished.
+    @MainActor func testTheOldStreamsEndDoesNotFinishATitleThatWasSoughtBack() async throws {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in
+            model.cleanup()
+            ConnectionMonitor.shared.noteServerResponded()
+        }
+        try await loadPicture(in: model)
+        let planID = try bindDirectSession(to: model)
+        model.duration = 7_200
+        var hasFailed = false
+        model.replanWillAsk = {
+            while !hasFailed { try await Task.sleep(for: .milliseconds(10)) }
+            throw URLError(.timedOut)
+        }
+        model.handleDirectPlanAction(.replan, planID: planID)
+        model.seekTo(seconds: 0)
+        try await waitUntil("the old stream ends", timeout: .seconds(20)) { await MainActor.run { model.aetherPlaybackController.engine.state == .ended } }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertFalse(model.hasReachedEndOfFile)
+        XCTAssertEqual(model.currentTime, 0)
+        hasFailed = true
+        try await waitUntil("reconnects") { await MainActor.run { model.isReconnecting } }
+        XCTAssertEqual(model.reconnectCycle.position, 0, "the reconnect takes the seek")
+    }
+
+    /// A paused player has no clock that would notice the seek.
+    @MainActor func testAPausedSeekPastTheBufferLeavesTheLostPath() async throws {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try await loadPicture(in: model)
+        let planID = try bindDirectSession(to: model)
+        try await waitUntil("the rest is buffered") { await MainActor.run { model.currentTime + model.bufferedAheadSeconds >= model.duration - 4 } }
+        var replans = 0
+        model.replanWillAsk = { replans += 1; throw URLError(.timedOut) }
+        model.aetherPlaybackController.pause()
+        try await waitUntil("pauses") { await MainActor.run { !model.isPlaying } }
+        model.handleDirectPlanAction(.replan, planID: planID)
+        try await Task.sleep(for: .seconds(2))
+        XCTAssertEqual(replans, 0, "a pause does not leave the path")
+
+        model.duration = 7_200
+        let sent = ContinuousClock.now
+        model.seekTo(seconds: 600)
+        try await waitUntil("leaves the path") { await MainActor.run { replans > 0 } }
+        XCTAssertLessThan(sent.duration(to: .now), .seconds(4))
+    }
+
+    /// The engine gave up during the wait, while the timeline shows a seek
+    /// the group has yet to run: the title goes on where it played.
+    @MainActor func testALostSourceIsReplacedWhereTheGroupPlays() async throws {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in
+            model.cleanup()
+            ConnectionMonitor.shared.noteServerResponded()
+        }
+        try await loadPicture(in: model)
+        let planID = try bindDirectSession(to: model)
+        try await waitUntil("the rest is buffered") { await MainActor.run { model.currentTime + model.bufferedAheadSeconds >= model.duration - 4 } }
+        model.replanWillAsk = { throw URLError(.timedOut) }
+        model.handleDirectPlanAction(.replan, planID: planID)
+        XCTAssertFalse(model.isLoading)
+        model.duration = 7_200
+        model.sendGroupTransport = { _, _ in true }
+        model.seekTo(seconds: 600)
+        model.handleAetherFailure(PlaybackErrorInfo(kind: .vodSourceFailed, message: "Source read failed"))
+        try await waitUntil("reconnects") { await MainActor.run { model.isReconnecting } }
+        XCTAssertLessThan(model.reconnectCycle.position, 60)
+    }
+
+    /// The timeline on the TV pauses while the viewer picks a place. Playing
+    /// on from there is their command, also when the switch gets no answer.
+    @MainActor func testAScrubThatResumesWhileTheLostPathIsLeftPlaysOn() async throws {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in
+            model.cleanup()
+            ConnectionMonitor.shared.noteServerResponded()
+        }
+        try await loadPicture(in: model)
+        let planID = try bindDirectSession(to: model)
+        model.duration = 7_200
+        model.aetherPlaybackController.pause()
+        var hasFailed = false
+        model.replanWillAsk = {
+            while !hasFailed { try await Task.sleep(for: .milliseconds(10)) }
+            throw URLError(.timedOut)
+        }
+        model.handleDirectPlanAction(.replan, planID: planID)
+        XCTAssertTrue(model.isLoading)
+        model.beginScrub(fraction: 0.01)
+        model.updateScrub(fraction: 0.05)
+        model.endScrub(resumePlayback: true)
+        hasFailed = true
+        try await waitUntil("reconnects") { await MainActor.run { model.isReconnecting } }
+        XCTAssertTrue(model.isMeantToPlay)
+        XCTAssertEqual(model.reconnectCycle.position, 360)
+    }
+
     /// The timeline shows a group's seek before the group runs it, which can
     /// take longer than a skip. The engine still plays where it was, and a
     /// replan from the target would leave the group.
@@ -1606,6 +1787,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
             prepared.route = PlaybackPlanRoute(id: UUID(), planID: prepared.plan.planId, usesGateway: true,
                                                mediaTransport: .direct, requiresHTTP11: false)
             try bindRemoteSession(to: model, plan: prepared)
+            model.duration = 7_200 // Not all buffered: the lost path is left at once.
             let devices = try await startRemote(h, groupRoster(0))
             devices.attach(model, start: nil)
             try await waitUntil("follows") { await MainActor.run { devices.followsAnyone } }

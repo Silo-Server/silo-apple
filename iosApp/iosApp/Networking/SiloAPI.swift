@@ -27,13 +27,10 @@ actor SiloAPI {
     private let imageSizeCapability: ImageSizeCapability?
     /// Test seam for row sizes; production reads `SectionItemLimitSupport.shared`.
     private let sectionItemLimitSupport: SectionItemLimitSupport?
-    /// Per server (`RefreshAccountIdentity.serverId`), the title-page
-    /// features it advertised (`box_sets`, `item_collections`), so title
-    /// pages do not reread the search capabilities on every visit. Only a
-    /// yes is kept: a server upgraded while the app runs shows its rows on
-    /// the next title page.
+    /// Keep only the features each server advertised. A server upgraded
+    /// while the app runs can offer a new feature on the next title page.
     private var advertisedFeatures: [String: Set<KeyPath<CatalogSearchFeatures, Bool>>] = [:]
-    private static let titlePageFeatures: [KeyPath<CatalogSearchFeatures, Bool>] = [\.boxSets, \.itemCollections]
+    private static let titlePageFeatures: [KeyPath<CatalogSearchFeatures, Bool>] = [\.boxSets, \.itemCollections, \.itemsBatch]
 
     init(
         http: HTTPClient = .shared,
@@ -262,11 +259,13 @@ actor SiloAPI {
     /// first page. A changed owner throws instead of returning their cards.
     /// When the server rejects the cursor because the list changed, this
     /// reads a fresh first page for the same owner and query instead, marked
-    /// `startsOver`, so the caller never resends a dead cursor.
-    func nextCatalogPage(_ continuation: APIv2CatalogContinuation) async throws -> CatalogListPage {
+    /// `startsOver`, so the caller never resends a dead cursor. Passing
+    /// `skipTotal` skips a count on this page only, never on a restart.
+    func nextCatalogPage(_ continuation: APIv2CatalogContinuation,
+                         skipTotal: Bool = false) async throws -> CatalogListPage {
         let page: CatalogListPage
         do {
-            page = CatalogListPage(try await apiV2Client.nextCatalogPage(continuation))
+            page = CatalogListPage(try await apiV2Client.nextCatalogPage(continuation, skipTotal: skipTotal))
         } catch where APIv2Error.isCatalogRestart(error) {
             page = CatalogListPage(try await apiV2Client.catalogPage(
                 query: continuation.query, operation: continuation.operation, auth: continuation.auth
@@ -524,7 +523,7 @@ actor SiloAPI {
     /// A title-page search capability of `auth`'s server, read with that
     /// same auth so a server switch mid-read cannot file one server's answer
     /// under another. Every feature the read says yes to is kept, so a later
-    /// check for the other feature on that server needs no read.
+    /// check for another feature on that server needs no read.
     private func serverAdvertises(
         _ feature: KeyPath<CatalogSearchFeatures, Bool>,
         auth: CapturedOrdinaryRequestAuth
@@ -535,6 +534,36 @@ actor SiloAPI {
         try await requireCurrentOwner(auth)
         advertisedFeatures[serverId, default: []].formUnion(Self.titlePageFeatures.filter { features[keyPath: $0] })
         return features[keyPath: feature]
+    }
+
+    /// A server that cannot answer the check (405, or 501 when its search
+    /// index cannot be paged) has the individual reads.
+    func supportsCatalogItemsBatch(auth: CapturedOrdinaryRequestAuth) async throws -> Bool {
+        do {
+            return try await serverAdvertises(\.itemsBatch, auth: auth)
+        } catch APIv2Error.httpStatus(let status) where [405, 501].contains(status) {
+            return false
+        } catch APIv2Error.problem(let problem) where [405, 501].contains(problem.status) {
+            return false
+        }
+    }
+
+    /// A server downgraded since discovery can match the single-item GET
+    /// route and reject the POST with 405. Forget only this feature and let
+    /// the caller use the individual reads. Other failures stay failures.
+    func batchMemberships(ids: [String], auth: CapturedOrdinaryRequestAuth) async throws -> [String: APIv2CatalogMembership]? {
+        do {
+            return try await apiV2Client.catalogMemberships(ids: ids, auth: auth)
+        } catch let error as APIv2Error {
+            switch error {
+            case .httpStatus(404), .httpStatus(405), .serverUpdateRequired: break
+            case .problem(let problem) where [404, 405].contains(problem.status): break
+            default: throw error
+            }
+            try await requireCurrentOwner(auth)
+            advertisedFeatures[auth.account.serverId]?.remove(\.itemsBatch)
+            return nil
+        }
     }
 
     /// The collections holding the movie or series `contentId` for the
