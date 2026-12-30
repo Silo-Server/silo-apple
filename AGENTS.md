@@ -1,4 +1,4 @@
-# Silo Apple
+# Auger for Apple TV
 
 SwiftUI code lives in `iosApp/iosApp/`, tests in `iosApp/Tests/` and Top Shelf
 in `iosApp/TopShelf/`. Keep changes scoped to the task. Check the server
@@ -12,9 +12,13 @@ Check [coordination requirements](CONTRIBUTING.md#before-you-start) for
 shared contracts and large refactors.
 
 Edit `iosApp/project.yml` and run `cd iosApp && xcodegen generate` after
-target, source layout or signing changes. This fork uses its own bundle IDs and keychain
-groups, which must agree across app and Top Shelf. Keep local signing overrides, keys, team identifiers and Match
-URLs out of git.
+target, source layout or signing changes. Bundle IDs, the app group and the
+keychain group must agree across the app, Top Shelf and `SharedStorage`. Keep
+local signing overrides, keys, team identifiers and Match URLs out of git.
+
+This is a fork that keeps merging Silo Apple. The app is Auger and the server
+is Silo. Leave upstream names in code alone and keep edits to upstream files
+small. Text follows [the branding step](docs/i18n.md).
 
 On a Mac, follow the [Xcode instructions](CONTRIBUTING.md#validate-your-change).
 From Linux, use [mac-builder](docs/mac-builder.md).
@@ -35,7 +39,7 @@ changes. Repeat checks when code changes, a check fails or a risk remains.
 
 ## Cross-client parity
 
-For behavior users notice, check Apple, Android, Roku and Web. Record gaps
+For behavior users notice, check Auger-Tizen and Silo's Apple app. Record gaps
 [in the PR](CONTRIBUTING.md#cross-client-parity).
 Before changing a visible surface, check [device coverage](CONTRIBUTING.md#show-visible-changes)
 so you can capture the original behavior.
@@ -43,5 +47,5 @@ so you can capture the original behavior.
 ## Pull requests
 
 For an authorized PR, follow [submission](CONTRIBUTING.md#open-the-pull-request)
-and the [template](.github/PULL_REQUEST_TEMPLATE.md), including AI disclosure.
+and the [template](.github/PULL_REQUEST_TEMPLATE.md).
 Keep private data and PR media out of git.

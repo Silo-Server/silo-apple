@@ -1,6 +1,6 @@
 # Third-Party Notices and Media Binary Provenance
 
-This file describes third-party code shipped by the installable Silo Apple
+This file describes third-party code shipped by the installable Auger
 applications. Build and release tools that do not ship in an application
 bundle are outside its scope. Complete license texts are committed under
 `iosApp/Resources/OpenSourceLicenses/`. The shared resource source configures
