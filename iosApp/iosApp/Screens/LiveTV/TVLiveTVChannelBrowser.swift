@@ -347,11 +347,11 @@ struct LiveTVChannelBrowser: View {
             icon(.scope(.all), isOn: !isSearching && scope == .all)
             if !store.collections.isEmpty {
                 separator
-                icon(.everyCollection, isOn: !isSearching && store.filter.collectionID != nil)
+                icon(.everyCollection, isOn: !isSearching && !showsRecent && store.filter.collectionID != nil)
             }
             if !groups.isEmpty {
                 separator
-                icon(.everyGroup, isOn: !isSearching && store.listing.group != nil)
+                icon(.everyGroup, isOn: !isSearching && !showsRecent && store.listing.group != nil)
             }
             Spacer(minLength: 0)
         }
@@ -651,6 +651,12 @@ struct LiveTVChannelBrowser: View {
             .task(id: hasListGeometry && !positioned ? entryID : nil) {
                 guard hasListGeometry, !positioned, let entryID else { return }
                 proxy.scrollTo(entryID, anchor: .center)
+            }
+            // Rows that come in above leave the scroll position alone. From the row
+            // that was the first, Up has to see the one before it.
+            .onChange(of: items.first?.id) { old, _ in
+                guard case .channel(let id) = focused, id == old else { return }
+                withAnimation(.easeOut(duration: SiloTheme.fastDuration)) { proxy.scrollTo(id, anchor: .center) }
             }
             // A read of the rows below keeps one for the rows above from going out.
             .onChange(of: store.loadingMore) { _, _ in

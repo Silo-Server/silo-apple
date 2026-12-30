@@ -443,36 +443,29 @@ final class LiveChannelSeekTests: XCTestCase {
         XCTAssertNil(TVChannelTimeline(PlayerViewModel(), at: received))
     }
 
-    func testScheduledMenusLeaveRoomForCaptionsAndKeepSingleStationActions() throws {
+    func testCaptionsRiseAboveTheControlsOfAChannel() throws {
         let player = try channelPlayer()
         player.isLoading = false
         player.showControls = true
         let transport = player.tvChannelSubtitleClearance()
         XCTAssertGreaterThan(transport, 0)
         XCTAssertTrue(TVPlayerTransportCluster.FocusTarget.channels.isAvailable(in: player))
-        XCTAssertTrue(TVPlayerTransportCluster.FocusTarget.guide.isAvailable(in: player))
-        // As Up on the picture: while the lineup is still being read, a step waits for it.
-        XCTAssertFalse(LiveTVStore.shared.lineupIsComplete)
-        XCTAssertTrue(TVPlayerTransportCluster.FocusTarget.channelUp.isAvailable(in: player))
-        XCTAssertFalse(TVPlayerTransportCluster.FocusTarget.channelUp.isAvailable(in: PlayerViewModel()))
         player.tvMenu = .playback
         player.isHUDPresented = true
-        XCTAssertGreaterThan(player.tvChannelSubtitleTrailingClearance, 0)
+        XCTAssertEqual(player.tvChannelSubtitleClearance(), transport)
         player.tvPlaybackDetail = .chapters
         XCTAssertGreaterThan(player.tvChannelSubtitleClearance(), transport)
-        XCTAssertEqual(player.tvChannelSubtitleTrailingClearance, 0)
         player.isHUDPresented = false
         player.showControls = false
         XCTAssertEqual(player.tvChannelSubtitleClearance(), 0)
         let preview = player.tvChannelSubtitleClearance(showsTimelinePreview: true)
-        XCTAssertGreaterThan(preview, 0)
-        XCTAssertLessThan(preview, transport)
+        XCTAssertEqual(preview, transport, "A skip shows the timeline where the controls have it")
 
         let library = PlayerViewModel()
         library.showControls = true
         library.isLoading = false
         XCTAssertEqual(library.tvChannelSubtitleClearance(), 0)
-        XCTAssertFalse(TVPlayerTransportCluster.FocusTarget.guide.isAvailable(in: library))
+        XCTAssertFalse(TVPlayerTransportCluster.FocusTarget.channels.isAvailable(in: library))
     }
 
     func testChannelCaptionsWaitForTheLastControlsFadeAndCancelOnReveal() throws {

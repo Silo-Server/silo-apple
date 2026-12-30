@@ -1345,14 +1345,6 @@ private struct PlayerSubtitleLayer: View {
         #endif
     }
 
-    private var channelSubtitleTrailingClearance: CGFloat {
-        #if os(tvOS)
-        showsPlayerControls ? viewModel.tvChannelSubtitleTrailingClearance : 0
-        #else
-        0
-        #endif
-    }
-
     var body: some View {
         AetherSubtitleOverlay(
             engine: viewModel.aetherEngine,
@@ -1370,8 +1362,7 @@ private struct PlayerSubtitleLayer: View {
             appearance: viewModel.settings.effectiveSubtitleAppearance,
             subtitleSyncMs: viewModel.settings.subtitleSyncMs,
             brightnessPercent: viewModel.activeSubtitleBrightness,
-            bottomObstruction: channelSubtitleClearance,
-            trailingObstruction: channelSubtitleTrailingClearance
+            bottomObstruction: channelSubtitleClearance
         )
     }
 }

@@ -140,6 +140,23 @@ struct TVPlayerSleepCapsule: View {
     }
 }
 
+/// Says why the picture stands still once the controls are hidden.
+struct TVPlayerPausedCapsule: View {
+    var body: some View {
+        Label(AppLanguage.string(.playerStatsPhasePaused), systemImage: "pause.fill")
+            .font(.system(size: 25, weight: .semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 11)
+            .siloPlayerGlass(in: Capsule())
+            .padding(.horizontal, TVPlayerMetrics.margin)
+            .padding(.top, TVPlayerMetrics.top)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+    }
+}
+
 /// A button of the player's row: a capsule with its icon and name. A bare
 /// focusable view, because a button style of tvOS draws a surface of its own.
 struct TVPlayerButton<Focus: Hashable>: View {

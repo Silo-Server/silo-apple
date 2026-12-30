@@ -84,6 +84,10 @@ struct TVPlayerControls: View {
                 timelinePreviewOverlay
                     .transition(.opacity)
             }
+            if !viewModel.showControls, !viewModel.offersPause, !viewModel.isLoading, !viewModel.isScrubbing,
+               !viewModel.isBuffering, !channelsPresented {
+                TVPlayerPausedCapsule()
+            }
             if viewModel.showControls {
                 idleOverlay
                     .disabled(isHUDPresented || channelsPresented)
@@ -763,9 +767,6 @@ extension PlayerViewModel {
         if isHUDPresented && tvPlaybackDetail == .chapters { return 580 }
         return isScrubbing && scrubPreviewImage != nil ? TVPlayerMetrics.dockHeight + 260 : TVPlayerMetrics.dockHeight
     }
-
-    /// A menu can stand anywhere over the buttons, so subtitles keep the full width.
-    var tvChannelSubtitleTrailingClearance: CGFloat { 0 }
 
     /// What reaches the screen, in a row each. The exact figures are in Stats.
     func playingFacts(locale: Locale) -> [TVPlayerFact] {

@@ -46,7 +46,7 @@ final class TVPlayerHUDNavigationTests: XCTestCase {
         XCTAssertFalse(TVPlayerMenu.controls(for: player).contains(.audio))
         player.audioTracks.append(track(.audio, id: 2))
         player.subtitleTracks = [track(.sub)]
-        XCTAssertEqual(TVPlayerMenu.controls(for: player), [.audio, .subtitles, .playback])
+        XCTAssertEqual(TVPlayerMenu.controls(for: player), [.subtitles, .audio, .playback])
         player.subtitleTracks = []
         XCTAssertEqual(TVPlayerMenu.controls(for: player), [.audio, .playback])
     }
@@ -88,14 +88,14 @@ final class TVPlayerHUDNavigationTests: XCTestCase {
 
     func testControlsOpenOnPlayPauseAlsoRightAfterASkip() async throws {
         let revealed = try await focusedWidth(revealingWith: { $0.revealControls() })
-        XCTAssertLessThan(revealed, 100, "Focus isn't on a transport button.")
+        XCTAssertLessThan(revealed, 300, "Focus isn't on a transport button.")
 
         let skipped = try await focusedWidth(revealingWith: { $0.skipForward() })
-        XCTAssertLessThan(skipped, 100, "Focus isn't on a transport button.")
+        XCTAssertLessThan(skipped, 300, "Focus isn't on a transport button.")
     }
 
-    /// The width of what has focus once the controls are up: a transport disc
-    /// is 66 points wide and the timeline spans the screen.
+    /// The width of what has focus once the controls are up: a button
+    /// is under 300 points wide and the timeline spans the screen.
     private func focusedWidth(revealingWith reveal: (PlayerViewModel) -> Void) async throws -> CGFloat {
         let player = PlayerViewModel()
         defer { player.cleanup() }

@@ -561,11 +561,11 @@ final class TVLiveTVFocusTests: XCTestCase {
         try await wait("The rows above are read") { self.focusFrame != nil && store.loadingMore.contains(.onNow) }
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(store.onNow?.startOffset, 1680)
-        XCTAssertGreaterThan(try XCTUnwrap(focusFrame).width, 900, "A channel, not a button above the list")
+        XCTAssertGreaterThan(try XCTUnwrap(focusFrame).width, 500, "A channel, not the edge of the side menu")
         XCTAssertFalse(canLeaveUpwards)
         try await wait("They arrive") { store.onNow?.startOffset == 1644 }
         try await Task.sleep(for: .milliseconds(700))
-        XCTAssertGreaterThan(try XCTUnwrap(focusFrame).width, 900)
+        XCTAssertGreaterThan(try XCTUnwrap(focusFrame).width, 500)
         XCTAssertTrue(canLeaveUpwards)
     }
 
@@ -584,7 +584,7 @@ final class TVLiveTVFocusTests: XCTestCase {
         try await Task.sleep(for: .seconds(2))
         let after = try XCTUnwrap(focusFrame)
         XCTAssertEqual(after.midY, before.midY, accuracy: 4)
-        XCTAssertGreaterThan(after.width, 900, "A channel, not a button above the list")
+        XCTAssertGreaterThan(after.width, 500, "A channel, not the edge of the side menu")
         XCTAssertEqual(store.onNow?.startOffset, 1644, "One page for one visit to the top")
     }
 

@@ -1062,6 +1062,9 @@ struct LiveTVStreamView: View {
             }
         }
         #if os(tvOS)
+        .overlay {
+            if !controls, !drawer, stream.paused, stream.phase == .playing { TVPlayerPausedCapsule() }
+        }
         .task(id: stream.lastItem) { await followCaptions() }
         #endif
         .modifier(channelsLayout)
