@@ -1,0 +1,475 @@
+#!/usr/bin/env python3
+"""Apply Auger branding to the generated Apple string catalogs.
+
+The upstream catalog is generated outside this repository. This script is the
+small, repeatable fork step that runs after an upstream sync and changes only
+JSON value tokens, preserving every other byte in the generated files.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+from typing import Any
+
+APP_NAME = "Auger"
+UPSTREAM_NAME = "Silo"
+APP_NAME_KEYS = {
+    "account.error.diagnosticsCleanupFailed",
+    "account.error.removeServerFailed",
+    "account.error.signOutRefused",
+    "collections.error.unconfirmedChange",
+    "collections.error.unconfirmedCreate",
+    "curation.endTranslation",
+    "curation.locksManagerFooter",
+    "curation.replaceMessage",
+    "curation.resetAlertMessage",
+    "curation.stillRunning",
+    "diagnostics.consent.chooseDescription",
+    "diagnostics.destination.hosted",
+    "diagnostics.destination.hostedDefaultDescription",
+    "diagnostics.disclosure.hosted",
+    "diagnostics.hostedDisclosure",
+    "diagnostics.notice.keptRetry",
+    "diagnostics.notice.receivedValidating",
+    "diagnostics.prompt.crashedCountHosted",
+    "diagnostics.prompt.crashedCountSelfHosted",
+    "diagnostics.prompt.crashedHosted",
+    "diagnostics.prompt.crashedSelfHosted",
+    "diagnostics.prompt.manualCount",
+    "diagnostics.prompt.manualOne",
+    "diagnostics.prompt.mixedCount",
+    "diagnostics.prompt.notRespondingCountHosted",
+    "diagnostics.prompt.notRespondingCountSelfHosted",
+    "diagnostics.prompt.notRespondingHosted",
+    "diagnostics.prompt.notRespondingSelfHosted",
+    "diagnostics.prompt.type.notResponding",
+    "diagnostics.prompt.uncleanShutdownCountHosted",
+    "diagnostics.prompt.uncleanShutdownCountSelfHosted",
+    "diagnostics.prompt.uncleanShutdownHosted",
+    "diagnostics.prompt.uncleanShutdownSelfHosted",
+    "diagnostics.turnOff.hostedMessage",
+    "diagnostics.turnOff.hostedMessageTv",
+    "downloads.device.storageHelp",
+    "downloads.device.storageHelpReserve",
+    "downloads.error.monitoringUncertain",
+    "downloads.error.registrationUncertain",
+    "downloads.large.sizeKeepsFree",
+    "downloads.large.upToKeepsFree",
+    "downloads.manager.backgroundFootnote",
+    "downloads.settings.heldProgressFooter",
+    "downloads.settings.oldVersion",
+    "downloads.settings.otherDataFooter",
+    "errors.apple.servers.persistenceFailed",
+    "errors.apple.subtitles.jobOutcomeUnknown",
+    "errors.apple.subtitles.jobUnresolved",
+    "firstRun.tour.error.unsupportedSetting",
+    "newProfile.unconfirmed.body",
+    "pairing.error.updateBoth",
+    "pairing.summary.updateRequired",
+    "personalState.held.message",
+    "pin.error.missingProof",
+    "player.aiTranslate.explainer",
+    "player.aiTranslate.explainerShort",
+    "player.error.connectionLost",
+    "player.error.couldNotStart",
+    "player.error.couldNotStartRetry",
+    "player.subtitleSync.failureNoAudio",
+    "player.subtitleTools.lostTrack",
+    "profiles.edit.allowancesError",
+    "profiles.edit.photoError",
+    "profiles.edit.photoUnconfirmed",
+    "profiles.edit.unconfirmed",
+    "profiles.error.createUnfinished",
+    "profiles.error.passwordReset",
+    "profiles.error.rememberFailed",
+    "profiles.rememberOffer.bodyAppleTv",
+    "search.initial",
+    "settings.appLanguage.footer",
+    "settings.appLanguage.unshippedFooter",
+    "settings.bufferingQuality.description",
+    "settings.general.pairingSeparate",
+    "settings.general.pairingSeparateAskEveryTime",
+    "settings.general.pairingShared",
+    "settings.general.pairingSharedAskEveryTime",
+    "settings.general.posterSyncUpgradeTv",
+    "settings.overview.acknowledgementsSubtitle",
+    "settings.overview.privacyPolicySubtitle",
+    "settings.overview.sourceCodeSubtitle",
+    "settings.overview.versionSubtitle",
+    "settings.profileLaunch.afterOneHour.detail",
+    "settings.profileLaunch.afterTwelveHours.detail",
+    "settings.profileLaunch.askEveryLaunch.detail",
+    "settingsManifest.playback.audio_language.description",
+    "settingsManifest.playback.auto_skip_intro.description",
+    "settingsManifest.playback.auto_skip_recap.description",
+    "settingsManifest.playback.buffering_quality_mode.description",
+    "settingsManifest.playback.intro_skip_mode.description",
+    "settingsManifest.playback.max_bitrate_kbps.description",
+    "settingsManifest.playback.preferred_quality.description",
+    "settingsManifest.playback.show_marker_source.description",
+    "settingsManifest.playback.subtitle_language.description",
+    "settingsManifest.playback.subtitle_mode.description",
+    "settingsManifest.player.passout_threshold.description",
+    "settingsManifest.subtitle.matches_device.description",
+    "settingsManifest.ui.theme.description",
+    "setup.recovery.error.forgetFailed",
+    "setup.recovery.stillAppUpdate",
+    "setup.recovery.titleAppUpdate",
+    "shell.mediaActions.add",
+    "shell.mediaActions.ambiguous",
+    "shell.mediaActions.captions",
+    "shell.mediaActions.download",
+    "shell.mediaActions.downloadGap",
+    "shell.mediaActions.locked",
+    "shell.mediaActions.party",
+    "shell.mediaActions.partyDescription",
+    "shell.mediaActions.play",
+    "shell.mediaActions.remove",
+    "shell.mediaActions.selectionFailed",
+    "shell.mediaActions.skip",
+    "shell.mediaActions.titleDescription",
+    "shell.mediaActions.unavailable",
+    "shell.mediaActions.unconfirmed",
+    "shell.searchIntent.description",
+    "shell.searchIntent.title",
+    "shell.splash.loading",
+    "signIn.passwordChange.unconfirmedLead",
+    "subtitleSearch.pickLanguageNote",
+    "subtitleSearch.unconfirmed",
+    "tv.live.refused.unavailable.gaveUp",
+    "tv.live.refused.unreachable.gaveUp",
+    "tvPairing.failedPhoneUpdateAppleTv",
+    "tvSignIn.nearbyHint",
+    "tvSignIn.signOut.localFailed",
+    "update.appRequired",
+    "update.serverRequired",
+    "watchParty.invite.shareMessage",
+    "watchParty.invite.shareSubject",
+}
+
+KEEP_SILO_KEYS = {
+    "accounts.addServerDetail.appleTv",
+    "accounts.addServerDetail.ipad",
+    "accounts.addServerDetail.iphone",
+    "accounts.addServerDetail.mac",
+    "cast.picker.remoteControl",
+    "cast.picker.searching",
+    "cast.picker.updateTv",
+    "cast.remote.error.lostRoku",
+    "cast.standby.active",
+    "detail.remoteControl",
+    "diagnostics.destination.currentServer",
+    "diagnostics.destination.myServer",
+    "diagnostics.disclosure.selfHosted",
+    "errors.apple.playback.controlUnavailable",
+    "player.seekInterval.serverUpgrade",
+    "remote.controlMode",
+    "remote.error.pairingRefused",
+    "remote.error.requiresPairing",
+    "remote.error.unreachableRoku",
+    "remote.error.updateTv",
+    "remote.picker.noneFoundHint",
+    "remote.picker.rokuMissing",
+    "remote.reconnect.rokuHint",
+    "servers.manage.body",
+    "servers.remove.failedToast",
+    "servers.rename.saveFailed",
+    "settings.about.openSourceFooter",
+    "settings.about.trademarkNotice",
+    "settings.blurb.diagnostics",
+    "settings.blurb.serverAppleTv",
+    "settings.general.pairedProfile",
+    "settings.privacyPolicy.scanPrompt",
+    "settings.profilePrefs.serverUpgrade",
+    "settings.signIn.connectFooter.browser",
+    "settings.signIn.connectFooter.directory",
+    "settings.signIn.connectFooter.network",
+    "settings.signIn.connectFooter.networkKeepsPassword",
+    "settings.signIn.connectFooter.networkOwner",
+    "settings.signIn.connectFooter.networkOwnerKeepsPassword",
+    "settings.signIn.disconnectMessage",
+    "settings.signIn.disconnectMessageAllowed",
+    "settings.signIn.enterSiloPassword",
+    "settings.signIn.noLocalPasswordAdministrator",
+    "settings.signIn.siloPassword",
+    "settings.signIn.wrongSiloPassword",
+    "setup.advanced.hint",
+    "setup.body",
+    "setup.error.httpsOnly",
+    "setup.error.jellyfinCompat",
+    "setup.error.unreachable",
+    "setup.recovery.leadNotRecognized",
+    "setup.recovery.stillNotRecognized",
+    "setup.step.open",
+    "setup.tv.headline",
+    "signIn.passwordChange.error.noSiloPassword",
+    "siloSync.accountAdded",
+    "siloSync.addLoginAction",
+    "siloSync.addLoginQuestion",
+    "siloSync.addedLogin",
+    "siloSync.addingLogin",
+    "siloSync.appAccessSummary",
+    "siloSync.backupOn",
+    "siloSync.code.secure",
+    "siloSync.code.sync",
+    "siloSync.code.useAccess",
+    "siloSync.existing",
+    "siloSync.kitCheckPending",
+    "siloSync.kitInstructions",
+    "siloSync.manage.addressSignIn",
+    "siloSync.manage.hosted",
+    "siloSync.manage.privacy",
+    "siloSync.manage.removeScope",
+    "siloSync.matchComplete",
+    "siloSync.matchEmpty",
+    "siloSync.matchIntro",
+    "siloSync.pagePasskeyHint",
+    "siloSync.passkeyLimit",
+    "siloSync.passkeyRefresh",
+    "siloSync.passkeyRemovalFailed",
+    "siloSync.previousSetup",
+    "siloSync.receivePrompt",
+    "siloSync.restoreLaterHelp",
+    "siloSync.restoreLocalHelp",
+    "siloSync.reviewDeviceTitle",
+    "siloSync.setupMac",
+    "siloSync.setupPrivacy",
+    "siloSync.signInWithSync",
+    "siloSync.sharing.saved",
+    "siloSync.sharing.solo",
+    "siloSync.sharing.unavailable",
+    "siloSync.showQR",
+    "siloSync.stop",
+    "siloSync.storageError",
+    "siloSync.title",
+    "siloSync.turnOnSync",
+    "siloSync.tvCodeUnavailable",
+    "siloSync.tvSetupHelp",
+    "siloSync.unlock",
+    "siloSync.unsupported",
+    "siloSync.verifyPasskeyHelp",
+    "siloSync.welcomeTitle",
+    "watchParty.invite.body",
+    "web.issues.report.descriptionTracker",
+}
+
+CATALOG = Path("iosApp/iosApp/Localizable.xcstrings")
+INFO_PLIST_CATALOGS = (
+    Path("iosApp/InfoPlist/iOS/InfoPlist.xcstrings"),
+    Path("iosApp/InfoPlist/tvOS/InfoPlist.xcstrings"),
+    Path("iosApp/InfoPlist/macOS/InfoPlist.xcstrings"),
+)
+LOCAL_NETWORK_KEY = "NSLocalNetworkUsageDescription"
+VALUE_TOKEN = re.compile(r'"value"\s*:\s*')
+
+
+def values(node: Any):
+    if isinstance(node, dict):
+        unit = node.get("stringUnit")
+        if isinstance(unit, dict) and isinstance(unit.get("value"), str):
+            yield unit["value"]
+        for child in node.values():
+            yield from values(child)
+    elif isinstance(node, list):
+        for child in node:
+            yield from values(child)
+
+
+def english_values(entry: dict[str, Any]) -> list[str]:
+    localizations = entry.get("localizations", {})
+    return list(values(localizations.get("en", {})))
+
+
+def classify_catalog(data: dict[str, Any]) -> None:
+    strings = data.get("strings")
+    if not isinstance(strings, dict):
+        raise ValueError("catalog has no strings object")
+    named = {
+        key for key, entry in strings.items()
+        if isinstance(entry, dict) and any(UPSTREAM_NAME in text for text in english_values(entry))
+    }
+    classified = APP_NAME_KEYS | KEEP_SILO_KEYS
+    missing = sorted(classified - set(strings))
+    if missing:
+        raise ValueError("classified key missing from catalog: " + ", ".join(missing))
+    vanished = sorted(
+        key
+        for key in classified
+        if key in strings
+        and not any(UPSTREAM_NAME in text for text in english_values(strings[key]))
+        and (key in KEEP_SILO_KEYS or not any(APP_NAME in text for text in english_values(strings[key])))
+    )
+    if vanished:
+        raise ValueError("classified key no longer names Silo in English: " + ", ".join(vanished))
+    unclassified = sorted(named - classified)
+    if unclassified:
+        raise ValueError("unclassified English Silo entry: " + ", ".join(unclassified))
+
+
+def json_string_end(text: str, start: int) -> int:
+    escaped = False
+    for index in range(start + 1, len(text)):
+        char = text[index]
+        if escaped:
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif char == '"':
+            return index + 1
+    raise ValueError("unterminated JSON string")
+
+
+def object_end(text: str, start: int) -> int:
+    depth = 0
+    in_string = False
+    escaped = False
+    for index in range(start, len(text)):
+        char = text[index]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return index + 1
+    raise ValueError("unterminated JSON object")
+
+
+def entry_ranges(text: str) -> dict[str, tuple[int, int]]:
+    matches = list(re.finditer(r'(?m)^    "((?:[^"\\]|\\.)+)"\s*:\s*\{', text))
+    ranges = {}
+    for match in matches:
+        key = json.loads('"' + match.group(1) + '"')
+        ranges[key] = (match.start(), object_end(text, match.end() - 1))
+    return ranges
+
+
+def value_tokens(text: str, start: int, end: int) -> list[tuple[int, int, str]]:
+    tokens = []
+    for match in VALUE_TOKEN.finditer(text, start, end):
+        value_start = match.end()
+        while value_start < end and text[value_start].isspace():
+            value_start += 1
+        if value_start >= end or text[value_start] != '"':
+            continue
+        value_end = json_string_end(text, value_start)
+        tokens.append((value_start, value_end, json.loads(text[value_start:value_end])))
+    return tokens
+
+
+def replace_app_names(text: str) -> str:
+    return text.replace(UPSTREAM_NAME, APP_NAME)
+
+
+def replace_mixed_local_network(text: str, path: Path) -> str:
+    occurrences = [match.start() for match in re.finditer(re.escape(UPSTREAM_NAME), text)]
+    if not occurrences:
+        return text
+    if len(occurrences) == 1 and APP_NAME in text:
+        return text
+    if len(occurrences) == 2:
+        app_indexes = {0}
+    elif len(occurrences) == 3:
+        app_indexes = {0, 2}
+    else:
+        raise ValueError(f"{path}: expected two or three Silo names in {LOCAL_NETWORK_KEY}, found {len(occurrences)}")
+    result = []
+    cursor = 0
+    for occurrence_index, start in enumerate(occurrences):
+        result.append(text[cursor:start])
+        result.append(APP_NAME if occurrence_index in app_indexes else UPSTREAM_NAME)
+        cursor = start + len(UPSTREAM_NAME)
+    result.append(text[cursor:])
+    return "".join(result)
+
+
+def transform(path: Path, original: str) -> str:
+    data = json.loads(original)
+    if path == CATALOG:
+        classify_catalog(data)
+    ranges = entry_ranges(original)
+    replacements: list[tuple[int, int, str]] = []
+    if path == CATALOG:
+        keys = APP_NAME_KEYS
+    else:
+        keys = set(ranges) - {LOCAL_NETWORK_KEY}
+    for key in keys:
+        if key not in ranges:
+            continue
+        start, end = ranges[key]
+        for value_start, value_end, value in value_tokens(original, start, end):
+            new_value = replace_app_names(value)
+            if new_value != value:
+                replacements.append((value_start, value_end, json.dumps(new_value, ensure_ascii=False)))
+    if path in INFO_PLIST_CATALOGS and LOCAL_NETWORK_KEY in ranges:
+        start, end = ranges[LOCAL_NETWORK_KEY]
+        for value_start, value_end, value in value_tokens(original, start, end):
+            new_value = replace_mixed_local_network(value, path)
+            if new_value != value:
+                replacements.append((value_start, value_end, json.dumps(new_value, ensure_ascii=False)))
+    for value_start, value_end, replacement in sorted(replacements, reverse=True):
+        original = original[:value_start] + replacement + original[value_end:]
+    return original
+
+
+def raw_plist_value(path: Path, key: str) -> str | None:
+    text = path.read_text()
+    match = re.search(rf"<key>{re.escape(key)}</key>\s*<string>(.*?)</string>", text, re.S)
+    return match.group(1) if match else None
+
+
+def validate_infoplist_english(root: Path, content: dict[Path, str]) -> None:
+    raw_paths = {
+        INFO_PLIST_CATALOGS[0]: root / "iosApp/iosApp/Info.plist",
+        INFO_PLIST_CATALOGS[1]: root / "iosApp/iosApp/tvOS-Info.plist",
+        INFO_PLIST_CATALOGS[2]: root / "iosApp/macOS-Info.plist",
+    }
+    for catalog_path, raw_path in raw_paths.items():
+        expected = raw_plist_value(raw_path, LOCAL_NETWORK_KEY)
+        if expected is None:
+            raise ValueError(f"{raw_path}: missing {LOCAL_NETWORK_KEY}")
+        data = json.loads(content[root / catalog_path])
+        actual = data["strings"][LOCAL_NETWORK_KEY]["localizations"]["en"]["stringUnit"]["value"]
+        if actual != expected:
+            raise ValueError(f"{catalog_path}: English {LOCAL_NETWORK_KEY} differs from {raw_path}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent)
+    parser.add_argument("--check", action="store_true", help="fail when generated output differs")
+    args = parser.parse_args(argv)
+    root = args.root.resolve()
+    paths = [root / CATALOG, *(root / path for path in INFO_PLIST_CATALOGS)]
+    generated: dict[Path, str] = {}
+    for path in paths:
+        original = path.read_text()
+        generated[path] = transform(path.relative_to(root), original)
+    validate_infoplist_english(root, generated)
+    changed = [path for path in paths if generated[path] != path.read_text()]
+    if args.check:
+        if changed:
+            for path in changed:
+                print(f"{path}: branding is not generated", file=sys.stderr)
+            return 1
+        return 0
+    for path in changed:
+        path.write_text(generated[path])
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
