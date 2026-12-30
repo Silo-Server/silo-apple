@@ -1313,6 +1313,11 @@ class PlayerViewModel {
     private static let returnDistance: Double = 30
     private static let returnPointSeconds: Double = 12
 
+    /// A row under the Apple TV player's buttons has focus.
+    var isTVShelfOpen = false
+    /// The place being picked, otherwise the playhead.
+    var timelinePosition: Double { isScrubbing ? scrubPreviewTime : currentTime }
+
     /// Why a skip went no further, beside the timeline for a moment.
     private(set) var timelineNote: LocalizedStringResource?
     @ObservationIgnored private var timelineNoteTask: Task<Void, Never>?

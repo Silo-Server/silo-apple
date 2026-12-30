@@ -393,6 +393,37 @@ final class LiveTVStore {
         }
     }
 
+    /// Opens the player's channel list in the filter in use, or in another, on
+    /// `channelID`. Reads around it when the rows held don't have it, so that a
+    /// list without it afterwards doesn't hold it at all.
+    func openPlayerList(at channelID: String?, filter next: Filter? = nil) {
+        shownView = .onNow
+        let changes = listing.kind != nil || (next.map { $0 != filter || listing.group != nil } ?? false)
+        listing.kind = nil
+        if let next {
+            listing.group = nil
+            filter = next
+        }
+        guard usesLiveGuide else {
+            if changes { reloadListing(scopeChanged: true) }
+            return
+        }
+        if changes {
+            reloadListing(scopeChanged: true)
+        } else if let channelID, onNow?.item(for: channelID) == nil {
+            // Also drops the answer of a read that didn't look for it.
+            listingRevision &+= 1
+            clearPageRequests()
+            onNow = nil
+            onNowLoad = .loading
+            opensOnNow = true
+            onNowReloader.requestNow()
+        } else {
+            return resumeTVListing(.onNow, at: channelID)
+        }
+        tvOpensAt = channelID
+    }
+
     #endif
     /// How long a search that is not finished is asked again, and how often.
     static let searchChecking: TimeInterval = 30

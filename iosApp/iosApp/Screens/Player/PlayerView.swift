@@ -242,12 +242,10 @@ struct PlayerView: View {
                                     case .right: viewModel.beginHoldSeek(forward: true)
                                     case .up, .down:
                                         if viewModel.isHoldSeeking || showsBufferingPill { break }
-                                        if channelSession != nil {
-                                            listOpener = .hold
-                                            showsChannelList = true
-                                        } else {
-                                            viewModel.revealControls()
-                                        }
+                                        // `TVPlayerControls` opens the list of a
+                                        // channel. It outlives this view, and so
+                                        // hears the button come up.
+                                        if channelSession == nil { viewModel.revealControls() }
                                     }
                                 },
                                 onTouchSurfaceContactBegan: {
@@ -855,6 +853,8 @@ struct PlayerView: View {
         let isChannel = channelSession != nil
         if isChannel, forward, !liveChannelIsBehind(viewModel) {
             viewModel.showTimelineNote(.tvPlayerLive)
+        } else if isChannel, !forward, viewModel.currentTime < 1 {
+            viewModel.showTimelineNote(.tvPlayerRewindUnavailable)
         } else if forward {
             viewModel.skipForward(revealingControls: false)
         } else {

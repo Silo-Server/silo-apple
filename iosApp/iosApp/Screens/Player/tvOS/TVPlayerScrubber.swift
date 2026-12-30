@@ -377,6 +377,8 @@ struct TVPlayerScrubber: View {
         case .left:
             if isTimelineScrubbing {
                 stepTimeline(by: -scrubBackwardStep)
+            } else if viewModel.isLiveChannelPlayback, viewModel.timelinePosition < 1 {
+                viewModel.showTimelineNote(.tvPlayerRewindUnavailable)
             } else {
                 viewModel.skipBackward(scrubBackwardStep)
             }

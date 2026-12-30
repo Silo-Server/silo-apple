@@ -162,18 +162,18 @@ struct LiveTVChannelBrowser: View {
         .onExitCommand(perform: back)
         .onChange(of: focused) { _, now in moved(to: now) }
         .onChange(of: store.usesLiveGuide, initial: true) { _, paged in
+            guideKind = store.listing.kind ?? guideKind
             if paged {
                 store.closeChannelList()
-                store.resumeTVListing(.onNow, at: target)
+                store.openPlayerList(at: target)
             } else {
+                store.openPlayerList(at: nil)
                 store.openChannelList()
             }
             preparedPagedList = paged
         }
         .onChange(of: items?.map(\.id), initial: true) { _, ids in checkScope(ids) }
         .onAppear {
-            guideKind = store.listing.kind
-            if guideKind != nil { store.setKind(nil) }
             store.noteKindList(.player, onScreen: true)
         }
         .onDisappear {
@@ -299,8 +299,7 @@ struct LiveTVChannelBrowser: View {
         if ids.contains(target) { return hasChosen = true }
         guard scope != .all else { return hasChosen = true }
         positioned = false
-        store.setFilter(.all)
-        store.resumeTVListing(.onNow, at: target)
+        store.openPlayerList(at: target, filter: .all)
     }
 
     private var scope: LiveTVListScope {

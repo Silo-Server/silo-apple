@@ -47,11 +47,8 @@ final class LiveTVStreamPlayer {
     var sleepTimer: SleepTimer { scheduled?.model.sleepTimer ?? liveSleepTimer }
 
     /// A timer the viewer set goes on over a change between the two players.
-    private func keepSleepTimer(from old: SleepTimer) {
-        guard old.isActive, old !== sleepTimer else { return }
-        let seconds = old.remainingSeconds
-        old.cancel()
-        sleepTimer.start(seconds: seconds)
+    private func keepSleepTimer(_ seconds: Int) {
+        if seconds > 0 { sleepTimer.start(seconds: seconds) }
     }
 
     func applyVideoGravity() {
@@ -408,14 +405,15 @@ final class LiveTVStreamPlayer {
         }
         let before = channel?.isLive == false && phase != .failed ? channel : nil
         #if os(tvOS)
-        let timer = scheduled?.model.sleepTimer
+        // Before the player goes, which ends its timer.
+        let sleepSeconds = scheduled?.model.sleepTimer.remainingSeconds ?? 0
         #endif
         // Also drops a scheduled channel that is still on its way.
         if scheduled != nil { retire() } else { generation += 1 }
         clearPicture()
         channel = next
         #if os(tvOS)
-        if let timer { keepSleepTimer(from: timer) }
+        keepSleepTimer(sleepSeconds)
         #endif
         audioHold.isOn = true
         live.watch(next, after: closing, from: before)
@@ -462,7 +460,9 @@ final class LiveTVStreamPlayer {
             }
             scheduled = Scheduled(model: model, session: session)
             #if os(tvOS)
-            keepSleepTimer(from: liveSleepTimer)
+            let sleepSeconds = liveSleepTimer.remainingSeconds
+            liveSleepTimer.cancel()
+            keepSleepTimer(sleepSeconds)
             #endif
             #if os(iOS)
             system.show(model, of: self)

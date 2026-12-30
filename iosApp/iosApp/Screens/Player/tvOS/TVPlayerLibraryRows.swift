@@ -39,7 +39,7 @@ struct TVPlayerChapterRow: View {
     private func target(_ index: Int) -> TVPlayerShelfFocus { TVPlayerShelfFocus(row: .chapters, item: String(index)) }
 }
 
-private struct CurrentChapterReader: View {
+struct CurrentChapterReader: View {
     let viewModel: PlayerViewModel
     @Binding var index: Int?
 

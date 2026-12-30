@@ -632,6 +632,25 @@ final class LiveTVStreamTests: XCTestCase {
         store.reset()
     }
 
+    /// The player's list keeps a group that holds the channel further down, and
+    /// goes back to every channel around it, not to the top.
+    func testThePlayersListOpensOnAChannelFarDownAGroupAndWithoutOne() async throws {
+        let store = try await storeOnTheFirstPage()
+        defer { store.reset() }
+        store.setFilter(.all, group: "News")
+        store.openPlayerList(at: "52")
+        try await waitUntil { store.onNow?.item(for: "52") != nil }
+        XCTAssertEqual(store.listing.group, "News")
+
+        store.setKind(.sports)
+        try await waitUntil { store.onNow != nil }
+        store.openPlayerList(at: "52", filter: .all)
+        XCTAssertNil(store.channelBrowserItems(search: ""), "The first page must not show in between")
+        try await waitUntil { store.onNow?.item(for: "52") != nil }
+        XCTAssertNil(store.listing.group)
+        XCTAssertNil(store.listing.kind)
+    }
+
     /// A channel the profile hid is in no list, so none is read again for it.
     func testAHiddenChannelLeavesTheListsAsTheyAre() async throws {
         let store = try await storeOnTheFirstPage()

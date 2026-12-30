@@ -328,7 +328,8 @@ struct TVPlayerInfoRow: View {
     let overview: String?
     /// When a channel's program is on.
     var time: String?
-    let facts: [TVPlayerFact]
+    /// Read here, so that stats which change each second redraw only this row.
+    let facts: () -> [TVPlayerFact]
     let focus: FocusState<TVPlayerShelfFocus?>.Binding
     let action: () -> Void
 
@@ -347,7 +348,7 @@ struct TVPlayerInfoRow: View {
                 .font(.system(size: 22, weight: .medium)).foregroundStyle(.white.opacity(0.74))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            TVPlayerFactList(facts: facts, size: 25).frame(width: 760)
+            TVPlayerFactList(facts: facts(), size: 25).frame(width: 760)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 14)

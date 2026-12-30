@@ -78,6 +78,7 @@ struct LiveTVHUD: View {
             DispatchQueue.main.async { land(entry) }
             store.stream.rows.refresh(for: stream.channel, store: store)
         }
+        .onChange(of: stream.channel?.id) { _, _ in store.stream.rows.refresh(for: stream.channel, store: store) }
         .task(id: slot?.detailProgram?.id) {
             await stream.rows.readProgram(slot?.detailProgram?.id, store: store)
         }
@@ -88,8 +89,12 @@ struct LiveTVHUD: View {
         .onChange(of: scrubber.scrub) { _, _ in onInteraction() }
         .onChange(of: menu) { _, _ in onInteraction() }
         .onChange(of: stream.canSeek) { _, canSeek in
-            // The timeline takes no focus once there is nothing to go back through.
-            if !canSeek, isTimelineFocused { button = .pause }
+            // The timeline takes no focus once there is nothing to go back
+            // through, and a place picked on it disabled the buttons.
+            guard !canSeek else { return }
+            let wasPicking = scrubber.scrub != nil
+            scrubber.cancel()
+            if isTimelineFocused || wasPicking { DispatchQueue.main.async { button = .pause } }
         }
         .onChange(of: stream.behindLive) { _, behind in
             if !behind, button == .goLive { button = .pause }
@@ -186,7 +191,7 @@ struct LiveTVHUD: View {
     private var rows: some View {
         TVPlayerShelf(rows: shelfRows, focus: $shelf, title: title, entry: entry, onBack: { button = lastButton }) { row in
             if row == .info {
-                TVPlayerInfoRow(overview: overview, time: time, facts: facts, focus: $shelf) { menu = .info }
+                TVPlayerInfoRow(overview: overview, time: time, facts: { facts }, focus: $shelf) { menu = .info }
             } else {
                 TVPlayerChannelRow(
                     row: row, store: store, focus: $shelf, select: select,

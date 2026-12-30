@@ -88,7 +88,7 @@ extension PlayerViewModel {
     /// Only an episode has a next one to name. A movie's On Deck row says
     /// what else there is, and a shuffle has its pick.
     var offersNextEpisodeButton: Bool {
-        nextUpEpisode != nil && !isWatchPartyPlayback && !isLiveChannelPlayback
+        nextUpEpisode?.isEpisode == true && !isWatchPartyPlayback && !isLiveChannelPlayback
     }
 }
 #endif

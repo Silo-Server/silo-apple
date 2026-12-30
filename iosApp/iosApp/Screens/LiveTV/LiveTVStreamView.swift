@@ -297,10 +297,24 @@ struct LiveTVStreamView: View {
         .onAppear { store.activate() }
         .onChange(of: stream.channel?.id, initial: true) { _, id in
             store.watchChannel(id)
+            #if os(tvOS)
+            scrubber.cancel()
+            #endif
             revealControls()
         }
+        #if os(tvOS)
+        // The saved last channel has to be known before the controls first open.
+        // A channel that starts has the network to itself for a while.
+        .task(id: stream.channel?.id) {
+            try? await Task.sleep(for: .seconds(LiveTVStore.completeLineupDelay))
+            if !Task.isCancelled { stream.rows.refresh(for: stream.channel, store: store) }
+        }
+        #endif
         .onChange(of: stream.phase) { _, phase in
             #if os(tvOS)
+            // A place picked on the timeline is gone with the stream it was on.
+            if phase != .playing { scrubber.cancel() }
+            if phase == .failed { menu = nil }
             // The failed row stands on its own. VoiceOver keeps the controls up.
             if phase == .failed { takesFocus = false } else if voiceOver { takesFocus = true }
             #endif
@@ -327,11 +341,12 @@ struct LiveTVStreamView: View {
             if enabled { revealControls() } else { interaction += 1 }
         }
         .task(id: interaction) {
-            guard controls, !drawer, !stream.paused, stream.phase == .playing, !voiceOver else { return }
+            guard controls, !drawer, stream.phase == .playing, !voiceOver else { return }
             #if os(iOS)
-            guard !showTracks, !showSettings, stream.scheduled?.model.isScrubbing != true else { return }
+            guard !stream.paused, !showTracks, !showSettings, stream.scheduled?.model.isScrubbing != true else { return }
             #else
-            guard !scrubbing, menu == nil else { return }
+            // While paused only what the viewer opened stays.
+            guard !scrubbing, menu == nil, !stream.paused || !takesFocus else { return }
             #endif
             do { try await Task.sleep(for: .seconds(4)) } catch { return }
             guard !Task.isCancelled, !voiceOver, controls else { return }
@@ -405,6 +420,13 @@ struct LiveTVStreamView: View {
         takesFocus = true
     }
 
+    /// What captions rise above.
+    private var captionObstruction: CGFloat {
+        guard controls, !drawer, stream.phase == .playing, takesFocus || showsTimelineOnly else { return 0 }
+        if case .shelf = place, takesFocus { return TVPlayerMetrics.openDockHeight }
+        return TVPlayerMetrics.dockHeight
+    }
+
     private func hideControls() {
         withAnimation(.easeOut(duration: 0.2)) {
             controls = false
@@ -434,7 +456,7 @@ struct LiveTVStreamView: View {
     /// Pauses at once. A second press right after goes to the last channel,
     /// which plays: the pause belongs to the channel left behind.
     private func playPause() {
-        guard !drawer, !scrubbing, stream.phase == .playing, let previous = stream.previousChannel else {
+        guard !drawer, menu == nil, !scrubbing, stream.phase == .playing, let previous = stream.previousChannel else {
             doublePlayPause.forget()
             return stream.togglePause()
         }
@@ -508,7 +530,7 @@ struct LiveTVStreamView: View {
                 }
             }
             #else
-            LiveTVVideo(stream: stream).allowsHitTesting(false)
+            LiveTVVideo(stream: stream, bottomObstruction: captionObstruction).allowsHitTesting(false)
             #endif
             // The last frame of a stream that stopped does not pass for a
             // playing one.
@@ -1270,6 +1292,7 @@ struct LiveTVStreamView: View {
         Button {
             #if os(tvOS)
             entry = .button(.channels)
+            listOpener = .button
             #endif
             drawer = true
         } label: {
@@ -1383,6 +1406,7 @@ struct LiveTVStreamView: View {
     private func select(_ channel: LiveTVChannel) {
         #if os(tvOS)
         takesFocus = voiceOver
+        menu = nil
         #endif
         stream.tune(channel, store: store)
         drawer = false
