@@ -49,6 +49,8 @@ struct APIv2CatalogSearchCapabilities: Decodable {
     /// Reading the collections that hold a title (`GET /api/v2/catalog/items/{id}/collections`)
     /// is supported. Older servers omit it.
     let itemCollections: Bool?
+    /// `POST /api/v2/catalog/items/batch` accepts up to 100 unique IDs.
+    let itemsBatch: Bool?
 
     var isAvailable: Bool { allowed && state == "available" }
 }
@@ -66,17 +68,20 @@ struct CatalogSearchFeatures: Equatable {
     var boxSets = false
     /// `GET /api/v2/catalog/items/{id}/collections` is supported.
     var itemCollections = false
+    var itemsBatch = false
 
     init(
         peopleMediaScope: Bool = false,
         videoWithEpisodesScope: Bool = false,
         boxSets: Bool = false,
-        itemCollections: Bool = false
+        itemCollections: Bool = false,
+        itemsBatch: Bool = false
     ) {
         self.peopleMediaScope = peopleMediaScope
         self.videoWithEpisodesScope = videoWithEpisodesScope
         self.boxSets = boxSets
         self.itemCollections = itemCollections
+        self.itemsBatch = itemsBatch
     }
 
     init(_ capabilities: APIv2CatalogSearchCapabilities) {
@@ -84,9 +89,17 @@ struct CatalogSearchFeatures: Equatable {
             peopleMediaScope: capabilities.peopleMediaScope == true,
             videoWithEpisodesScope: capabilities.videoWithEpisodesScope == true,
             boxSets: capabilities.boxSets == true,
-            itemCollections: capabilities.itemCollections == true
+            itemCollections: capabilities.itemCollections == true,
+            itemsBatch: capabilities.isAvailable && capabilities.itemsBatch == true
         )
     }
+}
+
+/// Only the flags used by episode actions. A partial card may answer just
+/// one of the two questions; the other flag keeps its last known value.
+struct APIv2CatalogMembership: Decodable, Sendable {
+    let isFavorite: Bool?
+    let inWatchlist: Bool?
 }
 
 enum APIv2CatalogRuleValue: Encodable, Hashable {
