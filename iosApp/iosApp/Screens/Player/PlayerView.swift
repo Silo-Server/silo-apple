@@ -234,7 +234,6 @@ struct PlayerView: View {
                                         case .left: skipOverPicture(forward: false)
                                         case .right: skipOverPicture(forward: true)
                                         case .up, .down:
-                                            TVControlsTiming.shared.pressed("\(direction)")
                                             viewModel.revealControls()
                                         }
                                     }
@@ -893,16 +892,13 @@ struct PlayerView: View {
         guard viewModel.activeDynamicRange == .dolbyVision, channelSession == nil, !WatchPartySession.shared.isEngaged,
               viewModel.offersPause, !viewModel.showControls, !viewModel.isStartingPlayback, !viewModel.isHoldSeeking,
               !showsChannelCard else {
-            if !viewModel.showControls { TVControlsTiming.shared.pressed("pause") }
             return viewModel.togglePlayPause()
         }
-        TVControlsTiming.shared.pressed("pause")
         viewModel.revealControls()
         let model = viewModel
         let content = model.currentRemoteContentId
         latePause = Task { @MainActor in
             await TVFrames.pass(2)
-            TVControlsTiming.shared.note("pausing")
             // Another press, or another film, can have come in between.
             if !Task.isCancelled, model.currentRemoteContentId == content, model.offersPause { model.togglePlayPause() }
         }

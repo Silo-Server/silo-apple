@@ -1087,7 +1087,6 @@ struct LiveTVStreamView: View {
                 onBegan: { focus.pressOrigin = focus.place },
                 onTap: { _ in if !takesFocus { openControls() } },
                 onHold: { _ in
-                    TVControlsTiming.shared.pressed("list")
                     isDrawerHeld = true
                     showChannels(from: takesFocus ? focus.pressOrigin ?? .button(.pause) : nil)
                 },

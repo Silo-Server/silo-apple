@@ -692,7 +692,6 @@ struct LiveTVChannelBrowser: View {
             .focused($focused, equals: .channels)
             .focusSection()
             .defaultFocus($focused, .channels, priority: .userInitiated)
-            .onAppear { TVControlsTiming.shared.appeared() }
             .onMoveCommand { if $0 == .right { openSchedule() } }
             .overlay(alignment: .bottom) { more }
             // A read of the rows below keeps one for the rows above from going out.

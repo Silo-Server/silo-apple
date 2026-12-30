@@ -335,7 +335,6 @@ struct TVPlayerControls: View {
             TVScrubPreviewLayer(viewModel: viewModel).ignoresSafeArea()
         }
         .onAppear {
-            TVControlsTiming.shared.appeared()
             guard !isHUDPresented, !channelsPresented, channelBeforeBrowsing == nil else { return }
             focusedTransportButton = nil
             // The controls always open on Play/Pause. A pill that is up never
