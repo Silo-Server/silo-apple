@@ -1622,6 +1622,9 @@ class PlayerViewModel {
     private var seekWaitsForNewPath: Bool {
         protocolV3ReplanLeavesDirectPath && protocolV3ReplanTask != nil && pendingProtocolV3SeekReanchorPosition != nil
     }
+    /// A stream ended while such a seek waited, which says nothing about the
+    /// title. If nothing replaced that stream, the seek has to load it again.
+    @ObservationIgnored private var skippedStreamEnd = false
     /// Runs before each replan asks the server. Internal for tests.
     @ObservationIgnored var replanWillAsk: (@MainActor () async throws -> Void)?
     /// A replan in flight that may replace the running transport. A subtitle
@@ -2850,8 +2853,9 @@ class PlayerViewModel {
             noteUpstreamTelemetry()
             refreshPlaybackStats(force: true)
         case .ended:
-            // The old stream's end is no end of a title that goes on elsewhere.
-            if !seekWaitsForNewPath { handleEndOfFile() }
+            // Neither the old stream's end nor the new one's is the end of a
+            // title that goes on at the seek.
+            if seekWaitsForNewPath { skippedStreamEnd = true } else { handleEndOfFile() }
             refreshPlaybackStats(force: true)
         case .failure(let failure):
             handleAetherFailure(failure)
@@ -4128,12 +4132,20 @@ class PlayerViewModel {
                     // That report's own completion drains what is still queued.
                 } else if let queuedTarget = self.pendingProtocolV3SeekReanchorPosition {
                     self.pendingProtocolV3SeekReanchorPosition = nil
-                    if self.protocolV3ReplanLeavesDirectPath, !self.reconnectCycle.isActive,
-                       self.aetherPlaybackController.engine.state == .ended,
-                       self.remountCurrentPlayback(at: queuedTarget) {
-                        // The new stream was over before this seek could run,
-                        // and an ended one takes no seek.
+                    let engine = self.aetherPlaybackController.engine
+                    let hasEnded = self.skippedStreamEnd && engine.state == .ended
+                    self.skippedStreamEnd = false
+                    if hasEnded, !self.reconnectCycle.isActive, self.activePreparedProtocolV3 != nil,
+                       !self.serverEndedSessionHandled, !self.isClosingForRemoteStop,
+                       self.remountCurrentPlayback(at: queuedTarget, initialPlayIntent: self.viewerWantsToPlay) {
+                        // The stream was over before this seek could run, and
+                        // an ended one takes no seek.
                     } else if !self.isDisposed, self.activePreparedProtocolV3 != nil {
+                        // The timeline shows the target already. The seek
+                        // filters ticks from where the stream really is.
+                        if let timeline = self.aetherPlaybackController.activeSpec?.timeline {
+                            self.currentTime = timeline.sourcePosition(forPlayerTime: engine.clock.currentTime)
+                        }
                         self.commitQueuedSeek(to: queuedTarget, source: "queuedReanchor")
                     }
                 } else if currentStreamLoadGeneration == self.streamLoadGeneration {
@@ -7518,6 +7530,7 @@ class PlayerViewModel {
         if request.liveChannel == nil {
             contentIdsNeedingDetailRefresh.insert(request.contentId)
         }
+        skippedStreamEnd = false
         hasReachedEndOfFile = false
         // Retire the outgoing load's epoch *synchronously*. The actual
         // dispose happens several awaits down, and until this is nil a late
@@ -15445,13 +15458,16 @@ extension PlayerViewModel {
     /// playing now. A Watch Party load mounts paused like any other party
     /// load.
     @discardableResult
-    private func remountCurrentPlayback(at position: Double, origin: LoadOrigin = .recovery) -> Bool {
+    private func remountCurrentPlayback(
+        at position: Double, initialPlayIntent: Bool? = nil, origin: LoadOrigin = .recovery
+    ) -> Bool {
         guard !isDisposed,
               position.isFinite, position >= 0,
               let request = makeRecoveryLoadRequest(keepingDownload: true) else { return false }
         beginFreshLoad(
             request: request,
             progressPosition: nil,
+            initialPlayIntent: initialPlayIntent,
             resumePositionOverride: position,
             allowNearEndResume: true,
             origin: origin
