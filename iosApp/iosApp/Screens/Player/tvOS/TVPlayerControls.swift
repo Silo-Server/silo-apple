@@ -667,7 +667,8 @@ struct TVPlayerControls: View {
                 title: heroTitleText.isEmpty ? channelSession.channel?.name ?? "" : heroTitleText,
                 mark: program?.playerMark(at: .now),
                 line: [program.flatMap { LiveTVStore.shared.format(locale: locale).episodeLine($0) }, program?.rating]
-                    .compactMap { $0 }.joined(separator: " · ") // i18n-ignore: punctuation between an episode and its rating
+                    .compactMap { $0 }.joined(separator: " · "), // i18n-ignore: punctuation between an episode and its rating
+                kind: program?.programKind
             ) {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     TVPlayerLiveBadge(behind: liveChannelIsBehind(viewModel, at: context.date)
@@ -727,6 +728,7 @@ struct TVPlayerChannelHeader<Badge: View>: View {
     let title: String
     var mark: LiveTVMark?
     var line = ""
+    var kind: LiveTVProgramKind?
     @ViewBuilder let badge: Badge
 
     var body: some View {
@@ -742,8 +744,12 @@ struct TVPlayerChannelHeader<Badge: View>: View {
             .font(.system(size: 27, weight: .medium))
             .padding(.bottom, 6)
             Text(verbatim: title).font(.system(size: 44, weight: .bold)).marked(mark, orElse: .shortensTitle)
-            if !line.isEmpty {
-                Text(verbatim: line).font(.system(size: 27, weight: .medium)).foregroundStyle(.white.opacity(0.82))
+            if !line.isEmpty || kind != nil {
+                HStack(spacing: 18) {
+                    if !line.isEmpty { Text(verbatim: line) }
+                    if let kind { LiveTVKindLabel(kind: kind).layoutPriority(1) }
+                }
+                .font(.system(size: 27, weight: .medium)).foregroundStyle(.white.opacity(0.82))
             }
         }
         .lineLimit(1)

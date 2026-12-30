@@ -317,7 +317,8 @@ struct LiveTVIdentity: View {
                 TVPlayerChannelHeader(
                     channel: channel, title: slot?.gridTitle(locale: locale) ?? channel.name, mark: program?.playerMark(at: now),
                     line: [program.flatMap(format.episodeLine), program?.rating].compactMap { $0 }
-                        .joined(separator: " · ") // i18n-ignore: punctuation between an episode and its rating
+                        .joined(separator: " · "), // i18n-ignore: punctuation between an episode and its rating
+                    kind: program?.programKind
                 ) {
                     if store.stream.phase == .playing { LiveTVBehindBadge(stream: store.stream) }
                 }

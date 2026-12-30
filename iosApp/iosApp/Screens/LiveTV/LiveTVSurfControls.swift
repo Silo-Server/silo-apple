@@ -25,6 +25,10 @@ struct LiveTVFilters: View {
 
     @FocusState private var focused: Scope?
     @Namespace private var scope
+    @State private var showsKinds = false
+    @State private var showsColors = false
+    /// A chosen kind closes the panel once its own list is gone.
+    @State private var choseKind = false
     #endif
 
     var body: some View {
@@ -149,6 +153,8 @@ struct LiveTVFilters: View {
                 .padding(.top, 10)
                 .accessibilityAddTraits(.isHeader)
             Divider().overlay(Color.siloDivider)
+            settings
+            Divider().overlay(Color.siloDivider)
             // Replacing the entire stack when a group page arrives would
             // remove the current focus target while the panel is open.
             ScrollView { choices.padding(.vertical, 4) }
@@ -182,6 +188,60 @@ struct LiveTVFilters: View {
             focused = Scope(filter: store.filter, group: store.listing.group)
         }
         .onExitCommand { if let close { close() } else { dismiss() } }
+    }
+
+    /// What narrows or colors whatever is chosen below.
+    private var settings: some View {
+        VStack(spacing: 5) {
+            setting(.webTvTypeFilterLabel) { showsKinds = true } value: {
+                if let kind = store.listing.kind { LiveTVKindLabel(kind: kind) } else { Text(.webTvTypeFilterAll) }
+            }
+            .tvFocusCover(isPresented: showsKinds, onDismiss: {
+                guard choseKind else { return }
+                choseKind = false
+                if let close { close() } else { dismiss() }
+            }) {
+                TVLiveTVChoicePanel(
+                    title: .webTvTypeFilterLabel, choices: [nil] + LiveTVProgramKind.allCases.map(Optional.some),
+                    selected: store.listing.kind,
+                    choose: {
+                        choseKind = $0 != store.listing.kind
+                        store.setKind($0)
+                        showsKinds = false
+                    },
+                    close: { showsKinds = false }
+                ) { kind in
+                    if let kind { LiveTVKindLabel(kind: kind) } else { Text(.webTvTypeFilterAll) }
+                }
+            }
+            // Only the guide page has cells to color.
+            if manageCollections != nil {
+                setting(.webTvGuideColorByLabel) { showsColors = true } value: { Text(store.guideColor.name) }
+                    .tvFocusCover(isPresented: showsColors) {
+                        TVLiveTVChoicePanel(
+                            title: .webTvGuideColorByLabel, choices: LiveTVGuideColor.allCases, selected: store.guideColor,
+                            choose: {
+                                store.guideColor = $0
+                                showsColors = false
+                            },
+                            close: { showsColors = false }
+                        ) { Text($0.name) }
+                    }
+            }
+        }
+    }
+
+    private func setting(
+        _ title: LocalizedStringResource, open: @escaping () -> Void, @ViewBuilder value: () -> some View
+    ) -> some View {
+        Button(action: open) {
+            HStack(spacing: 18) {
+                Text(title).lineLimit(1)
+                Spacer(minLength: 12)
+                value().lineLimit(1).font(.system(size: 24)).opacity(0.8)
+                Image(systemName: "chevron.forward").font(.system(size: 20, weight: .bold)).opacity(0.65)
+            }
+        }
     }
 
     private var choices: some View {
@@ -266,6 +326,56 @@ struct LiveTVFilters: View {
     }
 }
 
+#endif
+
+#if os(tvOS)
+/// A short list over the filter panel. It opens on the choice in use.
+private struct TVLiveTVChoicePanel<Choice: Hashable, Row: View>: View {
+    let title: LocalizedStringResource
+    let choices: [Choice]
+    let selected: Choice
+    let choose: (Choice) -> Void
+    let close: () -> Void
+    @ViewBuilder let row: (Choice) -> Row
+    @FocusState private var focused: Choice?
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.55).ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 12) {
+                Text(title)
+                    .font(.system(size: 34, weight: .semibold))
+                    .padding(.horizontal, 18)
+                    .padding(.top, 10)
+                    .accessibilityAddTraits(.isHeader)
+                Divider().overlay(Color.siloDivider)
+                VStack(spacing: 5) {
+                    ForEach(choices, id: \.self) { choice in
+                        Button { choose(choice) } label: {
+                            HStack(spacing: 18) {
+                                row(choice)
+                                Spacer(minLength: 12)
+                                if choice == selected {
+                                    Image(systemName: "checkmark").font(.system(size: 22, weight: .bold))
+                                }
+                            }
+                        }
+                        .focused($focused, equals: choice)
+                        .accessibilityAddTraits(choice == selected ? .isSelected : [])
+                    }
+                }
+            }
+            .font(.system(size: 26, weight: .medium))
+            .buttonStyle(TVBrowsePanelRowStyle())
+            .padding(22)
+            .frame(width: 520)
+            .modifier(TVSkylinePanelChrome(overVideo: true))
+            .focusSection()
+            .defaultFocus($focused, selected)
+        }
+        .onExitCommand(perform: close)
+    }
+}
 #endif
 
 extension LiveTVStore {

@@ -39,6 +39,7 @@ struct TVLiveTVGuideGrid: UIViewControllerRepresentable {
     let now: Date
     /// The block each channel shows now, by channel.
     let onNow: [String: String]
+    let colorBy: LiveTVGuideColor
     let scroll: LiveTVGridScroll
     let focus: TVLiveTVGridFocus
     /// The row to rest at while nothing has brought one on screen: a list can
@@ -244,6 +245,7 @@ final class TVLiveTVGridController: UIViewController, UICollectionViewDelegate {
         channelLayout.isRightToLeft = isRightToLeft
         programLayout.isRightToLeft = isRightToLeft
         let isNewGuide = old == nil || old?.guide != grid.guide
+        let held = isNewGuide ? heldRow(in: old) : nil
         if isNewGuide {
             // A data source refuses two cells with one id, which a guide's
             // source can send.
@@ -257,12 +259,36 @@ final class TVLiveTVGridController: UIViewController, UICollectionViewDelegate {
             channelLayout.set(count: rows.count, startOffset: grid.guide.startOffset)
             applySnapshots()
         }
-        if isNewGuide || old?.onNow != grid.onNow || old?.format != grid.format {
+        if isNewGuide || old?.onNow != grid.onNow || old?.format != grid.format || old?.colorBy != grid.colorBy {
             revision += 1
             for case let cell as TVLiveTVGridCell in channels.visibleCells + programs.visibleCells { refresh(cell) }
         }
         layOut()
         follow()
+        if let held { hold(held) }
+    }
+
+    /// The row the viewer is at and its place in the lineup: the one with
+    /// focus, else the first on screen.
+    private func heldRow(in old: TVLiveTVGuideGrid?) -> (id: String, place: Int, offset: CGFloat)? {
+        guard let old, !rows.isEmpty, vertical.bounds.minY > 0 || grid.focus.isInside else { return nil }
+        let top = Int(vertical.bounds.minY / TVLiveTVGuideGrid.rowHeight) - old.guide.startOffset
+        guard let index = grid.focus.target.flatMap({ rowIndex[$0.channelID] }) ?? (rows.indices.contains(top) ? top : nil)
+        else { return nil }
+        return (rows[index].id, old.guide.startOffset + index, vertical.contentOffset.y)
+    }
+
+    /// Rows can come and go above it, as the channels that show one kind of
+    /// program do. Neither focus nor the list follows by itself.
+    /// `offset` is from before the list changed its size, which can cut the
+    /// offset short by itself.
+    private func hold(_ row: (id: String, place: Int, offset: CGFloat)) {
+        guard let index = rowIndex[row.id] else { return }
+        let moved = grid.guide.startOffset + index - row.place
+        guard moved != 0 else { return }
+        let inset = vertical.adjustedContentInset
+        let last = max(-inset.top, vertical.contentSize.height + inset.bottom - vertical.bounds.height)
+        vertical.contentOffset.y = min(last, max(-inset.top, row.offset + CGFloat(moved) * TVLiveTVGuideGrid.rowHeight))
     }
 
     private func applySnapshots() {
@@ -304,7 +330,7 @@ final class TVLiveTVGridController: UIViewController, UICollectionViewDelegate {
             guard let (row, block) = block(id) else { return }
             cell.show(.program(TVLiveTVProgramFace(
                 block: block, channel: row.channel, isNow: grid.onNow[row.id] == id,
-                format: grid.format, place: cell.place
+                tint: grid.colorBy.tint(of: block, on: row.channel), format: grid.format, place: cell.place
             )), as: target)
             placeLabel(of: cell)
         }
@@ -817,18 +843,21 @@ private struct TVLiveTVProgramFace: View, Equatable {
     let block: LiveTVGuideBlock
     let channel: LiveTVChannel
     let isNow: Bool
+    let tint: LiveTVChannelColor?
     let format: LiveTVFormat
     let place: TVLiveTVLabelPlace
     private var label: TVLiveTVProgramLabel
+    private let markWidths: TVLiveTVProgramLabel.MarkWidths
     private var isFocused = false
 
     init(
         block: LiveTVGuideBlock, channel: LiveTVChannel, isNow: Bool,
-        format: LiveTVFormat, place: TVLiveTVLabelPlace
+        tint: LiveTVChannelColor?, format: LiveTVFormat, place: TVLiveTVLabelPlace
     ) {
         self.block = block
         self.channel = channel
         self.isNow = isNow
+        self.tint = tint
         self.format = format
         self.place = place
         label = TVLiveTVProgramLabel(
@@ -837,10 +866,11 @@ private struct TVLiveTVProgramFace: View, Equatable {
             line: block.shortProgramCount == 0 ? block.program.flatMap(format.episodeLine) : nil,
             mark: block.detailProgram?.mark(onNow: isNow), isUnlisted: block.isUnlisted
         )
+        markWidths = label.markWidths
     }
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.block == rhs.block && lhs.channel == rhs.channel && lhs.isNow == rhs.isNow
+        lhs.block == rhs.block && lhs.channel == rhs.channel && lhs.isNow == rhs.isNow && lhs.tint == rhs.tint
             && lhs.format == rhs.format && lhs.label == rhs.label && lhs.isFocused == rhs.isFocused
     }
 
@@ -864,8 +894,13 @@ private struct TVLiveTVProgramFace: View, Equatable {
         ZStack(alignment: .leading) {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(fill)
+            // A plain bar inside the cell. One cut to the cell's corners, or a
+            // gradient, costs more with every step.
+            if let tint, !isFocused {
+                Capsule().fill(tint.accent.opacity(isNow ? 0.95 : 0.6)).frame(width: 4, height: 44).padding(.leading, 5)
+            }
             if available >= 110 {
-                label
+                label.marked(markWidths.place(in: available - TVLiveTVGuideGrid.gap.width - 2 * Self.inset))
                     .equatable()
                     .padding(.horizontal, Self.inset)
                     .padding(.leading, place.hasRoom ? 0 : hidden)
@@ -879,6 +914,7 @@ private struct TVLiveTVProgramFace: View, Equatable {
     private var fill: Color {
         if isFocused { return Color.white }
         if !block.hasListing { return Color.white.opacity(0.04) }
+        if let tint { return tint.accent.opacity(isNow ? 0.4 : 0.17) }
         return Color.white.opacity(isNow ? 0.2 : 0.1)
     }
 }
@@ -891,21 +927,75 @@ private struct TVLiveTVProgramLabel: View, Equatable {
     let mark: LiveTVMark?
     let isUnlisted: Bool
     var isFocused = false
+    enum MarkPlace { case title, line, nowhere }
+    var markPlace = MarkPlace.title
+
+    /// The least room the mark takes in each place.
+    struct MarkWidths {
+        let title: CGFloat
+        let line: CGFloat?
+
+        func place(in room: CGFloat) -> MarkPlace {
+            if title <= room { return .title }
+            return line.map { $0 <= room } == true ? .line : .nowhere
+        }
+    }
+
+    private static let titleFont = UIFont.systemFont(ofSize: 26, weight: .semibold)
+    private static let lineFont = UIFont.systemFont(ofSize: 23)
+    /// How far a title shrinks before it is cut short.
+    private static let smallestText: CGFloat = 0.85
+    private func width(of text: String, _ font: UIFont) -> CGFloat {
+        (text as NSString).size(withAttributes: [.font: font]).width
+    }
+
+    private func width(of mark: LiveTVMark) -> CGFloat {
+        32 + width(of: AppLanguage.string(mark.name).uppercased(), .systemFont(ofSize: 18, weight: .heavy))
+    }
+
+    /// The title wraps to make room for the mark, as long as two lines still
+    /// hold all of it. Above an episode line it keeps to one, and the mark goes
+    /// down to that line, of which it leaves the start.
+    var markWidths: MarkWidths {
+        guard let mark else { return MarkWidths(title: 0, line: nil) }
+        let lines = line == nil ? Self.smallestText * widthOnTwoLines : width(of: title, Self.titleFont)
+        let episode = line.map { min(120, width(of: $0, Self.lineFont)) }
+        let badge = width(of: mark)
+        return MarkWidths(title: (lines + badge).rounded(.up), line: episode.map { ($0 + badge).rounded(.up) })
+    }
+
+    /// The least room in which two lines hold the whole title.
+    private var widthOnTwoLines: CGFloat {
+        let words = title.split(separator: " ").map { width(of: String($0), Self.titleFont) }
+        let space = width(of: " ", Self.titleFont)
+        let whole = words.reduce(0, +) + space * CGFloat(max(0, words.count - 1))
+        var first = -space, least = whole
+        for word in words.dropLast() {
+            first += space + word
+            least = min(least, max(first, whole - first - space))
+        }
+        return least
+    }
+
+    func marked(_ place: MarkPlace) -> Self {
+        var label = self
+        label.markPlace = place
+        return label
+    }
 
     /// Never less than what it takes: a few points more do no harm.
     var width: CGFloat {
-        func width(of text: String, _ font: UIFont) -> CGFloat { (text as NSString).size(withAttributes: [.font: font]).width }
-        var title = width(of: title, .systemFont(ofSize: 26, weight: .semibold))
-        if let mark { title += 32 + width(of: AppLanguage.string(mark.name).uppercased(), .systemFont(ofSize: 18, weight: .heavy)) }
-        return max(title, line.map { width(of: $0, .systemFont(ofSize: 23)) } ?? 0).rounded(.up) + 4
+        var title = width(of: title, Self.titleFont)
+        if let mark { title += width(of: mark) }
+        return max(title, line.map { width(of: $0, Self.lineFont) } ?? 0).rounded(.up) + 4
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(verbatim: title)
                 .font(.system(size: 26, weight: .semibold))
-                .marked(mark, orElse: .nowhere)
-                .minimumScaleFactor(0.85)
+                .marked(markPlace == .title ? mark : nil, orElse: .shortensTitle)
+                .minimumScaleFactor(Self.smallestText)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
                 .layoutPriority(1)
@@ -914,6 +1004,7 @@ private struct TVLiveTVProgramLabel: View, Equatable {
                     .font(.system(size: 23))
                     .opacity(0.75)
                     .lineLimit(1)
+                    .marked(markPlace == .line ? mark : nil, orElse: .shortensTitle)
             }
         }
         .foregroundStyle(isFocused ? Color.black : Color.white.opacity(isUnlisted ? 0.6 : 1))

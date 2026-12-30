@@ -275,7 +275,7 @@ final class LiveTVStore {
         var scope = listing
         scope.search = LiveTVListing.terms(text)
         scope.offset = 0
-        if everywhere { scope.group = nil }
+        if everywhere { (scope.group, scope.kind) = (nil, nil) }
         let searching = !scope.search.isEmpty
         var query = LiveTVOnNowQuery(limit: searching ? LiveTVOnNowLoader.pageLimit : 12,
                                      listing: scope, backdropWidth: backdropWidth)
@@ -312,7 +312,10 @@ final class LiveTVStore {
         tvPanel = nil
         tvGuideView = .fullGuide
         shownView = .fullGuide
-        if everywhere { setFilter(.all) }
+        if everywhere {
+            setFilter(.all)
+            setKind(nil)
+        }
         search("")
         let entry = TVLiveTVListingEntry(channelID: channelID, time: date, wasAhead: true, onProgram: true)
         tvPlace = entry
@@ -449,13 +452,14 @@ final class LiveTVStore {
     private func refreshKind() {
         guard listing.kind != nil, loadingMore.isEmpty else { return }
         var guideShows = kindListsOnScreen.contains(.guide)
-        #if os(iOS)
+        #if !os(macOS)
         guideShows = guideShows && !stream.expanded
         #endif
         if guideShows || kindListsOnScreen.contains(.player) {
             refreshViews()
         } else {
             guideStale = true
+            onNowStale = onNow != nil
         }
         if channelListOpen { channelListReloader.request() }
     }

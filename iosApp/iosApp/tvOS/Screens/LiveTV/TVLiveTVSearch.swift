@@ -125,7 +125,7 @@ struct TVLiveTVSearch: View {
     /// A letter just went in. Nothing below the keyboard takes focus until its
     /// search settles, or focus could leave the keyboard between two letters.
     private var typing: Bool { !terms.isEmpty && settled != terms }
-    private var narrowed: Bool { store.filter != .all || store.listing.group != nil }
+    private var narrowed: Bool { store.filter != .all || store.listing.completeScope != nil }
 
     var body: some View {
         ScrollView {
@@ -190,7 +190,7 @@ struct TVLiveTVSearch: View {
         HStack(spacing: 20) {
             Text(.tvTitle).font(.system(size: 36, weight: .bold))
             if narrowed {
-                scope(store.scopeName(locale: locale),
+                scope(store.filterSummary(locale: locale),
                       icon: store.filter == .favorites ? "star.fill" : "line.3.horizontal.decrease", everywhere: false)
                 scope(AppLanguage.string(.tvGuideAll, locale: locale), icon: "rectangle.stack", everywhere: true)
             }
