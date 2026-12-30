@@ -74,6 +74,7 @@ struct PlayerView: View {
     private var channelSession: LiveChannelSession? { scheduled?.session }
     @State private var showsChannelList = false
     @State private var isChannelListHeld = false
+    @State private var listOpener = LiveTVListOpener.other
     @State private var doublePlayPause = TVDoublePlayPause()
 
     init(scheduled: LiveTVStreamPlayer.Scheduled, onDismissRequested: @escaping () -> Void) {
@@ -242,7 +243,7 @@ struct PlayerView: View {
                                     case .up, .down:
                                         if viewModel.isHoldSeeking || showsBufferingPill { break }
                                         if channelSession != nil {
-                                            TVInputTrial.shared.note("held \(direction): channel list")
+                                            listOpener = .hold
                                             showsChannelList = true
                                         } else {
                                             viewModel.revealControls()
@@ -264,7 +265,6 @@ struct PlayerView: View {
                             )
                             .background {
                                 TVVerticalSwipeObserver(isActive: !viewModel.isHoldSeeking) {
-                                    TVInputTrial.shared.note("swipe: controls")
                                     viewModel.revealControls()
                                 }
                                 .frame(width: 1, height: 1)
@@ -297,7 +297,10 @@ struct PlayerView: View {
                                 bufferingPillFocus: $focusedBufferingAction,
                                 showsCornerCapsule: showsWatchPartySyncCapsule,
                                 channelSession: channelSession,
-                                onShowChannels: { showsChannelList = true },
+                                onShowChannels: { opener in
+                                    listOpener = opener
+                                    showsChannelList = true
+                                },
                                 channelsPresented: showsChannelList,
                                 onChannelsHeld: { isChannelListHeld = $0 },
                                 onTimelineScrubbingChange: { isTimelineScrubbing = $0 },
@@ -498,7 +501,6 @@ struct PlayerView: View {
                 playPause()
             }
         }
-        .overlay { if channelSession == nil { TVInputTrialReadout() } }
         // Menu button: step seek-session → HUD → buffering pill → (starting:
         // dismiss) → timed skip pill → overlay → dismiss.
         // Matches the Infuse / Apple TV pattern. Runs at the shell level
@@ -611,7 +613,7 @@ struct PlayerView: View {
         #if os(tvOS)
         .modifier(LiveTVChannelsLayout(
             store: .shared, channelID: channelSession?.channelId, presented: $showsChannelList,
-            isHeld: isChannelListHeld,
+            isHeld: isChannelListHeld, opener: listOpener,
             select: { channelSession?.select($0) }
         ))
         // Back in front, or awake again: ask what the channel shows now. The
@@ -852,14 +854,11 @@ struct PlayerView: View {
     private func skipOverPicture(forward: Bool) {
         let isChannel = channelSession != nil
         if isChannel, forward, !liveChannelIsBehind(viewModel) {
-            TVInputTrial.shared.note("right: at live")
             viewModel.showTimelineNote(.tvPlayerLive)
         } else if forward {
             viewModel.skipForward(revealingControls: false)
         } else {
             viewModel.skipBackward(revealingControls: false)
-            let model = viewModel
-            TVInputTrial.shared.timePicture("left") { model.isScrubbing ? nil : model.currentTime }
         }
         timelinePreviewHideTask?.cancel()
         timelinePreviewFade = nil
@@ -877,7 +876,6 @@ struct PlayerView: View {
             return viewModel.togglePlayPause()
         }
         if doublePlayPause.press() {
-            TVInputTrial.shared.note("double Play/Pause: last channel")
             channelSession.select(previous)
         } else {
             viewModel.togglePlayPause()
@@ -1022,7 +1020,10 @@ struct PlayerView: View {
             LiveChannelCard(
                 session: channelSession,
                 onGuide: showFullGuide,
-                onChannels: { showsChannelList = true },
+                onChannels: {
+                    listOpener = .button
+                    showsChannelList = true
+                },
                 channelsPresented: showsChannelList,
                 showsPicture: viewModel.showsChannelPicture
             )

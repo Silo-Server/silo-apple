@@ -17,7 +17,7 @@ struct TVPlayerControls: View {
     let showsCornerCapsule: Bool
     /// Set while the player shows a TV channel.
     var channelSession: LiveChannelSession? = nil
-    var onShowChannels: () -> Void = {}
+    var onShowChannels: (LiveTVListOpener) -> Void = { _ in }
     var channelsPresented = false
     /// The button that opened the channel list went down or came up.
     var onChannelsHeld: (Bool) -> Void = { _ in }
@@ -475,10 +475,9 @@ struct TVPlayerControls: View {
                     pressOrigin = isScrubberFocused ? .timeline
                         : shelfFocus.map { .shelf($0) } ?? focusedTransportButton.map { .button($0) } ?? .corner
                 },
-                onHold: { direction in
-                    TVInputTrial.shared.note("held \(direction): channel list")
+                onHold: { _ in
                     onChannelsHeld(true)
-                    showChannels(from: pressOrigin ?? .button(.playPause))
+                    showChannels(from: pressOrigin ?? .button(.playPause), opener: .hold)
                 },
                 onRelease: { onChannelsHeld(false) }
             )
@@ -488,11 +487,11 @@ struct TVPlayerControls: View {
         }
     }
 
-    private func showChannels(from origin: PressOrigin) {
+    private func showChannels(from origin: PressOrigin, opener: LiveTVListOpener = .other) {
         browsingOrigin = origin
         channelBeforeBrowsing = channelSession?.channelId
         viewModel.pinControlsVisible()
-        onShowChannels()
+        onShowChannels(opener)
     }
 
     // MARK: - The parts of the controls
@@ -527,7 +526,7 @@ struct TVPlayerControls: View {
             allowsFocus: !isHUDPresented && !channelsPresented && !isTimelineScrubbing
                 && !(isScrubberFocused && viewModel.isScrubbing),
             channelSession: channelSession,
-            onShowChannels: { showChannels(from: .button(.channels)) },
+            onShowChannels: { showChannels(from: .button(.channels), opener: .button) },
             focusedButton: $focusedTransportButton
         )
         .mediaLayoutDirection()

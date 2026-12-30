@@ -143,7 +143,6 @@ final class VerticalPressRecognizer: UIGestureRecognizer {
     var onRelease: () -> Void = {}
     private var isHeld = false
     private var holdTimer: DispatchWorkItem?
-    private var startedAt: TimeInterval = 0
 
     override init(target: Any?, action: Selector?) {
         super.init(target: target, action: action)
@@ -163,7 +162,6 @@ final class VerticalPressRecognizer: UIGestureRecognizer {
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent) {
         guard isActive, let direction = Self.direction(presses) else { return }
         drop()
-        startedAt = ProcessInfo.processInfo.systemUptime
         onBegan()
         let timer = DispatchWorkItem { [weak self] in
             guard let self, holdTimer != nil else { return }
@@ -179,10 +177,6 @@ final class VerticalPressRecognizer: UIGestureRecognizer {
     override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent) {
         let waited = holdTimer != nil
         drop()
-        if startedAt > 0, let direction = Self.direction(presses) {
-            TVInputTrial.shared.press(direction, lasted: ProcessInfo.processInfo.systemUptime - startedAt)
-            startedAt = 0
-        }
         if waited, isActive, let direction = Self.direction(presses) { onTap(direction) }
         state = .failed
     }
@@ -265,12 +259,9 @@ final class VerticalSwipeObserverUIView: UIView, UIGestureRecognizerDelegate {
 struct TVDoublePlayPause {
     static let window: TimeInterval = 0.4
     private var firstAt: TimeInterval?
-    private var lastAt: TimeInterval? // TRIAL ONLY
 
     /// Whether this press is the second of two. `now` counts in seconds of uptime.
     mutating func press(at now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
-        if let last = lastAt, now - last < 2 { TVInputTrial.shared.note("Play/Pause again after \(TVInputTrial.seconds(now - last))") }
-        lastAt = now
         if let firstAt, now - firstAt <= Self.window {
             self.firstAt = nil
             return true
@@ -522,7 +513,6 @@ final class PressCaptureUIView: UIView {
         let direction: TVPressCaptureView.ArrowDirection
         var holdTimer: DispatchWorkItem?
         var didFireHold: Bool
-        let startedAt = ProcessInfo.processInfo.systemUptime
     }
     /// In-flight arrow presses keyed by `UIPress.PressType` so multiple
     /// simultaneous presses (rare on the Siri Remote, but possible on a
@@ -623,7 +613,6 @@ final class PressCaptureUIView: UIView {
     private func endArrow(type: UIPress.PressType) {
         guard let entry = pending.removeValue(forKey: type) else { return }
         entry.holdTimer?.cancel()
-        TVInputTrial.shared.press(entry.direction, lasted: ProcessInfo.processInfo.systemUptime - entry.startedAt)
         if !entry.didFireHold {
             onArrowTap(entry.direction)
         }

@@ -182,6 +182,7 @@ struct LiveTVStreamView: View {
     /// What had focus when Up or Down went down, before tvOS moved it.
     @State private var pressOrigin: LiveTVHUD.Place?
     @State private var isDrawerHeld = false
+    @State private var listOpener = LiveTVListOpener.other
     #endif
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSize
@@ -290,7 +291,6 @@ struct LiveTVStreamView: View {
             #endif
             #if os(tvOS)
             notice
-            TVInputTrialReadout()
             #endif
         }
         .preferredColorScheme(.dark)
@@ -439,7 +439,6 @@ struct LiveTVStreamView: View {
             return stream.togglePause()
         }
         if doublePlayPause.press() {
-            TVInputTrial.shared.note("double Play/Pause: last channel")
             select(previous)
         } else {
             stream.togglePause()
@@ -454,12 +453,6 @@ struct LiveTVStreamView: View {
         if limit == nil {
             let pair = SeekIntervalPreferences.shared.pair(for: .videoPlayer)
             stream.skip(by: direction == .left ? -Double(pair.backward) : Double(pair.forward))
-            if direction == .left {
-                let stream = stream
-                TVInputTrial.shared.timePicture("left") {
-                    stream.direct?.timeline?.position ?? stream.player.currentTime().seconds
-                }
-            }
         }
         showTimeline()
     }
@@ -478,6 +471,7 @@ struct LiveTVStreamView: View {
     }
 
     private func showChannels(from origin: LiveTVHUD.Place?) {
+        listOpener = isDrawerHeld ? .hold : origin == .button(.channels) ? .button : .other
         if let origin { entry = origin }
         drawer = true
     }
@@ -997,7 +991,6 @@ struct LiveTVStreamView: View {
                                 isActive: true, onArrowTap: skipOverPicture, onArrowHoldBegin: runOverPicture
                             )
                             TVVerticalSwipeObserver(isActive: true) {
-                                TVInputTrial.shared.note("swipe: controls")
                                 openControls()
                             }
                         }
@@ -1011,7 +1004,6 @@ struct LiveTVStreamView: View {
                 onTap: { _ in if !takesFocus { openControls() } },
                 onHold: { _ in
                     isDrawerHeld = true
-                    TVInputTrial.shared.note("held: channel list")
                     showChannels(from: takesFocus ? pressOrigin ?? .button(.pause) : nil)
                 },
                 onRelease: { isDrawerHeld = false }
@@ -1161,7 +1153,7 @@ struct LiveTVStreamView: View {
                              header: channelsHeader, select: select)
         #else
         LiveTVChannelsLayout(store: store, channelID: stream.channel?.id, presented: $drawer, isHeld: isDrawerHeld,
-                             select: select)
+                             opener: listOpener, select: select)
         #endif
     }
 
