@@ -1143,6 +1143,10 @@ class PlayerViewModel {
     private(set) var isNextUpTransitioning = false
     var nextUpEpisode: PlayerNextUpEpisode?
     var nextUpOnDeckItems: [PlayerOnDeckItem] = []
+    /// The episodes after the playing one, in order, for the Apple TV
+    /// player's row. The first is `nextUpEpisode`, except in a shuffle.
+    private(set) var upcomingEpisodes: [PlayerNextUpEpisode] = []
+    static let upcomingEpisodeLimit = 10
     var isLoadingNextUpEpisode = false
     var isLoadingNextUpOnDeck = false
     var nextUpLookupError: String?
@@ -1302,9 +1306,52 @@ class PlayerViewModel {
     #if os(tvOS)
     var tvMenu: TVPlayerMenu = .info
     var tvPlaybackDetail: TVPlaybackDetail?
+    /// Where the viewer was before a long jump, offered for a few seconds.
+    private(set) var returnPoint: Double?
+    @ObservationIgnored private var returnPointTask: Task<Void, Never>?
+    /// Shorter jumps are skips, which the viewer takes back with the same button.
+    private static let returnDistance: Double = 30
+    private static let returnPointSeconds: Double = 12
+
+    /// Why a skip went no further, beside the timeline for a moment.
+    private(set) var timelineNote: LocalizedStringResource?
+    @ObservationIgnored private var timelineNoteTask: Task<Void, Never>?
+
+    func showTimelineNote(_ note: LocalizedStringResource) {
+        timelineNote = note
+        timelineNoteTask?.cancel()
+        timelineNoteTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            self?.timelineNote = nil
+        }
+        if showControls { revealControls() }
+    }
+
+    private func offerReturn(from position: Double, to target: Double) {
+        guard !isLiveChannelPlayback, !isWatchPartyPlayback, abs(position - target) > Self.returnDistance else { return }
+        returnPoint = position
+        returnPointTask?.cancel()
+        returnPointTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.returnPointSeconds))
+            guard !Task.isCancelled else { return }
+            self?.returnPoint = nil
+        }
+    }
+
+    func dropReturnPoint() {
+        returnPointTask?.cancel()
+        if returnPoint != nil { returnPoint = nil }
+    }
+
+    func goToReturnPoint() {
+        guard let returnPoint else { return }
+        dropReturnPoint()
+        seekTo(seconds: returnPoint, revealingControls: false)
+    }
 
     var showsTVInfo: Bool {
-        isHUDPresented && (tvMenu == .info || tvPlaybackDetail == .info)
+        isHUDPresented && tvMenu == .info
     }
     private var infoOpenedOverVideo = false
 
@@ -4605,6 +4652,7 @@ class PlayerViewModel {
         nextUpLookupTask?.cancel()
         nextUpLookupTask = nil
         nextUpEpisode = nil
+        upcomingEpisodes = []
         nextUpLookupError = nil
         isLoadingNextUpEpisode = false
         cancelNextUpCountdown()
@@ -4891,15 +4939,16 @@ class PlayerViewModel {
             return nil
         }
 
-        var next = PlayerNextUpEpisode(
-            episode: orderedEpisodes[orderedEpisodes.index(after: currentIndex)],
-            seriesId: seriesId,
-            seriesTitle: seriesTitle
-        )
-        // The series' labels from the playing episode's `/watch`; the next
-        // episode's own air date comes from the season's episode list.
-        next.episodeLabels = episodeLabels
-        return next
+        let upcoming = orderedEpisodes[orderedEpisodes.index(after: currentIndex)...]
+            .prefix(Self.upcomingEpisodeLimit).map { episode in
+                var next = PlayerNextUpEpisode(episode: episode, seriesId: seriesId, seriesTitle: seriesTitle)
+                // The series' labels from the playing episode's `/watch`; the next
+                // episode's own air date comes from the season's episode list.
+                next.episodeLabels = episodeLabels
+                return next
+            }
+        if !Task.isCancelled { upcomingEpisodes = upcoming }
+        return upcoming.first
     }
 
     private func updateNextUpPresentation(for movieTime: Double) {
@@ -5326,13 +5375,22 @@ class PlayerViewModel {
         return resolution
     }
 
-    func playOnDeckItemNow(_ item: PlayerOnDeckItem) {
+    func playOnDeckItemNow(_ item: PlayerOnDeckItem) { playInstead(contentId: item.contentId) }
+
+    /// A later episode picked from the player's row.
+    func playUpcomingEpisode(_ episode: PlayerNextUpEpisode) {
+        if episode.contentId == nextUpEpisode?.contentId { return playNextEpisodeNow() }
+        stillWatchingGuard.recordViewerAction()
+        playInstead(contentId: episode.contentId)
+    }
+
+    private func playInstead(contentId: String) {
         guard !isWatchPartyPlayback, !isLiveChannelPlayback else { return }
         // Choosing another title leaves the shuffle; it is not stopped, so
         // like an abandoned one the server cleans it up.
         leaveShuffle()
         let request = LoadRequest(
-            contentId: item.contentId,
+            contentId: contentId,
             preferredFileId: nil,
             preferredAudioTrackIndex: nil,
             preferredSubtitleTrackIndex: nil,
@@ -7085,6 +7143,9 @@ class PlayerViewModel {
     ) {
         isLoadingSubtitles = false
         isLoading = true
+        #if os(tvOS)
+        dropReturnPoint()
+        #endif
         error = nil
         errorOffersAutomatic = false
         streamOwner = nil
@@ -9034,6 +9095,8 @@ class PlayerViewModel {
             selectIntroSkipPrompt()
         } else if showSegmentSkip {
             skipCurrentSegment()
+        } else if returnPoint != nil {
+            goToReturnPoint()
         } else {
             revealControls()
         }
@@ -10256,6 +10319,9 @@ class PlayerViewModel {
             Self.logger.info(
                 "[CMP-SEEK] scrub ended target=\(self.scrubPreviewTime, privacy: .public) current=\(self.currentTime, privacy: .public)"
             )
+            #if os(tvOS)
+            offerReturn(from: currentTime, to: scrubPreviewTime)
+            #endif
             reloadsPlaybackPipeline = commitSeek(
                 to: scrubPreviewTime, source: "scrub", requestedPaused: resumePlayback ? false : nil
             )
@@ -11415,6 +11481,9 @@ class PlayerViewModel {
     /// A chapter the viewer picked from a chapter list.
     func jumpToChapter(at seconds: Double) {
         stillWatchingGuard.recordViewerAction()
+        #if os(tvOS)
+        offerReturn(from: currentTime, to: seconds)
+        #endif
         seekTo(seconds: seconds)
     }
 

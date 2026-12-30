@@ -383,6 +383,8 @@ struct TVPlayerScrubber: View {
         case .right:
             if isTimelineScrubbing {
                 stepTimeline(by: scrubForwardStep)
+            } else if viewModel.isLiveChannelPlayback, !liveChannelIsBehind(viewModel) {
+                viewModel.showTimelineNote(.tvPlayerLive)
             } else {
                 viewModel.skipForward(scrubForwardStep)
             }

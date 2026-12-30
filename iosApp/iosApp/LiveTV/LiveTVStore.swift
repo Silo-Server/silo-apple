@@ -568,7 +568,11 @@ final class LiveTVStore {
 
     // MARK: Internals
 
-    @ObservationIgnored private let service: LiveTVService
+    @ObservationIgnored let service: LiveTVService
+    #if os(tvOS)
+    /// Where the player's channel list opens, when not at the channel playing.
+    @ObservationIgnored var playerListEntry: String?
+    #endif
     @ObservationIgnored private let scheduler: LiveTVScheduler
     @ObservationIgnored private var guideReloader: LiveTVReloader!
     @ObservationIgnored private var lineupReloader: LiveTVReloader!

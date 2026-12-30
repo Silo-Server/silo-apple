@@ -214,9 +214,6 @@ struct PlayerView: View {
                         // pill (the spec's root-level Select), so every other
                         // press keeps its playback meaning and a timed pill's
                         // timer runs on regardless.
-                        // The buffering prompt is the exception: it has two
-                        // buttons, so Left and Right move between them instead
-                        // of skipping.
                         // Never while the HUD is presented: the sink and the HUD's
                         // focus graph would be two owners for the same presses
                         // (docs/tvos-focus.md).
@@ -230,7 +227,7 @@ struct PlayerView: View {
                                         case .right: viewModel.adjustHoldSeekRate(delta: +1)
                                         case .up, .down: break
                                         }
-                                    } else if !moveBufferingSelectTarget(direction) {
+                                    } else {
                                         switch direction {
                                         case .left: skipOverPicture(forward: false)
                                         case .right: skipOverPicture(forward: true)
@@ -301,7 +298,6 @@ struct PlayerView: View {
                                 showsCornerCapsule: showsWatchPartySyncCapsule,
                                 channelSession: channelSession,
                                 onShowChannels: { showsChannelList = true },
-                                onShowGuide: showFullGuide,
                                 channelsPresented: showsChannelList,
                                 onChannelsHeld: { isChannelListHeld = $0 },
                                 onTimelineScrubbingChange: { isTimelineScrubbing = $0 },
@@ -389,7 +385,8 @@ struct PlayerView: View {
                     }
                     #if os(tvOS)
                     // Keep the pill below Info while it is open.
-                    PlayerNoticeStack(pillMinY: showsInfoPanel ? Self.playerMenuPanelBottom : SiloTheme.safePadding) {
+                    // Below the clock while the controls are up.
+                    PlayerNoticeStack(pillMinY: viewModel.showControls ? 120 : SiloTheme.safePadding) {
                         if let identity = remoteIdentityNotice {
                             RemotePlaybackIdentityNotice(identity: identity)
                                 .transition(.opacity)
@@ -398,7 +395,6 @@ struct PlayerView: View {
                         }
                         tvBufferingPill
                     }
-                    .padding(.trailing, trailingMenuClearance)
                     // Slides in, and out when its timer runs out; an answer
                     // takes it down at once (see `selectBufferingPrimary`).
                     .animation(.easeOut(duration: 0.2), value: viewModel.showBufferingPill)
@@ -857,6 +853,7 @@ struct PlayerView: View {
         let isChannel = channelSession != nil
         if isChannel, forward, !liveChannelIsBehind(viewModel) {
             TVInputTrial.shared.note("right: at live")
+            viewModel.showTimelineNote(.tvPlayerLive)
         } else if forward {
             viewModel.skipForward(revealingControls: false)
         } else {
@@ -1066,8 +1063,6 @@ struct PlayerView: View {
             #else
             if showsLoadingSpinner {
                 PlayerLoadingSpinner()
-                    .padding(.top, showsInfoPanel ? Self.playerMenuPanelBottom : 0)
-                    .padding(.trailing, trailingMenuClearance)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .ignoresSafeArea()
                     .transition(.opacity)
@@ -1186,14 +1181,6 @@ struct PlayerView: View {
     #endif
 
     #if os(tvOS)
-    private var showsInfoPanel: Bool { viewModel.showsTVInfo }
-
-    private var trailingMenuClearance: CGFloat {
-        viewModel.isHUDPresented && viewModel.tvPlaybackDetail == nil ? viewModel.tvMenu.trailingClearance : 0
-    }
-
-    /// Only Info occupies the top of the screen.
-    private static let playerMenuPanelBottom: CGFloat = 560
     #else
     /// Where the top bar ends while it shows: two rows in portrait, one in
     /// landscape. The buffering pill, the subtitle-sync card, and the volume
@@ -1211,10 +1198,9 @@ struct PlayerView: View {
     private var subtitleSyncIndicator: some View {
         if let notice = viewModel.subtitleSync.notice {
             #if os(tvOS)
-            // Keep sync progress clear of Info.
+            // Below the clock while the controls are up.
             SubtitleSyncIndicator(notice: notice)
-                .padding(.top, showsInfoPanel ? Self.playerMenuPanelBottom : 60)
-                .padding(.trailing, 80 + trailingMenuClearance)
+                .padding(.top, viewModel.showControls ? 160 : 0)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                 .transition(.opacity)
             #else

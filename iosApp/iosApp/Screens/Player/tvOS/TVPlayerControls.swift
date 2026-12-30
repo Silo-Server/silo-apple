@@ -2,13 +2,9 @@
 import CoreGraphics
 import SwiftUI
 
-/// The timeline and transport stay visible under a menu opened from a button.
-/// Down while the controls are hidden presents Info on its own.
+/// The timeline and buttons stay visible under a menu opened from a button.
 struct TVPlayerControls: View {
-    static let transportHorizontalInset: CGFloat = 80
     fileprivate static let scrubPreviewCardWidth: CGFloat = 340
-    // Above the station, program title and optional series line.
-    fileprivate static let channelPreviewBottomInset: CGFloat = 380
 
     let viewModel: PlayerViewModel
     let showsTimelinePreview: Bool
@@ -22,7 +18,6 @@ struct TVPlayerControls: View {
     /// Set while the player shows a TV channel.
     var channelSession: LiveChannelSession? = nil
     var onShowChannels: () -> Void = {}
-    var onShowGuide: () -> Void = {}
     var channelsPresented = false
     /// The button that opened the channel list went down or came up.
     var onChannelsHeld: (Bool) -> Void = { _ in }
@@ -44,21 +39,26 @@ struct TVPlayerControls: View {
     /// puck). Held here so the transport cluster can leave the focus graph
     /// while the scrub is modal.
     @State private var isTimelineScrubbing: Bool = false
-    @State private var infoReturnButton: TVPlayerTransportCluster.FocusTarget?
     @State private var channelBeforeBrowsing: String?
     /// What had focus when Up or Down went down, before tvOS moved it.
-    private enum PressOrigin { case timeline, button(TVPlayerTransportCluster.FocusTarget) }
+    private enum PressOrigin {
+        case timeline, button(TVPlayerTransportCluster.FocusTarget), shelf(TVPlayerShelfFocus), corner
+    }
     @State private var pressOrigin: PressOrigin?
     /// Where Back from the channel list returns.
     @State private var browsingOrigin = PressOrigin.button(.channels)
-    @State private var channelMenuWidth: CGFloat = 0
     /// Bumped each time the controls hide, which replaces the skip pill's
     /// view (see `skipPillLayer`).
     @State private var skipPillGeneration = 0
+    @State private var isBehindLive = false
 
     @FocusState private var isScrubberFocused: Bool
     @FocusState private var focusedTransportButton: TVPlayerTransportCluster.FocusTarget?
     @FocusState private var isSkipPillFocused: Bool
+    @FocusState private var shelfFocus: TVPlayerShelfFocus?
+    /// Go to Live or Return to, in the corner the skip pill takes first.
+    private enum Corner: Hashable { case goLive, returnTo(Double) }
+    @FocusState private var cornerFocus: Corner?
 
     private var isHUDPresented: Bool { viewModel.isHUDPresented }
 
@@ -76,13 +76,7 @@ struct TVPlayerControls: View {
         viewModel.showControls && isTimelineScrubbing
     }
 
-    /// Where the skip pills sit above the bottom edge. While the controls
-    /// show it sits just above the scrubber, level with the title on the
-    /// other side, so a pill never covers the end of the timeline or the
-    /// remaining-time label; it drops toward the corner when they hide.
-    private var skipPillBottomInset: CGFloat {
-        viewModel.showControls ? 240 : 96
-    }
+    private var isShelfOpen: Bool { shelfFocus != nil || (isHUDPresented && viewModel.tvMenu == .info) }
 
     var body: some View {
         ZStack {
@@ -92,7 +86,6 @@ struct TVPlayerControls: View {
             }
             if viewModel.showControls {
                 idleOverlay
-                    .opacity(viewModel.showsTVInfo ? 0 : 1)
                     .disabled(isHUDPresented || channelsPresented)
                     .accessibilityHidden(isHUDPresented || channelsPresented)
                     .transition(.opacity)
@@ -100,13 +93,11 @@ struct TVPlayerControls: View {
             if isHUDPresented {
                 TVPlayerInfoHUD(viewModel: viewModel)
                     .environment(\.isTVChannelMenu, channelSession != nil)
-                    .onPreferenceChange(TVPlayerMenuWidth.self) { width in
-                        if channelSession != nil { channelMenuWidth = width }
-                    }
                     .transition(.opacity)
             } else {
                 skipPillLayer
                     .transition(.opacity)
+                cornerButton
                 skipPillSeekPresses
                 channelPresses
             }
@@ -124,19 +115,18 @@ struct TVPlayerControls: View {
             switch browsingOrigin {
             case .timeline: isScrubberFocused = true
             case .button(let button): focusedTransportButton = button.isAvailable(in: viewModel) ? button : .playPause
+            case .shelf(let card): shelfFocus = card
+            case .corner: focusedTransportButton = .playPause
             }
             viewModel.resumeAutoHide()
         }
         .onChange(of: isHUDPresented) { _, presented in
             guard !presented else { return }
             cancelPendingScrub = false
-            channelMenuWidth = 0
-            let origin = infoReturnButton
-            infoReturnButton = nil
             guard viewModel.showControls else { return }
             let menu = viewModel.tvMenu
-            if menu == .info, let origin, origin.isAvailable(in: viewModel) {
-                focusedTransportButton = origin
+            if menu == .info {
+                shelfFocus = .info
             } else if TVPlayerMenu.controls(for: viewModel).contains(menu) {
                 focusedTransportButton = .menu(menu)
             } else {
@@ -168,30 +158,21 @@ struct TVPlayerControls: View {
                 // buffering pill that was waiting on this one shows in the
                 // same update and takes the hand-off itself.
                 if viewModel.showControls && !isHUDPresented &&
-                    focusedTransportButton == nil && !isScrubberFocused &&
-                    !viewModel.showBufferingPill {
+                    hasNoFocus && !viewModel.showBufferingPill {
                     focusTransport()
                 }
             }
         }
-        // The buffering pill follows the intro pill's rules: it takes focus as
-        // it appears unless the viewer is mid-interaction, and hands it back
-        // to the transport when it goes. Keyed on the kind, so a prompt that
-        // becomes an undo pill lands on its new primary action.
+        // The slow connection prompt never takes focus by itself. It hands it
+        // back when it goes.
         .onChange(of: viewModel.bufferingPill?.kind) { _, kind in
-            if kind != nil {
-                if viewModel.showControls && !isHUDPresented &&
-                    !isTimelineScrubbing && !viewModel.isScrubbing {
-                    bufferingPillFocus.wrappedValue = .primary
-                }
-            } else {
+            if kind == nil {
                 bufferingPillFocus.wrappedValue = nil
                 // The controller holds a buffering pill back while a skip pill
                 // shows, so a skip pill appearing in the same update takes the
                 // hand-off instead.
                 if viewModel.showControls && !isHUDPresented &&
-                    focusedTransportButton == nil && !isScrubberFocused &&
-                    timedSkipPill == nil {
+                    hasNoFocus && timedSkipPill == nil {
                     focusTransport()
                 }
             }
@@ -234,6 +215,19 @@ struct TVPlayerControls: View {
         .onChange(of: bufferingPillFocus.wrappedValue) { _, target in
             if target != nil { rearmAutoHideOnFocusMove() }
         }
+        .onChange(of: shelfFocus) { _, target in
+            if target != nil { rearmAutoHideOnFocusMove() }
+        }
+        .onChange(of: cornerFocus) { _, target in
+            if target != nil { rearmAutoHideOnFocusMove() }
+        }
+        .onChange(of: corner) { old, new in
+            // The button left with what it offered.
+            if old != nil, new != old, viewModel.showControls, hasNoFocus { focusTransport() }
+        }
+        .onChange(of: viewModel.showControls, initial: true) { _, shown in
+            if shown, channelSession != nil { refreshChannelRows() }
+        }
         // And the skip pill: a viewer who moves Up onto the untimed pill must
         // not have the controls, and the pill with them, hide under them.
         .onChange(of: isSkipPillFocused) { _, focused in
@@ -262,16 +256,17 @@ struct TVPlayerControls: View {
         if viewModel.showControls && !isHUDPresented && !channelsPresented {
             // The skip pills are disabled during a timeline scrub, so a claim
             // on them would land nowhere; the scrubber owns focus then.
-            if viewModel.showBufferingPill && !isTimelineScrubbing {
-                if bufferingPillFocus.wrappedValue == nil {
-                    bufferingPillFocus.wrappedValue = .primary
-                }
-            } else if timedSkipPill != nil && !isTimelineScrubbing && !isSkipPillFocused {
+            if timedSkipPill != nil && !isTimelineScrubbing && !isSkipPillFocused {
                 isSkipPillFocused = true
-            } else if focusedTransportButton == nil && !isScrubberFocused {
+            } else if hasNoFocus {
                 focusTransport()
             }
         }
+    }
+
+    private var hasNoFocus: Bool {
+        focusedTransportButton == nil && !isScrubberFocused && shelfFocus == nil && cornerFocus == nil
+            && !isSkipPillFocused && bufferingPillFocus.wrappedValue == nil
     }
 
     /// Where focus goes when nothing more pressing holds it: Play/Pause, whose
@@ -294,35 +289,34 @@ struct TVPlayerControls: View {
     // MARK: - Idle overlay
 
     private var timelinePreviewOverlay: some View {
-        ZStack(alignment: .bottom) {
-            bottomGradient.ignoresSafeArea()
-            VStack(spacing: 10) {
+        TVPlayerChrome(isTimelineOnly: true) {} corner: {} timeline: {
+            VStack(spacing: 8) {
                 TVPassiveTimelineBar(viewModel: viewModel)
-                TVPlayerTimeRow(viewModel: viewModel)
+                timeRow
             }
             .mediaLayoutDirection()
-            .padding(.horizontal, Self.transportHorizontalInset)
-            .padding(.bottom, 48)
-        }
+        } buttons: {} shelf: {}
         .allowsHitTesting(false)
     }
 
-    @ViewBuilder
     private var idleOverlay: some View {
-        ZStack(alignment: .bottom) {
-            bottomGradient.ignoresSafeArea()
-            statusColumn
-                .opacity(isHUDPresented ? 0 : 1)
-                .padding(.top, showsCornerCapsule ? 120 : 64)
-                .padding(.horizontal, 80)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-            TVScrubPreviewLayer(viewModel: viewModel)
-            transportStack
-                .padding(.horizontal, Self.transportHorizontalInset)
-                .padding(.bottom, 48)
+        ZStack {
+            TVPlayerChrome(isShelfOpen: isShelfOpen, isMenuOpen: isHUDPresented) {
+                titleHeader
+            } corner: {
+                clock
+            } timeline: {
+                timeline
+            } buttons: {
+                buttons
+            } shelf: {
+                shelf
+            }
+            TVScrubPreviewLayer(viewModel: viewModel).ignoresSafeArea()
         }
         .onAppear {
             guard !isHUDPresented, !channelsPresented, channelBeforeBrowsing == nil else { return }
+            focusedTransportButton = nil
             // The controls always open on Play/Pause. A pill that is up never
             // takes this focus; Select over the picture answers it.
             if isTimelineScrubbing {
@@ -334,42 +328,19 @@ struct TVPlayerControls: View {
         }
     }
 
-    /// Subtle bottom gradient so the transport has contrast against bright
-    /// frames. Kept shallow because the scrubber and icon buttons carry their
-    /// own outlines. A channel adds its station, times and next program in
-    /// small text above them, so it takes the live banner's shade.
-    private var bottomGradient: some View {
-        VStack(spacing: 0) {
-            Spacer()
-            if channelSession != nil, viewModel.showControls {
-                LiveTVBannerShade().frame(height: 480)
-            } else {
-                LinearGradient(
-                    colors: [.clear, .black.opacity(0.55)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: 240)
-            }
+    private var clock: some View {
+        TVPlayerClock(timeZone: playerClockZone(viewModel), ends: { now in
+            if let program = viewModel.liveChannelPlay?.program { return program.endAt }
+            guard viewModel.duration > 0 else { return nil }
+            return PlayerEndTime.date(
+                now: now, remaining: viewModel.duration - viewModel.timelineDisplayTime,
+                speed: viewModel.nominalPlaybackSpeed
+            )
+        }) {
+            TVPlayerSleepCapsule(timer: viewModel.sleepTimer)
         }
-    }
-
-    /// The sleep-timer chip floats in the top-right when active. Buffering is
-    /// owned by the player shell so it remains visible outside this overlay.
-    private var statusColumn: some View {
-        VStack(alignment: .trailing, spacing: 10) {
-            if viewModel.sleepTimer.isActive {
-                Label(PlayerTimeFormatter.formatCountdown(viewModel.sleepTimer.remainingSeconds),
-                      systemImage: "moon.zzz.fill")
-                    // The time row's size, so the chip reads with the "Ends" time.
-                    .font(.system(size: 28, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.85))
-                    .monospacedDigit()
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 9)
-                    .siloPlayerGlass(in: Capsule())
-            }
-        }
+        // The Watch Party capsule holds the corner itself.
+        .padding(.top, showsCornerCapsule ? 56 : 0)
     }
 
     /// Lower right, above the transport while the controls are up and closer
@@ -421,12 +392,46 @@ struct TVPlayerControls: View {
             // shell's press capture as it does when the transport leaves, and
             // the pill is drawn lit as the Select target.
             .id(skipPillGeneration)
-            .padding(.horizontal, 80)
-            .padding(.bottom, skipPillBottomInset)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-            .animation(.easeOut(duration: 0.22), value: viewModel.showControls)
+            .modifier(TVPlayerCornerPlace(isShelfOpen: isShelfOpen))
         }
     }
+
+    /// What the corner offers once no skip pill needs it.
+    private var corner: Corner? {
+        guard skipPill == nil else { return nil }
+        if let returnPoint = viewModel.returnPoint { return .returnTo(returnPoint) }
+        // The position moves with the clock, so read the lag from a tick.
+        return viewModel.showControls && isBehindLive ? .goLive : nil
+    }
+
+    @ViewBuilder private var cornerButton: some View {
+        if let corner, !isTimelineScrubbing {
+            TVPlayerButton(
+                title: corner == .goLive ? .tvPlayerGoLive : .playerReturnTo(returnTime),
+                systemImage: corner == .goLive ? "dot.radiowaves.left.and.right" : "arrow.uturn.backward",
+                focus: $cornerFocus, target: corner,
+                identifier: corner == .goLive ? "player.go-live" : "player.return",
+                // Over the picture, Select answers it.
+                isLit: !viewModel.showControls, isProminent: true, allowsFocus: viewModel.showControls
+            ) {
+                focusedTransportButton = .playPause
+                if corner == .goLive { viewModel.goToLiveChannelPoint() } else { viewModel.goToReturnPoint() }
+            }
+            .focusSection()
+            .modifier(TVPlayerCornerPlace(isShelfOpen: isShelfOpen))
+            .transition(.opacity)
+        }
+        if channelSession != nil, viewModel.showControls {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let behind = liveChannelIsBehind(viewModel, at: context.date)
+                Color.clear.onChange(of: behind, initial: true) { _, behind in isBehindLive = behind }
+            }
+            .frame(width: 1, height: 1)
+            .accessibilityHidden(true)
+        }
+    }
+
+    private var returnTime: String { PlayerTimeFormatter.formatHMS(viewModel.returnPoint ?? 0) }
 
     /// Left and Right while a skip pill holds focus: a tap skips and a hold
     /// starts a hold seek, as with the controls hidden. A pill is its own focus
@@ -467,11 +472,8 @@ struct TVPlayerControls: View {
             TVVerticalPressObserver(
                 isActive: viewModel.showControls && !isHUDPresented && !channelsPresented && !isTimelineScrubbing,
                 onBegan: {
-                    pressOrigin = isScrubberFocused ? .timeline : focusedTransportButton.map { .button($0) }
-                },
-                onTap: { direction in
-                    // On release, so a hold doesn't open Info on its way.
-                    if direction == .down, case .button = pressOrigin { openHUD(.info) }
+                    pressOrigin = isScrubberFocused ? .timeline
+                        : shelfFocus.map { .shelf($0) } ?? focusedTransportButton.map { .button($0) } ?? .corner
                 },
                 onHold: { direction in
                     TVInputTrial.shared.note("held \(direction): channel list")
@@ -493,21 +495,12 @@ struct TVPlayerControls: View {
         onShowChannels()
     }
 
-    // MARK: - Transport stack
+    // MARK: - The parts of the controls
 
-    private var footerClearance: CGFloat {
-        guard isHUDPresented else { return 0 }
-        if channelSession != nil, channelMenuWidth > 0 {
-            return min(viewModel.tvMenu.trailingClearance, channelMenuWidth + Self.transportHorizontalInset)
-        }
-        return viewModel.tvMenu.trailingClearance
-    }
+    private var timeRow: some View { TVPlayerTimeRow(viewModel: viewModel) }
 
-    private var transportStack: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            titleFooter
-                .padding(.trailing, footerClearance)
-                .opacity(isHUDPresented && viewModel.tvPlaybackDetail == .chapters ? 0 : 1)
+    private var timeline: some View {
+        VStack(alignment: .leading, spacing: 0) {
             TVPlayerScrubber(
                 viewModel: viewModel,
                 isFocused: $isScrubberFocused,
@@ -522,77 +515,160 @@ struct TVPlayerControls: View {
                 isTimelineScrubbing: $isTimelineScrubbing,
                 cancelOnBlur: cancelPendingScrub
             )
-            .mediaLayoutDirection()
-            TVPlayerTimeRow(viewModel: viewModel)
-                .mediaLayoutDirection()
-            TVPlayerTransportCluster(
-                viewModel: viewModel,
-                onOpenHUD: openHUD,
-                onDismiss: onDismiss,
-                allowsFocus: !isHUDPresented && !channelsPresented && !isTimelineScrubbing
-                    && !(isScrubberFocused && viewModel.isScrubbing),
-                channelSession: channelSession,
-                onShowChannels: { showChannels(from: .button(.channels)) },
-                onShowGuide: onShowGuide,
-                focusedButton: $focusedTransportButton
-            )
-            .mediaLayoutDirection()
+            timeRow
+        }
+        .mediaLayoutDirection()
+    }
+
+    private var buttons: some View {
+        TVPlayerTransportCluster(
+            viewModel: viewModel,
+            onOpenHUD: openHUD,
+            allowsFocus: !isHUDPresented && !channelsPresented && !isTimelineScrubbing
+                && !(isScrubberFocused && viewModel.isScrubbing),
+            channelSession: channelSession,
+            onShowChannels: { showChannels(from: .button(.channels)) },
+            focusedButton: $focusedTransportButton
+        )
+        .mediaLayoutDirection()
+        .opacity(isTimelineScrubbing ? 0 : 1)
+        .overlay(alignment: .leading) {
+            if isTimelineScrubbing {
+                Text(.playerScrubberHint).font(.system(size: 25, weight: .semibold)).foregroundStyle(.white)
+            }
         }
     }
 
-    /// Quiet title footer above the scrubber — the VidHub idiom of surfacing
-    /// the currently-playing title as bottom-left caption rather than a hero
-    /// slab. Hidden while we still have no title resolved.
-    @ViewBuilder
-    private var titleFooter: some View {
-        let title = heroTitleText
-        if !title.isEmpty {
-            VStack(alignment: .leading, spacing: 2) {
-                if let channelSession {
-                    // The channel, whether the viewer is at its live point,
-                    // and what it shows next.
-                    HStack(spacing: 16) {
-                        if let channel = channelSession.channel, !channel.name.isEmpty {
-                            LiveTVChannelTile(channel: channel, size: 40)
-                            Text(verbatim: channel.displayName)
-                                .font(.siloSmall.weight(.semibold))
-                                .foregroundStyle(.white.opacity(0.8))
-                                .lineLimit(1)
-                        }
-                        if let program = viewModel.liveChannelPlay?.program,
-                           program.channelId == channelSession.channelId {
-                            let format = LiveTVStore.shared.format(locale: locale)
-                            Text(verbatim: format.zonedTimeRange(program.startAt, program.endAt))
-                                .font(.siloSmall.weight(.medium))
-                                .monospacedDigit()
-                                .foregroundStyle(.white.opacity(0.8))
-                                .lineLimit(1)
-                                .layoutPriority(1)
-                        }
-                        LiveChannelStatus(viewModel: viewModel, session: channelSession, store: .shared)
-                    }
-                    .padding(.bottom, 6)
-                }
-                if let series = viewModel.metadata.seriesTitle, !series.isEmpty {
-                    Text(series)
-                        .font(.siloSmall.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.65))
-                        .lineLimit(1)
-                }
-                HStack(spacing: 10) {
-                    Text(title)
-                        .font(.siloHeadline)
-                        .marked(channelSession == nil ? nil : viewModel.liveChannelPlay?.program.playerMark(at: .now), orElse: .shortensTitle)
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                    if let episode = viewModel.metadata.episodeTag {
-                        Text(episode)
-                            .font(.siloSmall)
-                            .foregroundStyle(.white.opacity(0.6))
-                    }
+    // MARK: Rows
+
+    private var shelfRows: [TVPlayerShelfRow] {
+        if channelSession != nil {
+            let rows = LiveTVStore.shared.stream.rows
+            return (rows.recent.isEmpty ? [] : [.recentChannels]) + (rows.neighbours == nil ? [] : [.neighbours]) + [.info]
+        }
+        return (viewModel.chapters.isEmpty || !viewModel.canRequestSeek ? [] : [.chapters])
+            + (viewModel.isWatchPartyPlayback || upNext.isEmpty && viewModel.nextUpCarouselItems.isEmpty ? [] : [.upNext])
+            + [.info]
+    }
+
+    /// A shuffle has one pick; a series goes on in its own order.
+    private var upNext: [PlayerNextUpEpisode] {
+        if viewModel.shuffleState == nil, !viewModel.upcomingEpisodes.isEmpty { return viewModel.upcomingEpisodes }
+        return viewModel.nextUpEpisode.map { [$0] } ?? []
+    }
+
+    private var shelf: some View {
+        TVPlayerShelf(rows: shelfRows, focus: $shelfFocus, title: title, entry: entry, onBack: leaveShelf) { row in
+            switch row {
+            case .chapters:
+                TVPlayerChapterRow(viewModel: viewModel, focus: $shelfFocus)
+            case .upNext:
+                TVPlayerUpNextRow(viewModel: viewModel, episodes: upNext, focus: $shelfFocus)
+            case .recentChannels, .neighbours:
+                TVPlayerChannelRow(
+                    row: row, store: .shared, focus: $shelfFocus,
+                    select: { channelSession?.select($0) },
+                    showList: { scope, channelID in
+                        LiveTVStore.shared.show(scope)
+                        LiveTVStore.shared.playerListEntry = channelID
+                        showChannels(from: shelfFocus.map { .shelf($0) } ?? .button(.channels))
+                    },
+                    close: viewModel.dismissControls
+                )
+            case .info:
+                TVPlayerInfoRow(
+                    overview: viewModel.metadata.overview, time: programTime, facts: facts, focus: $shelfFocus
+                ) { openHUD(.info) }
+            }
+        }
+        .disabled(isTimelineScrubbing)
+        .opacity(isTimelineScrubbing ? 0 : 1)
+    }
+
+    private func title(_ row: TVPlayerShelfRow) -> Text {
+        switch row {
+        case .chapters: Text(.optionsTabChapters)
+        case .upNext: Text(upNext.isEmpty ? .upNextOnDeck : .upNextHeading)
+        case .recentChannels: Text(.tvPlayerRecentChannels)
+        case .neighbours: Text(.tvPlayerMoreIn(AppLanguage.isolated(LiveTVStore.shared.stream.rows.neighbours?.scope.name ?? "")))
+        case .info: Text(.optionsTabInfo)
+        }
+    }
+
+    private func entry(_ row: TVPlayerShelfRow) -> TVPlayerShelfFocus? {
+        switch row {
+        case .chapters:
+            let index = viewModel.chapters.lastIndex { $0.time <= viewModel.currentTime } ?? 0
+            return TVPlayerShelfFocus(row: row, item: String(index))
+        case .upNext:
+            return (upNext.first?.contentId ?? viewModel.nextUpCarouselItems.first?.contentId)
+                .map { TVPlayerShelfFocus(row: row, item: $0) }
+        case .recentChannels:
+            return LiveTVStore.shared.stream.rows.recent.first.map { TVPlayerShelfFocus(row: row, item: $0.id) }
+        case .neighbours:
+            return channelSession.map { TVPlayerShelfFocus(row: row, item: $0.channelId) }
+        case .info:
+            return .info
+        }
+    }
+
+    private func leaveShelf() {
+        focusedTransportButton = .playPause
+    }
+
+    private func refreshChannelRows() {
+        let store = LiveTVStore.shared
+        store.stream.rows.refresh(for: store.stream.channel, store: store)
+    }
+
+    private var programTime: String? {
+        guard let program = viewModel.liveChannelPlay?.program else { return nil }
+        return LiveTVStore.shared.format(locale: locale).zonedTimeRange(program.startAt, program.endAt)
+    }
+
+    private var facts: [TVPlayerFact] {
+        var facts = viewModel.playingFacts(locale: locale)
+        if let channelSession {
+            let store = LiveTVStore.shared
+            if let next = store.nowAndNext(for: channelSession.channelId).next, let title = next.gridTitle(locale: locale) {
+                let time = store.format(locale: locale).time(next.shownStart)
+                facts.append(TVPlayerFact(label: .tvPlayerNextLabel, value: "\(title), \(time)"))
+            }
+        }
+        return facts
+    }
+
+    // MARK: Title
+
+    @ViewBuilder private var titleHeader: some View {
+        if let channelSession {
+            let program = viewModel.liveChannelPlay?.program
+            TVPlayerChannelHeader(
+                channel: channelSession.channel,
+                title: heroTitleText.isEmpty ? channelSession.channel?.name ?? "" : heroTitleText,
+                mark: program?.playerMark(at: .now),
+                line: [program.flatMap { LiveTVStore.shared.format(locale: locale).episodeLine($0) }, program?.rating]
+                    .compactMap { $0 }.joined(separator: " · ") // i18n-ignore: punctuation between an episode and its rating
+            ) {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    TVPlayerLiveBadge(behind: liveChannelIsBehind(viewModel, at: context.date)
+                        ? viewModel.liveChannelPlay.map { $0.tune.livePosition(at: context.date) - viewModel.currentTime } : nil)
                 }
             }
-            .shadow(color: .black.opacity(0.55), radius: 4, y: 1)
+        } else if !heroTitleText.isEmpty {
+            let series = viewModel.metadata.seriesTitle.flatMap { $0.isEmpty ? nil : $0 }
+            VStack(alignment: .leading, spacing: 8) {
+                Text(verbatim: series ?? heroTitleText).font(.system(size: 44, weight: .bold)).lineLimit(2)
+                let line = [
+                    viewModel.metadata.episodeTag, series == nil ? nil : heroTitleText,
+                    series == nil ? viewModel.metadata.year.map { LocaleFormat.integer($0, locale: locale) } : nil,
+                    viewModel.duration > 0 ? PlayerTimeFormatter.formatRuntime(viewModel.duration) : nil
+                ].compactMap { $0 }
+                Text(verbatim: line.joined(separator: " · ")) // i18n-ignore: punctuation between facts
+                    .font(.system(size: 27, weight: .medium)).foregroundStyle(.white.opacity(0.82)).lineLimit(1)
+            }
+            .foregroundStyle(.white)
+            .accessibilityElement(children: .combine)
         }
     }
 
@@ -606,9 +682,74 @@ struct TVPlayerControls: View {
 
     private func openHUD(_ menu: TVPlayerMenu) {
         cancelPendingScrub = true
-        infoReturnButton = menu == .info ? focusedTransportButton : nil
         focusedTransportButton = nil
         viewModel.openHUD(menu)
+    }
+}
+
+/// The corner button stands at the end of the button row, and goes up with it.
+struct TVPlayerCornerPlace: ViewModifier {
+    let isShelfOpen: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, TVPlayerMetrics.margin)
+            .padding(.bottom, TVPlayerMetrics.buttonsBottom + 2
+                + (isShelfOpen ? TVPlayerMetrics.shelfOpen - TVPlayerMetrics.shelfPeek : 0))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            .ignoresSafeArea()
+            .animation(.easeOut(duration: 0.24), value: isShelfOpen)
+    }
+}
+
+/// A channel over its program, at the top of the picture.
+struct TVPlayerChannelHeader<Badge: View>: View {
+    let channel: LiveTVChannel?
+    let title: String
+    var mark: LiveTVMark?
+    var line = ""
+    @ViewBuilder let badge: Badge
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 14) {
+                if let channel {
+                    LiveTVChannelTile(channel: channel, size: 52)
+                    if let number = channel.number, !number.isEmpty { Text(verbatim: number).fontWeight(.bold).monospacedDigit() }
+                    Text(verbatim: channel.name)
+                }
+                badge
+            }
+            .font(.system(size: 27, weight: .medium))
+            .padding(.bottom, 6)
+            Text(verbatim: title).font(.system(size: 44, weight: .bold)).marked(mark, orElse: .shortensTitle)
+            if !line.isEmpty {
+                Text(verbatim: line).font(.system(size: 27, weight: .medium)).foregroundStyle(.white.opacity(0.82))
+            }
+        }
+        .lineLimit(1)
+        .foregroundStyle(.white)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Live in red, or how far the viewer is behind.
+struct TVPlayerLiveBadge: View {
+    /// Seconds behind live; nil at live.
+    let behind: Double?
+
+    var body: some View {
+        HStack(spacing: 9) {
+            if let behind {
+                Text(.tvLiveAtPosition(PlayerTimeFormatter.formatHMS(behind)))
+            } else {
+                Circle().fill(.white).frame(width: 10, height: 10)
+                Text(.tvPlayerLive)
+            }
+        }
+        .font(.system(size: 22, weight: .bold)).monospacedDigit()
+        .padding(.horizontal, 16).padding(.vertical, 5)
+        .background(behind == nil ? Color(red: 0.77, green: 0.09, blue: 0.11) : Color(white: 0.29).opacity(0.92), in: Capsule())
     }
 }
 
@@ -616,17 +757,36 @@ extension PlayerViewModel {
     /// Aether measures from the bottom of the picture, including the safe area
     /// outside the controls. Leave room for the preview's image and time as well.
     func tvChannelSubtitleClearance(showsTimelinePreview: Bool = false) -> CGFloat {
-        guard isLiveChannelPlayback, !isStartingPlayback,
-              !isHoldSeeking, !showsTVInfo else { return 0 }
-        guard showControls || channelControlsFade != nil else { return showsTimelinePreview ? 190 : 0 }
+        guard isLiveChannelPlayback, !isStartingPlayback, !isHoldSeeking, !showsTVInfo else { return 0 }
+        guard showControls || channelControlsFade != nil else {
+            return showsTimelinePreview ? TVPlayerMetrics.dockHeight : 0
+        }
         if isHUDPresented && tvPlaybackDetail == .chapters { return 580 }
-        let transport = TVPlayerControls.channelPreviewBottomInset + 60
-        return isScrubbing && scrubPreviewImage != nil ? transport + 260 : transport
+        return isScrubbing && scrubPreviewImage != nil ? TVPlayerMetrics.dockHeight + 260 : TVPlayerMetrics.dockHeight
     }
 
-    var tvChannelSubtitleTrailingClearance: CGFloat {
-        guard isLiveChannelPlayback, isHUDPresented, tvPlaybackDetail == nil, !showsTVInfo else { return 0 }
-        return tvMenu.trailingClearance + TVPlayerControls.transportHorizontalInset
+    /// A menu can stand anywhere over the buttons, so subtitles keep the full width.
+    var tvChannelSubtitleTrailingClearance: CGFloat { 0 }
+
+    /// What reaches the screen, in a row each. The exact figures are in Stats.
+    func playingFacts(locale: Locale) -> [TVPlayerFact] {
+        let stats = playbackStats
+        var facts: [TVPlayerFact] = []
+        if let video = stats.video.summary { facts.append(.init(label: .playerHudVideo, value: video)) }
+        let track = audioTracks.first { $0.trackId == selectedAudioId } ?? (audioTracks.count == 1 ? audioTracks.first : nil)
+        if let track {
+            let format = [TrackLabels.audioCodec(track.codec), track.channelCountLabel].compactMap { $0 }.joined(separator: " ")
+            facts.append(.init(
+                label: .playerHudAudio, value: format.isEmpty ? track.primaryLabel : "\(track.primaryLabel) · \(format)"
+            ))
+        }
+        facts.append(.init(
+            label: .playerHudSubtitles,
+            value: subtitleTracks.first { $0.trackId == selectedSubtitleId }?.singleLineLabel
+                ?? AppLanguage.string(.playerTracksSubtitlesOff, locale: locale)
+        ))
+        if let method = stats.playMethod { facts.append(.init(label: .playerHudPlayback, value: method)) }
+        return facts
     }
 }
 
@@ -642,44 +802,62 @@ private extension PlayerViewModel {
     }
 }
 
-/// Elapsed time, and the time remaining with the finish time. It reads the
-/// playback clock, so clock ticks re-render this view rather than the whole
-/// overlay.
+/// Under the timeline: where the viewer is and what is left. A channel says
+/// when its program started instead. It reads the playback clock, so clock
+/// ticks re-render this view rather than the whole overlay.
 private struct TVPlayerTimeRow: View {
     let viewModel: PlayerViewModel
     @Environment(\.locale) private var locale
 
     var body: some View {
-        HStack {
-            clockText(PlayerTimeFormatter.formatHMS(viewModel.timelineDisplayTime))
-            Spacer()
-            if viewModel.duration > 0 {
-                TimelineView(.periodic(from: .now, by: 1)) { _ in
-                    // Date(), not the schedule date: the position redraws this
-                    // between ticks, and a stale clock would flicker the minute.
-                    clockText(trailingText(now: Date()))
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            HStack(spacing: 22) {
+                Text(verbatim: leading)
+                if let note = viewModel.timelineNote {
+                    Text(note).fontWeight(.semibold)
+                } else if let chapter {
+                    Text(verbatim: chapter).fontWeight(.medium).foregroundStyle(.white.opacity(0.76))
                 }
+                Spacer(minLength: 0)
+                Text(verbatim: trailing)
             }
         }
+        .font(.system(size: 27, weight: .semibold))
+        .foregroundStyle(.white)
+        .monospacedDigit()
+        .lineLimit(1)
+        .shadow(color: .black.opacity(0.7), radius: 3, y: 1)
     }
 
-    private func clockText(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 28, weight: .semibold, design: .rounded))
-            .foregroundStyle(.white)
-            .monospacedDigit()
-            .shadow(color: viewModel.isLiveChannelPlayback ? .black : .clear, radius: 4)
+    private var program: LiveTVProgram? { viewModel.liveChannelPlay?.program }
+
+    private var leading: String {
+        // While a place is picked, a channel says which moment it is as well.
+        if let program {
+            let store = LiveTVStore.shared
+            var moment = program.startAt
+            if viewModel.isScrubbing, let live = viewModel.liveChannelPosition {
+                moment = store.serverNow.addingTimeInterval(viewModel.timelineDisplayTime - live)
+            }
+            return store.format(locale: locale).time(moment)
+        }
+        return PlayerTimeFormatter.formatHMS(viewModel.timelineDisplayTime)
     }
 
-    private func trailingText(now: Date) -> String {
-        let remaining = max(0, viewModel.duration - viewModel.timelineDisplayTime)
-        return PlayerEndTime.appending(
-            to: "−\(PlayerTimeFormatter.formatHMS(remaining))",
-            now: now,
-            remaining: remaining,
-            speed: viewModel.nominalPlaybackSpeed,
-            locale: locale,
-            timeZone: playerClockZone(viewModel)
+    private var trailing: String {
+        if let program {
+            let format = LiveTVStore.shared.format(locale: locale)
+            let left = liveTVMinutesLeft(until: program.endAt, at: LiveTVStore.shared.serverNow)
+            return AppLanguage.string(.tvProgressTimeLeft(format.duration(minutes: left)), locale: locale)
+        }
+        guard viewModel.duration > 0 else { return "" }
+        return "−\(PlayerTimeFormatter.formatHMS(max(0, viewModel.duration - viewModel.timelineDisplayTime)))"
+    }
+
+    private var chapter: String? {
+        guard let current = viewModel.chapters.last(where: { $0.time <= viewModel.timelineDisplayTime }) else { return nil }
+        return current.title ?? AppLanguage.string(
+            .optionsChapterNumbered(LocaleFormat.integer(current.index + 1, locale: locale)), locale: locale
         )
     }
 }
@@ -694,9 +872,9 @@ private struct TVPassiveTimelineBar: View {
                 viewModel: viewModel, progress: viewModel.timelineProgressFraction, width: geo.size.width,
                 height: 7, trackOpacity: 0.24
             )
-            .frame(height: 20, alignment: .center)
+            .frame(height: 26, alignment: .center)
         }
-        .frame(height: 20)
+        .frame(height: 26)
     }
 }
 
@@ -712,7 +890,7 @@ private struct TVScrubPreviewLayer: View {
                 scrubPreviewCard(image)
                     .frame(width: Layout.scrubPreviewCardWidth)
                     .padding(.leading, scrubPreviewLeadingInset(in: proxy.size.width))
-                    .padding(.bottom, viewModel.isLiveChannelPlayback ? Layout.channelPreviewBottomInset : 300)
+                    .padding(.bottom, TVPlayerMetrics.dockHeight + 16)
                     .frame(
                         maxWidth: .infinity,
                         maxHeight: .infinity,
@@ -748,12 +926,12 @@ private struct TVScrubPreviewLayer: View {
     /// Aligns the preview with the scrubber puck while keeping the complete
     /// card inside the same horizontal bounds as the transport timeline.
     private func scrubPreviewLeadingInset(in containerWidth: CGFloat) -> CGFloat {
-        let trackWidth = max(containerWidth - (Layout.transportHorizontalInset * 2), 0)
-        let playheadCenter = Layout.transportHorizontalInset
+        let trackWidth = max(containerWidth - (TVPlayerMetrics.margin * 2), 0)
+        let playheadCenter = TVPlayerMetrics.margin
             + (trackWidth * CGFloat(viewModel.timelineProgressFraction))
-        let minimumLeading = Layout.transportHorizontalInset
+        let minimumLeading = TVPlayerMetrics.margin
         let maximumLeading = containerWidth
-            - Layout.transportHorizontalInset
+            - TVPlayerMetrics.margin
             - Layout.scrubPreviewCardWidth
         return min(
             max(playheadCenter - (Layout.scrubPreviewCardWidth / 2), minimumLeading),

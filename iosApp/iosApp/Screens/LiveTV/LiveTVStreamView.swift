@@ -169,13 +169,18 @@ struct LiveTVStreamView: View {
     /// The viewer opened the controls, so they own the remote. A banner that
     /// only tells what is on leaves the remote with the picture.
     @State private var takesFocus = false
-    /// The control that takes focus when the row appears.
-    @State private var entryControl = "pause"
-    /// A moment on the rewind bar waits for Select.
-    @State private var scrubbing = false
+    /// Where focus lands when the controls appear.
+    @State private var entry = LiveTVHUD.Place.button(.pause)
+    @State private var place: LiveTVHUD.Place?
+    @State private var menu: LiveTVHUD.Menu?
+    @State private var scrubber: LiveTVScrubber
+    /// A skip over the picture shows only the timeline.
+    @State private var showsTimelineOnly = false
+    /// Why the last skip went no further.
+    @State private var limit: LocalizedStringResource?
     @State private var doublePlayPause = TVDoublePlayPause()
     /// What had focus when Up or Down went down, before tvOS moved it.
-    @State private var pressOrigin: String?
+    @State private var pressOrigin: LiveTVHUD.Place?
     @State private var isDrawerHeld = false
     #endif
     #if os(iOS)
@@ -203,6 +208,15 @@ struct LiveTVStreamView: View {
 
     private var stream: LiveTVStreamPlayer { store.stream }
     private var format: LiveTVFormat { store.format(locale: locale) }
+    #if os(tvOS)
+    /// A place on the timeline waits for Select.
+    private var scrubbing: Bool { scrubber.waitsForSelect }
+
+    init(store: LiveTVStore) {
+        self.store = store
+        _scrubber = State(initialValue: LiveTVScrubber(stream: store.stream))
+    }
+    #endif
 
     var body: some View {
         ZStack {
@@ -302,10 +316,7 @@ struct LiveTVStreamView: View {
             if paused { openControls() } else { interaction += 1 }
         }
         .onChange(of: focused) { _, _ in interaction += 1 }
-        .onChange(of: stream.canSeek) { _, canSeek in
-            // The bar leaves with what it could go back through.
-            if !canSeek, focused == "rewind" { focused = "pause" }
-        }
+        .onChange(of: scrubber.scrub) { _, _ in interaction += 1 }
         .onChange(of: drawer) { _, open in
             interaction += 1
             // Back returns to the button, or the picture, that opened the list.
@@ -320,7 +331,7 @@ struct LiveTVStreamView: View {
             #if os(iOS)
             guard !showTracks, !showSettings, stream.scheduled?.model.isScrubbing != true else { return }
             #else
-            guard !scrubbing else { return }
+            guard !scrubbing, menu == nil else { return }
             #endif
             do { try await Task.sleep(for: .seconds(4)) } catch { return }
             guard !Task.isCancelled, !voiceOver, controls else { return }
@@ -348,9 +359,15 @@ struct LiveTVStreamView: View {
             if phase == .active, !drawer, stream.scheduled == nil, stream.expanded {
                 // Control Center and sleep can drop focus without a change
                 // that SwiftUI sees. Clear it first so the claim is not a no-op.
-                let control = focused ?? (takesFocus ? entryControl : "picture")
                 focused = nil
-                DispatchQueue.main.async { focused = control }
+                if takesFocus, stream.phase != .failed {
+                    // The controls land anew where they were.
+                    entry = place ?? entry
+                    takesFocus = false
+                    DispatchQueue.main.async { takesFocus = true }
+                } else if !takesFocus {
+                    DispatchQueue.main.async { focused = "picture" }
+                }
             }
         }
         #else
@@ -371,6 +388,7 @@ struct LiveTVStreamView: View {
         interaction += 1
         controls = true
         #if os(tvOS)
+        showsTimelineOnly = false
         if voiceOver && stream.phase != .failed { takesFocus = true }
         #endif
     }
@@ -378,23 +396,34 @@ struct LiveTVStreamView: View {
     #if os(tvOS)
     /// Pause comes first, as in the library player, where a second Select pauses.
     private func openControls() {
-        entryControl = stream.phase == .playing ? "pause" : "channels"
+        guard !takesFocus else { return interaction += 1 }
+        scrubber.cancel()
+        entry = .button(stream.phase == .playing ? .pause : .channels)
         controls = true
+        showsTimelineOnly = false
         interaction += 1
-        if takesFocus { focused = entryControl } else { takesFocus = true }
+        takesFocus = true
     }
 
     private func hideControls() {
         withAnimation(.easeOut(duration: 0.2)) {
             controls = false
             takesFocus = false
+            showsTimelineOnly = false
         }
+        limit = nil
+        menu = nil
+        place = nil
     }
 
     /// Back closes one layer the viewer opened at a time, as in the library player.
     private func back() {
         if drawer {
             drawer = false
+        } else if scrubber.scrub != nil {
+            scrubber.cancel()
+        } else if menu != nil {
+            menu = nil
         } else if takesFocus, stream.phase == .playing {
             hideControls()
         } else {
@@ -420,38 +449,39 @@ struct LiveTVStreamView: View {
     /// Left and Right over the picture. They stop at live and at the oldest
     /// moment the channel keeps.
     private func skipOverPicture(_ direction: TVPressCaptureView.ArrowDirection) {
-        guard direction == .left || direction == .right else { return }
-        defer { revealControls() }
-        guard stream.canSeek, stream.phase == .playing else {
-            return TVInputTrial.shared.note("\(direction): no rewind here")
-        }
-        let pair = SeekIntervalPreferences.shared.pair(for: .videoPlayer)
-        if direction == .right {
-            guard stream.behindLive else { return TVInputTrial.shared.note("right: at live") }
-            stream.skip(by: Double(pair.forward))
-        } else {
-            stream.skip(by: -Double(pair.backward))
-            let stream = stream
-            TVInputTrial.shared.timePicture("left") {
-                stream.direct?.timeline?.position ?? stream.player.currentTime().seconds
+        if scrubber.isRunning { return scrubber.click(direction) }
+        limit = stream.limit(direction)
+        if limit == nil {
+            let pair = SeekIntervalPreferences.shared.pair(for: .videoPlayer)
+            stream.skip(by: direction == .left ? -Double(pair.backward) : Double(pair.forward))
+            if direction == .left {
+                let stream = stream
+                TVInputTrial.shared.timePicture("left") {
+                    stream.direct?.timeline?.position ?? stream.player.currentTime().seconds
+                }
             }
         }
+        showTimeline()
     }
 
-    private func showChannels(from origin: String?) {
-        TVInputTrial.shared.note("held: channel list")
-        if let origin { entryControl = origin }
+    /// A held Left or Right runs through what the channel keeps until Select.
+    private func runOverPicture(_ direction: TVPressCaptureView.ArrowDirection) {
+        limit = stream.limit(direction)
+        if limit == nil { scrubber.run(direction) }
+        showTimeline()
+    }
+
+    private func showTimeline() {
+        showsTimelineOnly = true
+        controls = true
+        interaction += 1
+    }
+
+    private func showChannels(from origin: LiveTVHUD.Place?) {
+        if let origin { entry = origin }
         drawer = true
     }
 
-    /// Up and Down go on through the channels from the row of a failed one.
-    private func step(_ direction: MoveCommandDirection) {
-        guard let id = stream.channel?.id, direction == .up || direction == .down else { return }
-        guard store.canStep(from: id) else { return revealControls() }
-        takesFocus = voiceOver
-        store.stepChannel(direction == .down ? 1 : -1)
-        revealControls()
-    }
     #endif
 
     /// Keep the picture and its gestures separate from the chrome. Nothing
@@ -960,10 +990,12 @@ struct LiveTVStreamView: View {
                     .defaultFocus($focused, "picture")
                     .focusEffectDisabled()
                     .onAppear { focused = "picture" }
-                    .onTapGesture(perform: openControls)
+                    .onTapGesture { if scrubber.scrub != nil { scrubber.commit() } else { openControls() } }
                     .background {
                         ZStack {
-                            TVDirectionalPressGestureView(isActive: true, onArrowTap: skipOverPicture)
+                            TVDirectionalPressGestureView(
+                                isActive: true, onArrowTap: skipOverPicture, onArrowHoldBegin: runOverPicture
+                            )
                             TVVerticalSwipeObserver(isActive: true) {
                                 TVInputTrial.shared.note("swipe: controls")
                                 openControls()
@@ -974,12 +1006,13 @@ struct LiveTVStreamView: View {
             }
             // Stays while the list is open, to hear the button come up.
             TVVerticalPressObserver(
-                isActive: !drawer && !scrubbing && stream.phase != .failed,
-                onBegan: { pressOrigin = focused },
+                isActive: !drawer && !scrubbing && menu == nil && stream.phase != .failed,
+                onBegan: { pressOrigin = place },
                 onTap: { _ in if !takesFocus { openControls() } },
                 onHold: { _ in
                     isDrawerHeld = true
-                    showChannels(from: takesFocus ? pressOrigin ?? "pause" : nil)
+                    TVInputTrial.shared.note("held: channel list")
+                    showChannels(from: takesFocus ? pressOrigin ?? .button(.pause) : nil)
                 },
                 onRelease: { isDrawerHeld = false }
             )
@@ -1015,10 +1048,30 @@ struct LiveTVStreamView: View {
                     transport(bottomInset: bottomInset)
                 }
                 #else
-                transport(bottomInset: bottomInset)
+                if stream.phase == .failed {
+                    transport(bottomInset: bottomInset)
+                } else if takesFocus {
+                    LiveTVHUD(
+                        store: store, scrubber: scrubber, entry: entry, place: $place, menu: $menu,
+                        showsCaptions: showsCaptions, toggleCaptions: toggleCaptions, select: select,
+                        showChannels: showChannels, onInteraction: { interaction += 1 }, onHide: hideControls
+                    )
+                    .transition(.opacity)
+                } else {
+                    TVPlayerChrome(isTimelineOnly: showsTimelineOnly) {
+                        LiveTVIdentity(store: store)
+                    } corner: {} timeline: {
+                        if showsTimelineOnly { LiveTVTimeline(store: store, scrubber: scrubber, note: limit) }
+                    } buttons: {} shelf: {}
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+                }
                 #endif
             }
         }
+        #if os(tvOS)
+        .task(id: stream.lastItem) { await followCaptions() }
+        #endif
         .modifier(channelsLayout)
         #if os(iOS)
         .overlay {
@@ -1058,10 +1111,7 @@ struct LiveTVStreamView: View {
             }
             controlRow
             #else
-            if takesFocus, stream.phase != .failed, stream.canSeek {
-                LiveTVRewindBar(stream: stream, focus: $focused, scrubbing: $scrubbing) { interaction += 1 }
-            }
-            if takesFocus || stream.phase == .failed { remoteControls }
+            remoteControls
             #endif
         }
         #if os(iOS)
@@ -1128,8 +1178,7 @@ struct LiveTVStreamView: View {
         #if os(iOS)
         !(isFullScreen && stream.scheduled != nil && stream.phase == .playing)
         #else
-        // The rewind bar stands right below it.
-        !(takesFocus && stream.canSeek)
+        true
         #endif
     }
 
@@ -1225,7 +1274,7 @@ struct LiveTVStreamView: View {
     private var channelsButton: some View {
         Button {
             #if os(tvOS)
-            entryControl = "channels"
+            entry = .button(.channels)
             #endif
             drawer = true
         } label: {
@@ -1239,37 +1288,16 @@ struct LiveTVStreamView: View {
     }
 
     #if os(tvOS)
-    /// The same order as the scheduled player's row. A failed channel puts
-    /// Try again where Pause was.
+    /// What a failed channel offers: another try, or a way to another channel.
     private var remoteControls: some View {
-        let retries = stream.phase == .failed && stream.status?.canRetry == true
-        let entry = retries ? "retry" : stream.phase == .failed ? "channels" : entryControl
+        let retries = stream.status?.canRetry == true
+        let entry = retries ? "retry" : "channels"
         return HStack(spacing: 18) {
             if retries {
                 Button(.commonTryAgain, action: stream.retry)
                     .focused($focused, equals: "retry")
-            } else if stream.phase != .failed {
-                if stream.canSeek {
-                    LiveTVSkipButton(stream: stream, direction: .backward) { interaction += 1 }
-                        .focused($focused, equals: "back")
-                }
-                pauseButton
-                if stream.canSeek {
-                    LiveTVSkipButton(stream: stream, direction: .forward) { interaction += 1 }
-                        .focused($focused, equals: "forward")
-                }
             }
             Spacer(minLength: 0)
-            if stream.canSeek, stream.behindLive {
-                Button {
-                    // This button leaves with the delay.
-                    focused = "pause"
-                    stream.goLive()
-                } label: {
-                    Label(AppLanguage.string(.tvPlayerGoLive, locale: locale), systemImage: "dot.radiowaves.left.and.right")
-                }
-                .focused($focused, equals: "live")
-            }
             if let id = stream.channel?.id, store.canStep(from: id) {
                 Button { store.stepChannel(-1) } label: { Image(systemName: "chevron.up") }
                     .focused($focused, equals: "down")
@@ -1280,30 +1308,16 @@ struct LiveTVStreamView: View {
             }
             guideButton
             channelsButton
-            if stream.hasCaptions { captionsButton }
             closeButton
         }
         .buttonBorderShape(.capsule)
         .buttonStyle(.bordered)
         .focusSection()
-        // Also on the way down from the rewind bar.
-        .defaultFocus($focused, entry == "rewind" ? "pause" : entry, priority: .userInitiated)
-        .disabled(scrubbing)
-        .modifier(LiveTVRowLanding(focus: $focused, entry: stream.phase == .failed ? entry : nil))
-        .onAppear {
-            // The failed row can come with the player itself, too early for a
-            // claim. Let go of the control that was replaced and land anew.
-            guard stream.phase != .failed else { return focused = nil }
-            focused = entry
-            // The picture still holds focus in this update, and tvOS then
-            // picks the nearest button itself. Claim again once it is gone.
-            DispatchQueue.main.async { focused = entry }
-        }
-        // The viewer opened these controls, so Up and Down only move among
-        // them. The row of a failed channel comes by itself, in the middle of
-        // going through the channels, which then goes on.
-        .onMoveCommand(perform: stream.phase == .failed ? step : nil)
-        .id(stream.phase == .failed)
+        .defaultFocus($focused, entry, priority: .userInitiated)
+        .modifier(LiveTVRowLanding(focus: $focused, entry: entry))
+        // The row can come with the player itself, too early for a claim. Let
+        // go of the control that was replaced and land anew.
+        .onAppear { focused = nil }
     }
     #endif
 
@@ -1315,35 +1329,51 @@ struct LiveTVStreamView: View {
         .accessibilityLabel(Text(.playerAudioClose))
     }
 
+    #if os(iOS)
     private var pauseButton: some View {
         Button { stream.togglePause() } label: {
             Image(systemName: stream.paused ? "play.fill" : "pause.fill")
                 .frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .focused($focused, equals: "pause")
-        #if os(tvOS)
-        // Disabled, it would hand the highlight to a channel button while the
-        // channel reconnects. `togglePause` waits for the picture itself.
-        .opacity(stream.phase == .playing ? 1 : 0.5)
-        #else
         .disabled(stream.phase != .playing)
-        #endif
         .accessibilityLabel(stream.paused ? Text(.playerControlsPlay) : Text(.playerControlsPause))
     }
+    #endif
 
     private var showsCaptions: Bool { stream.direct == nil ? captions : stream.showsDirectCaptions }
 
+    private func toggleCaptions() {
+        if stream.direct != nil { return stream.toggleDirectCaptions() }
+        Task {
+            guard let item = stream.player.currentItem,
+                  let group = try? await item.asset.loadMediaSelectionGroup(for: .legible),
+                  stream.player.currentItem === item, let first = group.options.first else { return }
+            let selected = item.currentMediaSelection.selectedMediaOption(in: group)
+            item.select(selected == nil ? first : nil, in: group)
+        }
+    }
+
+    private func followCaptions() async {
+        captions = false
+        guard let item = stream.lastItem else { return }
+        let changes = NotificationCenter.default.notifications(
+            named: AVPlayerItem.mediaSelectionDidChangeNotification, object: item
+        )
+        guard let group = try? await item.asset.loadMediaSelectionGroup(for: .legible),
+              !Task.isCancelled, stream.player.currentItem === item else { return }
+        captions = item.currentMediaSelection.selectedMediaOption(in: group) != nil
+        for await _ in changes {
+            guard !Task.isCancelled, stream.player.currentItem === item else { return }
+            captions = item.currentMediaSelection.selectedMediaOption(in: group) != nil
+        }
+    }
+
+    #if os(iOS)
     private var captionsButton: some View {
         Button {
             interaction += 1
-            if stream.direct != nil { return stream.toggleDirectCaptions() }
-            Task {
-                guard let item = stream.player.currentItem,
-                      let group = try? await item.asset.loadMediaSelectionGroup(for: .legible),
-                      stream.player.currentItem === item, let first = group.options.first else { return }
-                let selected = item.currentMediaSelection.selectedMediaOption(in: group)
-                item.select(selected == nil ? first : nil, in: group)
-            }
+            toggleCaptions()
         } label: {
             Image(systemName: showsCaptions ? "captions.bubble.fill" : "captions.bubble")
                 .frame(width: 44, height: 44).contentShape(Rectangle())
@@ -1351,21 +1381,9 @@ struct LiveTVStreamView: View {
         .focused($focused, equals: "captions")
         .accessibilityLabel(Text(.playerHudSubtitles))
         .accessibilityAddTraits(showsCaptions ? .isSelected : [])
-        .task(id: stream.lastItem) {
-            captions = false
-            guard let item = stream.lastItem else { return }
-            let changes = NotificationCenter.default.notifications(
-                named: AVPlayerItem.mediaSelectionDidChangeNotification, object: item
-            )
-            guard let group = try? await item.asset.loadMediaSelectionGroup(for: .legible),
-                  !Task.isCancelled, stream.player.currentItem === item else { return }
-            captions = item.currentMediaSelection.selectedMediaOption(in: group) != nil
-            for await _ in changes {
-                guard !Task.isCancelled, stream.player.currentItem === item else { return }
-                captions = item.currentMediaSelection.selectedMediaOption(in: group) != nil
-            }
-        }
+        .task(id: stream.lastItem) { await followCaptions() }
     }
+    #endif
 
     private func select(_ channel: LiveTVChannel) {
         #if os(tvOS)

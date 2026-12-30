@@ -57,7 +57,8 @@ struct TVInputTrialReadout: View {
         .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
         .opacity(TVInputTrial.shared.lines.isEmpty ? 0 : 1)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .padding(40)
+        .padding(.top, 210)
+        .padding(.horizontal, 20)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }

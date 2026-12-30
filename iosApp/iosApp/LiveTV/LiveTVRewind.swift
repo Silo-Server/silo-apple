@@ -72,4 +72,100 @@ struct LiveTVScrub: Equatable {
         rewind.live - target <= LiveTVRewind.behindLive ? .infinity : target
     }
 }
+
+/// What the player's timeline covers: the program that is on. A viewer who went
+/// back past its start still finds their place, and a channel with no listing
+/// shows what can be rewound through.
+struct LiveTVSpan: Equatable {
+    let start: Double
+    let end: Double
+
+    init(_ rewind: LiveTVRewind, program: (start: Date, end: Date)?, now: Date) {
+        guard let program, program.end > now, program.start < now else {
+            start = rewind.start
+            end = max(rewind.live, rewind.start + 1)
+            return
+        }
+        start = min(rewind.live - now.timeIntervalSince(program.start), rewind.position)
+        end = rewind.live + program.end.timeIntervalSince(now)
+    }
+
+    func fraction(_ position: Double) -> Double {
+        min(1, max(0, (position - start) / max(1, end - start)))
+    }
+}
+
+/// Moves through a live channel with the remote, from the timeline or over the
+/// bare picture.
+@MainActor
+@Observable
+final class LiveTVScrubber {
+    private(set) var scrub: LiveTVScrub?
+    @ObservationIgnored private let stream: LiveTVStreamPlayer
+    @ObservationIgnored private var following: Task<Void, Never>?
+
+    init(stream: LiveTVStreamPlayer) { self.stream = stream }
+
+    /// Only Select or Back leads on from here.
+    var waitsForSelect: Bool { scrub?.waitsForSelect == true }
+    var isRunning: Bool { (scrub?.speed ?? 0) != 0 }
+
+    /// Goes on from the place already picked, or from the picture.
+    private func change(_ edit: (inout LiveTVScrub, LiveTVRewind) -> Void) {
+        guard stream.phase == .playing, let rewind = stream.rewind else { return }
+        var next = scrub ?? LiveTVScrub(at: rewind.position)
+        edit(&next, rewind)
+        guard next != scrub else { return }
+        scrub = next
+        follow()
+    }
+
+    func click(_ direction: TVPressCaptureView.ArrowDirection) {
+        let pair = SeekIntervalPreferences.shared.pair(for: .videoPlayer)
+        change { scrub, rewind in
+            if scrub.speed != 0 {
+                scrub.changeSpeed(by: direction == .left ? -1 : 1)
+            } else {
+                scrub.move(by: direction == .left ? -Double(pair.backward) : Double(pair.forward), in: rewind)
+            }
+        }
+    }
+
+    func run(_ direction: TVPressCaptureView.ArrowDirection) {
+        change { scrub, _ in scrub.run(direction == .left ? -1 : 1) }
+    }
+
+    func move(byShare share: Double) {
+        change { scrub, rewind in scrub.move(by: share * (rewind.live - rewind.start), in: rewind) }
+    }
+
+    func select() {
+        if scrub != nil { commit() } else { change { scrub, _ in scrub.waitsForSelect = true } }
+    }
+
+    func commit() {
+        guard let scrub else { return }
+        cancel()
+        guard stream.phase == .playing, let rewind = stream.rewind else { return }
+        stream.seek(to: scrub.destination(in: rewind))
+    }
+
+    func cancel() {
+        following?.cancel()
+        if scrub != nil { scrub = nil }
+    }
+
+    /// Starts again with every change, so clicks in a row make one seek.
+    private func follow() {
+        following?.cancel()
+        guard let scrub, scrub.speed != 0 || !scrub.waitsForSelect else { return }
+        following = Task { [weak self] in
+            try? await Task.sleep(for: scrub.speed == 0 ? .milliseconds(600) : .milliseconds(100))
+            guard !Task.isCancelled, let self else { return }
+            if scrub.speed == 0 { commit() } else { change { $0.move(by: 2 * Double($0.speed), in: $1) } }
+            // At either end nothing changes any more, and live moves on.
+            if scrub.speed != 0, self.scrub == scrub { follow() }
+        }
+    }
+}
 #endif
