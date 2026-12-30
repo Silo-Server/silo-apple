@@ -74,6 +74,14 @@ final class WatchPartyEndOfFileTests: XCTestCase {
         }
     }
 
+    /// A room that waits pauses this member, which then never uses up its
+    /// buffer, and the engine reports a lost source only once it has.
+    func testAMemberThatPlaysFromItsBufferDoesNotHoldTheRoom() {
+        XCTAssertTrue(PlayerViewModel.isWatchPartyReadyPhase(.stalled(reconnecting: false), playsFromBuffer: true))
+        XCTAssertTrue(PlayerViewModel.isWatchPartyReadyPhase(.stalled(reconnecting: true), playsFromBuffer: true))
+        XCTAssertFalse(PlayerViewModel.isWatchPartyReadyPhase(.rebuffering, playsFromBuffer: true))
+    }
+
     func testSeekAfterEndOfFileIsRequestedFromTheRoom() {
         let (player, adapter) = partyPlayer()
         defer { adapter.stop() }

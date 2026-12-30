@@ -393,7 +393,9 @@ class PlayerViewModel {
         committedProtocolV3LoadEpoch = nil
         pendingProtocolV3FirstFrameEpoch = nil
         pendingStartupMetadataPrepared = nil
-        pendingProtocolV3SeekReanchorPosition = nil
+        // A stream that failed to replace a lost path is followed by another
+        // one, which still has to go where the viewer went.
+        if protocolV3ReplanTask == nil || !protocolV3ReplanLeavesDirectPath { pendingProtocolV3SeekReanchorPosition = nil }
         pendingProtocolV3TrackChange = nil
         pendingProtocolV3SubtitleReport = nil
         protocolV3LocalPickDuringReport = false
@@ -1615,6 +1617,14 @@ class PlayerViewModel {
     /// The replan in flight is the buffering controller's
     /// (``recoverFailedProtocolV3Item(classification:message:)``).
     @ObservationIgnored private var protocolV3ReplanIsForBuffering = false
+    /// The replan in flight leaves a slow or lost direct path.
+    @ObservationIgnored private var protocolV3ReplanLeavesDirectPath = false
+    private var seekWaitsForNewPath: Bool {
+        protocolV3ReplanLeavesDirectPath && protocolV3ReplanTask != nil && pendingProtocolV3SeekReanchorPosition != nil
+    }
+    /// A stream ended while such a seek waited, which says nothing about the
+    /// title. If nothing replaced that stream, the seek has to load it again.
+    @ObservationIgnored private var skippedStreamEnd = false
     /// Runs before each replan asks the server. Internal for tests.
     @ObservationIgnored var replanWillAsk: (@MainActor () async throws -> Void)?
     /// A replan in flight that may replace the running transport. A subtitle
@@ -1849,12 +1859,15 @@ class PlayerViewModel {
     /// What the Direct connections client asked for the plan on the open
     /// `route` while a replan, a reload or a start held the source. The
     /// client tells a player once, so the action waits here for that work
-    /// (``answerDeferredDirectPlanAction()``). Leaving a slow path also waits
-    /// here for the buffer (``staysOnSlowPath``). The latest one wins.
+    /// (``answerDeferredDirectPlanAction()``). Leaving a slow or lost path
+    /// also waits here for the buffer (``waitsForBuffer(_:)``). The latest one
+    /// wins.
     private var deferredDirectPlanAction: (route: UUID, action: PlaybackPlanAction)?
     /// The last seek, and where the buffered media ended before the seeks
     /// that have not landed yet.
     private var lastSeek: (bufferedEnd: Double, sent: ContinuousClock.Instant)?
+    /// Whether the engine stored the last seek's target when it was made.
+    private var lastSeekIsStored = true
     /// The device was set to Direct only while a replan, a reload or a start
     /// held the source. The plan that work leaves is held to the choice when
     /// it ends (``holdPlanToDirectOnly()``).
@@ -2762,9 +2775,12 @@ class PlayerViewModel {
             // While reconnecting the transport is dead; its clock can still
             // tick or park, but the position is the reconnect's until the
             // replacement transport is installed.
+            // A seek made while a lost path is left waits for the replacement
+            // in the same way.
             guard !hasReachedEndOfFile,
                   !isReconnecting,
                   !reconnectCycle.isHandingOff,
+                  !seekWaitsForNewPath,
                   playerSeconds.isFinite,
                   let timeline = aetherPlaybackController.activeSpec?.timeline else { return }
             let movieTime = timeline.sourcePosition(forPlayerTime: playerSeconds)
@@ -2837,7 +2853,9 @@ class PlayerViewModel {
             noteUpstreamTelemetry()
             refreshPlaybackStats(force: true)
         case .ended:
-            handleEndOfFile()
+            // Neither the old stream's end nor the new one's is the end of a
+            // title that goes on at the seek.
+            if seekWaitsForNewPath { skippedStreamEnd = true } else { handleEndOfFile() }
             refreshPlaybackStats(force: true)
         case .failure(let failure):
             handleAetherFailure(failure)
@@ -2898,7 +2916,7 @@ class PlayerViewModel {
                 engineBufferMatchesPlayhead ? engineBufferedAheadSeconds ?? 0 : 0
             )
         if bufferedAheadSeconds != buffered { bufferedAheadSeconds = buffered }
-        if deferredDirectPlanAction?.action == .leaveSlowPath, !staysOnSlowPath { answerDeferredDirectPlanAction() }
+        leaveDirectPathWhenBufferEnds()
 
         let now = Date()
         if !force, now.timeIntervalSince(playbackStatsRevisedAt) < 0.9 { return }
@@ -2907,6 +2925,12 @@ class PlayerViewModel {
         #if os(tvOS)
         if isPlaying { TVFrameHitchMonitor.videoSample(playbackStats, position: currentTime) }
         #endif
+    }
+
+    private func leaveDirectPathWhenBufferEnds() {
+        if let held = deferredDirectPlanAction?.action, held == .leaveSlowPath || held == .replan, !waitsForBuffer(held) {
+            answerDeferredDirectPlanAction()
+        }
     }
 
     /// Shows empty stats until the next refresh.
@@ -2950,7 +2974,8 @@ class PlayerViewModel {
         return stats
     }
 
-    private func handleAetherFailure(_ failure: PlaybackErrorInfo) {
+    /// Internal for tests.
+    func handleAetherFailure(_ failure: PlaybackErrorInfo) {
         if failure.kind == .audioTrackSwitchFailed {
             // The engine tore its pipeline down for the switch and the rebuild
             // failed, so there is nothing left playing whatever the phase. It
@@ -3015,6 +3040,14 @@ class PlayerViewModel {
         if currentTransportHasShownFrame,
            PlaybackReconnectPolicy.isConnectionLoss(failure, serverUnreachable: isServerUnreachable),
            beginReconnect(position: sourcePlayhead, resume: aetherPlaybackController.shouldPlayWhenReady) {
+            return
+        }
+        // The engine gave up on the path the player was asked to leave. That
+        // is the path's failure, not the plan's: an ordinary recovery would
+        // exclude the plan, and the server could answer with a transcode.
+        if [.vodSourceFailed, .sourceRefused, .sourceRateLimited].contains(failure.kind),
+           deferredDirectPlanAction != nil, !isDirectOnly,
+           answerDeferredDirectPlanAction(sourceFailed: true) {
             return
         }
         let serverCanAdapt: Set<PlaybackErrorKind> = [
@@ -3798,6 +3831,7 @@ class PlayerViewModel {
         // only reports it: playback is not shown loading unless the answer
         // needs a new transport, and a failed report leaves it playing.
         keepsPlaying: Bool = false,
+        leavesDirectPath: Bool = false,
         // The path this replan must name, whatever the plan it replaces used.
         mediaTransport: PlaybackMediaTransport? = nil,
         // The viewer's subtitle pick this replan switches to. A refusal of
@@ -3937,6 +3971,10 @@ class PlayerViewModel {
         let qualityChange = viewerQualityChange ? sendViewerQualityChange() : nil
         protocolV3ReplanIsReport = keepsPlaying
         protocolV3ReplanIsForBuffering = issuedByBufferingQuality
+        // A replan that follows, such as a track change, holds a seek that
+        // still waits as well.
+        protocolV3ReplanLeavesDirectPath = leavesDirectPath
+            || protocolV3ReplanLeavesDirectPath && pendingProtocolV3SeekReanchorPosition != nil
         protocolV3ReplanTask = Task { @MainActor [weak self] in
             guard let self, !self.isDisposed, currentStreamLoadGeneration == self.streamLoadGeneration else { return }
             let priorActivePlaybackSessionId = self.activePlaybackSessionId
@@ -4063,7 +4101,8 @@ class PlayerViewModel {
                     self.attemptProtocolV3Replan(
                         position: recovery.position,
                         classification: recovery.classification,
-                        message: recovery.message
+                        message: recovery.message,
+                        leavesDirectPath: self.protocolV3ReplanLeavesDirectPath
                     )
                 } else if restoredDirectPlanEnded,
                           currentStreamLoadGeneration == self.streamLoadGeneration,
@@ -4096,7 +4135,29 @@ class PlayerViewModel {
                     // That report's own completion drains what is still queued.
                 } else if let queuedTarget = self.pendingProtocolV3SeekReanchorPosition {
                     self.pendingProtocolV3SeekReanchorPosition = nil
-                    if !self.isDisposed, self.activePreparedProtocolV3 != nil {
+                    let controller = self.aetherPlaybackController
+                    let hasEnded = self.skippedStreamEnd && controller.engine.state == .ended
+                    // A call that is over and gave no leave to go on stands
+                    // like a pause. One that is still on may yet give it.
+                    let meansToPlay = controller.shouldPlayWhenReady
+                        && (controller.isInterrupted || !controller.isAudioSessionInterrupted)
+                    self.skippedStreamEnd = false
+                    // Screens that play together go where the group agreed to.
+                    let takesNewestSkip = self.skipDebounceTask != nil && !self.isWatchPartyPlayback && !self.remoteGroupActive
+                    if self.serverEndedSessionHandled || self.isClosingForRemoteStop {
+                        // Stopped: a seek could start the title again.
+                    } else if hasEnded, !self.reconnectCycle.isActive, self.activePreparedProtocolV3 != nil,
+                              self.remountCurrentPlayback(
+                                  at: takesNewestSkip ? self.scrubPreviewTime : queuedTarget,
+                                  initialPlayIntent: meansToPlay) {
+                        // The stream was over before this seek could run, and
+                        // an ended one takes no seek.
+                    } else if !self.isDisposed, self.activePreparedProtocolV3 != nil {
+                        // The timeline shows the target already. The seek
+                        // filters ticks from where the stream really is.
+                        if let timeline = controller.activeSpec?.timeline {
+                            self.currentTime = timeline.sourcePosition(forPlayerTime: controller.engine.clock.currentTime)
+                        }
                         self.commitQueuedSeek(to: queuedTarget, source: "queuedReanchor")
                     }
                 } else if currentStreamLoadGeneration == self.streamLoadGeneration {
@@ -4261,7 +4322,8 @@ class PlayerViewModel {
                 // from where it is, not from where the request was sent.
                 self.pendingExternalSubtitles = prepared.session.subtitleUrls ?? []
                 self.knownExternalSubtitles = self.pendingExternalSubtitles
-                self.currentTime = self.movieTime(for: prepared.session)
+                // The next skip builds on a seek that still waits.
+                if !self.seekWaitsForNewPath { self.currentTime = self.movieTime(for: prepared.session) }
                 try self.requireCurrentStreamLoad(currentStreamLoadGeneration)
                 // The server planned Direct and the direct path cannot carry
                 // the plan. It is never fetched on the regular stack: as a
@@ -6107,7 +6169,8 @@ class PlayerViewModel {
         // the caller just published. Clock updates earlier than `currentTime`
         // are dropped as stale, so move it back to where the engine starts or
         // the scrubber and progress stay frozen until playback catches up.
-        if spec.delivery == PlaybackProtocolV3.PlanDelivery.remuxProgressive {
+        // A seek that still waits moves it anyway.
+        if spec.delivery == PlaybackProtocolV3.PlanDelivery.remuxProgressive, !seekWaitsForNewPath {
             currentTime = min(currentTime, spec.timeline.sourcePosition(forPlayerTime: spec.aetherStartPosition))
         }
         // A new transport starts at its own position with its own reader.
@@ -7479,6 +7542,7 @@ class PlayerViewModel {
         if request.liveChannel == nil {
             contentIdsNeedingDetailRefresh.insert(request.contentId)
         }
+        skippedStreamEnd = false
         hasReachedEndOfFile = false
         // Retire the outgoing load's epoch *synchronously*. The actual
         // dispose happens several awaits down, and until this is nil a late
@@ -9619,10 +9683,19 @@ class PlayerViewModel {
         // channel has reached.
         // One that may land a little off its target must not land past it either.
         let tolerance = liveChannelSeekTarget(target + tolerance) < target + tolerance ? 0 : tolerance
+        if deferredDirectPlanAction != nil {
+            // A paused player publishes no clock that would notice a seek
+            // that went past the buffer.
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(1.1))
+                self?.leaveDirectPathWhenBufferEnds()
+            }
+        }
         // Before a room or a group shows a target that it seeks to later.
         let bufferedEnd = currentTime + (engineBufferedAheadSeconds ?? 0)
         lastSeek = (engineBufferMatchesPlayhead ? bufferedEnd : lastSeek?.bufferedEnd ?? bufferedEnd, .now)
         let target = liveChannelSeekTarget(target)
+        lastSeekIsStored = isStored(sourceTime: target)
         // Play goes on from a chosen place, also in a program that came up paused.
         if liveChannelWaitsForPlay { liveChannelPausedPlayKey = liveChannelPlay?.playKey }
         if !roomCommand, let outcome = watchPartyAdapter?.submit(.seek(target), isPaused: requestedPaused, intent: intent),
@@ -9694,6 +9767,23 @@ class PlayerViewModel {
             isScrubbing = false
             scrubPreviewProvider.endInteraction()
             return false
+        }
+        if protocolV3ReplanLeavesDirectPath, protocolV3ReplanTask != nil {
+            // The path this transport reads is given up, and its replacement
+            // loads where the replan was asked for: it seeks here after that.
+            pendingProtocolV3SeekReanchorPosition = clampedTarget
+            seekOriginTime = currentTime
+            seekTargetTime = clampedTarget
+            armSeekFilterTimeout()
+            currentTime = clampedTarget
+            scrubPreviewTime = clampedTarget
+            isScrubbing = false
+            scrubPreviewProvider.endInteraction()
+            if requestedPaused == false {
+                noteViewerTransportCommand(play: true)
+                aetherPlaybackController.playWhenReplacementLoads()
+            }
+            return requestedPaused == false
         }
         // This seek reaches a transport, which a held one must not undo once
         // the load that kept it returns.
@@ -12315,9 +12405,9 @@ class PlayerViewModel {
               protocolV3.plan.planId == planID, let route = protocolV3.route, route.usesGateway else { return }
         Self.logger.info("Direct connections asked the player to \(String(describing: action), privacy: .public)")
         // A reopen loads the source again, so there is no buffer left to stay
-        // on a slow path for.
-        let leavesInstead = action == .reopen && deferredDirectPlanAction?.route == route.id
-            && deferredDirectPlanAction?.action == .leaveSlowPath && !isDirectOnly
+        // on a slow or lost path for.
+        let held = deferredDirectPlanAction?.route == route.id ? deferredDirectPlanAction?.action : nil
+        let leavesInstead = action == .reopen && (held == .leaveSlowPath || held == .replan) && !isDirectOnly
         let action = leavesInstead ? .replan : action
         // A replan, a reload or a start holds the source. A second
         // replacement beside it is refused, or races it, and the client
@@ -12328,18 +12418,46 @@ class PlayerViewModel {
             deferredDirectPlanAction = (route.id, action)
             return
         }
-        if action == .leaveSlowPath, staysOnSlowPath {
-            Self.logger.info("Slow direct path kept: \(self.engineBufferedAheadSeconds ?? 0, privacy: .public) s are buffered")
+        if !leavesInstead, waitsForBuffer(action) {
+            Self.logger.info("Direct path not left yet: \(self.engineBufferedAheadSeconds ?? 0, privacy: .public) s are buffered")
             deferredDirectPlanAction = (route.id, action)
             return
         }
         answerDirectPlanAction(action)
     }
 
-    /// Below this much buffered media a play leaves a slow direct path: before
+    /// Below this much buffered media a play leaves a slow or lost direct path: before
     /// it stalls, which could lower the quality instead. The replan's loading
     /// screen covers what is left.
     private static let slowPathBufferFloorSeconds: Double = 15
+
+    /// Whether the answer to `action` waits while the player plays what it
+    /// holds. A lost path may bring nothing more, so a Direct-only device
+    /// stays on that one no longer than its buffer lasts.
+    private func waitsForBuffer(_ action: PlaybackPlanAction) -> Bool {
+        switch action {
+        case .leaveSlowPath: staysOnSlowPath
+        case .replan: activeAetherLoadEpoch != nil && currentTransportHasShownFrame && playsOnFromBuffer && !seekNeedsPath
+        case .stop, .reopen: false
+        }
+    }
+
+    /// Whether a seek that has not landed asks for media the engine no longer
+    /// stores. ``playsOnFromBuffer`` knows only where the buffer ends.
+    private var seekNeedsPath: Bool {
+        guard !engineBufferMatchesPlayhead, watchPartyHeldSeek == nil, let lastSeek else { return false }
+        return !lastSeekIsStored && lastSeek.sent.duration(to: .now) >= .seconds(1)
+    }
+
+    /// Asked before the seek is sent: the software path forgets what it stored
+    /// once a seek misses it.
+    private func isStored(sourceTime: Double) -> Bool {
+        let stored = aetherPlaybackController.engine.residentRanges
+        guard !stored.isEmpty, let timeline = aetherPlaybackController.activeSpec?.timeline else {
+            return engineBufferMatchesPlayhead || lastSeekIsStored
+        }
+        return stored.contains { $0.contains(timeline.playerPosition(forSourceTime: sourceTime)) }
+    }
 
     /// Whether the play has no reason to leave a slow direct path yet, or, on
     /// a Direct-only device, no other path to go to.
@@ -12390,9 +12508,11 @@ class PlayerViewModel {
             // The direct path no longer carries the plan. The request names
             // the transport the action gives (``PlaybackTransportChoice/recovery``).
             return attemptProtocolV3Replan(
-                position: sourcePlayhead,
+                // Not a target that the group has yet to seek to.
+                position: watchPartyHeldSeek == nil ? sourcePlayhead : progressReportPosition,
                 classification: "network_degraded",
-                message: "The direct path stopped carrying the plan." // i18n-ignore: English data: logged or sent to the server (D44)
+                message: "The direct path stopped carrying the plan.", // i18n-ignore: English data: logged or sent to the server (D44)
+                leavesDirectPath: true
             )
         case .reopen:
             let reopens = beginProtocolV3AuthenticationReload(
@@ -12591,8 +12711,9 @@ class PlayerViewModel {
     /// plan that replaced it, or a reopen of it, ended that open, and the
     /// client retired the action with it. A running reconnect replaces the
     /// plan itself, and its next request asks the client for its transport.
+    /// With `sourceFailed` the buffer is no reason to wait: the engine ended.
     @discardableResult
-    private func answerDeferredDirectPlanAction() -> Bool {
+    private func answerDeferredDirectPlanAction(sourceFailed: Bool = false) -> Bool {
         guard freshLoadTask == nil, protocolV3ReplanTask == nil else { return false }
         if owesDirectOnlyHold, holdPlanToDirectOnly() { return true }
         if followReceiver() { return true }
@@ -12600,7 +12721,7 @@ class PlayerViewModel {
         deferredDirectPlanAction = nil
         guard !isDisposed, !reconnectCycle.isActive,
               let route = activePreparedProtocolV3?.route, route.id == deferred.route, route.usesGateway else { return false }
-        if deferred.action == .leaveSlowPath, staysOnSlowPath {
+        if !sourceFailed, waitsForBuffer(deferred.action) {
             deferredDirectPlanAction = deferred
             return false
         }
@@ -14196,8 +14317,16 @@ extension PlayerViewModel {
 
     /// Issues the seek that waited for a replan. Internal for tests.
     func commitQueuedSeek(to target: Double, source: String) {
+        // The viewer may be choosing the next place already.
+        let choosing = isScrubbing ? scrubPreviewTime : nil, isSkipping = skipDebounceTask != nil
         commitSeek(to: target, source: source, roomCommand: isWatchPartyPlayback || groupRanSeek,
                    requestedPaused: queuedReanchorRequestedPaused)
+        // An intro skip that this seek sets off ends a skip of the viewer's.
+        if let choosing, !isSkipping || skipDebounceTask != nil {
+            isScrubbing = true
+            scrubPreviewTime = choosing
+            scrubPreviewProvider.begin(atSourceTime: choosing)
+        }
     }
 
     /// A queued reanchor carries the viewer's current intent: a scrub that
@@ -15349,13 +15478,16 @@ extension PlayerViewModel {
     /// playing now. A Watch Party load mounts paused like any other party
     /// load.
     @discardableResult
-    private func remountCurrentPlayback(at position: Double, origin: LoadOrigin = .recovery) -> Bool {
+    private func remountCurrentPlayback(
+        at position: Double, initialPlayIntent: Bool? = nil, origin: LoadOrigin = .recovery
+    ) -> Bool {
         guard !isDisposed,
               position.isFinite, position >= 0,
               let request = makeRecoveryLoadRequest(keepingDownload: true) else { return false }
         beginFreshLoad(
             request: request,
             progressPosition: nil,
+            initialPlayIntent: initialPlayIntent,
             resumePositionOverride: position,
             allowNearEndResume: true,
             origin: origin
@@ -15586,12 +15718,16 @@ extension PlayerViewModel {
         ) ?? 0
         let transitioning = freshLoadTask != nil || isPreparingProtocolV3Replacement
         let seeking = seekReplanTask != nil || engine.playbackPhase == .seeking
+        // The engine's own position: the timeline may show a seek that the
+        // room has yet to run, for which this member has to stay ready.
+        let playsFromBuffer = engineHasMediaAhead && !engine.isSeeking && aetherPlaybackController.unlandedSeekID == nil
         let waitingForMedia: Bool
         switch engine.playbackPhase {
-        case .loading, .rebuffering, .stalled: waitingForMedia = true
+        case .loading, .rebuffering: waitingForMedia = true
+        case .stalled: waitingForMedia = !playsFromBuffer
         default: waitingForMedia = false
         }
-        let readyPhase = Self.isWatchPartyReadyPhase(engine.playbackPhase)
+        let readyPhase = Self.isWatchPartyReadyPhase(engine.playbackPhase, playsFromBuffer: playsFromBuffer)
         return WatchPartyPlaybackSnapshot(
             sessionId: committed ? activePlaybackSessionId : nil,
             fileId: committed ? currentSelectedVersion?.fileId : nil,
@@ -15614,10 +15750,15 @@ extension PlayerViewModel {
     /// paused and still movable: a room seek remounts it. Leaving `.ended` out
     /// stopped the member's reports and refused every command, so nothing
     /// could move it again.
-    nonisolated static func isWatchPartyReadyPhase(_ phase: PlaybackPhase) -> Bool {
+    /// A member whose source is lost plays on from its buffer, and Aether
+    /// reports the loss only when that runs low. If the room waited for it
+    /// instead, the pause would keep the buffer full and both would wait for
+    /// good.
+    nonisolated static func isWatchPartyReadyPhase(_ phase: PlaybackPhase, playsFromBuffer: Bool = false) -> Bool {
         switch phase {
         case .playing, .paused, .ended: return true
-        case .idle, .loading, .seeking, .rebuffering, .stalled, .error: return false
+        case .stalled: return playsFromBuffer
+        case .idle, .loading, .seeking, .rebuffering, .error: return false
         }
     }
 
