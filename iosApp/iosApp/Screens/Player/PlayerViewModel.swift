@@ -661,7 +661,25 @@ class PlayerViewModel {
     /// nothing the player does not ask for right now.
     private func applyReadAheadLimit() {
         let isHeld = connectionHold.map { $0.load == aetherPlaybackController.activeLoadEpoch } ?? false
-        aetherPlaybackController.engine.readAheadLimitSeconds = isWatchPartyPlayback ? nil : isHeld ? 0 : groupReadAheadLimit
+        let engine = aetherPlaybackController.engine
+        engine.readAheadLimitSeconds = isWatchPartyPlayback ? nil : isHeld ? 0 : groupReadAheadLimit
+        // The limit does not stop the engine's second reader, which reads the
+        // file ahead for an embedded subtitle. What is buffered has its cues.
+        if isHeld, subtitleAdvanceBeforeHold == nil {
+            subtitleAdvanceBeforeHold = engine.maximumSubtitleAdvanceSeconds
+            engine.maximumSubtitleAdvanceSeconds = 0
+        } else if !isHeld, let advance = subtitleAdvanceBeforeHold {
+            subtitleAdvanceBeforeHold = nil
+            engine.maximumSubtitleAdvanceSeconds = advance
+        }
+    }
+
+    /// The old quality may load again once the replan that ends a wait is
+    /// over, too: until then it still plays, on the new connection.
+    private func endConnectionHold() {
+        guard networkQuality?.isHeld != true, protocolV3ReplanTask == nil else { return }
+        connectionHold = nil
+        applyReadAheadLimit()
     }
 
     /// The group's seek, on a screen that waits for nobody.
@@ -1605,6 +1623,7 @@ class PlayerViewModel {
     func finishProtocolV3Replacement(generation: UInt64) -> Bool {
         guard generation == streamLoadGeneration, protocolV3ReplanTask != nil else { return false }
         protocolV3ReplanTask = nil
+        endConnectionHold()
         protocolV3ReplanIsReport = false
         protocolV3LocalPickDuringReport = false
         return true
@@ -1613,6 +1632,7 @@ class PlayerViewModel {
     private func cancelProtocolV3Replacement() {
         protocolV3ReplanTask?.cancel()
         protocolV3ReplanTask = nil
+        endConnectionHold()
         protocolV3ReplanIsReport = false
         protocolV3LocalPickDuringReport = false
         protocolV3FailureDuringReport = nil
@@ -2292,6 +2312,8 @@ class PlayerViewModel {
     /// The load that plays on from its buffer before a connection change
     /// lowers its quality.
     @ObservationIgnored private var connectionHold: (load: AetherPlaybackController.LoadEpoch?, hold: PlaybackConnectionHold)?
+    /// The engine's subtitle setting that a wait replaced.
+    @ObservationIgnored private var subtitleAdvanceBeforeHold: Double?
     /// The limit the group of screens asks for (``limitReadAhead(to:)``).
     @ObservationIgnored private var groupReadAheadLimit: Double?
     /// A fixed quality the viewer picked in the player, once it took effect,
@@ -2515,8 +2537,7 @@ class PlayerViewModel {
             replan: { [weak self] axes in self?.replanForConnectionChange(axes) ?? .unavailable }
         )
         networkQuality.onHoldEnded = { [weak self] in
-            self?.connectionHold = nil
-            self?.applyReadAheadLimit()
+            self?.endConnectionHold()
         }
         self.networkQuality = networkQuality
         networkPathObservation = PlaybackNetworkMonitor.shared.observe { [weak networkQuality] in
@@ -2597,17 +2618,22 @@ class PlayerViewModel {
     /// must be able to stop reading, which it is on the original file over
     /// its own loopback route.
     private func playsOnBeforeLowering(to axes: AppleQualityAxes) -> Bool {
-        guard !aetherPlaybackController.engine.isLive, let tier = networkQuality?.sessionTier,
+        let engine = aetherPlaybackController.engine
+        // Subtitles that AVPlayer draws, as in Picture in Picture, have a
+        // reader of their own that nothing here can stop.
+        guard !engine.isLive, engine.nativeSubtitleSelectionState == .idle, let tier = networkQuality?.sessionTier,
               axes.isWithin(settings.playbackQualityAxes(for: tier)) else { return false }
-        // A seek decides once it lands, unless it went past the buffer.
-        guard engineBufferMatchesPlayhead else { return playsOnFromBuffer }
         let load = aetherPlaybackController.activeLoadEpoch
+        let canStopReading = engine.videoRoute == .loopback
+            && activePreparedProtocolV3?.plan.delivery == PlaybackProtocolV3.PlanDelivery.originalHTTP
+        // A seek decides once it lands, unless it went past the buffer.
+        guard engineBufferMatchesPlayhead else {
+            return (canStopReading || connectionHold.map { $0.load == load } == true) && playsOnFromBuffer
+        }
         let bufferedEnd = currentTime + (engineBufferedAheadSeconds ?? 0)
         let hold = connectionHold.flatMap { $0.load == load ? $0.hold : nil } ?? PlaybackConnectionHold(bufferedEnd: bufferedEnd)
         let playsOn = holdsRestOfTitle
-            || activePreparedProtocolV3?.plan.delivery == PlaybackProtocolV3.PlanDelivery.originalHTTP
-            && aetherPlaybackController.engine.videoRoute == .loopback
-            && hold.lasts(playhead: currentTime, bufferedEnd: bufferedEnd)
+            || canStopReading && hold.lasts(playhead: currentTime, bufferedEnd: bufferedEnd)
         guard playsOn else { return false }
         connectionHold = (load, hold)
         applyReadAheadLimit()

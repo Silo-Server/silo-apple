@@ -777,11 +777,29 @@ final class PlaybackNetworkQualityTests: XCTestCase {
         XCTAssertTrue(controller.hasPendingCheck)
     }
 
+    /// A third connection has yet to last, but the buffer runs low meanwhile.
+    func testAHeldChangeIsMadeOnTimeWhileANewerConnectionSettles() async throws {
+        let (controller, player) = makeController(debounce: .seconds(30))
+        defer { controller.stop() }
+        controller.sessionStarted(tier: .unmetered, keepsViewerPick: false)
+        player.outcomes = [.held]
+        player.tier = .metered
+        controller.checkConnection()
+        player.tier = .lowData
+        controller.connectionDidChange()
+
+        try await waitUntil("the held change is made") { player.replans.count == 2 }
+        XCTAssertEqual(player.replans, [cellularPair, cellularPair], "not the one that has yet to last")
+        XCTAssertEqual(controller.sessionTier, .metered)
+        XCTAssertTrue(controller.hasPendingCheck, "the newer one is followed if it lasts")
+    }
+
     func testAWaitEndsWithTheBufferItBeganWith() {
         let hold = PlaybackConnectionHold(bufferedEnd: 600)
         XCTAssertTrue(hold.lasts(playhead: 100, bufferedEnd: 600))
         XCTAssertTrue(hold.lasts(playhead: 580, bufferedEnd: 600))
         XCTAssertFalse(hold.lasts(playhead: 581, bufferedEnd: 600))
+        XCTAssertFalse(hold.lasts(playhead: 578, bufferedEnd: 596), "less is left than when it began")
         XCTAssertFalse(hold.lasts(playhead: 581, bufferedEnd: 900), "a refilled buffer does not prolong it")
         XCTAssertFalse(hold.lasts(playhead: 700, bufferedEnd: 730), "a seek past it")
         XCTAssertTrue(hold.lasts(playhead: 50, bufferedEnd: 596), "a seek back within it")

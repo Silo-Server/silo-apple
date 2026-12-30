@@ -1457,12 +1457,18 @@ final class PlaybackSessionTransportTests: XCTestCase {
         XCTAssertEqual(engine.readAheadLimitSeconds, 0)
         model.limitReadAhead(to: 60)
         XCTAssertEqual(engine.readAheadLimitSeconds, 0, "the group's limit does not lift it")
+        XCTAssertEqual(engine.maximumSubtitleAdvanceSeconds, 0, "the subtitle reader would load the file again")
         quality.onHoldEnded?()
         XCTAssertEqual(engine.readAheadLimitSeconds, 60)
+        XCTAssertGreaterThan(engine.maximumSubtitleAdvanceSeconds, 0)
 
+        XCTAssertEqual(model.replanForConnectionChange(low), .held)
         model.duration = 7_200
         XCTAssertEqual(model.replanForConnectionChange(low), .issued)
-        XCTAssertEqual(engine.readAheadLimitSeconds, 60)
+        quality.onHoldEnded?()
+        XCTAssertEqual(engine.readAheadLimitSeconds, 0, "the old stream plays until the server answers")
+        try await waitUntil("the failed replan lifts it") { await MainActor.run { engine.readAheadLimitSeconds == 60 } }
+        XCTAssertGreaterThan(engine.maximumSubtitleAdvanceSeconds, 0)
     }
 
     /// A better connection raises the quality at once, whatever is buffered.

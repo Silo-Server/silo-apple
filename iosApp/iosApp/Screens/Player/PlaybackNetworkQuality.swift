@@ -181,7 +181,7 @@ struct PlaybackConnectionHold: Equatable {
     /// Whether to play on from `playhead`, with media up to `end` there now. A
     /// seek back out of the buffer leaves less than the wait began with.
     func lasts(playhead: Double, bufferedEnd end: Double) -> Bool {
-        bufferedEnd - playhead >= Self.floorSeconds && end >= bufferedEnd - Self.segmentSeconds
+        min(end, bufferedEnd) - playhead >= Self.floorSeconds && end >= bufferedEnd - Self.segmentSeconds
     }
 }
 
@@ -223,10 +223,12 @@ final class PlaybackNetworkQualityController {
     private let replan: (AppleQualityAxes) -> ReplanOutcome
     private var pendingCheck: Task<Void, Never>?
 
-    /// Whether the player holds the change back (``ReplanOutcome/held``).
-    private var isHeld = false {
-        didSet { if oldValue, !isHeld { onHoldEnded?() } }
+    /// The connection whose change the player holds back
+    /// (``ReplanOutcome/held``), and until when a newer one has yet to last.
+    private var held: (tier: PlaybackNetworkTier, newerCountsAt: ContinuousClock.Instant)? {
+        didSet { if oldValue != nil, held == nil { onHoldEnded?() } }
     }
+    var isHeld: Bool { held != nil }
     /// The held change was made, or dropped because the connection came back,
     /// the viewer picked a quality, or the session ended.
     var onHoldEnded: (() -> Void)?
@@ -250,7 +252,7 @@ final class PlaybackNetworkQualityController {
     /// `keepsViewerPick` is true for a reload of the title the viewer picked
     /// a fixed quality for; any other title starts on the saved settings.
     func sessionStarted(tier: PlaybackNetworkTier, keepsViewerPick: Bool) {
-        isHeld = false
+        held = nil
         sessionTier = tier
         viewerPickedQuality = keepsViewerPick
     }
@@ -259,7 +261,7 @@ final class PlaybackNetworkQualityController {
     func stop() {
         pendingCheck?.cancel()
         pendingCheck = nil
-        isHeld = false
+        held = nil
         sessionTier = nil
     }
 
@@ -268,7 +270,7 @@ final class PlaybackNetworkQualityController {
         viewerPickedQuality = true
         pendingCheck?.cancel()
         pendingCheck = nil
-        isHeld = false
+        held = nil
     }
 
     /// The viewer picked Auto, which follows the saved settings for the
@@ -279,7 +281,7 @@ final class PlaybackNetworkQualityController {
     func viewerDidPickAuto(tier: PlaybackNetworkTier) {
         viewerPickedQuality = false
         guard sessionTier != nil else { return }
-        isHeld = false
+        held = nil
         sessionTier = tier
         if currentTier() != tier {
             if pendingCheck == nil {
@@ -307,11 +309,16 @@ final class PlaybackNetworkQualityController {
             cmpLog("[CMP-NET] connection back to \(side) before the buffer ran low; nothing to reload")
             pendingCheck?.cancel()
             pendingCheck = nil
-            isHeld = false
+            held = nil
             return
         }
         cmpLog("[CMP-NET] connection now \(side); quality follows if it holds for \(debounce)")
-        scheduleCheck(after: debounce)
+        if let held {
+            // The buffer runs low meanwhile, so the checks go on.
+            self.held = (held.tier, .now + debounce)
+        } else {
+            scheduleCheck(after: debounce)
+        }
     }
 
     private func scheduleCheck(after wait: Duration) {
@@ -328,21 +335,22 @@ final class PlaybackNetworkQualityController {
     /// Internal so tests can run a check without waiting out the debounce.
     func checkConnection() {
         guard !viewerPickedQuality, let current = sessionTier else { return }
-        let nextTier = currentTier()
+        var nextTier = currentTier()
+        if let held, .now < held.newerCountsAt { nextTier = held.tier }
         guard nextTier != current else {
-            isHeld = false
+            held = nil
             return
         }
         let target = pair(nextTier)
         guard target != pair(current) else {
             // Both tiers ask for the same thing; nothing to reload.
-            isHeld = false
+            held = nil
             sessionTier = nextTier
             return
         }
         switch replan(target) {
         case .issued:
-            isHeld = false
+            held = nil
             sessionTier = nextTier
             switch nextTier {
             case .unmetered:
@@ -352,8 +360,10 @@ final class PlaybackNetworkQualityController {
             case .lowData:
                 cmpLog("[CMP-NET] connection stayed in low data mode; reloading at the low-data ceiling")
             }
+            // A newer connection has not lasted yet.
+            if currentTier() != nextTier { scheduleCheck(after: debounce) }
         case .kept:
-            isHeld = false
+            held = nil
             sessionTier = nextTier
             cmpLog("[CMP-NET] connection stayed \(nextTier.logLabel); the playing original fits its quality, nothing to reload")
         case .busy:
@@ -364,10 +374,10 @@ final class PlaybackNetworkQualityController {
             if !isHeld {
                 cmpLog("[CMP-NET] connection stayed \(nextTier.logLabel); playing what is buffered before the reload")
             }
-            isHeld = true
+            held = (nextTier, held?.newerCountsAt ?? .now)
             scheduleCheck(after: min(debounce, .seconds(1)))
         case .unavailable:
-            isHeld = false
+            held = nil
         }
     }
 }
