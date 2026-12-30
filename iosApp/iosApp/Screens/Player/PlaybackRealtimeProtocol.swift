@@ -29,11 +29,14 @@ let supportedApplePlaybackRealtimeCommands: [PlaybackRealtimeCommandName] = [
     .unpause,
     .playPause,
     .seek,
+    .setVolume,
     .stop,
     .terminate,
     .displayMessage,
     .serverRestarting,
     .serverShuttingDown,
+    .setAudioTrack,
+    .setSubtitleTrack,
 ]
 
 /// Names of `type:"event"` envelopes the server pushes over the playback
@@ -118,6 +121,10 @@ enum PlaybackRealtimeCommandExecutionError: Error {
     case unsupportedCommand
     case playerNotReady
     case missingSeekPosition
+    case missingVolume
+    case missingTrackIndex
+    case trackNotFound
+    case unsupportedTrack
     case commandFailed
 
     var rejectionReason: String {
@@ -128,9 +135,54 @@ enum PlaybackRealtimeCommandExecutionError: Error {
             return "player_not_ready"
         case .missingSeekPosition:
             return "missing_seek_position"
+        case .missingVolume:
+            return "missing_volume"
+        case .missingTrackIndex:
+            return "missing_track_index"
+        case .trackNotFound:
+            return "track_not_found"
+        case .unsupportedTrack:
+            return "unsupported_track"
         case .commandFailed:
             return "command_failed"
         }
+    }
+}
+
+/// What a `set_subtitle_track` command asks for.
+enum PlaybackRealtimeSubtitleTarget: Equatable {
+    case off
+    /// The server's combined subtitle index, as in a session's
+    /// `subtitle_track_index`.
+    case index(Int)
+}
+
+extension PlaybackRealtimeCommandEnvelope {
+    /// `set_volume`'s `volume` (or `level`), clamped to 0...1. This is the
+    /// player's own gain; iOS does not let an app set the system volume.
+    func requestedVolume() throws -> Float {
+        guard let volume = payload.number(forKeys: "volume", "level"), volume.isFinite else {
+            throw PlaybackRealtimeCommandExecutionError.missingVolume
+        }
+        return Float(min(max(volume, 0), 1))
+    }
+
+    /// `set_audio_track`'s `audio_track_index` (or `index`): the audio
+    /// selection ordinal a session's `audio_track_index` carries.
+    func requestedAudioTrackIndex() throws -> Int {
+        guard let index = payload.int(forKeys: "audio_track_index", "index"), index >= 0 else {
+            throw PlaybackRealtimeCommandExecutionError.missingTrackIndex
+        }
+        return index
+    }
+
+    /// `set_subtitle_track`'s `subtitle_track_index` (or `index`); a negative
+    /// index turns subtitles off, as -1 does in a session.
+    func requestedSubtitleTarget() throws -> PlaybackRealtimeSubtitleTarget {
+        guard let index = payload.int(forKeys: "subtitle_track_index", "index") else {
+            throw PlaybackRealtimeCommandExecutionError.missingTrackIndex
+        }
+        return index < 0 ? .off : .index(index)
     }
 }
 

@@ -12034,7 +12034,31 @@ class PlayerViewModel {
             } else {
                 requestRemoteDismiss()
             }
-        case .setVolume, .playMedia, .setAudioTrack, .setSubtitleTrack:
+        case .setVolume:
+            applyUserVolume(try command.requestedVolume())
+        case .setAudioTrack:
+            let index = try command.requestedAudioTrackIndex()
+            guard !isLoading else { throw PlaybackRealtimeCommandExecutionError.playerNotReady }
+            guard let track = audioTracks.first(where: { audioSelectionIndex(for: $0) == index }) else {
+                throw PlaybackRealtimeCommandExecutionError.trackNotFound
+            }
+            if track.trackId != selectedAudioId { selectAudio(track) }
+        case .setSubtitleTrack:
+            let target = try command.requestedSubtitleTarget()
+            guard !isLoading else { throw PlaybackRealtimeCommandExecutionError.playerNotReady }
+            switch target {
+            case .off:
+                if selectedSubtitleId != nil { disableSubtitles() }
+            case .index(let index):
+                guard let track = subtitleTracks.first(where: { serverCombinedSubtitleIndex(for: $0) == index }) else {
+                    throw PlaybackRealtimeCommandExecutionError.trackNotFound
+                }
+                guard !track.hasUnsupportedFormat, !receiverCannotShow(track) else {
+                    throw PlaybackRealtimeCommandExecutionError.unsupportedTrack
+                }
+                if track.trackId != selectedSubtitleId { selectSubtitle(track) }
+            }
+        case .playMedia:
             throw PlaybackRealtimeCommandExecutionError.unsupportedCommand
         }
     }
