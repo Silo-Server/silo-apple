@@ -82,51 +82,6 @@ struct SupportAndAboutSettingsView: View {
             title: .settingsDiagnostics,
             footer: diagnosticsModel.privacyDisclosure
         ) {
-            SettingsLabelValue {
-                Text(.diagnosticsRowSendReportsTo)
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(Color.siloSettingsTextPrimary)
-            } value: {
-                Menu {
-                    ForEach(DiagnosticsDestinationChoice.allCases, id: \.self) { destination in
-                        Button {
-                            Task { await diagnosticsModel.setDestination(destination) }
-                        } label: {
-                            if destination == diagnosticsModel.selectedDestination {
-                                Label(destination.title, systemImage: "checkmark")
-                            } else {
-                                Text(destination.title)
-                            }
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Text(diagnosticsModel.selectedDestination.title)
-                            .font(.callout)
-                            .foregroundStyle(Color.siloSettingsTextPrimary)
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(Color.siloSettingsTextSecondary)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Color.white.opacity(0.065), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.095), lineWidth: 1)
-                    }
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .accessibilityLabel(Text(.diagnosticsRowSendReportsTo))
-                .accessibilityValue(Text(diagnosticsModel.selectedDestination.title))
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
-            .frame(minHeight: 46)
-
-            TheatreGlassDivider()
-
             TheatreGlassToggleRow(
                 title: .diagnosticsRowDebugLogging,
                 isOn: Binding(

@@ -22,13 +22,21 @@ enum DiagnosticsDestinationChoice: String, Codable, CaseIterable, Sendable {
 }
 
 final class DiagnosticsDestinationStore: Sendable {
-    static let shared = DiagnosticsDestinationStore()
+    static let shared = DiagnosticsDestinationStore(allowHosted: false)
 
     private let defaults: SharedDefaults
+    private let allowHosted: Bool
     private let selection = Mutex<DiagnosticsDestinationChoice?>(nil)
 
-    init(defaults: SharedDefaults = .shared) {
+    init(defaults: SharedDefaults = .shared, allowHosted: Bool = true) {
         self.defaults = defaults
+        self.allowHosted = allowHosted
+    }
+
+    var allowsHosted: Bool { allowHosted }
+
+    func resolved(_ destination: DiagnosticsDestinationChoice) -> DiagnosticsDestinationChoice {
+        allowHosted ? destination : .selfHosted
     }
 
     // The log gate reads this on every line. Profile and account switches
@@ -46,20 +54,24 @@ final class DiagnosticsDestinationStore: Sendable {
     }
 
     var explicitChoice: DiagnosticsDestinationChoice? {
-        accountScope.flatMap { defaults.string(forKey: key(for: $0)) }.flatMap(DiagnosticsDestinationChoice.init(rawValue:))
+        accountScope.flatMap { defaults.string(forKey: key(for: $0)) }
+            .flatMap(DiagnosticsDestinationChoice.init(rawValue:))
+            .flatMap { allowHosted || $0 == .selfHosted ? $0 : nil }
     }
 
     var selectedDestination: DiagnosticsDestinationChoice {
         let choice = explicitChoice ?? defaults.string(forKey: "diagnostics.destination.v1")
             .flatMap(DiagnosticsDestinationChoice.init(rawValue:)) ?? .hosted
-        selection.withLock { $0 = choice }
-        return choice
+        let resolvedChoice = resolved(choice)
+        selection.withLock { $0 = resolvedChoice }
+        return resolvedChoice
     }
 
     func select(_ destination: DiagnosticsDestinationChoice, for expected: AccountScope? = nil) {
         guard let scope = accountScope, expected == nil || scope == expected else { return }
-        defaults.set(destination.rawValue, forKey: key(for: scope))
-        selection.withLock { $0 = destination }
+        let resolvedDestination = resolved(destination)
+        defaults.set(resolvedDestination.rawValue, forKey: key(for: scope))
+        selection.withLock { $0 = resolvedDestination }
     }
 }
 

@@ -276,7 +276,7 @@ enum HostedDiagnosticsHTTPFailureDisposition: Equatable {
 }
 
 actor DiagnosticsCoordinator {
-    static let shared = DiagnosticsCoordinator()
+    static let shared = DiagnosticsCoordinator(destinationStore: .shared)
 
     nonisolated private static let breadcrumbJournal = BreadcrumbJournal(isEnabled: {
         DiagnosticsCoordinator.breadcrumbCaptureEnabled()
@@ -404,7 +404,7 @@ actor DiagnosticsCoordinator {
         hostedAPI: HostedDiagnosticsAPI = .shared,
         siloAPI: SiloAPI = .shared,
         consentStore: DiagnosticsConsentStore = .shared,
-        destinationStore: DiagnosticsDestinationStore = .shared,
+        destinationStore: DiagnosticsDestinationStore = DiagnosticsDestinationStore(),
         pendingStore: PendingReportStore = .shared,
         bundleBuilder: DiagnosticsBundleBuilder = DiagnosticsBundleBuilder(),
         deviceSnapshotBuilder: DeviceSnapshotBuilder = .live,
@@ -425,7 +425,7 @@ actor DiagnosticsCoordinator {
         destination: DiagnosticsDestinationChoice? = nil,
         foreground: StartupContentPrefetcher.ForegroundProfiles? = nil
     ) async throws -> DiagnosticsStatusSnapshot {
-        let destination = destination ?? destinationStore.selectedDestination
+        let destination = destinationStore.resolved(destination ?? destinationStore.selectedDestination)
         let requestGeneration = statusRefreshEpoch.begin(destination: destination)
         if destination == .hosted {
             do {
@@ -586,7 +586,7 @@ actor DiagnosticsCoordinator {
     func cachedStatusForActiveServer(
         destination: DiagnosticsDestinationChoice? = nil
     ) async -> DiagnosticsStatusSnapshot? {
-        let destination = destination ?? destinationStore.selectedDestination
+        let destination = destinationStore.resolved(destination ?? destinationStore.selectedDestination)
         guard cachedStatusServerRegistryID == ServerRegistry.activeServerIDSnapshot,
               cachedStatusDestination == destination,
               let cachedStatusAccessTokenFingerprint,
@@ -714,6 +714,7 @@ actor DiagnosticsCoordinator {
     }
 
     func pendingReports(for binding: DiagnosticsBinding) async -> [PendingReport] {
+        guard destinationStore.allowsHosted || binding.destinationChoice != .hosted else { return [] }
         let deleting: Set<UUID>
         if binding.destinationChoice == .hosted {
             guard let hostedDeletionIntents = try? pendingStore.hostedDeletionIntents() else {
@@ -831,6 +832,7 @@ actor DiagnosticsCoordinator {
     /// in flight, so a caller can wait for it.
     @discardableResult
     func scheduleHostedDeletionMaintenance() -> Task<Void, Never> {
+        guard destinationStore.allowsHosted else { return Task {} }
         if let hostedDeletionMaintenanceTask {
             return hostedDeletionMaintenanceTask
         }
@@ -850,6 +852,7 @@ actor DiagnosticsCoordinator {
 
     @discardableResult
     private func drainHostedDeletionIntents(maximumAttempts: Int? = nil) async -> Bool {
+        guard destinationStore.allowsHosted else { return true }
         let batch = pendingStore.prepareHostedDeletionRetries()
         var completedAll = !batch.hasBlockedLocalEvidence && !batch.hasCorruptLedger
         let activeUploads = Set(hostedUploadsInFlight.keys)
@@ -878,7 +881,8 @@ actor DiagnosticsCoordinator {
     }
 
     private func deleteHostedReport(_ reportID: UUID) async -> Bool {
-        guard !hostedUploadsInFlight.keys.contains(reportID),
+        guard destinationStore.allowsHosted,
+              !hostedUploadsInFlight.keys.contains(reportID),
               (try? pendingStore.hostedDeletionIntents().contains(reportID)) == true else {
             return false
         }
@@ -1019,6 +1023,7 @@ actor DiagnosticsCoordinator {
 
     func upload(report: PendingReport, automatic: Bool = false) async -> DiagnosticsUploadDecision {
         let destination = report.binding.binding.destinationChoice
+        guard destinationStore.allowsHosted || destination != .hosted else { return .keptRetryable }
         if automatic, destination != .selfHosted { return .keptRetryable }
         if destination == .hosted, report.state.hostedRemoteShortID == nil {
             guard beginHostedUploadFence(for: report) else {
@@ -1242,6 +1247,7 @@ actor DiagnosticsCoordinator {
         consentGeneration: UInt64,
         consent: DiagnosticsManifest.Consent
     ) async -> DiagnosticsUploadDecision {
+        guard destinationStore.allowsHosted else { return .keptRetryable }
         do {
             let destinationServerRegistryID = ServerRegistry.activeServerIDSnapshot
             guard let destinationCredentialIdentity = context.hostedCredentialIdentity,
@@ -1402,6 +1408,7 @@ actor DiagnosticsCoordinator {
     }
 
     private func pollHostedStatus(_ report: PendingReport) async -> DiagnosticsUploadDecision {
+        guard destinationStore.allowsHosted else { return .keptRetryable }
         guard let expectedShortID = report.state.hostedRemoteShortID else {
             return .keptRetryable
         }
@@ -1541,7 +1548,7 @@ actor DiagnosticsCoordinator {
         destination: DiagnosticsDestinationChoice? = nil,
         requirePersistentCapture: Bool = true
     ) async -> DiagnosticsCaptureContext? {
-        let destination = destination ?? destinationStore.selectedDestination
+        let destination = destinationStore.resolved(destination ?? destinationStore.selectedDestination)
         let startingProfileID = AuthService.shared.profileId
         let snapshot: DiagnosticsStatusSnapshot
         let usedLastKnownSnapshot: Bool
@@ -1902,7 +1909,7 @@ actor DiagnosticsCoordinator {
         let occurredAt = lastKnownAliveAt.map(DiagnosticsTimestamp.string(from:))
             ?? DiagnosticsTimestamp.string(from: capturedAt)
         let crash = DiagnosticsCrashInfo(
-            summary: "Silo did not shut down cleanly last time",
+            summary: "Auger did not shut down cleanly last time",
             stackExcerpt: nil,
             thread: nil,
             foreground: true,

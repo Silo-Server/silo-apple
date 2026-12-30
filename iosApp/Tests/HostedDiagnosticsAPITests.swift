@@ -577,7 +577,7 @@ final class HostedDiagnosticsAPITests: XCTestCase {
             type: .abnormalExit,
             capturedAt: capturedAt,
             crash: DiagnosticsCrashInfo(
-                summary: "Silo did not shut down cleanly last time",
+                summary: "Auger did not shut down cleanly last time",
                 stackExcerpt: nil,
                 thread: nil,
                 foreground: true,

@@ -393,7 +393,7 @@ struct TVSettingsView: View {
         case .supportAbout:
             if diagnosticsModel.shouldShowSettings {
                 if diagnosticsModel.canManageDiagnostics {
-                    return .supportDiagnosticsDestination
+                    return .supportDiagnosticsDebugLogging
                 }
                 if diagnosticsModel.featureState.isUploadAvailable && !diagnosticsModel.isWorking {
                     return .supportDiagnosticsSend
@@ -711,7 +711,7 @@ struct TVSettingsView: View {
             return AppLanguage.string(resource, locale: locale)
         case .subtitleResetStyle:
             return AppLanguage.string(.settingsSubtitlesResetStyleMessage, locale: locale)
-        case .supportDiagnosticsDestination, .supportDiagnosticsDebugLogging,
+        case .supportDiagnosticsDebugLogging,
              .supportDiagnosticsConsent, .supportDiagnosticsSend, .supportDiagnosticsPending:
             return AppLanguage.string(diagnosticsModel.privacyDisclosure, locale: locale)
         case .supportPrivacyPolicy:
@@ -791,7 +791,6 @@ enum TVSettingsDetailFocus: Hashable {
     case subtitleBrightnessDolbyVision
     case subtitleThisDeviceOnly
     case subtitleResetStyle
-    case supportDiagnosticsDestination
     case supportDiagnosticsDebugLogging
     case supportDiagnosticsConsent
     case supportDiagnosticsSend

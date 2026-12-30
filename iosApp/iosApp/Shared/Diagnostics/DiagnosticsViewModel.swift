@@ -308,12 +308,13 @@ final class DiagnosticsViewModel {
 
     func setDestination(_ destination: DiagnosticsDestinationChoice) async {
         guard await authorizeManagement(), let profileScope else { return }
-        destinationStore.select(destination, for: profileScope)
-        guard destination != selectedDestination else { return }
+        let resolvedDestination = destinationStore.resolved(destination)
+        destinationStore.select(resolvedDestination, for: profileScope)
+        guard resolvedDestination != selectedDestination else { return }
         generation &+= 1
         let refreshGeneration = generation
         DiagnosticsCoordinator.diagnosticsDestinationWillChange()
-        selectedDestination = destination
+        selectedDestination = resolvedDestination
         statusSnapshot = nil
         featureState = .loading
         consentMode = .ask
@@ -323,7 +324,7 @@ final class DiagnosticsViewModel {
         notice = nil
         isWorking = false
         await refreshStatusAndLocalState(
-            destination: destination,
+            destination: resolvedDestination,
             expectedGeneration: refreshGeneration
         )
     }

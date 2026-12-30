@@ -11,7 +11,6 @@ struct TVSupportAboutSettingsPane: View {
     let presentSourceCode: () -> Void
 
     @State private var showConsentPicker = false
-    @State private var showDestinationPicker = false
     @State private var selectedReport: PendingReport?
     @Environment(\.locale) private var locale
 
@@ -25,9 +24,6 @@ struct TVSupportAboutSettingsPane: View {
         }
         .fullScreenCover(isPresented: $showConsentPicker) {
             TVDiagnosticsConsentScreen(model: diagnosticsModel)
-        }
-        .fullScreenCover(isPresented: $showDestinationPicker) {
-            TVDiagnosticsDestinationScreen(model: diagnosticsModel)
         }
         .fullScreenCover(item: $selectedReport) { report in
             TVDiagnosticsPendingReportScreen(report: report, model: diagnosticsModel)
@@ -45,14 +41,6 @@ struct TVSupportAboutSettingsPane: View {
         }
 
         if diagnosticsModel.canManageDiagnostics {
-            TVSettingsPickerRow(
-                title: .diagnosticsRowSendReportsTo,
-                value: diagnosticsModel.selectedDestination.title
-            ) {
-                showDestinationPicker = true
-            }
-            .focused(detailFocus, equals: .supportDiagnosticsDestination)
-
             TVSettingsToggleRow(
                 title: .diagnosticsRowDebugLogging,
                 isOn: diagnosticsModel.debugLoggingEnabled

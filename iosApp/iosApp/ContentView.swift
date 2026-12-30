@@ -1469,10 +1469,6 @@ struct ContentView: View {
         try? await Task.sleep(nanoseconds: delay * 1_000_000_000)
         guard !Task.isCancelled, router.authState == .authenticated else { return }
 
-        if CommandLine.arguments.contains("-debugDiagnosticsHosted"),
-           diagnosticsModel.selectedDestination != .hosted {
-            await diagnosticsModel.setDestination(.hosted)
-        }
         await diagnosticsModel.handleForeground()
         await diagnosticsModel.createAndSendManualReport()
         print("[DebugDiagnostics] \(diagnosticsModel.notice?.text(in: Locale(identifier: "en")) ?? "No upload result.")")
