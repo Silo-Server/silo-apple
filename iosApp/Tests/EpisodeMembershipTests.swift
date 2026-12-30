@@ -96,6 +96,31 @@ final class EpisodeMembershipTests: XCTestCase {
         XCTAssertEqual(try batchIDs(), [["s1e7"], ["s2e1"]])
         XCTAssertEqual(stub.requestedPaths, [capabilities, batch, batch])
     }
+
+    /// An episode link paints its cached season before the season list
+    /// arrives. The focused card does not change then, so nothing reads again.
+    func testFocusedReadSurvivesTheSeasonListArrivingAfterACachedEpisodeLink() async throws {
+        let seasons = model.seasons
+        let page = EpisodesResponse(episodes: try episodes([1, 2]))
+        model.seasons = []
+        model.selectedSeason = nil
+        ResponseCache.shared.set(page, for: CacheKey.itemEpisodes(seriesId: seriesId, seasonNumber: 1, libraryId: 42))
+        model.prepareInitialSeriesSeason(1, seriesId: seriesId)
+        XCTAssertNil(model.selectedSeason)
+        stub.hold(path: batch)
+        stub.reply(path: batch, 200, #"{"items":[{"content_id":"s1e1","user_state":{"is_favorite":true,"in_watchlist":true}}]}"#)
+        let read = Task { await model.refreshSeriesEpisodePersonalLists(contentId: "s1e1") }
+        await stub.waitUntilHeld()
+        await model.loadContinueWatchingStructure(
+            contentId: seriesId, seasonNumber: 1,
+            fetchSeasons: { _ in SeasonsResponse(seasons: seasons) }, fetchEpisodes: { _, _ in page }
+        )
+        XCTAssertEqual(model.selectedSeason?.seasonNumber, 1)
+        stub.release()
+        await read.value
+        XCTAssertEqual(model.episodeFavoriteStates, ["s1e1": true])
+        XCTAssertEqual(model.episodeWatchlistStates, ["s1e1": true])
+    }
     #else
     func testOneReadForBothFlagsPerSeasonIncludingAPrefetchedSeason() async throws {
         let cards = (1...24).reversed().map {

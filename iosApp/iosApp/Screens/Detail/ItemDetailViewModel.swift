@@ -143,8 +143,9 @@ class ItemDetailViewModel {
     var selectedSeason: Season? {
         didSet {
             // A watched-state reload of the same season can leave the same
-            // cards on screen without starting a new membership read.
-            if oldValue?.seasonNumber != selectedSeason?.seasonNumber {
+            // cards on screen without starting a new membership read. So can
+            // the first season list when it arrives after a cached page.
+            if let oldValue, oldValue.seasonNumber != selectedSeason?.seasonNumber {
                 invalidateEpisodeMembershipReads()
             }
             #if os(tvOS)
