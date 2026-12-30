@@ -1523,8 +1523,13 @@ final class PlaybackSessionTransportTests: XCTestCase {
     /// A lost or slow direct path and a lower quality that waits make one
     /// switch, whichever falls due first.
     @MainActor func testALostPathTakesTheWaitingQualityWithIt() async throws {
+        // Not the qualities saved in the simulator, which could be lower.
+        let harness = try PlayerSettingsHarness()
+        await harness.settings.refreshFromServer()
+        harness.settings.setQualityPreset(try XCTUnwrap(SiloQualityPresets.preset(id: "auto")))
+        harness.settings.setCellularQualityPreset(try XCTUnwrap(SiloQualityPresets.preset(id: "auto-10mbps")))
         for pathFirst in [true, false] {
-            let model = PlayerViewModel()
+            let model = PlayerViewModel(settings: harness.settings)
             addTeardownBlock { @MainActor in
                 model.cleanup()
                 ConnectionMonitor.shared.noteServerResponded()
@@ -1549,7 +1554,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
             if pathFirst { model.handleDirectPlanAction(.leaveSlowPath, planID: planID) } else { quality.checkConnection() }
             try await waitUntil("asks the server") { await MainActor.run { replans == 1 } }
             XCTAssertEqual(model.lastReplan?.classification, "network_degraded")
-            XCTAssertEqual(model.lastReplan?.qualityAxes, model.settings.playbackQualityAxes(for: .lowData))
+            XCTAssertEqual(model.lastReplan?.qualityAxes, AppleQualityAxes(resolution: "auto", bitrateKbps: 2_000))
             XCTAssertEqual(quality.sessionTier, .lowData)
             try await Task.sleep(for: .seconds(1.5))
             XCTAssertEqual(replans, 1)
