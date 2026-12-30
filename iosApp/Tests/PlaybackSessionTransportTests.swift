@@ -1491,6 +1491,32 @@ final class PlaybackSessionTransportTests: XCTestCase {
         try await waitUntil("goes on at the seek") { await MainActor.run { model.reconnectCycle.position == 600 } }
     }
 
+    /// The old stream plays on to its end while the switch takes its time.
+    /// The viewer went back, so the title is not finished.
+    @MainActor func testTheOldStreamsEndDoesNotFinishATitleThatWasSoughtBack() async throws {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in
+            model.cleanup()
+            ConnectionMonitor.shared.noteServerResponded()
+        }
+        try await loadPicture(in: model)
+        let planID = try bindDirectSession(to: model)
+        model.duration = 7_200
+        var hasFailed = false
+        model.replanWillAsk = {
+            while !hasFailed { try await Task.sleep(for: .milliseconds(10)) }
+            throw URLError(.timedOut)
+        }
+        model.handleDirectPlanAction(.replan, planID: planID)
+        model.seekTo(seconds: 0)
+        try await waitUntil("the old stream ends", timeout: .seconds(20)) { await MainActor.run { model.aetherPlaybackController.engine.state == .ended } }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertFalse(model.hasReachedEndOfFile)
+        XCTAssertEqual(model.currentTime, 0)
+        hasFailed = true
+        try await waitUntil("reconnects") { await MainActor.run { model.isReconnecting } }
+    }
+
     /// A paused player has no clock that would notice the seek.
     @MainActor func testAPausedSeekPastTheBufferLeavesTheLostPath() async throws {
         let model = PlayerViewModel()

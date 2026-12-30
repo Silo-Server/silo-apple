@@ -2850,7 +2850,8 @@ class PlayerViewModel {
             noteUpstreamTelemetry()
             refreshPlaybackStats(force: true)
         case .ended:
-            handleEndOfFile()
+            // The old stream's end is no end of a title that goes on elsewhere.
+            if !seekWaitsForNewPath { handleEndOfFile() }
             refreshPlaybackStats(force: true)
         case .failure(let failure):
             handleAetherFailure(failure)
