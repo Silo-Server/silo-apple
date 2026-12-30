@@ -6,8 +6,8 @@ import XCTest
 @testable import Silo
 
 /// Where a text subtitle is drawn. Fill crops the picture to the surface, and
-/// a subtitle with no authored position has to stay on the part of the
-/// picture that is still on screen. One with an authored position goes there.
+/// a subtitle has to stay on the part of the picture that is still on screen.
+/// One with an authored position goes to that place there.
 ///
 /// The software route is the one under test: there the overlay works the
 /// picture's rectangle out itself, where the native route reads it from the
@@ -74,6 +74,15 @@ final class AetherSubtitleOverlayFillLayoutTests: XCTestCase {
         let right = try await drawnSubtitle("RIGHT", cueSettings: "line:10% position:90% align:end",
                                             surface: Self.wide, gravity: .resizeAspect)
         XCTAssertEqual(right.text.maxX, Self.wide.width * 0.9, accuracy: 10)
+    }
+
+    /// In Fill, its place is measured on the part of the picture on screen.
+    func testFillKeepsAnAuthoredLineOnTheScreen() async throws {
+        let surface = CGSize(width: 300, height: 600)
+        let drawn = try await drawnSubtitle("SIGN", cueSettings: "line:10% position:10% align:start",
+                                            surface: surface, gravity: .resizeAspectFill)
+        XCTAssertEqual(drawn.text.minX, surface.width * 0.1, accuracy: 20, "the line starts inside the surface")
+        XCTAssertLessThan(drawn.text.maxY, surface.height / 3, "the line sits near the top")
     }
 
     /// A long line wraps at the picture's side instead of running over it.

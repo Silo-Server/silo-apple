@@ -64,9 +64,8 @@ struct AetherSubtitleOverlay: View {
         GeometryReader { geometry in
             let videoRect = displayedVideoRect(in: geometry.size)
             // Fill crops the picture to the surface, so the part of it on
-            // screen is the whole surface. Text with no place of its own is
-            // laid out there; measured against the cropped edges it would be
-            // cut off with them.
+            // screen is the whole surface. Text is laid out there; measured
+            // against the cropped edges it would be cut off with them.
             let textRect = engine.videoGravity == .resizeAspectFill
                 ? CGRect(origin: .zero, size: geometry.size)
                 : videoRect
@@ -199,9 +198,9 @@ struct AetherSubtitleOverlay: View {
         }
     }
 
-    /// Bitmap cues and text with an authored position are placed on the
-    /// picture, at `videoRect`. Other text is laid out in `textRect`. Text
-    /// with no placement of its own is drawn as one block, stacked by `stack`.
+    /// Bitmap cues are placed on the picture, at `videoRect`, and text in
+    /// `textRect`. Text with no placement of its own is drawn as one block,
+    /// stacked by `stack`.
     @ViewBuilder
     private func cueLayer(
         _ cues: [SubtitleCue],
@@ -216,7 +215,6 @@ struct AetherSubtitleOverlay: View {
         // always knows which captions are still on screen.
         let stacked = stack.bottomUp(cues.filter(SubtitleCueStack.stacks))
         ForEach(cues.filter { !SubtitleCueStack.stacks($0) }) { cue in
-            let layoutRect = cue.placement?.position == nil ? textRect : videoRect
             switch cue.body {
             case .image(let subtitleImage):
                 let rect = bitmapRect(subtitleImage, videoRect: videoRect)
@@ -226,10 +224,10 @@ struct AetherSubtitleOverlay: View {
                     .position(x: rect.midX, y: rect.midY)
             case .text, .richText:
                 positionedText(
-                    cueText(cue, style: style, videoRect: layoutRect),
+                    cueText(cue, style: style, videoRect: textRect),
                     placement: cue.placement,
                     style: style,
-                    videoRect: layoutRect,
+                    videoRect: textRect,
                     secondary: secondary,
                     bottomClearance: bottomClearance
                 )
