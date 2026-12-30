@@ -1041,6 +1041,9 @@ struct LiveTVChannelBrowser: View {
     @State private var positioned = false
     @FocusState private var focused: String?
     @State private var lastRow: String?
+    /// Nothing of the kind is on. The list fills by itself later, and must not
+    /// take focus from the buttons above then.
+    @State private var restsEmpty = false
     @Namespace private var scope
     #endif
 
@@ -1101,6 +1104,11 @@ struct LiveTVChannelBrowser: View {
             preparedPagedList = paged
             #endif
         }
+        #if os(tvOS)
+        // Another choice is entered like a list that opens.
+        .onChange(of: store.listing) { _, _ in restsEmpty = false }
+        .onChange(of: store.filter) { _, _ in restsEmpty = false }
+        #endif
         .onAppear { store.noteKindList(.player, onScreen: true) }
         .onDisappear {
             store.noteKindList(.player, onScreen: false)
@@ -1238,7 +1246,7 @@ struct LiveTVChannelBrowser: View {
                             row(item, now: now)
                                 #if os(tvOS)
                                 .onScrollVisibilityChange(threshold: 0.5) { visible in
-                                    guard visible, !positioned, !showingFilters, item.id == entryID else { return }
+                                    guard visible, !positioned, !restsEmpty, !showingFilters, item.id == entryID else { return }
                                     // An offscreen lazy row cannot receive focus until scrolling mounts it.
                                     positioned = true
                                     focused = item.id
@@ -1295,6 +1303,9 @@ struct LiveTVChannelBrowser: View {
                 store.loadEarlierRows(.onNow, focusedAt: items.firstIndex { $0.id == id })
                 // A row that left the list took focus with it. The viewer did not.
                 if id != nil || items.contains(where: { $0.id == lastRow }) { lastRow = id }
+            }
+            .onChange(of: items.isEmpty && store.listing.kind != nil && !store.isCheckingPrograms, initial: true) { _, isEmpty in
+                if isEmpty { restsEmpty = true }
             }
             // Rows of one kind come and go. Focus stays on its row, or goes to
             // the one that took its place.

@@ -394,9 +394,11 @@ them from being taken for the list.
 A list of one kind of program changes while the viewer is in it: a channel joins
 when a matching program starts and leaves when it ends. The grid holds the row
 with focus where it is (`hold`), and a row that leaves hands focus to the one
-that took its place. An empty list fills by itself in the same way. That must not
-take focus from a control the viewer went to since, so the empty page drops its
-request to enter the list once it has been read.
+that took its place. On Now loads only the cards near the screen, so when many
+join at once the page enters it again at the viewer's channel. An empty list
+fills by itself in the same way. That must not take focus from a control the
+viewer went to since, so the empty page and the player's list drop their request
+to enter the list once it has been read.
 
 What changes with each step is kept in an observable (`Following`), not in state
 of the page. The page's body would run for every step otherwise.

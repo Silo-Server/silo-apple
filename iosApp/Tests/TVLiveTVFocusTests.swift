@@ -622,6 +622,82 @@ final class TVLiveTVFocusTests: XCTestCase {
         XCTAssertEqual(store.onNow?.startOffset, 1644, "One page for one visit to the top")
     }
 
+    /// Many programs of one kind can start at once. Their cards push the one
+    /// with focus so far down that the grid unloads it.
+    func testManyCardsThatJoinAboveLeaveFocusOnItsChannel() async throws {
+        for added in [1, 8, 12, 19] {
+            channels = Array(lineup[20..<60])
+            let store = makeStore()
+            defer { store.reset() }
+            store.selectTVView(.onNow)
+            store.setKind(.sports)
+            store.tvPlace = TVLiveTVListingEntry(previousID: "c27", position: 7)
+            try show(Guide(store: store, shell: shell))
+            try await wait("The list opens") { store.tvPlace?.previousID == "c27" && (self.focusFrame?.minY ?? 0) > 280 }
+            try await waitUntilFocusRests()
+
+            channels = Array(lineup[(20 - added)..<60])
+            store.cameToFront()
+            try await wait("They join") { store.onNow?.items.first?.id == "c\(20 - added)" }
+            try await Task.sleep(for: .milliseconds(900))
+            XCTAssertEqual(store.tvPlace?.previousID, "c27", "\(added) joined")
+            XCTAssertGreaterThan(try XCTUnwrap(focusFrame).minY, 280, "\(added) joined, and focus is on a card on screen")
+            let column = CGFloat((7 + added) % 4)
+            XCTAssertEqual(try XCTUnwrap(focusFrame).minX, 172 + column * 399.5, accuracy: 4, "\(added) joined, and focus is on that card")
+        }
+    }
+
+    /// The player's list opens on its channel. One that was empty fills by
+    /// itself later, and the viewer can be on a button above it then.
+    func testThePlayersListThatFillsLeavesFocusOnTheButtonAbove() async throws {
+        channels = []
+        let store = makeStore()
+        defer { store.reset() }
+        store.setKind(.sports)
+        try show(LiveTVChannelBrowser(store: store, channelID: "c2", select: { _ in }))
+        try await wait("Nothing is on") { store.onNow?.items.isEmpty == true && self.focusFrame != nil }
+        try await waitUntilFocusRests()
+        let before = try XCTUnwrap(focusFrame)
+        XCTAssertLessThan(before.maxY, 220, "Focus is on a button above the list")
+
+        channels = Array(lineup.prefix(5))
+        store.cameToFront()
+        try await wait("Channels join") { store.onNow?.items.count == 5 }
+        try await Task.sleep(for: .milliseconds(900))
+        XCTAssertEqual(try XCTUnwrap(focusFrame), before)
+
+        store.setKind(.news)
+        try await wait("Another choice is entered") { (self.focusFrame?.width ?? 0) > 900 }
+    }
+
+    /// Without live channels the bar has no Clear. Focus waits on the filter.
+    func testAListThatArrivesLeavesAViewerWhoWentAlongTheLibraryBar() async throws {
+        for view in LiveTVGuideViewChoice.allCases {
+            channels = Array(lineup.prefix(5))
+            let store = makeStore(live: false)
+            defer { store.reset() }
+            store.selectTVView(view)
+            try show(Guide(store: store, shell: shell))
+            try await wait("\(view) opens") { (self.focusFrame?.minY ?? 0) > 280 }
+            try await waitUntilFocusRests()
+            isSlow = true
+            defer { isSlow = false }
+            store.setKind(.sports)
+            shell.focusRequest += 1
+            try await wait("Focus waits in the bar") { (self.focusFrame?.maxY ?? 999) < 280 }
+            try await Task.sleep(for: .milliseconds(150))
+            let here = try XCTUnwrap(focusFrame)
+            let next = try XCTUnwrap(targets.filter { abs($0.frame.midY - here.midY) < 20 && $0.frame.minX > here.maxX }
+                .min { $0.frame.minX < $1.frame.minX })
+            try await moveFocus(to: next)
+            let before = try XCTUnwrap(focusFrame)
+            XCTAssertLessThan(before.maxY, 280, "\(view) is still being read")
+            try await Task.sleep(for: .milliseconds(1800))
+            XCTAssertEqual(try XCTUnwrap(focusFrame).midX, before.midX, accuracy: 4, "\(view)")
+            XCTAssertEqual(try XCTUnwrap(focusFrame).midY, before.midY, accuracy: 4, "\(view)")
+        }
+    }
+
     private func section(_ id: String) throws -> ResolvedSection { try section(id, cards: 8) }
 
     private func section(_ id: String, cards: Int) throws -> ResolvedSection {

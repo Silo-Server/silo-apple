@@ -943,6 +943,8 @@ private struct TVLiveTVProgramLabel: View, Equatable {
 
     private static let titleFont = UIFont.systemFont(ofSize: 26, weight: .semibold)
     private static let lineFont = UIFont.systemFont(ofSize: 23)
+    /// How far a title shrinks before it is cut short.
+    private static let smallestText: CGFloat = 0.85
     private func width(of text: String, _ font: UIFont) -> CGFloat {
         (text as NSString).size(withAttributes: [.font: font]).width
     }
@@ -951,16 +953,28 @@ private struct TVLiveTVProgramLabel: View, Equatable {
         32 + width(of: AppLanguage.string(mark.name).uppercased(), .systemFont(ofSize: 18, weight: .heavy))
     }
 
-    /// The title wraps to make room for the mark, but not inside a word. A cell
-    /// has two lines, so above an episode line the title keeps to one, and the
-    /// mark goes down to that line, of which it leaves the start.
+    /// The title wraps to make room for the mark, as long as two lines still
+    /// hold all of it. Above an episode line it keeps to one, and the mark goes
+    /// down to that line, of which it leaves the start.
     var markWidths: MarkWidths {
         guard let mark else { return MarkWidths(title: 0, line: nil) }
-        let words = line == nil ? title.split(separator: " ").map(String.init) : [title]
-        let word = words.map { width(of: $0, Self.titleFont) }.max() ?? 0
+        let lines = line == nil ? Self.smallestText * widthOnTwoLines : width(of: title, Self.titleFont)
         let episode = line.map { min(120, width(of: $0, Self.lineFont)) }
         let badge = width(of: mark)
-        return MarkWidths(title: (word + badge).rounded(.up), line: episode.map { ($0 + badge).rounded(.up) })
+        return MarkWidths(title: (lines + badge).rounded(.up), line: episode.map { ($0 + badge).rounded(.up) })
+    }
+
+    /// The least room in which two lines hold the whole title.
+    private var widthOnTwoLines: CGFloat {
+        let words = title.split(separator: " ").map { width(of: String($0), Self.titleFont) }
+        let space = width(of: " ", Self.titleFont)
+        let whole = words.reduce(0, +) + space * CGFloat(max(0, words.count - 1))
+        var first = -space, least = whole
+        for word in words.dropLast() {
+            first += space + word
+            least = min(least, max(first, whole - first - space))
+        }
+        return least
     }
 
     func marked(_ place: MarkPlace) -> Self {
@@ -981,7 +995,7 @@ private struct TVLiveTVProgramLabel: View, Equatable {
             Text(verbatim: title)
                 .font(.system(size: 26, weight: .semibold))
                 .marked(markPlace == .title ? mark : nil, orElse: .shortensTitle)
-                .minimumScaleFactor(0.85)
+                .minimumScaleFactor(Self.smallestText)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
                 .layoutPriority(1)

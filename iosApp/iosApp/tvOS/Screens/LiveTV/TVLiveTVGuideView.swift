@@ -208,6 +208,13 @@ struct TVLiveTVGuideView: View {
         let isRead: Bool
     }
 
+    private struct CardOrder: Equatable {
+        let start: Int
+        let ids: [String]
+
+        func place(of id: String) -> Int? { ids.firstIndex(of: id).map { start + $0 } }
+    }
+
     private struct Scope: Equatable {
         let filter: LiveTVStore.Filter
         let group: String?
@@ -381,7 +388,7 @@ struct TVLiveTVGuideView: View {
         .onAppear { applyFocusRequest(focusRequest) }
         .onChange(of: focusRequest) { _, request in applyFocusRequest(request) }
         .onChange(of: focus) { old, _ in
-            if old == .clear, leavesEmptyList { pendingEntry = nil }
+            if old == emptyListFocus, leavesEmptyList { pendingEntry = nil }
             focusMoved()
         }
         // One remote handler for the guide: Play/Pause opens the details.
@@ -424,7 +431,12 @@ struct TVLiveTVGuideView: View {
         }
     }
 
-    /// An empty list holds focus on Clear while programs are checked. A viewer
+    /// The control that has focus while the list is empty.
+    private var emptyListFocus: Focus {
+        store.usesLiveGuide ? (filtered ? .clear : .scope) : .filter(store.filter)
+    }
+
+    /// An empty list holds focus there while programs are checked. A viewer
     /// who goes on to another control stays there, whatever the check finds.
     private var leavesEmptyList: Bool {
         // Without Clear on the page, focus had to go somewhere.
@@ -1031,10 +1043,16 @@ struct TVLiveTVGuideView: View {
                 .clipped()
                 // Cards of one kind come and go above the one with focus. It
                 // keeps focus, and must stay on screen to do so.
-                .onChange(of: page.items.map(\.id)) { before, now in
+                .onChange(of: CardOrder(start: page.startOffset, ids: page.items.map(\.id))) { before, now in
+                    // Earlier cards that are read leave it at its place in the lineup.
                     guard store.listing.kind != nil, case .card(let id) = focus,
-                          let old = before.firstIndex(of: id), let new = now.firstIndex(of: id), old != new else { return }
-                    proxy.scrollTo(id)
+                          let old = before.place(of: id), let new = now.place(of: id), old != new else { return }
+                    if abs(new - old) < 2 * columns.count {
+                        proxy.scrollTo(id)
+                    } else if !focusIsElsewhere {
+                        // The grid has unloaded a card this far away, and focus went to another.
+                        pendingEntry = place
+                    }
                 }
                 .task(id: target) {
                     guard let index = target else { return }
@@ -1257,7 +1275,7 @@ struct TVLiveTVGuideView: View {
                 // The guide is read again every half hour. That takes no focus
                 // from a control the viewer went to since.
                 guard !showingPanel, !isTopMenuFocused, pendingEntry != nil || focused == nil else { return }
-                focus = store.usesLiveGuide ? (filtered ? .clear : .scope) : .filter(store.filter)
+                focus = emptyListFocus
                 // A list of one kind fills by itself later, and must not take focus then.
                 if isRead, !store.isCheckingPrograms { pendingEntry = nil }
             }
