@@ -2388,8 +2388,9 @@ final class DirectConnectionsPlanTests: XCTestCase {
         XCTAssertEqual(told, [.replan, .stop])
     }
 
-    /// Requests on a lost path hang, so only a slow one may be played on.
-    func testOnlyASlowPathIsLeftLater() async throws {
+    /// A slow path still serves the plan. Every other reason, one that is not
+    /// known yet too, means it may bring nothing more.
+    func testOnlyUdpSlowAsksToLeaveASlowPath() async throws {
         let route = try await open("plan-1")
         coordinator.setPlayer(of: route.id) { [unowned self] in self.told.append($0) }
         let reasons = ["udp_slow", "path_lost", "direct_unavailable", "a_reason_of_a_later_bundle"]

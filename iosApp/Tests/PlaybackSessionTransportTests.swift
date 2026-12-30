@@ -1418,22 +1418,68 @@ final class PlaybackSessionTransportTests: XCTestCase {
 
     /// A title that is all here needs no other path, however little of it is
     /// left. While some is missing, the clock finds the buffer low.
-    @MainActor func testASlowPathIsNotLeftForATitleThatIsAllBuffered() async throws {
+    @MainActor func testASlowOrLostPathIsNotLeftForATitleThatIsAllBuffered() async throws {
+        for action in [PlaybackPlanAction.leaveSlowPath, .replan] {
+            let model = PlayerViewModel()
+            addTeardownBlock { @MainActor in model.cleanup() }
+            try await loadPicture(in: model)
+            let planID = try bindDirectSession(to: model)
+            try await waitUntil("the rest is buffered") { await MainActor.run { model.currentTime + model.bufferedAheadSeconds >= model.duration - 4 } }
+
+            model.handleDirectPlanAction(action, planID: planID)
+            let from = model.currentTime
+            try await waitUntil("plays on") { await MainActor.run { model.currentTime > from + 1 } }
+            XCTAssertFalse(model.isLoading, "\(action)")
+
+            var replans = 0
+            model.replanWillAsk = { replans += 1; throw URLError(.timedOut) }
+            model.duration = 7_200
+            try await waitUntil("leaves the path") { await MainActor.run { replans > 0 } }
+        }
+    }
+
+    /// The gateway's addresses are dead after a reopen, and the path was
+    /// already given up: the plan is not opened on it again.
+    @MainActor func testAReopenLeavesALostPathAtOnce() async throws {
         let model = PlayerViewModel()
         addTeardownBlock { @MainActor in model.cleanup() }
         try await loadPicture(in: model)
         let planID = try bindDirectSession(to: model)
         try await waitUntil("the rest is buffered") { await MainActor.run { model.currentTime + model.bufferedAheadSeconds >= model.duration - 4 } }
-
-        model.handleDirectPlanAction(.leaveSlowPath, planID: planID)
-        let from = model.currentTime
-        try await waitUntil("plays on") { await MainActor.run { model.currentTime > from + 1 } }
-        XCTAssertFalse(model.isLoading)
-
         var replans = 0
         model.replanWillAsk = { replans += 1; throw URLError(.timedOut) }
-        model.duration = 7_200
+
+        model.handleDirectPlanAction(.replan, planID: planID)
+        XCTAssertFalse(model.isLoading)
+        model.handleDirectPlanAction(.reopen, planID: planID)
         try await waitUntil("leaves the path") { await MainActor.run { replans > 0 } }
+    }
+
+    /// The replacement loads where the path was left, so a seek made
+    /// meanwhile has to follow it there. Here it gets no answer and
+    /// reconnects, at the place the viewer chose.
+    @MainActor func testASeekWhileTheLostPathIsLeftIsKept() async throws {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in
+            model.cleanup()
+            ConnectionMonitor.shared.noteServerResponded()
+        }
+        try await loadPicture(in: model)
+        let planID = try bindDirectSession(to: model)
+        model.duration = 7_200
+        var hasFailed = false
+        model.replanWillAsk = {
+            while !hasFailed { try await Task.sleep(for: .milliseconds(10)) }
+            throw URLError(.timedOut)
+        }
+        model.handleDirectPlanAction(.replan, planID: planID)
+        XCTAssertTrue(model.isLoading)
+        model.seekTo(seconds: 600)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(model.currentTime, 600, "the old stream's clock does not move the timeline back")
+        hasFailed = true
+        try await waitUntil("reconnects") { await MainActor.run { model.isReconnecting } }
+        try await waitUntil("goes on at the seek") { await MainActor.run { model.reconnectCycle.position == 600 } }
     }
 
     /// The timeline shows a group's seek before the group runs it, which can
@@ -1469,6 +1515,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
             prepared.route = PlaybackPlanRoute(id: UUID(), planID: prepared.plan.planId, usesGateway: true,
                                                mediaTransport: .direct, requiresHTTP11: false)
             try bindRemoteSession(to: model, plan: prepared)
+            model.duration = 7_200 // Not all buffered: the lost path is left at once.
             let devices = try await startRemote(h, groupRoster(0))
             devices.attach(model, start: nil)
             try await waitUntil("follows") { await MainActor.run { devices.followsAnyone } }
