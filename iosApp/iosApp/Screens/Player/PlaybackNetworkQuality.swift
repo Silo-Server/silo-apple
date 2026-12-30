@@ -331,6 +331,12 @@ final class PlaybackNetworkQualityController {
         }
     }
 
+    /// The connection may have changed again during a wait, without having
+    /// lasted yet.
+    private func followNewerConnection(than tier: PlaybackNetworkTier, at instant: ContinuousClock.Instant) {
+        if currentTier() != tier { scheduleCheck(after: max(.zero, ContinuousClock.now.duration(to: instant))) }
+    }
+
     /// Replan when the connection's pair is not the one the session uses.
     /// Internal so tests can run a check without waiting out the debounce.
     func checkConnection() {
@@ -348,6 +354,7 @@ final class PlaybackNetworkQualityController {
             sessionTier = nextTier
             return
         }
+        let newerCountsAt = held?.newerCountsAt ?? .now
         switch replan(target) {
         case .issued:
             held = nil
@@ -360,12 +367,12 @@ final class PlaybackNetworkQualityController {
             case .lowData:
                 cmpLog("[CMP-NET] connection stayed in low data mode; reloading at the low-data ceiling")
             }
-            // A newer connection has not lasted yet.
-            if currentTier() != nextTier { scheduleCheck(after: debounce) }
+            followNewerConnection(than: nextTier, at: newerCountsAt)
         case .kept:
             held = nil
             sessionTier = nextTier
             cmpLog("[CMP-NET] connection stayed \(nextTier.logLabel); the playing original fits its quality, nothing to reload")
+            followNewerConnection(than: nextTier, at: newerCountsAt)
         case .busy:
             // The change has already held; only the reload in flight is in
             // the way, so ask again soon rather than waiting out the debounce.
@@ -374,7 +381,7 @@ final class PlaybackNetworkQualityController {
             if !isHeld {
                 cmpLog("[CMP-NET] connection stayed \(nextTier.logLabel); playing what is buffered before the reload")
             }
-            held = (nextTier, held?.newerCountsAt ?? .now)
+            held = (nextTier, newerCountsAt)
             scheduleCheck(after: min(debounce, .seconds(1)))
         case .unavailable:
             held = nil

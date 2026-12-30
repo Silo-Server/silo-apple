@@ -2580,9 +2580,7 @@ class PlayerViewModel {
         // load is still starting waits and is checked again, not dropped.
         guard protocolV3ReplanTask == nil, !isLoading, !isQualitySwitching else { return .busy }
         guard let prepared = activePreparedProtocolV3 else { return .unavailable }
-        // A stream from the server's local address ends with that network, so
-        // it is kept only while the address is still in use.
-        if axes.keepOriginal(of: prepared.plan), streamLocalRoute == nil || streamLocalRoute == LocalRoute.active {
+        if axes.keepOriginal(of: prepared.plan), streamAddressIsInUse {
             keepOriginal(prepared, at: axes)
             return .kept
         }
@@ -2597,6 +2595,10 @@ class PlayerViewModel {
         )
         return issued ? .issued : .busy
     }
+
+    /// False once the network ended that gave the stream the server's local
+    /// address: nothing more of it can be read.
+    private var streamAddressIsInUse: Bool { streamLocalRoute == nil || streamLocalRoute == LocalRoute.active }
 
     /// The session takes over `axes` while its stream plays on.
     private func keepOriginal(_ prepared: PreparedPlaybackV3, at axes: AppleQualityAxes) {
@@ -2619,9 +2621,10 @@ class PlayerViewModel {
     /// its own loopback route.
     private func playsOnBeforeLowering(to axes: AppleQualityAxes) -> Bool {
         let engine = aetherPlaybackController.engine
-        // Subtitles that AVPlayer draws, as in Picture in Picture, have a
-        // reader of their own that nothing here can stop.
-        guard !engine.isLive, engine.nativeSubtitleSelectionState == .idle, let tier = networkQuality?.sessionTier,
+        // Picture subtitles, and any that AVPlayer draws, as in Picture in
+        // Picture, have a reader of the file that nothing here can stop.
+        guard !engine.isLive, engine.nativeSubtitleSelectionState == .idle,
+              !aetherPlaybackController.showsEmbeddedPictureSubtitle, let tier = networkQuality?.sessionTier,
               axes.isWithin(settings.playbackQualityAxes(for: tier)) else { return false }
         let load = aetherPlaybackController.activeLoadEpoch
         // The load that waited is gone, and its buffer with it. One that took
@@ -2632,11 +2635,17 @@ class PlayerViewModel {
             && activePreparedProtocolV3?.plan.delivery == PlaybackProtocolV3.PlanDelivery.originalHTTP
         // A seek decides once it lands, unless it went past the buffer.
         guard engineBufferMatchesPlayhead else {
-            return (canStopReading || connectionHold != nil) && playsOnFromBuffer
+            guard canStopReading || connectionHold != nil, playsOnFromBuffer else { return false }
+            if connectionHold == nil, let lastSeek {
+                connectionHold = (load, PlaybackConnectionHold(bufferedEnd: lastSeek.bufferedEnd))
+                applyReadAheadLimit()
+            }
+            return true
         }
         let bufferedEnd = currentTime + (engineBufferedAheadSeconds ?? 0)
         let hold = connectionHold?.hold ?? PlaybackConnectionHold(bufferedEnd: bufferedEnd)
-        let playsOn = holdsRestOfTitle
+        // The rest may lack a last segment, which a lost address cannot give.
+        let playsOn = holdsRestOfTitle && streamAddressIsInUse
             || canStopReading && hold.lasts(playhead: currentTime, bufferedEnd: bufferedEnd)
         guard playsOn else { return false }
         connectionHold = (load, hold)

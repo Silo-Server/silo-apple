@@ -779,19 +779,21 @@ final class PlaybackNetworkQualityTests: XCTestCase {
 
     /// A third connection has yet to last, but the buffer runs low meanwhile.
     func testAHeldChangeIsMadeOnTimeWhileANewerConnectionSettles() async throws {
-        let (controller, player) = makeController(debounce: .seconds(30))
-        defer { controller.stop() }
-        controller.sessionStarted(tier: .unmetered, keepsViewerPick: false)
-        player.outcomes = [.held]
-        player.tier = .metered
-        controller.checkConnection()
-        player.tier = .lowData
-        controller.connectionDidChange()
+        for outcome in [PlaybackNetworkQualityController.ReplanOutcome.issued, .kept] {
+            let (controller, player) = makeController(debounce: .seconds(30))
+            defer { controller.stop() }
+            controller.sessionStarted(tier: .unmetered, keepsViewerPick: false)
+            player.outcomes = [.held, outcome]
+            player.tier = .metered
+            controller.checkConnection()
+            player.tier = .lowData
+            controller.connectionDidChange()
 
-        try await waitUntil("the held change is made") { player.replans.count == 2 }
-        XCTAssertEqual(player.replans, [cellularPair, cellularPair], "not the one that has yet to last")
-        XCTAssertEqual(controller.sessionTier, .metered)
-        XCTAssertTrue(controller.hasPendingCheck, "the newer one is followed if it lasts")
+            try await waitUntil("the held change is made") { player.replans.count == 2 }
+            XCTAssertEqual(player.replans, [cellularPair, cellularPair], "not the one that has yet to last")
+            XCTAssertEqual(controller.sessionTier, .metered)
+            XCTAssertTrue(controller.hasPendingCheck, "the newer one is followed if it lasts")
+        }
     }
 
     func testAWaitEndsWithTheBufferItBeganWith() {
