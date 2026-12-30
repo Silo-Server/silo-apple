@@ -1,5 +1,5 @@
 name: Bug report
-description: Report something broken in the iOS, tvOS, or macOS app
+description: Report something broken in Auger for Apple TV
 title: "[bug] "
 labels: ["bug"]
 body:
@@ -10,7 +10,7 @@ body:
 
         [Reporting a problem](https://siloserver.org/docs/report-a-problem) explains where to find versions, stats, and diagnostics. Using Claude Code or Codex? The [Silo troubleshooting skill](https://github.com/Silo-Server/silo-troubleshooting-skill) helps you collect the details and drafts this report, then has independent reviewers check it before you post. Problems that also happen in the web app usually come from the server and belong in [silo-server](https://github.com/Silo-Server/silo-server/issues/new/choose). Problems in the Android app belong in [silo-android](https://github.com/Silo-Server/silo-android/issues/new/choose).
 
-        Fabricated or AI-hallucinated reports are an immediate block. Read [CONTRIBUTING.md](https://github.com/Silo-Server/silo-apple/blob/main/CONTRIBUTING.md) first.
+        Fabricated or AI-hallucinated reports are an immediate block. Read [CONTRIBUTING.md](https://github.com/threadalus/Auger-tvOS/blob/main/CONTRIBUTING.md) first.
   - type: textarea
     id: what-happened
     attributes:
@@ -86,7 +86,7 @@ body:
     id: diagnostics-reference
     attributes:
       label: Diagnostics report reference
-      description: "In the app, open **Settings > Support > Diagnostics** (Apple TV: **Settings > Diagnostics**), set **Send Reports To** to **Silo Diagnostics**, choose **Send Diagnostics Now**, and copy the ID from **Sent History**. Not available in the Mac app."
+      description: "In the app, open **Settings > Support > Diagnostics** (Apple TV: **Settings > Diagnostics**), choose **Send Diagnostics Now**, and copy the ID from **Sent History**. Reports are sent only to your Silo server. Not available in the Mac app."
       placeholder: SILO-XXXXXXXX
   - type: textarea
     id: screenshots

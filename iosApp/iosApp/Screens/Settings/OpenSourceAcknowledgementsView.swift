@@ -8,24 +8,25 @@ enum OpenSourceAcknowledgements {
         var fileExtension: String? = "txt"
     }
 
-    /// The AGPL's "Appropriate Legal Notices" for Silo itself: copyright, no
-    /// warranty, the license and its additional permission, and where the
-    /// source is published (this build's archive when a release lane stamped it).
+    /// The AGPL's "Appropriate Legal Notices" for the Silo code in Auger:
+    /// copyright, no warranty, the license and its additional permission, and
+    /// where the source is published (this build's archive when stamped).
     static let siloNotice = """
     Copyright (C) 2026 Silo Media L.L.C. and contributors.
 
-    Silo is free software: you can redistribute it and/or modify it under the \
-    terms of the GNU Affero General Public License as published by the Free \
+    Auger is a modified version of Silo Apple. The Silo code is free software: \
+    you can redistribute it and/or modify it under the terms of the GNU Affero \
+    General Public License as published by the Free \
     Software Foundation, either version 3 of the License, or (at your option) \
     any later version, with the additional permission for app store \
     distribution reproduced below.
 
-    Silo is distributed in the hope that it will be useful, but WITHOUT ANY \
+    Auger is distributed in the hope that it will be useful, but WITHOUT ANY \
     WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS \
     FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License below \
     for more details.
 
-    Source code: \(SiloLegalLinks.sourceCode.absoluteString)
+    Auger source code: \(SiloLegalLinks.sourceCode.absoluteString)
 
     The Silo name, logo, and wordmark are trademarks of Silo Media L.L.C. and \
     are not licensed under the AGPL.
@@ -69,7 +70,7 @@ enum OpenSourceAcknowledgements {
     }
 
     /// Silo's own notice first, then the resources in order.
-    static let entries: [Entry] = [Entry(id: "Silo", text: "Silo\n====\n\n\(siloNotice)")] + resourceEntries
+    static let entries: [Entry] = [Entry(id: "Auger", text: "Auger\n=====\n\n\(siloNotice)")] + resourceEntries
 
     private static let resourceEntries: [Entry] = resources.map { resource in
         let body: String

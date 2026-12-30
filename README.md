@@ -1,193 +1,44 @@
-# Silo Apple
+# Auger for Apple TV
 
-Native Apple clients for the [Silo](https://github.com/Silo-Server/silo-server) self-hosted media server.
-
-This repo builds iOS, tvOS, and the early macOS target.
-
-## Download
-
-Silo for iPhone, iPad, and Apple TV is on the App Store:
-
-**[Get Silo on the App Store](https://apps.apple.com/app/silo-media-player/id6784878771)**
-
-To try fixes and features before they reach the App Store, join the beta:
-
-**[Join the Silo TestFlight beta](https://testflight.apple.com/join/XZy8cu5q)**
-
-## Screenshots
-
-### iOS
-
-<p>
-  <img src="project-images/app-store/iphone/01-library.jpg" width="260" alt="iOS home screen with Continue Watching and Trending on Server rows" />
-  <img src="project-images/app-store/iphone/02-details.jpg" width="260" alt="iOS movie detail with rating, genres, and Resume button" />
-  <img src="project-images/app-store/iphone/03-progress.jpg" width="260" alt="iOS series detail with version, audio, and subtitle details and the season's episodes" />
-  <img src="project-images/app-store/iphone/04-browse.jpg" width="260" alt="iOS movies library grid with sort and filter controls" />
-  <img src="project-images/app-store/iphone/05-tracks.jpg" width="260" alt="iOS audio track picker on a movie detail page" />
-  <img src="project-images/app-store/iphone/06-profiles.jpg" width="260" alt="iOS profile picker with a kids profile" />
-</p>
-
-### tvOS
-
-<p>
-  <img src="project-images/app-store/apple-tv/01-library.jpg" width="400" alt="tvOS home screen with a featured title and Continue Watching row" />
-  <img src="project-images/app-store/apple-tv/02-details.jpg" width="400" alt="tvOS movie detail with playback details and cast" />
-  <img src="project-images/app-store/apple-tv/03-progress.jpg" width="400" alt="tvOS series detail with Resume and the season's episodes" />
-  <img src="project-images/app-store/apple-tv/04-profiles.jpg" width="400" alt="tvOS profile picker" />
-</p>
-
-## Watch Party
-
-Enable Watch Party under Extra Features in Settings. On Apple TV open
-Settings > Server. On Mac open Settings > General. Open your profile menu
-to host a party or join with a code. On Mac the profile is at the bottom
-of the sidebar.
-
-When the host picks a series, the picker focuses the suggested episode.
-Continue Together uses shared progress and Continue Watching shows the
-current profile’s picks. With a compatible server and players, a ten second
-countdown lets everyone load the next episode. The host can play now,
-cancel, change titles or choose to wait between episodes. The Everyone
-playback setting also lets guests seek and skip intros and recaps.
-
-## Layout
-
-- `iosApp/iosApp/` - shared SwiftUI app code for iOS, tvOS, and macOS
-- `iosApp/TopShelf/` - tvOS Top Shelf extension
-- `iosApp/Tests/` - XCTest targets
-- `iosApp/Resources/` - shared Apple resources
-- `iosApp/Signing/` - checked-in signing defaults plus local override sample
-- `iosApp/project.yml` - XcodeGen project source of truth
-- `fastlane/` - iOS, tvOS, and macOS release automation
-- `docs/tvos-player/` - Apple TV playback notes
-
-## Prerequisites
-
-- Xcode 26+
-- `xcodegen`
-- Ruby 3.3 (see `.ruby-version`) with Bundler for release automation
-- A running Silo server for local auth, browsing, and playback validation
+Auger is an independent, third-party Apple TV client for the [Silo](https://github.com/Silo-Server/silo-server) self-hosted media server. It is based on Silo Apple and is not made by, operated by, sponsored by, or affiliated with Silo Media L.L.C.
 
 ## Build
 
-Generate the Xcode project from the checked-in XcodeGen spec:
+Prerequisites are Xcode 26 or later and [XcodeGen](https://github.com/yonaskolb/XcodeGen). A running Silo server is needed for sign-in, browsing, and playback validation.
+
+Generate the Xcode project and build the tvOS target in the simulator:
 
 ```sh
 cd iosApp
 xcodegen generate
-open Silo.xcodeproj
-```
-
-Build without local signing:
-
-```sh
-cd iosApp
-xcodebuild build \
-  -project Silo.xcodeproj \
-  -scheme Silo \
-  -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
-  CODE_SIGN_IDENTITY='' CODE_SIGNING_ALLOWED=NO
-
 xcodebuild build \
   -project Silo.xcodeproj \
   -scheme SiloTV \
   -destination 'platform=tvOS Simulator,name=Apple TV 4K (3rd generation)' \
   CODE_SIGN_IDENTITY='' CODE_SIGNING_ALLOWED=NO
-
-xcodebuild build \
-  -project Silo.xcodeproj \
-  -scheme SiloMac \
-  -destination 'platform=macOS' \
-  CODE_SIGN_IDENTITY='' CODE_SIGNING_ALLOWED=NO
 ```
 
-## VS Code
+Run the focused tests with the same project and destination:
 
-The checked-in `.vscode` configuration provides recommended extensions,
-unsigned build tasks, ad-hoc-signed simulator test tasks, and SweetPad integration for building, running,
-debugging, simulator management, and Swift code intelligence without using the
-Xcode UI.
+```sh
+xcodebuild test \
+  -project Silo.xcodeproj \
+  -scheme SiloTV \
+  -destination 'platform=tvOS Simulator,name=Apple TV 4K (3rd generation)'
+```
 
-1. Install Xcode and select its command-line toolchain:
+## Repository layout
 
-   ```sh
-   sudo xcode-select --switch /Applications/Xcode.app/Contents/Developer
-   sudo xcodebuild -runFirstLaunch
-   ```
+- `iosApp/iosApp/` contains the shared SwiftUI app code.
+- `iosApp/TopShelf/` contains the Apple TV Top Shelf extension.
+- `iosApp/Tests/` contains XCTest tests.
+- `iosApp/project.yml` is the XcodeGen project source of truth.
+- `docs/tvos-player/` contains Apple TV playback notes.
 
-2. Install XcodeGen:
+## License and trademarks
 
-   ```sh
-   brew install xcodegen
-   ```
+Auger is licensed under `AGPL-3.0-or-later` with the additional permissions in [APPSTORE-EXCEPTION.md](APPSTORE-EXCEPTION.md) and [PLATFORM-EXCEPTION.md](PLATFORM-EXCEPTION.md). The source remains Silo's code, so the Silo copyright and license notices are preserved.
 
-3. Open the repository root in VS Code and accept its extension
-   recommendations.
-4. Run `Tasks: Run Task` → `Silo: Generate Xcode project`.
-5. In the SweetPad sidebar, select a scheme and an installed destination.
-6. Run `SweetPad: Set up Swift code intelligence (BSP)` once from the command
-   palette, then open a Swift file. The generated `buildServer.json` is
-   machine-specific and intentionally ignored.
+The Auger name and identity belong to this project. Silo and the Silo logo are trademarks of Silo Media L.L.C. Auger uses the Silo name only to identify the server it connects to and does not present itself as an official Silo app. See [TRADEMARK.md](TRADEMARK.md).
 
-Use `Cmd+Shift+B` for the default unsigned iOS build. Use the Testing sidebar
-or `Tasks: Run Test Task` for XCTest. The test task prompts for a simulator
-destination so each developer can use an installed device without committing
-machine-specific configuration.
-
-SweetPad uses Xcode's compiler, SDKs, signing tools, and simulators under the
-hood, so the full Xcode application remains required even when its UI is not
-part of the daily workflow.
-
-## Signing
-
-Local signing overrides are intentionally ignored.
-
-1. Copy `iosApp/Signing/Local.xcconfig.sample` to `iosApp/Signing/Local.xcconfig`.
-2. Override bundle identifiers, entitlements, or development team values as needed.
-3. Run `xcodegen generate` from `iosApp/`.
-
-Personal Apple Developer teams cannot join the production App Group, so Top Shelf rows stay empty under that setup.
-
-## Release Flow
-
-Fastlane lanes are defined in `fastlane/Fastfile`. All Apple IDs, team IDs, signing repo URLs, and App Store Connect credentials must come from CI environment variables.
-
-## Contributing
-
-We accept pull requests from maintainers and eligible contributors. Contributors
-need a previous pull request merged in a Silo repository or a maintainer’s
-invitation.
-
-Bug fixes do not require a new issue. Describe the problem and how you verified
-the fix in the pull request. Link an existing issue if one covers the bug.
-
-Feature ideas go in
-[Discussions → Ideas](https://github.com/Silo-Server/silo-apple/discussions/categories/ideas),
-not issues.
-
-For feature submissions, see [contributor eligibility](CONTRIBUTING.md#contributor-eligibility).
-If you want to report a bug, see [how to write a useful issue](CONTRIBUTING.md#write-a-useful-issue).
-
-## License & Trademarks
-
-Silo Apple is licensed under `AGPL-3.0-or-later` with an additional
-permission under AGPL section 7 allowing distribution through the Apple App
-Store and TestFlight despite those platforms' signing, DRM, and
-redistribution terms. See [LICENSE](LICENSE) and
-[APPSTORE-EXCEPTION.md](APPSTORE-EXCEPTION.md). A second additional
-permission allows combining it with platform SDKs; see
-[PLATFORM-EXCEPTION.md](PLATFORM-EXCEPTION.md).
-
-The **Silo name, logo, and wordmark are trademarks of Silo Media L.L.C.** and
-are **not** covered by the AGPL. You're free to fork and redistribute the code,
-but forks and redistributions must not use the Silo brand as their identity and
-must remove or replace the brand assets. Publishing a Silo-branded app to an app
-store requires written permission. See [TRADEMARK.md](TRADEMARK.md) for what's
-permitted — including referential use like "compatible with Silo."
-
-The screenshots in this README show film and TV artwork that belongs to its
-respective owners and is not covered by the AGPL.
-
-Media playback is built on [AetherEngine](https://github.com/superuser404notfound/AetherEngine)
-by Vincent Herbst, used under LGPL-3.0 with its Apple Store / DRM exception.
-AetherEngine, FFmpeg, Nuke, fastlane, and other third-party dependencies retain their own licenses. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Third-party dependencies retain their own licenses. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

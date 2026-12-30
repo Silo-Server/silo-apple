@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Suggest a feature
-    url: https://github.com/Silo-Server/silo-apple/discussions/categories/ideas
-    about: Post feature ideas in Discussions under Ideas, or upvote an existing one. Issues are for bugs.
+    url: https://github.com/threadalus/Auger-tvOS/discussions/categories/ideas
+    about: Post Auger feature ideas in Discussions under Ideas, or upvote an existing one. Issues are for bugs.
   - name: Problem with the server or web app
     url: https://github.com/Silo-Server/silo-server/issues/new/choose
     about: Report it in silo-server, especially if it also happens in the web app.
@@ -13,7 +13,7 @@ contact_links:
     url: https://discord.gg/siloserver
     about: Ask how to set up or use Silo in the Silo Discord.
   - name: Report a security vulnerability
-    url: https://github.com/Silo-Server/silo-apple/security/advisories/new
+    url: https://github.com/threadalus/Auger-tvOS/security/advisories/new
     about: Report it privately. Do not open a public issue.
   - name: How to report a problem
     url: https://siloserver.org/docs/report-a-problem
