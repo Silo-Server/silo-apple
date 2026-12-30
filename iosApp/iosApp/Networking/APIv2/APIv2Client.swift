@@ -583,24 +583,29 @@ struct APIv2Client: Sendable {
             identity: identity, auth: auth)
     }
 
-    func nextCatalogPage(_ continuation: APIv2CatalogContinuation) async throws -> APIv2CatalogResult {
+    func nextCatalogPage(_ continuation: APIv2CatalogContinuation,
+                         skipTotal: Bool = false) async throws -> APIv2CatalogResult {
         try await fetchCatalogPage(query: continuation.query, operation: continuation.operation,
             cursor: continuation.cursor, seen: continuation.seen,
-            identity: continuation.identity, auth: continuation.auth)
+            identity: continuation.identity, auth: continuation.auth, skipTotal: skipTotal)
     }
 
     private func fetchCatalogPage(query: APIv2CatalogQuery, operation: APIv2CatalogOperation,
         cursor: String?, seen: Set<String>, identity: HTTPRequestIdentity,
-        auth: CapturedOrdinaryRequestAuth) async throws -> APIv2CatalogResult {
+        auth: CapturedOrdinaryRequestAuth, skipTotal: Bool = false) async throws -> APIv2CatalogResult {
         try await gate()
         guard await tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: auth) != nil else {
             throw HTTPError.requestIdentityChanged
         }
         try Task.checkCancellation()
-        var parameters = try query.getParameters()
+        // skip_total is outside the cursor scope. Override only the request
+        // being sent: a later cursor restart needs the original query.
+        var pageQuery = query
+        if skipTotal { pageQuery.skipTotal = true }
+        var parameters = try pageQuery.getParameters()
         var body: Data?
         if operation == .query {
-            body = try Self.snakeCaseEncoder.encode(APIv2CatalogQueryBody(query: query, cursor: cursor))
+            body = try Self.snakeCaseEncoder.encode(APIv2CatalogQueryBody(query: pageQuery, cursor: cursor))
             parameters = query.artwork
         } else {
             guard (parameters["groups"]?.utf8.count ?? 0) <= 32768 else { throw APIv2Error.invalidCatalogQuery }
