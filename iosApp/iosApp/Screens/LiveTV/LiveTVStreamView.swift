@@ -172,6 +172,8 @@ private final class LiveTVFocusPlace {
     var place: LiveTVHUD.Place?
     /// What had focus when Up or Down went down, before tvOS moved it.
     var pressOrigin: LiveTVHUD.Place?
+    /// A finger brought the timeline up, not a skip.
+    var wasTouched = false
     /// A panel stands over the controls, which wait for it.
     var hasPanel = false
 }
@@ -423,7 +425,7 @@ struct LiveTVStreamView: View {
         let delay = 4.0
         #else
         // As long as in the library player.
-        let delay = showsTimelineOnly ? 3.0 : 5.0
+        let delay = !showsTimelineOnly ? 5.0 : focus.wasTouched ? TVPlayerMetrics.touchedTimelineStays : TVPlayerMetrics.skippedTimelineStays
         #endif
         do { try await Task.sleep(for: .seconds(delay)) } catch { return }
         guard !Task.isCancelled, !voiceOver, controls else { return }
@@ -541,10 +543,11 @@ struct LiveTVStreamView: View {
         isPictureTouched = isTouched
         if showsTimelineOnly { return keepControls() }
         guard isTouched, !controls, !drawer, !takesFocus, !stream.paused, stream.phase == .playing else { return }
-        withAnimation(.easeOut(duration: SiloTheme.fastDuration)) { showTimeline() }
+        withAnimation(.easeOut(duration: SiloTheme.fastDuration)) { showTimeline(isTouched: true) }
     }
 
-    private func showTimeline() {
+    private func showTimeline(isTouched: Bool = false) {
+        focus.wasTouched = isTouched
         showsTimelineOnly = true
         controls = true
         keepControls()

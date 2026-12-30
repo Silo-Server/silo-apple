@@ -24,6 +24,9 @@ enum TVPlayerMetrics {
     static let peekHeight: CGFloat = 200
     /// The playhead while the timeline has no focus.
     static let restingPuck: CGFloat = 22
+    /// Seconds the timeline stays over the picture after a skip, and after a
+    /// finger that rested on the remote has left.
+    static let skippedTimelineStays = 3.0, touchedTimelineStays = 1.0
     static let topShade: CGFloat = 280
     static let peekShade: CGFloat = 324
     static let bottomShade: CGFloat = 594
@@ -43,6 +46,8 @@ struct TVPlayerChrome<Identity: View, Corner: View, Timeline: View, Buttons: Vie
     var isShelfOpen = false
     /// A menu stands over the timeline.
     var isMenuOpen = false
+    /// The full details stand over the picture, with nothing else.
+    var isCovered = false
     @ViewBuilder let identity: Identity
     /// The clock and what stands under it.
     @ViewBuilder let corner: Corner
@@ -52,14 +57,14 @@ struct TVPlayerChrome<Identity: View, Corner: View, Timeline: View, Buttons: Vie
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            shade
+            if isCovered { Color.black.opacity(0.55) } else { shade }
             if !isTimelineOnly {
                 HStack(alignment: .top, spacing: 60) {
                     identity
                         .frame(maxWidth: 1080, alignment: .leading)
                         .opacity(isMenuOpen ? 0 : 1)
                     Spacer(minLength: 0)
-                    corner
+                    corner.opacity(isCovered ? 0 : 1)
                 }
                 .padding(.horizontal, TVPlayerMetrics.margin)
                 .padding(.top, TVPlayerMetrics.top)
@@ -68,11 +73,15 @@ struct TVPlayerChrome<Identity: View, Corner: View, Timeline: View, Buttons: Vie
             VStack(alignment: .leading, spacing: 0) {
                 timeline
                     .padding(.horizontal, TVPlayerMetrics.margin)
+                    .opacity(isCovered ? 0 : 1)
+                    // Keeps the line and the times apart from a bright picture.
+                    .shadow(color: .black.opacity(isTimelineOnly ? 0.7 : 0), radius: isTimelineOnly ? 6 : 0, y: 1)
                 if !isTimelineOnly {
                     buttons
                         .frame(height: 70)
                         .padding(.top, 16)
                         .padding(.horizontal, TVPlayerMetrics.margin)
+                        .opacity(isCovered ? 0 : 1)
                     shelf
                         .frame(height: isShelfOpen ? TVPlayerMetrics.shelfOpen : TVPlayerMetrics.shelfPeek, alignment: .top)
                         .clipped()
@@ -99,10 +108,16 @@ struct TVPlayerChrome<Identity: View, Corner: View, Timeline: View, Buttons: Vie
             }
             Spacer(minLength: 0)
         }
+        // Without the top shade there is only the spacer, which has no width.
+        .frame(maxWidth: .infinity)
         .overlay(alignment: .bottom) {
             if isTimelineOnly {
-                LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom)
-                    .frame(height: TVPlayerMetrics.peekShade)
+                // Dark enough behind the timeline itself, which stands halfway up.
+                LinearGradient(stops: [
+                    .init(color: .clear, location: 0), .init(color: .black.opacity(0.6), location: 0.5),
+                    .init(color: .black.opacity(0.75), location: 1)
+                ], startPoint: .top, endPoint: .bottom)
+                .frame(height: TVPlayerMetrics.peekShade)
             } else if !isIdentityOnly {
                 LinearGradient(stops: [
                     .init(color: .clear, location: 0),
@@ -196,10 +211,13 @@ struct TVPlayerButton<Focus: Hashable>: View {
     /// Stands out from the picture, for a button that comes by itself.
     var isProminent = false
     var allowsFocus = true
+    /// The time the button stays, drawn like the skip pills draw theirs.
+    var countdown: (any PlayerTimedPill)?
     let action: () -> Void
 
     var body: some View {
         let focused = isLit || (focus.wrappedValue == target && !isOpen)
+        let isFilled = focused && countdown == nil
         HStack(spacing: 12) {
             Image(systemName: systemImage)
                 .font(.system(size: 25, weight: .semibold))
@@ -207,13 +225,20 @@ struct TVPlayerButton<Focus: Hashable>: View {
                 .frame(width: 32)
             Text(title).font(.system(size: 25, weight: .semibold)).lineLimit(1).fixedSize()
         }
-        .foregroundStyle(focused ? Color.black : .white)
+        .foregroundStyle(isFilled ? Color.black : .white)
         .padding(.horizontal, 24)
         .frame(height: TVPlayerMetrics.buttonHeight)
+        .background {
+            if let countdown {
+                PlayerPillProgress(pill: countdown, color: .white.opacity(focused ? 0.4 : 0.14)).clipShape(Capsule())
+            }
+        }
         .background(Capsule().fill(
-            focused ? Color.white : isOpen ? .white.opacity(0.26) : .black.opacity(isProminent ? 0.8 : 0.42)
+            isFilled ? Color.white : isOpen ? .white.opacity(0.26) : .black.opacity(isProminent ? 0.8 : 0.42)
         ))
-        .overlay(Capsule().stroke(.white.opacity(focused ? 0 : isProminent ? 0.6 : 0.2), lineWidth: 1.5))
+        .overlay(Capsule().strokeBorder(
+            .white.opacity(isFilled ? 0 : focused ? 1 : isProminent ? 0.6 : 0.2), lineWidth: focused ? 3 : 1.5
+        ))
         // The highlight snaps, also while the rows open: a fade would draw the
         // text anew in every frame of it.
         .transaction(value: focused) { $0.animation = nil }

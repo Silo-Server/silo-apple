@@ -5,7 +5,7 @@ import SwiftUI
 struct LiveTVHUD: View {
     enum Button: Hashable { case pause, channels, captions, audio, playback, goLive }
     /// The control that has focus, for the way back to it.
-    enum Place: Equatable { case timeline, button(Button), shelf(TVPlayerShelfFocus) }
+    enum Place: Equatable { case timeline, button(Button), shelf(TVPlayerShelfPlace) }
     enum Menu: Hashable { case audio, playback, info }
 
     let store: LiveTVStore
@@ -33,7 +33,8 @@ struct LiveTVHUD: View {
     @State private var hasShelfFocus = false
     @FocusState private var button: Button?
     @FocusState private var isTimelineFocused: Bool
-    @FocusState private var shelf: TVPlayerShelfFocus?
+    @FocusState private var shelf: TVPlayerShelfRow?
+    @State private var places = TVPlayerShelfPlaces()
     @Environment(\.locale) private var locale
 
     private var stream: LiveTVStreamPlayer { store.stream }
@@ -47,7 +48,7 @@ struct LiveTVHUD: View {
 
     var body: some View {
         ZStack {
-            TVPlayerChrome(isShelfOpen: isShelfOpen, isMenuOpen: menu != nil) {
+            TVPlayerChrome(isShelfOpen: isShelfOpen, isMenuOpen: menu != nil, isCovered: menu == .info) {
                 LiveTVIdentity(store: store)
             } corner: {
                 clock
@@ -96,7 +97,7 @@ struct LiveTVHUD: View {
             }
             TVFocusReader(focus: $shelf) { _, now in
                 if hasShelfFocus != (now != nil) { hasShelfFocus = now != nil }
-                moved(to: now.map { .shelf($0) })
+                moved(to: now.map { .shelf(places[$0]) })
             }
         }
         .onChange(of: scrubber.scrub) { _, _ in onInteraction() }
@@ -119,13 +120,15 @@ struct LiveTVHUD: View {
         }
     }
 
-    private var rowOpenedOn: TVPlayerShelfRow? { if case .shelf(let card) = entry { card.row } else { nil } }
+    private var rowOpenedOn: TVPlayerShelfRow? { if case .shelf(let place) = entry { place.row } else { nil } }
 
     private func land(_ place: Place) {
         switch place {
         case .timeline: isTimelineFocused = true
         case .button(let target): button = target
-        case .shelf(let card): shelf = card
+        case .shelf(let place):
+            places.place(in: place.row).item = place.item
+            shelf = place.row
         }
     }
 
@@ -203,7 +206,7 @@ struct LiveTVHUD: View {
     }
 
     private var rows: some View {
-        TVPlayerShelf(rows: shelfRows, focus: $shelf, title: title, entry: entry, isHeld: hasPanel, opensOn: rowOpenedOn, onBack: { button = lastButton }) { row in
+        TVPlayerShelf(rows: shelfRows, focus: $shelf, title: title, isHeld: hasPanel, opensOn: rowOpenedOn, onBack: { button = lastButton }) { row in
             if row == .info {
                 TVPlayerInfoRow(
                     version: "\(showsCaptions) \(locale.identifier)", overview: overview, time: time, facts: { facts }, focus: $shelf
@@ -211,7 +214,7 @@ struct LiveTVHUD: View {
                 .equatable()
             } else {
                 TVPlayerChannelRow(
-                    row: row, store: store, focus: $shelf, select: select,
+                    row: row, store: store, focus: $shelf, place: places.place(in: row), select: select,
                     showList: { scope, channelID in
                         store.show(scope)
                         store.playerListEntry = channelID
@@ -222,7 +225,8 @@ struct LiveTVHUD: View {
                     onPanel: {
                         hasPanel = $0
                         onPanel($0)
-                    }
+                    },
+                    onMove: { moved(to: .shelf(places[row])) }
                 )
                 .equatable()
             }
@@ -234,14 +238,6 @@ struct LiveTVHUD: View {
         case .recentChannels: Text(.tvPlayerRecentChannels)
         case .neighbours: Text(.tvPlayerMoreIn(AppLanguage.isolated(stream.rows.neighbours?.scope.name ?? "")))
         default: Text(.optionsTabInfo)
-        }
-    }
-
-    private func entry(_ row: TVPlayerShelfRow) -> TVPlayerShelfFocus? {
-        switch row {
-        case .recentChannels: stream.rows.recent.first.map { TVPlayerShelfFocus(row: row, item: $0.id) }
-        case .neighbours: stream.channel.map { TVPlayerShelfFocus(row: row, item: $0.id) }
-        default: .info
         }
     }
 

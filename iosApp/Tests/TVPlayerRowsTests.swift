@@ -169,6 +169,39 @@ final class TVPlayerRowsTests: XCTestCase {
         XCTAssertNil(player.returnPoint)
     }
 
+    func testTheWayBackRunsOutLikeASkipPill() throws {
+        let player = PlayerViewModel()
+        defer { player.cleanup() }
+        player.duration = 3_600
+        player.currentTime = 100
+        player.jumpToChapter(at: 900)
+        let offer = try XCTUnwrap(player.returnOffer)
+        let end = try XCTUnwrap(offer.deadline)
+        XCTAssertEqual(offer.progress(at: end.addingTimeInterval(-offer.total)), 0, accuracy: 0.001)
+        XCTAssertEqual(offer.progress(at: end.addingTimeInterval(-offer.total / 2)), 0.5, accuracy: 0.001)
+        XCTAssertEqual(offer.progress(at: end), 1, accuracy: 0.001)
+    }
+
+    func testTheBufferStaysInPlaceWhileASkipIsOnItsWay() {
+        XCTAssertEqual(PlayerViewModel.bufferedAhead(of: 110, before: 100, end: 160), 50)
+        XCTAssertEqual(PlayerViewModel.bufferedAhead(of: 90, before: 100, end: 160), 70)
+        XCTAssertEqual(PlayerViewModel.bufferedAhead(of: 200, before: 100, end: 160), 0, "Past the buffer")
+        XCTAssertEqual(PlayerViewModel.bufferedAhead(of: 20, before: 100, end: 160), 0, "Long before it")
+    }
+
+    func testTheAnnouncedPictureOfAChapterIsRead() throws {
+        let json = """
+        { "type": "event", "session_id": "s", "name": "chapter_thumbnail_ready",
+          "payload": { "session_id": "s", "file_id": 7, "chapter_index": 3, "thumbnail_url": "/3.jpg", "thumbnail_thumbhash": "abc" } }
+        """
+        let event = try JSONDecoder().decode(PlaybackRealtimeEventEnvelope.self, from: Data(json.utf8))
+        let picture = try XCTUnwrap(PlaybackRealtimeChapterThumbnailReadyPayload(payload: event.payload))
+        XCTAssertEqual(event.name, .chapterThumbnailReady)
+        XCTAssertEqual([picture.fileId, picture.chapterIndex], [7, 3])
+        XCTAssertEqual(picture.url, "/3.jpg")
+        XCTAssertEqual(picture.thumbhash, "abc")
+    }
+
     func testTheServersPicturesJoinTheFilesChaptersByTime() {
         let server = [
             PlayerChapterInfo(index: 0, title: "A", time: 0, thumbnailUrl: "/0", thumbnailThumbhash: nil),

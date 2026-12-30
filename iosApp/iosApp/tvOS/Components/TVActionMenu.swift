@@ -361,28 +361,7 @@ extension View {
         isOpen: Binding<Bool>? = nil,
         _ actions: @escaping () -> [TVCardMenuAction]
     ) -> some View {
-        modifier(TVCardMenuModifier(onOpenChange: { isOpen?.wrappedValue = $0 }) { id, locale, layoutDirection, onFocusReturned in
-            let actions = actions()
-            return !actions.isEmpty && TVCardMenu.present(
-                actions, id: id, locale: locale, layoutDirection: layoutDirection, onFocusReturned: onFocusReturned
-            )
-        })
-    }
-
-    /// Holding Select on this button opens a panel over the screen, under the
-    /// rules of `tvCardMenu`. The panel gets the menu, whose `hasFocus` says
-    /// when it can take focus, and a way to close itself and then do something.
-    func tvCardPanel(
-        onOpenChange: @escaping (Bool) -> Void,
-        @ViewBuilder panel: @escaping (TVActionMenuPresenter.Menu, _ close: @escaping ((() -> Void)?) -> Void) -> some View
-    ) -> some View {
-        modifier(TVCardMenuModifier(onOpenChange: onOpenChange) { id, locale, layoutDirection, onFocusReturned in
-            TVActionMenuPresenter.shared.presentPanel(
-                id: id, locale: locale, layoutDirection: layoutDirection, onFocusReturned: onFocusReturned
-            ) { menu in
-                panel(menu) { action in TVActionMenuPresenter.shared.close(id, then: action) }
-            }
-        })
+        modifier(TVCardMenuModifier(reportedIsOpen: isOpen, actions: actions))
     }
 }
 
@@ -421,9 +400,8 @@ enum TVCardMenu {
 }
 
 private struct TVCardMenuModifier: ViewModifier {
-    let onOpenChange: (Bool) -> Void
-    /// Opens it, and says whether it did.
-    let present: (UUID, Locale, LayoutDirection, _ onFocusReturned: @escaping () -> Void) -> Bool
+    let reportedIsOpen: Binding<Bool>?
+    let actions: () -> [TVCardMenuAction]
 
     @State private var isOpen = false
     @State private var menuId = UUID()
@@ -446,16 +424,18 @@ private struct TVCardMenuModifier: ViewModifier {
     }
 
     private func setOpen(_ isOpen: Bool) {
-        guard self.isOpen != isOpen else { return }
         self.isOpen = isOpen
-        onOpenChange(isOpen)
+        reportedIsOpen?.wrappedValue = isOpen
     }
 
     private func open() {
+        let actions = actions()
+        guard !actions.isEmpty else { return }
         let id = UUID()
-        guard present(id, locale, layoutDirection, { setOpen(false) }) else { return }
         menuId = id
-        setOpen(true)
+        setOpen(TVCardMenu.present(
+            actions, id: id, locale: locale, layoutDirection: layoutDirection, onFocusReturned: { setOpen(false) }
+        ))
     }
 }
 #endif

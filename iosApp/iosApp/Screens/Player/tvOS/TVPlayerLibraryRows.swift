@@ -7,43 +7,68 @@ struct TVPlayerChapterRow: View, Equatable {
 
     let viewModel: PlayerViewModel
     let current: Int?
-    let focus: FocusState<TVPlayerShelfFocus?>.Binding
+    let focus: FocusState<TVPlayerShelfRow?>.Binding
+    let place: TVPlayerCollectionPlace
+    let onMove: () -> Void
+    @State private var hadPictures = false
     @Environment(\.locale) private var locale
 
+    /// Without any picture, cards of text say as much in less room. The server
+    /// may make the first one while the title plays. The cards don't change
+    /// size under the viewer: that waits until they have left the rows.
+    private var hasPictures: Bool {
+        guard focus.wrappedValue == nil else { return hadPictures }
+        return viewModel.chapterPreviews != nil || viewModel.chapters.contains { $0.thumbnailUrl != nil }
+    }
+
     var body: some View {
-        // Without any picture, cards of text say as much in less room.
-        let hasPictures = viewModel.chapterPreviews != nil || viewModel.chapters.contains { $0.thumbnailUrl != nil }
-        let playing = AppLanguage.string(.playerChaptersA11YNowPlaying, locale: locale)
-        TVPlayerCardRow(start: current.map(target)) {
-            ForEach(Array(viewModel.chapters.enumerated()), id: \.offset) { index, chapter in
-                let title = chapter.title ?? AppLanguage.string(
-                    .optionsChapterNumbered(LocaleFormat.integer(index + 1, locale: locale)), locale: locale
-                )
-                let time = PlayerTimeFormatter.formatHMS(chapter.time)
-                let caption = index == current ? playing : nil
-                let play = {
-                    viewModel.jumpToChapter(at: chapter.time)
-                    viewModel.dismissControls()
-                }
-                Group {
-                    if hasPictures {
-                        TVPlayerPictureCard(
-                            title: title, caption: caption, badge: time, isCurrent: index == current, action: play
-                        ) {
-                            TVPlayerChapterPicture(chapter: chapter, previews: viewModel.chapterPreviews)
-                        }
-                    } else {
-                        TVPlayerTextCard(title: title, time: time, caption: caption, action: play)
-                    }
-                }
-                .focused(focus, equals: target(index))
-                .id(target(index))
+        let hasPictures = hasPictures
+        TVPlayerCollection(
+            shape: .row(card: hasPictures ? TVPlayerPictureCell.size : TVPlayerTextCell.size),
+            items: viewModel.chapters.enumerated().map { item($1, at: $0, hasPictures: hasPictures) },
+            start: current.map(String.init), place: place, onFocus: { _ in onMove() },
+            onSelect: { id in
+                guard let index = Int(id), viewModel.chapters.indices.contains(index) else { return }
+                viewModel.jumpToChapter(at: viewModel.chapters[index].time)
+                viewModel.dismissControls()
             }
-        }
+        )
+        // The cells are as large as the cards.
+        .id(hasPictures)
+        .onChange(of: hasPictures, initial: true) { _, now in hadPictures = now }
+        .onAppear { viewModel.renewChapterPictures() }
+        .focused(focus, equals: .chapters)
         .mediaLayoutDirection()
     }
 
-    private func target(_ index: Int) -> TVPlayerShelfFocus { TVPlayerShelfFocus(row: .chapters, item: String(index)) }
+    private func item(_ chapter: PlayerChapterInfo, at index: Int, hasPictures: Bool) -> TVPlayerItem {
+        let title = chapter.title ?? AppLanguage.string(
+            .optionsChapterNumbered(LocaleFormat.integer(index + 1, locale: locale)), locale: locale
+        )
+        let time = PlayerTimeFormatter.formatHMS(chapter.time)
+        let caption = index == current ? AppLanguage.string(.playerChaptersA11YNowPlaying, locale: locale) : nil
+        return TVPlayerItem(id: String(index), content: hasPictures ? .picture(TVPlayerPictureFace(
+            title: title, caption: caption, badge: time, isCurrent: index == current,
+            artwork: .chapter(chapter, viewModel.chapterPreviews.map(TVPlayerChapterPreviews.init))
+        )) : .text(title: title, time: time, caption: caption))
+    }
+}
+
+/// What a picture card shows, also while it loads or when there is none.
+struct TVPlayerArtwork: View {
+    let artwork: TVPlayerPictureFace.Artwork
+
+    var body: some View {
+        switch artwork {
+        case .chapter(let chapter, let previews):
+            TVPlayerChapterPicture(chapter: chapter, previews: previews?.sheets)
+        case .image(let url?, let thumbhash):
+            AsyncImageView(url: url, thumbhash: thumbhash, targetSize: CGSize(width: 300, height: 169))
+        case .image(nil, let thumbhash):
+            // A spoiler stays a blur.
+            ThumbhashImage(thumbhash: thumbhash)
+        }
+    }
 }
 
 struct CurrentChapterReader: View {
@@ -88,52 +113,48 @@ struct TVPlayerUpNextRow: View, Equatable {
 
     let viewModel: PlayerViewModel
     let episodes: [PlayerNextUpEpisode]
-    let focus: FocusState<TVPlayerShelfFocus?>.Binding
+    let focus: FocusState<TVPlayerShelfRow?>.Binding
+    let place: TVPlayerCollectionPlace
+    let onMove: () -> Void
     @Environment(\.locale) private var locale
 
     var body: some View {
-        let spoilers = EpisodeSpoilerPreferences.shared.settings
-        TVPlayerCardRow {
-            if !episodes.isEmpty {
-                ForEach(episodes, id: \.contentId) { episode in
-                    TVPlayerPictureCard(
-                        title: episode.title, caption: episode.episodeLabel,
-                        badge: episode.runtime.flatMap { MediaTextFormatting.runtime(minutes: $0, locale: locale) }
-                    ) {
-                        viewModel.dismissControls()
-                        viewModel.playUpcomingEpisode(episode)
-                    } picture: {
-                        artwork(episode.hidesArtwork(using: spoilers) ? nil : episode.stillUrl, episode.stillThumbhash)
-                    }
-                    .focused(focus, equals: target(episode.contentId))
-                    .id(target(episode.contentId))
-                }
-            } else {
-                ForEach(viewModel.nextUpCarouselItems) { item in
-                    TVPlayerPictureCard(
-                        title: item.seriesTitle ?? item.title,
-                        caption: item.seasonNumber.flatMap { season in
-                            item.episodeNumber.map { EpisodeLabel.code(season: season, episode: $0, style: .caption, locale: locale) }
-                        }
-                    ) {
-                        viewModel.dismissControls()
-                        viewModel.playOnDeckItemNow(item)
-                    } picture: { artwork(item.artworkUrl, item.artworkThumbhash) }
-                    .focused(focus, equals: target(item.contentId))
-                    .id(target(item.contentId))
+        TVPlayerCollection(
+            shape: .row(card: TVPlayerPictureCell.size), items: items, start: nil, place: place,
+            onFocus: { _ in onMove() },
+            onSelect: { id in
+                viewModel.dismissControls()
+                if let episode = episodes.first(where: { $0.contentId == id }) {
+                    viewModel.playUpcomingEpisode(episode)
+                } else if let item = viewModel.nextUpCarouselItems.first(where: { $0.contentId == id }) {
+                    viewModel.playOnDeckItemNow(item)
                 }
             }
-        }
+        )
+        .focused(focus, equals: .upNext)
     }
 
-    private func target(_ id: String) -> TVPlayerShelfFocus { TVPlayerShelfFocus(row: .upNext, item: id) }
-
-    @ViewBuilder private func artwork(_ url: String?, _ thumbhash: String?) -> some View {
-        if let url {
-            AsyncImageView(url: url, thumbhash: thumbhash, targetSize: CGSize(width: 300, height: 169))
-        } else {
-            // A spoiler stays a blur.
-            ThumbhashImage(thumbhash: thumbhash)
+    private var items: [TVPlayerItem] {
+        let spoilers = EpisodeSpoilerPreferences.shared.settings
+        guard episodes.isEmpty else {
+            return episodes.map { episode in
+                TVPlayerItem(id: episode.contentId, content: .picture(TVPlayerPictureFace(
+                    title: episode.title, caption: episode.episodeLabel,
+                    badge: episode.runtime.flatMap { MediaTextFormatting.runtime(minutes: $0, locale: locale) },
+                    artwork: .image(
+                        url: episode.hidesArtwork(using: spoilers) ? nil : episode.stillUrl, thumbhash: episode.stillThumbhash
+                    )
+                )))
+            }
+        }
+        return viewModel.nextUpCarouselItems.map { item in
+            TVPlayerItem(id: item.contentId, content: .picture(TVPlayerPictureFace(
+                title: item.seriesTitle ?? item.title,
+                caption: item.seasonNumber.flatMap { season in
+                    item.episodeNumber.map { EpisodeLabel.code(season: season, episode: $0, style: .caption, locale: locale) }
+                },
+                artwork: .image(url: item.artworkUrl, thumbhash: item.artworkThumbhash)
+            )))
         }
     }
 }

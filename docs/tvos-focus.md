@@ -448,7 +448,17 @@ that only shows something takes no focus.
 - Holding Up or Down opens the channel list on a channel.
 
 In the controls focus is native: the timeline, the row of buttons, and the rows
-under them (`TVPlayerShelf`). Each row is a section that remembers its control.
+under them (`TVPlayerShelf`). The cards of a row and the channels of the list are
+collection views (`TVPlayerCollection`), because in SwiftUI every card took part in
+each move. SwiftUI knows only which row has focus. The view knows which card, enters
+the row there, and keeps it in a `TVPlayerCollectionPlace` that outlives the row.
+
+- Items hold all that is drawn. Equal items are not drawn again, and a changed one
+  keeps its cell, and with it its focus.
+- Cells draw with labels. Only artwork is hosted SwiftUI, which focus doesn't change.
+- The cell times a held Select itself, as in the card grid.
+- A card that is removed from its own panel goes once focus is back on it. Without the
+  card tvOS has nowhere to return to and picks the timeline.
 
 tvOS moves focus as a button goes down, before the app can tell a tap from a hold.
 `TVVerticalPressObserver` therefore reports the start of a press. The caller
@@ -459,14 +469,15 @@ through its rows with it.
 A prompt that appears by itself while the controls are open must not take focus.
 Exceptions are the timed skip buttons.
 
-Holding Select on a channel card opens a panel with `tvCardPanel`, which follows
-the rules of `tvCardMenu`: drawn while Select is down, focused on its release. The
-rows stay as they are behind it (`isHeld`), and the controls don't time out.
+Holding Select on a channel card opens a panel through `TVActionMenuPresenter`,
+under the rules of `tvCardMenu`: drawn while Select is down, focused on its release.
+The rows stay as they are behind it (`isHeld`), only its own row can take focus, and
+the controls don't time out.
 
 No view of the player reads a focus value in its own body to act on it. That builds
 the view again, with everything in it, on every move. `TVFocusReader` hears the move
-instead, and rows that show the same as before are `Equatable`. Highlights change at
-once: a fade between white and black text draws the text again in every frame.
+instead. Highlights change at once: a fade between white and black text draws the
+text again in every frame.
 
 The row of a failed channel comes by itself, together with the player. A row that
 appears with a full screen cover is entered at its first button. Claims made in

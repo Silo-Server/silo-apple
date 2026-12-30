@@ -255,10 +255,10 @@ struct PlayerView: View {
                                     handleTimelinePreviewContactBegan()
                                 },
                                 onTouchSurfaceContactEnded: {
-                                    scheduleTimelinePreviewHide()
+                                    scheduleTimelinePreviewHide(after: TVPlayerMetrics.touchedTimelineStays)
                                 },
                                 onTouchSurfaceContactCancelled: {
-                                    scheduleTimelinePreviewHide()
+                                    scheduleTimelinePreviewHide(after: TVPlayerMetrics.touchedTimelineStays)
                                 },
                                 onSelect: {
                                     viewModel.handleTVSelect(selectBufferingTarget: selectBufferingTarget)
@@ -908,11 +908,11 @@ struct PlayerView: View {
         }
     }
 
-    private func scheduleTimelinePreviewHide() {
+    private func scheduleTimelinePreviewHide(after seconds: Double = TVPlayerMetrics.skippedTimelineStays) {
         guard isTimelinePreviewVisible else { return }
         timelinePreviewHideTask?.cancel()
         timelinePreviewHideTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(3))
+            try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
             hideTimelinePreview()
         }

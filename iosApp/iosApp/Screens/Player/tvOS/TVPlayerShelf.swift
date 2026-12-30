@@ -6,11 +6,10 @@ enum TVPlayerShelfRow: Hashable {
     case chapters, upNext, recentChannels, neighbours, info
 }
 
-struct TVPlayerShelfFocus: Hashable {
+/// A card of a row, for the way back to it.
+struct TVPlayerShelfPlace: Equatable {
     let row: TVPlayerShelfRow
-    var item = ""
-
-    static let info = TVPlayerShelfFocus(row: .info)
+    var item: String?
 }
 
 /// Hears focus move for a view that only wants to act on it. A view whose own
@@ -28,26 +27,32 @@ struct TVFocusReader<Value: Hashable>: View {
 
 /// The card each row was left from. Kept on every move, which draws nothing.
 @MainActor
-private final class TVPlayerShelfPlaces {
-    var left: [TVPlayerShelfRow: TVPlayerShelfFocus] = [:]
+final class TVPlayerShelfPlaces {
+    private var places: [TVPlayerShelfRow: TVPlayerCollectionPlace] = [:]
+
+    func place(in row: TVPlayerShelfRow) -> TVPlayerCollectionPlace {
+        if let place = places[row] { return place }
+        let place = TVPlayerCollectionPlace()
+        places[row] = place
+        return place
+    }
+
+    subscript(row: TVPlayerShelfRow) -> TVPlayerShelfPlace { .init(row: row, item: place(in: row).item) }
 }
 
-/// Rows one above the other, one at a time in view. Focus is native: each row
-/// is a section that is entered at the card it was left from.
+/// Rows one above the other, one at a time in view. Focus is native. SwiftUI
+/// knows which row has it, and the row itself which card.
 struct TVPlayerShelf<Row: View>: View {
     let rows: [TVPlayerShelfRow]
-    let focus: FocusState<TVPlayerShelfFocus?>.Binding
+    let focus: FocusState<TVPlayerShelfRow?>.Binding
     let title: (TVPlayerShelfRow) -> Text
-    /// Where a row is entered the first time.
-    let entry: (TVPlayerShelfRow) -> TVPlayerShelfFocus?
     /// A panel over the rows has focus, and they wait as they are.
     var isHeld = false
     /// The row the controls open on, which has to be there for it.
     var opensOn: TVPlayerShelfRow?
     let onBack: () -> Void
     @ViewBuilder let row: (TVPlayerShelfRow) -> Row
-    @State private var places = TVPlayerShelfPlaces()
-    /// The row with focus. The card in it changes far more often.
+    /// The row with focus.
     @State private var current: TVPlayerShelfRow?
     @State private var isReady = false
 
@@ -85,7 +90,7 @@ struct TVPlayerShelf<Row: View>: View {
                             if isBuilt(id) {
                                 row(id)
                                     .focusSection()
-                                    .defaultFocus(focus, places.left[id] ?? entry(id), priority: .userInitiated)
+                                    .defaultFocus(focus, id, priority: .userInitiated)
                                     // Focus comes back from a panel to its own row.
                                     .disabled(isHeld && id != current)
                             }
@@ -100,13 +105,11 @@ struct TVPlayerShelf<Row: View>: View {
             }
             // Focus moves the scroll view too. It always comes to rest on a whole row.
             .scrollTargetBehavior(.viewAligned)
-            .background { TVFocusReader(focus: focus) { old, now in
-                if let now { places.left[now.row] = now }
-                // Along a row the shelf already stands where it should.
-                guard old?.row != now?.row else { return }
+            .background { TVFocusReader(focus: focus) { _, now in
                 // Behind a panel it stays the row that opened it.
-                if now != nil || !isHeld { current = now?.row }
-                guard now != nil || !isHeld, let target = now?.row ?? rows.first else { return }
+                guard now != nil || !isHeld else { return }
+                current = now
+                guard let target = now ?? rows.first else { return }
                 keepNear(target)
                 withAnimation(.easeOut(duration: 0.24)) { proxy.scrollTo(target, anchor: .top) }
             } }
@@ -126,266 +129,19 @@ struct TVPlayerShelf<Row: View>: View {
     }
 }
 
-/// Cards side by side that run off both edges of the screen.
-struct TVPlayerCardRow<Content: View>: View {
-    /// Shown first, before anything has focus.
-    var start: TVPlayerShelfFocus?
-    var spacing: CGFloat = 24
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: spacing) { content }
-                    .padding(.vertical, 12)
-            }
-            .contentMargins(.horizontal, TVPlayerMetrics.margin, for: .scrollContent)
-            .scrollClipDisabled()
-            .onChange(of: start, initial: true) { _, start in
-                if let start { proxy.scrollTo(start, anchor: .center) }
-            }
-        }
-    }
-}
-
-/// Draws a card white while it has focus, as every control of the player is. The
-/// highlight snaps: a fade would draw the text anew in every frame of it.
-private struct TVPlayerCardStyle: ButtonStyle {
-    var isCurrent = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        Face(configuration: configuration, isCurrent: isCurrent)
-    }
-
-    private struct Face: View {
-        let configuration: ButtonStyleConfiguration
-        let isCurrent: Bool
-        @Environment(\.isFocused) private var hasFocus
-        @Environment(\.isTVMenuOpen) private var isPanelOpen
-
-        var body: some View {
-            let isFocused = hasFocus || isPanelOpen
-            let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-            configuration.label
-                .foregroundStyle(isFocused ? Color.black : .white)
-                .background(shape.fill(isFocused ? Color.white : isCurrent ? .white.opacity(0.2) : Color(white: 0.15)))
-                .overlay(shape.stroke(.white.opacity(isFocused ? 0 : isCurrent ? 0.4 : 0.14), lineWidth: 1))
-                .scaleEffect(configuration.isPressed ? 0.98 : 1)
-                .focusEffectDisabled()
-        }
-    }
-}
-
-/// Rings the picture of a card while it has focus. Its text stays on the shade.
-private struct TVPlayerPictureStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.focusEffectDisabled().scaleEffect(configuration.isPressed ? 0.98 : 1)
-    }
-}
-
-/// A 16:9 picture with a title and a line under it.
-struct TVPlayerPictureCard<Picture: View>: View {
-    let title: String
-    var caption: String?
-    var badge: String?
-    var isCurrent = false
-    var isDimmed = false
-    let action: () -> Void
-    @ViewBuilder let picture: Picture
-
-    var body: some View {
-        Button(action: action) {
-            Face(title: title, caption: caption, badge: badge, isCurrent: isCurrent, isDimmed: isDimmed, picture: picture)
-        }
-        .buttonStyle(TVPlayerPictureStyle())
-        .accessibilityLabel(Text(verbatim: [title, badge, caption].compactMap { $0 }.joined(separator: ", ")))
-    }
-
-    private struct Face: View {
-        let title: String
-        let caption: String?
-        let badge: String?
-        let isCurrent: Bool
-        let isDimmed: Bool
-        let picture: Picture
-        @Environment(\.isFocused) private var isFocused
-        /// Pictures are only read for cards that have been on screen.
-        @State private var wasSeen = false
-
-        var body: some View {
-            let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-            VStack(alignment: .leading, spacing: 0) {
-                ZStack {
-                    if wasSeen { picture } else { Color.clear.onScrollVisibilityChange(threshold: 0.01) { if $0 { wasSeen = true } } }
-                }
-                    .frame(width: 300, height: 169)
-                    .background(Color(white: 0.13))
-                    .overlay(alignment: .bottomTrailing) {
-                        if let badge {
-                            Text(verbatim: badge)
-                                .font(.system(size: 20, weight: .semibold)).monospacedDigit()
-                                .padding(.horizontal, 9).padding(.vertical, 3)
-                                .background(.black.opacity(0.76), in: RoundedRectangle(cornerRadius: 7))
-                                .padding(10)
-                        }
-                    }
-                    .clipShape(shape)
-                    .overlay {
-                        if isFocused {
-                            shape.inset(by: -6).stroke(.white, lineWidth: 6)
-                        } else if isCurrent {
-                            shape.strokeBorder(.white.opacity(0.65), lineWidth: 3)
-                        }
-                    }
-                Text(verbatim: title).font(.system(size: 24, weight: .semibold)).padding(.top, 12)
-                Text(verbatim: caption ?? " ").font(.system(size: 21)).foregroundStyle(.white.opacity(0.7)).padding(.top, 3)
-            }
-            .lineLimit(1)
-            .frame(width: 300, alignment: .leading)
-            .foregroundStyle(.white)
-            .opacity(isDimmed ? (isFocused ? 0.75 : 0.46) : 1)
-        }
-    }
-}
-
-/// A time and a title, for chapters without pictures.
-struct TVPlayerTextCard: View {
-    let title: String
-    let time: String
-    var caption: String?
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 12) {
-                    Text(verbatim: time).monospacedDigit()
-                    Spacer(minLength: 0)
-                    if let caption { Text(verbatim: caption) }
-                }
-                .font(.system(size: 21, weight: .medium)).opacity(0.74).lineLimit(1)
-                Text(verbatim: title).font(.system(size: 26, weight: .semibold)).lineLimit(2)
-                    .multilineTextAlignment(.leading)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 22)
-            .padding(.vertical, 18)
-            .frame(width: 330, height: 136, alignment: .topLeading)
-        }
-        .buttonStyle(TVPlayerCardStyle(isCurrent: caption != nil))
-        .accessibilityLabel(Text(verbatim: [title, time, caption].compactMap { $0 }.joined(separator: ", ")))
-    }
-}
-
-/// A channel and what is on it.
-struct TVPlayerChannelCard: View {
-    static let size = CGSize(width: 410, height: 226)
-    let item: LiveTVOnNowItem
-    let isWatching: Bool
-    let now: Date
-    let format: LiveTVFormat
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) { Face(item: item, isWatching: isWatching, now: now, format: format) }
-            .buttonStyle(TVPlayerCardStyle(isCurrent: isWatching))
-            .accessibilityAddTraits(isWatching ? .isSelected : [])
-    }
-
-    private struct Face: View {
-        let item: LiveTVOnNowItem
-        let isWatching: Bool
-        let now: Date
-        let format: LiveTVFormat
-        @Environment(\.isFocused) private var hasFocus
-        @Environment(\.isTVMenuOpen) private var isPanelOpen
-        private var isFocused: Bool { hasFocus || isPanelOpen }
-        /// Every card can take focus, but one that was never on screen is empty.
-        @State private var wasSeen = false
-
-        var body: some View {
-            // The observer goes once it has done its part: it costs in every frame of a scroll.
-            ZStack {
-                if wasSeen { content } else { Color.clear.onScrollVisibilityChange(threshold: 0.01) { if $0 { wasSeen = true } } }
-            }
-            .frame(width: TVPlayerChannelCard.size.width, height: TVPlayerChannelCard.size.height, alignment: .topLeading)
-        }
-
-        @ViewBuilder private var content: some View {
-            let card = LiveTVOnNowCard(item)
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 16) {
-                    LiveTVChannelTile(channel: item.channel, size: 64)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(verbatim: item.channel.name).font(.system(size: 26, weight: .semibold))
-                        if let number = item.channel.number, !number.isEmpty {
-                            Text(verbatim: number).font(.system(size: 21, weight: .medium)).monospacedDigit().opacity(0.74)
-                        }
-                    }
-                }
-                Text(verbatim: card.playerTitle(format)).font(.system(size: 27, weight: .semibold)).padding(.top, 15)
-                Spacer(minLength: 0)
-                if let start = card.start, let end = card.end, !card.isUnlisted {
-                    LiveTVElapsed(
-                        fraction: liveTVProgress(start: start, end: end, now: now), tint: .red, thickness: 5, onWhite: isFocused
-                    )
-                }
-                Group {
-                    if isWatching {
-                        Text(.tvPlayerWatching)
-                    } else if let end = card.end, !card.isUnlisted {
-                        Text(.tvProgressTimeLeft(format.duration(minutes: liveTVMinutesLeft(until: end, at: now))))
-                    } else {
-                        Text(verbatim: " ")
-                    }
-                }
-                .font(.system(size: 21, weight: .medium)).opacity(0.74).padding(.top, 8)
-            }
-            .lineLimit(1)
-            .padding(.horizontal, 22)
-            .padding(.vertical, 20)
-            .frame(width: TVPlayerChannelCard.size.width, height: TVPlayerChannelCard.size.height, alignment: .topLeading)
-        }
-    }
-}
-
-extension LiveTVOnNowCard {
-    /// What the player's lists call what is on.
-    func playerTitle(_ format: LiveTVFormat) -> String {
-        if isUnlisted { return AppLanguage.string(.tvGuideNoListings, locale: format.locale) }
-        return heading ?? AppLanguage.string(.tvGuideNothingScheduled, locale: format.locale)
-    }
-}
-
-/// Opens the whole channel list, at either end of the row it goes on from.
-struct TVPlayerAllChannelsCard: View {
-    let scope: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 4) {
-                Image(systemName: "list.bullet").font(.system(size: 36, weight: .semibold)).padding(.bottom, 8)
-                Text(.tvPlayerAllChannels).font(.system(size: 26, weight: .semibold))
-                Text(verbatim: scope).font(.system(size: 21, weight: .medium)).opacity(0.74)
-            }
-            .lineLimit(1)
-            .padding(.horizontal, 22)
-            .frame(width: TVPlayerChannelCard.size.width, height: TVPlayerChannelCard.size.height, alignment: .leading)
-        }
-        .buttonStyle(TVPlayerCardStyle())
-    }
-}
-
 /// Recent Channels and the channels around the one playing. Everything it shows
 /// it reads itself, so it is the same row however often the controls around it
-/// are drawn: a move of focus must not build all its cards again.
+/// are drawn.
 struct TVPlayerChannelRow: View, Equatable {
     nonisolated static func == (old: Self, new: Self) -> Bool { old.row == new.row }
 
+    /// The cards that open the list, before the first channel and after the last.
+    private static let earlier = "all.earlier", later = "all.later"
+
     let row: TVPlayerShelfRow
     let store: LiveTVStore
-    let focus: FocusState<TVPlayerShelfFocus?>.Binding
+    let focus: FocusState<TVPlayerShelfRow?>.Binding
+    let place: TVPlayerCollectionPlace
     let select: (LiveTVChannel) -> Void
     /// The list, opened in the row's group at the channel the row stopped at.
     let showList: (LiveTVPlayerRows.Neighbours.Scope, String) -> Void
@@ -393,59 +149,69 @@ struct TVPlayerChannelRow: View, Equatable {
     let close: () -> Void
     /// A card's panel opened or closed. The controls have to stay behind it.
     let onPanel: (Bool) -> Void
+    let onMove: () -> Void
     @Environment(\.locale) private var locale
+    @Environment(\.layoutDirection) private var direction
 
     private var rows: LiveTVPlayerRows { store.stream.rows }
+    private var current: String? { row == .neighbours ? store.stream.channel?.id : nil }
+    private var channels: [LiveTVOnNowItem] { row == .recentChannels ? rows.recent : rows.neighbours?.items ?? [] }
 
     var body: some View {
-        let format = store.format(locale: locale)
-        let current = store.stream.channel?.id
         LiveTVNow(store: store) { now in
-            let shown = now.halfMinute
-            if row == .recentChannels {
-                TVPlayerCardRow {
-                    ForEach(rows.recent) { card($0.at(now), isWatching: false, now: shown, format: format) }
-                }
-            } else if let neighbours = rows.neighbours {
-                TVPlayerCardRow(start: current.map { TVPlayerShelfFocus(row: row, item: $0) }) {
-                    if neighbours.hasEarlier, let first = neighbours.items.first { all(neighbours, from: first, at: "earlier") }
-                    ForEach(neighbours.items) { card($0.at(now), isWatching: $0.id == current, now: shown, format: format) }
-                    if let last = neighbours.items.last { all(neighbours, from: last, at: "later") }
-                }
-            }
-        }
-    }
-
-    private func card(_ item: LiveTVOnNowItem, isWatching: Bool, now: Date, format: LiveTVFormat) -> some View {
-        let target = TVPlayerShelfFocus(row: row, item: item.id)
-        return TVPlayerChannelCard(item: item, isWatching: isWatching, now: now, format: format) {
-            if isWatching { close() } else { select(item.channel) }
-        }
-        .tvCardPanel(onOpenChange: onPanel) { menu, dismiss in
-            TVPlayerChannelPanel(
-                store: store, listed: item, isWatching: isWatching, format: format, menu: menu,
-                watch: { select(item.channel) }, removeRecent: row == .recentChannels ? { remove(item.id) } : nil, close: dismiss
+            TVPlayerCollection(
+                shape: .row(card: TVPlayerChannelCardCell.size), items: items(at: now), start: current, place: place,
+                onFocus: { _ in onMove() }, onSelect: open, onHold: showPanel
             )
         }
-        .focused(focus, equals: target)
-        .id(target)
+        .focused(focus, equals: row)
     }
 
-    /// Focus goes to the card beside it first. It would leave the row with this one.
-    private func remove(_ id: String) {
-        let items = rows.recent
-        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
-        if let next = index + 1 < items.count ? items[index + 1] : items.dropLast().last {
-            focus.wrappedValue = TVPlayerShelfFocus(row: row, item: next.id)
+    private func items(at now: Date) -> [TVPlayerItem] {
+        let format = store.format(locale: locale), current = current
+        var items = channels.map {
+            TVPlayerItem(id: $0.id, content: .channelCard(TVPlayerChannelFace(
+                item: $0.at(now), isWatching: $0.id == current, now: now.halfMinute, format: format
+            )))
         }
-        DispatchQueue.main.async { rows.removeRecent(id, store: store) }
+        if row == .neighbours, let neighbours = rows.neighbours {
+            let scope = neighbours.scope.name
+            if neighbours.hasEarlier { items.insert(TVPlayerItem(id: Self.earlier, content: .allChannels(scope: scope)), at: 0) }
+            items.append(TVPlayerItem(id: Self.later, content: .allChannels(scope: scope)))
+        }
+        return items
     }
 
-    private func all(_ neighbours: LiveTVPlayerRows.Neighbours, from item: LiveTVOnNowItem, at end: String) -> some View {
-        let target = TVPlayerShelfFocus(row: row, item: end)
-        return TVPlayerAllChannelsCard(scope: neighbours.scope.name) { showList(neighbours.scope, item.id) }
-            .focused(focus, equals: target)
-            .id(target)
+    private func open(_ id: String) {
+        if let item = channels.first(where: { $0.id == id }) {
+            if id == current { close() } else { select(item.channel) }
+        } else if let neighbours = rows.neighbours, let end = id == Self.earlier ? channels.first : channels.last {
+            showList(neighbours.scope, end.id)
+        }
+    }
+
+    private func showPanel(of id: String, onFocusReturned: @escaping () -> Void) -> Bool {
+        guard let item = channels.first(where: { $0.id == id }) else { return false }
+        let menuID = UUID()
+        // The card leaves once focus is back on it, which then goes to the next.
+        var removes = false
+        let isOpen = TVActionMenuPresenter.shared.presentPanel(
+            id: menuID, locale: locale, layoutDirection: direction,
+            onFocusReturned: {
+                onFocusReturned()
+                onPanel(false)
+                if removes { rows.removeRecent(id, store: store) }
+            }
+        ) { menu in
+            TVPlayerChannelPanel(
+                store: store, listed: item, isWatching: id == current, format: store.format(locale: locale), menu: menu,
+                watch: { select(item.channel) },
+                removeRecent: row == .recentChannels ? { removes = true } : nil,
+                close: { TVActionMenuPresenter.shared.close(menuID, then: $0) }
+            )
+        }
+        if isOpen { onPanel(true) }
+        return isOpen
     }
 }
 
@@ -469,7 +235,7 @@ struct TVPlayerInfoRow: View, Equatable {
     var time: String?
     /// Read here, so that stats which change each second redraw only this row.
     let facts: () -> [TVPlayerFact]
-    let focus: FocusState<TVPlayerShelfFocus?>.Binding
+    let focus: FocusState<TVPlayerShelfRow?>.Binding
     let action: () -> Void
 
     var body: some View {

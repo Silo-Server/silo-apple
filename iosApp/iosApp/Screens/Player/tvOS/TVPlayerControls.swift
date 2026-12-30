@@ -42,7 +42,7 @@ struct TVPlayerControls: View {
     @State private var channelBeforeBrowsing: String?
     /// What had focus when Up or Down went down, before tvOS moved it.
     private enum PressOrigin {
-        case timeline, button(TVPlayerTransportCluster.FocusTarget), shelf(TVPlayerShelfFocus), corner
+        case timeline, button(TVPlayerTransportCluster.FocusTarget), shelf(TVPlayerShelfPlace), corner
     }
     @State private var pressOrigin: PressOrigin?
     /// Where Back from the channel list returns.
@@ -56,7 +56,8 @@ struct TVPlayerControls: View {
     @FocusState private var isScrubberFocused: Bool
     @FocusState private var focusedTransportButton: TVPlayerTransportCluster.FocusTarget?
     @FocusState private var isSkipPillFocused: Bool
-    @FocusState private var shelfFocus: TVPlayerShelfFocus?
+    @FocusState private var shelfFocus: TVPlayerShelfRow?
+    @State private var shelfPlaces = TVPlayerShelfPlaces()
     /// Go to Live or Return to, in the corner the skip pill takes first.
     private enum Corner: Hashable { case goLive, returnTo(Double) }
     @FocusState private var cornerFocus: Corner?
@@ -206,7 +207,7 @@ struct TVPlayerControls: View {
             switch browsingOrigin {
             case .timeline: isScrubberFocused = true
             case .button(let button): focusedTransportButton = button.isAvailable(in: viewModel) ? button : .playPause
-            case .shelf(let card): shelfFocus = card
+            case .shelf(let place): shelfFocus = place.row
             case .corner: focusedTransportButton = .playPause
             }
             viewModel.resumeAutoHide()
@@ -319,7 +320,7 @@ struct TVPlayerControls: View {
 
     private var idleOverlay: some View {
         ZStack {
-            TVPlayerChrome(isShelfOpen: isShelfOpen, isMenuOpen: isHUDPresented) {
+            TVPlayerChrome(isShelfOpen: isShelfOpen, isMenuOpen: isHUDPresented, isCovered: viewModel.showsTVInfo) {
                 titleHeader
             } corner: {
                 clock
@@ -432,7 +433,8 @@ struct TVPlayerControls: View {
                 focus: $cornerFocus, target: corner,
                 identifier: corner == .goLive ? "player.go-live" : "player.return",
                 // Over the picture, Select answers it.
-                isLit: !viewModel.showControls, isProminent: true, allowsFocus: viewModel.showControls
+                isLit: !viewModel.showControls, isProminent: true, allowsFocus: viewModel.showControls,
+                countdown: corner == .goLive ? nil : viewModel.returnOffer
             ) {
                 focusedTransportButton = .playPause
                 if corner == .goLive { viewModel.goToLiveChannelPoint() } else { viewModel.goToReturnPoint() }
@@ -494,7 +496,7 @@ struct TVPlayerControls: View {
                 isActive: !isHUDPresented && !channelsPresented && !isTimelineScrubbing,
                 onBegan: {
                     pressOrigin = isScrubberFocused ? .timeline
-                        : shelfFocus.map { .shelf($0) } ?? focusedTransportButton.map { .button($0) } ?? .corner
+                        : shelfFocus.map { .shelf(shelfPlaces[$0]) } ?? focusedTransportButton.map { .button($0) } ?? .corner
                 },
                 onHold: { _ in
                     onChannelsHeld(true)
@@ -579,15 +581,17 @@ struct TVPlayerControls: View {
     }
 
     private var shelf: some View {
-        TVPlayerShelf(rows: shelfRows, focus: $shelfFocus, title: title, entry: entry, isHeld: hasPanel, onBack: leaveShelf) { row in
+        TVPlayerShelf(rows: shelfRows, focus: $shelfFocus, title: title, isHeld: hasPanel, onBack: leaveShelf) { row in
             switch row {
             case .chapters:
-                TVPlayerChapterRow(viewModel: viewModel, current: currentChapter, focus: $shelfFocus).equatable()
+                TVPlayerChapterRow(viewModel: viewModel, current: currentChapter, focus: $shelfFocus, place: shelfPlaces.place(in: row), onMove: rearmAutoHideOnFocusMove)
+                    .equatable()
             case .upNext:
-                TVPlayerUpNextRow(viewModel: viewModel, episodes: upNext, focus: $shelfFocus).equatable()
+                TVPlayerUpNextRow(viewModel: viewModel, episodes: upNext, focus: $shelfFocus, place: shelfPlaces.place(in: row), onMove: rearmAutoHideOnFocusMove)
+                    .equatable()
             case .recentChannels, .neighbours:
                 TVPlayerChannelRow(
-                    row: row, store: .shared, focus: $shelfFocus,
+                    row: row, store: .shared, focus: $shelfFocus, place: shelfPlaces.place(in: row),
                     select: { channelSession?.select($0) },
                     showList: { scope, channelID in
                         LiveTVStore.shared.show(scope)
@@ -600,7 +604,8 @@ struct TVPlayerControls: View {
                     onPanel: {
                         hasPanel = $0
                         if $0 { viewModel.pinControlsVisible() } else { viewModel.resumeAutoHide() }
-                    }
+                    },
+                    onMove: rearmAutoHideOnFocusMove
                 )
                 .equatable()
             case .info:
@@ -624,22 +629,6 @@ struct TVPlayerControls: View {
         case .recentChannels: Text(.tvPlayerRecentChannels)
         case .neighbours: Text(.tvPlayerMoreIn(AppLanguage.isolated(LiveTVStore.shared.stream.rows.neighbours?.scope.name ?? "")))
         case .info: Text(.optionsTabInfo)
-        }
-    }
-
-    private func entry(_ row: TVPlayerShelfRow) -> TVPlayerShelfFocus? {
-        switch row {
-        case .chapters:
-            return TVPlayerShelfFocus(row: row, item: String(currentChapter ?? 0))
-        case .upNext:
-            return (upNext.first?.contentId ?? viewModel.nextUpCarouselItems.first?.contentId)
-                .map { TVPlayerShelfFocus(row: row, item: $0) }
-        case .recentChannels:
-            return LiveTVStore.shared.stream.rows.recent.first.map { TVPlayerShelfFocus(row: row, item: $0.id) }
-        case .neighbours:
-            return channelSession.map { TVPlayerShelfFocus(row: row, item: $0.channelId) }
-        case .info:
-            return .info
         }
     }
 
