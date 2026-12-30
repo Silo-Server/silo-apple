@@ -229,6 +229,13 @@ final class PlaybackNetworkQualityController {
         didSet { if oldValue != nil, held == nil { onHoldEnded?() } }
     }
     var isHeld: Bool { held != nil }
+    /// The change held back now, for a replan that goes out for another
+    /// reason and can carry it (``heldChangeWentOut(for:)``).
+    var heldChange: (tier: PlaybackNetworkTier, axes: AppleQualityAxes)? {
+        guard let sessionTier, let tier = held.map({ .now < $0.newerCountsAt ? $0.tier : currentTier() }),
+              tier != sessionTier else { return nil }
+        return (tier, pair(tier))
+    }
     /// The held change was made, or dropped because the connection came back,
     /// the viewer picked a quality, or the session ended.
     var onHoldEnded: (() -> Void)?
@@ -331,6 +338,16 @@ final class PlaybackNetworkQualityController {
         }
     }
 
+    /// A replan carries the change to `tier`'s pair: nothing waits any more.
+    func heldChangeWentOut(for tier: PlaybackNetworkTier) {
+        let newerCountsAt = held?.newerCountsAt ?? .now
+        pendingCheck?.cancel()
+        pendingCheck = nil
+        held = nil
+        sessionTier = tier
+        followNewerConnection(than: tier, at: newerCountsAt)
+    }
+
     /// The connection may have changed again during a wait, without having
     /// lasted yet.
     private func followNewerConnection(than tier: PlaybackNetworkTier, at instant: ContinuousClock.Instant) {
@@ -357,8 +374,7 @@ final class PlaybackNetworkQualityController {
         let newerCountsAt = held?.newerCountsAt ?? .now
         switch replan(target) {
         case .issued:
-            held = nil
-            sessionTier = nextTier
+            heldChangeWentOut(for: nextTier)
             switch nextTier {
             case .unmetered:
                 cmpLog("[CMP-NET] connection stayed unmetered; reloading at the main quality")
@@ -367,7 +383,6 @@ final class PlaybackNetworkQualityController {
             case .lowData:
                 cmpLog("[CMP-NET] connection stayed in low data mode; reloading at the low-data ceiling")
             }
-            followNewerConnection(than: nextTier, at: newerCountsAt)
         case .kept:
             held = nil
             sessionTier = nextTier

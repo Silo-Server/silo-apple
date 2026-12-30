@@ -898,7 +898,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
     private static let remoteResponses = "/api/v2/playback/remote/responses"
 
     @MainActor private func bindRemoteSession(to model: PlayerViewModel, session: String? = nil, presented: Bool = true,
-                                              plan: PreparedPlaybackV3? = nil) throws {
+                                              hasShownFrame: Bool = true, plan: PreparedPlaybackV3? = nil) throws {
         let version = try HTTPClient.makeJSONDecoder().decode(FileVersion.self, from: Data(#"{"file_id":42}"#.utf8))
         model.bindMarkerReconciliationForTesting(
             sessionId: session ?? self.session, detail: WatchDetail(
@@ -907,7 +907,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
                 seriesId: nil, seriesTitle: nil, seasonNumber: nil, episodeNumber: nil,
                 effectiveSubtitleLanguage: nil, effectiveSubtitleMode: nil,
                 effectiveShowForcedSubtitles: nil, effectiveSubtitleTrackSignature: nil
-            ), version: version, presented: presented, plan: plan
+            ), version: version, presented: presented, hasShownFrame: hasShownFrame, plan: plan
         )
     }
 
@@ -1274,13 +1274,14 @@ final class PlaybackSessionTransportTests: XCTestCase {
     }
 
     /// Plays a real file, so that the engine has its say as well.
-    @MainActor private func loadPicture(in model: PlayerViewModel) async throws {
+    @MainActor private func loadPicture(in model: PlayerViewModel, at start: Double = 0, hasShownFrame: Bool = true) async throws {
         let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "authored", withExtension: "mkv"))
         let controller = model.aetherPlaybackController
-        let epoch = controller.beginLoad(try AetherLoadSpec(offlineURL: url, startPosition: 0, audioOnly: false, panelIsInHDRMode: false))
+        let epoch = controller.beginLoad(try AetherLoadSpec(offlineURL: url, startPosition: start, audioOnly: false, panelIsInHDRMode: false))
         try await controller.finishLoad(epoch)
-        try bindRemoteSession(to: model, plan: preparedPlan())
+        try bindRemoteSession(to: model, hasShownFrame: hasShownFrame, plan: preparedPlan())
         model.duration = 8
+        if !hasShownFrame { return }
         controller.play()
         try await waitUntil("picture plays", timeout: .seconds(10)) { await MainActor.run { model.isPlaying && model.remoteReading?.isRolling == true } }
     }
@@ -1473,6 +1474,60 @@ final class PlaybackSessionTransportTests: XCTestCase {
         XCTAssertEqual(engine.readAheadLimitSeconds, 0, "the old stream plays until the server answers")
         try await waitUntil("the failed replan lifts it") { await MainActor.run { engine.readAheadLimitSeconds == 60 } }
         XCTAssertGreaterThan(engine.maximumSubtitleAdvanceSeconds, 0)
+    }
+
+    /// A seek sent to a stream that is not ready makes the engine report 0.
+    /// Neither the timeline, a saved position nor a replan may take it.
+    @MainActor func testAStreamThatIsNotReadyDoesNotStartTheTitleOver() async throws {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try await loadPicture(in: model, at: 4, hasShownFrame: false)
+        model.replanWillAsk = { throw URLError(.timedOut) }
+        try XCTUnwrap(model.networkQuality).sessionStarted(tier: .unmetered, keepsViewerPick: false)
+        // As a seek kept for this load: the timeline shows its target already.
+        model.currentTime = 6
+        model.seekTo(seconds: 6)
+        model.aetherPlaybackController.clockTicked(0)
+        XCTAssertEqual(model.currentTime, 6)
+        XCTAssertEqual(model.progressReportPosition, 6)
+
+        model.isLoading = false
+        model.duration = 7_200
+        XCTAssertEqual(model.replanForConnectionChange(AppleQualityAxes(resolution: "480p", bitrateKbps: 100)), .issued)
+        XCTAssertEqual(model.lastReplan?.position, 6)
+
+        XCTAssertFalse(PlayerViewModel.isBeforeStart(1, start: 4, seekTarget: 1), "the viewer went back")
+        XCTAssertFalse(PlayerViewModel.isBeforeStart(0, start: 0, seekTarget: 6), "a title from its beginning")
+    }
+
+    /// A lost or slow direct path and a lower quality that waits make one
+    /// switch, whichever falls due first.
+    @MainActor func testALostPathTakesTheWaitingQualityWithIt() async throws {
+        for pathFirst in [true, false] {
+            let model = PlayerViewModel()
+            addTeardownBlock { @MainActor in model.cleanup() }
+            try await loadPicture(in: model)
+            let planID = try bindDirectSession(to: model), quality = try XCTUnwrap(model.networkQuality)
+            try await waitUntil("the rest is buffered") { await MainActor.run { model.currentTime + model.bufferedAheadSeconds >= model.duration - 4 } }
+            var replans = 0
+            model.replanWillAsk = { replans += 1; try await Task.sleep(for: .seconds(60)) }
+            quality.sessionStarted(tier: .unmetered, keepsViewerPick: false)
+            model.connectionTier = { .lowData }
+            quality.checkConnection()
+            XCTAssertTrue(quality.isHeld)
+            model.handleDirectPlanAction(.leaveSlowPath, planID: planID)
+            XCTAssertNil(model.lastReplan, "both wait for the buffer")
+
+            model.duration = 7_200
+            if pathFirst { model.handleDirectPlanAction(.leaveSlowPath, planID: planID) } else { quality.checkConnection() }
+            try await waitUntil("asks the server") { await MainActor.run { replans == 1 } }
+            XCTAssertEqual(model.lastReplan?.classification, pathFirst ? "network_degraded" : "quality_changed")
+            XCTAssertEqual(model.lastReplan?.qualityAxes, model.settings.playbackQualityAxes(for: .lowData))
+            XCTAssertEqual(quality.sessionTier, .lowData)
+            try await Task.sleep(for: .seconds(1.5))
+            XCTAssertEqual(replans, 1)
+            XCTAssertFalse(quality.isHeld || quality.hasPendingCheck, "nothing is left to change")
+        }
     }
 
     /// A load that replaces the one that waited, for another audio track say,

@@ -1646,6 +1646,8 @@ class PlayerViewModel {
     @ObservationIgnored private var protocolV3ReplanIsForBuffering = false
     /// Runs before each replan asks the server. Internal for tests.
     @ObservationIgnored var replanWillAsk: (@MainActor () async throws -> Void)?
+    /// What the last replan asked for. Read by tests.
+    @ObservationIgnored private(set) var lastReplan: (classification: String, position: Double, qualityAxes: AppleQualityAxes?)?
     /// A replan in flight that may replace the running transport. A subtitle
     /// report keeps it, unless its answer turns the report into a load.
     private var isPreparingProtocolV3Replacement: Bool {
@@ -2309,6 +2311,8 @@ class PlayerViewModel {
     /// Read by tests.
     @ObservationIgnored private(set) var networkQuality: PlaybackNetworkQualityController?
     @ObservationIgnored private var networkPathObservation: PlaybackNetworkMonitor.ObserverToken?
+    /// The connection playback follows. Settable for tests.
+    @ObservationIgnored var connectionTier: () -> PlaybackNetworkTier = { PlaybackNetworkMonitor.shared.tier }
     /// The load that plays on from its buffer before a connection change
     /// lowers its quality.
     @ObservationIgnored private var connectionHold: (load: AetherPlaybackController.LoadEpoch?, hold: PlaybackConnectionHold)?
@@ -2532,7 +2536,7 @@ class PlayerViewModel {
             await seekIntervalPreferences.refresh()
         }
         let networkQuality = PlaybackNetworkQualityController(
-            tier: { PlaybackNetworkMonitor.shared.tier },
+            tier: { [weak self] in self?.connectionTier() ?? .unmetered },
             pair: { [settings] tier in settings.playbackQualityAxes(for: tier) },
             replan: { [weak self] axes in self?.replanForConnectionChange(axes) ?? .unavailable }
         )
@@ -2588,7 +2592,8 @@ class PlayerViewModel {
         }
         if playsOnBeforeLowering(to: axes) { return .held }
         let issued = attemptProtocolV3Replan(
-            position: currentTime.isFinite ? max(0, currentTime) : 0,
+            // A seek that has yet to land is where the viewer wants to be.
+            position: sourcePlayhead.isFinite ? max(0, sourcePlayhead) : 0,
             classification: "quality_changed",
             message: "The connection changed between mobile data and Wi-Fi.", // i18n-ignore: English data: logged or sent to the server (D44)
             operation: PlaybackProtocolV3.ReplanOperation.qualityChange,
@@ -2853,6 +2858,13 @@ class PlayerViewModel {
                   playerSeconds.isFinite,
                   let timeline = aetherPlaybackController.activeSpec?.timeline else { return }
             let movieTime = timeline.sourcePosition(forPlayerTime: playerSeconds)
+            // A seek sent to a stream that is not ready yet makes the engine
+            // report 0. Taken for the position, a replan or a progress report
+            // would start the title over.
+            if startedAetherLoadEpoch != scopedEvent.epoch, let start = aetherPlaybackController.activeSpec?.aetherStartPosition,
+               Self.isBeforeStart(movieTime, start: timeline.sourcePosition(forPlayerTime: start), seekTarget: seekTargetTime) {
+                return
+            }
             if Self.isUnexpectedBackwardPlaybackTime(
                 movieTime,
                 currentTime: currentTime,
@@ -4015,6 +4027,7 @@ class PlayerViewModel {
         if classification != PlaybackReconnectPolicy.classification {
             lastEndReconnect = nil
         }
+        lastReplan = (classification, position, qualityAxes)
         if !keepsPlaying { showProtocolV3ReplanLoading() }
         streamLoadGeneration &+= 1
         let currentStreamLoadGeneration = streamLoadGeneration
@@ -4214,7 +4227,8 @@ class PlayerViewModel {
                     learnedLimit: learnedLimit,
                     observedThroughputKbps: observedThroughputKbps,
                     mediaTransport: mediaTransport.map(PlaybackTransportChoice.fixed) ?? PlaybackTransportChoice.forReplan(
-                        viewerAsked: trackTarget != nil || subtitlePick != nil || viewerQualityChange
+                        viewerAsked: trackTarget != nil || subtitlePick != nil
+                            || viewerQualityChange && classification != "network_degraded"
                             || classification == "output_route_changed",
                         watchParty: self.isWatchPartyPlayback, start: self.mediaTransportChoice)
                 ) else {
@@ -9970,12 +9984,13 @@ class PlayerViewModel {
     /// `presented` also counts the first frame of its load as shown, and that
     /// load as the one `plan` asked for.
     func bindMarkerReconciliationForTesting(sessionId: String, detail: WatchDetail, version: FileVersion,
-                                            presented: Bool = false, plan: PreparedPlaybackV3? = nil) {
+                                            presented: Bool = false, hasShownFrame: Bool = true,
+                                            plan: PreparedPlaybackV3? = nil) {
         activePlaybackSessionId = sessionId
         if presented {
             presentedRemoteSessionId = sessionId
             activeAetherLoadEpoch = aetherPlaybackController.activeLoadEpoch
-            startedAetherLoadEpoch = activeAetherLoadEpoch
+            startedAetherLoadEpoch = hasShownFrame ? activeAetherLoadEpoch : nil
             viewingHasPlayed = true
         }
         if let plan {
@@ -11198,6 +11213,13 @@ class PlayerViewModel {
     /// position the seek left than its target.
     nonisolated static func isStaleSeekTick(_ time: Double, origin: Double, target: Double) -> Bool {
         abs(time - origin) < abs(time - target)
+    }
+
+    /// Whether a clock tick of a load that has shown no frame is from before
+    /// anywhere it can play from: where it starts, or an earlier place the
+    /// viewer went to.
+    nonisolated static func isBeforeStart(_ time: Double, start: Double, seekTarget: Double?) -> Bool {
+        time + 0.75 < min(start, seekTarget ?? start)
     }
 
     static func isUnexpectedBackwardPlaybackTime(
@@ -12480,11 +12502,18 @@ class PlayerViewModel {
         case .replan, .leaveSlowPath:
             // The direct path no longer carries the plan. The request names
             // the transport the action gives (``PlaybackTransportChoice/recovery``).
-            return attemptProtocolV3Replan(
+            // A lower quality that waits goes with it, or it would load the
+            // title again right after.
+            let waiting = networkQuality?.heldChange
+            let issued = attemptProtocolV3Replan(
                 position: sourcePlayhead,
                 classification: "network_degraded",
-                message: "The direct path stopped carrying the plan." // i18n-ignore: English data: logged or sent to the server (D44)
+                message: "The direct path stopped carrying the plan.", // i18n-ignore: English data: logged or sent to the server (D44)
+                qualityAxes: waiting?.axes,
+                viewerQualityChange: waiting != nil
             )
+            if issued, let waiting { networkQuality?.heldChangeWentOut(for: waiting.tier) }
+            return issued
         case .reopen:
             let reopens = beginProtocolV3AuthenticationReload(
                 fallbackClassification: "network_degraded",
