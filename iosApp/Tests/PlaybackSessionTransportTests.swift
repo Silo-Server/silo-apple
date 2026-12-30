@@ -1491,6 +1491,33 @@ final class PlaybackSessionTransportTests: XCTestCase {
         try await waitUntil("goes on at the seek") { await MainActor.run { model.reconnectCycle.position == 600 } }
     }
 
+    /// The switch ends while the viewer drags the timeline again. The seek
+    /// that waited runs, and what they choose now still counts.
+    @MainActor func testAWaitingSeekDoesNotEndTheNextScrub() async throws {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in
+            model.cleanup()
+            ConnectionMonitor.shared.noteServerResponded()
+        }
+        try await loadPicture(in: model)
+        let planID = try bindDirectSession(to: model)
+        model.duration = 7_200
+        var hasFailed = false
+        model.replanWillAsk = {
+            while !hasFailed { try await Task.sleep(for: .milliseconds(10)) }
+            throw URLError(.timedOut)
+        }
+        model.handleDirectPlanAction(.replan, planID: planID)
+        model.seekTo(seconds: 600)
+        model.beginScrub(fraction: 0.1)
+        model.updateScrub(fraction: 0.5)
+        hasFailed = true
+        try await waitUntil("the waiting seek runs") { await MainActor.run { model.isReconnecting && model.reconnectCycle.position == 600 } }
+        XCTAssertTrue(model.isScrubbing)
+        model.endScrub()
+        XCTAssertEqual(model.reconnectCycle.position, 3_600)
+    }
+
     /// The old stream plays on to its end while the switch takes its time.
     /// The viewer went back, so the title is not finished.
     @MainActor func testTheOldStreamsEndDoesNotFinishATitleThatWasSoughtBack() async throws {

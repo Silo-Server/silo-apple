@@ -3971,7 +3971,10 @@ class PlayerViewModel {
         let qualityChange = viewerQualityChange ? sendViewerQualityChange() : nil
         protocolV3ReplanIsReport = keepsPlaying
         protocolV3ReplanIsForBuffering = issuedByBufferingQuality
+        // A replan that follows, such as a track change, holds a seek that
+        // still waits as well.
         protocolV3ReplanLeavesDirectPath = leavesDirectPath
+            || protocolV3ReplanLeavesDirectPath && pendingProtocolV3SeekReanchorPosition != nil
         protocolV3ReplanTask = Task { @MainActor [weak self] in
             guard let self, !self.isDisposed, currentStreamLoadGeneration == self.streamLoadGeneration else { return }
             let priorActivePlaybackSessionId = self.activePlaybackSessionId
@@ -4132,19 +4135,28 @@ class PlayerViewModel {
                     // That report's own completion drains what is still queued.
                 } else if let queuedTarget = self.pendingProtocolV3SeekReanchorPosition {
                     self.pendingProtocolV3SeekReanchorPosition = nil
-                    let engine = self.aetherPlaybackController.engine
-                    let hasEnded = self.skippedStreamEnd && engine.state == .ended
+                    let controller = self.aetherPlaybackController
+                    let hasEnded = self.skippedStreamEnd && controller.engine.state == .ended
+                    // A call that is over and gave no leave to go on stands
+                    // like a pause. One that is still on may yet give it.
+                    let meansToPlay = controller.shouldPlayWhenReady
+                        && (controller.isInterrupted || !controller.isAudioSessionInterrupted)
                     self.skippedStreamEnd = false
-                    if hasEnded, !self.reconnectCycle.isActive, self.activePreparedProtocolV3 != nil,
-                       !self.serverEndedSessionHandled, !self.isClosingForRemoteStop,
-                       self.remountCurrentPlayback(at: queuedTarget, initialPlayIntent: self.viewerWantsToPlay) {
+                    // Screens that play together go where the group agreed to.
+                    let takesNewestSkip = self.skipDebounceTask != nil && !self.isWatchPartyPlayback && !self.remoteGroupActive
+                    if self.serverEndedSessionHandled || self.isClosingForRemoteStop {
+                        // Stopped: a seek could start the title again.
+                    } else if hasEnded, !self.reconnectCycle.isActive, self.activePreparedProtocolV3 != nil,
+                              self.remountCurrentPlayback(
+                                  at: takesNewestSkip ? self.scrubPreviewTime : queuedTarget,
+                                  initialPlayIntent: meansToPlay) {
                         // The stream was over before this seek could run, and
                         // an ended one takes no seek.
                     } else if !self.isDisposed, self.activePreparedProtocolV3 != nil {
                         // The timeline shows the target already. The seek
                         // filters ticks from where the stream really is.
-                        if let timeline = self.aetherPlaybackController.activeSpec?.timeline {
-                            self.currentTime = timeline.sourcePosition(forPlayerTime: engine.clock.currentTime)
+                        if let timeline = controller.activeSpec?.timeline {
+                            self.currentTime = timeline.sourcePosition(forPlayerTime: controller.engine.clock.currentTime)
                         }
                         self.commitQueuedSeek(to: queuedTarget, source: "queuedReanchor")
                     }
@@ -14305,8 +14317,16 @@ extension PlayerViewModel {
 
     /// Issues the seek that waited for a replan. Internal for tests.
     func commitQueuedSeek(to target: Double, source: String) {
+        // The viewer may be choosing the next place already.
+        let choosing = isScrubbing ? scrubPreviewTime : nil, isSkipping = skipDebounceTask != nil
         commitSeek(to: target, source: source, roomCommand: isWatchPartyPlayback || groupRanSeek,
                    requestedPaused: queuedReanchorRequestedPaused)
+        // An intro skip that this seek sets off ends a skip of the viewer's.
+        if let choosing, !isSkipping || skipDebounceTask != nil {
+            isScrubbing = true
+            scrubPreviewTime = choosing
+            scrubPreviewProvider.begin(atSourceTime: choosing)
+        }
     }
 
     /// A queued reanchor carries the viewer's current intent: a scrub that
