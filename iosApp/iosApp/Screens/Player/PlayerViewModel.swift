@@ -900,7 +900,7 @@ class PlayerViewModel {
     /// English: the stable failure token and logs read it (D44). The error
     /// view shows `displayedPlaybackError(_:)`'s translation.
     static let connectionLostMessage =
-        "Connection lost\nSilo couldn't reconnect to the server. Check your connection, then try again to continue where you left off."
+        "Connection lost\nAuger couldn't reconnect to the server. Check your connection, then try again to continue where you left off."
     var remoteDismissToken: UUID?
     var audioTracks: [PlayerTrack] = [] {
         didSet { audioTracksFileId = mountedFileId ?? currentSelectedVersion?.fileId }

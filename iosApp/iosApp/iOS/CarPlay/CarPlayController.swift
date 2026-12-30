@@ -81,7 +81,7 @@ final class CarPlayController: NSObject {
         SessionBootstrap.shared.isCarPlayConnected = true
         LocalRouteController.shared.sceneDidBecomeActive()
         nowPlaying.connect()
-        let loading = CPListTemplate(title: "Silo", sections: []) // i18n-ignore: product name
+        let loading = CPListTemplate(title: "Auger", sections: []) // i18n-ignore: product name
         CarPlayTemplates.showLoading(loading)
         CarPlayTemplates.setRoot(loading, on: interfaceController)
         observeIdentity()
@@ -216,7 +216,7 @@ final class CarPlayController: NSObject {
 
     private func showMessage(_ message: String, for state: AppRouter.AuthState) {
         clearTabs(for: state)
-        let template = CPListTemplate(title: "Silo", sections: []) // i18n-ignore: product name
+        let template = CPListTemplate(title: "Auger", sections: []) // i18n-ignore: product name
         template.emptyViewTitleVariants = [message]
         CarPlayTemplates.setRoot(template, on: interfaceController)
     }

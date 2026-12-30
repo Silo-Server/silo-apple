@@ -41,7 +41,7 @@ struct AgentCommands {
 
     private func login(_ args: AgentArguments) async throws -> SettingJSONValue {
         guard router.authState != .authenticated else {
-            throw AgentError("already_signed_in", "Silo is signed in. `state` shows where, `profile` changes the profile.")
+            throw AgentError("already_signed_in", "Auger is signed in. `state` shows where, `profile` changes the profile.")
         }
         try await DebugSignIn.run(server: args.required("server"), username: args.required("username"),
                                   password: args.required("password"), router: router)

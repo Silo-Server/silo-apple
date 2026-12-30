@@ -37,7 +37,7 @@ final class AgentAutomation {
     func start(_ root: Root) {
         self.root = root
         guard mailbox == nil else { return }
-        let mailbox = AgentMailbox { [weak self] in await self?.answer($0) ?? .failure(AgentError("closed", "Silo is closing.")) }
+        let mailbox = AgentMailbox { [weak self] in await self?.answer($0) ?? .failure(AgentError("closed", "Auger is closing.")) }
         self.mailbox = mailbox
         do {
             try mailbox.start(about: AgentState.app)
@@ -47,7 +47,7 @@ final class AgentAutomation {
     }
 
     func answer(_ request: AgentRequest) async -> Result<SettingJSONValue, AgentError> {
-        guard let root else { return .failure(AgentError("not_ready", "Silo is still starting.")) }
+        guard let root else { return .failure(AgentError("not_ready", "Auger is still starting.")) }
         do {
             return .success(try await AgentCommands(root: root, automation: self).run(request))
         } catch let error as AgentError {

@@ -8,6 +8,6 @@ struct SiloWordmarkView: View {
             .resizable()
             .scaledToFit()
             .frame(width: width)
-            .accessibilityLabel("Silo") // i18n-ignore: brand name
+            .accessibilityLabel("Auger") // i18n-ignore: brand name
     }
 }

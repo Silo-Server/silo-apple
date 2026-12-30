@@ -511,7 +511,7 @@ final class TVControlReceiver {
         case .handoffOffer(let offer):
             guard (controller.negotiatedVersion ?? 0) >= 2, let controllerDeviceId = controller.deviceId else {
                 sendHandoffCancel(offer.requestId, reason: "version_unsupported",
-                                  message: "Update Silo on both devices to continue.", to: controller) // i18n-ignore: sent to the phone, English (D44)
+                                  message: "Update Auger on both devices to continue.", to: controller) // i18n-ignore: sent to the phone, English (D44)
                 return
             }
             beginHandoff(offer, from: controller, controllerDeviceId: controllerDeviceId)
@@ -589,7 +589,7 @@ final class TVControlReceiver {
         guard hello.role == .phone,
               let version = SiloControlProtocol.negotiatedVersion(with: hello.supportedVersions),
               let serverId = hello.serverId, !serverId.isEmpty else {
-            sendError(code: "version_unsupported", message: "Update Silo on both devices to continue.", to: controller) // i18n-ignore: sent to the phone, English (D44)
+            sendError(code: "version_unsupported", message: "Update Auger on both devices to continue.", to: controller) // i18n-ignore: sent to the phone, English (D44)
             closeController(controller.id, reason: SiloControlCloseReason.unauthorized)
             return
         }

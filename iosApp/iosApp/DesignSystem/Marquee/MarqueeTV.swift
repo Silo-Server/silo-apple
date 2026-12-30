@@ -101,14 +101,12 @@ struct MarqueeTVSetupSteps: View {
     }
 }
 
-/// The Silo app icon: the mark on the deep blue field.
+/// The phone app icon on the deep blue field.
 private struct SetupAppIcon: View {
     var body: some View {
-        // The icon draws the mark at 84% of its height.
-        Image("SiloMark")
-            .resizable()
-            .scaledToFit()
-            .frame(height: 77)
+        Image(systemName: "iphone")
+            .font(.system(size: 52, weight: .medium))
+            .foregroundStyle(.white)
             .frame(width: 92, height: 92)
             .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.siloIconField))
             .overlay(
