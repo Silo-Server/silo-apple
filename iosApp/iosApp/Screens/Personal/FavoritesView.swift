@@ -274,6 +274,14 @@ struct SavedListView: View {
     private var isFavorites: Bool { kind == .favorites }
     private var title: LocalizedStringResource { isFavorites ? .personalFavoritesTitle : .personalWatchlistTitle }
     private var emptyTitle: LocalizedStringResource { isFavorites ? .personalFavoritesEmpty : .personalWatchlistEmpty }
+    private var emptyHint: LocalizedStringResource {
+        #if os(tvOS)
+        // Apple TV has nothing to tap, and its title pages keep Favorites in the More menu.
+        isFavorites ? .personalFavoritesEmptyBody : .personalWatchlistEmptyBody
+        #else
+        isFavorites ? .personalFavoritesEmptyTapHint : .personalWatchlistEmptyTapHint
+        #endif
+    }
 
     @State private var items: [BrowseItem] = []
     @State private var isLoading = false
@@ -420,7 +428,7 @@ struct SavedListView: View {
                 EmptyStateView(
                     icon: isFavorites ? "heart" : "bookmark",
                     title: AppLanguage.string(emptyTitle, locale: locale),
-                    subtitle: AppLanguage.string(isFavorites ? .personalFavoritesEmptyTapHint : .personalWatchlistEmptyTapHint, locale: locale)
+                    subtitle: AppLanguage.string(emptyHint, locale: locale)
                 )
                 #if os(tvOS)
                 .tvPageFocusOwner(
