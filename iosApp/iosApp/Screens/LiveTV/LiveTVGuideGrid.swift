@@ -516,14 +516,6 @@ private struct LiveTVGridRow: View {
         .overlay(alignment: .bottom) { Divider().opacity(0.4) }
     }
 
-    private func tint(of block: LiveTVGuideBlock) -> Color? {
-        switch colorBy {
-        case .type: block.detailProgram?.programKind?.color.accent
-        case .channel: block.hasListing ? row.channel.tileColor?.accent : nil
-        case .none: nil
-        }
-    }
-
     private func cell(_ block: LiveTVGuideBlock) -> some View {
         let width = metrics.width(of: block.end.timeIntervalSince(block.start))
         let isNow = block.id == onNowId
@@ -534,7 +526,7 @@ private struct LiveTVGridRow: View {
             LiveTVGridCellLabel(
                 block: block, format: format, scroll: scroll, start: start, totalWidth: width,
                 isNow: isNow, isHighlighted: highlighted == block.id, isSelected: selected == block.id,
-                tint: tint(of: block), showsMark: !metrics.isCompact,
+                tint: colorBy.tint(of: block, on: row.channel)?.accent, showsMark: !metrics.isCompact,
                 accent: row.channel.isLive ? row.channel.liveTint : row.channel.accentColor
             )
             .frame(width: max(0, width - 2), height: rowHeight - 6, alignment: .leading)
@@ -548,7 +540,7 @@ private struct LiveTVGridRow: View {
                 Button(.tvMenuDetails) { onDetails(row.channel, block) }
             }
         }
-        .accessibilityLabel(Text(verbatim: format.accessibilityLabel(for: block, channel: row.channel, isOnNow: isNow, namesKind: true)))
+        .accessibilityLabel(Text(verbatim: format.accessibilityLabel(for: block, channel: row.channel, isOnNow: isNow)))
         .accessibilityAction(named: Text(.tvChannelWatch(row.channel.displayName))) { onWatch(row.channel) }
     }
 }

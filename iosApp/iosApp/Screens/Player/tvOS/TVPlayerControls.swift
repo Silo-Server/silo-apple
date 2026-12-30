@@ -546,6 +546,12 @@ struct TVPlayerControls: View {
                                 .foregroundStyle(.white.opacity(0.8))
                                 .lineLimit(1)
                                 .layoutPriority(1)
+                            if let kind = program.programKind {
+                                LiveTVKindLabel(kind: kind)
+                                    .font(.siloSmall.weight(.medium))
+                                    .foregroundStyle(.white.opacity(0.8))
+                                    .lineLimit(1)
+                            }
                         }
                         LiveChannelStatus(viewModel: viewModel, session: channelSession, store: .shared)
                     }
