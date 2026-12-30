@@ -23,11 +23,6 @@ APP_NAME_KEYS = {
     "account.error.signOutRefused",
     "collections.error.unconfirmedChange",
     "collections.error.unconfirmedCreate",
-    "curation.endTranslation",
-    "curation.locksManagerFooter",
-    "curation.replaceMessage",
-    "curation.resetAlertMessage",
-    "curation.stillRunning",
     "diagnostics.consent.chooseDescription",
     "diagnostics.destination.hosted",
     "diagnostics.destination.hostedDefaultDescription",
@@ -84,10 +79,13 @@ APP_NAME_KEYS = {
     "profiles.edit.photoUnconfirmed",
     "profiles.edit.unconfirmed",
     "profiles.error.createUnfinished",
-    "profiles.error.passwordReset",
     "profiles.error.rememberFailed",
     "profiles.rememberOffer.bodyAppleTv",
     "search.initial",
+    "servers.remove.failedToast",
+    "servers.rename.saveFailed",
+    "settings.about.openSourceFooter",
+    "settings.about.trademarkNotice",
     "settings.appLanguage.footer",
     "settings.appLanguage.unshippedFooter",
     "settings.bufferingQuality.description",
@@ -95,22 +93,17 @@ APP_NAME_KEYS = {
     "settings.general.pairingSeparateAskEveryTime",
     "settings.general.pairingShared",
     "settings.general.pairingSharedAskEveryTime",
-    "settings.general.posterSyncUpgradeTv",
     "settings.overview.acknowledgementsSubtitle",
-    "settings.overview.privacyPolicySubtitle",
     "settings.overview.sourceCodeSubtitle",
     "settings.overview.versionSubtitle",
     "settings.profileLaunch.afterOneHour.detail",
     "settings.profileLaunch.afterTwelveHours.detail",
     "settings.profileLaunch.askEveryLaunch.detail",
     "settingsManifest.playback.audio_language.description",
-    "settingsManifest.playback.auto_skip_intro.description",
-    "settingsManifest.playback.auto_skip_recap.description",
     "settingsManifest.playback.buffering_quality_mode.description",
     "settingsManifest.playback.intro_skip_mode.description",
     "settingsManifest.playback.max_bitrate_kbps.description",
     "settingsManifest.playback.preferred_quality.description",
-    "settingsManifest.playback.show_marker_source.description",
     "settingsManifest.playback.subtitle_language.description",
     "settingsManifest.playback.subtitle_mode.description",
     "settingsManifest.player.passout_threshold.description",
@@ -142,8 +135,6 @@ APP_NAME_KEYS = {
     "subtitleSearch.unconfirmed",
     "tv.live.refused.unavailable.gaveUp",
     "tv.live.refused.unreachable.gaveUp",
-    "tvPairing.failedPhoneUpdateAppleTv",
-    "tvSignIn.nearbyHint",
     "tvSignIn.signOut.localFailed",
     "update.appRequired",
     "update.serverRequired",
@@ -151,6 +142,7 @@ APP_NAME_KEYS = {
     "watchParty.invite.shareSubject",
 }
 
+# The server, its accounts, Silo's phone and Roku apps, Silo Sync and Silo Control.
 KEEP_SILO_KEYS = {
     "accounts.addServerDetail.appleTv",
     "accounts.addServerDetail.ipad",
@@ -161,12 +153,18 @@ KEEP_SILO_KEYS = {
     "cast.picker.updateTv",
     "cast.remote.error.lostRoku",
     "cast.standby.active",
+    "curation.endTranslation",
+    "curation.locksManagerFooter",
+    "curation.replaceMessage",
+    "curation.resetAlertMessage",
+    "curation.stillRunning",
     "detail.remoteControl",
     "diagnostics.destination.currentServer",
     "diagnostics.destination.myServer",
     "diagnostics.disclosure.selfHosted",
     "errors.apple.playback.controlUnavailable",
     "player.seekInterval.serverUpgrade",
+    "profiles.error.passwordReset",
     "remote.controlMode",
     "remote.error.pairingRefused",
     "remote.error.requiresPairing",
@@ -176,13 +174,11 @@ KEEP_SILO_KEYS = {
     "remote.picker.rokuMissing",
     "remote.reconnect.rokuHint",
     "servers.manage.body",
-    "servers.remove.failedToast",
-    "servers.rename.saveFailed",
-    "settings.about.openSourceFooter",
-    "settings.about.trademarkNotice",
     "settings.blurb.diagnostics",
     "settings.blurb.serverAppleTv",
     "settings.general.pairedProfile",
+    "settings.general.posterSyncUpgradeTv",
+    "settings.overview.privacyPolicySubtitle",
     "settings.privacyPolicy.scanPrompt",
     "settings.profilePrefs.serverUpgrade",
     "settings.signIn.connectFooter.browser",
@@ -197,6 +193,9 @@ KEEP_SILO_KEYS = {
     "settings.signIn.noLocalPasswordAdministrator",
     "settings.signIn.siloPassword",
     "settings.signIn.wrongSiloPassword",
+    "settingsManifest.playback.auto_skip_intro.description",
+    "settingsManifest.playback.auto_skip_recap.description",
+    "settingsManifest.playback.show_marker_source.description",
     "setup.advanced.hint",
     "setup.body",
     "setup.error.httpsOnly",
@@ -238,11 +237,11 @@ KEEP_SILO_KEYS = {
     "siloSync.reviewDeviceTitle",
     "siloSync.setupMac",
     "siloSync.setupPrivacy",
-    "siloSync.signInWithSync",
     "siloSync.sharing.saved",
     "siloSync.sharing.solo",
     "siloSync.sharing.unavailable",
     "siloSync.showQR",
+    "siloSync.signInWithSync",
     "siloSync.stop",
     "siloSync.storageError",
     "siloSync.title",
@@ -253,6 +252,8 @@ KEEP_SILO_KEYS = {
     "siloSync.unsupported",
     "siloSync.verifyPasskeyHelp",
     "siloSync.welcomeTitle",
+    "tvPairing.failedPhoneUpdateAppleTv",
+    "tvSignIn.nearbyHint",
     "watchParty.invite.body",
     "web.issues.report.descriptionTracker",
 }
@@ -380,17 +381,15 @@ def replace_mixed_local_network(text: str, path: Path) -> str:
         return text
     if len(occurrences) == 1 and APP_NAME in text:
         return text
-    if len(occurrences) == 2:
-        app_indexes = {0}
-    elif len(occurrences) == 3:
-        app_indexes = {0, 2}
-    else:
+    if len(occurrences) not in (2, 3):
         raise ValueError(f"{path}: expected two or three Silo names in {LOCAL_NETWORK_KEY}, found {len(occurrences)}")
+    # The prompt names the server second, except in Hindi, which opens with it.
+    server_index = 0 if text.startswith("Silo सर्वर") else 1
     result = []
     cursor = 0
     for occurrence_index, start in enumerate(occurrences):
         result.append(text[cursor:start])
-        result.append(APP_NAME if occurrence_index in app_indexes else UPSTREAM_NAME)
+        result.append(UPSTREAM_NAME if occurrence_index == server_index else APP_NAME)
         cursor = start + len(UPSTREAM_NAME)
     result.append(text[cursor:])
     return "".join(result)

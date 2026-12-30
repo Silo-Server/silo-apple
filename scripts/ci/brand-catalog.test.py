@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -71,6 +72,26 @@ class BrandCatalogTests(unittest.TestCase):
             self.assertEqual(self.run_script(root).returncode, 0)
             for path, snapshot in snapshots.items():
                 self.assertEqual((root / path).read_bytes(), snapshot, path)
+
+    def test_local_network_prompt_keeps_the_server_name_in_every_language(self) -> None:
+        # Names in order: the app, the server, then the app on the TV. Hindi opens with the server.
+        for path in CATALOG_PATHS[1:4]:
+            entry = json.loads((ROOT / path).read_text())["strings"]["NSLocalNetworkUsageDescription"]
+            for language, localization in entry["localizations"].items():
+                text = localization["stringUnit"]["value"]
+                names = re.findall("Auger|Silo", text)
+                expected = ["Auger", "Silo", "Auger"][:len(names)]
+                if language == "hi":
+                    expected = ["Silo", "Auger", "Auger"][:len(names)]
+                self.assertEqual(names, expected, f"{path} {language}: {text}")
+
+    def test_server_and_phone_app_text_keeps_silo(self) -> None:
+        strings = json.loads((ROOT / CATALOG_PATHS[0]).read_text())["strings"]
+        english = lambda key: strings[key]["localizations"]["en"]["stringUnit"]["value"]
+        self.assertEqual(english("settings.general.posterSyncUpgradeTv"), "Update this Silo server to use synced interface settings.")
+        self.assertIn("Silo mobile app", english("profiles.error.passwordReset"))
+        self.assertIn("Have Silo on your phone?", english("tvSignIn.nearbyHint"))
+        self.assertIn("Auger is not affiliated", english("settings.about.trademarkNotice"))
 
     def test_unclassified_english_entry_fails(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
