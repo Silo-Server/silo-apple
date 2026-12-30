@@ -12,12 +12,15 @@ struct LiveTVHUD: View {
     let scrubber: LiveTVScrubber
     /// Where focus lands when the controls open.
     let entry: Place
-    @Binding var place: Place?
+    let onFocus: (Place?) -> Void
     @Binding var menu: Menu?
     let showsCaptions: Bool
     let toggleCaptions: () -> Void
     let select: (LiveTVChannel) -> Void
-    let showChannels: (Place) -> Void
+    /// Opens the list. It leads back to the place, or to the picture without one.
+    let showChannels: (Place?) -> Void
+    /// A panel over the controls opened or closed.
+    let onPanel: (Bool) -> Void
     /// Keeps the controls up.
     let onInteraction: () -> Void
     let onHide: () -> Void
@@ -25,6 +28,9 @@ struct LiveTVHUD: View {
     @State private var note: LocalizedStringResource?
     @State private var noteCount = 0
     @State private var lastButton = Button.pause
+    /// A card's panel has focus.
+    @State private var hasPanel = false
+    @State private var hasShelfFocus = false
     @FocusState private var button: Button?
     @FocusState private var isTimelineFocused: Bool
     @FocusState private var shelf: TVPlayerShelfFocus?
@@ -32,11 +38,11 @@ struct LiveTVHUD: View {
 
     private var stream: LiveTVStreamPlayer { store.stream }
     private var format: LiveTVFormat { store.format(locale: locale) }
-    private var isShelfOpen: Bool { shelf != nil || menu == .info }
+    private var isShelfOpen: Bool { hasShelfFocus || menu == .info || hasPanel }
 
-    private var focusedPlace: Place? {
-        if isTimelineFocused { return .timeline }
-        return shelf.map { .shelf($0) } ?? button.map { .button($0) }
+    private func moved(to place: Place?) {
+        if let place { onFocus(place) }
+        onInteraction()
     }
 
     var body: some View {
@@ -50,7 +56,7 @@ struct LiveTVHUD: View {
                     store: store, scrubber: scrubber, focus: $isTimelineFocused, note: note, onLimit: show
                 )
             } buttons: {
-                buttons
+                buttons.disabled(hasPanel)
             } shelf: {
                 rows.disabled(scrubber.waitsForSelect).opacity(scrubber.waitsForSelect ? 0 : 1)
             }
@@ -82,9 +88,16 @@ struct LiveTVHUD: View {
         .task(id: slot?.detailProgram?.id) {
             await stream.rows.readProgram(slot?.detailProgram?.id, store: store)
         }
-        .onChange(of: focusedPlace) { _, now in
-            if let now { place = now }
-            onInteraction()
+        .onChange(of: isTimelineFocused) { _, focused in moved(to: focused ? .timeline : nil) }
+        .background {
+            TVFocusReader(focus: $button) { _, now in
+                if let now, now != .goLive { lastButton = now }
+                moved(to: now.map { .button($0) })
+            }
+            TVFocusReader(focus: $shelf) { _, now in
+                if hasShelfFocus != (now != nil) { hasShelfFocus = now != nil }
+                moved(to: now.map { .shelf($0) })
+            }
         }
         .onChange(of: scrubber.scrub) { _, _ in onInteraction() }
         .onChange(of: menu) { _, _ in onInteraction() }
@@ -105,6 +118,8 @@ struct LiveTVHUD: View {
             if !Task.isCancelled { note = nil }
         }
     }
+
+    private var rowOpenedOn: TVPlayerShelfRow? { if case .shelf(let card) = entry { card.row } else { nil } }
 
     private func land(_ place: Place) {
         switch place {
@@ -157,7 +172,6 @@ struct LiveTVHUD: View {
         .fixedSize()
         .focusSection()
         .defaultFocus($button, lastButton, priority: .userInitiated)
-        .onChange(of: button) { _, now in if let now, now != .goLive { lastButton = now } }
         .onMoveCommand { direction in
             // Nothing above to go to: say why.
             if direction == .up, !stream.canSeek { show(.tvPlayerRewindUnavailable) }
@@ -189,19 +203,28 @@ struct LiveTVHUD: View {
     }
 
     private var rows: some View {
-        TVPlayerShelf(rows: shelfRows, focus: $shelf, title: title, entry: entry, onBack: { button = lastButton }) { row in
+        TVPlayerShelf(rows: shelfRows, focus: $shelf, title: title, entry: entry, isHeld: hasPanel, opensOn: rowOpenedOn, onBack: { button = lastButton }) { row in
             if row == .info {
-                TVPlayerInfoRow(overview: overview, time: time, facts: { facts }, focus: $shelf) { menu = .info }
+                TVPlayerInfoRow(
+                    version: "\(showsCaptions) \(locale.identifier)", overview: overview, time: time, facts: { facts }, focus: $shelf
+                ) { menu = .info }
+                .equatable()
             } else {
                 TVPlayerChannelRow(
                     row: row, store: store, focus: $shelf, select: select,
                     showList: { scope, channelID in
                         store.show(scope)
                         store.playerListEntry = channelID
-                        showChannels(shelf.map { .shelf($0) } ?? .button(.channels))
+                        onHide()
+                        showChannels(nil)
                     },
-                    close: onHide
+                    close: onHide,
+                    onPanel: {
+                        hasPanel = $0
+                        onPanel($0)
+                    }
                 )
+                .equatable()
             }
         }
     }

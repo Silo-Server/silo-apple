@@ -459,6 +459,15 @@ through its rows with it.
 A prompt that appears by itself while the controls are open must not take focus.
 Exceptions are the timed skip buttons.
 
+Holding Select on a channel card opens a panel with `tvCardPanel`, which follows
+the rules of `tvCardMenu`: drawn while Select is down, focused on its release. The
+rows stay as they are behind it (`isHeld`), and the controls don't time out.
+
+No view of the player reads a focus value in its own body to act on it. That builds
+the view again, with everything in it, on every move. `TVFocusReader` hears the move
+instead, and rows that show the same as before are `Equatable`. Highlights change at
+once: a fade between white and black text draws the text again in every frame.
+
 The row of a failed channel comes by itself, together with the player. A row that
 appears with a full screen cover is entered at its first button. Claims made in
 `onAppear`, and even a turn later, come too early and are lost. Move the first

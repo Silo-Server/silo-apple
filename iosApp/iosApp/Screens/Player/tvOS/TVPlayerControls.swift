@@ -77,7 +77,10 @@ struct TVPlayerControls: View {
         viewModel.showControls && isTimelineScrubbing
     }
 
-    private var isShelfOpen: Bool { shelfFocus != nil || (isHUDPresented && viewModel.tvMenu == .info) }
+    private var isShelfOpen: Bool { hasShelfFocus || hasPanel || (isHUDPresented && viewModel.tvMenu == .info) }
+    /// A channel card's panel has focus.
+    @State private var hasPanel = false
+    @State private var hasShelfFocus = false
 
     var body: some View {
         // In two parts, or the compiler gives up on the chain.
@@ -112,15 +115,18 @@ struct TVPlayerControls: View {
         .onChange(of: isScrubberFocused) { _, focused in
             if focused { rearmAutoHideOnFocusMove() }
         }
-        .onChange(of: focusedTransportButton) { _, target in
-            if target != nil { rearmAutoHideOnFocusMove() }
+        .background {
+            TVFocusReader(focus: $focusedTransportButton) { _, target in
+                if target != nil { rearmAutoHideOnFocusMove() }
+            }
+            TVFocusReader(focus: $shelfFocus) { _, target in
+                if hasShelfFocus != (target != nil) { hasShelfFocus = target != nil }
+                if target != nil { rearmAutoHideOnFocusMove() }
+            }
         }
         // The buffering pill's buttons too: controls that hid with focus on
         // Keep quality would let the next Select send Lower quality.
         .onChange(of: bufferingPillFocus.wrappedValue) { _, target in
-            if target != nil { rearmAutoHideOnFocusMove() }
-        }
-        .onChange(of: shelfFocus) { _, target in
             if target != nil { rearmAutoHideOnFocusMove() }
         }
         .onChange(of: cornerFocus) { _, target in
@@ -182,7 +188,7 @@ struct TVPlayerControls: View {
             } else {
                 skipPillLayer
                     .transition(.opacity)
-                cornerButton
+                cornerButton.disabled(hasPanel)
                 skipPillSeekPresses
                 channelPresses
             }
@@ -318,15 +324,17 @@ struct TVPlayerControls: View {
             } corner: {
                 clock
             } timeline: {
-                timeline
+                // tvOS would come back from a panel to the first of these.
+                timeline.disabled(hasPanel)
             } buttons: {
-                buttons
+                buttons.disabled(hasPanel)
             } shelf: {
                 shelf
             }
             TVScrubPreviewLayer(viewModel: viewModel).ignoresSafeArea()
         }
         .onAppear {
+            TVControlsTiming.shared.appeared()
             guard !isHUDPresented, !channelsPresented, channelBeforeBrowsing == nil else { return }
             focusedTransportButton = nil
             // The controls always open on Play/Pause. A pill that is up never
@@ -571,12 +579,12 @@ struct TVPlayerControls: View {
     }
 
     private var shelf: some View {
-        TVPlayerShelf(rows: shelfRows, focus: $shelfFocus, title: title, entry: entry, onBack: leaveShelf) { row in
+        TVPlayerShelf(rows: shelfRows, focus: $shelfFocus, title: title, entry: entry, isHeld: hasPanel, onBack: leaveShelf) { row in
             switch row {
             case .chapters:
-                TVPlayerChapterRow(viewModel: viewModel, focus: $shelfFocus)
+                TVPlayerChapterRow(viewModel: viewModel, current: currentChapter, focus: $shelfFocus).equatable()
             case .upNext:
-                TVPlayerUpNextRow(viewModel: viewModel, episodes: upNext, focus: $shelfFocus)
+                TVPlayerUpNextRow(viewModel: viewModel, episodes: upNext, focus: $shelfFocus).equatable()
             case .recentChannels, .neighbours:
                 TVPlayerChannelRow(
                     row: row, store: .shared, focus: $shelfFocus,
@@ -584,14 +592,23 @@ struct TVPlayerControls: View {
                     showList: { scope, channelID in
                         LiveTVStore.shared.show(scope)
                         LiveTVStore.shared.playerListEntry = channelID
-                        showChannels(from: shelfFocus.map { .shelf($0) } ?? .button(.channels))
+                        // The list leads back to the picture, not to the rows.
+                        viewModel.dismissControls()
+                        onShowChannels(.other)
                     },
-                    close: viewModel.dismissControls
+                    close: viewModel.dismissControls,
+                    onPanel: {
+                        hasPanel = $0
+                        if $0 { viewModel.pinControlsVisible() } else { viewModel.resumeAutoHide() }
+                    }
                 )
+                .equatable()
             case .info:
                 TVPlayerInfoRow(
-                    overview: viewModel.metadata.overview, time: programTime, facts: { facts }, focus: $shelfFocus
+                    version: locale.identifier, overview: viewModel.metadata.overview, time: programTime, facts: { facts },
+                    focus: $shelfFocus
                 ) { openHUD(.info) }
+                .equatable()
             }
         }
         .disabled(isTimelineScrubbing)
@@ -770,10 +787,10 @@ struct TVPlayerLiveBadge: View {
 extension PlayerViewModel {
     /// Aether measures from the bottom of the picture, including the safe area
     /// outside the controls. Leave room for the preview's image and time as well.
-    func tvChannelSubtitleClearance(showsTimelinePreview: Bool = false) -> CGFloat {
-        guard isLiveChannelPlayback, !isStartingPlayback, !isHoldSeeking, !showsTVInfo else { return 0 }
+    func tvSubtitleClearance(showsTimelinePreview: Bool = false) -> CGFloat {
+        guard !isStartingPlayback, !isHoldSeeking, !showsTVInfo else { return 0 }
         guard showControls || channelControlsFade != nil else {
-            return showsTimelinePreview ? TVPlayerMetrics.dockHeight : 0
+            return showsTimelinePreview ? TVPlayerMetrics.peekHeight : 0
         }
         if isTVShelfOpen { return TVPlayerMetrics.openDockHeight }
         if isHUDPresented && tvPlaybackDetail == .chapters { return 580 }
@@ -838,7 +855,6 @@ private struct TVPlayerTimeRow: View {
         .foregroundStyle(.white)
         .monospacedDigit()
         .lineLimit(1)
-        .shadow(color: .black.opacity(0.7), radius: 3, y: 1)
     }
 
     private var program: LiveTVProgram? { viewModel.liveChannelPlay?.program }
@@ -884,6 +900,10 @@ private struct TVPassiveTimelineBar: View {
                 viewModel: viewModel, progress: viewModel.timelineProgressFraction, width: geo.size.width,
                 height: 7, trackOpacity: 0.24
             )
+            .overlay(alignment: .leading) {
+                Circle().fill(.white).frame(width: TVPlayerMetrics.restingPuck, height: TVPlayerMetrics.restingPuck)
+                    .offset(x: geo.size.width * viewModel.timelineProgressFraction - TVPlayerMetrics.restingPuck / 2)
+            }
             .frame(height: 26, alignment: .center)
         }
         .frame(height: 26)

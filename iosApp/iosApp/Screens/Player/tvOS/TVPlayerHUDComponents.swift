@@ -226,7 +226,6 @@ struct HUDRowButtonBody: View {
             .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
             .focusEffectDisabled()
-            .animation(.easeOut(duration: SiloTheme.fastDuration), value: isFocused)
             .animation(.easeOut(duration: SiloTheme.fastDuration), value: configuration.isPressed)
     }
 
@@ -361,7 +360,6 @@ struct HUDCircleButtonBody: View {
             .contentShape(Circle())
             .scaleEffect(configuration.isPressed ? 0.96 : 1)
             .focusEffectDisabled()
-            .animation(.easeOut(duration: SiloTheme.fastDuration), value: isFocused)
     }
 }
 

@@ -27,6 +27,77 @@ final class TVPlayerRowsTests: XCTestCase {
         XCTAssertEqual(LiveTVRecentStore(defaults: defaults, owner: { nil }).load(), [])
     }
 
+    func testAChannelCanBeTakenOutOfRecent() throws {
+        let defaults = try defaults()
+        let store = LiveTVRecentStore(defaults: defaults, owner: { "server|a" })
+        for id in 1...3 { store.note("\(id)") }
+        store.remove("2")
+        store.remove("9")
+        XCTAssertEqual(store.load(), ["3", "1"])
+    }
+
+    /// The server can be away for a moment. The row stays, and is asked for again.
+    func testAFailedReadKeepsTheRowItHad() async throws {
+        struct Away: Error {}
+        var isAway = false
+        var reads = 0
+        var service = LiveTVService.live
+        service.onNowPage = { _ in
+            reads += 1
+            if isAway { throw Away() }
+            return LiveTVOnNowPage(
+                items: (1...3).map { LiveTVOnNowItem(channel: LiveTVChannel(id: "\($0)", name: "News \($0)")) },
+                page: .init(hasMore: false), position: .init(offset: 0), lineupRevision: "r", serverTime: .now, timezone: "UTC"
+            )
+        }
+        let store = LiveTVStore(service: service)
+        let rows = LiveTVPlayerRows()
+        var current = LiveTVChannel(id: "2", name: "News 2")
+        current.group = "News"
+
+        rows.refresh(for: current, store: store)
+        try await waitUntil { rows.neighbours?.items.count == 3 }
+        rows.refresh(for: current, store: store)
+        XCTAssertEqual(reads, 1, "It is still good")
+
+        isAway = true
+        rows.lineupChanged()
+        rows.refresh(for: current, store: store)
+        try await waitUntil { reads == 2 }
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(rows.neighbours?.items.count, 3)
+    }
+
+    func testAFavoriteShowsOnTheCardsAtOnce() async throws {
+        var service = LiveTVService.live
+        service.onNowPage = { _ in
+            LiveTVOnNowPage(
+                items: (1...2).map { LiveTVOnNowItem(channel: LiveTVChannel(id: "\($0)", name: "News \($0)")) },
+                page: .init(hasMore: false), position: .init(offset: 0), lineupRevision: "r", serverTime: .now, timezone: "UTC"
+            )
+        }
+        let rows = LiveTVPlayerRows()
+        var current = LiveTVChannel(id: "1", name: "News 1")
+        current.group = "News"
+        rows.refresh(for: current, store: LiveTVStore(service: service))
+        try await waitUntil { rows.item("2") != nil }
+        rows.mark("2", favorite: true)
+        XCTAssertEqual(rows.item("2")?.channel.favorite, true)
+        XCTAssertEqual(rows.item("1")?.channel.favorite, false)
+    }
+
+    /// Rows on screen are only drawn again when this changes.
+    func testTimeLeftMovesOnEachHalfMinute() {
+        let start = Date(timeIntervalSinceReferenceDate: 60)
+        XCTAssertEqual(start.addingTimeInterval(29).halfMinute, start.halfMinute)
+        XCTAssertNotEqual(start.addingTimeInterval(30).halfMinute, start.halfMinute)
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async throws {
+        for _ in 0..<200 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(condition())
+    }
+
     func testARowShowsTenChannelsOnEitherSideOfTheCurrentOne() throws {
         let items = (100..<150).map(channel)
         let middle = try XCTUnwrap(LiveTVPlayerRows.window(of: items, around: "125", offset: 0, reach: 10))
@@ -96,6 +167,28 @@ final class TVPlayerRowsTests: XCTestCase {
         XCTAssertEqual(player.returnPoint, 100)
         player.goToReturnPoint()
         XCTAssertNil(player.returnPoint)
+    }
+
+    func testTheServersPicturesJoinTheFilesChaptersByTime() {
+        let server = [
+            PlayerChapterInfo(index: 0, title: "A", time: 0, thumbnailUrl: "/0", thumbnailThumbhash: nil),
+            PlayerChapterInfo(index: 1, title: "B", time: 300.04, thumbnailUrl: "/1", thumbnailThumbhash: nil)
+        ]
+        let file = [0.0, 300, 450].enumerated().map { PlayerChapterInfo(index: $0, title: "File \($0)", time: $1) }
+        let joined = PlayerChapterInfo.adding(picturesOf: server, to: file)
+        XCTAssertEqual(joined.map(\.thumbnailUrl), ["/0", "/1", nil])
+        XCTAssertEqual(joined.map(\.title), ["File 0", "File 1", "File 2"])
+        XCTAssertEqual(PlayerChapterInfo.adding(picturesOf: [], to: file), file)
+    }
+
+    func testPictureSubtitlesRiseTogetherAndOnlyWhenCovered() {
+        let video = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        let upper = CGRect(x: 600, y: 880, width: 700, height: 50), lower = CGRect(x: 600, y: 940, width: 700, height: 50)
+        let sign = CGRect(x: 600, y: 60, width: 300, height: 50)
+        XCTAssertEqual(AetherSubtitleOverlay.imageLift([upper, lower, sign], above: 770, videoRect: video), 220)
+        XCTAssertEqual(AetherSubtitleOverlay.imageLift([sign], above: 770, videoRect: video), 0)
+        XCTAssertEqual(AetherSubtitleOverlay.imageLift([lower], above: 1_000, videoRect: video), 0)
+        XCTAssertEqual(AetherSubtitleOverlay.imageLift([lower], above: nil, videoRect: video), 0)
     }
 
     func testTheSleepTimerGoesOnWithWhatAnotherPlayerHadLeft() {

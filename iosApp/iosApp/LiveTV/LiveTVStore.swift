@@ -393,15 +393,18 @@ final class LiveTVStore {
         }
     }
 
-    /// Opens the player's channel list in the filter in use, or in another, on
-    /// `channelID`. Reads around it when the rows held don't have it, so that a
+    /// Opens the player's channel list in the filter in use, or in another, and
+    /// in `search`, on `channelID`. Reads around it when the rows held don't have it, so that a
     /// list without it afterwards doesn't hold it at all.
-    func openPlayerList(at channelID: String?, filter next: Filter? = nil) {
+    func openPlayerList(at channelID: String?, filter next: Filter? = nil, search: String = "") {
         shownView = .onNow
-        let changes = listing.kind != nil || (next.map { $0 != filter || listing.group != nil } ?? false)
-        listing.kind = nil
+        let terms = LiveTVListing.terms(search)
+        let changes = listing.search != terms
+            || (next.map { $0 != filter || listing.group != nil || listing.kind != nil } ?? false)
+        listing.search = terms
         if let next {
             listing.group = nil
+            listing.kind = nil
             filter = next
         }
         guard usesLiveGuide else {
@@ -2103,6 +2106,9 @@ final class LiveTVStore {
     }
 
     private func applyFavorite(channelId: String, favorite: Bool) {
+        #if os(tvOS)
+        stream.rows.mark(channelId, favorite: favorite)
+        #endif
         if let index = channels.firstIndex(where: { $0.id == channelId }), channels[index].favorite != favorite {
             channels[index].favorite = favorite
         }

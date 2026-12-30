@@ -153,6 +153,30 @@ struct LiveTVMessageCard: View {
     }
 }
 
+/// Hides the controls some time after the last press.
+@MainActor
+final class LiveTVHideTimer {
+    private var task: Task<Void, Never>?
+
+    func restart(_ hide: @escaping @MainActor () async -> Void) {
+        task?.cancel()
+        task = Task { await hide() }
+    }
+
+    func cancel() { task?.cancel() }
+}
+
+#if os(tvOS)
+@MainActor
+private final class LiveTVFocusPlace {
+    var place: LiveTVHUD.Place?
+    /// What had focus when Up or Down went down, before tvOS moved it.
+    var pressOrigin: LiveTVHUD.Place?
+    /// A panel stands over the controls, which wait for it.
+    var hasPanel = false
+}
+#endif
+
 struct LiveTVStreamView: View {
     let store: LiveTVStore
     @Environment(\.locale) private var locale
@@ -162,7 +186,7 @@ struct LiveTVStreamView: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @State private var controls = true
     @State private var drawer = false
-    @State private var interaction = 0
+    @State private var hideTimer = LiveTVHideTimer()
     @State private var captions = false
     @FocusState private var focused: String?
     #if os(tvOS)
@@ -171,7 +195,9 @@ struct LiveTVStreamView: View {
     @State private var takesFocus = false
     /// Where focus lands when the controls appear.
     @State private var entry = LiveTVHUD.Place.button(.pause)
-    @State private var place: LiveTVHUD.Place?
+    /// What has focus. Only whether that is a row matters to what is drawn here.
+    @State private var focus = LiveTVFocusPlace()
+    @State private var isRowFocused = false
     @State private var menu: LiveTVHUD.Menu?
     @State private var scrubber: LiveTVScrubber
     /// A skip over the picture shows only the timeline.
@@ -179,9 +205,9 @@ struct LiveTVStreamView: View {
     /// Why the last skip went no further.
     @State private var limit: LocalizedStringResource?
     @State private var doublePlayPause = TVDoublePlayPause()
-    /// What had focus when Up or Down went down, before tvOS moved it.
-    @State private var pressOrigin: LiveTVHUD.Place?
     @State private var isDrawerHeld = false
+    /// A finger rests on the remote over the picture, which keeps the timeline up.
+    @State private var isPictureTouched = false
     @State private var listOpener = LiveTVListOpener.other
     #endif
     #if os(iOS)
@@ -248,7 +274,7 @@ struct LiveTVStreamView: View {
             .onWindowStatusColumnChange { statusColumn = $0 }
             .onWindowCornersChange { corners = $0 }
             .onAppear { orientation.activateLivePlayer(owner: stream) }
-            .onChange(of: stream.scheduled?.model.isScrubbing) { _, _ in interaction += 1 }
+            .onChange(of: stream.scheduled?.model.isScrubbing) { _, _ in keepControls() }
             .onChange(of: showTracks || showSettings) { _, _ in revealControls() }
             .sheet(isPresented: $showTracks) {
                 if let model = stream.scheduled?.model {
@@ -270,17 +296,15 @@ struct LiveTVStreamView: View {
                 PlayerView(scheduled: tune, onDismissRequested: { stream.stop() })
                     .id(ObjectIdentifier(tune.session))
             } else if let channel = stream.channel, !channel.isLive {
-                // The channel before is still giving up its stream. Show the
-                // card the scheduled player itself opens with.
-                LiveChannelCard(
-                    channel: channel, phase: .tuning,
-                    onGuide: { store.requestFullGuide(channelID: channel.id) },
-                    onChannels: { drawer = true },
-                    onStep: store.canStep(from: channel.id) ? { store.stepChannel($0) } : nil,
-                    channelsPresented: drawer
-                )
+                // The channel before is still giving up its stream. The
+                // scheduled player itself opens the same way.
+                TVChannelTuningView(store: store, isListOpen: drawer, onHeld: { isDrawerHeld = $0 }) {
+                    listOpener = .hold
+                    drawer = true
+                }
                 .modifier(LiveTVChannelsLayout(
-                    store: store, channelID: channel.id, presented: $drawer, select: select
+                    store: store, channelID: channel.id, presented: $drawer, isHeld: isDrawerHeld, opener: listOpener,
+                    select: select
                 ))
                 .onExitCommand { if drawer { drawer = false } else { stream.stop() } }
             } else {
@@ -307,7 +331,9 @@ struct LiveTVStreamView: View {
         // A channel that starts has the network to itself for a while.
         .task(id: stream.channel?.id) {
             try? await Task.sleep(for: .seconds(LiveTVStore.completeLineupDelay))
-            if !Task.isCancelled { stream.rows.refresh(for: stream.channel, store: store) }
+            // Only after a restart: otherwise the player knows it by itself.
+            guard !Task.isCancelled, stream.previousChannel == nil else { return }
+            stream.rows.refresh(for: stream.channel, store: store)
         }
         #endif
         .onChange(of: stream.phase) { _, phase in
@@ -318,50 +344,29 @@ struct LiveTVStreamView: View {
             // The failed row stands on its own. VoiceOver keeps the controls up.
             if phase == .failed { takesFocus = false } else if voiceOver { takesFocus = true }
             #endif
-            if phase == .failed { revealControls() } else { interaction += 1 }
+            if phase == .failed { revealControls() } else { keepControls() }
         }
         #if os(iOS)
         .onChange(of: stream.paused) { _, _ in revealControls() }
-        .onChange(of: focused) { _, _ in interaction += 1 }
-        .onChange(of: drawer) { _, _ in interaction += 1 }
+        .onChange(of: focused) { _, _ in keepControls() }
+        .onChange(of: drawer) { _, _ in keepControls() }
         #else
         .onChange(of: stream.paused) { _, paused in
             // Play/Pause works from the picture too. Select then resumes.
-            if paused { openControls() } else { interaction += 1 }
+            if paused { openControls() } else { keepControls() }
         }
-        .onChange(of: focused) { _, _ in interaction += 1 }
-        .onChange(of: scrubber.scrub) { _, _ in interaction += 1 }
+        .onChange(of: focused) { _, _ in keepControls() }
+        .onChange(of: scrubber.scrub) { _, _ in keepControls() }
         .onChange(of: drawer) { _, open in
-            interaction += 1
+            keepControls()
             // Back returns to the button, or the picture, that opened the list.
-            if !open { controls = true }
+            if !open, takesFocus { controls = true }
         }
         #endif
         .onChange(of: voiceOver, initial: true) { _, enabled in
-            if enabled { revealControls() } else { interaction += 1 }
+            if enabled { revealControls() } else { keepControls() }
         }
-        .task(id: interaction) {
-            guard controls, !drawer, stream.phase == .playing, !voiceOver else { return }
-            #if os(iOS)
-            guard !stream.paused, !showTracks, !showSettings, stream.scheduled?.model.isScrubbing != true else { return }
-            #else
-            // While paused only what the viewer opened stays.
-            guard !scrubbing, menu == nil, !stream.paused || !takesFocus else { return }
-            #endif
-            do { try await Task.sleep(for: .seconds(4)) } catch { return }
-            guard !Task.isCancelled, !voiceOver, controls else { return }
-            #if os(iOS)
-            // Keep captions above the transport until its last frame is gone.
-            fadingTransport = true
-            withAnimation(.easeOut(duration: 0.2), completionCriteria: .removed) {
-                controls = false
-            } completion: {
-                fadingTransport = false
-            }
-            #else
-            hideControls()
-            #endif
-        }
+        .onDisappear { hideTimer.cancel() }
         .onDisappear {
             #if os(tvOS)
             store.dropWaitingSteps()
@@ -377,7 +382,7 @@ struct LiveTVStreamView: View {
                 focused = nil
                 if takesFocus, stream.phase != .failed {
                     // The controls land anew where they were.
-                    entry = place ?? entry
+                    entry = focus.place ?? entry
                     takesFocus = false
                     DispatchQueue.main.async { takesFocus = true }
                 } else if !takesFocus {
@@ -399,8 +404,44 @@ struct LiveTVStreamView: View {
         #endif
     }
 
+    /// The controls stay for a while from here on. No state of the view changes
+    /// for it, or each move of focus would draw the player again.
+    private func keepControls() {
+        hideTimer.restart { await hideWhenDue() }
+    }
+
+    private func hideWhenDue() async {
+        guard controls, !drawer, stream.phase == .playing, !voiceOver else { return }
+        #if os(iOS)
+        guard !stream.paused, !showTracks, !showSettings, stream.scheduled?.model.isScrubbing != true else { return }
+        #else
+        // While paused only what the viewer opened stays.
+        guard !scrubbing, menu == nil, !stream.paused || !takesFocus else { return }
+        if focus.hasPanel || showsTimelineOnly && isPictureTouched { return }
+        #endif
+        #if os(iOS)
+        let delay = 4.0
+        #else
+        // As long as in the library player.
+        let delay = showsTimelineOnly ? 3.0 : 5.0
+        #endif
+        do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+        guard !Task.isCancelled, !voiceOver, controls else { return }
+        #if os(iOS)
+        // Keep captions above the transport until its last frame is gone.
+        fadingTransport = true
+        withAnimation(.easeOut(duration: 0.2), completionCriteria: .removed) {
+            controls = false
+        } completion: {
+            fadingTransport = false
+        }
+        #else
+        hideControls()
+        #endif
+    }
+
     private func revealControls() {
-        interaction += 1
+        keepControls()
         controls = true
         #if os(tvOS)
         showsTimelineOnly = false
@@ -411,20 +452,29 @@ struct LiveTVStreamView: View {
     #if os(tvOS)
     /// Pause comes first, as in the library player, where a second Select pauses.
     private func openControls() {
-        guard !takesFocus else { return interaction += 1 }
+        guard !takesFocus else { return keepControls() }
         scrubber.cancel()
         entry = .button(stream.phase == .playing ? .pause : .channels)
         controls = true
         showsTimelineOnly = false
-        interaction += 1
+        keepControls()
         takesFocus = true
     }
 
     /// What captions rise above.
     private var captionObstruction: CGFloat {
         guard controls, !drawer, stream.phase == .playing, takesFocus || showsTimelineOnly else { return 0 }
-        if case .shelf = place, takesFocus { return TVPlayerMetrics.openDockHeight }
+        if showsTimelineOnly { return TVPlayerMetrics.peekHeight }
+        if isRowFocused { return TVPlayerMetrics.openDockHeight }
         return TVPlayerMetrics.dockHeight
+    }
+
+    private var isShelfOpen: Bool { isRowFocused && takesFocus && !drawer }
+
+    private func focusMoved(to place: LiveTVHUD.Place?) {
+        focus.place = place
+        let isRow = if case .shelf = place { true } else { false }
+        if isRowFocused != isRow { isRowFocused = isRow }
     }
 
     private func hideControls() {
@@ -435,7 +485,7 @@ struct LiveTVStreamView: View {
         }
         limit = nil
         menu = nil
-        place = nil
+        focusMoved(to: nil)
     }
 
     /// Back closes one layer the viewer opened at a time, as in the library player.
@@ -486,10 +536,18 @@ struct LiveTVStreamView: View {
         showTimeline()
     }
 
+    /// A finger on the remote shows the timeline, as in the library player.
+    private func touchedPicture(_ isTouched: Bool) {
+        isPictureTouched = isTouched
+        if showsTimelineOnly { return keepControls() }
+        guard isTouched, !controls, !drawer, !takesFocus, !stream.paused, stream.phase == .playing else { return }
+        withAnimation(.easeOut(duration: SiloTheme.fastDuration)) { showTimeline() }
+    }
+
     private func showTimeline() {
         showsTimelineOnly = true
         controls = true
-        interaction += 1
+        keepControls()
     }
 
     private func showChannels(from origin: LiveTVHUD.Place?) {
@@ -547,7 +605,8 @@ struct LiveTVStreamView: View {
             // Above the controls, and still there once they fade.
             .padding(.bottom, isFullScreen && !drawer ? transportHeight : 0)
             #else
-            playbackStatus
+            // Clear of the timeline, which stands across the middle with the rows open.
+            playbackStatus.padding(.bottom, isShelfOpen ? TVPlayerMetrics.openDockHeight : 0)
             #endif
         }
     }
@@ -850,7 +909,7 @@ struct LiveTVStreamView: View {
     }
 
     private func skip(_ direction: SeekDirection) {
-        interaction += 1
+        keepControls()
         let seconds = Double(SeekIntervalPreferences.shared.pair(for: .videoPlayer)[direction])
         stream.skip(by: direction == .backward ? -seconds : seconds)
     }
@@ -1012,7 +1071,7 @@ struct LiveTVStreamView: View {
                             TVDirectionalPressGestureView(
                                 isActive: true, onArrowTap: skipOverPicture, onArrowHoldBegin: runOverPicture
                             )
-                            TVVerticalSwipeObserver(isActive: true) {
+                            TVVerticalSwipeObserver(isActive: true, onTouch: touchedPicture) {
                                 openControls()
                             }
                         }
@@ -1022,11 +1081,12 @@ struct LiveTVStreamView: View {
             // Stays while the list is open, to hear the button come up.
             TVVerticalPressObserver(
                 isActive: !drawer && !scrubbing && menu == nil && stream.phase != .failed,
-                onBegan: { pressOrigin = place },
+                onBegan: { focus.pressOrigin = focus.place },
                 onTap: { _ in if !takesFocus { openControls() } },
                 onHold: { _ in
+                    TVControlsTiming.shared.pressed("list")
                     isDrawerHeld = true
-                    showChannels(from: takesFocus ? pressOrigin ?? .button(.pause) : nil)
+                    showChannels(from: takesFocus ? focus.pressOrigin ?? .button(.pause) : nil)
                 },
                 onRelease: { isDrawerHeld = false }
             )
@@ -1066,13 +1126,13 @@ struct LiveTVStreamView: View {
                     transport(bottomInset: bottomInset)
                 } else if takesFocus {
                     LiveTVHUD(
-                        store: store, scrubber: scrubber, entry: entry, place: $place, menu: $menu,
+                        store: store, scrubber: scrubber, entry: entry, onFocus: focusMoved, menu: $menu,
                         showsCaptions: showsCaptions, toggleCaptions: toggleCaptions, select: select,
-                        showChannels: showChannels, onInteraction: { interaction += 1 }, onHide: hideControls
+                        showChannels: showChannels, onPanel: { focus.hasPanel = $0; keepControls() }, onInteraction: { keepControls() }, onHide: hideControls
                     )
                     .transition(.opacity)
                 } else {
-                    TVPlayerChrome(isTimelineOnly: showsTimelineOnly) {
+                    TVPlayerChrome(isTimelineOnly: showsTimelineOnly, isIdentityOnly: !showsTimelineOnly) {
                         LiveTVIdentity(store: store)
                     } corner: {} timeline: {
                         if showsTimelineOnly { LiveTVTimeline(store: store, scrubber: scrubber, note: limit) }
@@ -1159,9 +1219,9 @@ struct LiveTVStreamView: View {
             Spacer(minLength: 0)
             trackButtons
             if stream.canSeek {
-                LiveTVSkipButton(stream: stream, direction: .backward) { interaction += 1 }
+                LiveTVSkipButton(stream: stream, direction: .backward) { keepControls() }
                 pauseButton
-                LiveTVSkipButton(stream: stream, direction: .forward) { interaction += 1 }
+                LiveTVSkipButton(stream: stream, direction: .forward) { keepControls() }
             }
             windowButton
             rotateButton
@@ -1390,7 +1450,7 @@ struct LiveTVStreamView: View {
     #if os(iOS)
     private var captionsButton: some View {
         Button {
-            interaction += 1
+            keepControls()
             toggleCaptions()
         } label: {
             Image(systemName: showsCaptions ? "captions.bubble.fill" : "captions.bubble")
@@ -1413,6 +1473,43 @@ struct LiveTVStreamView: View {
         revealControls()
     }
 }
+
+#if os(tvOS)
+/// While a channel tunes: what is on its way, for either kind of channel.
+struct TVChannelTuningView: View {
+    let store: LiveTVStore
+    let isListOpen: Bool
+    let onHeld: (Bool) -> Void
+    let onChannels: () -> Void
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            TVPlayerChrome(isIdentityOnly: true) { LiveTVIdentity(store: store) } corner: {} timeline: {} buttons: {} shelf: {}
+            LiveTVMessageCard(message: .tuning)
+            if !isListOpen {
+                // Something has to hold focus for Back and Play/Pause.
+                Color.clear.contentShape(Rectangle())
+                    .focusable()
+                    .focused($isFocused)
+                    .focusEffectDisabled()
+                    .onAppear { isFocused = true }
+            }
+            TVVerticalPressObserver(
+                isActive: !isListOpen,
+                onHold: { _ in
+                    onHeld(true)
+                    onChannels()
+                },
+                onRelease: { onHeld(false) }
+            )
+            .frame(width: 1, height: 1)
+            .accessibilityHidden(true)
+        }
+    }
+}
+#endif
 
 /// Dark enough for white text over a bright picture. Live and scheduled
 /// channels share it.

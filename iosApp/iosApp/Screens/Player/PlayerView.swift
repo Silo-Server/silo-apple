@@ -72,6 +72,7 @@ struct PlayerView: View {
     /// the player shows a TV channel instead of a library title.
     private var scheduled: LiveTVStreamPlayer.Scheduled?
     private var channelSession: LiveChannelSession? { scheduled?.session }
+    @State private var latePause: Task<Void, Never>?
     @State private var showsChannelList = false
     @State private var isChannelListHeld = false
     @State private var listOpener = LiveTVListOpener.other
@@ -232,7 +233,9 @@ struct PlayerView: View {
                                         switch direction {
                                         case .left: skipOverPicture(forward: false)
                                         case .right: skipOverPicture(forward: true)
-                                        case .up, .down: viewModel.revealControls()
+                                        case .up, .down:
+                                            TVControlsTiming.shared.pressed("\(direction)")
+                                            viewModel.revealControls()
                                         }
                                     }
                                 },
@@ -638,6 +641,7 @@ struct PlayerView: View {
         #endif
         .onDisappear {
             #if os(tvOS)
+            latePause?.cancel()
             timelinePreviewHideTask?.cancel()
             timelinePreviewHideTask = nil
             #endif
@@ -873,12 +877,34 @@ struct PlayerView: View {
               !viewModel.isHoldSeeking, !isTimelineScrubbing,
               let previous = LiveTVStore.shared.stream.previousChannel else {
             doublePlayPause.forget()
-            return viewModel.togglePlayPause()
+            return togglePlayPause()
         }
         if doublePlayPause.press() {
             channelSession.select(previous)
         } else {
-            viewModel.togglePlayPause()
+            togglePlayPause()
+        }
+    }
+
+    /// Over Dolby Vision the controls go on screen before the picture stops:
+    /// they came late when both happened at once.
+    private func togglePlayPause() {
+        latePause?.cancel()
+        guard viewModel.activeDynamicRange == .dolbyVision, channelSession == nil, !WatchPartySession.shared.isEngaged,
+              viewModel.offersPause, !viewModel.showControls, !viewModel.isStartingPlayback, !viewModel.isHoldSeeking,
+              !showsChannelCard else {
+            if !viewModel.showControls { TVControlsTiming.shared.pressed("pause") }
+            return viewModel.togglePlayPause()
+        }
+        TVControlsTiming.shared.pressed("pause")
+        viewModel.revealControls()
+        let model = viewModel
+        let content = model.currentRemoteContentId
+        latePause = Task { @MainActor in
+            await TVFrames.pass(2)
+            TVControlsTiming.shared.note("pausing")
+            // Another press, or another film, can have come in between.
+            if !Task.isCancelled, model.currentRemoteContentId == content, model.offersPause { model.togglePlayPause() }
         }
     }
 
@@ -1016,7 +1042,13 @@ struct PlayerView: View {
     @ViewBuilder
     private var channelCard: some View {
         #if os(tvOS)
-        if let channelSession {
+        if let channelSession,
+           channelSession.phase.displayed(showsPicture: viewModel.showsChannelPicture) == .tuning {
+            TVChannelTuningView(store: .shared, isListOpen: showsChannelList, onHeld: { isChannelListHeld = $0 }) {
+                listOpener = .hold
+                showsChannelList = true
+            }
+        } else if let channelSession {
             LiveChannelCard(
                 session: channelSession,
                 onGuide: showFullGuide,
@@ -1329,6 +1361,33 @@ struct PlayerVideoSurface: View {
     }
 }
 
+#if os(tvOS)
+/// Waits for the screen itself: a frame lasts 17 ms at 60 Hz and 42 at 24.
+@MainActor
+private final class TVFrames: NSObject {
+    private var left: Int
+    private var done: CheckedContinuation<Void, Never>?
+
+    private init(_ count: Int) { left = count }
+
+    static func pass(_ count: Int) async {
+        let frames = TVFrames(count)
+        await withCheckedContinuation { done in
+            frames.done = done
+            CADisplayLink(target: frames, selector: #selector(tick)).add(to: .main, forMode: .common)
+        }
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        left -= 1
+        guard left <= 0 else { return }
+        link.invalidate()
+        done?.resume()
+        done = nil
+    }
+}
+#endif
+
 /// Subtitle overlay. It reads the playback clock, so clock ticks re-render
 /// this layer rather than the player shell.
 private struct PlayerSubtitleLayer: View {
@@ -1339,7 +1398,7 @@ private struct PlayerSubtitleLayer: View {
 
     private var channelSubtitleClearance: CGFloat {
         #if os(tvOS)
-        showsPlayerControls ? viewModel.tvChannelSubtitleClearance(showsTimelinePreview: showsTimelinePreview) : 0
+        showsPlayerControls ? viewModel.tvSubtitleClearance(showsTimelinePreview: showsTimelinePreview) : 0
         #else
         bottomObstruction
         #endif

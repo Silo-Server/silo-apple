@@ -694,12 +694,21 @@ struct LiveTVElapsed: View {
     var onWhite = false
 
     var body: some View {
-        GeometryReader { proxy in
-            Capsule().fill(onWhite ? Color.black.opacity(0.2) : Color.secondary.opacity(0.22))
-            Capsule().fill(tint).frame(width: proxy.size.width * min(1, max(0, fraction)))
+        // No GeometryReader: in a list it runs again in every frame of a scroll.
+        Capsule().fill(onWhite ? Color.black.opacity(0.2) : Color.secondary.opacity(0.22))
+            .overlay { Part(fraction: min(1, max(0, fraction))).fill(tint) }
+            .frame(height: thickness)
+            .accessibilityHidden(true)
+    }
+
+    /// The bar's leading part.
+    private struct Part: Shape {
+        let fraction: Double
+        var layoutDirectionBehavior: LayoutDirectionBehavior { .mirrors }
+
+        func path(in rect: CGRect) -> Path {
+            Capsule().path(in: CGRect(x: rect.minX, y: rect.minY, width: rect.width * fraction, height: rect.height))
         }
-        .frame(height: thickness)
-        .accessibilityHidden(true)
     }
 }
 

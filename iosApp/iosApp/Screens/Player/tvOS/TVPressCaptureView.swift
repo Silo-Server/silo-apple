@@ -199,6 +199,8 @@ final class VerticalPressRecognizer: UIGestureRecognizer {
 /// then the flick can't carry focus on through the controls it opens.
 struct TVVerticalSwipeObserver: UIViewRepresentable {
     var isActive: Bool
+    /// A finger rests on the touch surface, or left it.
+    var onTouch: (Bool) -> Void = { _ in }
     var onSwipe: () -> Void
 
     func makeUIView(context: Context) -> VerticalSwipeObserverUIView {
@@ -209,6 +211,7 @@ struct TVVerticalSwipeObserver: UIViewRepresentable {
 
     func updateUIView(_ uiView: VerticalSwipeObserverUIView, context: Context) {
         uiView.isActive = isActive
+        uiView.onTouch = onTouch
         uiView.onSwipe = onSwipe
     }
 }
@@ -219,7 +222,19 @@ final class VerticalSwipeObserverUIView: UIView, UIGestureRecognizerDelegate {
 
     var isActive = false
     var onSwipe: () -> Void = {}
+    var onTouch: (Bool) -> Void = { _ in }
+    private var isTouched = false
     private weak var attachedWindow: UIWindow?
+    private lazy var touch: UILongPressGestureRecognizer = {
+        let touch = UILongPressGestureRecognizer(target: self, action: #selector(touched))
+        touch.minimumPressDuration = 0
+        touch.allowableMovement = .greatestFiniteMagnitude
+        touch.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirect.rawValue)]
+        touch.allowedPressTypes = []
+        touch.cancelsTouchesInView = false
+        touch.delegate = self
+        return touch
+    }()
     private lazy var pan: UIPanGestureRecognizer = {
         let pan = UIPanGestureRecognizer(target: self, action: #selector(panned))
         pan.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirect.rawValue)]
@@ -232,8 +247,26 @@ final class VerticalSwipeObserverUIView: UIView, UIGestureRecognizerDelegate {
         super.didMoveToWindow()
         guard attachedWindow !== window else { return }
         attachedWindow?.removeGestureRecognizer(pan)
+        attachedWindow?.removeGestureRecognizer(touch)
         attachedWindow = window
         window?.addGestureRecognizer(pan)
+        window?.addGestureRecognizer(touch)
+        // The end of a touch under way no longer gets here.
+        if window == nil { note(false) }
+    }
+
+    @objc private func touched() {
+        switch touch.state {
+        case .began: if isActive { note(true) }
+        case .ended, .cancelled, .failed: note(false)
+        default: break
+        }
+    }
+
+    private func note(_ now: Bool) {
+        guard isTouched != now else { return }
+        isTouched = now
+        onTouch(now)
     }
 
     static func isVertical(_ translation: CGPoint) -> Bool {

@@ -125,6 +125,8 @@ final class LiveTVStreamPlayer {
 
     /// The channel that was on before the last stop, for the way back to it.
     private(set) var lastChannel: LiveTVChannel?
+    /// What the channel list was narrowed to. It stays until the player closes.
+    @ObservationIgnored var listChoice: LiveTVListChoice?
     #else
     var expanded = false
     /// The full player is on screen.
@@ -1180,6 +1182,7 @@ final class LiveTVStreamPlayer {
         guard channel != nil else { return }
         #if os(tvOS)
         lastChannel = channel
+        listChoice = nil
         sleepTimer.cancel()
         if coverPresented { closeCover() }
         #endif
@@ -1212,6 +1215,9 @@ final class LiveTVStreamPlayer {
     /// Recents are local to this player. Drop old names on access changes.
     func lineupChanged(to revision: String) {
         if lineupRevision != nil, lineupRevision != revision { recent = [] }
+        #if os(tvOS)
+        if lineupRevision != nil, lineupRevision != revision { rows.lineupChanged() }
+        #endif
         lineupRevision = revision
     }
 

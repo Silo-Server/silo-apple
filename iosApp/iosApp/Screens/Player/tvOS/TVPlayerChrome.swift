@@ -19,6 +19,17 @@ enum TVPlayerMetrics {
     /// What subtitles rise above.
     static let dockHeight: CGFloat = 310
     static let openDockHeight: CGFloat = 570
+    /// The timeline alone stands lower, out of the picture's way.
+    static let peekBottom: CGFloat = 100
+    static let peekHeight: CGFloat = 200
+    /// The playhead while the timeline has no focus.
+    static let restingPuck: CGFloat = 22
+    static let topShade: CGFloat = 280
+    static let peekShade: CGFloat = 324
+    static let bottomShade: CGFloat = 594
+    static let openShade: CGFloat = 820
+    /// Behind a word over the picture. Glass would sample the video each frame.
+    static let capsuleFill = Color(white: 0.08).opacity(0.72)
 }
 
 /// Everything around the picture: what plays at the top, and the timeline, the
@@ -26,6 +37,8 @@ enum TVPlayerMetrics {
 struct TVPlayerChrome<Identity: View, Corner: View, Timeline: View, Buttons: View, Shelf: View>: View {
     /// Only the timeline shows, after a skip over the picture.
     var isTimelineOnly = false
+    /// Only what is on shows, after a change of channel.
+    var isIdentityOnly = false
     /// A row under the buttons has focus.
     var isShelfOpen = false
     /// A menu stands over the timeline.
@@ -48,7 +61,6 @@ struct TVPlayerChrome<Identity: View, Corner: View, Timeline: View, Buttons: Vie
                     Spacer(minLength: 0)
                     corner
                 }
-                .shadow(color: .black.opacity(0.6), radius: 4, y: 1)
                 .padding(.horizontal, TVPlayerMetrics.margin)
                 .padding(.top, TVPlayerMetrics.top)
                 .frame(maxHeight: .infinity, alignment: .top)
@@ -56,40 +68,52 @@ struct TVPlayerChrome<Identity: View, Corner: View, Timeline: View, Buttons: Vie
             VStack(alignment: .leading, spacing: 0) {
                 timeline
                     .padding(.horizontal, TVPlayerMetrics.margin)
-                // Empty after a skip, but the timeline keeps its place.
-                ZStack(alignment: .leading) { Color.clear; buttons }
-                    .frame(height: 70)
-                    .padding(.top, 16)
-                    .padding(.horizontal, TVPlayerMetrics.margin)
-                    .opacity(isTimelineOnly ? 0 : 1)
-                    .accessibilityHidden(isTimelineOnly)
-                ZStack(alignment: .top) { Color.clear; shelf }
-                    .frame(height: isShelfOpen ? TVPlayerMetrics.shelfOpen : TVPlayerMetrics.shelfPeek, alignment: .top)
-                    .clipped()
-                    .padding(.top, TVPlayerMetrics.shelfSpacing)
-                    // Not fully clear: tvOS would take focus off the row that opened Info.
-                    .opacity(isTimelineOnly ? 0 : isMenuOpen ? (isShelfOpen ? 0.02 : 0) : 1)
-                    .accessibilityHidden(isTimelineOnly || isMenuOpen)
+                if !isTimelineOnly {
+                    buttons
+                        .frame(height: 70)
+                        .padding(.top, 16)
+                        .padding(.horizontal, TVPlayerMetrics.margin)
+                    shelf
+                        .frame(height: isShelfOpen ? TVPlayerMetrics.shelfOpen : TVPlayerMetrics.shelfPeek, alignment: .top)
+                        .clipped()
+                        .padding(.top, TVPlayerMetrics.shelfSpacing)
+                        // Not fully clear: tvOS would take focus off the row that opened Info.
+                        .opacity(isMenuOpen ? (isShelfOpen ? 0.02 : 0) : 1)
+                        .accessibilityHidden(isMenuOpen)
+                }
             }
+            .padding(.bottom, isTimelineOnly ? TVPlayerMetrics.peekBottom : 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea()
         .animation(.easeOut(duration: 0.24), value: isShelfOpen)
     }
 
+    /// Each shade is only as tall as it darkens. Its clear part would be blended
+    /// over every pixel of the video too.
     private var shade: some View {
-        ZStack {
-            LinearGradient(stops: [
-                .init(color: .clear, location: isShelfOpen ? 0.24 : 0.45),
-                .init(color: .black.opacity(isShelfOpen ? 0.86 : 0.78), location: isShelfOpen ? 0.62 : 0.88)
-            ], startPoint: .top, endPoint: .bottom)
+        VStack(spacing: 0) {
             if !isTimelineOnly {
+                LinearGradient(colors: [.black.opacity(0.66), .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: TVPlayerMetrics.topShade)
+            }
+            Spacer(minLength: 0)
+        }
+        .overlay(alignment: .bottom) {
+            if isTimelineOnly {
+                LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: TVPlayerMetrics.peekShade)
+            } else if !isIdentityOnly {
                 LinearGradient(stops: [
-                    .init(color: .black.opacity(0.66), location: 0), .init(color: .clear, location: 0.26)
+                    .init(color: .clear, location: 0),
+                    .init(color: .black.opacity(isShelfOpen ? 0.86 : 0.78), location: isShelfOpen ? 0.5 : 0.78)
                 ], startPoint: .top, endPoint: .bottom)
+                .frame(height: isShelfOpen ? TVPlayerMetrics.openShade : TVPlayerMetrics.bottomShade)
             }
         }
         .allowsHitTesting(false)
+        // It is there at once. Growing it would draw the gradient anew each frame.
+        .transaction(value: isShelfOpen) { $0.animation = nil }
     }
 }
 
@@ -102,7 +126,7 @@ struct TVPlayerClock<Extra: View>: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 8) {
-            TimelineView(.periodic(from: .now, by: 1)) { _ in
+            TimelineView(.everyMinute) { _ in
                 let now = Date()
                 VStack(alignment: .trailing, spacing: 8) {
                     Text(verbatim: time(now)).font(.system(size: 34, weight: .semibold)).foregroundStyle(.white)
@@ -135,7 +159,7 @@ struct TVPlayerSleepCapsule: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 22)
                 .padding(.vertical, 11)
-                .siloPlayerGlass(in: Capsule())
+                .background(TVPlayerMetrics.capsuleFill, in: Capsule())
         }
     }
 }
@@ -148,7 +172,7 @@ struct TVPlayerPausedCapsule: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 22)
             .padding(.vertical, 11)
-            .siloPlayerGlass(in: Capsule())
+            .background(TVPlayerMetrics.capsuleFill, in: Capsule())
             .padding(.horizontal, TVPlayerMetrics.margin)
             .padding(.top, TVPlayerMetrics.top)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
@@ -190,7 +214,9 @@ struct TVPlayerButton<Focus: Hashable>: View {
             focused ? Color.white : isOpen ? .white.opacity(0.26) : .black.opacity(isProminent ? 0.8 : 0.42)
         ))
         .overlay(Capsule().stroke(.white.opacity(focused ? 0 : isProminent ? 0.6 : 0.2), lineWidth: 1.5))
-        .animation(.easeOut(duration: SiloTheme.fastDuration), value: focused)
+        // The highlight snaps, also while the rows open: a fade would draw the
+        // text anew in every frame of it.
+        .transaction(value: focused) { $0.animation = nil }
         .contentShape(Capsule())
         .focusable(allowsFocus)
         .focused(focus, equals: target)
@@ -199,10 +225,12 @@ struct TVPlayerButton<Focus: Hashable>: View {
         .accessibilityLabel(Text(title))
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier(identifier ?? "")
+        // The button moves with its row, whatever pace its own parts have.
+        .geometryGroup()
         .background {
-            GeometryReader { proxy in
-                Color.clear.onChange(of: isOpen) { _, open in
-                    if open { TVPlayerMenuAnchor.shared.x = proxy.frame(in: .global).minX }
+            if isOpen {
+                GeometryReader { proxy in
+                    Color.clear.onAppear { TVPlayerMenuAnchor.shared.x = proxy.frame(in: .global).minX }
                 }
             }
         }

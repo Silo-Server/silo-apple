@@ -15,7 +15,22 @@ struct PlayerChapterInfo: Equatable, Identifiable, Sendable {
     let index: Int
     let title: String?
     let time: Double
+    /// The server's picture of its first scene, when it has made one.
+    var thumbnailUrl: String?
+    var thumbnailThumbhash: String?
     var id: Int { index }
+
+    /// The file names its own chapters. The server's pictures join them by time.
+    static func adding(picturesOf server: [Self], to chapters: [Self]) -> [Self] {
+        chapters.map { chapter in
+            var chapter = chapter
+            let match = server.min { abs($0.time - chapter.time) < abs($1.time - chapter.time) }
+            guard let match, abs(match.time - chapter.time) < 1 else { return chapter }
+            chapter.thumbnailUrl = match.thumbnailUrl
+            chapter.thumbnailThumbhash = match.thumbnailThumbhash
+            return chapter
+        }
+    }
 }
 
 /// Pure decision boundary for the credits setting's playback behavior.
@@ -6423,7 +6438,8 @@ class PlayerViewModel {
                 time: chapter.startSeconds
             )
         }
-        chapters = mediaChapters.isEmpty ? serverProvidedChapters : mediaChapters
+        chapters = mediaChapters.isEmpty
+            ? serverProvidedChapters : PlayerChapterInfo.adding(picturesOf: serverProvidedChapters, to: mediaChapters)
 
         // On a server remux or transcode the engine's active id names the one
         // stream the server mapped, not a picker row, so only the plan's
@@ -6608,7 +6624,9 @@ class PlayerViewModel {
                 PlayerChapterInfo(
                     index: chapter.index,
                     title: chapter.title,
-                    time: chapter.startSeconds
+                    time: chapter.startSeconds,
+                    thumbnailUrl: chapter.thumbnailUrl,
+                    thumbnailThumbhash: chapter.thumbnailThumbhash
                 )
             }
     }
@@ -11544,8 +11562,11 @@ class PlayerViewModel {
         hideControlsTask?.cancel()
         #if os(tvOS)
         if isLiveChannelPlayback { return hideChannelControls() }
-        #endif
+        // The default animation draws frames for about half a second.
+        withAnimation(.easeOut(duration: 0.2)) { showControls = false }
+        #else
         withAnimation { showControls = false }
+        #endif
     }
 
     /// Keep the controls overlay visible and cancel the pending auto-hide.
@@ -11553,7 +11574,7 @@ class PlayerViewModel {
     /// tear the HUD's host out from under it.
     func pinControlsVisible() {
         hideControlsTask?.cancel()
-        showControls = true
+        if !showControls { showControls = true }
     }
 
     /// Resume the standard auto-hide behavior after a pin.
@@ -13826,7 +13847,7 @@ class PlayerViewModel {
             return
         }
         hideControlsTask?.cancel()
-        showControls = true
+        if !showControls { showControls = true }
         let delay = autoHideDelay
         hideControlsTask = Task { @MainActor [weak self] in
             while true {
@@ -13850,8 +13871,10 @@ class PlayerViewModel {
             guard let self, self.isPlaying else { return }
             #if os(tvOS)
             if self.isLiveChannelPlayback { return self.hideChannelControls() }
-            #endif
+            withAnimation(.easeOut(duration: 0.2)) { self.showControls = false }
+            #else
             withAnimation { self.showControls = false }
+            #endif
         }
     }
 

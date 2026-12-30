@@ -443,28 +443,29 @@ final class LiveChannelSeekTests: XCTestCase {
         XCTAssertNil(TVChannelTimeline(PlayerViewModel(), at: received))
     }
 
-    func testCaptionsRiseAboveTheControlsOfAChannel() throws {
+    func testCaptionsRiseAboveTheControls() throws {
         let player = try channelPlayer()
         player.isLoading = false
         player.showControls = true
-        let transport = player.tvChannelSubtitleClearance()
+        let transport = player.tvSubtitleClearance()
         XCTAssertGreaterThan(transport, 0)
         XCTAssertTrue(TVPlayerTransportCluster.FocusTarget.channels.isAvailable(in: player))
         player.tvMenu = .playback
         player.isHUDPresented = true
-        XCTAssertEqual(player.tvChannelSubtitleClearance(), transport)
+        XCTAssertEqual(player.tvSubtitleClearance(), transport)
         player.tvPlaybackDetail = .chapters
-        XCTAssertGreaterThan(player.tvChannelSubtitleClearance(), transport)
+        XCTAssertGreaterThan(player.tvSubtitleClearance(), transport)
         player.isHUDPresented = false
         player.showControls = false
-        XCTAssertEqual(player.tvChannelSubtitleClearance(), 0)
-        let preview = player.tvChannelSubtitleClearance(showsTimelinePreview: true)
-        XCTAssertEqual(preview, transport, "A skip shows the timeline where the controls have it")
+        XCTAssertEqual(player.tvSubtitleClearance(), 0)
+        let preview = player.tvSubtitleClearance(showsTimelinePreview: true)
+        XCTAssertGreaterThan(preview, 0)
+        XCTAssertLessThan(preview, transport, "The timeline alone stands lower")
 
         let library = PlayerViewModel()
         library.showControls = true
         library.isLoading = false
-        XCTAssertEqual(library.tvChannelSubtitleClearance(), 0)
+        XCTAssertEqual(library.tvSubtitleClearance(), transport, "Films too")
         XCTAssertFalse(TVPlayerTransportCluster.FocusTarget.channels.isAvailable(in: library))
     }
 
@@ -472,20 +473,20 @@ final class LiveChannelSeekTests: XCTestCase {
         let player = try channelPlayer()
         player.isLoading = false
         player.showControls = true
-        let raised = player.tvChannelSubtitleClearance()
+        let raised = player.tvSubtitleClearance()
         XCTAssertGreaterThan(raised, 0)
         let first = player.holdChannelCaptionsForFade()
         player.showControls = false
-        XCTAssertEqual(player.tvChannelSubtitleClearance(), raised)
+        XCTAssertEqual(player.tvSubtitleClearance(), raised)
 
         player.pinControlsVisible()
         XCTAssertNil(player.channelControlsFade)
         let next = player.holdChannelCaptionsForFade()
         player.showControls = false
         first()
-        XCTAssertEqual(player.tvChannelSubtitleClearance(), raised)
+        XCTAssertEqual(player.tvSubtitleClearance(), raised)
         next()
-        XCTAssertEqual(player.tvChannelSubtitleClearance(), 0)
+        XCTAssertEqual(player.tvSubtitleClearance(), 0)
     }
 
     func testChapterCardsKeepPreviewSheetsForLibraryPlaybackOnly() throws {

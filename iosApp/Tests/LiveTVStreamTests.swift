@@ -651,6 +651,26 @@ final class LiveTVStreamTests: XCTestCase {
         XCTAssertNil(store.listing.kind)
     }
 
+    /// The list opens again in the search it was left in, and forgets it when
+    /// the player closes.
+    func testThePlayersListKeepsItsSearchUntilThePlayerCloses() async throws {
+        let store = try await storeOnTheFirstPage()
+        defer { store.reset() }
+        let live = LiveTVChannel(id: "52", name: "Channel 52")
+        store.stream.tune(live, store: store)
+        store.stream.listChoice = LiveTVListChoice(search: "chan")
+        store.openPlayerList(at: "52", search: "chan")
+        XCTAssertEqual(store.listing.search, LiveTVListing.terms("chan"))
+        XCTAssertNil(store.channelBrowserItems(search: ""), "The whole lineup must not show in between")
+
+        store.stream.tune(LiveTVChannel(id: "53", name: "Channel 53"), store: store)
+        XCTAssertEqual(store.stream.listChoice?.search, "chan", "Another channel is the same session")
+        store.stream.stop()
+        XCTAssertNil(store.stream.listChoice)
+        store.openPlayerList(at: "52")
+        XCTAssertTrue(store.listing.search.isEmpty)
+    }
+
     /// A channel the profile hid is in no list, so none is read again for it.
     func testAHiddenChannelLeavesTheListsAsTheyAre() async throws {
         let store = try await storeOnTheFirstPage()

@@ -78,6 +78,38 @@ final class TVActionMenuPresenter: NSObject, UIGestureRecognizerDelegate {
         onSelect: @escaping (TVActionPopoverItem) -> Void,
         onFocusReturned: @escaping () -> Void
     ) -> Bool {
+        open(id: id, items: items, locale: locale, onSelect: onSelect, onFocusReturned: onFocusReturned) { menu in
+            TVActionMenuScreen(
+                menu: menu,
+                layoutDirection: layoutDirection,
+                onSelect: { [weak self] item in self?.close(id, then: { menu.onSelect(item) }) },
+                onClose: { [weak self] in self?.close(id) }
+            )
+        }
+    }
+
+    /// Opens a panel of the caller's own in the same way. It takes focus only
+    /// once `Menu.hasFocus` is true, and is closed with `close`.
+    func presentPanel(
+        id: UUID,
+        locale: Locale,
+        layoutDirection: LayoutDirection,
+        onFocusReturned: @escaping () -> Void,
+        @ViewBuilder panel: (Menu) -> some View
+    ) -> Bool {
+        open(id: id, items: [], locale: locale, onSelect: { _ in }, onFocusReturned: onFocusReturned) { menu in
+            panel(menu).environment(\.layoutDirection, layoutDirection)
+        }
+    }
+
+    private func open(
+        id: UUID,
+        items: [TVActionPopoverItem],
+        locale: Locale,
+        onSelect: @escaping (TVActionPopoverItem) -> Void,
+        onFocusReturned: @escaping () -> Void,
+        @ViewBuilder screen: (Menu) -> some View
+    ) -> Bool {
         // The screen under an open menu can go away and take the menu along.
         if let controller, controller.viewIfLoaded?.window == nil {
             menu = nil
@@ -93,13 +125,7 @@ final class TVActionMenuPresenter: NSObject, UIGestureRecognizerDelegate {
             id: id, anchor: anchor, items: items, onSelect: onSelect, onFocusReturned: onFocusReturned
         )
         let controller = TVOverlayHostingController(
-            rootView: TVActionMenuScreen(
-                menu: menu,
-                layoutDirection: layoutDirection,
-                onSelect: { [weak self] item in self?.close(id, then: { menu.onSelect(item) }) },
-                onClose: { [weak self] in self?.close(id) }
-            )
-            .environment(\.locale, locale)
+            rootView: screen(menu).environment(\.locale, locale)
         )
         controller.onClosed = { [weak self, weak controller] in
             guard let self, let controller, self.controller === controller, menu.hasFocus else { return }
@@ -335,7 +361,28 @@ extension View {
         isOpen: Binding<Bool>? = nil,
         _ actions: @escaping () -> [TVCardMenuAction]
     ) -> some View {
-        modifier(TVCardMenuModifier(reportedIsOpen: isOpen, actions: actions))
+        modifier(TVCardMenuModifier(onOpenChange: { isOpen?.wrappedValue = $0 }) { id, locale, layoutDirection, onFocusReturned in
+            let actions = actions()
+            return !actions.isEmpty && TVCardMenu.present(
+                actions, id: id, locale: locale, layoutDirection: layoutDirection, onFocusReturned: onFocusReturned
+            )
+        })
+    }
+
+    /// Holding Select on this button opens a panel over the screen, under the
+    /// rules of `tvCardMenu`. The panel gets the menu, whose `hasFocus` says
+    /// when it can take focus, and a way to close itself and then do something.
+    func tvCardPanel(
+        onOpenChange: @escaping (Bool) -> Void,
+        @ViewBuilder panel: @escaping (TVActionMenuPresenter.Menu, _ close: @escaping ((() -> Void)?) -> Void) -> some View
+    ) -> some View {
+        modifier(TVCardMenuModifier(onOpenChange: onOpenChange) { id, locale, layoutDirection, onFocusReturned in
+            TVActionMenuPresenter.shared.presentPanel(
+                id: id, locale: locale, layoutDirection: layoutDirection, onFocusReturned: onFocusReturned
+            ) { menu in
+                panel(menu) { action in TVActionMenuPresenter.shared.close(id, then: action) }
+            }
+        })
     }
 }
 
@@ -374,8 +421,9 @@ enum TVCardMenu {
 }
 
 private struct TVCardMenuModifier: ViewModifier {
-    let reportedIsOpen: Binding<Bool>?
-    let actions: () -> [TVCardMenuAction]
+    let onOpenChange: (Bool) -> Void
+    /// Opens it, and says whether it did.
+    let present: (UUID, Locale, LayoutDirection, _ onFocusReturned: @escaping () -> Void) -> Bool
 
     @State private var isOpen = false
     @State private var menuId = UUID()
@@ -398,18 +446,16 @@ private struct TVCardMenuModifier: ViewModifier {
     }
 
     private func setOpen(_ isOpen: Bool) {
+        guard self.isOpen != isOpen else { return }
         self.isOpen = isOpen
-        reportedIsOpen?.wrappedValue = isOpen
+        onOpenChange(isOpen)
     }
 
     private func open() {
-        let actions = actions()
-        guard !actions.isEmpty else { return }
         let id = UUID()
+        guard present(id, locale, layoutDirection, { setOpen(false) }) else { return }
         menuId = id
-        setOpen(TVCardMenu.present(
-            actions, id: id, locale: locale, layoutDirection: layoutDirection, onFocusReturned: { setOpen(false) }
-        ))
+        setOpen(true)
     }
 }
 #endif

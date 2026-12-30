@@ -172,7 +172,7 @@ struct LiveTVTimeline: View {
     private func bar(_ rewind: LiveTVRewind, _ span: LiveTVSpan) -> some View {
         let opened = scrubber.waitsForSelect
         let thickness: CGFloat = isFocused || opened ? 14 : 8
-        let puck: CGFloat = isFocused || opened ? 36 : 22
+        let puck: CGFloat = isFocused || opened ? 36 : TVPlayerMetrics.restingPuck
         return GeometryReader { proxy in
             let width = proxy.size.width
             let from = width * span.fraction(rewind.earliest)
@@ -185,11 +185,9 @@ struct LiveTVTimeline: View {
                 Capsule().fill(.white).frame(width: max(0, x - from), height: thickness).offset(x: from)
                 Capsule().fill(Color(red: 1, green: 0.29, blue: 0.31))
                     .frame(width: 6, height: Self.height)
-                    .shadow(color: .black.opacity(0.45), radius: 2)
                     .offset(x: live - 3)
                 Circle().fill(.white).frame(width: puck, height: puck)
                     .overlay(Circle().stroke(.white.opacity(isFocused || opened ? 0.28 : 0), lineWidth: 7).padding(-3.5))
-                    .shadow(color: .black.opacity(0.5), radius: 5, y: 2)
                     .offset(x: x - puck / 2)
             }
             .frame(height: Self.height)
@@ -230,7 +228,6 @@ struct LiveTVTimeline: View {
         .foregroundStyle(.white)
         .monospacedDigit()
         .lineLimit(1)
-        .shadow(color: .black.opacity(0.7), radius: 3, y: 1)
     }
 }
 

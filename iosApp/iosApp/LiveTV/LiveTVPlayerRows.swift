@@ -27,6 +27,13 @@ struct LiveTVRecentStore {
         if let data = try? JSONEncoder().encode(all) { defaults.set(data, forKey: Self.key) }
     }
 
+    func remove(_ channelID: String) {
+        guard let owner = owner() else { return }
+        var all = all
+        all[owner]?.removeAll { $0 == channelID }
+        if let data = try? JSONEncoder().encode(all) { defaults.set(data, forKey: Self.key) }
+    }
+
     static func adding(_ channelID: String, to list: [String]) -> [String] {
         Array(([channelID] + list.filter { $0 != channelID }).prefix(limit))
     }
@@ -40,8 +47,11 @@ final class LiveTVPlayerRows {
     /// side of the current one in its group.
     static let recentShown = 7
     static let reach = 10
-    /// What was read stays good this long, unless a program ends sooner.
-    private static let freshness: TimeInterval = 60
+    /// What was read stays good until the first program in it ends, and at
+    /// most this long.
+    private static let freshness: TimeInterval = 10 * 60
+    /// How soon a read that failed is tried again.
+    private static let retry: TimeInterval = 15
 
     /// The group or collection the channel belongs to.
     struct Neighbours: Equatable {
@@ -57,7 +67,7 @@ final class LiveTVPlayerRows {
         }
 
         let scope: Scope
-        let items: [LiveTVOnNowItem]
+        var items: [LiveTVOnNowItem]
         let hasEarlier: Bool
     }
 
@@ -65,8 +75,12 @@ final class LiveTVPlayerRows {
     private(set) var neighbours: Neighbours?
     /// The program on now with its description, which lists leave out.
     private(set) var program: LiveTVProgram?
-    @ObservationIgnored private var readFor: (channel: String, at: Date)?
+    @ObservationIgnored private var readFor: (channel: String, until: Date)?
     @ObservationIgnored private var task: Task<Void, Never>?
+    /// What was on a recent channel, good until that program ends.
+    @ObservationIgnored var known: [String: LiveTVOnNowItem] = [:]
+    /// The groups of a lineup, for the list's side menu.
+    @ObservationIgnored var groups: (revision: String?, groups: [LiveTVGroup])?
 
     func reset() {
         task?.cancel()
@@ -75,6 +89,14 @@ final class LiveTVPlayerRows {
         recent = []
         neighbours = nil
         program = nil
+        known = [:]
+        groups = nil
+    }
+
+    /// What was read can hold channels the profile no longer has.
+    func lineupChanged() {
+        known = [:]
+        readFor = nil
     }
 
     /// Reads what the program is about, unless its id says it is known.
@@ -87,21 +109,46 @@ final class LiveTVPlayerRows {
     /// Reads both rows for the channel that is on, when they are out of date.
     func refresh(for channel: LiveTVChannel?, store: LiveTVStore) {
         guard let channel else { return }
-        if let readFor, readFor.channel == channel.id, Date().timeIntervalSince(readFor.at) < Self.freshness { return }
+        if let readFor, readFor.channel == channel.id, store.serverNow < readFor.until { return }
         if readFor?.channel != channel.id, neighbours?.items.contains(where: { $0.id == channel.id }) != true {
             neighbours = nil
         }
         recent.removeAll { $0.id == channel.id }
-        readFor = (channel.id, Date())
+        // Only an answer makes it last.
+        readFor = (channel.id, store.serverNow.addingTimeInterval(Self.retry))
         task?.cancel()
         task = Task {
             async let recent = store.recentItems(besides: channel.id, limit: Self.recentShown)
             async let neighbours = store.neighbours(of: channel, reach: Self.reach)
             let answer = await (recent, neighbours)
             guard !Task.isCancelled else { return }
-            self.recent = answer.0
-            self.neighbours = answer.1
+            // What a failed read leaves out stays as it was.
+            if answer.0.isWhole || !answer.0.items.isEmpty { self.recent = answer.0.items }
+            if answer.1.isWhole { self.neighbours = answer.1.found }
+            guard answer.0.isWhole, answer.1.isWhole, readFor?.channel == channel.id else { return }
+            let now = store.serverNow
+            let ends = (answer.0.items + (answer.1.found?.items ?? [])).compactMap { $0.now?.program.endAt }.filter { $0 > now }
+            readFor = (channel.id, min(ends.min() ?? .distantFuture, now.addingTimeInterval(Self.freshness)))
         }
+    }
+
+    /// What the rows know of a channel.
+    func item(_ id: String) -> LiveTVOnNowItem? {
+        recent.first { $0.id == id } ?? neighbours?.items.first { $0.id == id }
+    }
+
+    func mark(_ id: String, favorite: Bool) {
+        if let index = recent.firstIndex(where: { $0.id == id }) { recent[index].channel.favorite = favorite }
+        if let index = neighbours?.items.firstIndex(where: { $0.id == id }) { neighbours?.items[index].channel.favorite = favorite }
+        known[id]?.channel.favorite = favorite
+    }
+
+    /// The next one takes its place at the end of the row.
+    func removeRecent(_ id: String, store: LiveTVStore) {
+        LiveTVRecentStore().remove(id)
+        recent.removeAll { $0.id == id }
+        readFor = nil
+        refresh(for: store.stream.channel, store: store)
     }
 
     /// The part of `items` around `id`, and whether more come before it.
