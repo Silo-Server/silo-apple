@@ -7,7 +7,7 @@ final class LegalNoticesTests: XCTestCase {
     func testStampedReleaseArchiveIsTheSourceLink() {
         // Single-platform tags such as v1.4.0+ios arrive percent-encoded.
         for tag in ["v1.0.0", "v1.4.0%2Bios"] {
-            let archive = "https://github.com/Silo-Server/silo-apple/releases/download/\(tag)/"
+            let archive = "https://github.com/threadalus/Auger-tvOS/releases/download/\(tag)/"
                 + "Silo-source-\(String(repeating: "a", count: 40)).tar.gz"
 
             XCTAssertEqual(SiloLegalLinks.sourceURL(stamped: archive).absoluteString, archive)

@@ -277,8 +277,7 @@ final class WatchPartyAPITests: XCTestCase {
                       "silo://watch-party?server=https://example.test?x=1&token=a",
                       "silo://watch-party?server=file:///srv&token=a", "silo://watch-party?server=example.test&token=a",
                       "silo://watch-party/other?server=https://example.test&token=a",
-                      "silo://invite?server=https://example.test&token=a",
-                      "continuum://watch-party?server=https://example.test&token=a"] {
+                      "silo://invite?server=https://example.test&token=a"] {
             XCTAssertNil(WatchPartyInvitation(url: URL(string: value)!), value)
         }
     }

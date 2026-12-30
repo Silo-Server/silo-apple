@@ -12,7 +12,7 @@ struct WatchPartyInvitation: Equatable, Sendable {
     let joinToken: String
 
     init?(url: URL) {
-        if url.scheme?.lowercased() == SiloURLScheme.current {
+        if SiloURLScheme.isAppURL(url) {
             self.init(appURL: url)
         } else {
             self.init(webURL: url)
