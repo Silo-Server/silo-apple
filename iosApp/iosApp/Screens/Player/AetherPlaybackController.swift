@@ -246,6 +246,15 @@ final class AetherPlaybackController {
         return primaryEmbedded || engine.isSecondarySubtitleActive
     }
 
+    /// The engine reads the file again for these at the start and at each
+    /// seek, whatever its reach ahead.
+    var showsEmbeddedPictureSubtitle: Bool {
+        engine.subtitleTracks.contains {
+            ($0.id == engine.activeSubtitleTrackIndex || $0.id == engine.activeSecondarySubtitleTrackIndex)
+                && !$0.isExternal && SubtitleCodecClassifier.isBitmap($0.codec)
+        }
+    }
+
     /// The native route's AVPlayer transport; nil on the software route or
     /// without a player.
     var nativeTransport: NativeTransport? {

@@ -721,6 +721,124 @@ final class PlaybackNetworkQualityTests: XCTestCase {
         XCTAssertEqual(controller.sessionTier, .metered)
     }
 
+    /// While the player plays what it has, the change is asked for again and
+    /// again, and made once the player lets it.
+    func testAHeldChangeIsMadeOnceTheBufferRunsLow() async throws {
+        let (controller, player) = makeController()
+        var ended = 0
+        controller.onHoldEnded = { ended += 1 }
+        controller.sessionStarted(tier: .unmetered, keepsViewerPick: false)
+        player.outcomes = [.held, .held]
+
+        player.tier = .metered
+        controller.checkConnection()
+        XCTAssertEqual(controller.sessionTier, .unmetered)
+        XCTAssertEqual(ended, 0)
+
+        try await waitUntil("the change is made") { controller.sessionTier == .metered }
+        XCTAssertEqual(player.replans, [cellularPair, cellularPair, cellularPair])
+        XCTAssertEqual(ended, 1)
+    }
+
+    /// The way back drops a held change without waiting. A third connection
+    /// has to hold like any other.
+    func testAHeldChangeIsDroppedWhenItsReasonGoes() {
+        let ways: [(name: String, happens: (PlaybackNetworkQualityController, FakePlayer) -> Void)] = [
+            ("the old connection returns", { $1.tier = .unmetered; $0.connectionDidChange() }),
+            ("the viewer picks a quality", { controller, _ in controller.viewerDidPickQuality() }),
+            ("the viewer picks Auto", { controller, _ in controller.viewerDidPickAuto(tier: .metered) }),
+            ("a Watch Party or the end", { controller, _ in controller.stop() }),
+        ]
+        for way in ways {
+            let (controller, player) = makeController(debounce: .seconds(30))
+            var ended = 0
+            controller.onHoldEnded = { ended += 1 }
+            controller.sessionStarted(tier: .unmetered, keepsViewerPick: false)
+            player.outcomes = [.held]
+            player.tier = .metered
+            controller.checkConnection()
+            XCTAssertTrue(controller.hasPendingCheck, way.name)
+
+            way.happens(controller, player)
+            XCTAssertEqual(ended, 1, way.name)
+            XCTAssertFalse(controller.hasPendingCheck, way.name)
+            XCTAssertEqual(player.replans, [cellularPair], way.name)
+        }
+
+        let (controller, player) = makeController(debounce: .seconds(30))
+        defer { controller.stop() }
+        controller.sessionStarted(tier: .metered, keepsViewerPick: false)
+        player.outcomes = [.held]
+        player.tier = .lowData
+        controller.checkConnection()
+        player.tier = .unmetered
+        controller.connectionDidChange()
+        XCTAssertEqual(player.replans, [lowDataPair], "Wi-Fi for a moment reloads nothing")
+        XCTAssertTrue(controller.hasPendingCheck)
+    }
+
+    /// A third connection has yet to last, but the buffer runs low meanwhile.
+    func testAHeldChangeIsMadeOnTimeWhileANewerConnectionSettles() async throws {
+        for outcome in [PlaybackNetworkQualityController.ReplanOutcome.issued, .kept] {
+            let (controller, player) = makeController(debounce: .seconds(30))
+            defer { controller.stop() }
+            controller.sessionStarted(tier: .unmetered, keepsViewerPick: false)
+            player.outcomes = [.held, outcome]
+            player.tier = .metered
+            controller.checkConnection()
+            player.tier = .lowData
+            controller.connectionDidChange()
+
+            try await waitUntil("the held change is made") { player.replans.count == 2 }
+            XCTAssertEqual(player.replans, [cellularPair, cellularPair], "not the one that has yet to last")
+            XCTAssertEqual(controller.sessionTier, .metered)
+            XCTAssertTrue(controller.hasPendingCheck, "the newer one is followed if it lasts")
+        }
+    }
+
+    /// The settings can change during a wait, so that it has nothing to wait
+    /// for. A newer connection that has yet to last is followed all the same.
+    func testANewerConnectionIsFollowedWhenAWaitHasNothingLeftToChange() async throws {
+        let (controller, player) = makeController(debounce: .seconds(30))
+        defer { controller.stop() }
+        controller.sessionStarted(tier: .unmetered, keepsViewerPick: false)
+        player.outcomes = [.held]
+        player.tier = .metered
+        controller.checkConnection()
+        player.tier = .lowData
+        controller.connectionDidChange()
+
+        // The next check of the wait finds out, and no other is scheduled.
+        player.pairs[.metered] = mainPair
+        try await waitUntil("the wait ends") { !controller.isHeld }
+        XCTAssertEqual(player.replans, [cellularPair])
+        XCTAssertTrue(controller.hasPendingCheck)
+    }
+
+    func testAWaitEndsWithTheBufferItBeganWith() {
+        let hold = PlaybackConnectionHold(bufferedEnd: 600)
+        XCTAssertTrue(hold.lasts(playhead: 100, bufferedEnd: 600))
+        XCTAssertTrue(hold.lasts(playhead: 580, bufferedEnd: 600))
+        XCTAssertFalse(hold.lasts(playhead: 581, bufferedEnd: 600))
+        XCTAssertFalse(hold.lasts(playhead: 578, bufferedEnd: 596), "less is left than when it began")
+        XCTAssertFalse(hold.lasts(playhead: 581, bufferedEnd: 900), "a refilled buffer does not prolong it")
+        XCTAssertFalse(hold.lasts(playhead: 700, bufferedEnd: 730), "a seek past it")
+        XCTAssertTrue(hold.lasts(playhead: 50, bufferedEnd: 596), "a seek back within it")
+        XCTAssertFalse(hold.lasts(playhead: 10, bufferedEnd: 40), "a seek back out of it")
+        XCTAssertFalse(PlaybackConnectionHold(bufferedEnd: 15).lasts(playhead: 0, bufferedEnd: 15), "too little to wait for")
+    }
+
+    func testOnlyAPairThatAllowsNoMoreCountsAsLower() {
+        XCTAssertTrue(cellularPair.isWithin(.auto))
+        XCTAssertTrue(lowDataPair.isWithin(cellularPair))
+        XCTAssertFalse(cellularPair.isWithin(lowDataPair))
+        XCTAssertFalse(AppleQualityAxes.auto.isWithin(cellularPair))
+        let small = AppleQualityAxes(resolution: "720p", bitrateKbps: 8_000), sharp = AppleQualityAxes(resolution: "1080p", bitrateKbps: 2_000)
+        XCTAssertFalse(small.isWithin(sharp))
+        XCTAssertFalse(sharp.isWithin(small))
+        XCTAssertTrue(AppleQualityAxes(resolution: "720p", bitrateKbps: 0).isWithin(AppleQualityAxes(resolution: "1080p", bitrateKbps: nil)))
+    }
+
     func testWithNoSessionNothingIsReplanned() {
         let (controller, player) = makeController()
         player.tier = .metered

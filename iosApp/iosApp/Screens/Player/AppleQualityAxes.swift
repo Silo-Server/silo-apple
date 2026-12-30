@@ -62,6 +62,17 @@ struct AppleQualityAxes: Equatable {
         return Int(resolution.dropLast()).map { height <= $0 } ?? false
     }
 
+    /// Whether these axes allow nothing `other` does not, so that moving
+    /// from `other` to them cannot raise the quality.
+    func isWithin(_ other: AppleQualityAxes) -> Bool {
+        func limits(_ axes: AppleQualityAxes) -> (height: Int, kbps: Int) {
+            let resolution = SiloQualityPresets.normalizeResolution(axes.resolution)
+            return (Int(resolution.dropLast()) ?? .max, axes.bitrateKbps.flatMap { $0 > 0 ? $0 : nil } ?? .max)
+        }
+        let (own, others) = (limits(self), limits(other))
+        return own.height <= others.height && own.kbps <= others.kbps
+    }
+
     /// Contract enum members this client writes, most to least constrained.
     static let resolutionMembers = ["auto", "480p", "720p", "1080p", "2160p"]
 
