@@ -2,7 +2,7 @@
 // defaults in `Silo.xcconfig`, `SiloTV.xcconfig`, `SiloMac.xcconfig`,
 // `SiloTVTopShelf.xcconfig`, and `SiloNotificationService.xcconfig`. Use
 // this when you don't have access to the Silo Media L.L.C Apple Developer
-// team that owns `org.siloserver.silo` and the `group.org.siloserver.silo`
+// team that owns `com.metisary.auger` and the `group.com.metisary.auger`
 // App Group.
 //
 // Every target xcconfig ends with `#include? "Local.xcconfig"`, so any
@@ -24,10 +24,10 @@
 // the defaults; the three app targets may share an ID (iOS, tvOS, and
 // macOS apps are allowed to), but Top Shelf must be distinct.
 //
-// SILO_IOS_BUNDLE_ID      = com.example.silo
-// SILO_TV_BUNDLE_ID       = com.example.silo
-// SILO_MAC_BUNDLE_ID      = com.example.silo
-// SILO_TOPSHELF_BUNDLE_ID = com.example.silo.topshelf
+// SILO_IOS_BUNDLE_ID      = com.example.auger
+// SILO_TV_BUNDLE_ID       = com.example.auger
+// SILO_MAC_BUNDLE_ID      = com.example.auger
+// SILO_TOPSHELF_BUNDLE_ID = com.example.auger.topshelf
 //
 // The Notification Service and Downloads Live Activity extensions are
 // embedded in the iOS app, so their bundle IDs must be prefixed by

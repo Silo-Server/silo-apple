@@ -66,7 +66,7 @@ struct SiloApp: App {
         #if os(macOS)
         // Single main window: macOS restores at most one instance, preventing
         // duplicate shells from sharing `macRouter` and `MacWindowPlacement`.
-        Window("Silo", id: Self.macMainWindowID) {
+        Window("Auger", id: Self.macMainWindowID) {
             rootContent
                 .onOpenURL { url in
                     // The browser sign-in's app redirect is never a deep

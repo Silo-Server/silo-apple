@@ -7,7 +7,7 @@
 // `SILO_TOPSHELF_ENTITLEMENTS` lets Local.xcconfig swap values
 // without touching the other targets' xcconfigs.
 
-SILO_TOPSHELF_BUNDLE_ID = org.siloserver.silo.topshelf
+SILO_TOPSHELF_BUNDLE_ID = com.metisary.auger.topshelf
 SILO_TOPSHELF_ENTITLEMENTS = TopShelf/TopShelf.entitlements
 SILO_USER_INDEPENDENT_KEYCHAIN = YES
 

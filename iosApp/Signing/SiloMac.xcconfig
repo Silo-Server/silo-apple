@@ -10,7 +10,7 @@
 // allows incoming connections because AetherEngine serves HLS to AVPlayer
 // from a loopback listener.
 
-SILO_MAC_BUNDLE_ID = org.siloserver.silo
+SILO_MAC_BUNDLE_ID = com.metisary.auger
 SILO_MAC_ENTITLEMENTS = SiloMac.entitlements
 
 PRODUCT_BUNDLE_IDENTIFIER = $(SILO_MAC_BUNDLE_ID)

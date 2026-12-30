@@ -12,8 +12,8 @@ Check [coordination requirements](CONTRIBUTING.md#before-you-start) for
 shared contracts and large refactors.
 
 Edit `iosApp/project.yml` and run `cd iosApp && xcodegen generate` after
-target, source layout or signing changes. Preserve bundle IDs and keychain
-groups. Keep local signing overrides, keys, team identifiers and Match
+target, source layout or signing changes. This fork uses its own bundle IDs and keychain
+groups, which must agree across app and Top Shelf. Keep local signing overrides, keys, team identifiers and Match
 URLs out of git.
 
 On a Mac, follow the [Xcode instructions](CONTRIBUTING.md#validate-your-change).
