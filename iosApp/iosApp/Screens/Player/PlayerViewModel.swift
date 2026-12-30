@@ -3243,6 +3243,9 @@ class PlayerViewModel {
             // offers Play. Its first picture is often black.
             showControls = liveChannelWaitsForPlay
             hasStartedPlayback = true
+            #if os(tvOS)
+            readyChapterPictures()
+            #endif
         }
         if let play = liveChannelPlay {
             liveChannelSession?.playerStarted(playKey: play.playKey)
@@ -7246,6 +7249,9 @@ class PlayerViewModel {
         livePrimarySubtitleCues = []
         liveSecondarySubtitleCues = []
         chapters = []
+        #if os(tvOS)
+        chapterPicturesTask?.cancel()
+        #endif
         fileMarkers = .empty
         markerReconcileTask?.cancel()
         markerReconcileTask = nil
@@ -9849,6 +9855,9 @@ class PlayerViewModel {
         seekTargetTime = shownTarget
         currentTime = shownTarget
         publishBufferedAhead()
+        #if os(tvOS)
+        readyChapterPictures()
+        #endif
         sourceWatch.seekCommitted(to: clampedTarget)
         scrubPreviewTime = shownTarget
         isScrubbing = false
@@ -10075,7 +10084,37 @@ class PlayerViewModel {
         guard !fresh.isEmpty, fresh.contains(where: { $0.thumbnailUrl != nil }) else { return }
         serverProvidedChapters = fresh
         chapters = PlayerChapterInfo.adding(picturesOf: fresh, to: chapters)
+        #if os(tvOS)
+        readyChapterPictures()
+        #endif
     }
+
+    #if os(tvOS)
+    /// The chapters a row opened now would show: the current one second from
+    /// the left, and those after it.
+    nonisolated static func chaptersOnScreen(around current: Int, count: Int) -> Range<Int> {
+        let first = max(0, min(current - 1, count - 1))
+        return first..<min(count, first + 8)
+    }
+
+    /// Has the pictures of those chapters ready, so the row doesn't fill in
+    /// before the viewer's eyes. Waits until the film plays and skips are over.
+    private func readyChapterPictures() {
+        chapterPicturesTask?.cancel()
+        guard hasStartedPlayback, chapters.contains(where: { $0.thumbnailUrl != nil }) else { return }
+        chapterPicturesTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard let self, !Task.isCancelled, !self.chapters.isEmpty else { return }
+            let current = self.chapters.lastIndex { $0.time <= self.currentTime } ?? 0
+            let urls = self.chapters[Self.chaptersOnScreen(around: current, count: self.chapters.count)].compactMap(\.thumbnailUrl)
+            for url in urls.compactMap(URL.init(string:)) {
+                guard !Task.isCancelled else { return }
+                await TVPlayerPictureCell.ready(url)
+            }
+        }
+    }
+    @ObservationIgnored private var chapterPicturesTask: Task<Void, Never>?
+    #endif
 
     /// Before the chapters come on screen. An address is good for 15 minutes.
     func renewChapterPictures() {
@@ -11991,6 +12030,9 @@ class PlayerViewModel {
             )
             serverProvidedChapters[index].thumbnailThumbhash = payload.thumbhash
             chapters = PlayerChapterInfo.adding(picturesOf: serverProvidedChapters, to: chapters)
+            #if os(tvOS)
+            readyChapterPictures()
+            #endif
         case .subtitleTimingChanged:
             guard let payload = PlaybackRealtimeSubtitleTimingChangedPayload(payload: event.payload) else {
                 Self.logger.warning("[CMP-SUB] ignored malformed subtitle_timing_changed event")

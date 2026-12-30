@@ -1,4 +1,5 @@
 #if os(tvOS)
+import Nuke
 import SwiftUI
 import UIKit
 
@@ -322,6 +323,14 @@ final class TVPlayerTextCell: TVPlayerPlainCell {
 final class TVPlayerPictureCell: TVPlayerCell {
     static let size = CGSize(width: 300, height: 274)
     private static let picture = CGSize(width: 300, height: 169)
+
+    /// Loads a picture as the card draws it, for a card that comes later.
+    static func ready(_ url: URL) async {
+        guard let request = PosterImageCache.displayRequest(
+            url: url, pointSize: picture, scale: PosterImageCache.displayScale, priority: .low
+        ), !ImagePipeline.shared.cache.containsCachedImage(for: request, caches: .memory) else { return }
+        _ = try? await ImagePipeline.shared.image(for: request)
+    }
     private let artwork = TVPlayerHosted(), ring = UIView()
     private let badge = UILabel(20, .semibold, monospacedDigits: true), plate = UIView()
     private let title = TVPlayerTitle(24, lines: 2), caption = UILabel(21, .regular)

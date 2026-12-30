@@ -189,6 +189,13 @@ final class TVPlayerRowsTests: XCTestCase {
         XCTAssertEqual(PlayerViewModel.bufferedAhead(of: 20, before: 100, end: 160), 0, "Long before it")
     }
 
+    func testThePicturesReadyAreThoseTheRowOpensWith() {
+        XCTAssertEqual(PlayerViewModel.chaptersOnScreen(around: 10, count: 30), 9..<17)
+        XCTAssertEqual(PlayerViewModel.chaptersOnScreen(around: 0, count: 30), 0..<8)
+        XCTAssertEqual(PlayerViewModel.chaptersOnScreen(around: 29, count: 30), 28..<30)
+        XCTAssertEqual(PlayerViewModel.chaptersOnScreen(around: 0, count: 1), 0..<1)
+    }
+
     func testTheAnnouncedPictureOfAChapterIsRead() throws {
         let json = """
         { "type": "event", "session_id": "s", "name": "chapter_thumbnail_ready",
