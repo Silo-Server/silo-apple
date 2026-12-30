@@ -644,6 +644,40 @@ final class SettingsRedesignTests: XCTestCase {
         XCTAssertEqual(edgeIds, ["0", "1", "2", "3", "4", "5"])
     }
 
+    #if os(iOS)
+    /// Issue #1380: the card named the server by its host.
+    func testAccountCardNamesTheActiveServerAsOtherScreensDo() async {
+        // The host app's launch work removes servers without an account.
+        _ = await SessionBootstrap.shared.localResolution(applyingAwayTimeout: false)
+        let registry = ServerRegistry.shared
+        let prior = registry.activeServerId
+        let id = UUID().uuidString.lowercased()
+        let named = "card-named-\(id)", unnamed = "card-unnamed-\(id)"
+        addTeardownBlock { @MainActor in
+            if let prior, registry.entry(with: prior) != nil { _ = await registry.switchTo(serverId: prior) }
+            for server in [named, unnamed] { _ = await registry.remove(serverId: server) }
+        }
+        registry.addOrUpdate(ServerEntry(
+            id: named, url: "https://named-\(id).example:8443", fetchedName: "Home", lastUsedAt: Date()))
+        registry.addOrUpdate(ServerEntry(
+            id: unnamed, url: "https://unnamed-\(id).example:8443", fetchedName: nil, lastUsedAt: Date()))
+        let settings = SettingsViewModel()
+
+        let switchedToNamed = await registry.switchTo(serverId: named)
+        XCTAssertTrue(switchedToNamed)
+        settings.activeProfile = nil
+        settings.userInfo = nil
+        XCTAssertEqual(settings.accountSubtitleLine, "Home")
+
+        registry.updateFetchedName(for: named, fetchedName: "Cabin")
+        XCTAssertEqual(settings.accountSubtitleLine, "Cabin", "a renamed server")
+
+        let switchedToUnnamed = await registry.switchTo(serverId: unnamed)
+        XCTAssertTrue(switchedToUnnamed)
+        XCTAssertEqual(settings.accountSubtitleLine, "unnamed-\(id).example", "no name to show")
+    }
+    #endif
+
     func testWatchPartyDefaultsToOn() throws {
         let suiteName = "redesign-defaults-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
