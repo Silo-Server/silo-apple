@@ -1,5 +1,4 @@
 #if os(tvOS)
-import AetherEngine
 import OSLog
 import QuartzCore
 
@@ -28,13 +27,31 @@ final class TVControlsTiming: NSObject {
         return question()
     }
 
-    /// Every other playback writes the video past the system's file cache, to
-    /// compare the two in the log.
+    /// Marks a new playback in the log, to compare what the app writes to
+    /// storage with the video it saved (the engine's memprobe lines).
     func playbackLoads() {
-        let plays = UserDefaults.standard.integer(forKey: "trialPlays") + 1
-        UserDefaults.standard.set(plays, forKey: "trialPlays")
-        SegmentFileCaching.bypassesFileCache = plays.isMultiple(of: 2)
-        logger.notice("[ControlsTiming] playback \(plays, privacy: .public) \(plays.isMultiple(of: 2) ? "NEW: keeps video out of memory" : "OLD: as before", privacy: .public)")
+        report?.cancel()
+        let before = Self.written()
+        logger.notice("[ControlsTiming] playback starts, app wrote \(before >> 20, privacy: .public) MB so far")
+        report = Task { [logger] in
+            for step in 1...40 {
+                try? await Task.sleep(for: .seconds(30))
+                guard !Task.isCancelled else { return }
+                logger.notice("[ControlsTiming] after \(step * 30, privacy: .public) s: wrote \((Self.written() - before) >> 20, privacy: .public) MB to storage")
+            }
+        }
+    }
+    private var report: Task<Void, Never>?
+
+    /// Bytes this app had written to storage since it started, as the system counts them.
+    private static func written() -> UInt64 {
+        typealias Ask = @convention(c) (Int32, Int32, UnsafeMutableRawPointer) -> Int32
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "proc_pid_rusage") else { return 0 }
+        // rusage_info_v2: a 16 byte id, then 64 bit counters. Bytes read and
+        // written are the 17th and 18th of them.
+        var words = [UInt64](repeating: 0, count: 64)
+        let result = words.withUnsafeMutableBytes { unsafeBitCast(symbol, to: Ask.self)(getpid(), 2, $0.baseAddress!) }
+        return result == 0 ? words[2 + 17] : 0
     }
 
     /// Pages the app had to read back from storage so far.
