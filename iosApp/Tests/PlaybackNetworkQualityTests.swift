@@ -796,6 +796,25 @@ final class PlaybackNetworkQualityTests: XCTestCase {
         }
     }
 
+    /// The settings can change during a wait, so that it has nothing to wait
+    /// for. A newer connection that has yet to last is followed all the same.
+    func testANewerConnectionIsFollowedWhenAWaitHasNothingLeftToChange() async throws {
+        let (controller, player) = makeController(debounce: .seconds(30))
+        defer { controller.stop() }
+        controller.sessionStarted(tier: .unmetered, keepsViewerPick: false)
+        player.outcomes = [.held]
+        player.tier = .metered
+        controller.checkConnection()
+        player.tier = .lowData
+        controller.connectionDidChange()
+
+        // The next check of the wait finds out, and no other is scheduled.
+        player.pairs[.metered] = mainPair
+        try await waitUntil("the wait ends") { !controller.isHeld }
+        XCTAssertEqual(player.replans, [cellularPair])
+        XCTAssertTrue(controller.hasPendingCheck)
+    }
+
     func testAWaitEndsWithTheBufferItBeganWith() {
         let hold = PlaybackConnectionHold(bufferedEnd: 600)
         XCTAssertTrue(hold.lasts(playhead: 100, bufferedEnd: 600))

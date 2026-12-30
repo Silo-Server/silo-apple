@@ -235,8 +235,10 @@ final class PlaybackNetworkQualityController {
     /// The change held back now, for a replan that goes out for another
     /// reason and can carry it (``heldChangeWentOut(for:)``).
     var heldChange: (tier: PlaybackNetworkTier, axes: AppleQualityAxes)? {
-        guard held != nil, let sessionTier, pair(dueTier) != pair(sessionTier) else { return nil }
-        return (dueTier, pair(dueTier))
+        // Read once: a newer connection can count from one read to the next.
+        let tier = dueTier
+        guard held != nil, let sessionTier, pair(tier) != pair(sessionTier) else { return nil }
+        return (tier, pair(tier))
     }
 
     /// The connection to follow now: the one whose change is held back, until
@@ -384,14 +386,14 @@ final class PlaybackNetworkQualityController {
             held = nil
             return
         }
-        let target = pair(nextTier)
+        let target = pair(nextTier), newerCountsAt = held?.newerCountsAt ?? .now
         guard target != pair(current) else {
             // Both tiers ask for the same thing; nothing to reload.
             held = nil
             sessionTier = nextTier
+            followNewerConnection(than: nextTier, at: newerCountsAt)
             return
         }
-        let newerCountsAt = held?.newerCountsAt ?? .now
         switch replan(target) {
         case .issued:
             heldChangeWentOut(for: nextTier)
