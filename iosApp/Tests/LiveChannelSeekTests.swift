@@ -100,7 +100,7 @@ final class LiveChannelSeekTests: XCTestCase {
         player.skipForward(30)
         assertAtLivePoint(player.scrubPreviewTime)
         // Past the skip's debounce, where the seek is committed.
-        try await Task.sleep(for: .milliseconds(400))
+        try await Task.sleep(for: PlayerViewModel.skipDebounce + .milliseconds(200))
         assertAtLivePoint(player.currentTime)
     }
 

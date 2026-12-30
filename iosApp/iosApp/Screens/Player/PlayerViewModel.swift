@@ -1742,10 +1742,16 @@ class PlayerViewModel {
     private var nextUpCountdownTask: Task<Void, Never>?
     /// The first tap seeks at once. Taps that follow it closely are a burst:
     /// each updates the preview and resets this timer, and a seek fires after
-    /// `skipDebounceNanos` of quiet. Quick taps therefore cost two seeks
+    /// ``skipDebounce`` of quiet. Quick taps therefore cost two seeks
     /// however many there are; slower ones land as they go.
     private var skipDebounceTask: Task<Void, Never>?
-    private let skipDebounceNanos: UInt64 = 200_000_000 // 200ms
+    #if os(tvOS)
+    /// Clicks on the remote come slower than taps. A wait too short split one
+    /// run of them, and the picture stopped in between.
+    static let skipDebounce: Duration = .milliseconds(350)
+    #else
+    static let skipDebounce: Duration = .milliseconds(200)
+    #endif
     private var lastSkipAt: ContinuousClock.Instant?
 
     /// Drives the repeating preview advance while a seek session is
@@ -9705,7 +9711,7 @@ class PlayerViewModel {
         if trackpadScrub.ownsScrub { return }
         #endif
         skipDebounceTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: self?.skipDebounceNanos ?? 200_000_000)
+            try? await Task.sleep(for: Self.skipDebounce)
             guard !Task.isCancelled, let self else { return }
             Self.logger.info(
                 "[CMP-SEEK] skip debounce commit target=\(self.scrubPreviewTime, privacy: .public) current=\(self.currentTime, privacy: .public)"

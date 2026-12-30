@@ -59,8 +59,8 @@ final class SkipScrubPreviewTests: XCTestCase {
         player.skipForward(10)
         player.beginScrub(fraction: 0.5)
         XCTAssertTrue(player.showsScrubPreview)
-        // Past the skip's 200 ms debounce.
-        try await Task.sleep(nanoseconds: 400_000_000)
+        // Past the skip's debounce.
+        try await Task.sleep(for: PlayerViewModel.skipDebounce + .milliseconds(200))
         XCTAssertTrue(player.isScrubbing)
         XCTAssertEqual(player.scrubPreviewTime, player.duration * 0.5)
     }
