@@ -2360,6 +2360,27 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         }
     }
 
+    /// Subtitles can also open before the overview gets to its own read.
+    func testTheOverviewWaitsForTheReadSubtitlesStarted() async {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .string("nl"), mode: "off")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        var overview: Task<Void, Never>?
+        var readsMeanwhile = 0
+        transport.duringNextRead = {
+            transport.effective = Self.subtitleRows(language: .string("nl"), mode: "auto")
+            let reads = transport.effectiveCalls().count
+            overview = Task { await editor.load() }
+            for _ in 0..<20 { await Task.yield() }
+            readsMeanwhile = transport.effectiveCalls().count - reads
+        }
+        await editor.loadIfNeeded()
+        await overview?.value
+        XCTAssertEqual(readsMeanwhile, 0)
+        XCTAssertEqual(editor.subtitleMode, "auto", "the newer answer stays")
+        XCTAssertTrue(editor.usesSubtitleLanguage)
+    }
+
     /// Reopening while the cleanup runs must not change what a refusal goes back to.
     func testReopeningDuringTheCleanupKeepsTheSavedBehaviorForARefusal() async {
         let transport = FakeProfileSettingsTransport()

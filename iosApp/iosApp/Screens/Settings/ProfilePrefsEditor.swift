@@ -50,7 +50,7 @@ final class ProfilePrefsEditor {
     }
     /// Whether every value here was read for the bound profile.
     @ObservationIgnored private var isLoaded = false
-    @ObservationIgnored private var latestLoad: Task<Void, Never>?
+    @ObservationIgnored private var runningLoad: Task<Void, Never>?
     private(set) var subtitleMode: String = SubtitleMode.auto.rawValue
     /// Stored as "on" / "off" so it can share the picker plumbing on tvOS.
     private(set) var showForcedSubtitles: String = "on"
@@ -299,6 +299,8 @@ final class ProfilePrefsEditor {
             serverValues.subtitleFallbackLanguage = nil
             offersSubtitleFallbackLanguage = false
             isLoaded = false
+            // Its answer is for the other profile, so nothing here waits for it.
+            runningLoad = nil
         }
         boundProfileId = next
         boundOwner = owner
@@ -308,21 +310,26 @@ final class ProfilePrefsEditor {
 
     /// Opening Subtitles on iPhone cancels the overview's `load()`, which
     /// would leave its controls unread. On iPad and Mac that one keeps running.
-    /// This waits for it to end, because two reads at once could finish out of
-    /// order and show the older answer.
     @MainActor
     func loadIfNeeded() async {
-        var ended: Task<Void, Never>?
-        while let running = latestLoad, running != ended {
+        await waitForRunningLoad()
+        if !isLoaded { await load() }
+    }
+
+    /// Two reads at once could finish out of order and show the older answer.
+    @MainActor
+    private func waitForRunningLoad() async {
+        while let running = runningLoad {
             await running.value
-            ended = running
+            if runningLoad == running { runningLoad = nil }
         }
-        if !isLoaded, !Task.isCancelled { await load() }
     }
 
     /// Read the profile preferences from the effective endpoint.
     @MainActor
     func load() async {
+        await waitForRunningLoad()
+        guard !Task.isCancelled else { return }
         let owner = boundOwner
         let profileId = boundProfileId
         let generations = editGenerations
@@ -348,12 +355,13 @@ final class ProfilePrefsEditor {
                 // snapping every control back to a default the profile never chose.
             }
         }
-        latestLoad = read
+        runningLoad = read
         await withTaskCancellationHandler {
             await read.value
         } onCancel: {
             read.cancel()
         }
+        if runningLoad == read { runningLoad = nil }
     }
 
     @MainActor
