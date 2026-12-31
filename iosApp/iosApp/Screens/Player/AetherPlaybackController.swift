@@ -213,8 +213,9 @@ final class AetherPlaybackController {
     /// load.
     private(set) var upstreamBytesFetched: Int64?
     /// How long that reader has waited on a full buffer in this load, from the
-    /// same telemetry. Nil where the engine does not say, and where no film
-    /// plays from memory: there the seconds ahead show a full buffer.
+    /// same telemetry, for films from memory and from storage. Nil where the
+    /// engine does not say, and outside Apple TV, where no film plays from
+    /// memory: there the seconds ahead show a full buffer.
     private(set) var upstreamFullWaitSeconds: Double?
     /// On server HLS, the engine relay's running totals of the media bytes it
     /// received from the origin and of the time they spent arriving, each

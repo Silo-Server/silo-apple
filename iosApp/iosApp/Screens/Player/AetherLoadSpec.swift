@@ -769,7 +769,9 @@ enum MemoryBufferPolicy {
         let maximumKbps: Int
     }
 
-    /// The default skip of 30 seconds, and 10 to play on from.
+    /// The default skip of 30 seconds, and 10 to play on from. The engine
+    /// counts the file's own bytes, so those 10 also take what converted sound
+    /// adds: 3.5 Mbit/s where lossy DTS becomes FLAC.
     static let skipSeconds = 40.0
 
     /// An Apple TV up to 3.5 GB was shut down once after 460 MB of video.
