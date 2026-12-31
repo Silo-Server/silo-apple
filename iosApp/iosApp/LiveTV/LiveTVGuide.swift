@@ -130,6 +130,8 @@ struct LiveTVGuideWindow: Equatable, Sendable {
     /// Where these rows begin in the list, as ``LiveTVOnNow/startOffset``.
     var startOffset = 0
     var hasMoreChannels = false
+    /// How many channels the whole list has, when the server said.
+    var totalChannels: Int? = nil
     var rows: [LiveTVGuideChannelRow]
     var start: Date
     var end: Date
@@ -303,6 +305,7 @@ enum LiveTVGuideLoader {
         var passStart = request.start
         var hasMoreChannels = false
         var startOffset = 0
+        var totalChannels: Int?
         var searchPartial = false
 
         var pass = 0
@@ -336,6 +339,7 @@ enum LiveTVGuideLoader {
                     serverTime = page.serverTime
                     receivedAt = now()
                     startOffset = page.position?.offset ?? request.listing?.offset ?? 0
+                    totalChannels = page.position?.total
                 }
                 if page.searchPartial == true { searchPartial = true }
                 lineupRevision = page.lineupRevision
@@ -380,7 +384,7 @@ enum LiveTVGuideLoader {
         }
 
         return LiveTVGuideWindow(
-            startOffset: startOffset, hasMoreChannels: hasMoreChannels, rows: order.compactMap { rows[$0] },
+            startOffset: startOffset, hasMoreChannels: hasMoreChannels, totalChannels: totalChannels, rows: order.compactMap { rows[$0] },
             start: request.start,
             end: request.end,
             lineupRevision: lineupRevision,
