@@ -905690,7 +905690,7 @@
         "sl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Izberite želeni jezik podnapisov. Brez njega podnapisi niso prikazani."
+            "value" : "Izberite prednostni jezik podnapisov. Brez njega podnapisi niso prikazani."
           }
         },
         "sv" : {

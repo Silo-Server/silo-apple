@@ -61,6 +61,48 @@ final class MarkerReconciliationTests: XCTestCase {
         XCTAssertTrue(reads.continuations.isEmpty)
     }
 
+    /// The server makes the pictures while the details are read. An answer
+    /// from before one of them must not take it away.
+    func testAPictureAnnouncedDuringAReadStays() async throws {
+        func file(_ pictures: [String?]) throws -> FileVersion {
+            let chapters = pictures.enumerated().map { index, url in
+                var chapter: [String: Any] = ["index": index, "title": "C", "start_seconds": index * 300, "end_seconds": (index + 1) * 300]
+                chapter["thumbnail_url"] = url
+                return chapter
+            }
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            return try decoder.decode(
+                FileVersion.self, from: JSONSerialization.data(withJSONObject: ["file_id": 43, "chapters": chapters])
+            )
+        }
+        let player = PlayerViewModel()
+        let reads = PendingReads()
+        player.markerDetailLoader = { _, _ in
+            try await withCheckedThrowingContinuation { reads.continuations.append($0) }
+        }
+        player.bindMarkerReconciliationForTesting(
+            sessionId: "session-1", detail: try detail(intro: nil, recap: nil), version: try version(intro: nil, recap: nil)
+        )
+        player.adoptReplannedVersion(try file([nil, nil]))
+        XCTAssertEqual(player.serverProvidedChapters.count, 2, "The other file's own chapters")
+
+        player.reconcileMarkersAfterRealtimeConnect()
+        try await waitForReads(reads, count: 1)
+        let json = """
+        { "type": "event", "session_id": "session-1", "name": "chapter_thumbnail_ready",
+          "payload": { "session_id": "session-1", "file_id": 43, "chapter_index": 1, "thumbnail_url": "https://example.com/1.jpg" } }
+        """
+        await player.handleRealtimeEvent(try JSONDecoder().decode(PlaybackRealtimeEventEnvelope.self, from: Data(json.utf8)))
+        reads.continuations[0].resume(returning: WatchDetail(
+            contentId: "episode-1", type: "episode", title: "Episode", year: nil, overview: nil,
+            versions: [try file(["https://example.com/0.jpg", nil])], subtitles: nil, intro: nil, credits: nil, userData: nil,
+            seriesId: nil, seriesTitle: nil, seasonNumber: nil, episodeNumber: nil, effectiveShowForcedSubtitles: nil
+        ))
+        try await waitUntil { player.serverProvidedChapters.first?.thumbnailUrl != nil }
+        XCTAssertEqual(player.serverProvidedChapters.map(\.thumbnailUrl), ["https://example.com/0.jpg", "https://example.com/1.jpg"])
+    }
+
     func testReplanToAnotherFileAdoptsThatFilesMarkers() throws {
         let player = PlayerViewModel()
         player.bindMarkerReconciliationForTesting(

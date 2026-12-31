@@ -34,12 +34,15 @@ final class SleepTimer {
     }
 
     /// Start or replace the timer. `minutes <= 0` cancels instead.
-    func start(minutes: Int) {
+    func start(minutes: Int) { start(seconds: minutes * 60) }
+
+    /// Also goes on with what another player's timer had left.
+    func start(seconds: Int) {
         cancel()
-        guard minutes > 0 else { return }
-        mode = .minutes(minutes)
+        guard seconds > 0 else { return }
+        mode = .minutes((seconds + 59) / 60)
         isActive = true
-        remainingSeconds = minutes * 60
+        remainingSeconds = seconds
 
         task = Task { [weak self] in
             while let self, self.isActive, self.remainingSeconds > 0 {

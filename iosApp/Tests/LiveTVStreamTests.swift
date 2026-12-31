@@ -632,6 +632,45 @@ final class LiveTVStreamTests: XCTestCase {
         store.reset()
     }
 
+    /// The player's list keeps a group that holds the channel further down, and
+    /// goes back to every channel around it, not to the top.
+    func testThePlayersListOpensOnAChannelFarDownAGroupAndWithoutOne() async throws {
+        let store = try await storeOnTheFirstPage()
+        defer { store.reset() }
+        store.setFilter(.all, group: "News")
+        store.openPlayerList(at: "52")
+        try await waitUntil { store.onNow?.item(for: "52") != nil }
+        XCTAssertEqual(store.listing.group, "News")
+
+        store.setKind(.sports)
+        try await waitUntil { store.onNow != nil }
+        store.openPlayerList(at: "52", filter: .all)
+        XCTAssertNil(store.channelBrowserItems(search: ""), "The first page must not show in between")
+        try await waitUntil { store.onNow?.item(for: "52") != nil }
+        XCTAssertNil(store.listing.group)
+        XCTAssertNil(store.listing.kind)
+    }
+
+    /// The list opens again in the search it was left in, and forgets it when
+    /// the player closes.
+    func testThePlayersListKeepsItsSearchUntilThePlayerCloses() async throws {
+        let store = try await storeOnTheFirstPage()
+        defer { store.reset() }
+        let live = LiveTVChannel(id: "52", name: "Channel 52")
+        store.stream.tune(live, store: store)
+        store.stream.listChoice = LiveTVListChoice(search: "chan")
+        store.openPlayerList(at: "52", search: "chan")
+        XCTAssertEqual(store.listing.search, LiveTVListing.terms("chan"))
+        XCTAssertNil(store.channelBrowserItems(search: ""), "The whole lineup must not show in between")
+
+        store.stream.tune(LiveTVChannel(id: "53", name: "Channel 53"), store: store)
+        XCTAssertEqual(store.stream.listChoice?.search, "chan", "Another channel is the same session")
+        store.stream.stop()
+        XCTAssertNil(store.stream.listChoice)
+        store.openPlayerList(at: "52")
+        XCTAssertTrue(store.listing.search.isEmpty)
+    }
+
     /// A channel the profile hid is in no list, so none is read again for it.
     func testAHiddenChannelLeavesTheListsAsTheyAre() async throws {
         let store = try await storeOnTheFirstPage()
@@ -1339,6 +1378,56 @@ final class LiveTVStreamTests: XCTestCase {
         XCTAssertLessThan(scrub.speed, -1)
         for _ in 0..<20 { scrub.changeSpeed(by: 1) }
         XCTAssertEqual(scrub.speed, PlayerViewModel.seekRates.last)
+    }
+
+    /// The player can still tell its old place while the first seek lands.
+    func testAQuickSecondClickCountsFromWhereTheFirstWent() async throws {
+        let stream = try await openedPlayer {}
+        defer { stream.reset() }
+        let player = try XCTUnwrap(stream.player as? ObedientPlayer)
+        stream.timeline = { _ in (1000, 100...1000) }
+        player.hasPicture = true
+        await pass(5)
+        let back = Double(SeekIntervalPreferences.shared.pair(for: .videoPlayer).backward)
+        let start = try XCTUnwrap(stream.rewind).position
+        let scrubber = LiveTVScrubber(stream: stream)
+        let now = ContinuousClock.now
+
+        scrubber.click(.left, at: now)
+        await pass(1)
+        XCTAssertEqual(try XCTUnwrap(stream.rewind).position, start, accuracy: 0.5, "Read again before the seek landed")
+        scrubber.click(.left, at: now.advanced(by: .milliseconds(100)))
+        XCTAssertEqual(try XCTUnwrap(scrubber.scrub).target, start - 2 * back, accuracy: 0.5)
+    }
+
+    func testQuickClicksMakeOneSeekAfterTheFirst() async throws {
+        let stream = try await openedPlayer {}
+        defer { stream.reset() }
+        let player = try XCTUnwrap(stream.player as? ObedientPlayer)
+        stream.timeline = { _ in (1000, 100...1000) }
+        player.hasPicture = true
+        await pass(5)
+        let back = Double(SeekIntervalPreferences.shared.pair(for: .videoPlayer).backward)
+        let start = try XCTUnwrap(stream.rewind).position
+        let scrubber = LiveTVScrubber(stream: stream)
+        let now = ContinuousClock.now
+
+        scrubber.click(.left, at: now)
+        XCTAssertNil(scrubber.scrub, "The first goes at once")
+        XCTAssertEqual(try XCTUnwrap(stream.rewind).position, start - back, accuracy: 0.5)
+
+        scrubber.click(.left, at: now.advanced(by: .milliseconds(100)))
+        scrubber.click(.left, at: now.advanced(by: .milliseconds(200)))
+        XCTAssertEqual(try XCTUnwrap(scrubber.scrub).target, start - 3 * back, accuracy: 0.5)
+        XCTAssertFalse(scrubber.waitsForSelect)
+        XCTAssertEqual(try XCTUnwrap(stream.rewind).position, start - back, accuracy: 0.5, "Not yet")
+        // The controls open before the wait is over.
+        scrubber.settle()
+        XCTAssertNil(scrubber.scrub)
+        XCTAssertEqual(try XCTUnwrap(stream.rewind).position, start - 3 * back, accuracy: 0.5)
+
+        scrubber.click(.left, at: now.advanced(by: .seconds(2)))
+        XCTAssertNil(scrubber.scrub, "A later one goes at once again")
     }
     #endif
 

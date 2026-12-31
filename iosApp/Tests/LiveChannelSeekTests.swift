@@ -100,7 +100,7 @@ final class LiveChannelSeekTests: XCTestCase {
         player.skipForward(30)
         assertAtLivePoint(player.scrubPreviewTime)
         // Past the skip's debounce, where the seek is committed.
-        try await Task.sleep(for: .milliseconds(400))
+        try await Task.sleep(for: PlayerViewModel.skipDebounce + .milliseconds(200))
         assertAtLivePoint(player.currentTime)
     }
 
@@ -443,56 +443,50 @@ final class LiveChannelSeekTests: XCTestCase {
         XCTAssertNil(TVChannelTimeline(PlayerViewModel(), at: received))
     }
 
-    func testScheduledMenusLeaveRoomForCaptionsAndKeepSingleStationActions() throws {
+    func testCaptionsRiseAboveTheControls() throws {
         let player = try channelPlayer()
         player.isLoading = false
         player.showControls = true
-        let transport = player.tvChannelSubtitleClearance()
+        let transport = player.tvSubtitleClearance()
         XCTAssertGreaterThan(transport, 0)
         XCTAssertTrue(TVPlayerTransportCluster.FocusTarget.channels.isAvailable(in: player))
-        XCTAssertTrue(TVPlayerTransportCluster.FocusTarget.guide.isAvailable(in: player))
-        // As Up on the picture: while the lineup is still being read, a step waits for it.
-        XCTAssertFalse(LiveTVStore.shared.lineupIsComplete)
-        XCTAssertTrue(TVPlayerTransportCluster.FocusTarget.channelUp.isAvailable(in: player))
-        XCTAssertFalse(TVPlayerTransportCluster.FocusTarget.channelUp.isAvailable(in: PlayerViewModel()))
         player.tvMenu = .playback
         player.isHUDPresented = true
-        XCTAssertGreaterThan(player.tvChannelSubtitleTrailingClearance, 0)
+        XCTAssertEqual(player.tvSubtitleClearance(), transport)
         player.tvPlaybackDetail = .chapters
-        XCTAssertGreaterThan(player.tvChannelSubtitleClearance(), transport)
-        XCTAssertEqual(player.tvChannelSubtitleTrailingClearance, 0)
+        XCTAssertGreaterThan(player.tvSubtitleClearance(), transport)
         player.isHUDPresented = false
         player.showControls = false
-        XCTAssertEqual(player.tvChannelSubtitleClearance(), 0)
-        let preview = player.tvChannelSubtitleClearance(showsTimelinePreview: true)
+        XCTAssertEqual(player.tvSubtitleClearance(), 0)
+        let preview = player.tvSubtitleClearance(showsTimelinePreview: true)
         XCTAssertGreaterThan(preview, 0)
-        XCTAssertLessThan(preview, transport)
+        XCTAssertLessThan(preview, transport, "The timeline alone stands lower")
 
         let library = PlayerViewModel()
         library.showControls = true
         library.isLoading = false
-        XCTAssertEqual(library.tvChannelSubtitleClearance(), 0)
-        XCTAssertFalse(TVPlayerTransportCluster.FocusTarget.guide.isAvailable(in: library))
+        XCTAssertEqual(library.tvSubtitleClearance(), transport, "Films too")
+        XCTAssertFalse(TVPlayerTransportCluster.FocusTarget.channels.isAvailable(in: library))
     }
 
     func testChannelCaptionsWaitForTheLastControlsFadeAndCancelOnReveal() throws {
         let player = try channelPlayer()
         player.isLoading = false
         player.showControls = true
-        let raised = player.tvChannelSubtitleClearance()
+        let raised = player.tvSubtitleClearance()
         XCTAssertGreaterThan(raised, 0)
         let first = player.holdChannelCaptionsForFade()
         player.showControls = false
-        XCTAssertEqual(player.tvChannelSubtitleClearance(), raised)
+        XCTAssertEqual(player.tvSubtitleClearance(), raised)
 
         player.pinControlsVisible()
         XCTAssertNil(player.channelControlsFade)
         let next = player.holdChannelCaptionsForFade()
         player.showControls = false
         first()
-        XCTAssertEqual(player.tvChannelSubtitleClearance(), raised)
+        XCTAssertEqual(player.tvSubtitleClearance(), raised)
         next()
-        XCTAssertEqual(player.tvChannelSubtitleClearance(), 0)
+        XCTAssertEqual(player.tvSubtitleClearance(), 0)
     }
 
     func testChapterCardsKeepPreviewSheetsForLibraryPlaybackOnly() throws {
@@ -586,6 +580,14 @@ final class LiveChannelSeekTests: XCTestCase {
         XCTAssertNil(LiveChannelRestore.restartPosition(
             transportTornDown: true, loadInFlight: false, fileEnded: true, position: 2752
         ))
+    }
+
+    func testRightGoesForwardAfterOneSkipBack() throws {
+        let now = Date()
+        let tune = try tune(position: 600, receivedAt: now)
+        XCTAssertFalse(LiveChannelSeek.canSkipForward(position: 598, tune: tune, now: now), "A stream starts a little late")
+        XCTAssertTrue(LiveChannelSeek.canSkipForward(position: 590, tune: tune, now: now))
+        XCTAssertFalse(LiveChannelSeek.isBehindLive(position: 590, tune: tune, now: now), "Not enough for Go to Live")
     }
 
     func testGoToLiveSeeksAReadyStreamAndRestartsOneThatIsGone() {

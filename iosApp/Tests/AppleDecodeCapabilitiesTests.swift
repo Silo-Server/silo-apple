@@ -204,6 +204,17 @@ final class AppleDecodeCapabilitiesTests: XCTestCase {
         XCTAssertEqual(hls.audioDecodeCodecs, ["aac", "ac3", "eac3"])
     }
 
+    /// Without this claim the server repackages a file a Mac plays with a
+    /// non-default audio track, and may convert that track (silo-apple#1643).
+    func testPlatformAttestedOriginalSelectsNonDefaultAudio() throws {
+        let original = try XCTUnwrap(
+            ApplePlaybackV3Capabilities.snapshot(
+                videoCapabilityMode: .platformAttested
+            ).context.deliveries[PlaybackProtocolV3.DeliveryClass.originalHTTP]
+        )
+        XCTAssertTrue(original.validatedClaims.contains(PlaybackProtocolV3.clientSelectedAudioTrackClaim))
+    }
+
     func testConservativeAndAudioOnlySnapshotsDoNotClaimClientManagedDynamicRange() throws {
         let conservativeOriginal = try XCTUnwrap(
             ApplePlaybackV3Capabilities.snapshot(
@@ -213,11 +224,6 @@ final class AppleDecodeCapabilitiesTests: XCTestCase {
         XCTAssertFalse(
             conservativeOriginal.validatedClaims.contains(
                 PlaybackProtocolV3.clientManagedDynamicRangeClaim
-            )
-        )
-        XCTAssertFalse(
-            conservativeOriginal.validatedClaims.contains(
-                PlaybackProtocolV3.clientSelectedAudioTrackClaim
             )
         )
 
