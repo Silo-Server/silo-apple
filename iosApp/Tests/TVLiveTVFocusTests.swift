@@ -695,6 +695,37 @@ final class TVLiveTVFocusTests: XCTestCase {
         XCTAssertNotNil(edgeOfMenu, "Left leads to the menu")
     }
 
+    /// The guide was left on one type, and the server still checks what is on.
+    func testATypeStaysWhenTheCheckFindsTheChannelFarDown() async throws {
+        channels = []
+        isPartial = true
+        let store = makeStore()
+        defer { store.reset() }
+        store.setKind(.sports)
+        try show(LiveTVChannelBrowser(store: store, channelID: "c200", select: { _ in }))
+        try await wait("The server is checking") { store.isCheckingPrograms }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(store.listing.kind, .sports)
+
+        channels = lineup
+        isPartial = false
+        store.cameToFront()
+        try await wait("The list opens at the channel") { store.onNow?.item(for: "c200") != nil }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(store.listing.kind, .sports)
+        XCTAssertNotNil(store.onNow?.item(for: "c200"))
+    }
+
+    func testAChannelOfAnEarlierLineupIsNotTakenForRecent() async throws {
+        let store = makeStore()
+        defer { store.reset() }
+        store.openPlayerList(at: "c2", filter: .all)
+        try await wait("The list is read") { store.onNow?.item(for: "c2") != nil }
+        XCTAssertNotNil(store.currentItem(for: "c2", at: store.serverNow))
+        XCTAssertNotNil(store.currentItem(for: "c2", at: store.serverNow, lineup: "1"))
+        XCTAssertNil(store.currentItem(for: "c2", at: store.serverNow, lineup: "2"))
+    }
+
     private var edgeOfMenu: (item: UIFocusItem, frame: CGRect)? {
         targets.first { $0.frame.minX < 5 && abs($0.frame.width - LiveTVChannelBrowser.railWidth) < 5 }
     }
