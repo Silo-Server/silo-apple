@@ -75,15 +75,23 @@ struct TVPlayerTimelineTrack: View {
                     )
                 }
                 if markerOpacity != nil, viewModel.duration > 0 {
-                    ForEach(viewModel.chapters) { chapter in
-                        let fraction = min(max(chapter.time / viewModel.duration, 0), 1)
-                        if fraction > 0.001 {
-                            Rectangle()
-                                .fill(Color.white.opacity(channel?.hasAired(chapter.time) == false ? 0.28 : 0.85))
-                                .frame(width: isScrubbing ? 4 : 3, height: height + 14)
-                                .offset(x: width * fraction - 1)
+                    let chapters = viewModel.chapters
+                    let duration = viewModel.duration
+                    let thickness: CGFloat = isScrubbing ? 4 : 3
+                    // One drawing, however many chapters there are.
+                    Canvas { context, size in
+                        for chapter in chapters {
+                            let fraction = min(max(chapter.time / duration, 0), 1)
+                            guard fraction > 0.001 else { continue }
+                            let opacity = channel?.hasAired(chapter.time) == false ? 0.28 : 0.85
+                            context.fill(
+                                Path(CGRect(x: size.width * fraction - 1, y: 0, width: thickness, height: size.height)),
+                                with: .color(.white.opacity(opacity))
+                            )
                         }
                     }
+                    .frame(width: width, height: height + 14)
+                    .accessibilityHidden(true)
                 }
                 if channel != nil, viewModel.duration > 0 {
                     // Extend past the focused puck even when it is at the edge.
@@ -275,8 +283,16 @@ struct TVPlayerScrubber: View {
                     onExitWhenIdle()
                 }
             }
+            .accessibilityElement()
             .accessibilityLabel(Text(.playerControlsScrubber))
             .accessibilityValue(Text(PlayerTimeFormatter.formatHMS(displayTime)))
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: handleArrowTap(.right)
+                case .decrement: handleArrowTap(.left)
+                @unknown default: break
+                }
+            }
     }
 
     // MARK: - Bar
@@ -295,11 +311,9 @@ struct TVPlayerScrubber: View {
                     isScrubbing: isTimelineScrubbing
                 )
 
-                // Playhead puck — only while focused so the bar reads as a
-                // passive progress indicator when the user is elsewhere.
-                if isFocused {
-                    puck(barWidth: width)
-                }
+                // Always there: white on gray alone is hard to read from the
+                // couch. It is small until the timeline has focus.
+                puck(barWidth: width)
             }
             .frame(height: Self.trackStackHeight, alignment: .center)
         }
@@ -314,14 +328,13 @@ struct TVPlayerScrubber: View {
     }
 
     private func puck(barWidth: CGFloat) -> some View {
-        let size = isTimelineScrubbing ? Self.activePuckSize : Self.puckSize
+        let size = isTimelineScrubbing ? Self.activePuckSize : isFocused ? Self.puckSize : TVPlayerMetrics.restingPuck
         return Circle()
             .fill(Color.white)
             .frame(width: size, height: size)
             .overlay(
                 Circle().stroke(Color.white.opacity(isTimelineScrubbing ? 0.55 : 0), lineWidth: 8)
             )
-            .shadow(color: .black.opacity(0.48), radius: 8, y: 3)
             .offset(x: barWidth * progressFraction - size / 2)
     }
 
@@ -369,12 +382,16 @@ struct TVPlayerScrubber: View {
         case .left:
             if isTimelineScrubbing {
                 stepTimeline(by: -scrubBackwardStep)
+            } else if viewModel.isLiveChannelPlayback, viewModel.timelinePosition < 1 {
+                viewModel.showTimelineNote(.tvPlayerRewindUnavailable)
             } else {
                 viewModel.skipBackward(scrubBackwardStep)
             }
         case .right:
             if isTimelineScrubbing {
                 stepTimeline(by: scrubForwardStep)
+            } else if viewModel.isLiveChannelPlayback, !liveChannelCanSkipForward(viewModel) {
+                viewModel.showTimelineNote(.tvPlayerLive)
             } else {
                 viewModel.skipForward(scrubForwardStep)
             }

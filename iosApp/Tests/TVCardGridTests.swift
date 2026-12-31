@@ -38,6 +38,56 @@ final class TVCardGridTests: XCTestCase {
         XCTAssertTrue(metrics.rows(from: -900, to: 0).isEmpty)
     }
 
+    func testPositionedGridFindsTheLastPartialRowWithoutLoadingEarlierCards() {
+        let grid = TVCardGridMetrics(
+            positions: 60_002, columnCount: 6, columnSpacing: 40, rowSpacing: 60,
+            size: CGSize(width: 260, height: 390), caption: 70
+        )
+        let last = grid.frame(at: 60_001, width: 1760)
+        XCTAssertEqual(last, CGRect(x: 300, y: 5_200_000, width: 260, height: 390))
+        XCTAssertEqual(grid.height, last.maxY + 70)
+        XCTAssertEqual(grid.items(in: grid.rows(from: last.minY, to: grid.height + 100)), 60_000..<60_002)
+        XCTAssertTrue(grid.rows(from: grid.height, to: grid.height + 100).isEmpty)
+    }
+
+    func testHoldingSpeedsUpOnlyUntilTheFirstSlowerStepInEitherDirection() {
+        let page = UIScrollView(frame: CGRect(x: 0, y: 0, width: 1920, height: 1080))
+        page.contentSize = CGSize(width: 1920, height: 50_000)
+        let scroll = TVLibraryScroll()
+        for direction: CGFloat in [-1, 1] {
+            page.contentOffset.y = 10_000
+            scroll.leftGrid(at: page.contentOffset.y, time: 0)
+            func step(_ points: CGFloat, time: Double) -> CGFloat {
+                let initial = page.contentOffset.y
+                page.contentOffset.y += direction * points
+                scroll.advance(page, time: time)
+                return direction * (page.contentOffset.y - initial)
+            }
+            for i in 1...12 { XCTAssertEqual(step(100, time: Double(i) / 60), 100) }
+            XCTAssertEqual(step(100, time: 1.9), 100)
+            XCTAssertEqual(step(100, time: 2), 150)
+            XCTAssertEqual(step(85, time: 2.02), 85)
+            // An animation can deliver a larger delta after a dropped frame.
+            XCTAssertEqual(step(250, time: 2.07), 250)
+        }
+    }
+
+    func testOnlyTheSmallCorrectionOnReturnFromFastScrollingIsSuppressed() {
+        let scroll = TVLibraryScroll()
+        for delta: CGFloat in [-66, 70] {
+            scroll.leftGrid(at: 500, time: 1)
+            scroll.landed(at: 3500, visible: true, time: 3)
+            XCTAssertEqual(scroll.target(for: 3500 + delta), 3500)
+            XCTAssertEqual(scroll.target(for: 3500 + delta), 3500 + delta)
+        }
+        scroll.leftGrid(at: 500, time: 1)
+        scroll.landed(at: 3500, visible: false, time: 3)
+        XCTAssertEqual(scroll.target(for: 3440), 3440)
+        scroll.leftGrid(at: 500, time: 1)
+        scroll.landed(at: 3500, visible: true, time: 3)
+        XCTAssertEqual(scroll.target(for: 4020), 4020)
+    }
+
     func testAnEpisodeCodeIsEnoughForASecondLine() throws {
         let decoder = HTTPClient.makeJSONDecoder()
         func height(season: Int? = nil, episode: Int? = nil, type: String = "episode", series: String = "Series") throws -> CGFloat {
@@ -189,6 +239,43 @@ final class TVCardGridTests: XCTestCase {
             updateFocusIfNeeded()
             target = nil
         }
+    }
+
+    func testPositionBecomesActionableInPlaceAndCanReturnToCursorPaging() async throws {
+        let host = Host()
+        try show(host)
+        host.show((0..<100).map(String.init))
+        var selected: Int?
+        let metrics = TVCardGridMetrics(
+            positions: 10_000, columnCount: 5, columnSpacing: 40, rowSpacing: 60,
+            size: CGSize(width: 200, height: 300), caption: 57
+        )
+        func update(loaded: Bool) {
+            host.grid.frame.size.height = metrics.height
+            host.grid.update(
+                to: .init(metrics: metrics, revision: loaded ? 3 : 2), environment: EnvironmentValues(),
+                card: { _, _ in loaded ? Color.red : Color.gray },
+                actions: { index in
+                    TVCardActions(select: { if loaded { selected = index } }, accessibilityLabel: { "" },
+                                  accessibilityIdentifier: loaded ? "card.\(index)" : "loading.\(index)")
+                },
+                onShow: { _ in }, onRowVisibilityChange: nil
+            )
+            host.grid.layoutIfNeeded()
+        }
+        update(loaded: false)
+        let slot = try XCTUnwrap(cells.first { $0.accessibilityIdentifier == "loading.7" })
+        host.focus(slot)
+        try await wait("focus is on the loading position") { self.focusedTitle == "loading.7" }
+        _ = slot.accessibilityActivate()
+        XCTAssertNil(selected)
+        update(loaded: true)
+        XCTAssertTrue(slot === cell("7"))
+        XCTAssertEqual(focusedTitle, "card.7")
+        _ = slot.accessibilityActivate()
+        XCTAssertEqual(selected, 7)
+        host.show((0..<200).map(String.init))
+        XCTAssertNotNil(cell("7"))
     }
 
     func testFocusStaysOnItsTitleAndMovesToTheNextWhenThatGoes() async throws {

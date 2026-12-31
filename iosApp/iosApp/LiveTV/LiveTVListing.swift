@@ -48,12 +48,6 @@ struct LiveTVListing: Equatable, Sendable {
         return next
     }
 
-    /// Remote channel stepping follows the lineup, so a retained search
-    /// can exclude the tuned station when Channels reopens.
-    static func initialFocus(in items: [LiveTVOnNowItem], tunedID: String?) -> String? {
-        items.first { $0.id == tunedID }?.id ?? items.first?.id
-    }
-
     static func terms(_ input: String) -> String {
         let words = input.split(whereSeparator: \.isWhitespace).prefix(8)
         return String(words.joined(separator: " ").unicodeScalars.prefix(200))

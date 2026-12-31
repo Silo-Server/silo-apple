@@ -78,6 +78,38 @@ final class TVActionMenuPresenter: NSObject, UIGestureRecognizerDelegate {
         onSelect: @escaping (TVActionPopoverItem) -> Void,
         onFocusReturned: @escaping () -> Void
     ) -> Bool {
+        open(id: id, items: items, locale: locale, onSelect: onSelect, onFocusReturned: onFocusReturned) { menu in
+            TVActionMenuScreen(
+                menu: menu,
+                layoutDirection: layoutDirection,
+                onSelect: { [weak self] item in self?.close(id, then: { menu.onSelect(item) }) },
+                onClose: { [weak self] in self?.close(id) }
+            )
+        }
+    }
+
+    /// Opens a panel of the caller's own in the same way. It takes focus only
+    /// once `Menu.hasFocus` is true, and is closed with `close`.
+    func presentPanel(
+        id: UUID,
+        locale: Locale,
+        layoutDirection: LayoutDirection,
+        onFocusReturned: @escaping () -> Void,
+        @ViewBuilder panel: (Menu) -> some View
+    ) -> Bool {
+        open(id: id, items: [], locale: locale, onSelect: { _ in }, onFocusReturned: onFocusReturned) { menu in
+            panel(menu).environment(\.layoutDirection, layoutDirection)
+        }
+    }
+
+    private func open(
+        id: UUID,
+        items: [TVActionPopoverItem],
+        locale: Locale,
+        onSelect: @escaping (TVActionPopoverItem) -> Void,
+        onFocusReturned: @escaping () -> Void,
+        @ViewBuilder screen: (Menu) -> some View
+    ) -> Bool {
         // The screen under an open menu can go away and take the menu along.
         if let controller, controller.viewIfLoaded?.window == nil {
             menu = nil
@@ -93,13 +125,7 @@ final class TVActionMenuPresenter: NSObject, UIGestureRecognizerDelegate {
             id: id, anchor: anchor, items: items, onSelect: onSelect, onFocusReturned: onFocusReturned
         )
         let controller = TVOverlayHostingController(
-            rootView: TVActionMenuScreen(
-                menu: menu,
-                layoutDirection: layoutDirection,
-                onSelect: { [weak self] item in self?.close(id, then: { menu.onSelect(item) }) },
-                onClose: { [weak self] in self?.close(id) }
-            )
-            .environment(\.locale, locale)
+            rootView: screen(menu).environment(\.locale, locale)
         )
         controller.onClosed = { [weak self, weak controller] in
             guard let self, let controller, self.controller === controller, menu.hasFocus else { return }

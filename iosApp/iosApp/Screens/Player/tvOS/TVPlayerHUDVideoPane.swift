@@ -26,23 +26,21 @@ struct HUDVideoPane: View {
         case devices
     }
 
+    /// A film has its chapters in a row under the buttons.
+    private var offersChapters: Bool { viewModel.isLiveChannelPlayback && !viewModel.chapters.isEmpty }
+
     private var firstField: Field {
-        viewModel.chapters.isEmpty ? .detail(.info) : .detail(.chapters)
+        if offersChapters { return .detail(.chapters) }
+        return viewModel.hasQualityChoice ? .quality : .aspect
     }
 
     var body: some View {
         HUDMenuList {
-            VStack(spacing: 2) {
-                if !viewModel.chapters.isEmpty {
-                    HUDSettingRow(label: .optionsTabChapters, value: "", systemImage: "rectangle.stack") {
-                        viewModel.tvPlaybackDetail = .chapters
-                    }
-                    .focused($focusedField, equals: .detail(.chapters))
+            if offersChapters {
+                HUDSettingRow(label: .optionsTabChapters, value: "", systemImage: "rectangle.stack") {
+                    viewModel.tvPlaybackDetail = .chapters
                 }
-                HUDSettingRow(label: .optionsTabInfo, value: "", systemImage: "info.circle") {
-                    viewModel.tvPlaybackDetail = .info
-                }
-                .focused($focusedField, equals: .detail(.info))
+                .focused($focusedField, equals: .detail(.chapters))
             }
 
             HUDPaneColumn(.playerHudPicture) {
@@ -155,8 +153,6 @@ struct HUDVideoPane: View {
             focusedField = firstField
         })
         .hiddenBehindPlayerDialog(activePicker != nil || showStats || showingDevices)
-        // Stats is wider than this menu, and its cover reports no width.
-        .background { Color.clear.preference(key: TVPlayerMenuWidth.self, value: showStats ? Self.statsWidth : 0) }
         .tvFocusCover(isPresented: showStats) {
             HUDStatsPane(stats: viewModel.playbackStats)
                 .padding(28)
@@ -164,7 +160,6 @@ struct HUDVideoPane: View {
                 .tvPlayerGlassPanel()
                 .onExitCommand { showStats = false }
                 .playerMenuPosition()
-                .ignoresSafeArea()
         }
         .tvFocusCover(isPresented: showingDevices) {
             SiloRemoteTVPicker(preferredSession: viewModel.currentRemoteSessionId) { showingDevices = false }
