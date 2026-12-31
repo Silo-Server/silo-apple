@@ -2355,6 +2355,8 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
             await overview?.value
             await subtitles?.value
             XCTAssertEqual(readsMeanwhile, 0)
+            XCTAssertEqual(transport.effectiveCalls().filter { $0 == ProfileSettingKeys.all }.count, cancelled ? 2 : 1)
+            XCTAssertEqual(editor.subtitleLanguage, "nl")
             XCTAssertEqual(editor.subtitleMode, cancelled ? "auto" : "off")
             XCTAssertEqual(editor.usesSubtitleLanguage, cancelled)
         }
