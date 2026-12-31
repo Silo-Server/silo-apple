@@ -58,7 +58,7 @@ struct LoginView: View {
             ForgotPasswordView(login: viewModel.username)
         }
         // The app went somewhere else, for example to another server.
-        .onDisappear { viewModel.secondFactor?.leave() }
+        .onDisappear { viewModel.leavePasswordSignIn() }
     }
 
     @ViewBuilder

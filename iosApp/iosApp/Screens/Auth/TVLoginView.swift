@@ -166,7 +166,7 @@ struct TVLoginView: View {
             Task { await loginVM.loadSignInOptions(showsLoading: false) }
         }
         .onDisappear {
-            loginVM.secondFactor?.leave()
+            loginVM.leavePasswordSignIn()
             router.isReceivingCompanionSetup = false
             advertiser?.stop()
             advertiser = nil

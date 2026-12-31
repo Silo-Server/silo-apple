@@ -339,14 +339,18 @@ final class AuthService: @unchecked Sendable {
     /// Throws `PendingSecondFactor` when the password was right and the
     /// account uses two-step sign-in; `completeSecondFactor` goes on from it.
     ///
-    /// `support` is what the sign-in screen read ahead. Without it for this
-    /// server the capability is read now; when that fails too, the sign-in
-    /// goes on as it did before two-step sign-in.
-    func login(username: String, password: String, support: SecondFactorSupport? = nil) async throws {
+    /// `support` is the read the sign-in screen started. Without one for this
+    /// server it starts now. A sign-in waits a second for either, then goes on
+    /// as it did before two-step sign-in. Once `form` is gone, it does not send
+    /// the password again.
+    func login(username: String, password: String, support: SecondFactorSupport? = nil,
+               form: SecondFactorOwner? = nil) async throws {
         try await signIn { [apiV2Client] expectedAccount in
             let url = expectedAccount.serverURL
-            let known = support?.serverURL == url ? support?.signIn
-                : await apiV2Client.acceptsSecondFactor(serverURL: url, timeout: APIv2Client.submitCapabilityTimeout)
+            let read = if let support, support.serverURL == url { support } else {
+                apiV2Client.secondFactorSupport(serverURL: url)
+            }
+            let known = await read.signIn(within: APIv2Client.submitCapabilityWait)
             func send(asksSecondFactor: Bool) async throws -> APIv2LoginTokens {
                 try await apiV2Client.login(username: username, password: password,
                     asksSecondFactor: asksSecondFactor, expectedAccount: expectedAccount)
@@ -357,10 +361,12 @@ final class AuthService: @unchecked Sendable {
                 } catch APIv2Error.problem(let problem) where known == nil && problem.identifier == "local_login_disabled" {
                     // A server refuses an app that can't take the code in the
                     // same words. Find out which it is before saying so.
-                    switch await apiV2Client.acceptsSecondFactor(serverURL: url) {
+                    let takesCode = await apiV2Client.acceptsSecondFactor(serverURL: url)
+                    guard await form?.isGone != true else { throw SecondFactorError.superseded }
+                    switch takesCode {
                     case true?: return try await send(asksSecondFactor: true)
                     case false?: throw APIv2Error.problem(problem)
-                    case nil: throw HTTPError.network(underlying: URLError(.cannotConnectToHost))
+                    case nil: throw SecondFactorError.unreachable
                     }
                 }
             } catch APIv2Error.problem(let problem) where problem.identifier == "second_factor_required" {
@@ -374,11 +380,9 @@ final class AuthService: @unchecked Sendable {
         }
     }
 
-    /// What the active server says about two-step sign-in; nil when it can't be read.
+    /// Starts to read what the active server says about two-step sign-in.
     func secondFactorSupport() async -> SecondFactorSupport? {
-        guard let url = await tokenStore.refreshAccountIdentity()?.serverURL,
-              let signIn = await apiV2Client.acceptsSecondFactor(serverURL: url) else { return nil }
-        return SecondFactorSupport(serverURL: url, signIn: signIn)
+        await tokenStore.refreshAccountIdentity().map { apiV2Client.secondFactorSupport(serverURL: $0.serverURL) }
     }
 
     /// Answers the second step of a password sign-in and installs the session
