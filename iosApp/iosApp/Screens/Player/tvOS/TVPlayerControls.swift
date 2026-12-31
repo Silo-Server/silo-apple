@@ -83,6 +83,8 @@ struct TVPlayerControls: View {
     /// A channel card's panel has focus.
     @State private var hasPanel = false
     @State private var hasShelfFocus = false
+    /// The controls just opened, and focus is on its way to Pause.
+    @State private var awaitsLanding = false
 
     var body: some View {
         // In two parts, or the compiler gives up on the chain.
@@ -118,11 +120,21 @@ struct TVPlayerControls: View {
         // so navigating the overlay doesn't let the fixed 5s timer hide it (and
         // the user's focus) out from under them mid-interaction.
         .onChange(of: isScrubberFocused) { _, focused in
-            if focused { rearmAutoHideOnFocusMove() }
+            guard focused else { return }
+            // The first time they open, tvOS enters the controls at the timeline,
+            // whatever was asked for. Select there would start a jump.
+            if awaitsLanding {
+                awaitsLanding = false
+                focusedTransportButton = .playPause
+            }
+            rearmAutoHideOnFocusMove()
         }
         .background {
             TVFocusReader(focus: $focusedTransportButton) { _, target in
-                if target != nil { rearmAutoHideOnFocusMove() }
+                if target != nil {
+                    awaitsLanding = false
+                    rearmAutoHideOnFocusMove()
+                }
             }
             TVFocusReader(focus: $shelfFocus) { _, target in
                 if hasShelfFocus != (target != nil) { hasShelfFocus = target != nil }
@@ -350,6 +362,7 @@ struct TVPlayerControls: View {
                 focusTransport()
             } else {
                 isScrubberFocused = false
+                awaitsLanding = true
                 focusedTransportButton = .playPause
             }
         }
