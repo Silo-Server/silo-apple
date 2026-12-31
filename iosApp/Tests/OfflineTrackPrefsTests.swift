@@ -277,6 +277,11 @@ final class OfflineTrackPrefsTests: XCTestCase {
         store.acknowledge(pick, key: "s", in: \.subtitle, serverDate: at(201))
         XCTAssertEqual(store.subtitlePrefs(forKey: "s")?.showForced, false)
         XCTAssertEqual(store.subtitlePrefs(forKey: "s")?.language, "ja")
+
+        // A pick saved without the setting, for a series never streamed here.
+        store.record(try XCTUnwrap(OfflineTrackPrefs.subtitleRequest(track: sidecar)), key: "unseen",
+                     in: \.subtitle, at: at(200))
+        XCTAssertEqual(store.subtitlePrefs(forKey: "unseen")?.showForced, false, "an unknown setting starts nothing")
     }
 
     func testClearingTheSeriesRowDropsTheCascadeSeenWithIt() {

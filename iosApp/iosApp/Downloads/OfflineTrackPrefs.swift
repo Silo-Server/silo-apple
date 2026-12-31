@@ -34,14 +34,15 @@ struct TrackPrefsStore: Codable, Equatable, Sendable {
 
     /// The subtitle preference downloaded playback starts with: a series row
     /// (pending or observed) over the last cascade seen. An empty member of
-    /// the row means no preference at that level, as on the server.
+    /// the row means no preference at that level, as on the server. With no
+    /// cascade seen, the forced-subtitle setting isn't known, so it's off.
     func subtitlePrefs(forKey key: String) -> EffectiveSubtitlePrefs? {
         let inherited = effectiveSubtitle[key]
         guard case .some(.some(let row)) = subtitle.current(key) else { return inherited }
         return EffectiveSubtitlePrefs(
             language: row.subtitleLanguage.isEmpty ? inherited?.language : row.subtitleLanguage,
             mode: row.subtitleMode.isEmpty ? inherited?.mode : row.subtitleMode,
-            showForced: row.showForcedSubtitles ?? inherited?.showForced,
+            showForced: row.showForcedSubtitles ?? (inherited == nil ? false : inherited?.showForced),
             signature: row.trackSignature
         )
     }
