@@ -217,8 +217,9 @@ final class TVPlayerRowsTests: XCTestCase {
         var answers: [CheckedContinuation<Void, Never>] = []
         var service = LiveTVService.live
         service.setFavorite = { _, _ in try await Task.sleep(for: .seconds(30)) }
-        service.onNowPage = { _ in
-            await withCheckedContinuation { answers.append($0) }
+        service.onNowPage = { query in
+            // Channels watched on this simulator before are asked for one by one.
+            if query.channelId == nil { await withCheckedContinuation { answers.append($0) } }
             return LiveTVOnNowPage(
                 items: (1...2).map { LiveTVOnNowItem(channel: LiveTVChannel(id: "\($0)", name: "News \($0)")) },
                 page: .init(hasMore: false), position: .init(offset: 0), lineupRevision: "r", serverTime: .now, timezone: "UTC"
