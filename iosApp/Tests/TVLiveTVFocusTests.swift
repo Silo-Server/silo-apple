@@ -607,12 +607,14 @@ final class TVLiveTVFocusTests: XCTestCase {
         list.contentOffset.y = 1000 * TVLiveTVGuideGrid.rowHeight
         try await Task.sleep(for: .milliseconds(100))
         let row = try XCTUnwrap(targets.first { $0.frame.minY > 600 && $0.frame.width > 1000 }, "A row to land on")
+        // The list scrolls a little to give the row with focus more room.
+        let place = row.frame.midY + list.contentOffset.y
         try await moveFocus(to: row)
         try await wait("The rows there are read") { store.guide?.row(for: "c1004") != nil }
         XCTAssertLessThan(try XCTUnwrap(store.guide).rows.count, 200, "Not every row on the way")
         try await wait("Its channel has focus") { (self.focusFrame?.width ?? 2000) < 400 }
         try await waitUntilFocusRests()
-        XCTAssertEqual(try XCTUnwrap(focusFrame).midY, row.frame.midY, accuracy: 4)
+        XCTAssertEqual(try XCTUnwrap(focusFrame).midY + list.contentOffset.y, place, accuracy: 4)
         XCTAssertTrue((1000..<1010).contains(try XCTUnwrap(store.tvPlace).position))
     }
 
