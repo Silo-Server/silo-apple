@@ -1429,7 +1429,7 @@ final class LiveTVStore {
     /// one can hold channels the profile has lost since.
     func currentItem(for channelId: String, at now: Date, lineup: String? = nil) -> LiveTVOnNowItem? {
         guard refusedChannelId != channelId else { return nil }
-        if let watchedItem, watchedItem.id == channelId { return watchedItem.at(now) }
+        if lineup == nil, let watchedItem, watchedItem.id == channelId { return watchedItem.at(now) }
         let answers = [lineupOnNow, onNowStale ? nil : onNow].compactMap { $0 }.filter { lineup == nil || $0.lineupRevision == lineup }
         for answer in answers.sorted(by: { $0.serverTime > $1.serverTime }) {
             guard let item = answer.item(for: channelId) else { continue }

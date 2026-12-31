@@ -1007,7 +1007,7 @@ struct LiveTVChannelBrowser: View {
                             programRow(
                                 program.id, time: Text(verbatim: format.time(program.startAt)), title: program.title,
                                 trailing: Text(verbatim: format.duration(minutes: minutes))
-                            ) { if program.startAt <= store.serverNow { watch(item) } }
+                            ) { if program.startAt <= store.serverNow, store.serverNow < program.endAt { watch(item) } }
                         }
                     }
                     .padding(.horizontal, 20)
