@@ -302,6 +302,43 @@ final class BufferingSignalMapperTests: XCTestCase {
         }
     }
 
+    /// A buffer limited in bytes is full at a few seconds or at minutes, so
+    /// the seconds ahead do not show it. The engine's running wait does, also
+    /// when the wait began and ended between two ticks.
+    func testTheEnginesWaitSaysWhenTheBufferWasFull() {
+        var meter = UpstreamReadMeter()
+        var (total, waited): (Int64, Double) = (0, 0)
+        meter.planAdopted(networkKey: "wifi")
+        meter.note(totalBytes: 0, atMs: 0, networkKey: "wifi", fullWaitSeconds: 0)
+        for second in 1...4 {
+            total += 10_000_000
+            meter.note(totalBytes: total, atMs: second * 1_000, networkKey: "wifi", bufferIsFull: true, fullWaitSeconds: 0)
+        }
+        XCTAssertEqual(meter.throughputKbps, 80_000, "the engine says there was room")
+        for second in 5...120 {
+            total += 1_600_000
+            waited += 0.1
+            meter.note(totalBytes: total, atMs: second * 1_000, networkKey: "wifi", fullWaitSeconds: waited)
+        }
+        XCTAssertEqual(meter.throughputKbps, 80_000, "a film of 13 Mbps does not make a link of 13 Mbps")
+        XCTAssertNil(meter.arrivalLowerBoundKbps)
+
+        // The link turns slow: the reader no longer waits, and that is evidence.
+        for second in 121...124 {
+            total += 1_000_000
+            meter.note(totalBytes: total, atMs: second * 1_000, networkKey: "wifi", fullWaitSeconds: waited)
+        }
+        XCTAssertEqual(meter.arrivalLowerBoundKbps, 8_000)
+
+        // A new load counts its wait from 0.
+        meter.planAdopted(networkKey: "wifi")
+        meter.note(totalBytes: 0, atMs: 125_000, networkKey: "wifi", fullWaitSeconds: 0)
+        for second in 126...127 {
+            meter.note(totalBytes: Int64(second - 125) * 2_500_000, atMs: second * 1_000, networkKey: "wifi", fullWaitSeconds: 0)
+        }
+        XCTAssertEqual(meter.throughputKbps, 20_000)
+    }
+
     func testFullBufferTicksCannotEstablishOrRaiseHeadroom() {
         for bytesPerBurst: Int64 in [100_000, 4_000_000] {
             var (meter, total) = Self.meterWithAFullBuffer(untilSecond: 60, secondsApart: 4)

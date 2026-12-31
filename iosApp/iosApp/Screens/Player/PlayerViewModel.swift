@@ -5873,6 +5873,7 @@ class PlayerViewModel {
                 audioSourceStreamIndex: audioSourceStreamIndex,
                 preferredAudioLanguages: preferredAudio,
                 forwardBufferSegments: forwardBufferSegments,
+                isLiveChannel: isLiveChannelPlayback,
                 audioBridgeMode: audioBridgeMode,
                 objectAudioRendering: objectAudioRendering,
                 deinterlaceMode: deinterlaceMode,
@@ -5942,6 +5943,12 @@ class PlayerViewModel {
         }
 
         try requireCurrentStreamLoad(expectedStreamLoadGeneration)
+        #if os(tvOS)
+        let memoryLimits = spec.options.segmentMemoryLimits
+        cmpLog("[CMP-BUFFER] asks for video=\(memoryLimits == nil ? "storage" : "memory") "
+            + "aheadMB=\((memoryLimits?.aheadBytes ?? 0) >> 20) playedMB=\((memoryLimits?.playedBytes ?? 0) >> 20) "
+            + "segments=\(spec.options.forwardBufferSegments ?? 0)")
+        #endif
         // Armed after the probe's await: an inventory pass from the outgoing
         // source, which still renders the same stream, would otherwise spend
         // the pick on the old engine before the new one opens.
@@ -13901,6 +13908,7 @@ extension PlayerViewModel {
             counts: !bufferingReplacementLoading,
             shared: aetherPlaybackController.mayShareSourceLink,
             bufferIsFull: BufferAheadMode.isFull(secondsAhead: engineBufferedAheadSeconds ?? 0, segments: segments ?? .max),
+            fullWaitSeconds: aetherPlaybackController.upstreamFullWaitSeconds,
             deviceBytes: totalBytes == nil ? nil : interfaceReceiveCounter.read()
         )
         if arrived { bufferingSignals.noteMediaDataArrived() }

@@ -344,7 +344,8 @@ enum PosterImageCache {
         #endif
     }
 
-    private static var isConstrainedMemoryDevice: Bool {
+    /// An Apple TV up to 3 GB, or an iPhone or iPad of that size.
+    static var isConstrainedMemoryDevice: Bool {
         ProcessInfo.processInfo.physicalMemory <= 3_500_000_000
     }
 

@@ -448,6 +448,7 @@ struct AetherLoadSpec {
         audioSourceStreamIndex: Int32? = nil,
         preferredAudioLanguages: [String] = [],
         forwardBufferSegments: Int? = nil,
+        isLiveChannel: Bool = false,
         audioBridgeMode: AudioBridgeMode = Self.defaultAudioBridgeMode,
         objectAudioRendering: ObjectAudioRendering = .off,
         deinterlaceMode: DeinterlaceMode = Self.defaultDeinterlaceMode,
@@ -664,6 +665,14 @@ struct AetherLoadSpec {
         if plan.delivery == PlaybackProtocolV3.PlanDelivery.originalHTTP {
             loadOptions.trailingIndexPrefetchBytes = Self.trailingIndexPrefetchBytes(container: plan.stream.container)
             loadOptions.sourceIdentity = sourceIdentity
+            #if os(tvOS)
+            if hasVideo, !isLiveChannel {
+                loadOptions.segmentMemoryLimits = MemoryBufferPolicy.limits(
+                    kbps: [plan.effectiveRecipe.bitrateKbps, plan.source.bitrateKbps].compactMap { $0 }.max(),
+                    forwardBufferSegments: forwardBufferSegments
+                )
+            }
+            #endif
         }
         options = loadOptions
     }
@@ -740,6 +749,51 @@ struct AetherLoadSpec {
             !trustedURL.isFileURL && StreamRequest.hasSameOrigin(resourceURL, trustedURL)
         }
         return isTrustedOrigin ? headers : [:]
+    }
+}
+
+/// Which films Apple TV plays from memory instead of writing them to storage
+/// first. Decided for every load, so a change of quality decides again.
+enum MemoryBufferPolicy {
+    /// Developer switch: films above ``Tier/maximumKbps`` play from memory too.
+    /// Not in Settings. It also works in a Release build, as the launch
+    /// argument `-SiloMemoryBigFilms YES`.
+    static let bigFilmsKey = "SiloMemoryBigFilms"
+
+    struct Tier: Equatable {
+        let limits: SegmentMemoryLimits
+        /// The highest average bitrate at which ``skipSeconds`` stay inside
+        /// what is held ahead: 48 seconds with the segments at both ends, and
+        /// a quarter more for busy scenes. The engine then checks the file,
+        /// and plays it from storage where a scene is busier than that.
+        let maximumKbps: Int
+    }
+
+    /// The default skip of 30 seconds, and 10 to play on from. The engine
+    /// counts the file's own bytes, so those 10 also take what converted sound
+    /// adds: 3.5 Mbit/s where lossy DTS becomes FLAC.
+    static let skipSeconds = 40.0
+
+    /// An Apple TV up to 3.5 GB was shut down once after 460 MB of video.
+    static func tier(isConstrainedDevice: Bool) -> Tier {
+        isConstrainedDevice
+            ? Tier(limits: SegmentMemoryLimits(aheadBytes: 96 << 20, playedBytes: 64 << 20, minimumAheadSeconds: skipSeconds), maximumKbps: 13_000)
+            : Tier(limits: SegmentMemoryLimits(aheadBytes: 128 << 20, playedBytes: 128 << 20, minimumAheadSeconds: skipSeconds), maximumKbps: 17_500)
+    }
+
+    /// Nil plays from storage: an unknown bitrate, a film too big, and any
+    /// Buffer Ahead but Automatic, which asks for a depth of its own.
+    static func limits(
+        kbps: Int?,
+        forwardBufferSegments: Int?,
+        tier: Tier = tier(isConstrainedDevice: PosterImageCache.isConstrainedMemoryDevice),
+        includesBigFilms: Bool = UserDefaults.standard.bool(forKey: bigFilmsKey)
+    ) -> SegmentMemoryLimits? {
+        guard let kbps, kbps > 0, forwardBufferSegments == BufferAheadMode.automaticForwardBufferSegments,
+              includesBigFilms || kbps <= tier.maximumKbps else { return nil }
+        var limits = tier.limits
+        if includesBigFilms { limits.minimumAheadSeconds = 0 }
+        return limits
     }
 }
 

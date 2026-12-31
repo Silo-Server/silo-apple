@@ -212,6 +212,11 @@ final class AetherPlaybackController {
     /// whose engine reports a constant 0 that would read as silence, or no
     /// load.
     private(set) var upstreamBytesFetched: Int64?
+    /// How long that reader has waited on a full buffer in this load, from the
+    /// same telemetry, for films from memory and from storage. Nil where the
+    /// engine does not say, and outside Apple TV, where no film plays from
+    /// memory: there the seconds ahead show a full buffer.
+    private(set) var upstreamFullWaitSeconds: Double?
     /// On server HLS, the engine relay's running totals of the media bytes it
     /// received from the origin and of the time they spent arriving, each
     /// segment timed from its first byte to its last, as of the latest
@@ -1508,6 +1513,9 @@ final class AetherPlaybackController {
                 let serverHLS = activeSpec?.options.nativeRemoteHLS == true
                 let hasReader = !serverHLS && activeSpec?.options.audioOnly != true
                 upstreamBytesFetched = hasReader ? telemetry?.demuxerBytesFetched : nil
+                #if os(tvOS)
+                upstreamFullWaitSeconds = hasReader ? telemetry?.bufferFullWaitSeconds : nil
+                #endif
                 if serverHLS, let load = activeLoadEpoch, let bytes = telemetry?.relayMediaReceivedBytes,
                    let receivingMs = telemetry?.relayMediaReceivingMs {
                     relayMediaTransfer = .init(
