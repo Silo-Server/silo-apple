@@ -260,17 +260,20 @@ final class TVApprovalModel {
             }
         }
         do {
-            // Entering a code can outlast the bearer. The same saved account's
-            // next one then answers and repeats.
             var bearer = bearer
             try await secondFactor.run(for: owner, subject: SecondFactorGuard.subject(account: request.accountName,
                                                                                       server: request.serverName),
-                                       until: { [weak self, bearer] in await self?.requestEnds(bearer: bearer) },
-                                       verify: { [api, server, localAccountId] in
+                                       until: { [weak self] in await self?.requestEnds() },
+                                       verify: { [api, server, localAccountId] answer in
+                // A recovery code works once: not for a TV that stopped waiting.
+                if answer.method == .recoveryCode, (try? await self.requestHasEnded()) == true { owner.end() }
+                // Entering a code can outlast the bearer. The same saved
+                // account's next one then answers and repeats.
                 if localAccountId != nil,
                    case .token(let renewed) = await api.bearer(serverId: server.id, localAccountId: localAccountId),
                    !renewed.isEmpty { bearer = renewed }
-                try await api.verifySecondFactor(serverURL: server.url, bearer: bearer, answer: $0)
+                guard !owner.isGone else { throw CancellationError() }
+                try await api.verifySecondFactor(serverURL: server.url, bearer: bearer, answer: answer)
             }) {
                 try await api.approve(serverURL: server.url, bearer: bearer, code: code)
             }
@@ -312,24 +315,37 @@ final class TVApprovalModel {
         }
     }
 
-    /// Returns once the request no longer waits for an approval, the server
-    /// refuses to say, or 15 minutes passed, by when every request expired.
-    /// Asks less often after the first minute; lookups are rate-limited.
-    private func requestEnds(bearer: String) async {
+    /// Returns once the request no longer waits for an approval. The server
+    /// decides how long that is. Asks less often after the first minute;
+    /// lookups are rate-limited.
+    private func requestEnds() async {
         let start = ContinuousClock.now
-        let end = start + watchInterval * 300
         var pause = watchInterval
         while true {
-            try? await Task.sleep(until: min(.now + pause, end))
-            guard !Task.isCancelled, .now < end else { return }
+            try? await Task.sleep(for: pause)
+            guard !Task.isCancelled else { return }
             pause = start.duration(to: .now) < watchInterval * 20 ? watchInterval : watchInterval * 5
             do {
-                let status = try await api.lookup(serverURL: server.url, bearer: bearer, code: code).status
-                if let status, status != "pending" { return }
+                if try await requestHasEnded() { return }
             } catch APIv2Error.problem(let problem) {
-                if [401, 403, 404, 410].contains(problem.status) { return }
                 pause = max(pause, .seconds(problem.retryAfter ?? 0))
             } catch {}
+        }
+    }
+
+    /// Whether the request no longer waits for an approval, or the server
+    /// refuses to say. Uses the bearer of now: entering a code can outlast one.
+    private func requestHasEnded() async throws -> Bool {
+        switch await api.bearer(serverId: server.id, localAccountId: localAccountId) {
+        case .token(let bearer) where !bearer.isEmpty:
+            do {
+                let status = try await api.lookup(serverURL: server.url, bearer: bearer, code: code).status
+                return status.map { $0 != "pending" } ?? false
+            } catch APIv2Error.problem(let problem) where [401, 403, 404, 410].contains(problem.status) {
+                return true
+            }
+        case .token, .rejected: return true
+        case .providerUnavailable, .unreachable: return false
         }
     }
 

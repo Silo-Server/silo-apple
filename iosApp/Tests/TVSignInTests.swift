@@ -607,6 +607,111 @@ final class TVSignInTests: XCTestCase {
         XCTAssertEqual(api.approved.count, 1)
     }
 
+    /// The TV gave up a moment ago, and the card has not asked since: a
+    /// recovery code, which works once, is not spent on it.
+    @MainActor
+    func testNoRecoveryCodeIsSpentOnATVThatStoppedWaiting() async throws {
+        for stopped in [true, false] {
+            let api = FakeTVApprovalAPI()
+            api.approveError = APIv2Error.recentSecondFactorRequired(["recovery_code"])
+            api.lookups = [Self.waiting]
+            let model = TVApprovalModel(server: Self.home, code: "48217730", localAccountId: "7", api: api,
+                                        secondFactor: SecondFactorGuard { step in
+                if stopped {
+                    api.lookups = [DeviceLookupResponse(matchCode: "w", deviceName: "TV", devicePlatform: "tvos",
+                                                        status: "canceled")]
+                }
+                step.enter("abcd-EFGH")
+                step.submit()
+                return await step.result()
+            }, watchInterval: .seconds(60))
+            await model.lookUp()
+            await model.approve()
+            XCTAssertEqual(api.verified.count, stopped ? 0 : 1)
+            XCTAssertEqual(api.approved.count, stopped ? 1 : 2)
+            if stopped { XCTAssertEqual(model.phase, .canceled) }
+            model.stop()
+        }
+    }
+
+    /// The card closed while the bearer was renewed for the code: the code
+    /// stays unsent.
+    @MainActor
+    func testClosingTheCardWhileTheBearerIsRenewedSendsNoCode() async throws {
+        let api = FakeTVApprovalAPI(), gate = StubURLProtocol.Gate()
+        api.approveError = APIv2Error.recentSecondFactorRequired
+        api.lookups = [Self.waiting]
+        let model = TVApprovalModel(server: Self.home, code: "48217730", localAccountId: "7", api: api,
+                                    secondFactor: SecondFactorGuard { step in
+            api.bearerGate = gate
+            step.enter("123456")
+            step.submit()
+            return await step.result()
+        }, watchInterval: .seconds(60))
+        await model.lookUp()
+        let before = api.bearerRequests.count
+        let approving = Task { await model.approve() }
+        await expectEventually("the bearer is renewed") { api.bearerRequests.count == before + 2 }
+        model.stop()
+        api.bearerGate = nil
+        await gate.open()
+        await approving.value
+        // The answer to the code would come after the card is gone.
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(api.verified.isEmpty)
+        XCTAssertEqual(api.approved.count, 1)
+    }
+
+    /// The bearer ran out while the code was entered: the card asks about its
+    /// request with the next one, and the step stays.
+    @MainActor
+    func testTheCodeStepOutlastsTheBearer() async throws {
+        let api = FakeTVApprovalAPI()
+        api.approveError = APIv2Error.recentSecondFactorRequired
+        api.lookups = [Self.waiting]
+        var step: SecondFactorStep?
+        let model = TVApprovalModel(server: Self.home, code: "48217730", localAccountId: "7", api: api,
+                                    secondFactor: SecondFactorGuard {
+            step = $0
+            api.bearerValue = .token("renewed")
+            api.expiredBearer = "token"
+            return await $0.result()
+        }, watchInterval: .milliseconds(10))
+        await model.lookUp()
+        let before = api.lookedUpCodes.count
+        let approving = Task { await model.approve() }
+        await expectEventually("the card asks") { api.lookedUpCodes.count >= before + 3 }
+        XCTAssertEqual(step?.isOpen, true)
+        step?.enter("123456")
+        step?.submit()
+        await approving.value
+        guard case .approved = model.phase else { return XCTFail("\(model.phase)") }
+        model.stop()
+    }
+
+    /// Only the server knows how long the TV waits: it adds time while someone
+    /// looks at the request.
+    @MainActor
+    func testTheCodeStepStaysAsLongAsTheTVWaits() async throws {
+        let api = FakeTVApprovalAPI()
+        api.approveError = APIv2Error.recentSecondFactorRequired
+        api.lookups = [Self.waiting]
+        var step: SecondFactorStep?
+        let model = TVApprovalModel(server: Self.home, code: "48217730", api: api, secondFactor: SecondFactorGuard {
+            step = $0
+            return await $0.result()
+        }, watchInterval: .milliseconds(1))
+        await model.lookUp()
+        let approving = Task { await model.approve() }
+        await expectEventually("code step") { step != nil }
+        // 15 minutes at the live pace are 300 intervals.
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(step?.isOpen, true)
+        api.lookups = [DeviceLookupResponse(matchCode: "w", deviceName: "TV", devicePlatform: "tvos", status: "expired")]
+        await approving.value
+        XCTAssertEqual(model.phase, .expired)
+    }
+
     /// The card asks whether the TV still waits while a code is entered: not
     /// after the server refused to say, and not sooner than it allows.
     @MainActor
@@ -615,8 +720,7 @@ final class TVSignInTests: XCTestCase {
             .problem(APIv2Problem(type: "problems/p", title: "t", status: status, detail: "", instance: nil, errors: nil,
                 retryAfter: retryAfter))
         }
-        // How many lookups follow at most, before the step closes by itself.
-        for (error, lookups) in [(refusal(401), 1), (refusal(403), 1), (refusal(429, retryAfter: 60), 1), (refusal(500), 76)] {
+        for (error, closes) in [(refusal(401), true), (refusal(403), true), (refusal(429, retryAfter: 60), false)] {
             let api = FakeTVApprovalAPI()
             api.approveError = APIv2Error.recentSecondFactorRequired
             api.lookups = [Self.waiting]
@@ -631,9 +735,14 @@ final class TVSignInTests: XCTestCase {
             var ended = false
             let approving = Task { await model.approve(); ended = true }
             await expectEventually("code step") { step != nil }
-            await expectEventually("the step closes after \(error)") { ended }
-            // One more says what became of the request.
-            XCTAssertLessThanOrEqual(api.lookedUpCodes.count - before, lookups + 1)
+            if closes {
+                await expectEventually("the step closes after \(error)") { ended }
+            } else {
+                try await Task.sleep(for: .milliseconds(200))
+                XCTAssertFalse(ended)
+            }
+            // Closed, one more says what became of the request.
+            XCTAssertLessThanOrEqual(api.lookedUpCodes.count - before, closes ? 2 : 1)
             model.stop()
             step?.leave()
             await approving.value
@@ -715,16 +824,25 @@ private final class FakeTVApprovalAPI: TVApprovalAPI, @unchecked Sendable {
     private(set) var usedBearers: [String] = []
     /// Parks each approval until opened.
     var approveGate: StubURLProtocol.Gate?
+    /// Parks each bearer until opened.
+    var bearerGate: StubURLProtocol.Gate?
+    /// The server takes this bearer no longer.
+    var expiredBearer: String?
     private(set) var denied: [String] = []
 
     func bearer(serverId: String) async -> ApproverBearer {
         bearerRequests.append(serverId)
+        if let bearerGate { await bearerGate.wait() }
         return bearerValue
     }
 
     func lookup(serverURL: String, bearer: String, code: String) async throws -> DeviceLookupResponse {
         lookedUpCodes.append(code)
         if let lookupError { throw lookupError }
+        if bearer == expiredBearer {
+            throw APIv2Error.problem(APIv2Problem(type: "problems/invalid_token", title: "t", status: 401, detail: "",
+                                                  instance: nil, errors: nil))
+        }
         return lookups.count > 1 ? lookups.removeFirst() : lookups[0]
     }
 
