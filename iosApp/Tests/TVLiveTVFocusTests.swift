@@ -683,7 +683,7 @@ final class TVLiveTVFocusTests: XCTestCase {
         try await waitUntilFocusRests()
         let field = try XCTUnwrap(targets.filter { $0.frame.width > 300 }.min { $0.frame.minY < $1.frame.minY })
         if abs(try XCTUnwrap(focusFrame).midY - field.frame.midY) > 4 { try await moveFocus(to: field) }
-        XCTAssertNotNil(edgeOfMenu)
+        XCTAssertNotNil(edgeOfMenu, "\(targets.map(\.frame))")
 
         channels = []
         store.cameToFront()
@@ -692,7 +692,7 @@ final class TVLiveTVFocusTests: XCTestCase {
         store.cameToFront()
         try await wait("Channels join") { store.onNow?.items.count == 5 }
         try await Task.sleep(for: .milliseconds(900))
-        XCTAssertNotNil(edgeOfMenu, "Left leads to the menu")
+        XCTAssertNotNil(edgeOfMenu, "Left leads to the menu: \(targets.map(\.frame))")
     }
 
     /// The guide was left on one type, and the server still checks what is on.
@@ -727,7 +727,7 @@ final class TVLiveTVFocusTests: XCTestCase {
     }
 
     private var edgeOfMenu: (item: UIFocusItem, frame: CGRect)? {
-        targets.first { $0.frame.minX < 5 && abs($0.frame.width - LiveTVChannelBrowser.railWidth) < 5 }
+        targets.first { abs($0.frame.width - LiveTVChannelBrowser.railWidth) < 5 && $0.frame.height > 500 }
     }
 
     /// The menu of the player's list shows four rows or more when it is open.
