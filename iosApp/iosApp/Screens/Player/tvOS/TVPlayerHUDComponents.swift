@@ -168,27 +168,6 @@ struct HUDScrollablePane<Content: View>: View {
     }
 }
 
-/// Right-aligned "label — value" row used in the Info and options columns.
-struct HUDLabelValueRow: View {
-    let label: LocalizedStringResource
-    let value: String
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(label)
-                .font(.system(size: 22, weight: .medium))
-                .foregroundStyle(.white)
-            Spacer(minLength: 16)
-            Text(value)
-                .font(.system(size: 22))
-                .foregroundStyle(.white.opacity(0.7))
-                .monospacedDigit()
-                .lineLimit(1)
-        }
-        .padding(.vertical, 4)
-    }
-}
-
 // MARK: - Row chrome
 
 /// Shared row chrome for every interactive HUD row: white fill when focused,
@@ -226,7 +205,6 @@ struct HUDRowButtonBody: View {
             .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
             .focusEffectDisabled()
-            .animation(.easeOut(duration: SiloTheme.fastDuration), value: isFocused)
             .animation(.easeOut(duration: SiloTheme.fastDuration), value: configuration.isPressed)
     }
 
@@ -361,7 +339,6 @@ struct HUDCircleButtonBody: View {
             .contentShape(Circle())
             .scaleEffect(configuration.isPressed ? 0.96 : 1)
             .focusEffectDisabled()
-            .animation(.easeOut(duration: SiloTheme.fastDuration), value: isFocused)
     }
 }
 

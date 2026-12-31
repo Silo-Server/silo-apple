@@ -25,9 +25,44 @@ final class LiveTVStreamPlayer {
     private var livePhase = Phase.idle
     private(set) var channel: LiveTVChannel?
     private(set) var recent: [LiveTVChannel] = []
+    /// The channel before this one. A live channel is in ``recent`` as soon as it plays.
+    var previousChannel: LiveTVChannel? {
+        let before = recent.first { $0.id != channel?.id }
+        #if os(tvOS)
+        // After a restart only the saved ones know.
+        return before ?? rows.recent.first?.channel
+        #else
+        return before
+        #endif
+    }
+    #if os(tvOS)
+    /// The channels under the player's buttons.
+    let rows = LiveTVPlayerRows()
+    /// Pauses a live channel. A scheduled one has its player's own.
+    @ObservationIgnored private lazy var liveSleepTimer: SleepTimer = {
+        let timer = SleepTimer()
+        timer.configure { [weak self] in self?.setPaused(true) }
+        return timer
+    }()
+    var sleepTimer: SleepTimer { scheduled?.model.sleepTimer ?? liveSleepTimer }
+
+    /// A timer the viewer set goes on over a change between the two players.
+    private func keepSleepTimer(_ seconds: Int) {
+        if seconds > 0 { sleepTimer.start(seconds: seconds) }
+    }
+
+    func applyVideoGravity() {
+        let gravity = PlayerSettings.shared.videoGravity
+        direct?.fit(gravity)
+        videoLayer.videoGravity = gravity.avGravity
+    }
+    #endif
     private var livePaused = false
     private var liveStatus: LiveTVMessage?
     private(set) var hasCaptions = false
+    #if os(tvOS)
+    private(set) var audioTracks: [LiveTVAudioTrack] = []
+    #endif
     /// What shows the channel's own stream while it is on.
     private(set) var direct: (any LiveTVDirectPicture)?
     /// Kept between channels: a new one takes longer to make.
@@ -90,6 +125,8 @@ final class LiveTVStreamPlayer {
 
     /// The channel that was on before the last stop, for the way back to it.
     private(set) var lastChannel: LiveTVChannel?
+    /// What the channel list was narrowed to. It stays until the player closes.
+    @ObservationIgnored var listChoice: LiveTVListChoice?
     #else
     var expanded = false
     /// The full player is on screen.
@@ -369,10 +406,17 @@ final class LiveTVStreamPlayer {
             return
         }
         let before = channel?.isLive == false && phase != .failed ? channel : nil
+        #if os(tvOS)
+        // Before the player goes, which ends its timer.
+        let sleepSeconds = scheduled?.model.sleepTimer.remainingSeconds ?? 0
+        #endif
         // Also drops a scheduled channel that is still on its way.
         if scheduled != nil { retire() } else { generation += 1 }
         clearPicture()
         channel = next
+        #if os(tvOS)
+        keepSleepTimer(sleepSeconds)
+        #endif
         audioHold.isOn = true
         live.watch(next, after: closing, from: before)
     }
@@ -396,7 +440,15 @@ final class LiveTVStreamPlayer {
 
         // Wait for any in-flight stream grant to be returned. Another tap or
         // a profile change while waiting must not open a stale library player.
+        #if os(tvOS)
+        // Before the player goes, which ends its timer.
+        let sleepSeconds = scheduled?.model.sleepTimer.remainingSeconds ?? 0
+        #endif
         retire()
+        #if os(tvOS)
+        // It runs on meanwhile, also when another pick comes before the player.
+        keepSleepTimer(sleepSeconds)
+        #endif
         channel = next
         livePhase = .tuning
         liveStatus = .tuning
@@ -417,6 +469,11 @@ final class LiveTVStreamPlayer {
                 tune(channel, store: store)
             }
             scheduled = Scheduled(model: model, session: session)
+            #if os(tvOS)
+            let sleepSeconds = liveSleepTimer.remainingSeconds
+            liveSleepTimer.cancel()
+            keepSleepTimer(sleepSeconds)
+            #endif
             #if os(iOS)
             system.show(model, of: self)
             #endif
@@ -428,6 +485,10 @@ final class LiveTVStreamPlayer {
         recent.removeAll { $0.id == channel.id }
         recent.insert(channel, at: 0)
         recent = Array(recent.prefix(7))
+        #if os(tvOS)
+        LiveTVRecentStore().note(channel.id)
+        rows.historyChanged()
+        #endif
     }
 
     // MARK: The live picture
@@ -643,9 +704,15 @@ final class LiveTVStreamPlayer {
         guard let picture = try? directPicture ?? makeDirect() else { return live.leaveOutDirect() }
         directPicture = picture
         direct = picture
+        #if os(tvOS)
+        applyVideoGravity()
+        #endif
         picture.onChange = { [weak self, weak picture] in
             guard let self, let picture, direct === picture else { return }
             hasCaptions = picture.hasCaptions
+            #if os(tvOS)
+            if audioTracks != picture.audioTracks { audioTracks = picture.audioTracks }
+            #endif
             showsDirectCaptions = picture.showsCaptions
             moved()
         }
@@ -690,6 +757,10 @@ final class LiveTVStreamPlayer {
         self.direct = nil
         direct.onChange = {}
         direct.close()
+        #if os(tvOS)
+        // They were that picture's.
+        audioTracks = []
+        #endif
     }
 
     /// Closed captions of the channel's own stream. A playlist's are the item's.
@@ -1053,6 +1124,9 @@ final class LiveTVStreamPlayer {
         resumed = nil
         set(nil)
         hasCaptions = false
+        #if os(tvOS)
+        audioTracks = []
+        #endif
     }
 
     private func retire() {
@@ -1121,6 +1195,8 @@ final class LiveTVStreamPlayer {
         guard channel != nil else { return }
         #if os(tvOS)
         lastChannel = channel
+        listChoice = nil
+        sleepTimer.cancel()
         if coverPresented { closeCover() }
         #endif
         retire()
@@ -1152,6 +1228,13 @@ final class LiveTVStreamPlayer {
     /// Recents are local to this player. Drop old names on access changes.
     func lineupChanged(to revision: String) {
         if lineupRevision != nil, lineupRevision != revision { recent = [] }
+        #if os(tvOS)
+        if lineupRevision != nil, lineupRevision != revision {
+            rows.lineupChanged()
+            // They also say which channel was before this one.
+            if let store { rows.refresh(for: channel, store: store) }
+        }
+        #endif
         lineupRevision = revision
     }
 
@@ -1159,6 +1242,9 @@ final class LiveTVStreamPlayer {
         lineupRevision = nil
         stop()
         recent = []
+        #if os(tvOS)
+        rows.reset()
+        #endif
         #if os(tvOS)
         lastChannel = nil
         #endif

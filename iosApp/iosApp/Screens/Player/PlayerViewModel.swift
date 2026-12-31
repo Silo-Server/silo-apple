@@ -15,7 +15,22 @@ struct PlayerChapterInfo: Equatable, Identifiable, Sendable {
     let index: Int
     let title: String?
     let time: Double
+    /// The server's picture of its first scene, when it has made one.
+    var thumbnailUrl: String?
+    var thumbnailThumbhash: String?
     var id: Int { index }
+
+    /// The file names its own chapters. The server's pictures join them by time.
+    static func adding(picturesOf server: [Self], to chapters: [Self]) -> [Self] {
+        chapters.map { chapter in
+            var chapter = chapter
+            let match = server.min { abs($0.time - chapter.time) < abs($1.time - chapter.time) }
+            guard let match, abs(match.time - chapter.time) < 1 else { return chapter }
+            chapter.thumbnailUrl = match.thumbnailUrl
+            chapter.thumbnailThumbhash = match.thumbnailThumbhash
+            return chapter
+        }
+    }
 }
 
 /// Pure decision boundary for the credits setting's playback behavior.
@@ -200,13 +215,21 @@ struct PlayerOnDeckItem: Identifiable, Hashable {
     let durationSeconds: Double?
     let artworkUrl: String?
     let artworkThumbhash: String?
+    /// Whether `artworkUrl` is a picture from the episode itself. Nil when unknown.
+    let artworkIsEpisodeStill: Bool?
 
     var id: String { contentId }
+
+    func hidesArtwork(using spoilers: EpisodeSpoilerSettings) -> Bool {
+        sectionItem.isEpisodeItem
+            && spoilers.hidesImage(for: EpisodeWatchState(sectionItem: sectionItem), isEpisodeStill: artworkIsEpisodeStill)
+    }
 
     init(
         item: SectionItem,
         artworkUrl preferredArtworkUrl: String? = nil,
-        artworkThumbhash preferredArtworkThumbhash: String? = nil
+        artworkThumbhash preferredArtworkThumbhash: String? = nil,
+        artworkIsEpisodeStill: Bool? = nil
     ) {
         sectionItem = item
         contentId = item.contentId
@@ -218,6 +241,7 @@ struct PlayerOnDeckItem: Identifiable, Hashable {
         durationSeconds = item.durationSeconds
         artworkUrl = preferredArtworkUrl ?? item.backdropUrl
         artworkThumbhash = preferredArtworkThumbhash ?? item.backdropThumbhash
+        self.artworkIsEpisodeStill = preferredArtworkUrl == nil ? item.backdropIsEpisodeStill : artworkIsEpisodeStill
     }
 }
 
@@ -1172,6 +1196,10 @@ class PlayerViewModel {
     private(set) var isNextUpTransitioning = false
     var nextUpEpisode: PlayerNextUpEpisode?
     var nextUpOnDeckItems: [PlayerOnDeckItem] = []
+    /// The episodes after the playing one, in order, for the Apple TV
+    /// player's row. The first is `nextUpEpisode`, except in a shuffle.
+    private(set) var upcomingEpisodes: [PlayerNextUpEpisode] = []
+    static let upcomingEpisodeLimit = 10
     var isLoadingNextUpEpisode = false
     var isLoadingNextUpOnDeck = false
     var nextUpLookupError: String?
@@ -1207,7 +1235,11 @@ class PlayerViewModel {
         case credits
     }
     private var nextUpPresentationSource: NextUpPresentationSource = .automatic
-    private var serverProvidedChapters: [PlayerChapterInfo] = []
+    private(set) var serverProvidedChapters: [PlayerChapterInfo] = []
+    @ObservationIgnored private var chapterPicturesReadAt = ContinuousClock.now
+    /// Chapters whose picture was announced since the details were last asked
+    /// for. An answer on its way can be older than those.
+    @ObservationIgnored private var announcedChapterPictures: Set<Int> = []
 
     /// Secondary metadata surfaced to the player overlay. Populated from
     /// `WatchDetail` + `FileVersion` once `PlaybackSessionBridge.startSession`
@@ -1330,12 +1362,68 @@ class PlayerViewModel {
 
     #if os(tvOS)
     var tvMenu: TVPlayerMenu = .info
+    /// The season of the episode that plays.
+    var playingSeason: Int? { currentWatchDetail?.seasonNumber }
     var tvPlaybackDetail: TVPlaybackDetail?
+    /// Where the viewer was before a long jump, offered for a few seconds.
+    var returnPoint: Double? { returnOffer?.position }
+    private(set) var returnOffer: TVReturnOffer?
+    @ObservationIgnored private var returnPointTask: Task<Void, Never>?
+    /// What played before the viewer picked another title from a row.
+    private(set) var titleReturn: TVTitleReturn?
+    @ObservationIgnored private var titleReturnTask: Task<Void, Never>?
+    /// Shorter jumps are skips, which the viewer takes back with the same button.
+    private static let returnDistance: Double = 30
+    private static let returnPointSeconds: Double = 6
+
+    /// A row under the Apple TV player's buttons has focus.
+    var isTVShelfOpen = false
+    /// The place being picked, otherwise the playhead.
+    var timelinePosition: Double { isScrubbing ? scrubPreviewTime : currentTime }
+
+    /// Why a skip went no further, beside the timeline for a moment.
+    private(set) var timelineNote: LocalizedStringResource?
+    @ObservationIgnored private var timelineNoteTask: Task<Void, Never>?
+
+    func showTimelineNote(_ note: LocalizedStringResource) {
+        timelineNote = note
+        timelineNoteTask?.cancel()
+        timelineNoteTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            self?.timelineNote = nil
+        }
+        if showControls { revealControls() }
+    }
+
+    private func offerReturn(from position: Double, to target: Double) {
+        guard !isLiveChannelPlayback, !isWatchPartyPlayback, abs(position - target) > Self.returnDistance else { return }
+        returnOffer = TVReturnOffer(
+            position: position, fileId: currentSelectedVersion?.fileId,
+            total: Self.returnPointSeconds, deadline: Date(timeIntervalSinceNow: Self.returnPointSeconds)
+        )
+        returnPointTask?.cancel()
+        returnPointTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.returnPointSeconds))
+            guard !Task.isCancelled else { return }
+            self?.returnOffer = nil
+        }
+    }
+
+    func dropReturnPoint() {
+        returnPointTask?.cancel()
+        if returnOffer != nil { returnOffer = nil }
+    }
+
+    func goToReturnPoint() {
+        guard let returnPoint else { return }
+        dropReturnPoint()
+        seekTo(seconds: returnPoint, revealingControls: false)
+    }
 
     var showsTVInfo: Bool {
-        isHUDPresented && (tvMenu == .info || tvPlaybackDetail == .info)
+        isHUDPresented && tvMenu == .info
     }
-    private var infoOpenedOverVideo = false
 
     /// Also observed by the chapter strip if the manifest arrives while it is open.
     private(set) var chapterPreviews: ServerTrickplaySheets?
@@ -1712,10 +1800,16 @@ class PlayerViewModel {
     private var nextUpCountdownTask: Task<Void, Never>?
     /// The first tap seeks at once. Taps that follow it closely are a burst:
     /// each updates the preview and resets this timer, and a seek fires after
-    /// `skipDebounceNanos` of quiet. Quick taps therefore cost two seeks
+    /// ``skipDebounce`` of quiet. Quick taps therefore cost two seeks
     /// however many there are; slower ones land as they go.
     private var skipDebounceTask: Task<Void, Never>?
-    private let skipDebounceNanos: UInt64 = 200_000_000 // 200ms
+    #if os(tvOS)
+    /// Clicks on the remote come slower than taps. A wait too short split one
+    /// run of them, and the picture stopped in between.
+    static let skipDebounce: Duration = .milliseconds(350)
+    #else
+    static let skipDebounce: Duration = .milliseconds(200)
+    #endif
     private var lastSkipAt: ContinuousClock.Instant?
 
     /// Drives the repeating preview advance while a seek session is
@@ -1896,7 +1990,7 @@ class PlayerViewModel {
     private var deferredDirectPlanAction: (route: UUID, action: PlaybackPlanAction)?
     /// The last seek, and where the buffered media ended before the seeks
     /// that have not landed yet.
-    private var lastSeek: (bufferedEnd: Double, sent: ContinuousClock.Instant)?
+    private var lastSeek: (bufferedEnd: Double, from: Double, sent: ContinuousClock.Instant)?
     /// Whether the engine stored the last seek's target when it was made.
     private var lastSeekIsStored = true
     /// The device was set to Direct only while a replan, a reload or a start
@@ -3013,14 +3107,7 @@ class PlayerViewModel {
     /// includes the segment cache that Buffer Ahead fills; telemetry's forward
     /// buffer is only what AVPlayer has loaded, a few seconds at most.
     private func refreshPlaybackStats(force: Bool = false) {
-        let buffered = aetherPlaybackController.activeSpec == nil
-            ? 0
-            : max(
-                0,
-                aetherPlaybackController.engine.liveTelemetry?.forwardBufferSeconds ?? 0,
-                engineBufferMatchesPlayhead ? engineBufferedAheadSeconds ?? 0 : 0
-            )
-        if bufferedAheadSeconds != buffered { bufferedAheadSeconds = buffered }
+        publishBufferedAhead()
         leaveDirectPathWhenBufferEnds()
 
         let now = Date()
@@ -3031,6 +3118,35 @@ class PlayerViewModel {
         if isPlaying { TVFrameHitchMonitor.videoSample(playbackStats, position: currentTime) }
         #endif
     }
+
+    private func publishBufferedAhead() {
+        var buffered = aetherPlaybackController.activeSpec == nil
+            ? 0
+            : max(
+                0,
+                aetherPlaybackController.engine.liveTelemetry?.forwardBufferSeconds ?? 0,
+                engineBufferMatchesPlayhead ? engineBufferedAheadSeconds ?? 0 : 0
+            )
+        #if os(tvOS)
+        if aetherPlaybackController.activeSpec != nil, !engineBufferMatchesPlayhead, let lastSeek,
+           lastSeek.sent.duration(to: .now) < .seconds(10) {
+            // The engine can't say yet. The buffer stays drawn where it was
+            // instead of going away with every skip and coming back.
+            buffered = Self.bufferedAhead(of: currentTime, before: lastSeek.from, end: lastSeek.bufferedEnd)
+        }
+        #endif
+        if bufferedAheadSeconds != buffered { bufferedAheadSeconds = buffered }
+    }
+
+    #if os(tvOS)
+    /// What is left of a buffer that ended at `end` while a seek from `origin`
+    /// is on its way to `target`. Nothing after a jump past it, or so far back
+    /// that what played there is likely gone.
+    nonisolated static func bufferedAhead(of target: Double, before origin: Double, end: Double) -> Double {
+        guard target < end, target >= origin - 60 else { return 0 }
+        return end - target
+    }
+    #endif
 
     private func leaveDirectPathWhenBufferEnds() {
         if let held = deferredDirectPlanAction?.action, held == .leaveSlowPath || held == .replan, !waitsForBuffer(held) {
@@ -3291,6 +3407,9 @@ class PlayerViewModel {
             // offers Play. Its first picture is often black.
             showControls = liveChannelWaitsForPlay
             hasStartedPlayback = true
+            #if os(tvOS)
+            readyChapterPictures()
+            #endif
         }
         if let play = liveChannelPlay {
             liveChannelSession?.playerStarted(playKey: play.playKey)
@@ -4111,6 +4230,7 @@ class PlayerViewModel {
             // Captured when the replan replaces them, not here: a
             // markers_updated event can land while the replan is in flight.
             var replacedMarkers: PlayerMarkerTimeline?
+            var replacedChapters: [PlayerChapterInfo] = []
             /// Puts back the state this replan overwrote when it fails or is
             /// abandoned before committing.
             @MainActor func restorePriorReplanState() {
@@ -4120,6 +4240,7 @@ class PlayerViewModel {
                 self.liveChannelPlay?.tune.playing = priorChannelVersion
                 if let replacedMarkers {
                     self.restoreReplacedMarkers(replacedMarkers)
+                    self.serverProvidedChapters = replacedChapters
                 }
                 // A pick made while a report was out is newer than anything
                 // this replan replaced, and already showing, so it stays the
@@ -4342,6 +4463,7 @@ class PlayerViewModel {
                 let previousSessionId = self.activePlaybackSessionId
                 self.activePlaybackSessionId = prepared.session.sessionId
                 self.currentWatchDetail = prepared.watchDetail
+                replacedChapters = self.serverProvidedChapters
                 replacedMarkers = self.adoptReplannedVersion(prepared.selectedVersion)
                 self.activePreparedProtocolV3 = prepared.protocolV3
                 if targetsSubtitle || classification == "subtitle_track_changed" {
@@ -4776,6 +4898,7 @@ class PlayerViewModel {
         nextUpLookupTask?.cancel()
         nextUpLookupTask = nil
         nextUpEpisode = nil
+        upcomingEpisodes = []
         nextUpLookupError = nil
         isLoadingNextUpEpisode = false
         cancelNextUpCountdown()
@@ -4914,7 +5037,8 @@ class PlayerViewModel {
                         PlayerOnDeckItem(
                             item: item,
                             artworkUrl: artwork.url,
-                            artworkThumbhash: artwork.thumbhash
+                            artworkThumbhash: artwork.thumbhash,
+                            artworkIsEpisodeStill: artwork.isEpisodeStill
                         )
                     )
                 }
@@ -4971,7 +5095,7 @@ class PlayerViewModel {
     private static func horizontalArtwork(
         for item: SectionItem,
         seasons: [SeasonKey: [EpisodeListItem]]
-    ) async -> (url: String, thumbhash: String?)? {
+    ) async -> (url: String, thumbhash: String?, isEpisodeStill: Bool?)? {
         // Episode items: prefer the per-episode still (genuine 16:9 scene art)
         // over item.backdropUrl, which usually points at the show-level keyart.
         if let key = SeasonKey(item),
@@ -4980,17 +5104,17 @@ class PlayerViewModel {
                $0.contentId == item.contentId || $0.folds(item.contentId) || $0.episodeNumber == item.episodeNumber
            }),
            let stillUrl = nonEmpty(episode.stillUrl) {
-            return (stillUrl, episode.stillThumbhash)
+            return (stillUrl, episode.stillThumbhash, episode.stillIsEpisodeStill)
         }
 
         if let backdropUrl = nonEmpty(item.backdropUrl) {
-            return (backdropUrl, item.backdropThumbhash)
+            return (backdropUrl, item.backdropThumbhash, item.backdropIsEpisodeStill)
         }
 
         do {
             let detail = try await SiloAPI.shared.itemDetail(contentId: item.contentId)
             if let backdropUrl = nonEmpty(detail.backdropUrl) {
-                return (backdropUrl, detail.backdropThumbhash)
+                return (backdropUrl, detail.backdropThumbhash, detail.backdropIsEpisodeStill)
             }
         } catch {
             // No horizontal source — caller drops the item rather than stretching a poster.
@@ -5062,15 +5186,16 @@ class PlayerViewModel {
             return nil
         }
 
-        var next = PlayerNextUpEpisode(
-            episode: orderedEpisodes[orderedEpisodes.index(after: currentIndex)],
-            seriesId: seriesId,
-            seriesTitle: seriesTitle
-        )
-        // The series' labels from the playing episode's `/watch`; the next
-        // episode's own air date comes from the season's episode list.
-        next.episodeLabels = episodeLabels
-        return next
+        let upcoming = orderedEpisodes[orderedEpisodes.index(after: currentIndex)...]
+            .prefix(Self.upcomingEpisodeLimit).map { episode in
+                var next = PlayerNextUpEpisode(episode: episode, seriesId: seriesId, seriesTitle: seriesTitle)
+                // The series' labels from the playing episode's `/watch`; the next
+                // episode's own air date comes from the season's episode list.
+                next.episodeLabels = episodeLabels
+                return next
+            }
+        if !Task.isCancelled { upcomingEpisodes = upcoming }
+        return upcoming.first
     }
 
     private func updateNextUpPresentation(for movieTime: Double) {
@@ -5497,19 +5622,88 @@ class PlayerViewModel {
         return resolution
     }
 
-    func playOnDeckItemNow(_ item: PlayerOnDeckItem) {
+    func playOnDeckItemNow(_ item: PlayerOnDeckItem) { playInstead(contentId: item.contentId) }
+
+    #if os(tvOS)
+    /// Plays another title from a row of the controls, and offers the way back
+    /// for a wrong pick.
+    func switchTitle(_ play: () -> Void) {
+        // A second wrong pick still leads back to where the viewer was.
+        let left = titleReturn ?? currentWatchDetail.map {
+            TVTitleReturn(
+                detail: $0, fileId: currentSelectedVersion?.fileId, libraryId: lastLoadRequest?.libraryId,
+                position: currentTime > 0 ? currentTime : nil
+            )
+        }
+        let playing = lastLoadRequest?.contentId
+        play()
+        guard let left, let new = lastLoadRequest?.contentId, new != playing, new != left.detail.contentId else { return }
+        titleReturn = left
+        titleReturnTask = Task { [weak self] in
+            var remaining = TVTitleReturn.seconds
+            // It counts from the first picture, and never goes from under the
+            // viewer's hand.
+            while remaining > 0 || self?.showControls == true {
+                try? await Task.sleep(for: .seconds(0.5))
+                guard let self, !Task.isCancelled else { return }
+                if hasStartedPlayback { remaining -= 0.5 }
+            }
+            self?.titleReturn = nil
+        }
+    }
+
+    func titleReturnName(locale: Locale) -> String? { titleReturn?.name(playing: currentWatchDetail, locale: locale) }
+
+    func goToReturnTitle() {
+        guard let titleReturn, !isWatchPartyPlayback, !isLiveChannelPlayback else { return }
+        leaveShuffle()
+        var request = LoadRequest(
+            contentId: titleReturn.detail.contentId,
+            preferredFileId: titleReturn.fileId,
+            preferredAudioTrackIndex: nil,
+            preferredSubtitleTrackIndex: nil,
+            preferredSidecarSubtitleTrackId: nil,
+            startFromBeginning: false
+        )
+        request.libraryId = titleReturn.libraryId
+        beginFreshLoad(
+            request: request,
+            progressPosition: completionProgressPositionForCurrentItem(),
+            finalizeCurrentSession: true,
+            resumePositionOverride: titleReturn.position,
+            allowNearEndResume: true
+        )
+    }
+
+    private func dropTitleReturn() {
+        titleReturnTask?.cancel()
+        titleReturnTask = nil
+        if titleReturn != nil { titleReturn = nil }
+    }
+    #endif
+
+    /// A later episode picked from the player's row.
+    func playUpcomingEpisode(_ episode: PlayerNextUpEpisode) {
+        if episode.contentId == nextUpEpisode?.contentId { return playNextEpisodeNow() }
+        stillWatchingGuard.recordViewerAction()
+        playInstead(contentId: episode.contentId, libraryId: libraryId)
+    }
+
+    /// `libraryId` for a title of the series that plays, which goes on in its library.
+    private func playInstead(contentId: String, libraryId: Int? = nil) {
         guard !isWatchPartyPlayback, !isLiveChannelPlayback else { return }
         // Choosing another title leaves the shuffle; it is not stopped, so
         // like an abandoned one the server cleans it up.
         leaveShuffle()
-        let request = LoadRequest(
-            contentId: item.contentId,
+        var request = LoadRequest(
+            contentId: contentId,
             preferredFileId: nil,
             preferredAudioTrackIndex: nil,
             preferredSubtitleTrackIndex: nil,
             preferredSidecarSubtitleTrackId: nil,
             startFromBeginning: false
         )
+        request.libraryId = libraryId
         beginFreshLoad(
             request: request,
             progressPosition: completionProgressPositionForCurrentItem(),
@@ -5601,6 +5795,15 @@ class PlayerViewModel {
                     ? nil
                     : AppLanguage.string(.upNextShuffleContinueFailed)
                 self.publishShuffleNextUp()
+                #if os(tvOS)
+                // Picked from the controls, which don't show the reason.
+                if !self.showNextUpScreen {
+                    self.showNotice(
+                        title: AppLanguage.string(.upNextNextPickFailedTitle),
+                        message: self.shuffleActionError ?? AppLanguage.string(.upNextShuffleDone), tone: .warning, duration: 6
+                    )
+                }
+                #endif
                 notify?(nil)
             }
         }
@@ -6532,7 +6735,8 @@ class PlayerViewModel {
                 time: chapter.startSeconds
             )
         }
-        chapters = mediaChapters.isEmpty ? serverProvidedChapters : mediaChapters
+        chapters = mediaChapters.isEmpty
+            ? serverProvidedChapters : PlayerChapterInfo.adding(picturesOf: serverProvidedChapters, to: mediaChapters)
 
         // On a server remux or transcode the engine's active id names the one
         // stream the server mapped, not a picker row, so only the plan's
@@ -6717,7 +6921,9 @@ class PlayerViewModel {
                 PlayerChapterInfo(
                     index: chapter.index,
                     title: chapter.title,
-                    time: chapter.startSeconds
+                    time: chapter.startSeconds,
+                    thumbnailUrl: chapter.thumbnailUrl,
+                    thumbnailThumbhash: chapter.thumbnailThumbhash
                 )
             }
     }
@@ -7311,6 +7517,9 @@ class PlayerViewModel {
         livePrimarySubtitleCues = []
         liveSecondarySubtitleCues = []
         chapters = []
+        #if os(tvOS)
+        chapterPicturesTask?.cancel()
+        #endif
         fileMarkers = .empty
         markerReconcileTask?.cancel()
         markerReconcileTask = nil
@@ -7621,6 +7830,11 @@ class PlayerViewModel {
         let carriedViewerChoices = continuesViewing ? viewerChoices : nil
         let isSwitchingContent = lastLoadRequest != nil && isNewContent
         if isNewContent {
+            #if os(tvOS)
+            // A long jump can load the same title again, and keeps its way back.
+            dropReturnPoint()
+            dropTitleReturn()
+            #endif
             nowPlaying.setArtworkURL(nil)
             skipPrompts.forEach { $0.reset() }
             resetBufferingQuality()
@@ -7952,6 +8166,9 @@ class PlayerViewModel {
                 self.knownExternalSubtitles = self.pendingExternalSubtitles
                 self.currentWatchDetail = prepared.watchDetail
                 self.currentSelectedVersion = prepared.selectedVersion
+                #if os(tvOS)
+                if let offer = self.returnOffer, offer.fileId != prepared.selectedVersion.fileId { self.dropReturnPoint() }
+                #endif
                 self.activePreparedProtocolV3 = prepared.protocolV3
                 self.adoptProtocolV3RenewalIntent(from: prepared)
                 // Artwork and Next Up are catalog fetches; the offline path
@@ -7980,6 +8197,7 @@ class PlayerViewModel {
                 self.isQualitySwitching = false
                 self.qualitySwitchError = nil
                 self.serverProvidedChapters = self.chapterInfoList(from: prepared.selectedVersion)
+                self.chapterPicturesReadAt = .now
                 self.duration = session.durationSeconds ?? prepared.selectedVersion.duration ?? 0
                 self.currentTime = self.movieTime(for: session)
                 self.applyMarkerTimeline(PlayerMarkerTimeline(version: prepared.selectedVersion))
@@ -9207,6 +9425,8 @@ class PlayerViewModel {
             selectIntroSkipPrompt()
         } else if showSegmentSkip {
             skipCurrentSegment()
+        } else if returnPoint != nil {
+            goToReturnPoint()
         } else {
             revealControls()
         }
@@ -9671,6 +9891,9 @@ class PlayerViewModel {
             "[CMP-SEEK] hold seek commit target=\(self.scrubPreviewTime, privacy: .public) current=\(self.currentTime, privacy: .public)"
         )
         tearDownHoldSeek()
+        #if os(tvOS)
+        offerReturn(from: currentTime, to: scrubPreviewTime)
+        #endif
         commitSeek(to: scrubPreviewTime, source: "holdSeek")
         scheduleHideControls()
     }
@@ -9758,7 +9981,7 @@ class PlayerViewModel {
         if trackpadScrub.ownsScrub { return }
         #endif
         skipDebounceTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: self?.skipDebounceNanos ?? 200_000_000)
+            try? await Task.sleep(for: Self.skipDebounce)
             guard !Task.isCancelled, let self else { return }
             Self.logger.info(
                 "[CMP-SEEK] skip debounce commit target=\(self.scrubPreviewTime, privacy: .public) current=\(self.currentTime, privacy: .public)"
@@ -9802,7 +10025,11 @@ class PlayerViewModel {
         }
         // Before a room or a group shows a target that it seeks to later.
         let bufferedEnd = currentTime + (engineBufferedAheadSeconds ?? 0)
-        lastSeek = (engineBufferMatchesPlayhead ? bufferedEnd : lastSeek?.bufferedEnd ?? bufferedEnd, .now)
+        if engineBufferMatchesPlayhead || lastSeek == nil {
+            lastSeek = (bufferedEnd, currentTime, .now)
+        } else {
+            lastSeek?.sent = .now
+        }
         let target = liveChannelSeekTarget(target)
         lastSeekIsStored = isStored(sourceTime: target)
         // Play goes on from a chosen place, also in a program that came up paused.
@@ -9929,6 +10156,10 @@ class PlayerViewModel {
         seekOriginTime = origin
         seekTargetTime = shownTarget
         currentTime = shownTarget
+        #if os(tvOS)
+        publishBufferedAhead()
+        readyChapterPictures()
+        #endif
         sourceWatch.seekCommitted(to: clampedTarget)
         scrubPreviewTime = shownTarget
         isScrubbing = false
@@ -10062,6 +10293,9 @@ class PlayerViewModel {
         let followedSystem = subtitleSelectionFollowsSystem
         currentSelectedVersion = version
         guard fileChanged else { return nil }
+        #if os(tvOS)
+        dropReturnPoint()
+        #endif
         // Whether the saved pick or the device policy chooses depends on the
         // file; a replan rollback restores the snapshot this replaces.
         if !hasExplicitSubtitleChoice, subtitleSelectionFollowsSystem != followedSystem {
@@ -10072,6 +10306,10 @@ class PlayerViewModel {
         }
         let replaced = fileMarkers
         applyMarkerTimeline(PlayerMarkerTimeline(version: version))
+        // The numbers and pictures of its chapters are its own.
+        serverProvidedChapters = chapterInfoList(from: version)
+        announcedChapterPictures = []
+        chapterPicturesReadAt = .now
         return replaced
     }
 
@@ -10116,6 +10354,7 @@ class PlayerViewModel {
         let requestId = UUID()
         let libraryId = self.libraryId
         markerReconcileRequestId = requestId
+        announcedChapterPictures = []
         markerReconcileTask?.cancel()
         markerReconcileTask = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -10137,6 +10376,7 @@ class PlayerViewModel {
                     return
                 }
                 self.applyMarkerTimeline(PlayerMarkerTimeline(version: version))
+                self.applyChapterPictures(of: version)
             } catch {
                 guard !Task.isCancelled, self.markerReconcileRequestId == requestId else { return }
                 Self.logger.warning(
@@ -10144,6 +10384,66 @@ class PlayerViewModel {
                 )
             }
         }
+    }
+
+    /// The server makes chapter pictures once a title plays, and some may have
+    /// come while nothing listened. The addresses of all of them run out after
+    /// a while, so the newest replace the ones from before.
+    private func applyChapterPictures(of version: FileVersion) {
+        chapterPicturesReadAt = .now
+        var fresh = chapterInfoList(from: version)
+        for index in fresh.indices where fresh[index].thumbnailUrl == nil && announcedChapterPictures.contains(fresh[index].index) {
+            guard let known = serverProvidedChapters.first(where: { $0.index == fresh[index].index }) else { continue }
+            fresh[index].thumbnailUrl = known.thumbnailUrl
+            fresh[index].thumbnailThumbhash = known.thumbnailThumbhash
+        }
+        guard !fresh.isEmpty, fresh.contains(where: { $0.thumbnailUrl != nil }) else { return }
+        serverProvidedChapters = fresh
+        chapters = PlayerChapterInfo.adding(picturesOf: fresh, to: chapters)
+        #if os(tvOS)
+        readyChapterPictures()
+        #endif
+    }
+
+    #if os(tvOS)
+    /// The chapters a row opened now would show: the current one second from
+    /// the left, and those after it.
+    nonisolated static func chaptersOnScreen(around current: Int, count: Int) -> Range<Int> {
+        let first = max(0, min(current - 1, count - 1))
+        return first..<min(count, first + 8)
+    }
+
+    /// Has the pictures of those chapters ready, so the row doesn't fill in
+    /// before the viewer's eyes. Waits until the film plays and skips are over.
+    private func readyChapterPictures() {
+        chapterPicturesTask?.cancel()
+        // A channel has no row of chapters.
+        guard hasStartedPlayback, !isDisposed, !isLiveChannelPlayback,
+              chapters.contains(where: { $0.thumbnailUrl != nil }) else { return }
+        chapterPicturesTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled, let urls = self?.picturesOfChaptersOnScreen() else { return }
+            for url in urls {
+                guard !Task.isCancelled else { return }
+                await TVPlayerPictureCell.ready(url)
+            }
+        }
+    }
+    @ObservationIgnored private var chapterPicturesTask: Task<Void, Never>?
+
+    private func picturesOfChaptersOnScreen() -> [URL] {
+        guard !chapters.isEmpty else { return [] }
+        let current = chapters.lastIndex { $0.time <= currentTime } ?? 0
+        return chapters[Self.chaptersOnScreen(around: current, count: chapters.count)]
+            .compactMap { $0.thumbnailUrl.flatMap(URL.init(string:)) }
+    }
+    #endif
+
+    /// Before the chapters come on screen. An address is good for 15 minutes.
+    func renewChapterPictures() {
+        guard !serverProvidedChapters.isEmpty, markerReconcileRequestId == nil,
+              chapterPicturesReadAt.duration(to: .now) > .seconds(600) else { return }
+        reconcileMarkersAfterRealtimeConnect()
     }
 
     /// Feeds the intro pill, then the recap and credits pills, the latest
@@ -10456,6 +10756,9 @@ class PlayerViewModel {
             Self.logger.info(
                 "[CMP-SEEK] scrub ended target=\(self.scrubPreviewTime, privacy: .public) current=\(self.currentTime, privacy: .public)"
             )
+            #if os(tvOS)
+            offerReturn(from: currentTime, to: scrubPreviewTime)
+            #endif
             reloadsPlaybackPipeline = commitSeek(
                 to: scrubPreviewTime, source: "scrub", requestedPaused: resumePlayback ? false : nil
             )
@@ -11625,6 +11928,9 @@ class PlayerViewModel {
     /// A chapter the viewer picked from a chapter list.
     func jumpToChapter(at seconds: Double) {
         stillWatchingGuard.recordViewerAction()
+        #if os(tvOS)
+        offerReturn(from: currentTime, to: seconds)
+        #endif
         seekTo(seconds: seconds)
     }
 
@@ -11680,8 +11986,11 @@ class PlayerViewModel {
         hideControlsTask?.cancel()
         #if os(tvOS)
         if isLiveChannelPlayback { return hideChannelControls() }
-        #endif
+        // The default animation draws frames for about half a second.
+        withAnimation(.easeOut(duration: 0.2)) { showControls = false }
+        #else
         withAnimation { showControls = false }
+        #endif
     }
 
     /// Keep the controls overlay visible and cancel the pending auto-hide.
@@ -11689,7 +11998,7 @@ class PlayerViewModel {
     /// tear the HUD's host out from under it.
     func pinControlsVisible() {
         hideControlsTask?.cancel()
-        showControls = true
+        if !showControls { showControls = true }
     }
 
     /// Resume the standard auto-hide behavior after a pin.
@@ -11722,7 +12031,6 @@ class PlayerViewModel {
 
     func openHUD(_ menu: TVPlayerMenu) {
         if isHoldSeeking { cancelHoldSeek() }
-        infoOpenedOverVideo = menu == .info && !showControls
         tvPlaybackDetail = nil
         tvMenu = menu
         pinControlsVisible()
@@ -11738,10 +12046,6 @@ class PlayerViewModel {
         isHUDPresented = false
         #if os(tvOS)
         tvPlaybackDetail = nil
-        if infoOpenedOverVideo && isPlaying && !keepsControlsPinned {
-            dismissControls()
-            return
-        }
         #endif
         scheduleHideControls()
     }
@@ -11755,6 +12059,11 @@ class PlayerViewModel {
         watchPartyAdapter = nil
         partyAdapter?.playerDidExit()
         Self.logger.info("PlayerViewModel.cleanup()")
+        #if os(tvOS)
+        chapterPicturesTask?.cancel()
+        dropReturnPoint()
+        dropTitleReturn()
+        #endif
         // Resolve the credits latch against the current position now: the
         // teardown below clears `creditsRange` before the final progress
         // flush reads the latch.
@@ -12044,7 +12353,20 @@ class PlayerViewModel {
                 reconcileMarkersAfterRealtimeConnect()
             }
         case .chapterThumbnailReady:
-            break
+            guard let payload = PlaybackRealtimeChapterThumbnailReadyPayload(payload: event.payload),
+                  payload.sessionId ?? event.sessionId == event.sessionId,
+                  payload.fileId == currentSelectedVersion?.fileId,
+                  let index = serverProvidedChapters.firstIndex(where: { $0.index == payload.chapterIndex }) else { return }
+            // The message has only a path, which the server that plays completes.
+            serverProvidedChapters[index].thumbnailUrl = ArtworkURLResolver.resolve(
+                payload.url, serverURL: streamOwner.flatMap { URL(string: $0.account.serverURL) }
+            )
+            serverProvidedChapters[index].thumbnailThumbhash = payload.thumbhash
+            announcedChapterPictures.insert(payload.chapterIndex)
+            chapters = PlayerChapterInfo.adding(picturesOf: serverProvidedChapters, to: chapters)
+            #if os(tvOS)
+            readyChapterPictures()
+            #endif
         case .subtitleTimingChanged:
             guard let payload = PlaybackRealtimeSubtitleTimingChangedPayload(payload: event.payload) else {
                 Self.logger.warning("[CMP-SUB] ignored malformed subtitle_timing_changed event")
@@ -14006,7 +14328,7 @@ class PlayerViewModel {
             return
         }
         hideControlsTask?.cancel()
-        showControls = true
+        if !showControls { showControls = true }
         let delay = autoHideDelay
         hideControlsTask = Task { @MainActor [weak self] in
             while true {
@@ -14030,8 +14352,10 @@ class PlayerViewModel {
             guard let self, self.isPlaying else { return }
             #if os(tvOS)
             if self.isLiveChannelPlayback { return self.hideChannelControls() }
-            #endif
+            withAnimation(.easeOut(duration: 0.2)) { self.showControls = false }
+            #else
             withAnimation { self.showControls = false }
+            #endif
         }
     }
 
@@ -15118,7 +15442,8 @@ extension PlayerViewModel {
         #elseif os(iOS)
         let competingPill = touchesLocked || showIntroSkip || showSegmentSkip || showNextUpScreen
         #else
-        let competingPill = showIntroSkip || showSegmentSkip || showNextUpScreen
+        // Select over the picture answers one thing at a time.
+        let competingPill = showIntroSkip || showSegmentSkip || showNextUpScreen || returnPoint != nil
         #endif
         return (settings.bufferingQualityMode, isWatchPartyPlayback, competingPill || !canShowPlayerOverlays)
     }

@@ -80,7 +80,10 @@ final class TVLibraryGridViewModel {
     /// Whether to send the `type` media-scope param (video libraries only;
     /// audiobook/music libraries are scoped by `library_id`).
     private let sendsType: Bool
-    private static let pageSize = 100
+    private static let pageSize = CatalogPositionPager.pageSize
+    // The first page still owns the entry row and the cursor fallback.
+    private(set) var pager: CatalogPositionPager?
+    private(set) var pageRevision = 0
 
     private let api: SiloAPI
     /// Where the next page starts; `nil` before the live page 1 arrives and
@@ -174,7 +177,7 @@ final class TVLibraryGridViewModel {
     }
 
     func loadMoreIfNeeded() async {
-        guard hasMore, !isLoading, !isRefreshing else { return }
+        guard pager == nil, hasMore, !isLoading, !isRefreshing else { return }
         if !letterRuns.isEmpty, letterIndexInvalidated {
             // Restart the letter instead of appending at an obsolete offset.
             await reload()
@@ -239,6 +242,7 @@ final class TVLibraryGridViewModel {
     /// Data can change while the same row positions remain visible.
     private func refreshPosterPrefetch() {
         guard let row = visiblePosterRows.values.first else {
+            pager?.show(0..<0)
             stopPosterPrefetchRequests()
             return
         }
@@ -250,18 +254,19 @@ final class TVLibraryGridViewModel {
             last = max(last, range.upperBound)
             widestRow = max(widestRow, range.count)
         }
+        pager?.show(first..<last)
         let nearbyCount = widestRow * ArtworkLookahead.rowsAhead
         prefetchPosters(in: (first - nearbyCount)..<(last + nearbyCount))
     }
 
-    /// `range` may overrun `items`; the safe subscript clamps it.
     private func prefetchPosters(in range: Range<Int>) {
         // Keep one bounded window around the visible rows. Visible cells still
         // request their own resized image through the same coalescing
         // pipeline; the warmed decode only lets that first frame paint.
         var desiredByURL: [String: CardArtwork] = [:]
         var fresh: [CardArtwork] = []
-        for item in items[safe: range].prefix(48) {
+        for index in range.clamped(to: 0..<(pager?.total ?? items.count)).prefix(48) {
+            guard let item = index < items.count ? items[index] : pager?.item(at: index) else { continue }
             guard let url = item.posterUrl, !url.isEmpty, desiredByURL[url] == nil else { continue }
             let aspect: MediaCardAspect = item.isAudiobook ? .square : .poster
             let size = TVMediaCard.artworkSize(cardWidth: SiloTheme.posterCardWidth, aspect: aspect)
@@ -276,6 +281,7 @@ final class TVLibraryGridViewModel {
     }
 
     func cancelPosterPrefetch() {
+        pager?.show(0..<0)
         stopPosterPrefetchRequests()
         visiblePosterRows.removeAll()
     }
@@ -292,6 +298,7 @@ final class TVLibraryGridViewModel {
         // visibility. Cancel old URLs without discarding that geometry.
         stopPosterPrefetchRequests()
         generation += 1
+        stopPaging()
         items = []
         continuation = nil
         hasMore = true
@@ -331,6 +338,80 @@ final class TVLibraryGridViewModel {
             includeType: sendsType,
             enforcedScope: mediaScope
         )
+    }
+
+    /// A seek reads the same sorted and filtered query at an absolute position.
+    /// A letter filter can span several disjoint runs and keeps its own paging.
+    private func startPaging(from first: CatalogListPage) {
+        guard filter.namePrefix == nil, first.response.totalExact == true,
+              let total = first.response.total, total > Self.pageSize, total <= 10_000_000,
+              items.count == Self.pageSize, let continuation else { return }
+        let owner = first.auth
+        let request = continuation.query
+        let firstID = items.first?.contentId
+        let pager = CatalogPositionPager(total: total) { [weak self, api] start, limit in
+            guard let self else { throw CancellationError() }
+            var query = request
+            query.seek = start
+            query.skipTotal = true
+            query.limit = min(limit, total - start)
+            do {
+                guard await api.isCurrentOwner(owner) else { throw HTTPError.requestIdentityChanged }
+                let page = try await api.catalogPage(query)
+                try Task.checkCancellation()
+                guard owner.sameCredentialIdentity(as: page.auth) else { throw HTTPError.requestIdentityChanged }
+                // An older server may ignore seek. A shorter list can also
+                // invalidate the positions. Never fill a slot with page one.
+                guard page.response.items.count == query.limit,
+                      start == 0 || page.response.items.first?.contentId != firstID else {
+                    throw APIv2Error.incompleteCatalogRead
+                }
+                return page.response.items
+            } catch {
+                try Task.checkCancellation()
+                switch error {
+                case HTTPError.requestIdentityChanged, HTTPError.authorityChanged:
+                    self.stopPaging()
+                    self.items = []
+                    self.hasMore = false
+                    self.continuation = nil
+                    self.indexedLetters = nil
+                    self.error = ErrorState(error)
+                default:
+                    // Cancelling a pager also cancels this read. Resume the
+                    // original cursor in its own task, only for this list.
+                    if Self.requiresCursor(error) {
+                        let generation = self.generation
+                        self.stopPaging()
+                        Task { [weak self] in
+                            guard let self, generation == self.generation else { return }
+                            await self.loadMoreIfNeeded()
+                        }
+                    }
+                }
+                throw error
+            }
+        }
+        pager.seed(items)
+        pager.onChange = { [weak self] in
+            self?.pageRevision += 1
+            self?.refreshPosterPrefetch()
+        }
+        self.pager = pager
+    }
+
+    private static func requiresCursor(_ error: Error) -> Bool {
+        switch error {
+        case APIv2Error.incompleteCatalogRead, APIv2Error.invalidCatalogQuery: return true
+        case APIv2Error.problem(let problem): return [400, 422, 501].contains(problem.status)
+        case APIv2Error.httpStatus(let status): return [400, 422, 501].contains(status)
+        default: return false // Retry transient failures while visible.
+        }
+    }
+
+    private func stopPaging() {
+        pager?.cancel()
+        pager = nil
     }
 
     private func fetchPage(reset: Bool) async {
@@ -405,6 +486,7 @@ final class TVLibraryGridViewModel {
             } else {
                 continuation = page.continuation
                 hasMore = page.continuation != nil
+                if replacesItems { startPaging(from: page) }
             }
             refreshPosterPrefetch()
         } catch {
@@ -437,17 +519,6 @@ private extension APIv2CatalogLetters {
             guard start >= 0, start < end, end <= total else { return nil }
             return start..<end
         }
-    }
-}
-
-// MARK: - Safe subscript
-
-private extension Array {
-    subscript(safe range: Range<Int>) -> ArraySlice<Element> {
-        let lower = Swift.max(0, range.lowerBound)
-        let upper = Swift.min(count, range.upperBound)
-        guard lower < upper else { return [] }
-        return self[lower..<upper]
     }
 }
 #endif

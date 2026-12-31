@@ -44,8 +44,8 @@ final class PlayerScrubEndOfFileTests: XCTestCase {
         player.skipBackward(10)
 
         player.handleEndOfFile()
-        // Past the skip's 200 ms debounce.
-        try await Task.sleep(nanoseconds: 400_000_000)
+        // Past the skip's debounce.
+        try await Task.sleep(for: PlayerViewModel.skipDebounce + .milliseconds(200))
 
         XCTAssertTrue(player.hasReachedEndOfFile)
         XCTAssertEqual(player.currentTime, 1_200)

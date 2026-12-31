@@ -2,7 +2,7 @@
 import SwiftUI
 
 enum TVPlaybackDetail: Hashable, Identifiable {
-    case chapters, info
+    case chapters
     var id: Self { self }
 }
 
@@ -27,37 +27,27 @@ enum TVPlayerMenu: Hashable {
         }
     }
 
-    /// Space for the widest dialog each menu can present. Info sits above
-    /// the timeline and Chapters uses the full width below the notices.
-    var trailingClearance: CGFloat {
-        switch self {
-        case .info: 0
-        case .audio: 570 + 80
-        case .subtitles: 720 + 80
-        case .playback: 1040 + 80
-        }
-    }
-
     @MainActor
     static func controls(for player: PlayerViewModel) -> [Self] {
         var controls: [Self] = []
-        if player.audioTracks.count > 1 { controls.append(.audio) }
         // A trackless stream may still offer search, translation or transcription.
         if !player.subtitleTracks.isEmpty || player.subtitleSearchEnabled
             || SubtitleTranslateMenu.hasActionableSource(player) {
             controls.append(.subtitles)
         }
+        if player.audioTracks.count > 1 { controls.append(.audio) }
         controls.append(.playback)
         return controls
     }
 }
 
-/// Down during playback opens Info. The other menus open above the timeline,
-/// with the transport visible but outside the focus graph until dismissal.
+/// Info opens over everything. The other menus open above their button, with
+/// the controls visible but outside the focus graph until dismissal.
 struct TVPlayerInfoHUD: View {
     let viewModel: PlayerViewModel
     @State private var showSubtitleSearchMenu = false
     @State private var showAITranslateMenu = false
+    @Environment(\.locale) private var locale
 
     private var subtitleMenuPresented: Bool {
         showSubtitleSearchMenu || showAITranslateMenu
@@ -98,12 +88,26 @@ struct TVPlayerInfoHUD: View {
     }
 
     private var infoPanel: some View {
-        HUDInfoPane(viewModel: viewModel)
-            .padding(30)
-            .frame(width: 1100)
-            .tvPlayerGlassPanel(isDialog: false)
-            .padding(.top, 60)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        let metadata = viewModel.metadata
+        let title = metadata.primaryTitle.isEmpty ? viewModel.title : metadata.primaryTitle
+        let facts = [
+            [metadata.seriesTitle, metadata.episodeTag].compactMap { $0 },
+            [metadata.year.map { LocaleFormat.integer($0, locale: locale) },
+             viewModel.duration > 0 ? PlayerTimeFormatter.formatRuntime(viewModel.duration) : nil].compactMap { $0 },
+            channelFacts
+        ]
+        return TVPlayerDetailsSheet(
+            title: title,
+            lines: facts.filter { !$0.isEmpty }.map { $0.joined(separator: " · ") }, // i18n-ignore: punctuation between facts
+            overview: metadata.overview, stats: { viewModel.playbackStats }, onClose: viewModel.closeHUD
+        )
+    }
+
+    private var channelFacts: [String] {
+        guard let program = viewModel.liveChannelPlay?.program else { return [] }
+        let store = LiveTVStore.shared
+        return [store.stream.channel?.displayName,
+                store.format(locale: locale).zonedTimeRange(program.startAt, program.endAt)].compactMap { $0 }
     }
 
     @ViewBuilder private var panel: some View {
@@ -124,17 +128,9 @@ struct TVPlayerInfoHUD: View {
             HUDVideoPane(viewModel: viewModel)
                 .playerMenuPosition()
                 .hiddenBehindPlayerDialog(viewModel.tvPlaybackDetail != nil)
-                .tvFocusCover(item: viewModel.tvPlaybackDetail) { detail in
-                    Group {
-                        switch detail {
-                        case .chapters:
-                            HUDChaptersPane(viewModel: viewModel, previews: viewModel.chapterPreviews)
-                                .playerMenuPosition()
-                        case .info:
-                            infoPanel
-                        }
-                    }
-                    .ignoresSafeArea()
+                .tvFocusCover(item: viewModel.tvPlaybackDetail) { _ in
+                    HUDChaptersPane(viewModel: viewModel, previews: viewModel.chapterPreviews)
+                    .playerMenuPosition()
                     .onExitCommand { viewModel.tvPlaybackDetail = nil }
                 }
                 .onChange(of: viewModel.chapters.isEmpty) { _, empty in
@@ -147,17 +143,15 @@ struct TVPlayerInfoHUD: View {
 }
 
 extension View {
-    func playerMenuPosition() -> some View {
-        padding(.horizontal, TVPlayerControls.transportHorizontalInset)
-            .padding(.bottom, 256)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-    }
+    /// Over the timeline, above the button that opened it, and inside the
+    /// margins where the button is too far to the side.
+    func playerMenuPosition() -> some View { modifier(TVPlayerMenuPosition()) }
 
     /// Hides a player menu while a dialog opened from it is up. Never fully
     /// clear: tvOS takes focus off a view that is, before the dialog is on
     /// screen, and closing the dialog then lands on the menu's first row.
     func hiddenBehindPlayerDialog(_ isHidden: Bool) -> some View {
-        opacity(isHidden ? 0.02 : 1)
+        opacity(isHidden ? 0.02 : 1).environment(\.isBehindPlayerDialog, isHidden)
     }
 
     /// A dialog opened from a player menu, in the place the menu holds.
@@ -169,23 +163,37 @@ extension View {
     }
 }
 
-/// The dialog can be wider than the menu under it, and preferences do not
-/// leave a cover, so the menu reports the dialog's width.
+private struct TVPlayerMenuPosition: ViewModifier {
+    @State private var width: CGFloat = 0
+    @Environment(\.layoutDirection) private var direction
+
+    func body(content: Content) -> some View {
+        GeometryReader { proxy in
+            content
+                .environment(\.layoutDirection, direction)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+                .padding(.leading, max(TVPlayerMetrics.margin, min(
+                    TVPlayerMenuAnchor.shared.x, proxy.size.width - TVPlayerMetrics.margin - width
+                )))
+                .padding(.bottom, TVPlayerMetrics.menuBottom)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+        }
+        .ignoresSafeArea()
+        // Buttons run left to right in every language. The menu itself doesn't.
+        .mediaLayoutDirection()
+    }
+}
+
 private struct PlayerDialogCover<Item: Identifiable, Dialog: View>: ViewModifier {
     let item: Item?
     @ViewBuilder let dialog: (Item) -> Dialog
 
-    @State private var dialogWidth: CGFloat = 0
-
     func body(content: Content) -> some View {
         content
-            .background { Color.clear.preference(key: TVPlayerMenuWidth.self, value: item == nil ? 0 : dialogWidth) }
             .tvFocusCover(item: item) { item in
                 dialog(item)
                     .fixedSize(horizontal: false, vertical: true)
-                    .onPreferenceChange(TVPlayerMenuWidth.self) { dialogWidth = $0 }
                     .playerMenuPosition()
-                    .ignoresSafeArea()
             }
     }
 }

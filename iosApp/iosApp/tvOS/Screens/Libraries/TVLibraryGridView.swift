@@ -39,6 +39,7 @@ struct TVLibraryGridView: View {
     @State private var controlFocusRequest = 0
     @State private var gridFocusRequest = 0
     @State private var lastShellFocusRequest = 0
+    @State private var scroll = TVLibraryScroll()
     @State private var shuffleLauncher = ShuffleLauncher()
 
     @Environment(AppRouter.self) private var router
@@ -227,16 +228,21 @@ struct TVLibraryGridView: View {
                         onNearEnd: { _ in
                             Task { await viewModel.loadMoreIfNeeded() }
                         },
+                        aspectOverride: viewModel.pager == nil ? nil : (viewModel.mediaType == .audiobook ? .square : .poster),
                         focusRequest: gridFocusRequest,
                         onRowVisibilityChange: { range, isVisible in
                             viewModel.setPosterRowVisibility(range, isVisible: isVisible)
-                        }
+                        },
+                        pager: viewModel.pager,
+                        pageRevision: viewModel.pageRevision,
+                        libraryScroll: scroll
                     )
                     .padding(.horizontal, SiloTheme.safePadding)
                 }
             }
             .padding(.bottom, 48)
         }
+        .scrollTargetBehavior(TVLibraryLanding(scroll: scroll))
         .modifier(TVMenuEntryScroll(request: focusRequest, isTopMenuFocused: isTopMenuFocused, onReady: noteShellFocusRequest))
     }
 
@@ -309,10 +315,91 @@ struct TVLibraryGridView: View {
 
     private var totalLabel: LocalizedStringResource? {
         guard !viewModel.items.isEmpty else { return nil }
+        if let total = viewModel.pager?.total { return .libraryTitleCount(count: total, LocaleFormat.groupedCount(total)) }
         let count = viewModel.items.count
         return viewModel.hasMore
             ? .libraryTitleCountMore(count: count, LocaleFormat.groupedCount(count))
             : .libraryTitleCount(count: count, LocaleFormat.groupedCount(count))
+    }
+}
+
+/// During a held direction tvOS releases card focus and scrolls the page
+/// freely. It restores focus after deceleration, sometimes asking for a
+/// second, short scroll even though the chosen poster is already visible.
+@MainActor
+final class TVLibraryScroll {
+    private var start: CFTimeInterval?
+    private var origin: CGFloat = 0
+    private var previousY: CGFloat = 0
+    private var lastStep: CGFloat = 0
+    private var coasting = false
+    private var landing: CGFloat?
+    private var adjusting = false
+
+    func leftGrid(at y: CGFloat, time: CFTimeInterval) {
+        landing = nil
+        start = time
+        origin = y
+        previousY = y
+        lastStep = 0
+        coasting = false
+    }
+
+    func reset() {
+        start = nil
+        landing = nil
+    }
+
+    func landed(at y: CGFloat, visible: Bool, time: CFTimeInterval) {
+        defer { start = nil }
+        guard let start, visible, time - start > 0.4, abs(y - origin) > 500 else { landing = nil; return }
+        landing = y
+    }
+
+    func target(for proposed: CGFloat) -> CGFloat {
+        defer { landing = nil }
+        guard let landing, abs(landing - proposed) < 105 else { return proposed }
+        return landing
+    }
+
+    // The native index advances by relative steps during a hold. On release
+    // tvOS animates to an absolute destination. Adding distance during that
+    // animation would overshoot it and then rebound on the following frame.
+    func advance(_ page: UIScrollView, time: CFTimeInterval) {
+        guard let start, !coasting, !adjusting else { return }
+        let y = page.contentOffset.y
+        let distance = y - previousY
+        guard distance != 0 else { return }
+        previousY = y
+        let elapsed = time - start
+        guard elapsed > 0.4, abs(y - origin) > page.bounds.height else { return }
+        guard abs(distance) >= 20, abs(distance) < page.bounds.height / 2,
+              lastStep == 0 || (lastStep * distance > 0 && abs(distance) >= abs(lastStep) * 0.95) else {
+            coasting = true
+            return
+        }
+        // Wait for a pair of steady steps. A long frame is not a speedup.
+        let prior = lastStep
+        lastStep = distance
+        guard prior != 0, abs(distance) <= abs(prior) * 1.1 else { return }
+        let extra = distance * min(0.5, (elapsed - 0.4) * 0.4)
+        let next = y + extra
+        guard next > 0, next < page.contentSize.height - page.bounds.height else { return }
+        adjusting = true
+        page.bounds.origin.y = next
+        previousY = page.contentOffset.y
+        adjusting = false
+    }
+}
+
+private struct TVLibraryLanding: ScrollTargetBehavior {
+    let scroll: TVLibraryScroll
+
+    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+        guard Thread.isMainThread else { return }
+        MainActor.assumeIsolated {
+            target.rect.origin.y = scroll.target(for: target.rect.minY)
+        }
     }
 }
 #endif
