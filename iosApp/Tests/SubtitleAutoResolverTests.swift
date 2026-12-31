@@ -627,6 +627,15 @@ final class SubtitleAutoResolverTests: XCTestCase {
             SubtitleTrackSignature(source: "embedded", language: "und", codec: "srt", label: "Dialogue"),
             in: [track(id: 3, lang: "und", title: "Signs", codec: "srt")]
         ))
+        // Nor is a titled one another language's track with the same title.
+        let koreanSigns = track(id: 5, lang: "ko", title: "Signs", codec: "srt")
+        let untaggedSigns = track(id: 6, lang: "und", title: "Signs", codec: "srt")
+        for language in [nil, "und"] {
+            let saved = SubtitleTrackSignature(source: "embedded", language: language, codec: "srt", label: "Signs")
+            XCTAssertEqual(SubtitleAutoResolver.savedTrack(saved, in: [koreanSigns, untaggedSigns]), untaggedSigns)
+            XCTAssertNil(SubtitleAutoResolver.savedTrack(saved, in: [koreanSigns]))
+            XCTAssertFalse(SubtitleAutoResolver.savedPickApplies(saved, toPlayerTracks: [koreanSigns]))
+        }
     }
 
     func testAnUndefinedDeviceLanguageLeavesTheOthers() {

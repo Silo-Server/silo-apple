@@ -6167,7 +6167,9 @@ class PlayerViewModel {
         streamLocalRoute = nil
         streamOwner = nil
         abandonedLoadPlayIntent = nil
-        let preferredSubtitles = subtitleOrderingLanguage.map { [$0] } ?? []
+        // The engine picks a track in this language itself, so `und` must not
+        // reach it as one.
+        let preferredSubtitles = TrackSelectionPersistence.taggedLanguage(subtitleOrderingLanguage).map { [$0] } ?? []
         let preferredAudio = AetherInitialAudioPreference.languages(
             for: prepared, profileLanguage: settings.audioLanguage
         )

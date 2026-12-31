@@ -271,7 +271,10 @@ struct SubtitleAutoResolver {
             }
         }
         guard let label = signature.label, !label.isEmpty else { return false }
-        return tracks.contains { $0.title?.localizedCaseInsensitiveContains(label) == true }
+        return tracks.contains {
+            TrackSelectionPersistence.taggedLanguage($0.lang) == nil
+                && $0.title?.localizedCaseInsensitiveContains(label) == true
+        }
     }
 
     // MARK: - Matching helpers
@@ -297,10 +300,10 @@ struct SubtitleAutoResolver {
         let sigLang = TrackSelectionPersistence.taggedLanguage(sig.language)
         var best: (track: PlayerTrack, rank: (Int, Int, Int))?
         for track in tracks {
-            // A track in another known language can't be the remembered one,
-            // whatever its title or flags share with it.
+            // A track in another known language, or in one when the remembered
+            // track had none, can't be it, whatever its title or flags share.
             let trackLang = TrackSelectionPersistence.taggedLanguage(track.lang)
-            if let sigLang, let trackLang, !languagesMatch(trackLang, sigLang) {
+            if let trackLang, sigLang.map({ !languagesMatch(trackLang, $0) }) ?? true {
                 continue
             }
             var score = 0
@@ -350,8 +353,10 @@ struct SubtitleAutoResolver {
         return normalizedCodec(format) == normalizedCodec(codec)
     }
 
+    /// SSA counts as ASS, which a prepared download turns it into.
     private static func normalizedCodec(_ codec: String?) -> String {
-        ApplePlaybackV3Capabilities.normalizedSubtitleCodec(codec ?? "")
+        let codec = ApplePlaybackV3Capabilities.normalizedSubtitleCodec(codec ?? "")
+        return codec == "ssa" ? "ass" : codec
     }
 
     /// This app saves a downloaded subtitle as external, others as downloaded.

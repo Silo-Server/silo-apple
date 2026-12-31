@@ -214,6 +214,10 @@ final class OfflineTrackPrefsTests: XCTestCase {
                     try XCTUnwrap(OfflinePreparedTrackInventory.signature(saved)), in: [again]
                 ), again, "prepared download, \(delivered)")
             }
+            if picked == "ass" {
+                let ssa = subtitle(3, title: "SSA", lang: nil, codec: "ssa", external: false)
+                XCTAssertEqual(SubtitleAutoResolver.savedTrack(saved, in: [ssa]), ssa, "SSA is prepared as ASS")
+            }
             // A sidecar beside the source stays one.
             XCTAssertEqual(OfflineTrackPrefs.subtitleRequest(track: sidecar)?.trackSignature?.source, "external")
         }
