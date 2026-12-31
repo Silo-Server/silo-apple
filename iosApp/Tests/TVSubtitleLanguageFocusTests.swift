@@ -85,7 +85,7 @@ final class TVSubtitleLanguageFocusTests: XCTestCase {
         XCTAssertEqual(page.focus, .subtitleBehavior, "Behavior never took focus.")
 
         // Close the list without a choice.
-        try await pressBehavior(in: root.view)
+        try await pressBehavior(showing: .optionsAuto, in: root.view)
         await wait { root.presentedViewController != nil && page.focus == nil }
         XCTAssertNotNil(root.presentedViewController, "The list never opened.")
         XCTAssertNil(page.focus)
@@ -96,17 +96,16 @@ final class TVSubtitleLanguageFocusTests: XCTestCase {
 
         // The next press goes on to Off instead of asking again.
         serve(.null, "off")
-        try await pressBehavior(in: root.view)
+        try await pressBehavior(showing: .optionsAuto, in: root.view)
         await wait { prefs.subtitleMode == "off" }
         XCTAssertEqual(prefs.subtitleMode, "off")
         XCTAssertNil(page.request)
 
         serve(.null, "auto")
-        try await pressBehavior(in: root.view)
-        await wait { prefs.subtitleMode == "auto" && prefs.saveState == .saved }
+        try await pressBehavior(showing: .optionsOff, in: root.view)
 
         // Choose a language.
-        try await pressBehavior(in: root.view)
+        try await pressBehavior(showing: .optionsAuto, in: root.view)
         await wait { root.presentedViewController != nil }
         let picker = try XCTUnwrap(page.request?.picker, "The list never opened again.")
         XCTAssertFalse(picker.options.contains { $0.id == PlaybackPrefSentinel.none })
@@ -125,20 +124,28 @@ final class TVSubtitleLanguageFocusTests: XCTestCase {
         XCTAssertEqual(page.focus, .subtitleBehavior)
     }
 
-    private func pressBehavior(in view: UIView) async throws {
-        let id = LocalizedStringResource.settingsControlBehavior.key
-        await wait { Self.element(id, in: view) != nil }
-        let row = try XCTUnwrap(Self.element(id, in: view), "The Behavior row isn't there.")
-        XCTAssertTrue(row.accessibilityActivate(), "The Behavior row can't be pressed.")
+    /// Presses the row once it shows `mode`. It acts on the mode it shows, which
+    /// follows the editor's by a frame or more.
+    private func pressBehavior(showing mode: LocalizedStringResource, in view: UIView) async throws {
+        let locale = Locale(identifier: "en")
+        let title = AppLanguage.string(.settingsControlBehavior, locale: locale)
+        let value = AppLanguage.string(mode, locale: locale)
+        func row() -> NSObject? {
+            Self.elements(in: view).first { $0.accessibilityLabel == title && $0.accessibilityValue == value }
+        }
+        await wait { row() != nil }
+        let found = try XCTUnwrap(row(), "Behavior doesn't show \(value).")
+        XCTAssertTrue(found.accessibilityActivate(), "The Behavior row can't be pressed.")
     }
 
-    /// Looks through VoiceOver's elements and the ones UI tests read.
-    private static func element(_ identifier: String, in root: NSObject) -> NSObject? {
+    /// VoiceOver's elements and the ones UI tests read.
+    private static func elements(in root: NSObject) -> [NSObject] {
+        var found: [NSObject] = []
         var stack = [root]
         var visited = Set<ObjectIdentifier>()
         while let node = stack.popLast() {
             guard visited.insert(ObjectIdentifier(node)).inserted else { continue }
-            if (node as? UIAccessibilityIdentification)?.accessibilityIdentifier == identifier { return node }
+            found.append(node)
             // Asking for the count first makes a SwiftUI host build its tree.
             let count = node.accessibilityElementCount()
             stack += node.automationElements as? [NSObject] ?? []
@@ -149,7 +156,7 @@ final class TVSubtitleLanguageFocusTests: XCTestCase {
             }
             stack += (node as? UIView)?.subviews ?? []
         }
-        return nil
+        return found
     }
 
     private func wait(until condition: () -> Bool) async {
