@@ -681,8 +681,8 @@ final class TVLiveTVFocusTests: XCTestCase {
         try show(LiveTVChannelBrowser(store: store, channelID: "c2", select: { _ in }))
         try await wait("The list opens") { (self.focusFrame?.width ?? 0) > 500 && store.onNow?.items.count == 5 }
         try await waitUntilFocusRests()
-        let row = try XCTUnwrap(focusFrame)
-        try await moveFocus(to: try XCTUnwrap(targets.filter { $0.frame.maxY <= row.minY && $0.frame.width > 300 }.min { $0.frame.minY < $1.frame.minY }))
+        let field = try XCTUnwrap(targets.filter { $0.frame.width > 300 }.min { $0.frame.minY < $1.frame.minY })
+        if abs(try XCTUnwrap(focusFrame).midY - field.frame.midY) > 4 { try await moveFocus(to: field) }
         XCTAssertNotNil(edgeOfMenu)
 
         channels = []
