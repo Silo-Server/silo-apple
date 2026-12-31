@@ -537,11 +537,33 @@ private struct LiveTVGridRow: View {
         .frame(width: width, height: rowHeight)
         .contextMenu {
             if let onDetails {
-                Button(.tvMenuDetails) { onDetails(row.channel, block) }
+                Button { onDetails(row.channel, block) } label: {
+                    Label(AppLanguage.string(.tvMenuDetails, locale: format.locale), systemImage: "info.circle")
+                }
             }
+            LiveTVGridFavoriteButton(channel: row.channel, onToggle: onToggleFavorite)
         }
         .accessibilityLabel(Text(verbatim: format.accessibilityLabel(for: block, channel: row.channel, isOnNow: isNow)))
         .accessibilityAction(named: Text(.tvChannelWatch(row.channel.displayName))) { onWatch(row.channel) }
+    }
+}
+
+/// The favorite action in the long-press menus of a channel and its programs.
+private struct LiveTVGridFavoriteButton: View {
+    let channel: LiveTVChannel
+    let onToggle: (LiveTVChannel) -> Void
+
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        Button {
+            onToggle(channel)
+        } label: {
+            Label(
+                AppLanguage.string(channel.favorite ? .tvMenuRemoveFavorite : .tvMenuAddFavorite, locale: locale),
+                systemImage: channel.favorite ? "star.slash" : "star"
+            )
+        }
     }
 }
 
@@ -555,8 +577,6 @@ private struct LiveTVGridChannelCell: View {
     let scroll: LiveTVGridScroll
     let onWatch: (LiveTVChannel) -> Void
     let onToggleFavorite: (LiveTVChannel) -> Void
-
-    @Environment(\.locale) private var locale
 
     var body: some View {
         Button {
@@ -608,14 +628,7 @@ private struct LiveTVGridChannelCell: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
-            Button {
-                onToggleFavorite(channel)
-            } label: {
-                Label(
-                    AppLanguage.string(channel.favorite ? .tvMenuRemoveFavorite : .tvMenuAddFavorite, locale: locale),
-                    systemImage: channel.favorite ? "star.slash" : "star"
-                )
-            }
+            LiveTVGridFavoriteButton(channel: channel, onToggle: onToggleFavorite)
         }
         .accessibilityLabel(Text(.tvChannelWatch(channel.displayName)))
         .accessibilityValue(channel.isUnplayable ? Text(.tvLiveUnplayable) : Text(verbatim: ""))

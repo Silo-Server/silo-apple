@@ -89,7 +89,8 @@ struct TVLiveTVTimeFocus: Equatable {
 }
 
 /// Native remote navigation. Focus previews a program, Select tunes what is
-/// live, and Play/Pause opens details without changing the stream.
+/// live, and Play/Pause tunes the channel wherever focus is in its row. A long
+/// press leads to the details without changing the stream.
 struct TVLiveTVGuideView: View {
     /// Focus hand-down token from `TVMainTabView`.
     var focusRequest: Int = 0
@@ -391,23 +392,15 @@ struct TVLiveTVGuideView: View {
             if old == emptyListFocus, leavesEmptyList { pendingEntry = nil }
             focusMoved()
         }
-        // One remote handler for the guide: Play/Pause opens the details.
+        // Play/Pause tunes the focused channel, also from a later program.
         .onPlayPauseCommand {
             guard !store.stream.expanded, !store.stream.coverPresented, !showingPanel else { return }
-            switch focused {
-            case .grid(.block(let id)):
-                guard let found = block(id) else { return }
-                selection = LiveTVProgramSelection(channel: found.channel, block: found.block)
-            case .grid(.channel(let id)):
-                guard let row = store.guide?.row(for: id), let current = store.nowAndNext(for: id).now else { return }
-                selection = LiveTVProgramSelection(channel: row.channel, block: current)
-            case .card(let channelId):
-                guard let item = store.onNow?.item(for: channelId),
-                      let block = LiveTVOnNowCard(item).block else { return }
-                selection = LiveTVProgramSelection(channel: item.channel, block: block)
-            default:
-                return
+            let channel: LiveTVChannel? = switch focused {
+            case .grid(let target?): store.guide?.row(for: target.channelID)?.channel
+            case .card(let id): store.onNow?.item(for: id)?.channel
+            default: nil
             }
+            if let channel { watch(channel) }
         }
         .fullScreenCover(item: $selection, onDismiss: {
             if let afterDetails { afterDetails() } else { restoreListingFocus() }
@@ -1133,8 +1126,8 @@ struct TVLiveTVGuideView: View {
         .accessibilityHidden(true)
     }
 
-    /// One channel's card. Select watches the channel; Play/Pause and a long
-    /// press lead to the program's details and the channel's favorite mark.
+    /// One channel's card. Select and Play/Pause watch the channel; a long press
+    /// leads to the program's details and the channel's favorite mark.
     private struct ChannelCard: View, Equatable {
         let item: LiveTVOnNowItem
         let now: Date

@@ -361,7 +361,9 @@ view enters its list there.
 A channel is on only in the full screen player. Back, Close and the player's
 Guide button all end it, and focus goes to the channel that was on last, not to
 the one that opened the player (`returnEntry`). The Guide button always opens
-the guide, at now. Play/Pause on the page opens the focused program's details.
+the guide, at now. Play/Pause on the page tunes the focused channel, also from a
+later program, where Select opens the details. A long press opens the menu with
+the details.
 
 The guide opens on the channel, so Down goes from one channel to the next. A
 viewer who was among the programs returns to the program

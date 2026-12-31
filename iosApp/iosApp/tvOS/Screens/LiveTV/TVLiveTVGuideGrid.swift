@@ -552,12 +552,6 @@ final class TVLiveTVGridController: UIViewController, UICollectionViewDelegate {
         case nil:
             return nil
         }
-        let isWaiting = collectionView === programs
-            && block.map { $0.id == grid.onNow[channel.id] && !$0.hasListing && !$0.isUnlisted } == true
-        let watch = UIAction(title: AppLanguage.string(.tvMenuWatch, locale: locale),
-                             image: UIImage(systemName: isWaiting ? "clock" : "play.fill")) { [weak self] _ in
-            self?.grid.watch(channel)
-        }
         let details = block.map { block in
             UIAction(title: AppLanguage.string(.tvMenuDetails, locale: locale),
                      image: UIImage(systemName: "info.circle")) { [weak self] _ in
@@ -570,7 +564,7 @@ final class TVLiveTVGridController: UIViewController, UICollectionViewDelegate {
         ) { _ in
             Task { await store.setFavorite(channelId: channel.id, favorite: !channel.favorite) }
         }
-        return UIContextMenuConfiguration(actionProvider: { _ in UIMenu(children: [watch, details, favorite].compactMap { $0 }) })
+        return UIContextMenuConfiguration(actionProvider: { _ in UIMenu(children: [details, favorite].compactMap { $0 }) })
     }
 }
 
