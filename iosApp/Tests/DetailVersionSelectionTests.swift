@@ -880,6 +880,43 @@ final class DetailVersionSelectionTests: XCTestCase {
         check("\(english), \(dutchForced), \(dutchBurnIn)", audio: "kor", starts: 5)
     }
 
+    func testASavedFullTrackDoesNotKeepForcedSubtitlesOverTheFallback() {
+        // The viewer picked full Dutch subtitles on another episode.
+        func check(
+            _ tracks: String, savedForced: Bool = false, fallback: String? = "en",
+            mode: SubtitleMode = .always, audio: String = "kor", seeds: Int?, starts: Int?, line: UInt = #line
+        ) {
+            let version = decodedVersions(#"[{ "file_id": 1, "subtitle_tracks": [\#(tracks)] }]"#)[0]
+            let signature = SubtitleTrackSignature(source: "embedded", language: "nl", codec: "subrip",
+                                                   label: "", forced: savedForced, hearingImpaired: false)
+            let seed = DetailPlaybackFormatting.launchPreferredSubtitleIndex(
+                version: version, signature: signature, fallbackLanguage: fallback, mode: mode.rawValue,
+                showForced: false, usesDeviceSettings: false
+            )
+            XCTAssertEqual(seed, seeds, line: line)
+            let intent = PlaybackSessionBridge.initialProtocolV3SubtitleIntent(
+                version: version, explicitFFmpegIndex: seed, explicitCombinedIndex: nil,
+                preferredLanguage: "nl", fallbackLanguage: fallback, mode: mode, showForced: false,
+                trackSignature: signature, currentAudioLanguage: audio
+            )
+            XCTAssertEqual(intent.ffmpegStreamIndex, starts, line: line)
+        }
+        let english = #"{ "index": 3, "codec": "subrip", "language": "eng" }"#
+        let dutchForced = #"{ "index": 5, "codec": "subrip", "language": "dut", "forced": true }"#
+        let dutch = #"{ "index": 4, "codec": "subrip", "language": "dut" }"#
+
+        check("\(english), \(dutchForced)", seeds: nil, starts: 3)
+        check("\(english), \(dutchForced)", mode: .auto, seeds: nil, starts: 3)
+        check("\(english), \(dutchForced), \(dutch)", seeds: 4, starts: 4)
+        // No full fallback track, or audio the viewer understands: as before.
+        check(dutchForced, seeds: nil, starts: 5)
+        check("\(english), \(dutchForced)", mode: .auto, audio: "eng", seeds: nil, starts: 5)
+        check("\(english), \(dutchForced)", mode: .auto, audio: "dut", seeds: nil, starts: 5)
+        // A saved forced track is an exact match, and no fallback changes nothing.
+        check("\(english), \(dutchForced)", savedForced: true, seeds: 5, starts: 5)
+        check("\(english), \(dutchForced)", fallback: nil, seeds: 5, starts: 5)
+    }
+
     func testAutoSubtitlePreviewKeepsEmbeddedStreamZero() {
         // The wire omits a zero stream index. An embedded row with no index is
         // FFmpeg stream 0, which the plan can select, so the preview must

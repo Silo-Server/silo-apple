@@ -1603,6 +1603,25 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         XCTAssertEqual(transport.writes().count, attempts, "discarding sends nothing")
     }
 
+    /// Reopening Settings seeds from the profile, which has no fallback
+    /// language. Offline, a discard must still find the last value read.
+    func testDiscardingAHeldFallbackLanguageOfflineAfterReopeningSettings() async {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = [.init(key: SettingKey.playbackSubtitleFallbackLanguage.rawValue, value: .string("en"),
+                                     source: .scope(.profile), scope: .profile)]
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+        transport.failWritesWith = .transport(description: "offline")
+        transport.failReadsWith = .transport(description: "offline")
+        await editor.setSubtitleFallbackLanguage("fr")
+        editor.seed(from: nil)
+        XCTAssertEqual(editor.subtitleFallbackLanguage, "fr", "the held choice stays on screen")
+
+        await editor.discardHeldChanges()
+
+        XCTAssertEqual(editor.subtitleFallbackLanguage, "en")
+    }
+
     /// Offline, the reload after a discard fails and leaves the fields alone.
     /// The discarded value must not stay on screen, and the next change to
     /// any other control must not send it along.

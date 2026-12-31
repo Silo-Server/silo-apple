@@ -112,7 +112,8 @@ final class ProfilePrefsEditor {
 
     private struct ServerValues: Equatable {
         var subtitleLanguage: String?
-        /// Nil while unknown, which leaves the control as it is.
+        /// Nil while unknown. Painting nil keeps the control and the value
+        /// the server last confirmed.
         var subtitleFallbackLanguage: String?
         var subtitleMode: String?
         var showForcedSubtitles: String?
@@ -294,7 +295,7 @@ final class ProfilePrefsEditor {
         paintServerValues(ServerValues(
             subtitleLanguage: preferences.subtitleLanguage ?? PlaybackPrefSentinel.none,
             subtitleFallbackLanguage: preferences.offersSubtitleFallbackLanguage == true
-                ? preferences.subtitleFallbackLanguage ?? PlaybackPrefSentinel.none : serverValues.subtitleFallbackLanguage,
+                ? preferences.subtitleFallbackLanguage ?? PlaybackPrefSentinel.none : nil,
             subtitleMode: preferences.subtitleMode,
             showForcedSubtitles: preferences.showForcedSubtitles ? "on" : "off",
             metadataLanguage: preferences.metadataLanguage ?? PlaybackPrefSentinel.none
@@ -313,9 +314,9 @@ final class ProfilePrefsEditor {
     private func paintServerValues(_ values: ServerValues, editedSince generations: [SettingKey: Int]? = nil) {
         for key in Self.subtitleKeys + [ProfileSettingKeys.metadataLanguage] {
             if let generations, editGenerations[key] != generations[key] { continue }
-            let value = values.value(for: key)
+            guard let value = values.value(for: key) else { continue }
             recordServerValue(for: key, value: value)
-            guard let value, !hasUnsettledEdit(for: key) else { continue }
+            guard !hasUnsettledEdit(for: key) else { continue }
             setEditorValue(value, for: key)
         }
     }

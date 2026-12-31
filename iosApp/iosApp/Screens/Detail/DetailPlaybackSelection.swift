@@ -10,6 +10,7 @@ protocol DetailPlaybackSource {
     var selectableVersions: [FileVersion] { get }
     var userData: LeafItemUserData? { get }
     var playbackVariants: [PlaybackVariant]? { get }
+    var effectiveSubtitleFallbackLanguage: String? { get }
     var effectiveSubtitleMode: String? { get }
     var effectiveSubtitleTrackSignature: SubtitleTrackSignature? { get }
     var showsForcedSubtitles: Bool { get }
@@ -149,6 +150,7 @@ struct DetailPlaybackSelection: Equatable {
                 to: next,
                 isManualPick: subtitleWasManuallySelected,
                 signature: source.effectiveSubtitleTrackSignature,
+                fallbackLanguage: source.effectiveSubtitleFallbackLanguage,
                 mode: source.effectiveSubtitleMode,
                 showForced: source.showsForcedSubtitles,
                 usesDeviceSettings: PlayerSettings.shared.subtitleMatchesSystemAppearance
@@ -164,6 +166,7 @@ struct DetailPlaybackSelection: Equatable {
         DetailPlaybackFormatting.launchPreferredSubtitleIndex(
             version: displayVersion(in: source, quality: quality),
             signature: source.effectiveSubtitleTrackSignature,
+            fallbackLanguage: source.effectiveSubtitleFallbackLanguage,
             mode: source.effectiveSubtitleMode,
             showForced: source.showsForcedSubtitles,
             usesDeviceSettings: PlayerSettings.shared.subtitleMatchesSystemAppearance

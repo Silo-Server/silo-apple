@@ -184,6 +184,12 @@ struct SubtitleAutoResolver {
 
         if let signature = inputs.trackSignature,
            let match = bestSignatureMatch(signature, in: inputs.availableSubtitles) {
+            // A saved full track whose file has only the forced one isn't an
+            // exact match, so signs alone still give way to the fallback.
+            if match.isForced, !signature.forced,
+               let full = fullFallback(over: orderedLanguages(from: inputs), inputs, mode: mode) {
+                return .select(full)
+            }
             return .select(match)
         }
 
@@ -548,14 +554,15 @@ struct SubtitleAutoResolver {
 
     /// The full fallback-language track that replaces the preferred language's
     /// when all of those are forced: signs alone don't carry the dialogue.
-    /// Nil in Auto when the audio is already in the fallback language.
+    /// Nil in Auto when the audio is already in either language.
     private static func fullFallback(
         over preferredLanguages: [String],
         _ inputs: Inputs,
         mode: SubtitleMode
     ) -> PlayerTrack? {
         guard let fallback = usableFallbackLanguage(inputs) else { return nil }
-        if mode == .auto, let audio = inputs.currentAudioLanguage, languagesMatch(audio, fallback) { return nil }
+        if mode == .auto, let audio = inputs.currentAudioLanguage,
+           (preferredLanguages + [fallback]).contains(where: { languagesMatch(audio, $0) }) { return nil }
         let full = inputs.availableSubtitles.filter { !$0.isForced }
         guard !full.contains(where: { track in
             track.lang.map { lang in preferredLanguages.contains { languagesMatch(lang, $0) } } == true

@@ -292,6 +292,7 @@ enum DetailPlaybackFormatting {
     static func serverPreferredSubtitleIndex(
         version: FileVersion?,
         signature: SubtitleTrackSignature?,
+        fallbackLanguage: String? = nil,
         mode: String?,
         showForced: Bool
     ) -> Int? {
@@ -303,6 +304,9 @@ enum DetailPlaybackFormatting {
         if let signature,
            let tracks = version?.subtitleTracks?.filter({ !$0.hasUnsupportedFormat }),
            let match = bestSignatureMatch(signature, in: tracks) {
+            // The file has only the forced track where the viewer saved a
+            // full one: the resolver may start the fallback language instead.
+            if match.forced == true, !signature.forced, fallbackLanguage?.isEmpty == false { return nil }
             return match.selectionIndex
         }
         return nil
@@ -349,6 +353,7 @@ enum DetailPlaybackFormatting {
         to next: FileVersion?,
         isManualPick: Bool,
         signature: SubtitleTrackSignature?,
+        fallbackLanguage: String? = nil,
         mode: String?,
         showForced: Bool,
         usesDeviceSettings: Bool
@@ -358,6 +363,7 @@ enum DetailPlaybackFormatting {
             launchPreferredSubtitleIndex(
                 version: version,
                 signature: signature,
+                fallbackLanguage: fallbackLanguage,
                 mode: mode,
                 showForced: showForced,
                 usesDeviceSettings: usesDeviceSettings
@@ -419,6 +425,7 @@ enum DetailPlaybackFormatting {
     static func launchPreferredSubtitleIndex(
         version: FileVersion?,
         signature: SubtitleTrackSignature?,
+        fallbackLanguage: String? = nil,
         mode: String?,
         showForced: Bool,
         usesDeviceSettings: Bool
@@ -427,6 +434,7 @@ enum DetailPlaybackFormatting {
         return serverPreferredSubtitleIndex(
             version: version,
             signature: signature,
+            fallbackLanguage: fallbackLanguage,
             mode: mode,
             showForced: showForced
         )

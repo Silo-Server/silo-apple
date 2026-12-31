@@ -1646,8 +1646,8 @@ struct WatchDetail {
     /// in a pick the server has not stored yet
     /// (`TrackSelectionPersistence.Settlement`).
     var effectiveSubtitleLanguage: String?
-    /// Tried when the file has nothing in `effectiveSubtitleLanguage`. Nil
-    /// from servers that predate it.
+    /// Tried when the file has nothing in `effectiveSubtitleLanguage`, or
+    /// only forced tracks. Nil from servers that predate it.
     var effectiveSubtitleFallbackLanguage: String? = nil
     var effectiveSubtitleMode: String?
     let effectiveShowForcedSubtitles: Bool?

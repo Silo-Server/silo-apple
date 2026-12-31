@@ -11,6 +11,7 @@ final class DetailPlaybackSelectionTests: XCTestCase {
         var selectableVersions: [FileVersion]
         var userData: LeafItemUserData? = nil
         var playbackVariants: [PlaybackVariant]? = nil
+        var effectiveSubtitleFallbackLanguage: String? = nil
         var effectiveSubtitleMode: String? = nil
         var effectiveSubtitleTrackSignature: SubtitleTrackSignature? = nil
         var showsForcedSubtitles = true

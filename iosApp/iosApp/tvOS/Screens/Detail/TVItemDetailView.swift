@@ -684,6 +684,7 @@ struct TVItemDetailView: View {
             viewModel.nextUpSelection.subtitleTrackIndex = DetailPlaybackFormatting.launchPreferredSubtitleIndex(
                 version: effectiveVersion(for: usableCached, versionFileId: nil),
                 signature: usableCached.effectiveSubtitleTrackSignature,
+                fallbackLanguage: usableCached.effectiveSubtitleFallbackLanguage,
                 mode: usableCached.effectiveSubtitleMode,
                 showForced: usableCached.showsForcedSubtitles,
                 usesDeviceSettings: PlayerSettings.shared.subtitleMatchesSystemAppearance
@@ -740,6 +741,7 @@ struct TVItemDetailView: View {
                     viewModel.nextUpSelection.subtitleTrackIndex = DetailPlaybackFormatting.launchPreferredSubtitleIndex(
                         version: effectiveVersion(for: resolved, versionFileId: viewModel.nextUpSelection.versionFileId),
                         signature: resolved.effectiveSubtitleTrackSignature,
+                        fallbackLanguage: resolved.effectiveSubtitleFallbackLanguage,
                         mode: resolved.effectiveSubtitleMode,
                         showForced: resolved.showsForcedSubtitles,
                         usesDeviceSettings: PlayerSettings.shared.subtitleMatchesSystemAppearance
