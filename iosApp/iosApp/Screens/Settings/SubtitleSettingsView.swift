@@ -13,6 +13,7 @@ struct SubtitleSettingsView: View {
     /// whichever brightness stepper the viewer edits or chip they tap.
     @State private var previewRange: SubtitleDynamicRange = .sdr
     @State private var showResetConfirmation = false
+    @State private var asksForLanguage = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -61,6 +62,9 @@ struct SubtitleSettingsView: View {
         .settingsPage(title: .settingsCategorySubtitles)
         .siloNavigationTitleDisplayMode(.inline)
         .siloToolbarColorSchemeDark()
+        .subtitleLanguagePrompt(isPresented: $asksForLanguage, languages: viewModel.subtitleLanguageOptions) { code in
+            Task { await viewModel.prefs.setAlwaysOn(language: code) }
+        }
         .alert(
             Text(.settingsSubtitlesResetStyleTitle),
             isPresented: $showResetConfirmation
@@ -107,6 +111,7 @@ struct SubtitleSettingsView: View {
         ) {
             TheatreGlassPickerRow(
                 title: .settingsControlLanguage,
+                subtitle: viewModel.subtitleLanguageNote,
                 value: .verbatim(selectedSubtitleLanguageLabel),
                 options: subtitleLanguageChoices,
                 selection: Binding(
@@ -122,7 +127,11 @@ struct SubtitleSettingsView: View {
                 options: subtitleModeOptions,
                 selection: Binding(
                     get: { SubtitleMode(rawValue: viewModel.prefs.subtitleMode) ?? .auto },
-                    set: { mode in Task { await viewModel.prefs.setSubtitleMode(mode.rawValue) } }
+                    set: { mode in
+                        Task {
+                            if await viewModel.prefs.chooseSubtitleMode(mode) { asksForLanguage = true }
+                        }
+                    }
                 )
             )
 

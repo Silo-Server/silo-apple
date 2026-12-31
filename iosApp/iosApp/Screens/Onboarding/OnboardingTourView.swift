@@ -39,6 +39,16 @@ struct OnboardingTourView: View {
             .marqueeTransparentNavigation(showsNavigationBar: true)
             #endif
             .task { await viewModel.load(resumeStepId: resumeStepId) }
+            .subtitleLanguagePrompt(
+                isPresented: Binding(
+                    get: { viewModel.stepAwaitingLanguage != nil },
+                    set: { if !$0 { viewModel.stepAwaitingLanguage = nil } }
+                ),
+                languages: PlaybackLanguageOption.all
+            ) { [step = viewModel.stepAwaitingLanguage] language in
+                guard let step else { return }
+                Task { await viewModel.chooseAlwaysOn(step: step, language: language) }
+            }
             .onChange(of: viewModel.finished) { _, finished in
                 guard finished else { return }
                 onDismiss()

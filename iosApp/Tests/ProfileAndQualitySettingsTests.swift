@@ -1230,6 +1230,594 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         XCTAssertEqual(editor.saveState, .saved)
     }
 
+    // MARK: - Always on without a language
+
+    private static func subtitleRows(language: SettingJSONValue, mode: String, scope: SettingScope = .profile) -> [EffectiveSettingValue] {
+        [.init(key: SettingKey.playbackSubtitleLanguage.rawValue, value: language, source: .scope(scope), scope: scope),
+         .init(key: SettingKey.playbackSubtitleMode.rawValue, value: .string(mode), source: .scope(scope), scope: scope)]
+    }
+
+    func testAlwaysOnAsksForALanguageOnlyWhenNoneApplies() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.failReadsWith = .transport(description: "offline")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        // The language that applies can't be read: nothing is asked or saved.
+        let unread = await editor.chooseSubtitleMode(.always)
+        XCTAssertFalse(unread)
+        XCTAssertFalse(editor.lacksSubtitleLanguage)
+        XCTAssertEqual(editor.subtitleMode, "auto")
+        guard case .failed = editor.saveState else { return XCTFail("the failure must show") }
+
+        transport.failReadsWith = nil
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto")
+        let asks = await editor.chooseSubtitleMode(.always)
+        XCTAssertTrue(asks)
+        XCTAssertEqual(editor.subtitleMode, "auto", "closing the list leaves the mode as it was")
+        XCTAssertTrue(transport.writes().isEmpty)
+
+        // A profile already without one keeps its settings, whatever the mode.
+        for mode in ["off", "auto", "always"] {
+            transport.effective = Self.subtitleRows(language: .null, mode: mode)
+            await editor.load()
+            XCTAssertTrue(editor.lacksSubtitleLanguage)
+        }
+        XCTAssertTrue(transport.writes().isEmpty)
+
+        transport.effective = Self.subtitleRows(language: .string("nl"), mode: "auto")
+        await editor.load()
+        let asksWithLanguage = await editor.chooseSubtitleMode(.always)
+        XCTAssertFalse(asksWithLanguage)
+        XCTAssertEqual(transport.writes().map(\.key), [.playbackSubtitleMode])
+        XCTAssertFalse(editor.lacksSubtitleLanguage)
+    }
+
+    /// The note goes with the mode shown, without leaving the page.
+    func testTheLanguageNoteShowsInAutoAndAlwaysOnOnly() async throws {
+        try XCTSkipIf(PlayerSettings.shared.subtitleMatchesSystemAppearance, "System captions hide the note.")
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "always")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        let viewModel = SettingsViewModel(prefs: editor)
+        XCTAssertNil(viewModel.subtitleLanguageNote, "nothing is known yet")
+        await editor.load()
+        XCTAssertNotNil(viewModel.subtitleLanguageNote)
+        await editor.setSubtitleMode("off")
+        XCTAssertNil(viewModel.subtitleLanguageNote)
+        await editor.setSubtitleMode("auto")
+        XCTAssertNotNil(viewModel.subtitleLanguageNote)
+
+        transport.effective = Self.subtitleRows(language: .string("nl"), mode: "auto")
+        await editor.load()
+        XCTAssertNil(viewModel.subtitleLanguageNote)
+    }
+
+    /// Closing the list that Always on opened leaves Off as it was.
+    func testAlwaysOnAsksForALanguageFromOffToo() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "off")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+        let asks = await editor.chooseSubtitleMode(.always)
+        XCTAssertTrue(asks)
+        XCTAssertEqual(editor.subtitleMode, "off")
+        XCTAssertTrue(transport.writes().isEmpty)
+
+        transport.effective = Self.subtitleRows(language: .string("nl"), mode: "always")
+        await editor.setAlwaysOn(language: "nl")
+        XCTAssertEqual(transport.alwaysOnLanguages(), ["nl"])
+        XCTAssertEqual(editor.subtitleMode, "always")
+    }
+
+    /// Settings loads again with a device language over a profile without one.
+    /// When that read fails, the language still applies.
+    func testReloadingKeepsTheLanguageThatAppliesWhenTheReadFails() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .string("nl"), mode: "auto", scope: .profileDevice)
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        editor.seed(from: nil)
+        await editor.load()
+        XCTAssertEqual(editor.subtitleLanguage, "nl")
+
+        transport.failReadsWith = .transport(description: "offline")
+        editor.seed(from: nil)
+        await editor.load()
+        XCTAssertEqual(editor.subtitleLanguage, "nl")
+        XCTAssertFalse(editor.lacksSubtitleLanguage)
+    }
+
+    /// Saving a language isn't a read: the profile's other values still show.
+    func testSavingALanguageBeforeTheFirstReadKeepsTheProfilesOtherValues() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.failReadsWith = .transport(description: "offline")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.setSubtitleLanguage("nl")
+        editor.seed(from: UserProfile(
+            id: "p", name: "P", avatarEmoji: nil, hasPin: false, isChild: false,
+            subtitleLanguage: "nl", subtitleMode: "off"
+        ))
+        await editor.load()
+        XCTAssertEqual(editor.subtitleMode, "off")
+    }
+
+    /// A chosen language that couldn't be saved yet isn't asked for again: it
+    /// goes along with Always on.
+    func testAlwaysOnTakesAHeldLanguageAlong() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+        transport.failWritesWith = .transport(description: "offline")
+        await editor.setSubtitleLanguage("nl")
+        XCTAssertEqual(editor.saveState, .held)
+
+        // Try Again sends only the language, so the lost mode must show.
+        transport.failAlwaysOnWith = .transport(description: "offline")
+        _ = await editor.chooseSubtitleMode(.always)
+        XCTAssertEqual(editor.subtitleMode, "auto")
+        XCTAssertTrue(editor.hasHeldChanges)
+        guard case .failed = editor.saveState else { return XCTFail("the failure must show") }
+
+        transport.failAlwaysOnWith = nil
+        transport.effective = Self.subtitleRows(language: .string("nl"), mode: "always")
+        let asks = await editor.chooseSubtitleMode(.always)
+        XCTAssertFalse(asks)
+        XCTAssertEqual(transport.alwaysOnLanguages(), ["nl", "nl"])
+        XCTAssertFalse(editor.hasHeldChanges)
+        XCTAssertEqual(editor.subtitleMode, "always")
+    }
+
+    /// Edits and retries made while the pair is on its way.
+    func testChangesDuringTheAlwaysOnSaveKeepTheirOrder() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+
+        // Off chosen meanwhile survives the pair's failure.
+        transport.failAlwaysOnWith = .transport(description: "offline")
+        transport.duringAlwaysOn = { await editor.setSubtitleMode("off") }
+        await editor.setAlwaysOn(language: "nl")
+        XCTAssertEqual(transport.writes().map(\.value), [.string("off")])
+        XCTAssertEqual(editor.subtitleMode, "off")
+
+        // Trying an older held mode again doesn't undo the pair.
+        transport.duringAlwaysOn = nil
+        transport.failWritesWith = .transport(description: "offline")
+        await editor.setSubtitleMode("auto")
+        XCTAssertTrue(editor.hasHeldChanges)
+        transport.failWritesWith = nil
+        transport.failAlwaysOnWith = nil
+        transport.effective = Self.subtitleRows(language: .string("nl"), mode: "always")
+        let sent = transport.writes().count
+        transport.duringAlwaysOn = { await editor.retryHeldChanges() }
+        await editor.setAlwaysOn(language: "nl")
+        XCTAssertEqual(transport.writes().count, sent)
+        XCTAssertEqual(editor.subtitleMode, "always")
+        XCTAssertFalse(editor.hasHeldChanges)
+    }
+
+    /// Always on waits for the first read to say which language applies. A mode
+    /// chosen meanwhile is newer, so nothing is asked and Always on isn't sent.
+    func testAModeChosenDuringTheLanguageReadWins() async throws {
+        for language in [SettingJSONValue.null, .string("nl")] {
+            let transport = FakeProfileSettingsTransport()
+            transport.effective = Self.subtitleRows(language: language, mode: "auto")
+            let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+            transport.duringNextRead = { await editor.setSubtitleMode("off") }
+            let asks = await editor.chooseSubtitleMode(.always)
+            XCTAssertFalse(asks)
+            XCTAssertEqual(transport.writes().map(\.value), [.string("off")])
+            XCTAssertEqual(editor.subtitleMode, "off")
+        }
+    }
+
+    /// A mode that couldn't be sent stays owed. Once the newer pair is saved,
+    /// sending the owed mode would undo it.
+    func testAnOwedModeIsNotSentAfterTheAlwaysOnSave() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+        transport.setWriteFailure(.profileRequired, for: .playbackSubtitleMode)
+        await editor.setSubtitleMode("off")
+
+        transport.effective = Self.subtitleRows(language: .string("nl"), mode: "always")
+        await editor.setAlwaysOn(language: "nl")
+        XCTAssertEqual(transport.writes().count, 2, "sent once on its own and once before the pair")
+        XCTAssertEqual(transport.alwaysOnLanguages(), ["nl"])
+        XCTAssertEqual(editor.subtitleMode, "always")
+        XCTAssertEqual(editor.saveState, .saved)
+    }
+
+    /// The language is still being sent when Always on is chosen, and then
+    /// fails. Always on must not be saved without it.
+    func testAlwaysOnTakesALanguageStillBeingSentAlong() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+        transport.setWriteFailure(.transport(description: "offline"), for: .playbackSubtitleLanguage)
+        await transport.writeGate.block(.string("nl"))
+        let language = Task { await editor.setSubtitleLanguage("nl") }
+        await transport.writeGate.waitUntilEntered(.string("nl"))
+
+        let asks = await editor.chooseSubtitleMode(.always)
+        XCTAssertFalse(asks)
+        transport.effective = Self.subtitleRows(language: .string("nl"), mode: "always")
+        await transport.writeGate.release(.string("nl"))
+        await language.value
+        XCTAssertFalse(transport.writes().contains { $0.key == .playbackSubtitleMode })
+        XCTAssertEqual(transport.alwaysOnLanguages(), ["nl"])
+        XCTAssertEqual(editor.subtitleMode, "always")
+        XCTAssertFalse(editor.hasHeldChanges)
+    }
+
+    /// The server saved the pair but its answer was lost. The read that follows
+    /// shows both, so nothing older is kept to undo it.
+    func testAPairWhoseAnswerWasLostCountsAsSaved() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+        transport.failWritesWith = .transport(description: "offline")
+        await editor.setSubtitleMode("off")
+        XCTAssertTrue(editor.hasHeldChanges)
+        transport.failWritesWith = nil
+
+        transport.failAlwaysOnWith = .transport(description: "lost")
+        transport.duringAlwaysOn = {
+            transport.effective = Self.subtitleRows(language: .string("nl"), mode: "always")
+        }
+        // An unrelated change during that read doesn't get in its way.
+        transport.duringNextRead = { await editor.setShowForcedSubtitles(false) }
+        await editor.setAlwaysOn(language: "nl")
+        XCTAssertFalse(editor.hasHeldChanges)
+        XCTAssertEqual(editor.subtitleLanguage, "nl")
+        XCTAssertEqual(editor.subtitleMode, "always")
+        XCTAssertEqual(editor.saveState, .saved)
+    }
+
+    /// Device overrides already show the same values, so reading them doesn't
+    /// prove that the profile was saved.
+    func testOverridesDoNotConfirmAFailedPair() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .string("nl"), mode: "always", scope: .profileDevice)
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+        transport.failWritesWith = .transport(description: "offline")
+        await editor.setSubtitleMode("off")
+        await editor.setSubtitleLanguage(PlaybackPrefSentinel.none)
+
+        transport.failAlwaysOnWith = .transport(description: "offline")
+        await editor.setAlwaysOn(language: "nl")
+        XCTAssertTrue(editor.hasHeldChanges)
+        XCTAssertEqual(transport.deviceDeletes(), [], "the overrides stay")
+        guard case .failed = editor.saveState else { return XCTFail("the failure must show") }
+    }
+
+    func testThePairFinishesAnEarlierDeviceCleanup() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+        transport.failDeviceDeletesWith = .transport(description: "offline")
+        await editor.setSubtitleMode("off")
+        XCTAssertTrue(editor.hasHeldChanges)
+
+        transport.failDeviceDeletesWith = nil
+        transport.effective = Self.subtitleRows(language: .string("nl"), mode: "always")
+        await editor.setAlwaysOn(language: "nl")
+        XCTAssertFalse(editor.hasHeldChanges)
+        XCTAssertEqual(editor.saveState, .saved)
+    }
+
+    /// Off then Always on before the first read is done: Off landing during the
+    /// read is not a newer choice.
+    func testAnOlderModeLandingDuringTheLanguageReadKeepsAlwaysOn() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "off")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await transport.writeGate.block(.string("off"))
+        let off = Task { await editor.setSubtitleMode("off") }
+        await transport.writeGate.waitUntilEntered(.string("off"))
+        transport.duringNextRead = {
+            await transport.writeGate.release(.string("off"))
+            await off.value
+        }
+        let asks = await editor.chooseSubtitleMode(.always)
+        XCTAssertTrue(asks)
+    }
+
+    func testANewLanguageReplacesTheOneWaitingWithAlwaysOn() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+        await transport.writeGate.block(.string("nl"))
+        let dutch = Task { await editor.setSubtitleLanguage("nl") }
+        await transport.writeGate.waitUntilEntered(.string("nl"))
+        _ = await editor.chooseSubtitleMode(.always)
+        await editor.setSubtitleLanguage("de")
+
+        transport.effective = Self.subtitleRows(language: .string("de"), mode: "always")
+        await transport.writeGate.release(.string("nl"))
+        await dutch.value
+        XCTAssertEqual(transport.alwaysOnLanguages(), ["de"])
+        XCTAssertEqual(transport.writes().map(\.value), [.string("nl")])
+        XCTAssertEqual(editor.subtitleLanguage, "de")
+        XCTAssertEqual(editor.subtitleMode, "always")
+    }
+
+    /// The last confirmed values can be out of date: a held change may have
+    /// reached the server without its answer.
+    func testHeldChangesAreNotMistakenForWhatTheServerHas() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .string("nl"), mode: "auto")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+        transport.failWritesWith = .transport(description: "lost")
+        await editor.setSubtitleLanguage(PlaybackPrefSentinel.none)
+        await editor.setSubtitleLanguage("nl")
+        transport.failWritesWith = nil
+        transport.effective = Self.subtitleRows(language: .string("nl"), mode: "always")
+        _ = await editor.chooseSubtitleMode(.always)
+        XCTAssertEqual(transport.alwaysOnLanguages(), ["nl"], "the language goes along")
+        XCTAssertEqual(editor.saveState, .saved)
+
+        // The server last had both, but neither the pair nor the read after it
+        // gets an answer now.
+        transport.failWritesWith = .transport(description: "lost")
+        await editor.setSubtitleMode("off")
+        transport.failAlwaysOnWith = .transport(description: "offline")
+        transport.failReadsWith = .transport(description: "offline")
+        await editor.setAlwaysOn(language: "nl")
+        XCTAssertTrue(editor.hasHeldChanges)
+        guard case .failed = editor.saveState else { return XCTFail("the failure must show") }
+    }
+
+    /// Off was owed from before. Choosing it again while the pair is sent is a
+    /// new choice, though the value is the same.
+    func testChoosingAnOwedModeAgainDuringTheAlwaysOnSaveWins() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+        transport.setWriteFailure(.profileRequired, for: .playbackSubtitleMode)
+        await editor.setSubtitleMode("off")
+
+        transport.duringAlwaysOn = {
+            transport.setWriteFailure(nil, for: .playbackSubtitleMode)
+            transport.effective = Self.subtitleRows(language: .string("nl"), mode: "off")
+            await editor.setSubtitleMode("auto")
+            await editor.setSubtitleMode("off")
+        }
+        await editor.setAlwaysOn(language: "nl")
+        XCTAssertEqual(transport.completedWrites().map(\.value), [.string("off")])
+        XCTAssertEqual(editor.subtitleMode, "off")
+    }
+
+    /// The language still shows None while the pair waits behind another save.
+    /// Choosing None then means none.
+    func testChoosingTheShownNoneCancelsAWaitingPair() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+        await transport.writeGate.block(.bool(false))
+        let forced = Task { await editor.setShowForcedSubtitles(false) }
+        await transport.writeGate.waitUntilEntered(.bool(false))
+        await editor.setAlwaysOn(language: "nl")
+        XCTAssertTrue(editor.isSavingAlwaysOn)
+        await editor.setSubtitleLanguage(PlaybackPrefSentinel.none)
+
+        await transport.writeGate.release(.bool(false))
+        await forced.value
+        XCTAssertEqual(transport.alwaysOnLanguages(), [])
+        XCTAssertEqual(editor.subtitleMode, "auto")
+    }
+
+    func testChoosingTheShownNoneWhileThePairIsSentWins() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+        transport.duringAlwaysOn = {
+            transport.effective = Self.subtitleRows(language: .null, mode: "always")
+            await editor.setSubtitleLanguage(PlaybackPrefSentinel.none)
+        }
+        await editor.setAlwaysOn(language: "nl")
+        XCTAssertEqual(transport.writes().map(\.value), [.null])
+        XCTAssertEqual(editor.subtitleLanguage, PlaybackPrefSentinel.none)
+        XCTAssertEqual(editor.subtitleMode, "always")
+    }
+
+    /// The pair was saved, but its answer and the read after it were lost. Off,
+    /// chosen meanwhile, is saved, and the language is read again.
+    func testANewerModeAfterALostPairStillShowsItsLanguage() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+        transport.failAlwaysOnWith = .transport(description: "lost")
+        transport.duringAlwaysOn = {
+            transport.failReadsWith = .transport(description: "offline")
+            transport.duringNextRead = {
+                transport.failReadsWith = nil
+                transport.effective = Self.subtitleRows(language: .string("nl"), mode: "off")
+            }
+            await editor.setSubtitleMode("off")
+        }
+        await editor.setAlwaysOn(language: "nl")
+        XCTAssertEqual(transport.writes().map(\.value), [.string("off")])
+        XCTAssertEqual(editor.subtitleMode, "off")
+        XCTAssertEqual(editor.subtitleLanguage, "nl")
+        XCTAssertEqual(editor.saveState, .saved)
+    }
+
+    /// Another profile's read says nothing about the pair that was lost.
+    func testAnotherProfilesReadDoesNotSettleALostPair() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        editor.bindProfile(id: "a")
+        await editor.load()
+        transport.failAlwaysOnWith = .transport(description: "lost")
+        transport.failReadsWith = .transport(description: "offline")
+        await editor.setAlwaysOn(language: "nl")
+
+        transport.failReadsWith = nil
+        editor.bindProfile(id: "b")
+        await editor.load()
+        editor.bindProfile(id: "a")
+        transport.effective = Self.subtitleRows(language: .string("nl"), mode: "off")
+        await editor.setSubtitleMode("off")
+        XCTAssertEqual(editor.subtitleLanguage, "nl")
+    }
+
+    func testAModeChosenAfterALostPairShowsItsLanguage() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+        transport.failAlwaysOnWith = .transport(description: "lost")
+        transport.failReadsWith = .transport(description: "offline")
+        await editor.setAlwaysOn(language: "nl")
+        guard case .failed = editor.saveState else { return XCTFail("the failure must show") }
+
+        transport.failReadsWith = nil
+        transport.effective = Self.subtitleRows(language: .string("nl"), mode: "off")
+        await editor.setSubtitleMode("off")
+        XCTAssertEqual(editor.subtitleLanguage, "nl")
+        XCTAssertEqual(editor.subtitleMode, "off")
+        let reads = transport.effectiveCalls().count
+        await editor.setSubtitleMode("auto")
+        XCTAssertEqual(transport.effectiveCalls().count, reads, "read again only once")
+    }
+
+    /// Choosing a value another profile already shows saves nothing there.
+    func testAPairBeingSentDoesNotAffectAnotherProfilesChoices() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        editor.bindProfile(id: "a")
+        await editor.load()
+        transport.duringAlwaysOn = {
+            editor.bindProfile(id: "b")
+            await editor.load()
+            await editor.setSubtitleLanguage(PlaybackPrefSentinel.none)
+            await editor.setSubtitleMode("auto")
+        }
+        await editor.setAlwaysOn(language: "nl")
+        XCTAssertTrue(transport.writes().isEmpty)
+    }
+
+    func testDiscardingTheLanguageDropsAPairThatWaitsWithIt() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+        transport.setWriteFailure(.transport(description: "offline"), for: .playbackSubtitleLanguage)
+        await editor.setSubtitleLanguage("nl")
+        XCTAssertTrue(editor.hasHeldChanges)
+
+        await transport.writeGate.block(.bool(false))
+        let forced = Task { await editor.setShowForcedSubtitles(false) }
+        await transport.writeGate.waitUntilEntered(.bool(false))
+        _ = await editor.chooseSubtitleMode(.always)
+        XCTAssertTrue(editor.isSavingAlwaysOn)
+        await editor.discardHeldChanges()
+        await transport.writeGate.release(.bool(false))
+        await forced.value
+        XCTAssertEqual(transport.alwaysOnLanguages(), [])
+        XCTAssertEqual(editor.subtitleLanguage, PlaybackPrefSentinel.none)
+        XCTAssertEqual(editor.subtitleMode, "auto")
+    }
+
+    /// The first read ends after another profile's settings opened.
+    func testAlwaysOnIsNotSavedToAProfileOpenedMeanwhile() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .string("nl"), mode: "auto")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        editor.bindProfile(id: "a")
+        transport.duringNextRead = {
+            editor.bindProfile(id: "b")
+            transport.effective = Self.subtitleRows(language: .string("de"), mode: "auto")
+            await editor.load()
+        }
+        let asks = await editor.chooseSubtitleMode(.always)
+        XCTAssertFalse(asks)
+        XCTAssertEqual(editor.subtitleLanguage, "de", "the late read is the other profile's")
+        XCTAssertTrue(transport.writes().isEmpty)
+        XCTAssertEqual(transport.alwaysOnLanguages(), [])
+    }
+
+    /// The pair was saved without an answer. A language chosen while that is
+    /// checked is newer, and the older held Off is still settled by the pair.
+    func testALanguageChosenWhileALostPairIsCheckedKeepsAlwaysOn() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+        transport.failWritesWith = .transport(description: "offline")
+        await editor.setSubtitleMode("off")
+        transport.failWritesWith = nil
+
+        transport.failAlwaysOnWith = .transport(description: "lost")
+        transport.duringAlwaysOn = {
+            transport.effective = Self.subtitleRows(language: .string("nl"), mode: "always")
+            transport.duringNextRead = {
+                transport.effective = Self.subtitleRows(language: .string("de"), mode: "always")
+                await editor.setSubtitleLanguage("de")
+            }
+        }
+        await editor.setAlwaysOn(language: "nl")
+        XCTAssertFalse(editor.hasHeldChanges)
+        XCTAssertEqual(transport.completedWrites().map(\.value), [.string("de")])
+        XCTAssertEqual(editor.subtitleLanguage, "de")
+        XCTAssertEqual(editor.subtitleMode, "always")
+    }
+
+    func testAnOwedModeIsKeptWhenTheAlwaysOnSaveFails() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+        transport.setWriteFailure(.profileRequired, for: .playbackSubtitleMode)
+        await editor.setSubtitleMode("off")
+        transport.failAlwaysOnWith = .transport(description: "offline")
+        await editor.setAlwaysOn(language: "nl")
+        XCTAssertEqual(editor.subtitleMode, "off")
+
+        transport.setWriteFailure(nil, for: .playbackSubtitleMode)
+        await editor.setShowForcedSubtitles(false)
+        XCTAssertTrue(transport.completedWrites().contains { $0.value == .string("off") })
+    }
+
+    func testAlwaysOnAndItsLanguageAreSavedTogether() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+
+        transport.failAlwaysOnWith = .transport(description: "offline")
+        await editor.setAlwaysOn(language: "nl")
+        XCTAssertEqual(editor.subtitleLanguage, PlaybackPrefSentinel.none)
+        XCTAssertEqual(editor.subtitleMode, "auto")
+        XCTAssertFalse(editor.hasHeldChanges, "a failed pair is dropped, not retried later")
+        guard case .failed = editor.saveState else { return XCTFail("the failure must show: \(String(describing: editor.saveState))") }
+
+        transport.failAlwaysOnWith = nil
+        transport.effective = Self.subtitleRows(language: .string("nl"), mode: "always")
+        await editor.setAlwaysOn(language: "nl")
+        XCTAssertEqual(transport.alwaysOnLanguages(), ["nl", "nl"])
+        XCTAssertTrue(transport.writes().isEmpty, "never one setting without the other")
+        XCTAssertEqual(editor.subtitleLanguage, "nl")
+        XCTAssertEqual(editor.subtitleMode, "always")
+        XCTAssertEqual(editor.saveState, .saved)
+        XCTAssertEqual(Set(transport.deviceDeletes()), [.playbackSubtitleLanguage, .playbackSubtitleMode],
+                       "a stale device value would hide the new ones")
+    }
+
     /// "No preference" is the contract's null. The legacy profile endpoint
     /// spelled it as the empty string, which the `language_tag` validator
     /// rejects outright — so sending "" here would be a permanent
@@ -2246,6 +2834,9 @@ final class FakeProfileSettingsTransport: ProfileSettingsTransport, @unchecked S
     var effective: [EffectiveSettingValue] = []
     var failReadsWith: SettingsAPIError?
     var failWritesWith: SettingsAPIError?
+    var failAlwaysOnWith: SettingsAPIError?
+    var duringAlwaysOn: (@MainActor () async -> Void)?
+    var duringNextRead: (@MainActor () async -> Void)?
     var failDeviceDeletesWith: SettingsAPIError?
     var failWritesByKey: [SettingKey: SettingsAPIError] = [:]
     var writeDelays: [SettingJSONValue: Duration] = [:]
@@ -2258,6 +2849,15 @@ final class FakeProfileSettingsTransport: ProfileSettingsTransport, @unchecked S
     private var recordedCompletions: [Write] = []
     private var recordedEffectiveCalls: [[SettingKey]] = []
     private var recordedDeviceDeletes: [SettingKey] = []
+    private var recordedAlwaysOnLanguages: [String] = []
+
+    func alwaysOnLanguages() -> [String] { lock.withLock { recordedAlwaysOnLanguages } }
+
+    func putAlwaysOnSubtitles(language: String, profileId: String?, requestIdentity: HTTPRequestIdentity?) async throws {
+        lock.withLock { recordedAlwaysOnLanguages.append(language) }
+        await duringAlwaysOn?()
+        if let failAlwaysOnWith { throw failAlwaysOnWith }
+    }
 
     func deviceDeletes() -> [SettingKey] {
         lock.lock()
@@ -2306,6 +2906,9 @@ final class FakeProfileSettingsTransport: ProfileSettingsTransport, @unchecked S
             recordedEffectiveCalls.append(keys)
             return (effective, failReadsWith, effectiveDelay)
         }
+        let during = duringNextRead
+        duringNextRead = nil
+        await during?()
         if let delay { try? await Task.sleep(for: delay) }
         if let failure { throw failure }
         return EffectiveSettingValuesResponse(settings: settings, revision: SettingKey.revision)

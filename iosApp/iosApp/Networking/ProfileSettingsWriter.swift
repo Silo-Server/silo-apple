@@ -2,9 +2,9 @@
 //  metadata language — through the canonical settings API at `scope=profile`.
 //
 //  Writes go to the canonical rows so a value authored here reads back
-//  identically on web and Android. (The onboarding tour still writes its
-//  choices through `PATCH /api/v2/profiles/{id}`, which the server mirrors
-//  into these rows.)
+//  identically on web and Android. (The onboarding tour, and Always on saved
+//  together with a subtitle language, go through `PATCH /api/v2/profiles/{id}`,
+//  which the server mirrors into these rows.)
 //
 //  Reads go through the same batched effective endpoint every other surface
 //  uses, so a value overridden at a library, series or device scope is reported
@@ -30,6 +30,8 @@ protocol ProfileSettingsTransport: AnyObject, Sendable {
         profileId: String?,
         requestIdentity: HTTPRequestIdentity?
     ) async throws
+    /// Stores the subtitle language and the Always on mode together, or neither.
+    func putAlwaysOnSubtitles(language: String, profileId: String?, requestIdentity: HTTPRequestIdentity?) async throws
     func deleteDeviceValue(
         key: SettingKey,
         profileId: String?,
@@ -45,6 +47,10 @@ extension ProfileSettingsTransport {
         requestIdentity: HTTPRequestIdentity?
     ) async throws {
         try await putValue(key: key, value: value, profileId: profileId)
+    }
+
+    func putAlwaysOnSubtitles(language: String, profileId: String?, requestIdentity: HTTPRequestIdentity?) async throws {
+        throw SettingsAPIError.serverUpgradeRequired
     }
 
     func deleteDeviceValue(
@@ -86,6 +92,19 @@ final class SiloProfileSettingsTransport: ProfileSettingsTransport {
             profileId: profileId,
             requestIdentity: requestIdentity
         )
+    }
+
+    /// Through the profile, whose update is one transaction on every server;
+    /// the settings batch is too new to rely on.
+    func putAlwaysOnSubtitles(language: String, profileId: String?, requestIdentity: HTTPRequestIdentity?) async throws {
+        // The sign-in checked here is the one the request is sent with, so a
+        // switch in between can't redirect it to a profile with the same id.
+        guard let requestIdentity, let profileId, let auth = await api.captureOrdinaryRequestAuth(),
+              APIv2Client.requestIdentity(auth, profile: profileId) == requestIdentity else {
+            throw SettingsAPIError.ownerChanged
+        }
+        let body = UpdateProfileBody(subtitleLanguage: language, subtitleMode: SubtitleMode.always.rawValue)
+        _ = try await api.apiV2Client.updateProfile(id: profileId, patch: body.asAPIv2Patch, auth: auth)
     }
 
     func deleteDeviceValue(
@@ -299,6 +318,22 @@ final class ProfileSettingsWriter: Sendable {
                 throw failure
             }
             guard await isLatest() else { throw Superseded() }
+        }
+    }
+
+    /// Stores `language` and Always on together. Sent once: the caller changes
+    /// nothing on a failure, so there is no value to hold for a retry.
+    func writeAlwaysOnSubtitles(
+        language: String,
+        profileId: String?,
+        requestIdentity: HTTPRequestIdentity?
+    ) async throws {
+        do {
+            try await transport.putAlwaysOnSubtitles(
+                language: language, profileId: profileId, requestIdentity: requestIdentity
+            )
+        } catch {
+            throw SettingsAPIError.from(error, key: ProfileSettingKeys.subtitleMode.rawValue, scope: .profile)
         }
     }
 

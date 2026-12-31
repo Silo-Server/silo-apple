@@ -82,6 +82,49 @@ final class OnboardingInvitationTests: XCTestCase {
         XCTAssertFalse(model.finished)
     }
 
+    /// Always on has nothing to choose by without a language, so the tour asks for one
+    /// and saves both together.
+    @MainActor
+    func testAlwaysOnWithoutALanguageAsksForOneFirst() async throws {
+        let json = Self.settingStep(id: "subtitles", target: "profile_field", key: "subtitle_mode")
+        server.setFlow(steps: Self.steps([json]))
+        let model = try await makeModel()
+        await model.load()
+        let step = Self.step(json)
+
+        await model.choose(step: step, value: "always")
+        XCTAssertEqual(model.stepAwaitingLanguage?.id, "subtitles")
+        XCTAssertNil(model.selectedValues["subtitles"], "closing the list leaves the choice as it was")
+        XCTAssertEqual(server.events, [])
+
+        let store = ProfilePrefsStore.shared
+        let previous = store.preferredSubtitleLanguage
+        defer { store.setPreferredSubtitleLanguage(previous) }
+        store.setPreferredSubtitleLanguage(nil)
+        await model.chooseAlwaysOn(step: step, language: "nl")
+        XCTAssertEqual(store.preferredSubtitleLanguage, "nl")
+        XCTAssertEqual(server.events, ["profile:profile-1:nl:always"])
+        XCTAssertEqual(model.selectedValues["subtitles"], "always")
+
+        let withLanguage = try await makeModel(subtitleLanguage: "de")
+        await withLanguage.load()
+        await withLanguage.choose(step: step, value: "always")
+        XCTAssertNil(withLanguage.stepAwaitingLanguage)
+        XCTAssertEqual(server.events.last, "profile:profile-1")
+    }
+
+    @MainActor
+    func testAlwaysOnShowsReadableTextWhenTheLanguageCannotBeRead() async throws {
+        let json = Self.settingStep(id: "subtitles", target: "profile_field", key: "subtitle_mode")
+        server.setFlow(steps: Self.steps([json]))
+        let model = try await makeModel(failLanguageRead: true)
+        await model.load()
+        await model.choose(step: Self.step(json), value: "always")
+        XCTAssertEqual(model.error, AppLanguage.string(.settingsProfilePrefsUnreachable))
+        XCTAssertNil(model.stepAwaitingLanguage)
+        XCTAssertEqual(server.events, [])
+    }
+
     @MainActor
     func testUnrenderableFlowDismissesWhenCompletionWriteFails() async throws {
         server.failNextWrite()
@@ -465,10 +508,13 @@ final class OnboardingInvitationTests: XCTestCase {
     @MainActor
     private func makeModel(
         failProfileWrites: Bool = false,
+        subtitleLanguage: String? = nil,
+        failLanguageRead: Bool = false,
         runtime: OnboardingRuntimeSettingsRefresherStub? = nil,
         activeProfileId: String = "profile-1"
     ) async throws -> OnboardingTourViewModel {
-        let api = try await makeAPI(failProfileWrites: failProfileWrites)
+        var api = try await makeAPI(failProfileWrites: failProfileWrites, subtitleLanguage: subtitleLanguage)
+        api.failLanguageRead = failLanguageRead
         return OnboardingTourViewModel(
             api: api,
             runtimeSettingsRefresher: runtime ?? OnboardingRuntimeSettingsRefresherStub(),
@@ -493,6 +539,7 @@ final class OnboardingInvitationTests: XCTestCase {
 
     private func makeAPI(
         failProfileWrites: Bool = false,
+        subtitleLanguage: String? = nil,
         isUpdateRequired: Bool = false
     ) async throws -> OnboardingTestAPI {
         let tokens = try await OnboardingServerStub.tokenStore(testCase: self)
@@ -501,7 +548,8 @@ final class OnboardingInvitationTests: XCTestCase {
         return OnboardingTestAPI(
             client: APIv2Client(http: http, tokenStore: tokens, isUpdateRequired: { isUpdateRequired }),
             server: server,
-            failProfileWrites: failProfileWrites
+            failProfileWrites: failProfileWrites,
+            subtitleLanguage: subtitleLanguage
         )
     }
 
@@ -551,6 +599,13 @@ private struct OnboardingTestAPI: OnboardingTourAPI {
     let client: APIv2Client
     let server: OnboardingServerStub
     let failProfileWrites: Bool
+    var subtitleLanguage: String?
+    var failLanguageRead = false
+
+    func appliedSubtitleLanguage() async throws -> String? {
+        if failLanguageRead { throw SettingsAPIError.transport(description: "offline") }
+        return subtitleLanguage
+    }
 
     func onboardingRead(surface: String?) async throws -> APIv2OnboardingSession {
         try await client.onboardingRead(surface: surface)
@@ -567,7 +622,8 @@ private struct OnboardingTestAPI: OnboardingTourAPI {
 
     func updateProfile(profileId: String, body: UpdateProfileBody) async throws {
         if failProfileWrites { throw URLError(.cannotConnectToHost) }
-        server.record("profile:\(profileId)")
+        let subtitles = body.subtitleLanguage.map { ":\($0):\(body.subtitleMode ?? "")" } ?? ""
+        server.record("profile:\(profileId)\(subtitles)")
     }
 }
 
