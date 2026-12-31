@@ -24,6 +24,8 @@ final class LiveTVStreamController {
     struct Load: Equatable {
         let url: URL
         let number: Int
+        /// The channel's own stream, not a playlist.
+        var isDirect = false
     }
 
     enum State: Equatable {
@@ -51,6 +53,7 @@ final class LiveTVStreamController {
         let service: LiveTVStreamService
         /// When its start answered: the time to become ready counts from here.
         let since: Date
+        let forms: LiveTVForms
         var session: LiveTVStreamSession
         var stalls = LiveTVStalls()
     }
@@ -67,6 +70,11 @@ final class LiveTVStreamController {
     /// load the viewer's extra buffer.
     static let startLimit: TimeInterval = 50
     static let pictureLimit: TimeInterval = 20
+    /// The server says ready once it has a picture to begin at.
+    static let directPictureLimit: TimeInterval = 10
+    /// So many breaks this close together, and the channel's own stream does
+    /// not suit this player.
+    static let directBreaks: (count: Int, within: TimeInterval) = (3, 120)
     /// A stream that stalled but did not fail gets this long to go on by itself.
     static let stallLimit: TimeInterval = 8
     static let retry: [TimeInterval] = [1, 2, 4, 8, 15]
@@ -137,7 +145,7 @@ final class LiveTVStreamController {
     /// The last start of this pick, when its answer was lost. It may have made
     /// a session, which the same attempt sent again answers. Never that of an
     /// earlier pick: two answers for one session would stop it as a leftover.
-    private var unanswered: (pick: Int, replacing: String?, attempt: String)?
+    private var unanswered: (pick: Int, replacing: String?, attempt: String, forms: LiveTVForms)?
     /// Starts without an answer yet, and stops on their way.
     private var grants: [UUID: Task<Void, Never>] = [:]
     private var stops: Set<UUID> = []
@@ -157,6 +165,18 @@ final class LiveTVStreamController {
     private var lastPicture: Date?
     private var stalledSince: Date?
     private var streamFailed = false
+    /// Whether the held session has shown a picture.
+    private var sessionHadPicture = false
+    /// What gave this pick no picture here.
+    private var leavesOutHEVC = false
+    /// The direct session given up at the last change, until there is another.
+    private var released: String?
+    private var leavesOutDirect = false
+    private var directBreaks: [Date] = []
+    /// They were asked for once more, as the server had nothing else.
+    private(set) var triedFormsAgain = false
+    /// The last start left out a form that this device takes.
+    private var hasLastResort = false
     private var step: LiveTVTimer?
     private var beat: LiveTVTimer?
 
@@ -181,6 +201,7 @@ final class LiveTVStreamController {
         let changing = state != .idle || scheduled != nil
         self.earlier = earlier
         aim(at: next)
+        letGo()
         set(.starting)
         guard changing else { return open() }
         isSettling = true
@@ -210,6 +231,7 @@ final class LiveTVStreamController {
         previous = nil
         isSettling = false
         named = []
+        released = nil
         hadPicture = false
         troubleSince = nil
         release()
@@ -236,10 +258,10 @@ final class LiveTVStreamController {
         // The time of the pause is not time without a picture.
         troubleSince = nil
         lastPicture = nil
-        guard case .ready = state else { return .goesOn }
+        guard case .ready(let load) = state else { return .goesOn }
         guard session == nil else {
             // It may have been opened during the pause, or have failed then.
-            later(Self.pictureLimit) { $0.pictureStopped(failed: true) }
+            later(load.isDirect ? Self.directPictureLimit : Self.pictureLimit) { $0.pictureStopped(failed: true) }
             return .goesOn
         }
         hasRestarted = false
@@ -252,6 +274,7 @@ final class LiveTVStreamController {
     /// The stream is playing. Called again while it goes on.
     func pictureIsMoving() {
         hadPicture = true
+        sessionHadPicture = true
         previous = nil
         isReturning = false
         stalledSince = nil
@@ -273,13 +296,45 @@ final class LiveTVStreamController {
         }
     }
 
-    /// The stream ran out of picture (`failed`: it cannot go on by itself).
-    func pictureStopped(failed: Bool) {
+    /// The stream ran out of picture (`failed`: it cannot go on by itself,
+    /// `notReached`: for want of an answer).
+    func pictureStopped(failed: Bool, notReached: Bool = false) {
         guard !isPaused else { return }
         pictureSince = nil
         stalledSince = stalledSince ?? scheduler.now
         streamFailed = streamFailed || failed
-        if case .ready = state { tryLater(.unreachable) }
+        guard case .ready = state else { return }
+        // It may be the form that this player does not take. Any takes H.264.
+        if session?.isDirect == true {
+            let now = scheduler.now
+            directBreaks = directBreaks.filter { now.timeIntervalSince($0) < Self.directBreaks.within } + [now]
+            let hadNone = failed && !notReached && !sessionHadPicture
+            // Where the server has nothing else, a break is only that.
+            let keepsBreaking = directBreaks.count >= Self.directBreaks.count && !triedFormsAgain
+            if hadNone || keepsBreaking { return leaveOutDirect() }
+        } else if failed, !notReached, session != nil, !sessionHadPicture, held?.forms.hevc != nil {
+            leavesOutHEVC = true
+            return startInAnotherForm()
+        }
+        tryLater(.unreachable)
+    }
+
+    /// The channel goes on in a playlist, until the viewer picks it again.
+    func leaveOutDirect() {
+        leavesOutDirect = true
+        switch state {
+        case .ready, .waiting: if session?.isDirect == true { startInAnotherForm() }
+        default: break
+        }
+    }
+
+    private func startInAnotherForm() {
+        guard let gone = held else { return }
+        // The next start names the session, which keeps its place.
+        set(.starting)
+        drop()
+        overtaken.append(gone)
+        open()
     }
 
     /// The picture ran dry, and nobody asked for that.
@@ -315,6 +370,10 @@ final class LiveTVStreamController {
         channel = next
         if previous?.id == next.id { previous = nil }
         hadPicture = false
+        leavesOutHEVC = false
+        leavesOutDirect = false
+        directBreaks = []
+        triedFormsAgain = false
         isPaused = false
         tries = 0
         hasRestarted = false
@@ -351,20 +410,29 @@ final class LiveTVStreamController {
     private func start(_ channel: LiveTVChannel, asked: Int, grant: UUID, again: Bool = false) async {
         await earlier?.value
         guard asked == pick else { return }
-        let replacing = (held ?? overtaken.last)?.session.id
+        // The same attempt names the same session, even one given up since.
+        let lost = unanswered.flatMap { $0.pick == asked ? $0 : nil }
+        // Named also when it was let go: the start can come before that.
+        let replacing = lost.map(\.replacing) ?? (held ?? overtaken.last)?.session.id ?? released
         if let replacing { named.insert(replacing) }
-        let attempt = if let unanswered, unanswered.pick == asked, unanswered.replacing == replacing {
-            unanswered.attempt
-        } else {
-            UUID().uuidString
-        }
+        let attempt = lost?.attempt ?? UUID().uuidString
+        var forms = lost?.forms ?? LiveTVForms()
         unanswered = nil
         do {
             let service = if let service { service } else { try await connect() }
             guard asked == pick else { return }
             self.service = service
-            let session = try await service.start(channel.id, replacing, attempt)
-            let made = Held(channel: channel, service: service, since: scheduler.now, session: session)
+            if lost == nil {
+                forms = service.forms(triedFormsAgain)
+                if leavesOutHEVC {
+                    forms.hevc = nil
+                    forms.direct?.videoCodecs.removeAll { $0 == "hevc" }
+                }
+                if leavesOutDirect { forms.direct = nil }
+            }
+            hasLastResort = forms != service.forms(true)
+            let session = try await service.start(channel.id, replacing, attempt, forms)
+            let made = Held(channel: channel, service: service, since: scheduler.now, forms: forms, session: session)
             guard asked == pick else {
                 if session.state == "ended" { return }
                 let isReady = session.state == "ready"
@@ -380,13 +448,22 @@ final class LiveTVStreamController {
                 return
             }
             overtaken.filter { $0.session.id != replacing }.forEach(stop)
-            overtaken = []
+            // The server gives up an unfinished start at once, but one that was
+            // ready only when the new one is. Until then it still has to be stopped.
+            overtaken.removeAll { $0.session.id != replacing || $0.session.state != "ready" }
             opening = made
             follow(session)
         } catch {
             guard asked == pick else { return }
+            if forms != LiveTVForms(), LiveTVTrouble.isInvalidRequest(error) {
+                // An older server, as while a cluster is updated. It can be
+                // too old for HEVC as well.
+                if forms.direct != nil { leavesOutDirect = true } else { leavesOutHEVC = true }
+                Task { await LiveTVFeatureStore.shared.refresh() }
+                return await start(channel, asked: asked, grant: grant, again: again)
+            }
             let trouble = LiveTVTrouble(error)
-            if trouble == .unreachable { unanswered = (asked, replacing, attempt) }
+            if trouble == .unreachable { unanswered = (asked, replacing, attempt, forms) }
             overtaken.forEach(stop)
             overtaken = []
             // An overtaken start may still have the stream.
@@ -420,8 +497,12 @@ final class LiveTVStreamController {
             // The server has ended the session this one replaces.
             if var ready = opening {
                 opening = nil
+                overtaken = []
                 ready.session = session
                 hold(ready)
+                // Any stall was of the picture before, which this one replaces.
+                stalledSince = nil
+                streamFailed = false
             } else {
                 held?.session = session
             }
@@ -429,13 +510,15 @@ final class LiveTVStreamController {
                 later(Self.poll) { $0.read() }
                 return
             }
-            guard let held, let url = try? session.playlist(on: held.service.server) else { return finish(.failed) }
-            let next = Load(url: url, number: (load?.number ?? 0) + 1)
+            guard let held, let url = try? session.media(on: held.service.server) else { return finish(.failed) }
+            let next = Load(url: url, number: (load?.number ?? 0) + 1, isDirect: session.isDirect)
             load = next
             stalledSince = nil
             streamFailed = false
             set(.ready(next))
-            later(Self.pictureLimit) { $0.pictureStopped(failed: true) }
+            // The player can have asked for another form at once.
+            guard state == .ready(next) else { return }
+            later(next.isDirect ? Self.directPictureLimit : Self.pictureLimit) { $0.pictureStopped(failed: true) }
         default:
             // Opening, or reconnecting to its source.
             if let made = opening, scheduler.now.timeIntervalSince(made.since) > Self.startLimit {
@@ -452,6 +535,15 @@ final class LiveTVStreamController {
     }
 
     private func refused(_ trouble: LiveTVTrouble, wait: Int? = nil) {
+        if hasLastResort, trouble.needsConversion, !triedFormsAgain {
+            // The server does not convert, so this is all there is. It may
+            // have been the network that kept its picture away, or a receiver
+            // that left it out. A viewer who paused keeps the channel this way.
+            leavesOutHEVC = false
+            leavesOutDirect = false
+            triedFormsAgain = true
+            return open()
+        }
         if trouble == .unreachable || (trouble.passes && previous == nil) { return tryLater(trouble, wait: wait) }
         // Nor is another channel opened for a viewer who paused.
         guard !isPaused, let back = previous, let asked = channel else { return finish(trouble) }
@@ -563,6 +655,8 @@ final class LiveTVStreamController {
     private func hold(_ next: Held) {
         drop()
         held = next
+        released = nil
+        sessionHadPicture = false
         scheduleBeat()
     }
 
@@ -646,12 +740,29 @@ final class LiveTVStreamController {
         sessions.forEach(stop)
     }
 
-    private func stop(_ made: Held) {
+    /// A direct stream has no picture to go back to once the viewer changes the
+    /// channel, and a source of one stream needs a moment between two. So that
+    /// moment begins now, not when it is known which channel it will be.
+    private func letGo() {
+        guard let held, held.session.isDirect, let release = held.service.release else { return }
+        drop()
+        released = held.session.id
+        stop(held, by: release)
+    }
+
+    private func stop(_ made: Held) { stop(made, by: made.service.stop) }
+
+    private func stop(_ made: Held, by end: @escaping (String) async throws -> Void) {
         let grant = UUID()
         stops.insert(grant)
         grants[grant] = Task {
             do {
-                try await made.service.stop(made.session.id)
+                do {
+                    try await end(made.session.id)
+                } catch where LiveTVTrouble.isInvalidRequest(error) {
+                    // An older server of a cluster does not know `release`.
+                    try await made.service.stop(made.session.id)
+                }
             } catch {
                 Self.logger.notice("[CMP-TV] stop failed session=\(made.session.id, privacy: .public): \(MediaLogRedactor.sanitize(error), privacy: .public)")
             }

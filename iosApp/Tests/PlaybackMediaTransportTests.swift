@@ -251,7 +251,7 @@ final class PlaybackMediaTransportTests: XCTestCase {
 
     /// The bridge holds no session in these tests, so a recovery gets no
     /// plan and ends with its own message: that message shows the recovery
-    /// ran.
+    /// ran. Its player holds no media either, so there is no buffer to play.
     @MainActor
     func testAReplanTheClientAsksForRunsAtOnceWhenNothingElseDoes() async throws {
         let model = PlayerViewModel()

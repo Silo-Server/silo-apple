@@ -143,7 +143,7 @@ struct ChannelDisplayMode: Equatable {
 @MainActor
 final class ChannelDisplay: NSObject {
     private var sample: CADisplayLink?
-    private var pending: (rate: Bool, range: Bool, fps: Double?, format: String?)?
+    private var pending: (rate: Bool, range: Bool, fps: Double?, format: String?, asksForBoth: Bool)?
 
     // Measure the current output while the channel is tuning. A screen's
     // maximum refresh rate need not be the rate the viewer chose.
@@ -164,7 +164,8 @@ final class ChannelDisplay: NSObject {
             rate: 1 / duration, range: AetherDisplayContext.panelIsInHDRMode ? .hdr10 : .sdr
         )
         if let pending {
-            configure(rate: pending.rate, range: pending.range, fps: pending.fps, format: pending.format)
+            configure(rate: pending.rate, range: pending.range, fps: pending.fps, format: pending.format,
+                      asksForBoth: pending.asksForBoth)
         }
     }
 
@@ -174,9 +175,10 @@ final class ChannelDisplay: NSObject {
     private var request: AVDisplayCriteria?
     private(set) var controlsDisplay = false
 
-    func configure(rate: Bool, range: Bool, fps: Double?, format: String?) {
+    /// Aether matches rate and range by itself when both are wanted, unless `asksForBoth`.
+    func configure(rate: Bool, range: Bool, fps: Double?, format: String?, asksForBoth: Bool = false) {
         pending = nil
-        controlsDisplay = !rate || !range
+        controlsDisplay = asksForBoth || !rate || !range
         guard controlsDisplay, rate || range,
               let window = AetherDisplayContext.activeWindowScene?.keyWindow,
               window.avDisplayManager.isDisplayCriteriaMatchingEnabled else {
@@ -184,7 +186,7 @@ final class ChannelDisplay: NSObject {
             return
         }
         guard let baseline else {
-            pending = (rate, range, fps, format)
+            pending = (rate, range, fps, format, asksForBoth)
             sampleOutput()
             return
         }

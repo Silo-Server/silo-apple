@@ -29,6 +29,8 @@ struct TVSimilarRail: View {
     /// viewer has moved on, and focus must not jump to a late-loading rail.
     private static let pendingFocusRequestLifetime: Duration = .seconds(1)
     @FocusState private var focusedItemId: String?
+    @State private var cardInputs = TVFocusInputs()
+    @State private var select = TVLatestAction()
 
     private let cardWidth: CGFloat = 220
     private let cardSpacing: CGFloat = 44
@@ -36,6 +38,7 @@ struct TVSimilarRail: View {
     private let headerSpacing: CGFloat = TVDetailLayout.sectionHeaderSpacing
 
     var body: some View {
+        let _ = select.perform = onSelect
         Group {
             if isLoading {
                 section { loadingPlaceholder }
@@ -69,17 +72,22 @@ struct TVSimilarRail: View {
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(spacing: cardSpacing) {
                 ForEach(items) { item in
-                    TVMediaCard(
-                        title: item.title,
-                        posterUrl: item.posterUrl ?? "",
-                        posterThumbhash: item.posterThumbhash,
-                        year: item.year,
-                        action: { onSelect(item.contentId) },
-                        cardWidth: cardWidth,
-                        focusTreatment: .ring,
-                        focusBinding: $focusedItemId,
-                        focusContentId: item.contentId
-                    )
+                    TVFocusContent(
+                        inputs: cardInputs, context: item, isFocused: focusedItemId == item.contentId
+                    ) {
+                        TVMediaCard(
+                            title: item.title,
+                            posterUrl: item.posterUrl ?? "",
+                            posterThumbhash: item.posterThumbhash,
+                            year: item.year,
+                            action: { [select] in select.perform(item.contentId) },
+                            cardWidth: cardWidth,
+                            focusTreatment: .ring,
+                            focusBinding: $focusedItemId,
+                            focusContentId: item.contentId
+                        )
+                    }
+                    .equatable()
                 }
             }
             .padding(.vertical, railVerticalPadding)

@@ -25,6 +25,10 @@ struct LiveTVFilters: View {
 
     @FocusState private var focused: Scope?
     @Namespace private var scope
+    @State private var showsKinds = false
+    @State private var showsColors = false
+    /// A chosen kind closes the panel once its own list is gone.
+    @State private var choseKind = false
     #endif
 
     var body: some View {
@@ -34,7 +38,14 @@ struct LiveTVFilters: View {
         #else
         NavigationStack {
             List {
-                if groupSearch.isEmpty { primaryChoices }
+                if groupSearch.isEmpty {
+                    Section {
+                        kindPicker
+                        // Only the guide page has cells to color.
+                        if manageCollections != nil { LiveTVGuideColorPicker(store: store) }
+                    }
+                    primaryChoices
+                }
                 if groupSearch.isEmpty, let manageCollections {
                     Button { manageCollections() } label: {
                         Label(AppLanguage.string(.tvMenuCollectionsDetail, locale: locale), systemImage: "square.stack.3d.up")
@@ -60,6 +71,17 @@ struct LiveTVFilters: View {
         .task { await load() }
         #endif
     }
+
+    #if os(iOS)
+    /// A page of its own: each type stands beside its color in the guide.
+    private var kindPicker: some View {
+        Picker(selection: Binding(get: { store.listing.kind }, set: { store.setKind($0) })) {
+            Text(.webTvTypeFilterAll).tag(nil as LiveTVProgramKind?)
+            ForEach(LiveTVProgramKind.allCases) { LiveTVKindLabel(kind: $0).tag($0 as LiveTVProgramKind?) }
+        } label: { Text(.webTvTypeFilterLabel) }
+        .pickerStyle(.navigationLink)
+    }
+    #endif
 
     @ViewBuilder private var primaryChoices: some View {
         choice(AppLanguage.string(.tvGuideAll, locale: locale), icon: "rectangle.stack", filter: .all)
@@ -131,6 +153,8 @@ struct LiveTVFilters: View {
                 .padding(.top, 10)
                 .accessibilityAddTraits(.isHeader)
             Divider().overlay(Color.siloDivider)
+            settings
+            Divider().overlay(Color.siloDivider)
             // Replacing the entire stack when a group page arrives would
             // remove the current focus target while the panel is open.
             ScrollView { choices.padding(.vertical, 4) }
@@ -151,7 +175,9 @@ struct LiveTVFilters: View {
         .buttonStyle(TVBrowsePanelRowStyle())
         .padding(22)
         .frame(width: 630)
-        .modifier(TVSkylinePanelChrome())
+        // A channel can play beside it, in the player and in the guide. Not
+        // tied to that: a change while the panel is open would lose focus.
+        .modifier(TVSkylinePanelChrome(overVideo: true))
         .frame(maxHeight: 720)
         .focusScope(scope)
         .focusSection()
@@ -162,6 +188,60 @@ struct LiveTVFilters: View {
             focused = Scope(filter: store.filter, group: store.listing.group)
         }
         .onExitCommand { if let close { close() } else { dismiss() } }
+    }
+
+    /// What narrows or colors whatever is chosen below.
+    private var settings: some View {
+        VStack(spacing: 5) {
+            setting(.webTvTypeFilterLabel) { showsKinds = true } value: {
+                if let kind = store.listing.kind { LiveTVKindLabel(kind: kind) } else { Text(.webTvTypeFilterAll) }
+            }
+            .tvFocusCover(isPresented: showsKinds, onDismiss: {
+                guard choseKind else { return }
+                choseKind = false
+                if let close { close() } else { dismiss() }
+            }) {
+                TVLiveTVChoicePanel(
+                    title: .webTvTypeFilterLabel, choices: [nil] + LiveTVProgramKind.allCases.map(Optional.some),
+                    selected: store.listing.kind,
+                    choose: {
+                        choseKind = $0 != store.listing.kind
+                        store.setKind($0)
+                        showsKinds = false
+                    },
+                    close: { showsKinds = false }
+                ) { kind in
+                    if let kind { LiveTVKindLabel(kind: kind) } else { Text(.webTvTypeFilterAll) }
+                }
+            }
+            // Only the guide page has cells to color.
+            if manageCollections != nil {
+                setting(.webTvGuideColorByLabel) { showsColors = true } value: { Text(store.guideColor.name) }
+                    .tvFocusCover(isPresented: showsColors) {
+                        TVLiveTVChoicePanel(
+                            title: .webTvGuideColorByLabel, choices: LiveTVGuideColor.allCases, selected: store.guideColor,
+                            choose: {
+                                store.guideColor = $0
+                                showsColors = false
+                            },
+                            close: { showsColors = false }
+                        ) { Text($0.name) }
+                    }
+            }
+        }
+    }
+
+    private func setting(
+        _ title: LocalizedStringResource, open: @escaping () -> Void, @ViewBuilder value: () -> some View
+    ) -> some View {
+        Button(action: open) {
+            HStack(spacing: 18) {
+                Text(title).lineLimit(1)
+                Spacer(minLength: 12)
+                value().lineLimit(1).font(.system(size: 24)).opacity(0.8)
+                Image(systemName: "chevron.forward").font(.system(size: 20, weight: .bold)).opacity(0.65)
+            }
+        }
     }
 
     private var choices: some View {
@@ -248,6 +328,56 @@ struct LiveTVFilters: View {
 
 #endif
 
+#if os(tvOS)
+/// A short list over the filter panel. It opens on the choice in use.
+private struct TVLiveTVChoicePanel<Choice: Hashable, Row: View>: View {
+    let title: LocalizedStringResource
+    let choices: [Choice]
+    let selected: Choice
+    let choose: (Choice) -> Void
+    let close: () -> Void
+    @ViewBuilder let row: (Choice) -> Row
+    @FocusState private var focused: Choice?
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.55).ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 12) {
+                Text(title)
+                    .font(.system(size: 34, weight: .semibold))
+                    .padding(.horizontal, 18)
+                    .padding(.top, 10)
+                    .accessibilityAddTraits(.isHeader)
+                Divider().overlay(Color.siloDivider)
+                VStack(spacing: 5) {
+                    ForEach(choices, id: \.self) { choice in
+                        Button { choose(choice) } label: {
+                            HStack(spacing: 18) {
+                                row(choice)
+                                Spacer(minLength: 12)
+                                if choice == selected {
+                                    Image(systemName: "checkmark").font(.system(size: 22, weight: .bold))
+                                }
+                            }
+                        }
+                        .focused($focused, equals: choice)
+                        .accessibilityAddTraits(choice == selected ? .isSelected : [])
+                    }
+                }
+            }
+            .font(.system(size: 26, weight: .medium))
+            .buttonStyle(TVBrowsePanelRowStyle())
+            .padding(22)
+            .frame(width: 520)
+            .modifier(TVSkylinePanelChrome(overVideo: true))
+            .focusSection()
+            .defaultFocus($focused, selected)
+        }
+        .onExitCommand(perform: close)
+    }
+}
+#endif
+
 extension LiveTVStore {
     func scopeName(locale: Locale) -> String {
         if let group = listing.group { return group }
@@ -257,6 +387,15 @@ extension LiveTVStore {
         case .collection(let id):
             return collections.first { $0.id == id }?.name ?? AppLanguage.string(.tvCollectionsTitle, locale: locale)
         }
+    }
+
+    /// The scope and the kind it is narrowed to. The kind comes first, since
+    /// a long group name is cut at its end.
+    func filterSummary(locale: Locale) -> String {
+        guard let kind = listing.kind else { return scopeName(locale: locale) }
+        let name = AppLanguage.string(kind.name, locale: locale)
+        guard filter != .all || listing.group != nil else { return name }
+        return "\(name) · \(scopeName(locale: locale))" // i18n-ignore: punctuation between two filters
     }
 
 }
@@ -401,7 +540,10 @@ struct LiveTVBrowseBar: View {
                                 zoneCaption(guideZone)
                             }
                             Spacer(minLength: 0)
-                            browseActions(spread: false)
+                            // A name that would be cut short here takes the
+                            // second layout instead.
+                            browseActions(spread: false).fixedSize()
+                            HeaderProfileMenu()
                         }
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: Self.spacing) {
@@ -409,6 +551,7 @@ struct LiveTVBrowseBar: View {
                                 Spacer(minLength: 0)
                                 zoneCaption(guideZone)
                                     .multilineTextAlignment(.trailing)
+                                HeaderProfileMenu()
                             }
                             HStack(spacing: Self.spacing) {
                                 browseActions()
@@ -527,7 +670,7 @@ struct LiveTVBrowseBar: View {
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: store.filter == .favorites ? "star.fill" : "line.3.horizontal.decrease")
-                Text(verbatim: store.scopeName(locale: locale)).lineLimit(1)
+                Text(verbatim: store.filterSummary(locale: locale)).lineLimit(1)
                     #if os(tvOS)
                     .minimumScaleFactor(0.8)
                     #endif
@@ -609,6 +752,48 @@ struct LiveTVNoMatches: View {
 }
 #endif
 
+#endif
+
+/// Nothing on air is of the chosen kind.
+struct LiveTVNothingOfKind: View {
+    let store: LiveTVStore
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        let checking = store.isCheckingPrograms
+        EmptyStateView(
+            icon: "tv", title: AppLanguage.string(checking ? store.emptySearchTitle : .webTvTypeFilterEmptyTitle, locale: locale),
+            subtitle: checking ? nil : AppLanguage.string(.webTvTypeFilterEmptyBody, locale: locale)
+        ) {
+            Button(.webTvTypeFilterAll) { store.setKind(nil) }.buttonStyle(.bordered)
+        }
+    }
+}
+
+#if !os(tvOS)
+/// The kinds as a part of another menu.
+struct LiveTVKindMenu: View {
+    let store: LiveTVStore
+
+    var body: some View {
+        Picker(selection: Binding(get: { store.listing.kind }, set: { store.setKind($0) })) {
+            Text(.webTvTypeFilterAll).tag(nil as LiveTVProgramKind?)
+            ForEach(LiveTVProgramKind.allCases) { Text($0.name).tag($0 as LiveTVProgramKind?) }
+        } label: { Text(.webTvTypeFilterLabel) }
+        .pickerStyle(.menu)
+    }
+}
+
+struct LiveTVGuideColorPicker: View {
+    let store: LiveTVStore
+
+    var body: some View {
+        Picker(selection: Binding(get: { store.guideColor }, set: { store.guideColor = $0 })) {
+            ForEach(LiveTVGuideColor.allCases) { Text($0.name).tag($0) }
+        } label: { Text(.webTvGuideColorByLabel) }
+        .pickerStyle(.menu)
+    }
+}
 #endif
 
 struct LiveTVElapsed: View {
@@ -807,6 +992,29 @@ struct LiveTVChannelsLayout: ViewModifier {
     #endif
 }
 
+/// Counts a row as on screen with live channels, which can be switched on or
+/// off meanwhile. It gives back only what it counted.
+private struct CountedRow: ViewModifier {
+    private final class Count { var isOn = false }
+    let store: LiveTVStore
+    let id: String
+    @State private var count = Count()
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                guard store.usesLiveGuide, !count.isOn else { return }
+                count.isOn = true
+                store.noteOnNowCard(id, visible: true)
+            }
+            .onDisappear {
+                guard count.isOn else { return }
+                count.isOn = false
+                store.noteOnNowCard(id, visible: false)
+            }
+    }
+}
+
 /// One list for live and scheduled video, including a gap in the schedule.
 /// On a phone in portrait it sits below the picture and stays open after a tap.
 struct LiveTVChannelBrowser: View {
@@ -832,6 +1040,10 @@ struct LiveTVChannelBrowser: View {
     @State private var hasListGeometry = false
     @State private var positioned = false
     @FocusState private var focused: String?
+    @State private var lastRow: String?
+    /// Nothing of the kind is on. The list fills by itself later, and must not
+    /// take focus from the buttons above then.
+    @State private var restsEmpty = false
     @Namespace private var scope
     #endif
 
@@ -892,7 +1104,16 @@ struct LiveTVChannelBrowser: View {
             preparedPagedList = paged
             #endif
         }
-        .onDisappear { store.closeChannelList() }
+        #if os(tvOS)
+        // Another choice is entered like a list that opens.
+        .onChange(of: store.listing) { _, _ in restsEmpty = false }
+        .onChange(of: store.filter) { _, _ in restsEmpty = false }
+        #endif
+        .onAppear { store.noteKindList(.player, onScreen: true) }
+        .onDisappear {
+            store.noteKindList(.player, onScreen: false)
+            store.closeChannelList()
+        }
     }
 
     private var isFieldOnly: Bool {
@@ -934,7 +1155,7 @@ struct LiveTVChannelBrowser: View {
             HStack(spacing: 16) {
                 Text(.tvPlayerChannels).font(.siloHeadline).accessibilityAddTraits(.isHeader)
                 if searching {
-                    Text(verbatim: store.scopeName(locale: locale))
+                    Text(verbatim: store.filterSummary(locale: locale))
                         .font(.caption).lineLimit(1).foregroundStyle(.secondary)
                 }
             }
@@ -975,8 +1196,10 @@ struct LiveTVChannelBrowser: View {
                     ForEach(store.collections) { collection in
                         Button { store.setFilter(.collection(collection.id)) } label: { Text(verbatim: collection.name) }
                     }
+                    Divider()
+                    LiveTVKindMenu(store: store)
                 } label: {
-                    Label(store.scopeName(locale: locale), systemImage: store.filter == .favorites ? "star.fill" : "line.3.horizontal.decrease")
+                    Label(store.filterSummary(locale: locale), systemImage: store.filter == .favorites ? "star.fill" : "line.3.horizontal.decrease")
                 }
                 .fixedSize()
                 HStack(spacing: 6) {
@@ -1023,7 +1246,7 @@ struct LiveTVChannelBrowser: View {
                             row(item, now: now)
                                 #if os(tvOS)
                                 .onScrollVisibilityChange(threshold: 0.5) { visible in
-                                    guard visible, !positioned, !showingFilters, item.id == entryID else { return }
+                                    guard visible, !positioned, !restsEmpty, !showingFilters, item.id == entryID else { return }
                                     // An offscreen lazy row cannot receive focus until scrolling mounts it.
                                     positioned = true
                                     focused = item.id
@@ -1037,7 +1260,9 @@ struct LiveTVChannelBrowser: View {
                             LiveTVPageEnd(store: store, view: .onNow, count: page.items.count)
                         }
                         #endif
-                        if items.isEmpty {
+                        if items.isEmpty, store.isEmptyOfKind, localSearch.isEmpty {
+                            LiveTVNothingOfKind(store: store).padding(.vertical, 24)
+                        } else if items.isEmpty {
                             Text(store.emptySearchTitle).font(.headline).multilineTextAlignment(.center).padding()
                             let query = store.usesLiveGuide ? store.listing.search : localSearch
                             Button(query.isEmpty ? LocalizedStringResource.filtersClear : .settingsSearchClear) {
@@ -1076,6 +1301,21 @@ struct LiveTVChannelBrowser: View {
             }
             .onChange(of: focused) { _, id in
                 store.loadEarlierRows(.onNow, focusedAt: items.firstIndex { $0.id == id })
+                // A row that left the list took focus with it. The viewer did not.
+                if id != nil || items.contains(where: { $0.id == lastRow }) { lastRow = id }
+            }
+            .onChange(of: items.isEmpty && store.listing.kind != nil && !store.isCheckingPrograms, initial: true) { _, isEmpty in
+                if isEmpty { restsEmpty = true }
+            }
+            // Rows of one kind come and go. Focus stays on its row, or goes to
+            // the one that took its place.
+            .onChange(of: items.map(\.id)) { before, now in
+                guard store.listing.kind != nil, let lastRow, let old = before.firstIndex(of: lastRow) else { return }
+                if let new = now.firstIndex(of: lastRow) {
+                    if new != old { proxy.scrollTo(lastRow) }
+                } else if !now.isEmpty {
+                    focused = now[min(old, now.count - 1)]
+                }
             }
             // A read of the rows below keeps one for the rows above from going out.
             .onChange(of: store.loadingMore) { _, _ in
@@ -1137,9 +1377,8 @@ struct LiveTVChannelBrowser: View {
         .accessibilityAddTraits(playing ? .isSelected : [])
         .onAppear {
             guard store.usesLiveGuide else { return }
-            store.noteOnNowCard(item.id, visible: true)
             if store.onNow?.items.suffix(6).contains(where: { $0.id == item.id }) == true { store.loadMore(.onNow) }
         }
-        .onDisappear { if store.usesLiveGuide { store.noteOnNowCard(item.id, visible: false) } }
+        .modifier(CountedRow(store: store, id: item.id))
     }
 }

@@ -52,6 +52,23 @@ enum LiveTVChannelColor: String, CaseIterable {
     }
 }
 
+extension LiveTVProgramKind {
+    /// The web guide's colors. Color is never the only sign: the details,
+    /// the player and VoiceOver name the kind.
+    var color: LiveTVChannelColor {
+        switch self {
+        case .movie: .purple
+        case .series: .blue
+        case .sports: .green
+        case .news: .amber
+        case .kids: .pink
+        case .music: .red
+        case .documentary: .teal
+        case .shopping: .slate
+        }
+    }
+}
+
 extension LiveTVChannel {
     /// The channel's color, when it has one this app knows.
     var tileColor: LiveTVChannelColor? { LiveTVChannelColor(name: color) }
@@ -133,6 +150,17 @@ struct LiveTVProgramArtwork: View {
     }
 }
 
+extension LiveTVGuideColor {
+    /// The color of the program's kind or of its channel, as the viewer chose.
+    func tint(of block: LiveTVGuideBlock, on channel: LiveTVChannel) -> LiveTVChannelColor? {
+        switch self {
+        case .type: block.detailProgram?.programKind?.color
+        case .channel: block.hasListing ? channel.tileColor : nil
+        case .none: nil
+        }
+    }
+}
+
 extension LiveTVFormat {
     /// A whole number of minutes as "1h 29m" or "37m".
     func duration(minutes: Int) -> String {
@@ -141,7 +169,8 @@ extension LiveTVFormat {
 
     /// The line under an On Now card's heading: the episode's code and own
     /// title, or a movie's genres and year.
-    func secondLine(_ card: LiveTVOnNowCard) -> String? {
+    /// `kind` has its own label beside the line, and is not said twice.
+    func secondLine(_ card: LiveTVOnNowCard, beside kind: LiveTVProgramKind? = nil) -> String? {
         var parts: [String] = []
         if let episode = card.episode {
             if let season = episode.season, let number = episode.number {
@@ -149,7 +178,11 @@ extension LiveTVFormat {
             }
             if let title = episode.title, !title.isEmpty { parts.append(title) }
         } else {
-            parts.append(contentsOf: card.genres)
+            parts.append(contentsOf: card.genres.filter { genre in
+                guard let kind else { return true }
+                return ![kind.rawValue, AppLanguage.string(kind.name, locale: locale)]
+                    .contains { $0.caseInsensitiveCompare(genre) == .orderedSame }
+            })
             if let year = card.year { parts.append(String(year)) }
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ") // i18n-ignore: punctuation between facts of a title

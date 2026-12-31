@@ -17,12 +17,27 @@ private final class LiveServerStub {
     var lostAnswers = 0
     private(set) var starts: [(channel: String, replacing: String?, attempt: String)] = []
     private(set) var stopped: [String] = []
+    var released: [String] = []
     private(set) var reads = 0
     private(set) var beats: [String: Int] = [:]
     private(set) var lastBeat: LiveTVHeartbeat?
     var reportsStalls = true
+    /// Whether the device takes HEVC. Each start notes what it asked for.
+    var takesHEVC = false
+    private(set) var askedForHEVC: [Bool] = []
+    /// Whether device and server know the channel's own stream.
+    var takesDirect = false
+    private(set) var askedForDirect: [Bool] = []
+    var refusesDirect: Error?
+    var refusesHEVC: Error?
+    var refusesRelease: Error?
+    /// An AirPlay receiver has the sound.
+    var isOnReceiver = false
+    /// Refuses a start that does not ask for HEVC.
+    var refusesH264: Error?
     private var ended: [String: String] = [:]
     private var live: [String: String] = [:]
+    private var direct: Set<String> = []
     private var replaces: [String: String] = [:]
     private var attempts: [String: String] = [:]
     private var waiting: [String: [CheckedContinuation<Void, Never>]] = [:]
@@ -50,20 +65,28 @@ private final class LiveServerStub {
         if state == "ready", let old = replaces.removeValue(forKey: id) { ended[old] = ended[old] ?? "replaced" }
         return LiveTVStreamSession(
             id: id, channelId: channel, state: state, heartbeatIntervalSeconds: 15, timeshiftWindowSeconds: 300,
-            masterUrl: "/api/v2/tv/live/s/\(id)/master.m3u8", endReason: ended[id] ?? (refusal == nil ? nil : "ingest_ended"),
+            masterUrl: direct.contains(id) ? "" : "/api/v2/tv/live/s/\(id)/master.m3u8",
+            delivery: direct.contains(id) ? "direct" : "hls",
+            streamUrl: direct.contains(id) ? "/api/v2/tv/live/s/\(id)/stream.ts" : nil, endReason: ended[id] ?? (refusal == nil ? nil : "ingest_ended"),
             refusal: opening.contains(channel) ? refusal : nil
         )
     }
 
     var service: LiveTVStreamService {
-        LiveTVStreamService(server: "https://example.org", start: { @MainActor channel, replacing, attempt in
+        LiveTVStreamService(server: "https://example.org", start: { @MainActor channel, replacing, attempt, forms in
             self.starts.append((channel, replacing, attempt))
+            self.askedForHEVC.append(forms.hevc != nil)
+            self.askedForDirect.append(forms.direct != nil)
             let id = self.attempts[attempt] ?? "s\(self.starts.count)"
             await self.waitIfSlow(channel)
             if self.offline { throw HTTPError.network(underlying: URLError(.notConnectedToInternet)) }
             if let refusal = self.refusals[channel] { throw refusal }
+            if forms.direct != nil, let refusesDirect = self.refusesDirect { throw refusesDirect }
+            if forms.hevc != nil, let refusesHEVC = self.refusesHEVC { throw refusesHEVC }
+            if forms == LiveTVForms(), let refusesH264 = self.refusesH264 { throw refusesH264 }
             self.replaces[id] = replacing
             self.live[id] = channel
+            if forms.direct != nil { self.direct.insert(id) }
             self.attempts[attempt] = id
             if self.lostAnswers > 0 {
                 self.lostAnswers -= 1
@@ -83,7 +106,14 @@ private final class LiveServerStub {
         }, stop: { @MainActor id in
             await self.waitIfSlow("stop \(id)")
             self.stopped.append(id)
-        }, reportsStalls: { self.reportsStalls })
+        }, release: { @MainActor id in
+            self.released.append(id)
+            if let refusesRelease = self.refusesRelease { throw refusesRelease }
+            self.stopped.append(id)
+        }, reportsStalls: { self.reportsStalls }, forms: { lastResort in
+            LiveTVForms(hevc: self.takesHEVC ? LiveTVHEVC(maxWidth: 3840, maxHeight: 2160) : nil,
+                        direct: self.takesDirect && (lastResort || !self.isOnReceiver) ? LiveTVDirect(videoCodecs: ["h264", "hevc"]) : nil)
+        })
     }
 }
 
@@ -128,6 +158,289 @@ final class LiveTVStreamControllerTests: XCTestCase {
         await pass(1)
         XCTAssertNotNil(load)
         controller.pictureIsMoving()
+    }
+
+    func testHEVCWithoutAPictureIsAskedForAsH264() async {
+        server.takesHEVC = true
+        controller.watch(channel("uhd"))
+        await pass(1)
+        XCTAssertEqual(server.askedForHEVC, [true])
+        controller.pictureStopped(failed: true)
+        await pass(1)
+        XCTAssertEqual(server.askedForHEVC, [true, false])
+        XCTAssertEqual(server.starts.last?.replacing, "s1", "It keeps its place")
+        XCTAssertEqual(server.running, ["s2"])
+        XCTAssertEqual(load, 2)
+        controller.pictureIsMoving()
+        // The channel stays in this form until the viewer picks it again.
+        server.end("s2", "expired")
+        await pass(20)
+        XCTAssertEqual(server.askedForHEVC, [true, false, false])
+        controller.leave()
+        controller.watch(channel("uhd"))
+        await pass(1)
+        XCTAssertEqual(server.askedForHEVC.last, true)
+    }
+
+    func testHEVCIsTriedOnceMoreWhereTheServerDoesNotConvert() async {
+        server.takesHEVC = true
+        controller.watch(channel("uhd"))
+        await pass(1)
+        server.refusesH264 = LiveTVFixtures.problem("tv_unsupported_source", status: 422)
+        controller.pictureStopped(failed: true)
+        await pass(1)
+        XCTAssertEqual(server.askedForHEVC, [true, false, true])
+        controller.pictureStopped(failed: true)
+        await pass(1)
+        XCTAssertEqual(server.askedForHEVC, [true, false, true, false])
+        XCTAssertEqual(controller.state, .stopped(.unsupported))
+    }
+
+    func testHEVCThatWasWatchedIsNotGivenUpForAStreamThatBreaks() async {
+        server.takesHEVC = true
+        await play("uhd")
+        for load in 2...3 {
+            controller.pictureStopped(failed: true)
+            await pass(3)
+            XCTAssertEqual(self.load, load)
+        }
+        XCTAssertEqual(server.askedForHEVC, [true])
+    }
+
+    func testTheChannelsOwnStreamIsPlayedAndLeftOutWithoutAPicture() async throws {
+        server.takesDirect = true
+        server.takesHEVC = true
+        controller.watch(channel("news"))
+        await pass(1)
+        guard case .ready(let first) = controller.state else { return XCTFail("not ready") }
+        XCTAssertTrue(first.isDirect)
+        XCTAssertEqual(first.url.absoluteString, "https://example.org/api/v2/tv/live/s/s1/stream.ts")
+        // No picture and no word of it either.
+        await pass(Int(LiveTVStreamController.directPictureLimit))
+        XCTAssertEqual(server.askedForDirect, [true, false])
+        XCTAssertEqual(server.askedForHEVC, [true, true], "HEVC in a playlist may still do")
+        XCTAssertEqual(server.starts.last?.replacing, "s1", "It keeps its place")
+        guard case .ready(let second) = controller.state else { return XCTFail("not ready") }
+        XCTAssertFalse(second.isDirect)
+        XCTAssertEqual(second.url.lastPathComponent, "master.m3u8")
+        controller.pictureStopped(failed: true)
+        await pass(1)
+        XCTAssertEqual(server.askedForHEVC, [true, true, false])
+        controller.leave()
+        controller.watch(channel("news"))
+        await pass(1)
+        XCTAssertEqual(server.askedForDirect.last, true)
+    }
+
+    func testABreakOfTheChannelsOwnStreamIsMendedUntilItKeepsBreaking() async {
+        server.takesDirect = true
+        await play("news")
+        // Now and then is what sources do.
+        for _ in 0..<4 {
+            controller.pictureStopped(failed: false)
+            await pass(15)
+            controller.pictureIsMoving()
+            clock.advance(by: 60)
+        }
+        XCTAssertEqual(server.askedForDirect, [true])
+        clock.advance(by: 60)
+        // It freezes again and again, without a failure.
+        for _ in 0..<3 {
+            XCTAssertEqual(server.askedForDirect, [true])
+            controller.pictureStopped(failed: false)
+            await pass(15)
+            controller.pictureIsMoving()
+        }
+        XCTAssertEqual(server.askedForDirect, [true, false])
+    }
+
+    func testAStreamThatWasNotReachedIsOpenedAgain() async {
+        server.takesDirect = true
+        controller.watch(channel("news"))
+        await pass(1)
+        controller.pictureStopped(failed: true, notReached: true)
+        await pass(3)
+        XCTAssertEqual(server.askedForDirect, [true])
+        XCTAssertEqual(load, 2)
+    }
+
+    /// The source gets its moment between two streams while the app waits for
+    /// the next press.
+    func testADirectChannelIsLetGoAsSoonAsTheViewerLeavesIt() async {
+        server.takesDirect = true
+        await play("news")
+        controller.watch(channel("sport"))
+        await settle()
+        XCTAssertEqual(server.released, ["s1"])
+        XCTAssertEqual(server.starts.count, 1, "The app still waits for the next press")
+        controller.watch(channel("film"))
+        await pass(1)
+        XCTAssertEqual(server.released, ["s1"])
+        XCTAssertEqual(server.starts.map(\.channel), ["news", "film"])
+        XCTAssertEqual(server.starts.last?.replacing, "s1", "The release may come second")
+        XCTAssertEqual(server.running, ["s2"])
+    }
+
+    func testAPlaylistChannelIsKeptUntilTheNextOneIsReady() async {
+        await play("news")
+        controller.watch(channel("sport"))
+        await settle()
+        XCTAssertEqual(server.released, [])
+        XCTAssertEqual(server.stopped, [])
+    }
+
+    func testAnOlderServerIsAskedAgainWithoutTheDirectForm() async {
+        server.takesDirect = true
+        server.refusesDirect = LiveTVFixtures.problem("validation_failed", status: 422)
+        controller.watch(channel("news"))
+        await pass(1)
+        XCTAssertEqual(server.askedForDirect, [true, false])
+        XCTAssertEqual(load, 1)
+        XCTAssertEqual(server.running, ["s2"])
+    }
+
+    func testAServerTooOldForHEVCIsAskedForH264() async {
+        server.takesDirect = true
+        server.takesHEVC = true
+        server.refusesDirect = LiveTVFixtures.problem("validation_failed", status: 422)
+        server.refusesHEVC = server.refusesDirect
+        controller.watch(channel("news"))
+        await pass(1)
+        XCTAssertEqual(server.askedForDirect, [true, false, false])
+        XCTAssertEqual(server.askedForHEVC, [true, true, false])
+        XCTAssertEqual(load, 1)
+    }
+
+    /// An older server of a cluster does not know `release`, and the session goes on.
+    func testAChannelThatCannotBeReleasedIsStopped() async {
+        server.takesDirect = true
+        server.refusesRelease = LiveTVFixtures.problem("validation_failed", status: 422)
+        await play("news")
+        controller.watch(channel("sport"))
+        await settle()
+        XCTAssertEqual(server.released, ["s1"])
+        XCTAssertEqual(server.stopped, ["s1"])
+    }
+
+    /// The stall belonged to the stream that was given up.
+    func testThePlaylistAfterAFrozenStreamIsOpenedAtOnce() async {
+        server.takesDirect = true
+        await play("news")
+        for _ in 0..<2 {
+            controller.pictureStopped(failed: false)
+            await pass(15)
+            controller.pictureIsMoving()
+        }
+        server.opening = ["news"]
+        controller.pictureStopped(failed: false)
+        await pass(1)
+        XCTAssertEqual(server.askedForDirect, [true, false])
+        // The frozen picture stays until the next one, and says so again.
+        controller.pictureStopped(failed: false)
+        await pass(2)
+        controller.pictureStopped(failed: false)
+        server.opening = []
+        await pass(1)
+        guard case .ready(let next) = controller.state else { return XCTFail("not ready") }
+        XCTAssertFalse(next.isDirect)
+    }
+
+    func testHEVCThatWasNotReachedIsNotGivenUp() async {
+        server.takesHEVC = true
+        controller.watch(channel("uhd"))
+        await pass(1)
+        controller.pictureStopped(failed: true, notReached: true)
+        await pass(3)
+        XCTAssertEqual(server.askedForHEVC, [true])
+        XCTAssertEqual(load, 2)
+    }
+
+    /// A receiver gets the sound alone where the server does not convert.
+    func testAReceiverDoesNotEndAChannelWithoutAPlaylist() async {
+        server.takesDirect = true
+        await play("news")
+        server.isOnReceiver = true
+        server.refusesH264 = LiveTVFixtures.problem("tv_unsupported_source", status: 422)
+        controller.leaveOutDirect()
+        await pass(1)
+        XCTAssertEqual(server.askedForDirect, [true, false, true])
+        guard case .ready(let next) = controller.state else { return XCTFail("not ready") }
+        XCTAssertTrue(next.isDirect)
+        XCTAssertTrue(controller.triedFormsAgain)
+    }
+
+    func testAReceiverChosenInAPauseDoesNotEndAChannelWithoutAPlaylist() async {
+        server.takesDirect = true
+        await play("news")
+        controller.isPaused = true
+        server.isOnReceiver = true
+        server.refusesH264 = LiveTVFixtures.problem("tv_unsupported_source", status: 422)
+        controller.leaveOutDirect()
+        await pass(1)
+        XCTAssertEqual(server.askedForDirect, [true, false, true])
+        XCTAssertEqual(load, 2)
+        XCTAssertTrue(controller.isPaused)
+    }
+
+    func testAChannelWithoutAPlaylistStartsOnAReceiver() async {
+        server.takesDirect = true
+        server.isOnReceiver = true
+        server.refusesH264 = LiveTVFixtures.problem("tv_unsupported_source", status: 422)
+        controller.watch(channel("news"))
+        await pass(1)
+        XCTAssertEqual(server.askedForDirect, [false, true])
+        XCTAssertEqual(load, 1)
+    }
+
+    func testALostAnswerToAnotherFormIsAskedForAgain() async {
+        server.takesDirect = true
+        await play("news")
+        server.lostAnswers = 1
+        controller.leaveOutDirect()
+        await pass(3)
+        XCTAssertEqual(server.starts.count, 3)
+        XCTAssertEqual(server.starts[1].attempt, server.starts[2].attempt)
+        XCTAssertEqual(server.starts[2].replacing, "s1")
+        XCTAssertEqual(server.running, ["s2"], "No second session is left behind")
+    }
+
+    func testADirectStreamOpenedInAPauseIsLeftOutAsSoonAsAnyOther() async {
+        server.takesDirect = true
+        server.opening = ["news"]
+        controller.watch(channel("news"))
+        await pass(1)
+        controller.isPaused = true
+        server.opening = []
+        await pass(30)
+        XCTAssertEqual(server.askedForDirect, [true])
+        _ = controller.resume()
+        await pass(Int(LiveTVStreamController.directPictureLimit) + 1)
+        XCTAssertEqual(server.askedForDirect, [true, false])
+    }
+
+    func testTheReplacedSessionIsStoppedWhenTheViewerLeavesBeforeTheNewOneIsReady() async {
+        server.takesDirect = true
+        await play("news")
+        server.opening = ["news"]
+        controller.leaveOutDirect()
+        await pass(1)
+        XCTAssertEqual(server.running, ["s1", "s2"])
+        controller.leave()
+        await pass(1)
+        XCTAssertEqual(server.running, [], "Neither keeps a stream of the source")
+    }
+
+    func testAReceiverMovesARunningChannelToAPlaylist() async {
+        server.takesDirect = true
+        await play("news")
+        controller.leaveOutDirect()
+        await pass(1)
+        XCTAssertEqual(server.askedForDirect, [true, false])
+        XCTAssertEqual(server.running, ["s2"])
+        XCTAssertEqual(load, 2)
+        controller.leaveOutDirect()
+        await pass(1)
+        XCTAssertEqual(server.starts.count, 2, "It is in a playlist already")
     }
 
     func testStallsAreSentAsTotalsOfTheSession() async throws {
