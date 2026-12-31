@@ -745,8 +745,11 @@ final class ProfilePrefsEditor {
                         key: ProfileSettingKeys.subtitleMode, profileId: alwaysOn.profileId, owner: alwaysOn.owner
                     )
                     // What is still owed here is older than the pair. Sent
-                    // after it, it would undo the pair.
-                    let owed = pendingSubtitleEditorValues
+                    // after it, it would undo the pair, so it is owed again
+                    // only when the pair fails and nothing newer was chosen.
+                    let owed = [language, mode].compactMap { identity in
+                        pendingSubtitleEditorValues.removeValue(forKey: identity).map { (identity, $0) }
+                    }
                     isSendingAlwaysOn = true
                     defer { isSendingAlwaysOn = false }
                     var failure: Error?
@@ -771,12 +774,13 @@ final class ProfilePrefsEditor {
                     if let failure {
                         failures[mode] = failure
                         failedAlwaysOn = mode
+                        for (identity, value) in owed where pendingSubtitleEditorValues[identity] == nil {
+                            pendingSubtitleEditorValues[identity] = value
+                            if identity == subtitleIdentity(identity.key) { setEditorValue(value, for: identity.key) }
+                        }
                     } else {
                         for identity in [language, mode] {
                             failures.removeValue(forKey: identity)
-                            if pendingSubtitleEditorValues[identity] == owed[identity] {
-                                pendingSubtitleEditorValues.removeValue(forKey: identity)
-                            }
                         }
                         adoptAlwaysOn([(language, alwaysOn.language), (mode, SubtitleMode.always.rawValue)])
                     }

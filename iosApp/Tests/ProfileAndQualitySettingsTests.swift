@@ -1505,6 +1505,43 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         guard case .failed = editor.saveState else { return XCTFail("the failure must show") }
     }
 
+    /// Off was owed from before. Choosing it again while the pair is sent is a
+    /// new choice, though the value is the same.
+    func testChoosingAnOwedModeAgainDuringTheAlwaysOnSaveWins() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+        transport.setWriteFailure(.profileRequired, for: .playbackSubtitleMode)
+        await editor.setSubtitleMode("off")
+
+        transport.duringAlwaysOn = {
+            transport.setWriteFailure(nil, for: .playbackSubtitleMode)
+            transport.effective = Self.subtitleRows(language: .string("nl"), mode: "off")
+            await editor.setSubtitleMode("auto")
+            await editor.setSubtitleMode("off")
+        }
+        await editor.setAlwaysOn(language: "nl")
+        XCTAssertEqual(transport.completedWrites().map(\.value), [.string("off")])
+        XCTAssertEqual(editor.subtitleMode, "off")
+    }
+
+    func testAnOwedModeIsKeptWhenTheAlwaysOnSaveFails() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+        transport.setWriteFailure(.profileRequired, for: .playbackSubtitleMode)
+        await editor.setSubtitleMode("off")
+        transport.failAlwaysOnWith = .transport(description: "offline")
+        await editor.setAlwaysOn(language: "nl")
+        XCTAssertEqual(editor.subtitleMode, "off")
+
+        transport.setWriteFailure(nil, for: .playbackSubtitleMode)
+        await editor.setShowForcedSubtitles(false)
+        XCTAssertTrue(transport.completedWrites().contains { $0.value == .string("off") })
+    }
+
     func testAlwaysOnAndItsLanguageAreSavedTogether() async throws {
         let transport = FakeProfileSettingsTransport()
         transport.effective = Self.subtitleRows(language: .null, mode: "auto")

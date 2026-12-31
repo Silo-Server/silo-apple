@@ -13,8 +13,8 @@ struct TVSubtitleSettingsPane: View {
     @Environment(\.locale) private var locale
     /// The last press for Always on didn't lead to it: the viewer closed the
     /// language list, or the language couldn't be read or saved. The row steps
-    /// through its choices, so its next press goes on to Off instead of trying
-    /// the same again, which would leave no way to reach it.
+    /// through its choices, so when Always on still can't be set, its next press
+    /// goes on to Off, which would otherwise be out of reach.
     @State private var declinedAlwaysOn = false
     @State private var isChoosingAlwaysOn = false
 

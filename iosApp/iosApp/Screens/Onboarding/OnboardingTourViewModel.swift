@@ -416,7 +416,8 @@ class OnboardingTourViewModel {
             }
             if let subtitleLanguage { body.subtitleLanguage = subtitleLanguage }
             try await api.updateProfile(profileId: profileId, body: body)
-            // The refresh ends by reading the profile's language back.
+            // The refresh below takes one setting, and its read can fail.
+            if let subtitleLanguage { ProfilePrefsStore.shared.setPreferredSubtitleLanguage(subtitleLanguage) }
             await runtimeSettingsRefresher.refreshAfterProfileWrite(
                 key: spec.key,
                 value: value

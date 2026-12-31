@@ -97,7 +97,12 @@ final class OnboardingInvitationTests: XCTestCase {
         XCTAssertNil(model.selectedValues["subtitles"], "closing the list leaves the choice as it was")
         XCTAssertEqual(server.events, [])
 
+        let store = ProfilePrefsStore.shared
+        let previous = store.preferredSubtitleLanguage
+        defer { store.setPreferredSubtitleLanguage(previous) }
+        store.setPreferredSubtitleLanguage(nil)
         await model.chooseAlwaysOn(step: step, language: "nl")
+        XCTAssertEqual(store.preferredSubtitleLanguage, "nl")
         XCTAssertEqual(server.events, ["profile:profile-1:nl:always"])
         XCTAssertEqual(model.selectedValues["subtitles"], "always")
 
