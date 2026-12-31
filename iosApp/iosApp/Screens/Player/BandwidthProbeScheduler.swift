@@ -535,9 +535,7 @@ final class BandwidthProbeScheduler {
     /// Playback can raise that estimate, but by itself may only show how
     /// fast the previous title needed to load.
     func freshEstimateKbps(forServer serverId: String?, overLocalRoute: Bool) -> Int? {
-        guard network.isConnected, !network.isMetered, let serverId, serverId == session?.serverId,
-              readingsKey == ReadingsKey(serverId: serverId, connection: connection(local: overLocalRoute))
-        else { return nil }
+        guard readingsApply(toServer: serverId, overLocalRoute: overLocalRoute) else { return nil }
         let now = clock.now
         guard let probe = current(probeReading, at: now) else { return nil }
         guard let sample = current(playbackSample, at: now) else { return probe.kbps }
@@ -548,6 +546,19 @@ final class BandwidthProbeScheduler {
     /// session over the route requests take now.
     func freshEstimateKbps() -> Int? {
         freshEstimateKbps(forServer: session?.serverId, overLocalRoute: routeIsLocal)
+    }
+
+    /// The highest current reading over the route requests take now, a
+    /// playback sample alone included. It times how long a film's first
+    /// seconds take to load, and never goes out as a start's estimate.
+    func currentSpeedKbps() -> Int? {
+        guard readingsApply(toServer: session?.serverId, overLocalRoute: routeIsLocal) else { return nil }
+        return currentReadings.map(\.kbps).max()
+    }
+
+    private func readingsApply(toServer serverId: String?, overLocalRoute: Bool) -> Bool {
+        guard network.isConnected, !network.isMetered, let serverId, serverId == session?.serverId else { return false }
+        return readingsKey == ReadingsKey(serverId: serverId, connection: connection(local: overLocalRoute))
     }
 
     /// Playback is starting: stops a running test and holds off new ones

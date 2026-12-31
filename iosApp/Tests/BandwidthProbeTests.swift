@@ -454,6 +454,7 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
         await signIn()
         XCTAssertEqual(server.modes, [], "above the target, it proves the link")
         XCTAssertNil(scheduler.freshEstimateKbps())
+        XCTAssertEqual(scheduler.currentSpeedKbps(), 120_000, "a Remote join still times its load by it")
 
         let slow = FakeProbeServer()
         slow.stored.playbackSample = sample(kbps: 51_200, ageDays: 1)
@@ -484,6 +485,7 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
 
         await advance(seconds: Self.day / 2)
         XCTAssertNil(scheduler.freshEstimateKbps())
+        XCTAssertEqual(scheduler.currentSpeedKbps(), 15_512, "the expired test no longer counts")
         XCTAssertEqual(server.storedCount, 1, "no refresh between starts")
     }
 
