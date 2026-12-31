@@ -49,6 +49,36 @@ final class SecondFactorPresenterTests: XCTestCase {
         }
     }
 
+    /// What the step is for can end while it opens (the TV went away), or
+    /// while something lies over it. The step goes, and the sheet below stays.
+    func testTheStepClosesWhileItOpensAndUnderAnotherSheet() async throws {
+        let below = UIViewController()
+        await withCheckedContinuation { done in root.present(below, animated: false) { done.resume() } }
+        for covered in [false, true] {
+            let (asking, step) = ask()
+            var end: SecondFactorError?
+            Task { end = await asking.value }
+            if covered {
+                await expectEventually("the step is on screen") { self.isStepShown }
+                let over = UIViewController()
+                await withCheckedContinuation { done in
+                    below.presentedViewController?.present(over, animated: false) { done.resume() }
+                }
+            } else {
+                await expectEventually("the step opens") { below.presentedViewController?.isBeingPresented == true }
+            }
+            step()?.leave()
+            await expectEventually("the action goes on (covered: \(covered))") { end != nil }
+            XCTAssertEqual(end, .canceled)
+            XCTAssertNil(below.presentedViewController, "covered: \(covered)")
+            XCTAssertTrue(root.presentedViewController === below)
+            await withCheckedContinuation { done in
+                guard below.presentedViewController != nil else { return done.resume() }
+                below.dismiss(animated: false) { done.resume() }
+            }
+        }
+    }
+
     /// Two actions ask at once: the second waits its turn.
     func testASecondStepWaitsForTheFirst() async throws {
         let first = ask()
@@ -114,11 +144,28 @@ final class SecondFactorPresenterTests: XCTestCase {
 
     /// The Connect sheet stays open under the step.
     func testTheStepOpensOverASheet() async throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "without a login screen a window doesn't name its sheet")
         let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled],
                              backing: .buffered, defer: false)
         window.beginSheet(sheet) { _ in }
         try await expectStep(on: sheet)
         window.endSheet(sheet)
+    }
+
+    /// Disconnect in a dialog starts its action while the dialog closes: it
+    /// is on no window any more, and still the key one.
+    func testAClosingDialogIsNotTheWindowInFront() async throws {
+        let alert = NSAlert()
+        alert.addButton(withTitle: "Disconnect")
+        var inFront: NSWindow?
+        alert.beginSheetModal(for: window) { [window] _ in
+            XCTAssertNil(alert.window.sheetParent)
+            FrontWindows.with(key: alert.window, main: window) { inFront = NSWindow.inFront }
+        }
+        alert.buttons[0].performClick(nil)
+        await expectEventually("the dialog ended") { inFront != nil }
+        XCTAssertTrue(inFront === window)
+        XCTAssertFalse(alert.window.canBecomeMain)
     }
 
     /// A closed window has nobody to ask.
@@ -131,16 +178,35 @@ final class SecondFactorPresenterTests: XCTestCase {
     private func expectStep(on parent: NSWindow) async throws {
         let step = makeStep()
         let asking = Task { await SecondFactorGuard.live.show(step) }
-        await expectEventually("the step is attached") { parent.attachedSheet?.isVisible == true }
+        // `attachedSheet` stays nil without a login screen.
+        func sheet() -> NSWindow? { NSApp.windows.first { $0.sheetParent === parent && $0.isVisible } }
+        await expectEventually("the step is attached") { sheet() != nil }
         step.leave()
         guard case .left = await asking.value else { return XCTFail("not left") }
-        await expectEventually("the step is gone") { parent.attachedSheet == nil }
+        await expectEventually("the step is gone") { sheet() == nil }
     }
 
     private func makeStep() -> SecondFactorStep {
         let step = SecondFactorStep(subject: "laura", methods: [.totp]) { _, _ in }
         step.place = window
         return step
+    }
+}
+
+/// A test host in the background has no key and no main window, so this says
+/// which ones AppKit would name.
+@MainActor
+private enum FrontWindows {
+    static func with(key: NSWindow, main: NSWindow?, _ body: () -> Void) {
+        let app: AnyClass = type(of: NSApp)
+        let restore = [(#selector(getter: NSApplication.keyWindow), key), (#selector(getter: NSApplication.mainWindow), main)]
+            .compactMap { getter, window -> (Method, IMP)? in
+                guard let method = class_getInstanceMethod(app, getter) else { return nil }
+                let answer: @convention(block) (AnyObject) -> NSWindow? = { _ in window }
+                return (method, method_setImplementation(method, imp_implementationWithBlock(answer)))
+            }
+        body()
+        for (method, original) in restore { method_setImplementation(method, original) }
     }
 }
 #endif

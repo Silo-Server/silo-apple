@@ -71,17 +71,25 @@ private final class SecondFactorHost: UIHostingController<SecondFactorSheet> {
         return hasAppeared || !step.isOpen
     }
 
-    /// Closes the step and waits until it is gone.
+    /// Closes the step, with whatever it presents, and waits until it is gone.
+    /// UIKit ignores that while the step opens and doesn't always say so, so
+    /// this looks for itself, and not forever.
     func close() async {
-        guard presentingViewController != nil, !isBeingDismissed else { return }
-        await withCheckedContinuation { done in
-            dismiss(animated: true) { done.resume() }
-        }
+        // A task of its own, because a cancelled one doesn't sleep.
+        await Task {
+            for _ in 0..<looks {
+                guard let presenter = presentingViewController else { return }
+                if hasAppeared, !isBeingDismissed { presenter.dismiss(animated: true) }
+                try? await Task.sleep(for: pause)
+            }
+        }.value
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         hasAppeared = true
+        // It can end long before, for example with the app in the background.
+        if !step.isOpen, !isBeingDismissed { presentingViewController?.dismiss(animated: true) }
     }
 
     /// Swiped away, or closed with the page below it.
@@ -102,9 +110,10 @@ import AppKit
 typealias SecondFactorPlace = NSWindow
 
 extension NSWindow {
-    /// The window in front, not a sheet on it.
+    /// The window in front, not a sheet on it. The main window comes first: a
+    /// dialog that just closed can still be the key one, on no window any more.
     static var inFront: NSWindow? {
-        var window = NSApp.keyWindow ?? NSApp.mainWindow
+        var window = NSApp.mainWindow ?? NSApp.keyWindow
         while let parent = window?.sheetParent { window = parent }
         return window
     }
