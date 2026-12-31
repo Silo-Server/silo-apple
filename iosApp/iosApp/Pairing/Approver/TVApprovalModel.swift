@@ -247,7 +247,7 @@ final class TVApprovalModel {
         phase = .approving(request)
         note = nil
         let owner = SecondFactorOwner.replacing(&owner)
-        guard let bearer = await bearerOrFailure() else { return }
+        guard var bearer = await bearerOrFailure() else { return }
         if bearer != reviewedBearer {
             // The TV gets a session for whoever this bearer belongs to. If
             // that is not the account the card showed, show the card again.
@@ -260,7 +260,6 @@ final class TVApprovalModel {
             }
         }
         do {
-            var bearer = bearer
             try await secondFactor.run(for: owner, subject: SecondFactorGuard.subject(account: request.accountName,
                                                                                       server: request.serverName),
                                        until: { [weak self] in await self?.requestEnds() },

@@ -692,6 +692,34 @@ final class TVSignInTests: XCTestCase {
         model.stop()
     }
 
+    /// The bearer ran out while the code was entered, and then the answer to
+    /// the approval got lost: the card finds out with the renewed one.
+    @MainActor
+    func testALostAnswerAfterTheCodeIsFollowedWithTheRenewedBearer() async throws {
+        let api = FakeTVApprovalAPI()
+        api.approveError = APIv2Error.recentSecondFactorRequired
+        api.approveErrorAfterCode = URLError(.networkConnectionLost)
+        api.lookups = [Self.waiting]
+        let model = TVApprovalModel(server: Self.home, code: "48217730", localAccountId: "7", api: api,
+                                    secondFactor: SecondFactorGuard { step in
+            api.bearerValue = .token("renewed")
+            api.expiredBearer = "token"
+            api.lookups = [DeviceLookupResponse(matchCode: "w", deviceName: "TV", devicePlatform: "tvos", status: "consumed")]
+            step.enter("123456")
+            step.submit()
+            return await step.result()
+        }, watchInterval: .milliseconds(200), watchLimit: 5)
+        await model.lookUp()
+        await model.approve()
+        guard case .unconfirmed = model.phase else { return XCTFail("\(model.phase)") }
+        await expectEventually("the TV is signed in") {
+            if case .approved(_, tvSignedIn: true) = model.phase { return true }
+            return false
+        }
+        XCTAssertEqual(api.approved.count, 2, "an approval is never sent again by itself")
+        model.stop()
+    }
+
     /// Only the server knows how long the TV waits: it adds time while someone
     /// looks at the request.
     @MainActor
@@ -841,6 +869,8 @@ private final class FakeTVApprovalAPI: TVApprovalAPI, @unchecked Sendable {
     var lookupError: Error?
     var denyError: Error?
     var approveError: Error?
+    /// What `approveError` becomes after a right code.
+    var approveErrorAfterCode: Error?
     var accountNameValue: String? = "laura"
     var accountSwitchValue = TVApprovalAccountSwitch.signOut
     private(set) var choiceQueries: [String] = []
@@ -884,7 +914,7 @@ private final class FakeTVApprovalAPI: TVApprovalAPI, @unchecked Sendable {
     func verifySecondFactor(serverURL: String, bearer: String, answer: SecondFactorAnswer) async throws {
         verified.append(answer)
         usedBearers.append(bearer)
-        approveError = nil
+        approveError = approveErrorAfterCode
     }
     func deny(serverURL: String, bearer: String, code: String) async throws {
         if let denyError { throw denyError }
