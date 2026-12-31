@@ -266,10 +266,14 @@ final class ProfilePrefsEditor {
     /// Read the profile preferences from the batched effective endpoint.
     @MainActor
     func load() async {
+        let owner = boundOwner
+        let profileId = boundProfileId
         let generations = editGenerations
         do {
             let (preferences, byKey) = try await writer.load()
             serverUpgradeRequired = false
+            // Another profile opened meanwhile, with a read of its own.
+            guard boundOwner == owner, boundProfileId == profileId else { return }
             apply(preferences, editedSince: generations)
             showHeldValues()
             resolvedSources = byKey.compactMapValues { $0.source }
@@ -499,9 +503,11 @@ final class ProfilePrefsEditor {
         }
         if !hasEffectiveValues {
             let choices = modeChoices
+            let identity = subtitleIdentity(ProfileSettingKeys.subtitleMode)
             await load()
-            // A mode chosen during the read is newer than this one.
-            guard modeChoices == choices else { return false }
+            // A mode chosen during the read is newer than this one, and another
+            // profile's settings may be open by now.
+            guard modeChoices == choices, identity == subtitleIdentity(identity.key) else { return false }
             guard hasEffectiveValues else {
                 if !serverUpgradeRequired { saveState = Self.saveState(for: SettingsAPIError.transport(description: "")) }
                 return false
@@ -565,6 +571,15 @@ final class ProfilePrefsEditor {
 
     @MainActor
     private func editSubtitle(_ key: SettingKey, to value: String) async {
+        // Before the check below: until the pair is saved, the controls still
+        // show the values it replaces, and choosing one of those cancels it.
+        if let waiting = pendingAlwaysOn, waiting.profileId == boundProfileId, waiting.owner == boundOwner {
+            if key == ProfileSettingKeys.subtitleMode || value == PlaybackPrefSentinel.none {
+                pendingAlwaysOn = nil
+            } else if key == ProfileSettingKeys.subtitleLanguage {
+                pendingAlwaysOn?.language = value
+            }
+        }
         guard currentEditorValue(for: key) != value else { return }
         setEditorValue(value, for: key)
         noteEdit(for: key)
@@ -574,13 +589,6 @@ final class ProfilePrefsEditor {
             return
         }
         let identity = subtitleIdentity(key)
-        if let waiting = pendingAlwaysOn, waiting.profileId == boundProfileId, waiting.owner == boundOwner {
-            if key == ProfileSettingKeys.subtitleMode || value == PlaybackPrefSentinel.none {
-                pendingAlwaysOn = nil
-            } else if key == ProfileSettingKeys.subtitleLanguage {
-                pendingAlwaysOn?.language = value
-            }
-        }
         // A new edit replaces a held one. It is sent even when it matches the
         // server value, because the held one may have reached the server.
         heldDeviceClears.remove(identity)
@@ -769,10 +777,11 @@ final class ProfilePrefsEditor {
                             // Its answer may have been lost after it applied. Only
                             // the profile's own values say so, not an override's.
                             let read = await refreshSubtitleResolutionAfterWrite()
-                            if [language.key, mode.key].allSatisfy({
-                                read.contains($0) && resolvedSources[$0] == .scope(.profile)
-                            }), serverValues.subtitleLanguage == alwaysOn.language,
-                               serverValues.subtitleMode == SubtitleMode.always.rawValue {
+                            func hasSaved(_ value: String, for key: SettingKey) -> Bool {
+                                read[key]?.source == .scope(.profile) && read[key]?.value.stringValue == value
+                            }
+                            if hasSaved(alwaysOn.language, for: language.key),
+                               hasSaved(SubtitleMode.always.rawValue, for: mode.key) {
                                 failure = nil
                             }
                         }
@@ -931,28 +940,29 @@ final class ProfilePrefsEditor {
 
     /// Re-resolve after writing a profile row that was known to be shadowed by
     /// a narrower scope. A key edited or written during the read is left alone.
-    /// Returns the keys the read answered.
+    /// Returns what the read answered for this profile, those keys included.
     @MainActor
     @discardableResult
-    private func refreshSubtitleResolutionAfterWrite() async -> Set<SettingKey> {
+    private func refreshSubtitleResolutionAfterWrite() async -> [SettingKey: EffectiveSettingValue] {
         let owner = boundOwner
         let profileId = boundProfileId
         let generations = editGenerations
         do {
             let (preferences, byKey) = try await writer.load()
-            guard boundOwner == owner, boundProfileId == profileId else { return [] }
+            guard boundOwner == owner, boundProfileId == profileId else { return [:] }
 
-            let read = Self.subtitleKeys.filter { editGenerations[$0] == generations[$0] }
             apply(preferences, editedSince: generations)
-            for key in read { resolvedSources[key] = byKey[key]?.source }
+            for key in Self.subtitleKeys where editGenerations[key] == generations[key] {
+                resolvedSources[key] = byKey[key]?.source
+            }
             hasEffectiveValues = true
             showHeldValues()
             adoptLanguageSuggestions(from: byKey)
-            return Set(read)
+            return byKey
         } catch {
             // Keep the captured values and retry effective resolution on the
             // next ordinary load.
-            return []
+            return [:]
         }
     }
 
