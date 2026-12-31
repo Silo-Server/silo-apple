@@ -28,7 +28,7 @@ struct AudioScrubberSection: View {
     #endif
 
     private var displayedTime: Double {
-        scrubTime ?? player.currentTime
+        scrubTime ?? player.requestedTime
     }
 
     private var speedAdjustedRemaining: Double {
@@ -125,8 +125,7 @@ struct AudioScrubberSection: View {
             return
         }
         lastScrubStepAt = now
-        let start = scrubTime ?? player.currentTime
-        scrubTime = min(max(start + sign * scrubStep, 0), player.duration)
+        scrubTime = min(max(displayedTime + sign * scrubStep, 0), player.duration)
         commitTask?.cancel()
         commitTask = Task {
             try? await Task.sleep(for: .milliseconds(900))

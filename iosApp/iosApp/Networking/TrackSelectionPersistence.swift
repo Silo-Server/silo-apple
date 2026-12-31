@@ -508,7 +508,7 @@ enum TrackSelectionPersistence {
     /// Returns when every task has finished, `timeout` has passed, or the
     /// calling task is cancelled, whichever comes first. The tasks keep
     /// running either way.
-    private static func waitForAll(_ tasks: [Task<Void, Never>], timeout: Duration) async {
+    static func waitForAll(_ tasks: [Task<Void, Never>], timeout: Duration) async {
         let gate = OneShot()
         let timer = Task {
             try? await Task.sleep(for: timeout)

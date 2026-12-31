@@ -350,6 +350,7 @@ private struct AudiobookCoverRail: View {
                                 AudiobookDetailFormatting.cleanTitle(item.title, seriesName: $0)
                             } ?? item.title,
                             posterUrl: item.posterUrl ?? "",
+                            mediaType: "audiobook",
                             year: item.year,
                             subtitle: item.seriesIndex.map {
                                 AppLanguage.string(.detailAudiobookBookNumber($0), locale: locale)

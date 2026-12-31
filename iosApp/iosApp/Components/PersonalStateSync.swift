@@ -129,6 +129,7 @@ enum PersonalStateSync {
             case .watchlist:
                 try await api.setWatchlistMembership(id: contentId, included: included, auth: owner)
             case .watched:
+                await AudioPlayerViewModel.waitForFinalSave(contentId: contentId)
                 try await api.setWatchedState(id: contentId, included: included, auth: owner)
             case .notInterested:
                 try await api.setNotInterested(id: contentId, included: included, auth: owner)

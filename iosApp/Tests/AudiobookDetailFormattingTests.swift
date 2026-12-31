@@ -103,6 +103,24 @@ final class AudiobookDetailFormattingTests: XCTestCase {
         XCTAssertNil(AudiobookDetailFormatting.peopleSummary(["", "  "]))
     }
 
+    func testKeepsASeriesNameThatIsPartOfTheTitle() {
+        for (title, series) in [
+            ("Harry Potter and the Goblet of Fire", "Harry Potter"),
+            ("Foundation and Empire", "Foundation"),
+            ("Dune Messiah", "Dune"),
+            ("The Dune Messiah", "Dune"),
+            ("Ender's Game", "Ender"),
+        ] {
+            XCTAssertEqual(AudiobookDetailFormatting.cleanTitle(title, seriesName: series), title)
+        }
+    }
+
+    func testStripsASeriesPrefixEndingInANumberOrSeparator() {
+        for title in ["Dune 2 - Messiah", "Dune 2: Messiah", "Dune 2 Messiah", "Dune: Messiah", "Dune - Messiah"] {
+            XCTAssertEqual(AudiobookDetailFormatting.cleanTitle(title, seriesName: "Dune"), "Messiah", title)
+        }
+    }
+
     func testSeriesNameOnlyStripsAtAWordBoundary() {
         XCTAssertEqual(
             AudiobookDetailFormatting.cleanTitle("American Gods", seriesName: "A"),

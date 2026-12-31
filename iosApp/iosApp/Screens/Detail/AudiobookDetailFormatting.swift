@@ -93,6 +93,10 @@ enum AudiobookDetailFormatting {
         }
     }
 
+    /// What marks the series name as a locator: a volume ("5", "#5", "2.5"),
+    /// a separator, or both. Android's `SeriesLocator` is the same rule.
+    private static let seriesLocator = #"^\s*(?:#?\d+(?:\.\d+)?\s*[-–—:]?|[-–—:])\s*"#
+
     /// Drops a leading "<Series>[ N][ -:–] " prefix when the title opens
     /// with the series name (ignoring a leading article on either side).
     private static func strippingSeriesPrefix(_ title: String, seriesName: String) -> String {
@@ -102,16 +106,11 @@ enum AudiobookDetailFormatting {
         let hay = droppingLeadingArticle(title)
         guard hay.lowercased().hasPrefix(core.lowercased()) else { return title }
 
-        var rest = Substring(hay.dropFirst(core.count))
-        // The series name must end at a word boundary: series "Dune" is not
-        // a prefix of "Dunes of Arrakis", nor series "A" of "American Gods".
-        if let next = rest.first, next.isLetter { return title }
-        // Eat the volume number and separators that sit between the series
-        // name and the actual title ("Stormlight Archive" → " 5 - " → title).
-        rest = rest.drop { ch in
-            ch == " " || ch.isNumber || ch == "-" || ch == "–" || ch == "—" || ch == ":" || ch == "#"
-        }
-        let candidate = rest.trimmingCharacters(in: .whitespaces)
+        // Without a locator the series name belongs to the title: "Dune
+        // Messiah" in the "Dune" series, or "Dunes of Arrakis".
+        let rest = String(hay.dropFirst(core.count))
+        guard let locator = rest.range(of: seriesLocator, options: .regularExpression) else { return title }
+        let candidate = rest[locator.upperBound...].trimmingCharacters(in: .whitespaces)
         // Bail out if we'd consume the whole thing — that means the "prefix"
         // was actually the title.
         return candidate.isEmpty ? title : candidate

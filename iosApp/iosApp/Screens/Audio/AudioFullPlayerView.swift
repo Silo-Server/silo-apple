@@ -282,7 +282,7 @@ struct AudioFullPlayerView: View {
                 splitInspectorTab: $splitInspectorTab,
                 onShowChapters: { showChapters = true },
                 onMinimize: minimize,
-                onStop: { stop(player: player) },
+                onStop: stopAndDismiss,
                 onRetry: { audioStore.retryLastRequest() },
                 onErrorGoBack: { audioStore.dismissFullPlayer() }
             )
@@ -335,20 +335,11 @@ struct AudioFullPlayerView: View {
         return PlayerTimeFormatter.formatHMS(seconds, locale: locale)
     }
 
-    #if os(tvOS)
     /// Leaves at once and saves the position behind the dismissal. Closing
     /// through the store also cancels a start that is still loading.
     private func stopAndDismiss() {
         minimize()
         Task { await audioStore.close() }
-    }
-    #endif
-
-    private func stop(player: AudioPlayerViewModel) {
-        Task {
-            await player.close()
-            minimize()
-        }
     }
 
     #if !os(iOS)
@@ -367,7 +358,7 @@ struct AudioFullPlayerView: View {
             TVPlayerLayout(
                 player: player,
                 onShowChapters: { showChapters = true },
-                onStop: { stop(player: player) }
+                onStop: stopAndDismiss
             )
         } else {
             noSessionState
@@ -385,7 +376,7 @@ struct AudioFullPlayerView: View {
                 isPreparing: player.isLoading,
                 onShowChapters: { showChapters = true },
                 onMinimize: minimize,
-                onStop: { stop(player: player) }
+                onStop: stopAndDismiss
             )
         } else if player.isLoading {
             startingIndicator
