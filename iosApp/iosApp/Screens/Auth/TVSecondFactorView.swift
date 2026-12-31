@@ -17,16 +17,16 @@ struct TVSecondFactorView: View {
     var body: some View {
         MarqueeTVScreen {
             TVSecondFactorHeadline()
-            MarqueeTVBody(AppLanguage.string(step.method == .totp ? .signInTwoStepTotpHint : .signInTwoStepRecoveryHint))
+            MarqueeTVBody(AppLanguage.string(step.method.hint))
                 .padding(.top, 22)
 
             MarqueeTVField(
-                systemImage: step.method == .totp ? "lock.shield" : "key",
-                placeholder: AppLanguage.string(step.method == .totp ? .signInTwoStepTotpLabel : .signInTwoStepRecoveryLabel),
+                systemImage: step.method.symbol,
+                placeholder: AppLanguage.string(step.method.fieldLabel),
                 text: $text,
                 focus: $focused,
                 equals: .code,
-                content: step.method == .totp ? .oneTimeCode : nil,
+                content: step.method.fieldContent,
                 isError: step.error != nil
             )
             // A new field per method, so the keyboard changes with it.
@@ -89,7 +89,7 @@ struct TVSecondFactorView: View {
         .focused($focused, equals: .submit)
 
         if let alternative = step.alternative {
-            Button(alternative == .totp ? LocalizedStringResource.signInTwoStepTotpUse : .signInTwoStepRecoveryUse) {
+            Button(alternative.switchLabel) {
                 step.switchMethod()
                 focused = .code
             }

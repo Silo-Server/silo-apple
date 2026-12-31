@@ -12,19 +12,19 @@ struct SecondFactorForm: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(step.method == .totp ? LocalizedStringResource.signInTwoStepTotpHint : .signInTwoStepRecoveryHint)
+            Text(step.method.hint)
                 .siloScaledFont(size: 15, relativeTo: .subheadline)
                 .foregroundStyle(Color.siloOnSurface.opacity(0.62))
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.bottom, 14)
 
             MarqueeTextField(
-                systemImage: step.method == .totp ? "lock.shield" : "key",
-                placeholder: AppLanguage.string(step.method == .totp ? .signInTwoStepTotpLabel : .signInTwoStepRecoveryLabel),
+                systemImage: step.method.symbol,
+                placeholder: AppLanguage.string(step.method.fieldLabel),
                 text: $text,
                 focus: $focused,
                 equals: step.method,
-                content: step.method == .totp ? .oneTimeCode : nil,
+                content: step.method.fieldContent,
                 isError: step.error != nil,
                 isDisabled: step.isChecking,
                 submitLabel: .go,
@@ -54,7 +54,7 @@ struct SecondFactorForm: View {
             if let alternative = step.alternative {
                 Button(action: step.switchMethod) {
                     // Whole at large text sizes, where one line would cut it off.
-                    Text(alternative == .totp ? LocalizedStringResource.signInTwoStepTotpUse : .signInTwoStepRecoveryUse)
+                    Text(alternative.switchLabel)
                         .lineLimit(nil)
                         .multilineTextAlignment(.center)
                 }

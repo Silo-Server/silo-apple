@@ -144,12 +144,7 @@ struct PairingDeviceAPI: PairingDeviceAuthorizing {
     /// `POST /api/v2/account/second-factor/verify` (`non_retryable`), sent
     /// once: a code works once.
     func verifySecondFactor(serverURL: String, bearer: String, answer: SecondFactorAnswer) async throws {
-        guard let url = URL(string: serverURL.appending(APIv2Client.verifySecondFactorPath)) else { throw APIError.badURL }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try answer.body()
-        applyHeaders(&request, bearer: bearer)
+        let request = try postRequest(serverURL, APIv2Client.verifySecondFactorPath, bearer: bearer, body: answer.body())
         let data: Data, response: URLResponse
         do {
             (data, response) = try await session.data(for: request)
@@ -199,13 +194,17 @@ struct PairingDeviceAPI: PairingDeviceAuthorizing {
         expectedStatus: Int,
         body: Data
     ) async throws -> R {
+        try await send(postRequest(serverURL, path, bearer: bearer, body: body), expectedStatus: expectedStatus)
+    }
+
+    private func postRequest(_ serverURL: String, _ path: String, bearer: String?, body: Data) throws -> URLRequest {
         guard let url = URL(string: serverURL.appending(path)) else { throw APIError.badURL }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = body
         applyHeaders(&request, bearer: bearer)
-        return try await send(request, expectedStatus: expectedStatus)
+        return request
     }
 
     private func applyHeaders(
