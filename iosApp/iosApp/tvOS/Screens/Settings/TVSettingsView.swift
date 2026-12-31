@@ -25,6 +25,8 @@ struct TVSettingsView: View {
     @State private var preferredRailFocus: RailItem = .category(.general)
     @State private var preferredDetailFocus: TVSettingsDetailFocus = .generalProfileLaunch
     @State private var hasEntered = false
+    /// When Select last opened a pane.
+    @State private var paneOpenedAt: ContinuousClock.Instant?
     @FocusState private var railFocus: RailItem?
     @FocusState private var detailFocus: TVSettingsDetailFocus?
     @Environment(\.resetFocus) private var resetFocus
@@ -390,11 +392,18 @@ struct TVSettingsView: View {
     // MARK: - Focus & Modal Transitions
 
     private func enterDetailPane(for category: TVSettingsCategory) {
+        paneOpenedAt = .now
         selectedCategory = category
         preferredFocusOwner = .detail
         let initialFocus = initialDetailFocus(for: category)
         preferredDetailFocus = initialFocus
         detailFocus = initialFocus
+    }
+
+    /// Whether a press is the second of a quick double press that opened the
+    /// pane. It lands on the first row, which must not act on it.
+    private func isRepeatedOpeningPress() -> Bool {
+        paneOpenedAt.map { $0.duration(to: .now) < .milliseconds(600) } ?? false
     }
 
     /// Always returns an enabled focusable row for every category.
@@ -487,7 +496,8 @@ struct TVSettingsView: View {
                             previewRange: $subtitlePreviewRange,
                             detailFocus: $detailFocus,
                             presentPicker: presentPicker,
-                            presentResetConfirmation: { modal = .subtitleReset }
+                            presentResetConfirmation: { modal = .subtitleReset },
+                            isRepeatedOpeningPress: isRepeatedOpeningPress
                         )
                     }
                     .equatable()

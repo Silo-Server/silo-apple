@@ -9,6 +9,8 @@ struct TVSubtitleSettingsPane: View {
     let detailFocus: FocusState<TVSettingsDetailFocus?>.Binding
     let presentPicker: (TVSettingsPickerRequest) -> Void
     let presentResetConfirmation: () -> Void
+    /// Behavior comes first and changes on a press, so it ignores this one.
+    var isRepeatedOpeningPress: () -> Bool = { false }
 
     @Environment(\.locale) private var locale
 
@@ -37,6 +39,7 @@ struct TVSubtitleSettingsPane: View {
             options: subtitleModeOptions,
             selection: SubtitleMode(rawValue: viewModel.prefs.subtitleMode) ?? .auto
         ) { mode in
+            guard !isRepeatedOpeningPress() else { return }
             Task { await viewModel.prefs.setSubtitleMode(mode.rawValue) }
         }
         .focused(detailFocus, equals: .subtitleBehavior)
