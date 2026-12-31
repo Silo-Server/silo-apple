@@ -399,6 +399,8 @@ struct TVSettingsPickerRow: View {
 /// Click flips the value immediately; Left still returns cleanly to the rail.
 struct TVSettingsToggleRow: View {
     let title: LocalizedStringResource
+    /// For a page without the caption bar that explains the focused row.
+    var detail: LocalizedStringResource? = nil
     let isOn: Bool
     var isCustom: Bool = false
     let action: () -> Void
@@ -406,9 +408,17 @@ struct TVSettingsToggleRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 14) {
-                Text(title)
-                    .font(.system(size: 25, weight: .medium))
-                    .lineLimit(1)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title)
+                        .font(.system(size: 25, weight: .medium))
+                        .lineLimit(1)
+                    if let detail {
+                        Text(detail)
+                            .font(.system(size: 20))
+                            .opacity(0.68)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
                 if isCustom {
                     TVSettingsCustomBadge()
                 }
@@ -1022,6 +1032,8 @@ struct TVSettingsPickerSheet: View {
         .preferredColorScheme(.dark)
         .focusScope(pickerFocusScope)
         .focusSection()
+        // Without this the engine opens the sheet on its first option.
+        .defaultFocus($focusedOptionID, selectedOptionID, priority: .userInitiated)
         .onExitCommand(perform: close)
         .onDisappear { isClosing = true }
         .onChange(of: focusedOptionID) { _, value in
@@ -1120,7 +1132,11 @@ struct TVSettingsPickerSheet: View {
     }
 
     private func focusSelection() {
-        focusedOptionID = options.first { $0.id.caseInsensitiveCompare(selection) == .orderedSame }?.id
+        focusedOptionID = selectedOptionID
+    }
+
+    private var selectedOptionID: String? {
+        options.first { $0.id.caseInsensitiveCompare(selection) == .orderedSame }?.id
             ?? options.first?.id
     }
 
@@ -1152,10 +1168,7 @@ struct TVSettingsPickerSheet: View {
     }
 
     private func scrollToFocusedOption(with proxy: ScrollViewProxy, animated: Bool = true) {
-        let targetID = focusedOptionID
-            ?? options.first { $0.id.caseInsensitiveCompare(selection) == .orderedSame }?.id
-            ?? options.first?.id
-        guard let targetID else { return }
+        guard let targetID = focusedOptionID ?? selectedOptionID else { return }
         if animated, !reduceMotion {
             withAnimation(.easeOut(duration: SiloTheme.fastDuration)) {
                 proxy.scrollTo(targetID, anchor: .center)

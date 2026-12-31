@@ -195,6 +195,9 @@ struct MarqueeTVField<F: Hashable>: View {
     var content: MarqueeFieldContent? = nil
     var isSecure: Bool = false
     var isError: Bool = false
+    var capitalization: TextInputAutocapitalization = .never
+    /// Wide fields need less, or they grow well past the rows around them.
+    var focusScale: CGFloat = 1.04
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var isFocused: Bool { focus.wrappedValue == equals }
@@ -218,7 +221,7 @@ struct MarqueeTVField<F: Hashable>: View {
                 .textContentType(content?.textContentType)
                 .keyboardType(content?.keyboardType ?? .default)
                 .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
+                .textInputAutocapitalization(capitalization)
                 .tint(.clear)
                 .opacity(0.02)
                 .accessibilityLabel(placeholder)
@@ -238,7 +241,7 @@ struct MarqueeTVField<F: Hashable>: View {
                     lineWidth: isError ? 3 : 1
                 )
         )
-        .scaleEffect(isFocused && !reduceMotion ? 1.04 : 1)
+        .scaleEffect(isFocused && !reduceMotion ? focusScale : 1)
         .shadow(color: .black.opacity(isFocused ? 0.5 : 0), radius: 24, y: 14)
         .animation(SiloTheme.springAnimation, value: isFocused)
     }
