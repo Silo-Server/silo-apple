@@ -23,6 +23,9 @@ struct ProfileEditorView: View {
     @State private var allowanceLoad: AllowanceLoad = .hidden
     @State private var allowanceAttempt = 0
     @State private var showsAllowances = false
+    #if os(tvOS)
+    @State private var openPicker: AccessPicker?
+    #endif
     #if os(iOS)
     @State private var selectedPhoto: PhotosPickerItem?
     @State private var showsAvatars = false
@@ -189,6 +192,14 @@ struct ProfileEditorView: View {
             }
         }
         .onExitCommand { if !isLoading { dismiss() } }
+        .tvFocusCover(item: openPicker) { picker in
+            TVSettingsPickerSheet(
+                title: picker.title,
+                options: pickerOptions(picker),
+                selection: pickerSelection(picker),
+                onDismiss: { openPicker = nil }
+            )
+        }
     }
 
     private var tvOSHeader: some View {
@@ -199,16 +210,16 @@ struct ProfileEditorView: View {
                     .tracking(-0.4)
                     .foregroundStyle(.white)
                 Text(edit == nil ? LocalizedStringResource.newProfilePickLook : .profilesEditSubtitle)
-                    .font(.system(size: 20))
+                    .font(.system(size: 23))
                     .foregroundStyle(.white.opacity(0.55))
             }
             Spacer()
             Button { if !isLoading { dismiss() } } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(size: 18, weight: .semibold))
                     Text(.commonCancel)
-                        .font(.system(size: 18, weight: .medium))
+                        .font(.system(size: 23, weight: .medium))
                 }
             }
             .buttonStyle(GhostChipButtonStyle())
@@ -221,7 +232,8 @@ struct ProfileEditorView: View {
 
             if draft.name.trimmingCharacters(in: .whitespaces).isEmpty {
                 Text(.newProfilePreview)
-                    .font(.system(size: 17))
+                    .font(.system(size: 21))
+                    .multilineTextAlignment(.center)
                     .foregroundStyle(.white.opacity(0.45))
                     .padding(.top, 8)
             }
@@ -231,47 +243,56 @@ struct ProfileEditorView: View {
     }
 
     private var pickerColumn: some View {
-        VStack(alignment: .leading, spacing: 32) {
+        VStack(alignment: .leading, spacing: 10) {
             if !categories.isEmpty {
-                section(title: .profilesFormAvatar) {
-                    categoryPicker
-                    presetGrid
-                }
+                TVSettingsSectionHeader(.profilesFormAvatar)
+                categoryPicker
+                presetGrid
+                    .padding(.vertical, 14)
             }
+            if edit != nil { initialsRow }
 
-            avatarActions
+            TVSettingsSectionHeader(.newProfileName)
+            MarqueeTVField(
+                systemImage: "person",
+                placeholder: AppLanguage.string(.newProfileNamePlaceholder, locale: locale),
+                text: $draft.name,
+                focus: $focusedField,
+                equals: .name,
+                isError: nameIsTooLong,
+                capitalization: .words,
+                focusScale: 1.012
+            )
+            .submitLabel(.next)
+            if nameIsTooLong { TVSettingsWarningFooter(.profilesEditNameLength) }
 
-            section(title: .newProfileName) {
-                nameField.submitLabel(.next)
-            }
-
-            section(title: pinLabel) {
-                pinField
+            TVSettingsSectionHeader(pinLabel)
+            if !draft.removePin {
+                MarqueeTVField(
+                    systemImage: "lock",
+                    placeholder: AppLanguage.string(.newProfilePinPlaceholder, locale: locale),
+                    text: $draft.pin,
+                    focus: $focusedField,
+                    equals: .pin,
+                    content: .number,
+                    isSecure: true,
+                    focusScale: 1.012
+                )
+                .onChange(of: draft.pin) { _, newValue in sanitizePIN(newValue) }
                 // Plain text only: it must not join the focus graph.
                 if !ProfilePIN.isAcceptableForCreate(draft.pin) {
-                    Text(edit == nil ? Self.incompletePINHint : .profilesErrorPinLength)
-                        .font(.system(size: 16))
-                        .foregroundStyle(.white.opacity(0.55))
+                    TVSettingsFooter(edit == nil ? Self.incompletePINHint : .profilesErrorPinLength)
+                }
+            }
+            if edit?.profile.hasPin == true {
+                TVSettingsToggleRow(title: .profilesEditRemovePin, isOn: draft.removePin) {
+                    draft.removePin.toggle()
+                    if draft.removePin { draft.pin = "" }
                 }
             }
 
-            ProfileSwitchRow(
-                title: .newProfileChild,
-                subtitle: .newProfileChildDetail,
-                isOn: $draft.isChild
-            )
-
-            if draft.isChild || edit != nil {
-                accessControls
-            }
-
-            if requestsAllowedSupported == true {
-                ProfileSwitchRow(
-                    title: .newProfileRequestsAllowed,
-                    subtitle: .newProfileRequestsAllowedHelp,
-                    isOn: requestsAllowedBinding
-                )
-            }
+            accessRows
+                .padding(.top, 28)
 
             Button(saveLabel) {
                 guard !isLoading else { return }
@@ -282,27 +303,189 @@ struct ProfileEditorView: View {
             // the focused button mid-create bounces focus to a neighbour. The
             // spinner label signals progress and re-entry is guarded above.
             .disabled(!valid)
-            .padding(.top, 8)
-            deleteButton
+            .opacity(valid ? 1 : 0.4)
+            .padding(.top, 28)
+
+            if edit?.canDelete == true {
+                Button { if !isLoading { confirmDeletion = true } } label: {
+                    Text(.profilesDeleteOption)
+                        .font(.system(size: 25, weight: .medium))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(TVSettingsPaneRowStyle(isDestructive: true))
+                .padding(.top, 14)
+            }
         }
     }
 
-    private func section<Trailing: View, Content: View>(
-        title: LocalizedStringResource,
-        @ViewBuilder trailing: () -> Trailing = { EmptyView() },
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center) {
-                Text(title)
-                    .textCase(.uppercase)
-                    .font(.system(size: 13, weight: .semibold))
-                    .tracking(1.6)
-                    .foregroundStyle(.white.opacity(0.5))
-                Spacer()
-                trailing()
+    /// Always present, so choosing it doesn't remove the button with focus.
+    private var initialsRow: some View {
+        let isSelected = draft.avatar.isEmpty && draft.avatarURL == nil && draft.photo == nil
+        return Button { chooseAvatar(nil) } label: {
+            HStack(spacing: 14) {
+                Text(.profilesEditInitials)
+                    .font(.system(size: 25, weight: .medium))
+                Spacer(minLength: 16)
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundStyle(isSelected ? Color.siloSwitchOn : .clear)
             }
-            content()
+        }
+        .buttonStyle(TVSettingsPaneRowStyle(isSelected: isSelected))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    /// The same rows as Settings, one per limit.
+    private var accessRows: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            TVSettingsToggleRow(
+                title: .newProfileChild,
+                detail: .newProfileChildDetail,
+                isOn: draft.isChild
+            ) { draft.isChild.toggle() }
+
+            if draft.isChild || edit != nil {
+                pickerRow(.rating)
+                if let edit {
+                    if edit.household.maxAdvisoryAgeSupported == true {
+                        pickerRow(.age)
+                        if draft.access.maxAdvisoryAge != nil && edit.household.requireAdvisoryAgeSupported == true {
+                            TVSettingsToggleRow(
+                                title: .profilesEditRequireAge,
+                                isOn: draft.access.requireAdvisoryAge
+                            ) { draft.access.requireAdvisoryAge.toggle() }
+                        }
+                    }
+                    pickerRow(.quality)
+                }
+                allowancesRow
+            }
+
+            if requestsAllowedSupported == true {
+                TVSettingsToggleRow(
+                    title: .newProfileRequestsAllowed,
+                    detail: .newProfileRequestsAllowedHelp,
+                    isOn: draft.access.requestsAllowed
+                ) { requestsAllowedBinding.wrappedValue.toggle() }
+            }
+
+            if draft.isChild || edit != nil, edit?.profile.isPrimary != true {
+                TVSettingsToggleRow(
+                    title: .newProfileRestrict,
+                    isOn: draft.access.libraryRestrictionsEnabled
+                ) { draft.access.libraryRestrictionsEnabled.toggle() }
+                if draft.access.libraryRestrictionsEnabled { libraryRows }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var libraryRows: some View {
+        switch libraryLoad {
+        case .loading:
+            TVSettingsFooter(.newProfileLibrariesLoading)
+        case .failed(let message):
+            TVSettingsFooter(.newProfileLibrariesFailedDetail(message))
+            // Not `.disabled` while retrying: that would move focus off the
+            // button, which is what keeping it mounted avoids.
+            pageRow(.profilesAccessRetry, isRetrying: isRetryingLibraries) {
+                guard !isRetryingLibraries else { return }
+                Task { await loadLibraries() }
+            }
+        case .loaded where libraries.isEmpty:
+            TVSettingsFooter(.newProfileLibrariesEmpty)
+        case .loaded:
+            TVSettingsSectionHeader(.newProfileAllowed)
+            ForEach(libraries) { library in
+                let isAllowed = libraryAllowed(library)
+                TVSettingsToggleRow(title: .verbatim(library.name), isOn: isAllowed.wrappedValue) {
+                    isAllowed.wrappedValue.toggle()
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var allowancesRow: some View {
+        if allowanceLoad != .hidden {
+            if case .failed = allowanceLoad { TVSettingsFooter(.profilesEditAllowancesError) }
+            // One button for both states, so it keeps focus when a retry succeeds.
+            pageRow(
+                allowancesAvailable ? .webProfilesAllowedTitlesHeading : .profilesAccessRetry,
+                isRetrying: allowanceLoad == .failed(retrying: true),
+                opensPage: allowancesAvailable,
+                action: openAllowances
+            )
+        }
+    }
+
+    private func pageRow(
+        _ title: LocalizedStringResource,
+        isRetrying: Bool,
+        opensPage: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Text(title)
+                    .font(.system(size: 25, weight: .medium))
+                Spacer(minLength: 16)
+                if isRetrying { ProgressView().controlSize(.small) }
+                if opensPage {
+                    Image(systemName: "chevron.forward")
+                        .font(.system(size: 17, weight: .semibold))
+                        .opacity(0.5)
+                }
+            }
+        }
+        .buttonStyle(TVSettingsPaneRowStyle())
+        .accessibilityValue(isRetrying ? AppLanguage.string(.commonLoading) : "")
+    }
+
+    // MARK: tvOS pickers
+
+    private enum AccessPicker: String, Identifiable {
+        case rating, age, quality
+        var id: String { rawValue }
+
+        var title: LocalizedStringResource {
+            switch self {
+            case .rating: .newProfileRating
+            case .age: .profilesEditAge
+            case .quality: .profilesEditQuality
+            }
+        }
+    }
+
+    private func pickerRow(_ picker: AccessPicker) -> some View {
+        let selected = pickerSelection(picker).wrappedValue
+        return TVSettingsPickerRow(
+            title: picker.title,
+            value: pickerOptions(picker).first { $0.id == selected }?.label
+        ) { openPicker = picker }
+    }
+
+    private func pickerOptions(_ picker: AccessPicker) -> [TVSettingsOption] {
+        switch picker {
+        case .rating:
+            ratingOptions.map { TVSettingsOption(id: $0.value, label: $0.label) }
+        case .age:
+            [TVSettingsOption(id: "", label: .profilesEditNoLimit)] + (1...21).map {
+                TVSettingsOption(id: String($0), label: .verbatim($0.formatted(.number.locale(locale))))
+            }
+        case .quality:
+            qualityOptions.map { TVSettingsOption(id: $0.value, label: $0.label) }
+        }
+    }
+
+    private func pickerSelection(_ picker: AccessPicker) -> Binding<String> {
+        switch picker {
+        case .rating: $draft.access.maxContentRating
+        case .quality: $draft.access.maxPlaybackQuality
+        case .age: Binding(
+            get: { draft.access.maxAdvisoryAge.map { String($0) } ?? "" },
+            set: { draft.access.maxAdvisoryAge = Int($0) }
+        )
         }
     }
     #endif
@@ -331,7 +514,7 @@ struct ProfileEditorView: View {
                     }
                     pinField
                 } footer: {
-                    if draft.trimmedName.unicodeScalars.count > 64 {
+                    if nameIsTooLong {
                         Text(.profilesEditNameLength).foregroundStyle(.red)
                     }
                     if !ProfilePIN.isAcceptableForCreate(draft.pin) {
@@ -623,7 +806,9 @@ struct ProfileEditorView: View {
             .allowsHitTesting(false)
             .disabled(true)
     }
+    #endif
 
+    #if os(macOS)
     @ViewBuilder
     private var avatarActions: some View {
         if edit != nil && (!draft.avatar.isEmpty || draft.avatarURL != nil || draft.photo != nil) {
@@ -663,6 +848,7 @@ struct ProfileEditorView: View {
     }
     #endif
 
+    #if !os(tvOS)
     @ViewBuilder
     private func limits(_ edit: HouseholdProfileEdit) -> some View {
         if edit.household.maxAdvisoryAgeSupported == true {
@@ -689,11 +875,8 @@ struct ProfileEditorView: View {
             .foregroundStyle(Color.siloSecondaryText)
         #endif
         Picker(.profilesEditQuality, selection: $draft.access.maxPlaybackQuality) {
-            Text(.profilesEditNoLimit).tag("")
-            Text(verbatim: "1080p").tag("1080p")
-            Text(verbatim: "4K (2160p)").tag("2160p")
-            if !["", "1080p", "2160p"].contains(draft.access.maxPlaybackQuality) {
-                Text(verbatim: draft.access.maxPlaybackQuality).tag(draft.access.maxPlaybackQuality)
+            ForEach(qualityOptions, id: \.value) { option in
+                Text(option.label).tag(option.value)
             }
         }
         .pickerStyle(.menu)
@@ -706,6 +889,7 @@ struct ProfileEditorView: View {
                 .disabled(isLoading)
         }
     }
+    #endif
 
     private func save(_ edit: HouseholdProfileEdit, deleting: Bool) async {
         let api = SiloAPI.shared.apiV2Client
@@ -783,9 +967,14 @@ struct ProfileEditorView: View {
     }
 
     private var presetGrid: some View {
-        LazyVGrid(
-            columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 6),
-            spacing: 10
+        #if os(tvOS)
+        let columns = 8, spacing: CGFloat = 24
+        #else
+        let columns = 6, spacing: CGFloat = 10
+        #endif
+        return LazyVGrid(
+            columns: Array(repeating: GridItem(.flexible(), spacing: spacing), count: columns),
+            spacing: spacing
         ) {
             ForEach(category?.presets ?? []) { preset in
                 let selected = preset.ref == draft.avatar && draft.photo == nil
@@ -802,6 +991,14 @@ struct ProfileEditorView: View {
 
     // MARK: - Shared bits
 
+    private var nameIsTooLong: Bool { draft.trimmedName.unicodeScalars.count > 64 }
+
+    private func sanitizePIN(_ pin: String) {
+        let filtered = ProfilePIN.sanitized(pin)
+        if filtered != pin { draft.pin = filtered }
+    }
+
+    #if !os(tvOS)
     @ViewBuilder
     private var nameField: some View {
         TextField(text: $draft.name, prompt: Text(.newProfileNamePlaceholder)) { Text(.newProfileNamePlaceholder) }
@@ -814,7 +1011,7 @@ struct ProfileEditorView: View {
             .textInputAutocapitalization(.words)
             #endif
         #if !os(iOS)
-        if draft.trimmedName.unicodeScalars.count > 64 {
+        if nameIsTooLong {
             Text(.profilesEditNameLength).foregroundStyle(.red)
         }
         #endif
@@ -849,31 +1046,44 @@ struct ProfileEditorView: View {
             .textFieldStyle(SiloTextFieldStyle())
             #endif
             .focused($focusedField, equals: .pin)
-            #if os(tvOS)
-            .autocorrectionDisabled()
-            #elseif os(iOS)
+            #if os(iOS)
             .keyboardType(.numberPad)
             #endif
-            .onChange(of: draft.pin) { _, newValue in
-                let filtered = ProfilePIN.sanitized(newValue)
-                if filtered != newValue { draft.pin = filtered }
-            }
+            .onChange(of: draft.pin) { _, newValue in sanitizePIN(newValue) }
     }
+    #endif
 
     /// Interleave the national age thresholds with the equivalent US tiers.
-    private static let contentRatings: [(value: String, label: Text)] = [
-        ("", Text(.profilesAccessAnyRating)),
-        ("G", Text(.newProfileRatingG)),
-        ("6", Text(verbatim: "6 / FSK 6")),
-        ("PG", Text(.newProfileRatingPg)),
-        ("12", Text(verbatim: "12 / 12A / FSK 12")),
-        ("PG-13", Text(.newProfileRatingPg13)),
-        ("15", Text(verbatim: "15 / MA 15+")),
-        ("16", Text(verbatim: "16")),
-        ("R", Text(.newProfileRatingR))
+    private static let contentRatings: [(value: String, label: LocalizedStringResource)] = [
+        ("", .profilesAccessAnyRating),
+        ("G", .newProfileRatingG),
+        ("6", .verbatim("6 / FSK 6")),
+        ("PG", .newProfileRatingPg),
+        ("12", .verbatim("12 / 12A / FSK 12")),
+        ("PG-13", .newProfileRatingPg13),
+        ("15", .verbatim("15 / MA 15+")),
+        ("16", .verbatim("16")),
+        ("R", .newProfileRatingR)
     ]
 
-    #if !os(iOS)
+    private var ratingOptions: [(value: String, label: LocalizedStringResource)] {
+        Self.adding(draft.access.maxContentRating, to: Self.contentRatings)
+    }
+
+    private var qualityOptions: [(value: String, label: LocalizedStringResource)] {
+        Self.adding(draft.access.maxPlaybackQuality, to: [
+            ("", .profilesEditNoLimit), ("1080p", .verbatim("1080p")), ("2160p", .verbatim("4K (2160p)"))
+        ])
+    }
+
+    /// Keeps a saved value this version doesn't list.
+    private static func adding(
+        _ value: String, to options: [(value: String, label: LocalizedStringResource)]
+    ) -> [(value: String, label: LocalizedStringResource)] {
+        options.contains { $0.value == value } ? options : options + [(value, .verbatim(value))]
+    }
+
+    #if os(macOS)
     private var accessControls: some View {
         VStack(alignment: .leading, spacing: 14) {
             ratingControls
@@ -884,6 +1094,7 @@ struct ProfileEditorView: View {
     }
     #endif
 
+    #if !os(tvOS)
     @ViewBuilder
     private var ratingControls: some View {
         #if os(iOS)
@@ -904,16 +1115,8 @@ struct ProfileEditorView: View {
                     .font(.siloCaption)
                     .foregroundStyle(Color.siloSecondaryText)
             }
-            // Keep the same button focused on tvOS when a retry succeeds.
-            Button {
-                if case .available = allowanceLoad {
-                    showsAllowances = true
-                } else if !retrying {
-                    allowanceLoad = .failed(retrying: true)
-                    allowanceAttempt += 1
-                }
-            } label: {
-                if case .available = allowanceLoad {
+            Button(action: openAllowances) {
+                if allowancesAvailable {
                     Text(.webProfilesAllowedTitlesHeading)
                 } else {
                     HStack {
@@ -923,6 +1126,20 @@ struct ProfileEditorView: View {
                 }
             }
             .accessibilityValue(retrying ? AppLanguage.string(.commonLoading) : "")
+        }
+    }
+    #endif
+
+    private var allowancesAvailable: Bool {
+        if case .available = allowanceLoad { true } else { false }
+    }
+
+    private func openAllowances() {
+        if allowancesAvailable {
+            showsAllowances = true
+        } else if allowanceLoad != .failed(retrying: true) {
+            allowanceLoad = .failed(retrying: true)
+            allowanceAttempt += 1
         }
     }
 
@@ -939,13 +1156,11 @@ struct ProfileEditorView: View {
         }
     }
 
+    #if !os(tvOS)
     private var ratingPicker: some View {
         Picker(.newProfileRating, selection: $draft.access.maxContentRating) {
-            ForEach(Self.contentRatings, id: \.value) { option in
-                option.label.tag(option.value)
-            }
-            if !Self.contentRatings.contains(where: { $0.value == draft.access.maxContentRating }) {
-                Text(verbatim: draft.access.maxContentRating).tag(draft.access.maxContentRating)
+            ForEach(ratingOptions, id: \.value) { option in
+                Text(option.label).tag(option.value)
             }
         }
         .pickerStyle(.menu)
@@ -967,8 +1182,6 @@ struct ProfileEditorView: View {
                     Text(.newProfileLibrariesFailedDetail(message))
                         .font(.siloCaption)
                         .foregroundStyle(Color.siloSecondaryText)
-                    // Not `.disabled` while retrying: that would move focus
-                    // off the button, which is what keeping it mounted avoids.
                     Button {
                         guard !isRetryingLibraries else { return }
                         Task { await loadLibraries() }
@@ -994,24 +1207,27 @@ struct ProfileEditorView: View {
                         .font(.siloCaption)
                         .foregroundStyle(Color.siloSecondaryText)
                     ForEach(libraries) { library in
-                        Toggle(
-                            library.name,
-                            isOn: Binding(
-                                get: { draft.access.allowedLibraryIds.contains(library.id) },
-                                set: { allowed in
-                                    if allowed {
-                                        draft.access.allowedLibraryIds.insert(library.id)
-                                    } else {
-                                        draft.access.allowedLibraryIds.remove(library.id)
-                                    }
-                                }
-                            )
-                        )
-                        .tint(.siloSwitchOn)
+                        Toggle(library.name, isOn: libraryAllowed(library))
+                            .tint(.siloSwitchOn)
                     }
                 }
             }
         }
+    }
+
+    #endif
+
+    private func libraryAllowed(_ library: Library) -> Binding<Bool> {
+        Binding(
+            get: { draft.access.allowedLibraryIds.contains(library.id) },
+            set: { allowed in
+                if allowed {
+                    draft.access.allowedLibraryIds.insert(library.id)
+                } else {
+                    draft.access.allowedLibraryIds.remove(library.id)
+                }
+            }
+        )
     }
 
     /// Records a hand-made change so the Child Profile preset keeps it.
@@ -1210,8 +1426,8 @@ private struct CategoryChip: View {
 
     #if os(tvOS)
     private let verticalPadding: CGFloat = 12
-    private let horizontalPadding: CGFloat = 18
-    private let fontSize: CGFloat = 18
+    private let horizontalPadding: CGFloat = 22
+    private let fontSize: CGFloat = 23
     private let cornerRadius: CGFloat = 14
     #else
     private let verticalPadding: CGFloat = 9
@@ -1230,10 +1446,7 @@ private struct CategoryChip: View {
             .padding(.vertical, verticalPadding)
             .background(shape.fill(background))
             .overlay(
-                shape.stroke(
-                    isSelected ? Color.white : Color.white.opacity(0.18),
-                    lineWidth: isSelected ? 1.5 : 1
-                )
+                shape.stroke(border, lineWidth: isSelected ? 1.5 : 1)
             )
             .scaleEffect(isFocused ? 1.06 : 1.0)
             .contentShape(shape)
@@ -1250,6 +1463,21 @@ private struct CategoryChip: View {
             .accessibilityAddTraits(.isButton)
     }
 
+    #if os(tvOS)
+    // White is focus, as on every other row, so the selected chip rests as
+    // brighter glass.
+    private var foreground: Color {
+        isFocused ? .siloBackground : .white.opacity(isSelected ? 1 : 0.75)
+    }
+
+    private var background: Color {
+        isFocused ? .white : .white.opacity(isSelected ? 0.22 : 0.06)
+    }
+
+    private var border: Color {
+        isFocused ? .clear : .white.opacity(isSelected ? 0.6 : 0.18)
+    }
+    #else
     private var foreground: Color {
         if isSelected { return Color.siloBackground }
         return Color.white.opacity(isFocused ? 1.0 : 0.75)
@@ -1259,6 +1487,11 @@ private struct CategoryChip: View {
         if isSelected { return Color.white }
         return Color.white.opacity(isFocused ? 0.12 : 0.06)
     }
+
+    private var border: Color {
+        isSelected ? .white : .white.opacity(0.18)
+    }
+    #endif
 }
 
 // MARK: - Preset cell
@@ -1271,7 +1504,7 @@ private struct PresetCell: View {
     @FocusState private var isFocused: Bool
 
     #if os(tvOS)
-    private let cellSize: CGFloat = 96
+    private let cellSize: CGFloat = 104
     #elseif os(iOS)
     private let cellSize: CGFloat = 84
     #else
@@ -1289,12 +1522,32 @@ private struct PresetCell: View {
                         .clipShape(Circle())
                 }
             }
+            #if os(tvOS)
+            // The ring is focus, like on the profile tiles. A badge marks the choice.
+            .overlay { Circle().stroke(Color.white.opacity(0.12), lineWidth: 1) }
+            .overlay(alignment: .bottomTrailing) {
+                if isSelected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 32, weight: .semibold))
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(Color.white, Color.siloSwitchOn)
+                        .background(Circle().fill(Color.siloBackground).padding(-3))
+                }
+            }
+            .background {
+                Circle()
+                    .strokeBorder(Color.siloOnSurface, lineWidth: 4)
+                    .padding(-8)
+                    .opacity(isFocused ? 1 : 0)
+            }
+            #else
             .overlay(
                 Circle().stroke(
                     isSelected ? Color.white : Color.white.opacity(isFocused ? 0.5 : 0.12),
                     lineWidth: isSelected ? 3 : 1
                 )
             )
+            #endif
             .scaleEffect(isFocused ? 1.08 : 1.0)
             .shadow(color: Color.white.opacity(isFocused ? 0.18 : 0),
                     radius: isFocused ? 16 : 0)
@@ -1312,81 +1565,3 @@ private struct PresetCell: View {
             .accessibilityAddTraits(.isButton)
     }
 }
-
-// MARK: - Switch row
-
-#if os(tvOS)
-/// A labelled on/off row (Child Profile, Allow requests). Replaces SwiftUI's
-/// `Toggle` because on tvOS the default toggle inverts
-/// its entire surface to white on focus — which buries the label text on
-/// our dark background and looks nothing like the rest of the form's
-/// focus treatment (subtle background + white outline). This version
-/// keeps the row readable at all times, with focus signalled by a soft
-/// highlight + a prominent switch puck.
-private struct ProfileSwitchRow: View {
-    let title: LocalizedStringResource
-    let subtitle: LocalizedStringResource
-    @Binding var isOn: Bool
-
-    @FocusState private var isFocused: Bool
-
-    private let titleSize: CGFloat = 20
-    private let subtitleSize: CGFloat = 16
-    private let switchWidth: CGFloat = 58
-    private let switchHeight: CGFloat = 34
-    private let puckSize: CGFloat = 26
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 16) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: titleSize, weight: .medium))
-                    .foregroundStyle(.white)
-                Text(subtitle)
-                    .font(.system(size: subtitleSize))
-                    .foregroundStyle(.white.opacity(0.55))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 16)
-            switchView
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(isFocused ? Color.white.opacity(0.08) : Color.clear)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(
-                    isFocused ? Color.white.opacity(0.35) : Color.clear,
-                    lineWidth: 1
-                )
-        )
-        .contentShape(Rectangle())
-        .focusable(true)
-        .focused($isFocused)
-        .onTapGesture { isOn.toggle() }
-        .focusEffectDisabled()
-        .animation(.easeOut(duration: SiloTheme.fastDuration), value: isFocused)
-        .animation(.spring(response: 0.28, dampingFraction: 0.75), value: isOn)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityLabel(title)
-        .accessibilityHint(subtitle)
-        .accessibilityValue(isOn ? LocalizedStringResource.newProfileOn : .newProfileOff)
-    }
-
-    private var switchView: some View {
-        ZStack(alignment: isOn ? .trailing : .leading) {
-            Capsule()
-                .fill(isOn ? Color.white : Color.white.opacity(0.2))
-                .frame(width: switchWidth, height: switchHeight)
-            Circle()
-                .fill(isOn ? Color.siloBackground : Color.white)
-                .frame(width: puckSize, height: puckSize)
-                .padding(4)
-        }
-    }
-}
-#endif

@@ -5,8 +5,9 @@ import UIKit
 import XCTest
 @testable import Silo
 
-/// Fill crops the picture to the surface. A subtitle with no authored
-/// position has to stay on the part of the picture that is still on screen.
+/// Where a text subtitle is drawn. Fill crops the picture to the surface, and
+/// a subtitle has to stay on the part of the picture that is still on screen.
+/// One with an authored position goes to that place there.
 ///
 /// The software route is the one under test: there the overlay works the
 /// picture's rectangle out itself, where the native route reads it from the
@@ -14,6 +15,8 @@ import XCTest
 @MainActor
 final class AetherSubtitleOverlayFillLayoutTests: XCTestCase {
     private static let longLine = "The quick brown fox jumps over the lazy dog near the river bank"
+    /// The fixture's own shape, so the picture covers the whole surface.
+    private static let wide = CGSize(width: 600, height: 337)
 
     /// The fixture filling a tall surface loses its left and right.
     func testFillKeepsALongLineInsideASurfaceNarrowerThanThePicture() async throws {
@@ -56,6 +59,76 @@ final class AetherSubtitleOverlayFillLayoutTests: XCTestCase {
         XCTAssertGreaterThan(two.text.height, one.text.height * 1.8, "the second cue adds a line above the first")
     }
 
+    /// A cue that names its own place is drawn there.
+    func testAnAuthoredLineIsDrawnAtItsPlace() async throws {
+        let drawn = try await drawnSubtitle("SIGN", cueSettings: "line:10%", surface: Self.wide, gravity: .resizeAspect)
+        XCTAssertLessThan(drawn.text.maxY, Self.wide.height / 3, "the line sits near the top")
+        XCTAssertEqual(drawn.text.midX, Self.wide.width / 2, accuracy: 10, "the line is centred")
+    }
+
+    /// The side a cue is aligned to is the side it starts from.
+    func testAnAuthoredLineStartsAtTheSideItIsAlignedTo() async throws {
+        let left = try await drawnSubtitle("LEFT", cueSettings: "line:10% position:10% align:start",
+                                           surface: Self.wide, gravity: .resizeAspect)
+        XCTAssertEqual(left.text.minX, Self.wide.width * 0.1, accuracy: 10)
+        let right = try await drawnSubtitle("RIGHT", cueSettings: "line:10% position:90% align:end",
+                                            surface: Self.wide, gravity: .resizeAspect)
+        XCTAssertEqual(right.text.maxX, Self.wide.width * 0.9, accuracy: 10)
+    }
+
+    /// In Fill, its place is measured on the part of the picture on screen.
+    func testFillKeepsAnAuthoredLineOnTheScreen() async throws {
+        let surface = CGSize(width: 300, height: 600)
+        let drawn = try await drawnSubtitle("SIGN", cueSettings: "line:10% position:10% align:start",
+                                            surface: surface, gravity: .resizeAspectFill)
+        XCTAssertEqual(drawn.text.minX, surface.width * 0.1, accuracy: 20, "the line starts inside the surface")
+        XCTAssertLessThan(drawn.text.maxY, surface.height / 3, "the line sits near the top")
+    }
+
+    /// A long line wraps at the picture's side instead of running over it.
+    func testALongAuthoredLineWrapsInsideThePicture() async throws {
+        let one = try await drawnSubtitle("SIGN", cueSettings: "line:10%", surface: Self.wide, gravity: .resizeAspect)
+        let long = try await drawnSubtitle(Self.longLine, cueSettings: "line:10% position:50% align:start",
+                                           surface: Self.wide, gravity: .resizeAspect)
+        XCTAssertGreaterThan(long.text.height, one.text.height * 1.8, "the line takes more than one row")
+        XCTAssertGreaterThanOrEqual(long.text.minX, Self.wide.width / 2 - 10)
+        XCTAssertLessThan(long.text.maxX, Self.wide.width - 1, "no letter is cut at the picture's side")
+    }
+
+    /// A line that starts close to a side wraps in the room left there.
+    func testAnAuthoredLineNearTheSideStaysOnThePicture() async throws {
+        let words = "WIDE WORD SIGN"
+        let one = try await drawnSubtitle(words, cueSettings: "line:10%", surface: Self.wide, gravity: .resizeAspect)
+        XCTAssertGreaterThan(one.text.width, Self.wide.width * 0.12, "one row is wider than the room at the side")
+        let drawn = try await drawnSubtitle(words, cueSettings: "line:10% position:88% align:start",
+                                            surface: Self.wide, gravity: .resizeAspect)
+        XCTAssertEqual(drawn.text.minX, Self.wide.width * 0.88, accuracy: 10)
+        XCTAssertGreaterThan(drawn.text.height, one.text.height * 1.8, "the line takes more than one row")
+        XCTAssertLessThan(drawn.text.maxX, Self.wide.width - 1, "no letter is cut at the picture's side")
+    }
+
+    /// Two tracks would cover each other if one kept its authored position.
+    func testAnAuthoredLineKeepsClearOfASecondTrack() async throws {
+        let one = try await drawnSubtitle("FIRST", surface: Self.wide, gravity: .resizeAspect)
+        let two = try await drawnSubtitle("FIRST", cueSettings: "line:84%", secondary: "SECOND",
+                                          surface: Self.wide, gravity: .resizeAspect)
+        XCTAssertEqual(two.text.maxY, one.text.maxY, accuracy: 2, "the first line is in its usual place")
+        XCTAssertGreaterThan(two.text.height, one.text.height * 1.8, "the second line is above it")
+    }
+
+    /// There, lines of one track that name different places are not drawn over
+    /// each other, also when the viewer moved subtitles to the top. The second
+    /// track's own line is blank.
+    func testLinesOfOneTrackStackNextToASecondTrack() async throws {
+        let one = try await drawnSubtitle("DIALOGUE", surface: Self.wide, gravity: .resizeAspect)
+        for (settings, position) in [("line:10%", SubtitlePositionPreset.bottom), ("line:0", .top)] {
+            let two = try await drawnSubtitle("STREET SIGN", cueSettings: settings, bottomLine: "DIALOGUE", secondary: " ",
+                                              position: position, surface: Self.wide, gravity: .resizeAspect)
+            XCTAssertGreaterThan(two.text.height, one.text.height * 1.8, "one line is above the other, \(position)")
+            XCTAssertLessThan(two.text.height, one.text.height * 4, "both are in the track's place, \(position)")
+        }
+    }
+
     private func assertFillKeepsTheLineAboveTheBottom(live: Bool) async throws {
         let surface = CGSize(width: 600, height: 200)
         let drawn = try await drawnSubtitle("SUBTITLE LINE", live: live, surface: surface, gravity: .resizeAspectFill)
@@ -69,10 +142,16 @@ final class AetherSubtitleOverlayFillLayoutTests: XCTestCase {
     /// lines over it as cues on screen at the same time, and returns the
     /// picture's size with where their text was drawn, in the surface's
     /// points. The cues come from a sidecar, or are handed to the overlay as
-    /// live cues.
+    /// live cues. `cueSettings` are WebVTT cue settings for sidecar cues,
+    /// `bottomLine` a further cue that asks for the bottom, `secondary` a line
+    /// of a second track, and `position` the viewer's setting.
     private func drawnSubtitle(
         _ lines: String...,
         live: Bool = false,
+        cueSettings: String = "",
+        bottomLine: String? = nil,
+        secondary: String? = nil,
+        position: SubtitlePositionPreset = SubtitleAppearance.default.position,
         surface: CGSize,
         gravity: AVLayerVideoGravity
     ) async throws -> (pictureSize: CGSize, text: CGRect) {
@@ -80,10 +159,12 @@ final class AetherSubtitleOverlayFillLayoutTests: XCTestCase {
         defer { controller.stop() }
         let engine = controller.engine
         let liveCues = LiveCues()
+        var appearance = SubtitleAppearance.default
+        appearance.position = position
 
         let window = try makeTestWindow(frame: CGRect(origin: .zero, size: surface))
         window.rootViewController = UIHostingController(
-            rootView: SurfaceWithSubtitles(controller: controller, liveCues: liveCues).ignoresSafeArea()
+            rootView: SurfaceWithSubtitles(controller: controller, liveCues: liveCues, appearance: appearance).ignoresSafeArea()
         )
         window.isHidden = false
         defer { window.isHidden = true; window.rootViewController = nil }
@@ -102,13 +183,15 @@ final class AetherSubtitleOverlayFillLayoutTests: XCTestCase {
 
         // The cue arrives after the picture's size is known, so the overlay
         // lays it out with that size in hand.
-        let sidecar = FileManager.default.temporaryDirectory.appendingPathComponent("fill-\(UUID().uuidString).srt")
+        let sidecar = FileManager.default.temporaryDirectory.appendingPathComponent("fill-\(UUID().uuidString).vtt")
         defer { try? FileManager.default.removeItem(at: sidecar) }
         if live {
             liveCues.cues = lines.map { LiveSubtitleCue(text: $0, startMs: 0, endMs: 10_000) }
         } else {
-            let srt = lines.enumerated().map { "\($0.offset + 1)\n00:00:00,000 --> 00:00:10,000\n\($0.element)\n\n" }.joined()
-            try srt.write(to: sidecar, atomically: true, encoding: .utf8)
+            liveCues.secondary = secondary.map { [LiveSubtitleCue(text: $0, startMs: 0, endMs: 10_000)] } ?? []
+            let cues = (lines.map { ($0, cueSettings) } + (bottomLine.map { [($0, "line:-1")] } ?? []))
+                .map { "00:00:00.000 --> 00:00:10.000 \($0.1)\n\($0.0)\n\n" }.joined()
+            try "WEBVTT\n\n\(cues)".write(to: sidecar, atomically: true, encoding: .utf8)
             let appID = SubtitleTrackIdSpace.makeSidecarTrackId(urlIndex: 3)
             controller.addExternalSubtitleTrack(ExternalSubtitleTrack(url: sidecar), appTrackID: appID)
             controller.selectSubtitleTrack(id: appID)
@@ -164,12 +247,14 @@ final class AetherSubtitleOverlayFillLayoutTests: XCTestCase {
 @Observable
 private final class LiveCues {
     var cues: [LiveSubtitleCue] = []
+    var secondary: [LiveSubtitleCue] = []
 }
 
 /// The player's surface under its subtitle overlay.
 private struct SurfaceWithSubtitles: View {
     let controller: AetherPlaybackController
     let liveCues: LiveCues
+    let appearance: SubtitleAppearance
 
     var body: some View {
         ZStack {
@@ -184,8 +269,8 @@ private struct SurfaceWithSubtitles: View {
                 primaryUsesMovieTimeline: true,
                 secondaryUsesMovieTimeline: true,
                 livePrimaryCues: liveCues.cues,
-                liveSecondaryCues: [],
-                appearance: .default,
+                liveSecondaryCues: liveCues.secondary,
+                appearance: appearance,
                 subtitleSyncMs: 0
             )
         }
