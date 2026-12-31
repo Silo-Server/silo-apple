@@ -1155,12 +1155,6 @@ struct TVLiveTVGuideView: View {
             .buttonStyle(.siloFlat)
             .focused(focus, equals: .card(card.id))
             .contextMenu {
-                Button {
-                    watch(card.channel)
-                } label: {
-                    Label(AppLanguage.string(.tvMenuWatch, locale: locale),
-                          systemImage: card.state == .nothingOn ? "clock" : "play.fill")
-                }
                 if let block = card.block {
                     Button {
                         selection = LiveTVProgramSelection(channel: card.channel, block: block)
