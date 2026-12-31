@@ -11,10 +11,12 @@ struct TVSubtitleSettingsPane: View {
     let presentResetConfirmation: () -> Void
 
     @Environment(\.locale) private var locale
-    /// The viewer closed the language list without choosing. The row steps
-    /// through its choices, so its next press goes on to Off instead of asking
-    /// again, which would leave no way to reach it.
-    @State private var declinedLanguage = false
+    /// The last press for Always on didn't lead to it: the viewer closed the
+    /// language list, or the language couldn't be read or saved. The row steps
+    /// through its choices, so its next press goes on to Off instead of trying
+    /// the same again, which would leave no way to reach it.
+    @State private var declinedAlwaysOn = false
+    @State private var isChoosingAlwaysOn = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -52,9 +54,9 @@ struct TVSubtitleSettingsPane: View {
         TVSettingsSegmentedCycleRow(
             title: .settingsControlBehavior,
             options: subtitleModeOptions,
-            selection: SubtitleMode(rawValue: viewModel.prefs.subtitleMode) ?? .auto
+            selection: shownMode
         ) { mode in
-            Task { await chooseMode(mode) }
+            Task { mode == .always ? await chooseAlwaysOn() : await viewModel.prefs.setSubtitleMode(mode.rawValue) }
         }
         .focused(detailFocus, equals: .subtitleBehavior)
         .disabled(tracksDisabled)
@@ -102,20 +104,30 @@ struct TVSubtitleSettingsPane: View {
         }
     }
 
-    private func chooseMode(_ mode: SubtitleMode) async {
-        let declined = declinedLanguage
-        declinedLanguage = false
-        guard await viewModel.prefs.chooseSubtitleMode(mode) else { return }
+    private var shownMode: SubtitleMode { SubtitleMode(rawValue: viewModel.prefs.subtitleMode) ?? .auto }
+
+    private func chooseAlwaysOn() async {
+        // A second press while the first still reads the language is the same.
+        guard !isChoosingAlwaysOn else { return }
+        isChoosingAlwaysOn = true
+        defer { isChoosingAlwaysOn = false }
+
+        let declined = declinedAlwaysOn
+        declinedAlwaysOn = false
+        let asks = await viewModel.prefs.chooseSubtitleMode(.always)
+        // The viewer may have moved on while the language was read.
+        guard shownMode == .auto, detailFocus.wrappedValue == .subtitleBehavior else { return }
         guard !declined else {
             await viewModel.prefs.setSubtitleMode(SubtitleMode.off.rawValue)
             return
         }
-        declinedLanguage = true
+        declinedAlwaysOn = true
+        guard asks else { return }
         presentPicker(TVSettingsPickerRequest(
             title: .settingsSubtitlesChooseLanguageTitle,
             options: viewModel.subtitleLanguageOptions.map { .init(id: $0.code, label: .verbatim($0.label)) },
             selection: Binding(get: { "" }, set: { code in
-                declinedLanguage = false
+                declinedAlwaysOn = false
                 Task { await viewModel.prefs.setAlwaysOn(language: code) }
             })
         ))

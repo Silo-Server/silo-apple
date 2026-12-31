@@ -1359,6 +1359,67 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         XCTAssertEqual(editor.saveState, .saved)
     }
 
+    /// The language is still being sent when Always on is chosen, and then
+    /// fails. Always on must not be saved without it.
+    func testAlwaysOnTakesALanguageStillBeingSentAlong() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+        transport.setWriteFailure(.transport(description: "offline"), for: .playbackSubtitleLanguage)
+        await transport.writeGate.block(.string("nl"))
+        let language = Task { await editor.setSubtitleLanguage("nl") }
+        await transport.writeGate.waitUntilEntered(.string("nl"))
+
+        let asks = await editor.chooseSubtitleMode(.always)
+        XCTAssertFalse(asks)
+        await transport.writeGate.release(.string("nl"))
+        await language.value
+        XCTAssertFalse(transport.writes().contains { $0.key == .playbackSubtitleMode })
+        XCTAssertEqual(transport.alwaysOnLanguages(), ["nl"])
+        XCTAssertEqual(editor.subtitleMode, "always")
+        XCTAssertFalse(editor.hasHeldChanges)
+    }
+
+    /// The server saved the pair but its answer was lost. The read that follows
+    /// shows both, so nothing older is kept to undo it.
+    func testAPairWhoseAnswerWasLostCountsAsSaved() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+        transport.failWritesWith = .transport(description: "offline")
+        await editor.setSubtitleMode("off")
+        XCTAssertTrue(editor.hasHeldChanges)
+        transport.failWritesWith = nil
+
+        transport.failAlwaysOnWith = .transport(description: "lost")
+        transport.duringAlwaysOn = {
+            transport.effective = Self.subtitleRows(language: .string("nl"), mode: "always")
+        }
+        await editor.setAlwaysOn(language: "nl")
+        XCTAssertFalse(editor.hasHeldChanges)
+        XCTAssertEqual(editor.subtitleLanguage, "nl")
+        XCTAssertEqual(editor.subtitleMode, "always")
+        XCTAssertEqual(editor.saveState, .saved)
+    }
+
+    func testThePairFinishesAnEarlierDeviceCleanup() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+        transport.failDeviceDeletesWith = .transport(description: "offline")
+        await editor.setSubtitleMode("off")
+        XCTAssertTrue(editor.hasHeldChanges)
+
+        transport.failDeviceDeletesWith = nil
+        transport.effective = Self.subtitleRows(language: .string("nl"), mode: "always")
+        await editor.setAlwaysOn(language: "nl")
+        XCTAssertFalse(editor.hasHeldChanges)
+        XCTAssertEqual(editor.saveState, .saved)
+    }
+
     func testAlwaysOnAndItsLanguageAreSavedTogether() async throws {
         let transport = FakeProfileSettingsTransport()
         transport.effective = Self.subtitleRows(language: .null, mode: "auto")

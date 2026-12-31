@@ -498,14 +498,14 @@ final class ProfilePrefsEditor {
                 return false
             }
         }
-        // A chosen language still waiting for a retry goes along with the mode.
-        if let held = heldSubtitleEditorValues[subtitleIdentity(ProfileSettingKeys.subtitleLanguage)],
-           held != PlaybackPrefSentinel.none {
-            await setAlwaysOn(language: held)
-            return false
-        }
         guard subtitleLanguage != PlaybackPrefSentinel.none else { return true }
-        await setSubtitleMode(mode.rawValue)
+        if subtitleLanguage == serverValues.subtitleLanguage {
+            await setSubtitleMode(mode.rawValue)
+        } else {
+            // A chosen language not saved yet goes along with the mode, which
+            // would otherwise be saved alone if the language then fails.
+            await setAlwaysOn(language: subtitleLanguage)
+        }
         return false
     }
 
@@ -737,10 +737,27 @@ final class ProfilePrefsEditor {
                     let owed = pendingSubtitleEditorValues
                     isSendingAlwaysOn = true
                     defer { isSendingAlwaysOn = false }
+                    var failure: Error?
                     do {
                         try await writer.writeAlwaysOnSubtitles(
                             language: alwaysOn.language, profileId: alwaysOn.profileId, requestIdentity: alwaysOn.owner
                         )
+                    } catch {
+                        failure = error
+                        if mode == subtitleIdentity(mode.key) {
+                            // Its answer may have been lost after it applied.
+                            await refreshSubtitleResolutionAfterWrite()
+                            if mode == subtitleIdentity(mode.key),
+                               serverValues.subtitleLanguage == alwaysOn.language,
+                               serverValues.subtitleMode == SubtitleMode.always.rawValue {
+                                failure = nil
+                            }
+                        }
+                    }
+                    if let failure {
+                        failures[mode] = failure
+                        failedAlwaysOn = mode
+                    } else {
                         for identity in [language, mode] {
                             failures.removeValue(forKey: identity)
                             if pendingSubtitleEditorValues[identity] == owed[identity] {
@@ -748,11 +765,6 @@ final class ProfilePrefsEditor {
                             }
                         }
                         adoptAlwaysOn([(language, alwaysOn.language), (mode, SubtitleMode.always.rawValue)])
-                    } catch {
-                        failures[mode] = error
-                        failedAlwaysOn = mode
-                        // Its answer may have been lost after it applied.
-                        if mode == subtitleIdentity(mode.key) { await refreshSubtitleResolutionAfterWrite() }
                     }
                 }
             }
@@ -789,6 +801,7 @@ final class ProfilePrefsEditor {
     private func adoptAlwaysOn(_ pair: [(identity: SubtitleWriteIdentity, value: String)]) {
         for (identity, value) in pair {
             heldSubtitleEditorValues.removeValue(forKey: identity)
+            heldDeviceClears.remove(identity)
             pendingDeviceClears.insert(identity)
             guard identity == subtitleIdentity(identity.key) else { continue }
             recordServerValue(for: identity.key, value: value)
