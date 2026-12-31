@@ -2331,26 +2331,33 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         }
     }
 
-    /// Opening Subtitles on iPhone cancels the overview's task while it reads.
+    /// Two reads at once could show the older answer. Opening Subtitles on
+    /// iPhone cancels the overview's read; elsewhere that one finishes.
     func testOpeningSubtitlesWaitsForTheReadAlreadyRunning() async {
-        let transport = FakeProfileSettingsTransport()
-        transport.effective = Self.subtitleRows(language: .string("nl"), mode: "off")
-        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
-        var overview: Task<Void, Never>?
-        var subtitles: Task<Void, Never>?
-        transport.duringNextRead = {
-            overview?.cancel()
-            // An answer that a second read would get, and the first can't.
-            transport.effective = Self.subtitleRows(language: .string("nl"), mode: "auto")
-            subtitles = Task { await editor.loadIfNeeded() }
-            for _ in 0..<20 { await Task.yield() }
+        for cancelled in [false, true] {
+            let transport = FakeProfileSettingsTransport()
+            transport.failsCancelledReads = true
+            transport.effective = Self.subtitleRows(language: .string("nl"), mode: "off")
+            let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+            var overview: Task<Void, Never>?
+            var subtitles: Task<Void, Never>?
+            var readsMeanwhile = 0
+            transport.duringNextRead = {
+                // An answer only a second read gets.
+                transport.effective = Self.subtitleRows(language: .string("nl"), mode: "auto")
+                let reads = transport.effectiveCalls().count
+                subtitles = Task { await editor.loadIfNeeded() }
+                for _ in 0..<20 { await Task.yield() }
+                readsMeanwhile = transport.effectiveCalls().count - reads
+                if cancelled { overview?.cancel() }
+            }
+            overview = Task { await editor.load() }
+            await overview?.value
+            await subtitles?.value
+            XCTAssertEqual(readsMeanwhile, 0)
+            XCTAssertEqual(editor.subtitleMode, cancelled ? "auto" : "off")
+            XCTAssertEqual(editor.usesSubtitleLanguage, cancelled)
         }
-        overview = Task { await editor.load() }
-        await overview?.value
-        await subtitles?.value
-        XCTAssertEqual(transport.effectiveCalls().filter { $0 == ProfileSettingKeys.all }.count, 1)
-        XCTAssertEqual(editor.subtitleMode, "off")
-        XCTAssertFalse(editor.usesSubtitleLanguage)
     }
 
     /// Reopening while the cleanup runs must not change what a refusal goes back to.
@@ -3103,6 +3110,7 @@ final class FakeProfileSettingsTransport: ProfileSettingsTransport, @unchecked S
     var failWritesByKey: [SettingKey: SettingsAPIError] = [:]
     var writeDelays: [SettingJSONValue: Duration] = [:]
     var effectiveDelay: Duration?
+    var failsCancelledReads = false
     let writeGate = ProfileSettingsWriteGate()
     let deleteGate = ProfileSettingsWriteGate()
 
@@ -3171,6 +3179,7 @@ final class FakeProfileSettingsTransport: ProfileSettingsTransport, @unchecked S
         let during = duringNextRead
         duringNextRead = nil
         await during?()
+        if failsCancelledReads { try Task.checkCancellation() }
         if let delay { try? await Task.sleep(for: delay) }
         if let failure { throw failure }
         if let failReadsOf, keys.contains(failReadsOf) { throw SettingsAPIError.transport(description: "offline") }

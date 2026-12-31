@@ -306,48 +306,53 @@ final class ProfilePrefsEditor {
 
     // MARK: - Load
 
-    /// Opening Subtitles before the overview's `load()` ends waits for that one.
-    /// Two reads at once could finish out of order and show the older answer.
+    /// Opening Subtitles on iPhone cancels the overview's `load()`, which
+    /// would leave its controls unread. On iPad and Mac that one keeps running.
+    /// This waits for it to end, because two reads at once could finish out of
+    /// order and show the older answer.
     @MainActor
     func loadIfNeeded() async {
-        await latestLoad?.value
-        if !isLoaded { await load() }
+        var ended: Task<Void, Never>?
+        while let running = latestLoad, running != ended {
+            await running.value
+            ended = running
+        }
+        if !isLoaded, !Task.isCancelled { await load() }
     }
 
-    /// Read the profile preferences from the effective endpoint. Opening
-    /// Subtitles on iPhone cancels the overview's task, which must not stop
-    /// the read and leave the controls unread.
+    /// Read the profile preferences from the effective endpoint.
     @MainActor
     func load() async {
-        let read = Task { await readPreferences() }
-        latestLoad = read
-        await read.value
-    }
-
-    @MainActor
-    private func readPreferences() async {
         let owner = boundOwner
         let profileId = boundProfileId
         let generations = editGenerations
         let settlesPair = hasUnconfirmedAlwaysOn
-        do {
-            let (preferences, byKey) = try await writer.load()
-            // Another profile opened meanwhile, with a read of its own.
-            guard boundOwner == owner, boundProfileId == profileId else { return }
-            serverUpgradeRequired = false
-            adoptSubtitleFallbackOffer(preferences)
-            isLoaded = preferences.offersSubtitleFallbackLanguage != nil
-            apply(preferences, editedSince: generations)
-            showHeldValues()
-            resolvedSources = byKey.compactMapValues { $0.source }
-            hasEffectiveValues = true
-            if settlesPair { unconfirmedAlwaysOn = nil }
-            adoptLanguageSuggestions(from: byKey)
-        } catch SettingsAPIError.serverUpgradeRequired where boundOwner == owner && boundProfileId == profileId {
-            serverUpgradeRequired = true
-        } catch {
-            // Offline or transient: leave whatever is on screen rather than
-            // snapping every control back to a default the profile never chose.
+        let read = Task {
+            do {
+                let (preferences, byKey) = try await writer.load()
+                // Another profile opened meanwhile, with a read of its own.
+                guard boundOwner == owner, boundProfileId == profileId else { return }
+                serverUpgradeRequired = false
+                adoptSubtitleFallbackOffer(preferences)
+                isLoaded = preferences.offersSubtitleFallbackLanguage != nil
+                apply(preferences, editedSince: generations)
+                showHeldValues()
+                resolvedSources = byKey.compactMapValues { $0.source }
+                hasEffectiveValues = true
+                if settlesPair { unconfirmedAlwaysOn = nil }
+                adoptLanguageSuggestions(from: byKey)
+            } catch SettingsAPIError.serverUpgradeRequired where boundOwner == owner && boundProfileId == profileId {
+                serverUpgradeRequired = true
+            } catch {
+                // Offline or transient: leave whatever is on screen rather than
+                // snapping every control back to a default the profile never chose.
+            }
+        }
+        latestLoad = read
+        await withTaskCancellationHandler {
+            await read.value
+        } onCancel: {
+            read.cancel()
         }
     }
 
