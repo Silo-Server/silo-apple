@@ -1617,6 +1617,26 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         XCTAssertEqual(editor.saveState, .saved)
     }
 
+    /// Another profile's read says nothing about the pair that was lost.
+    func testAnotherProfilesReadDoesNotSettleALostPair() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        editor.bindProfile(id: "a")
+        await editor.load()
+        transport.failAlwaysOnWith = .transport(description: "lost")
+        transport.failReadsWith = .transport(description: "offline")
+        await editor.setAlwaysOn(language: "nl")
+
+        transport.failReadsWith = nil
+        editor.bindProfile(id: "b")
+        await editor.load()
+        editor.bindProfile(id: "a")
+        transport.effective = Self.subtitleRows(language: .string("nl"), mode: "off")
+        await editor.setSubtitleMode("off")
+        XCTAssertEqual(editor.subtitleLanguage, "nl")
+    }
+
     func testAModeChosenAfterALostPairShowsItsLanguage() async throws {
         let transport = FakeProfileSettingsTransport()
         transport.effective = Self.subtitleRows(language: .null, mode: "auto")

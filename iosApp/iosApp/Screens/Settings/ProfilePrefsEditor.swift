@@ -206,6 +206,11 @@ final class ProfilePrefsEditor {
     /// The mode's identity when neither the pair's answer nor the read after it
     /// arrived. The pair may have been saved, so the next save reads again.
     private var unconfirmedAlwaysOn: SubtitleWriteIdentity?
+    /// Only a read that starts while this is true can settle it: an older one
+    /// may predate the pair, and another profile's says nothing about it.
+    private var hasUnconfirmedAlwaysOn: Bool {
+        unconfirmedAlwaysOn == subtitleIdentity(ProfileSettingKeys.subtitleMode)
+    }
     /// The pair can wait behind another save, so ``setAlwaysOn(language:)``
     /// may return before it is sent.
     var isSavingAlwaysOn: Bool { pendingAlwaysOn != nil || sendingAlwaysOn != nil }
@@ -273,6 +278,7 @@ final class ProfilePrefsEditor {
         let owner = boundOwner
         let profileId = boundProfileId
         let generations = editGenerations
+        let settlesPair = hasUnconfirmedAlwaysOn
         do {
             let (preferences, byKey) = try await writer.load()
             // Another profile opened meanwhile, with a read of its own.
@@ -282,7 +288,7 @@ final class ProfilePrefsEditor {
             showHeldValues()
             resolvedSources = byKey.compactMapValues { $0.source }
             hasEffectiveValues = true
-            unconfirmedAlwaysOn = nil
+            if settlesPair { unconfirmedAlwaysOn = nil }
             adoptLanguageSuggestions(from: byKey)
         } catch SettingsAPIError.serverUpgradeRequired where boundOwner == owner && boundProfileId == profileId {
             serverUpgradeRequired = true
@@ -818,8 +824,7 @@ final class ProfilePrefsEditor {
                 }
             }
 
-            if failures.isEmpty,
-               needsEffectiveRefresh || unconfirmedAlwaysOn == subtitleIdentity(ProfileSettingKeys.subtitleMode) {
+            if failures.isEmpty, needsEffectiveRefresh || hasUnconfirmedAlwaysOn {
                 needsEffectiveRefresh = false
                 await refreshSubtitleResolutionAfterWrite()
                 // An edit made while the effective read was suspended queued
@@ -964,6 +969,7 @@ final class ProfilePrefsEditor {
         let owner = boundOwner
         let profileId = boundProfileId
         let generations = editGenerations
+        let settlesPair = hasUnconfirmedAlwaysOn
         do {
             let (preferences, byKey) = try await writer.load()
             guard boundOwner == owner, boundProfileId == profileId else { return [:] }
@@ -973,7 +979,7 @@ final class ProfilePrefsEditor {
                 resolvedSources[key] = byKey[key]?.source
             }
             hasEffectiveValues = true
-            unconfirmedAlwaysOn = nil
+            if settlesPair { unconfirmedAlwaysOn = nil }
             showHeldValues()
             adoptLanguageSuggestions(from: byKey)
             return byKey
