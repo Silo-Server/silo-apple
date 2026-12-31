@@ -348,6 +348,8 @@ extension WatchDetail {
         effectiveSubtitleLanguage = subtitlePrefs?.language
         effectiveSubtitleMode = subtitlePrefs?.mode
         effectiveShowForcedSubtitles = subtitlePrefs?.showForced
-        effectiveSubtitleTrackSignature = subtitlePrefs?.signature
+        effectiveSubtitleTrackSignature = manifest.isServerPreparedFile
+            ? OfflinePreparedTrackInventory.signature(subtitlePrefs?.signature)
+            : subtitlePrefs?.signature
     }
 }

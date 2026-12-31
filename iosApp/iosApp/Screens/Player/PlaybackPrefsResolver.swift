@@ -179,8 +179,9 @@ struct SubtitleAutoResolver {
             return .select(match)
         }
 
-        guard let rawLang = inputs.preferredLanguage else {
-            // No language preference recorded anywhere. `always` has no
+        guard let rawLang = inputs.preferredLanguage, rawLang.lowercased() != "und" else {
+            // No language preference recorded anywhere: picking an untagged
+            // track can save `und`, which names none. `always` has no
             // language to choose by, so it shows nothing, as on web: not
             // `.noChange`, which would start the file's default track.
             return mode == .always ? .disable : .noChange
@@ -296,7 +297,7 @@ struct SubtitleAutoResolver {
         // A commentary transcribes the commentary, not the film, so the
         // remembered track's role outranks every trait it shares with another.
         let sigCommentary = titleIndicatesCommentary(sig.label)
-        var best: (track: PlayerTrack, rank: (Int, Int))?
+        var best: (track: PlayerTrack, rank: (Int, Int, Int))?
         for track in tracks {
             // A track in another known language can't be the remembered one,
             // whatever its title or flags share with it.
@@ -328,7 +329,7 @@ struct SubtitleAutoResolver {
                 score += 2
                 strongSignal = true
             }
-            let rank = (titleIndicatesCommentary(track.title) == sigCommentary ? 1 : 0, score)
+            let rank = (titleIndicatesCommentary(track.title) == sigCommentary ? 1 : 0, score, sharesSource(sig, track) ? 1 : 0)
             if strongSignal, best.map({ rank > $0.rank }) ?? true {
                 best = (track, rank)
             }
@@ -344,9 +345,11 @@ struct SubtitleAutoResolver {
     }
 
     /// Whether a title is missing or made up from the codec: the server calls
-    /// an untitled track "SUBRIP", the engine "Track 2 (srt)" or "UND (srt)".
-    private static func namesOnlyFormat(_ title: String?, codec: String?) -> Bool {
+    /// an untitled track "SUBRIP", the engine "Track 2 (srt)", "UND (srt)" or
+    /// "External 1".
+    static func namesOnlyFormat(_ title: String?, codec: String?) -> Bool {
         guard let title = PlayerTrack.normalizedText(title) else { return true }
+        if title.wholeMatch(of: #/External \d+/#) != nil { return true }
         let format = title.wholeMatch(of: #/(?:Track \d+|UND) \((.+)\)/#).map { String($0.1) } ?? title
         return normalizedCodec(format) == normalizedCodec(codec)
     }
@@ -355,33 +358,28 @@ struct SubtitleAutoResolver {
         ApplePlaybackV3Capabilities.normalizedSubtitleCodec(codec ?? "")
     }
 
-    /// The remembered track when `isUnnamed`: an untagged track sharing every
-    /// other trait, an untitled one first. A title may differ, but not name a
-    /// commentary.
+    /// This app saves a downloaded subtitle as external, others as downloaded.
+    private static func sharesSource(_ sig: SubtitleTrackSignature, _ track: PlayerTrack) -> Bool {
+        let source = sig.source ?? "embedded"
+        return source == "downloaded" ? track.isDownloaded : track.isExternal == (source == "external")
+    }
+
+    /// The remembered track when `isUnnamed`: an untagged one sharing every
+    /// other trait, by the same made-up title first, then any untitled one. As
+    /// on web, a pick saved with no title at all also accepts a titled track,
+    /// though not a commentary.
     private static func unnamedMatch(_ sig: SubtitleTrackSignature, in tracks: [PlayerTrack]) -> PlayerTrack? {
         let codec = normalizedCodec(sig.codec)
         guard !codec.isEmpty else { return nil }
-        let candidates = tracks.filter {
+        let matches = tracks.filter {
             TrackSelectionPersistence.taggedLanguage($0.lang) == nil && !titleIndicatesCommentary($0.title)
+                && normalizedCodec($0.codec) == codec && sharesSource(sig, $0)
                 && sig.forced == $0.isForced && sig.hearingImpaired == $0.isHearingImpaired
         }
-        // This app saves a downloaded subtitle as external, others as downloaded.
-        let source = sig.source ?? "embedded"
-        let matches = candidates.filter {
-            normalizedCodec($0.codec) == codec
-                && (source == "downloaded" ? $0.isDownloaded : $0.isExternal == (source == "external"))
-        }
-        if let match = matches.first(where: { namesOnlyFormat($0.title, codec: $0.codec) }) ?? matches.first {
-            return match
-        }
-        // A prepared download carries an embedded track as MP4 text or as a
-        // sidecar file.
-        guard source == "embedded" else { return nil }
-        let converted = candidates.filter {
-            let trackCodec = normalizedCodec($0.codec)
-            return trackCodec == codec || trackCodec == "mov_text" && ["subrip", "webvtt", "text"].contains(codec)
-        }
-        return converted.count == 1 ? converted[0] : nil
+        let label = PlayerTrack.normalizedText(sig.label)
+        return matches.first { PlayerTrack.normalizedText($0.title) == label }
+            ?? matches.first { namesOnlyFormat($0.title, codec: $0.codec) }
+            ?? (label == nil ? matches.first : nil)
     }
 
     /// Pick the best language-matched track. Prefers non-forced

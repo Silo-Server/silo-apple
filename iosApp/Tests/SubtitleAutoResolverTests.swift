@@ -472,6 +472,10 @@ final class SubtitleAutoResolverTests: XCTestCase {
                 preferredLanguage: nil, mode: .always, showForced: showForced, tracks: tracks, audioLanguage: "ko"
             )), .disable)
         }
+        // Picking an untagged track can save its `und` as the language.
+        XCTAssertEqual(SubtitleAutoResolver.resolve(inputs(
+            preferredLanguage: "und", mode: .always, showForced: true, tracks: tracks, audioLanguage: "ko"
+        )), .disable)
         // Auto still leaves the choice to the file.
         XCTAssertEqual(SubtitleAutoResolver.resolve(inputs(
             preferredLanguage: nil, mode: .auto, showForced: true, tracks: tracks, audioLanguage: "ko"
@@ -552,17 +556,47 @@ final class SubtitleAutoResolverTests: XCTestCase {
     func testAnUnnamedSavedTrackIsFoundInAPreparedDownload() {
         let english = track(id: 1, lang: "en", codec: "mov_text")
         let text = track(id: 2, lang: nil, codec: "mov_text")
-        let sidecar = track(id: 3, lang: nil, codec: "ass", external: true)
-        func resolve(_ codec: String, _ tracks: [PlayerTrack]) -> SubtitleAutoSelection {
+        let ass = track(id: 3, lang: nil, title: "External 1", codec: "ass", external: true)
+        let pgs = track(id: 4, lang: nil, title: "External 2", codec: "pgssub", external: true)
+        for (codec, expected) in [("subrip", text), ("ass", ass), ("ssa", ass), ("hdmv_pgs_subtitle", pgs)] {
+            let saved = SubtitleTrackSignature(source: "embedded", codec: codec, label: codec.uppercased())
+            func resolve(_ signature: SubtitleTrackSignature?) -> SubtitleAutoSelection {
+                SubtitleAutoResolver.resolve(inputs(
+                    preferredLanguage: nil, mode: .always, showForced: false, tracks: [english, text, ass, pgs],
+                    audioLanguage: "ko", signature: signature
+                ))
+            }
+            XCTAssertEqual(resolve(OfflinePreparedTrackInventory.signature(saved)), .select(expected), codec)
+            // In any other file, those are different tracks.
+            XCTAssertEqual(resolve(saved), .disable, codec)
+        }
+    }
+
+    func testASavedUntitledTrackIsNotATitledOne() {
+        let second = track(id: 2, lang: nil, title: "Track 2 (srt)", codec: "srt")
+        let fourth = track(id: 4, lang: nil, title: "Track 4 (srt)", codec: "srt")
+        let signs = track(id: 3, lang: nil, title: "Signs & Songs", codec: "srt")
+        func resolve(_ label: String, _ tracks: [PlayerTrack]) -> SubtitleAutoSelection {
             SubtitleAutoResolver.resolve(inputs(
                 preferredLanguage: nil, mode: .always, showForced: false, tracks: tracks, audioLanguage: "ko",
-                signature: SubtitleTrackSignature(source: "embedded", codec: codec, label: codec.uppercased())
+                signature: SubtitleTrackSignature(source: "embedded", codec: "srt", label: label)
             ))
         }
-        XCTAssertEqual(resolve("subrip", [english, text, sidecar]), .select(text))
-        XCTAssertEqual(resolve("ass", [english, text, sidecar]), .select(sidecar))
-        XCTAssertEqual(resolve("subrip", [text, track(id: 4, lang: nil, codec: "mov_text")]), .disable,
-                       "either could be the saved track")
+        XCTAssertEqual(resolve("Track 4 (srt)", [second, signs, fourth]), .select(fourth))
+        XCTAssertEqual(resolve("SUBRIP", [signs, fourth]), .select(fourth))
+        XCTAssertEqual(resolve("SUBRIP", [signs]), .disable)
+    }
+
+    func testTheSavedSourceBreaksATie() {
+        let sidecar = track(id: 1, lang: "en", title: "English", codec: "ass", external: true)
+        let embedded = track(id: 2, lang: "en", title: "English", codec: "ass")
+        for (source, expected) in [("embedded", embedded), ("external", sidecar)] {
+            for tracks in [[sidecar, embedded], [embedded, sidecar]] {
+                XCTAssertEqual(SubtitleAutoResolver.savedTrack(
+                    SubtitleTrackSignature(source: source, language: "en", codec: "ass", label: "English"), in: tracks
+                ), expected)
+            }
+        }
     }
 
     // MARK: - Mode off with forced subtitles
