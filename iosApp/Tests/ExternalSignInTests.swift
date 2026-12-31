@@ -470,7 +470,8 @@ final class ExternalSignInTests: XCTestCase {
     /// A service over an isolated token store whose saved server is at
     /// `savedURL`. Installs are recorded, not made.
     private func makeService(
-        runner: FakeRunner, serverId: String? = serverId, signedIn: Bool = false, savedURL: String = origin
+        runner: FakeRunner, serverId: String? = serverId, signedIn: Bool = false, savedURL: String = origin,
+        secondFactor: SecondFactorGuard = .live
     ) async throws -> (ExternalSignInService, Installed, TokenStore) {
         let name = "ExternalSignInTests.\(UUID().uuidString)"
         let suite = try XCTUnwrap(UserDefaults(suiteName: name))
@@ -490,7 +491,8 @@ final class ExternalSignInTests: XCTestCase {
         let installed = Installed()
         let service = ExternalSignInService(api: api, tokenStore: tokens, runner: runner,
             verifiedServerId: { serverId },
-            installSession: { completion, _ in installed.add(completion) })
+            installSession: { completion, _ in installed.add(completion) },
+            secondFactor: secondFactor)
         return (service, installed, tokens)
     }
 
@@ -966,6 +968,47 @@ final class ExternalSignInTests: XCTestCase {
         XCTAssertEqual(sent["code"], "link-code")
         XCTAssertEqual(NativeSignInPKCE.challenge(for: try XCTUnwrap(sent["code_verifier"])), query["code_challenge"])
         XCTAssertTrue(installed.sessions.isEmpty, "linking opens no session")
+    }
+
+    /// The screen closed while the ticket was asked for, after a code or
+    /// without one: no browser opens over what is there now.
+    @MainActor
+    func testLinkOpensNoBrowserOnceItsScreenIsGone() async throws {
+        for needsCode in [true, false] {
+            stub.reset()
+            let runner = FakeRunner { FakeRunner.echo($0, ["code": "link-code", "link": "1", "server": Self.serverId]) }
+            let (service, _, _) = try await makeService(runner: runner, signedIn: true, secondFactor: SecondFactorGuard { step in
+                step.enter("123456")
+                step.submit()
+                return await step.result()
+            })
+            if needsCode {
+                stub.sequence(path: APIv2Client.identityLinkTicketPath, [.json(403,
+                    #"{"type":"problems/recent_second_factor_required","title":"t","status":403,"detail":"","second_factor":{"methods":["totp"]}}"#)])
+                stub.reply(path: APIv2Client.verifySecondFactorPath, 200, #"{"verified_until":"2099-01-01T00:00:00Z"}"#)
+            }
+            let gate = StubURLProtocol.Gate()
+            let ticket = Support.text(named: "create_account_identity_link_ticket_ok", bundleClass: Self.self)
+            stub.reply(path: APIv2Client.identityLinkTicketPath, .made {
+                await gate.wait()
+                return .json(ticket)
+            })
+            let owner = SecondFactorOwner()
+            let linking = Task { try await service.link(provider: Self.provider(), password: "local-pass", owner: owner) }
+            await expectEventually("the ticket is asked for") {
+                self.stub.requestedPaths.filter { $0 == APIv2Client.identityLinkTicketPath }.count == (needsCode ? 2 : 1)
+            }
+            owner.end()
+            await gate.open()
+            do {
+                try await linking.value
+                XCTFail("the screen is gone")
+            } catch SecondFactorError.superseded {
+            } catch {
+                XCTFail("\(error)")
+            }
+            XCTAssertEqual(runner.startURLs, [], "needsCode: \(needsCode)")
+        }
     }
 
     /// A link code confirms a link for the account that bought the ticket.

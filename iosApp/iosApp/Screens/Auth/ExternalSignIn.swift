@@ -377,7 +377,7 @@ final class ExternalSignInService: Sendable {
             try await api.createIdentityLinkTicket(installationId: installationId, password: password,
                 expectedAccount: expectedAccount)
         }
-        let flow = try await runFlow(target: target, serverId: serverId, linkTicket: ticket.ticket, prompt: nil)
+        let flow = try await runFlow(target: target, serverId: serverId, linkTicket: ticket.ticket, prompt: nil, owner: owner)
         do {
             // The browser part can outlast the step proved for the ticket.
             try await secondFactor.run(for: owner, account: expectedAccount, api: api) {
@@ -420,17 +420,16 @@ final class ExternalSignInService: Sendable {
     /// Runs the browser flow on the saved base and returns the one-time code
     /// with its verifier. A linking flow (a `linkTicket`) must come back
     /// with a link code and a sign-in flow with a sign-in code; the server's
-    /// refusal becomes `.provider(reason:)`.
+    /// refusal becomes `.provider(reason:)`. `owner` is the screen it is for.
     private func runFlow(target: StartTarget, serverId: String, linkTicket: String?,
-                         prompt: String?) async throws -> Flow {
+                         prompt: String?, owner: SecondFactorOwner? = nil) async throws -> Flow {
         let appState = randomToken()
         let verifier = randomToken()
         guard let start = NativeSignInPKCE.startURL(base: target.url, challenge: NativeSignInPKCE.challenge(for: verifier),
                                                     appState: appState, linkTicket: linkTicket, prompt: prompt) else {
             throw ExternalSignInError.invalidStartURL
         }
-        try Task.checkCancellation()
-        let redirect = try await runner.authenticate(url: start, callbackScheme: NativeSignIn.callbackScheme)
+        let redirect = try await openBrowser(start, for: owner)
         switch try NativeSignInCallback.parse(redirect, expectedState: appState, expectedServerId: serverId,
                                               expectedIssuer: target.issuer) {
         case .code(let code, let link) where link == (linkTicket != nil):
@@ -440,6 +439,14 @@ final class ExternalSignInService: Sendable {
         case .failure(let reason):
             throw ExternalSignInError.provider(reason: reason)
         }
+    }
+
+    /// Opens the browser, unless the screen it is for went away meanwhile.
+    @MainActor
+    private func openBrowser(_ start: URL, for owner: SecondFactorOwner?) async throws -> URL {
+        if owner?.isGone == true { throw SecondFactorError.superseded }
+        try Task.checkCancellation()
+        return try await runner.authenticate(url: start, callbackScheme: NativeSignIn.callbackScheme)
     }
 }
 
