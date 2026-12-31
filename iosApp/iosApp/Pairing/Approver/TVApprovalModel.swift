@@ -316,14 +316,16 @@ final class TVApprovalModel {
     }
 
     /// Returns once the request no longer waits for an approval. The server
-    /// decides how long that is. Asks less often after the first minute;
-    /// lookups are rate-limited.
+    /// decides how long that is, 30 minutes at most: this returns then too,
+    /// so a server that can't be reached isn't asked forever. Asks less often
+    /// after the first minute; lookups are rate-limited.
     private func requestEnds() async {
         let start = ContinuousClock.now
+        let end = start + watchInterval * 600
         var pause = watchInterval
         while true {
-            try? await Task.sleep(for: pause)
-            guard !Task.isCancelled else { return }
+            try? await Task.sleep(until: min(.now + pause, end), clock: .continuous)
+            guard !Task.isCancelled, .now < end else { return }
             pause = start.duration(to: .now) < watchInterval * 20 ? watchInterval : watchInterval * 5
             do {
                 if try await requestHasEnded() { return }

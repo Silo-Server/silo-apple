@@ -703,16 +703,40 @@ final class TVSignInTests: XCTestCase {
         let model = TVApprovalModel(server: Self.home, code: "48217730", api: api, secondFactor: SecondFactorGuard {
             step = $0
             return await $0.result()
-        }, watchInterval: .milliseconds(1))
+        }, watchInterval: .milliseconds(10))
         await model.lookUp()
         let approving = Task { await model.approve() }
         await expectEventually("code step") { step != nil }
         // 15 minutes at the live pace are 300 intervals.
-        try await Task.sleep(for: .milliseconds(600))
+        try await Task.sleep(for: .seconds(3))
         XCTAssertEqual(step?.isOpen, true)
         api.lookups = [DeviceLookupResponse(matchCode: "w", deviceName: "TV", devicePlatform: "tvos", status: "expired")]
         await approving.value
         XCTAssertEqual(model.phase, .expired)
+    }
+
+    /// No request waits longer than 30 minutes, so the step closes then even
+    /// when the server can't be asked.
+    @MainActor
+    func testTheCodeStepClosesAfterALongOutage() async throws {
+        let api = FakeTVApprovalAPI()
+        api.approveError = APIv2Error.recentSecondFactorRequired
+        api.lookups = [Self.waiting]
+        var step: SecondFactorStep?
+        let model = TVApprovalModel(server: Self.home, code: "48217730", api: api, secondFactor: SecondFactorGuard {
+            step = $0
+            return await $0.result()
+        }, watchInterval: .milliseconds(1))
+        await model.lookUp()
+        api.lookupError = URLError(.cannotConnectToHost)
+        var ended = false
+        let approving = Task { await model.approve(); ended = true }
+        await expectEventually("code step") { step != nil }
+        // 30 minutes at the live pace are 600 intervals.
+        await expectEventually("the step closes") { ended }
+        guard case .failed = model.phase else { return XCTFail("\(model.phase)") }
+        XCTAssertEqual(api.approved.count, 1)
+        await approving.value
     }
 
     /// The card asks whether the TV still waits while a code is entered: not
