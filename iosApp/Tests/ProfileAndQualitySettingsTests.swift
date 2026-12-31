@@ -2310,21 +2310,46 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         XCTAssertEqual(Set(transport.writes().map(\.key)), [.playbackSubtitleMode], "stored languages are never rewritten")
     }
 
-    /// The profile held by the app can be older than a change saved here.
+    /// The profile held by the app can be older than a change saved here,
+    /// whether or not the cleanup after the save has finished.
     func testReopeningWithoutAReadKeepsTheBehaviorSavedMeanwhile() async {
+        let off = UserProfile(id: "p", name: "P", avatarEmoji: nil, hasPin: false, isChild: false,
+                              subtitleLanguage: "nl", subtitleMode: "off")
+        for cleanupFailure in [nil, SettingsAPIError.transport(description: "offline")] {
+            let transport = FakeProfileSettingsTransport()
+            transport.failReadsWith = .transport(description: "offline")
+            transport.failDeviceDeletesWith = cleanupFailure
+            let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+            editor.seed(from: off)
+            await editor.load()
+            await editor.setSubtitleMode("auto")
+            editor.seed(from: off)
+            await editor.load()
+            XCTAssertEqual(editor.subtitleMode, "auto")
+            XCTAssertTrue(editor.usesSubtitleLanguage)
+            XCTAssertEqual(editor.subtitleLanguage, "nl")
+        }
+    }
+
+    /// Reopening while the cleanup runs must not change what a refusal goes back to.
+    func testReopeningDuringTheCleanupKeepsTheSavedBehaviorForARefusal() async {
         let transport = FakeProfileSettingsTransport()
         transport.failReadsWith = .transport(description: "offline")
         let editor = ProfilePrefsEditor(writer: Self.writer(transport))
         let off = UserProfile(id: "p", name: "P", avatarEmoji: nil, hasPin: false, isChild: false,
                               subtitleLanguage: "nl", subtitleMode: "off")
         editor.seed(from: off)
-        await editor.load()
-        await editor.setSubtitleMode("auto")
+        await transport.deleteGate.block(.null)
+        let save = Task { await editor.setSubtitleMode("auto") }
+        await transport.deleteGate.waitUntilEntered(.null)
         editor.seed(from: off)
-        await editor.load()
+        await transport.deleteGate.release(.null)
+        await save.value
+
+        transport.failWritesWith = .invalidValue(message: "refused")
+        await editor.setSubtitleMode("off")
         XCTAssertEqual(editor.subtitleMode, "auto")
         XCTAssertTrue(editor.usesSubtitleLanguage)
-        XCTAssertEqual(editor.subtitleLanguage, "nl")
     }
 
     /// Reopening Settings seeds from the profile, which has no fallback

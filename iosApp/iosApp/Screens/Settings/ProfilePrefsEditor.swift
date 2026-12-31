@@ -129,6 +129,9 @@ final class ProfilePrefsEditor {
     /// (for example a per-device override set from the web admin) into the
     /// household profile row.
     private var serverValues = ServerValues()
+    /// The keys saved here for the bound profile. ``seed(from:)`` leaves them
+    /// alone, because the profile it gets can be older.
+    @ObservationIgnored private var savedKeys: Set<SettingKey> = []
 
     private struct ServerValues: Equatable {
         var subtitleLanguage: String?
@@ -288,6 +291,7 @@ final class ProfilePrefsEditor {
         if boundProfileId != next || boundOwner != owner {
             metadataError = nil
             resolvedSources = [:]
+            savedKeys = []
             hasEffectiveValues = false
             // `seed(from:)` can't replace it: the profile doesn't carry it.
             subtitleFallbackLanguage = PlaybackPrefSentinel.none
@@ -501,6 +505,13 @@ final class ProfilePrefsEditor {
         metadataLanguageSuggestions = byKey[ProfileSettingKeys.metadataLanguage]?.suggestedValues ?? []
     }
 
+    /// A value the server has just accepted from this editor.
+    @MainActor
+    private func recordSavedValue(for key: SettingKey, value: String?) {
+        savedKeys.insert(key)
+        recordServerValue(for: key, value: value)
+    }
+
     /// Record the exact captured value that landed as the server's for one key.
     @MainActor
     private func recordServerValue(for key: SettingKey, value: String?) {
@@ -525,7 +536,7 @@ final class ProfilePrefsEditor {
     /// read overwrites this, and is the authority — it is the only source that
     /// accounts for library, series and device overrides. Once one has
     /// answered for this profile, the profile's own values would only hide it.
-    /// A value saved since is newer than the profile, so it stays too.
+    /// A value saved here is newer than the profile, so it stays too.
     /// Like a read, this only paints; it never sends.
     @MainActor
     func seed(from profile: UserProfile?) {
@@ -534,7 +545,7 @@ final class ProfilePrefsEditor {
         let mode = profile?.subtitleMode ?? ""
         let metadata = profile?.preferredMetadataLanguage ?? ""
         func unlessSaved(_ value: String, for key: SettingKey) -> String? {
-            resolvedSources[key] == nil ? value : nil
+            savedKeys.contains(key) ? nil : value
         }
         paintServerValues(ServerValues(
             subtitleLanguage: unlessSaved(
@@ -544,7 +555,9 @@ final class ProfilePrefsEditor {
             showForcedSubtitles: unlessSaved(
                 (profile?.showForcedSubtitles ?? true) ? "on" : "off", for: ProfileSettingKeys.showForcedSubtitles
             ),
-            metadataLanguage: metadata.isEmpty ? PlaybackPrefSentinel.none : metadata
+            metadataLanguage: unlessSaved(
+                metadata.isEmpty ? PlaybackPrefSentinel.none : metadata, for: ProfileSettingKeys.metadataLanguage
+            )
         ))
         showHeldValues()
     }
@@ -754,7 +767,7 @@ final class ProfilePrefsEditor {
                         failures.removeValue(forKey: identity)
                         let stillEditingWrittenProfile = identity == subtitleIdentity(write.key)
                         if stillEditingWrittenProfile {
-                            recordServerValue(for: write.key, value: write.editorValue)
+                            recordSavedValue(for: write.key, value: write.editorValue)
                             // A read already in flight may predate this row.
                             noteEdit(for: write.key)
                         }
@@ -926,7 +939,7 @@ final class ProfilePrefsEditor {
             heldDeviceClears.remove(identity)
             pendingDeviceClears.insert(identity)
             guard identity == subtitleIdentity(identity.key) else { continue }
-            recordServerValue(for: identity.key, value: value)
+            recordSavedValue(for: identity.key, value: value)
             noteEdit(for: identity.key)
             if !hasUnsettledEdit(for: identity.key) { setEditorValue(value, for: identity.key) }
             if identity.key == ProfileSettingKeys.subtitleLanguage {
@@ -1108,7 +1121,7 @@ final class ProfilePrefsEditor {
                 if pendingMetadataWrite == nil { saveState = nil }
                 return
             }
-            recordServerValue(
+            recordSavedValue(
                 for: ProfileSettingKeys.metadataLanguage,
                 value: preferredMetadataLanguage
             )
