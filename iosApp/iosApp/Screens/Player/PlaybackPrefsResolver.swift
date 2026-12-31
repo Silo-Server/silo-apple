@@ -327,7 +327,8 @@ struct SubtitleAutoResolver {
                 score += 2
                 strongSignal = true
             }
-            let rank = (titleIndicatesCommentary(track.title) == sigCommentary ? 1 : 0, score, sharesSource(sig, track) ? 1 : 0)
+            let rank = (titleIndicatesCommentary(track.title) == sigCommentary ? 1 : 0, score,
+                        sig.source != nil && sharesSource(sig, track) ? 1 : 0)
             if strongSignal, best.map({ rank > $0.rank }) ?? true {
                 best = (track, rank)
             }
