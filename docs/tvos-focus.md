@@ -355,10 +355,9 @@ Guide and On Now are switched on the page, first in the row of controls.
 Up is no way back to it from deep in a lineup, so Back goes from the list to the
 switch, and from the switch to the top bar. Nothing between the switch and the
 guide's list takes focus, so Down returns to the channel the viewer left.
-Choosing On Now enters its list there. Choosing Guide starts the guide over at
-the first channel, at now, also when the guide is already on screen
-(`LiveTVStore.resetGuide`). The grid glides there first, and focus follows once it
-has arrived (`glideToStart`).
+Choosing Guide or On Now starts it over at the first channel, and the guide at
+now, also when it is already on screen (`LiveTVStore.resetGuide`, `resetOnNow`).
+The list glides there first, and focus follows once it has arrived.
 
 A channel is on only in the full screen player. Back, Close and the player's
 Guide button all end it, and focus goes to the channel that was on last, not to

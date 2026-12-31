@@ -220,6 +220,8 @@ struct LiveTVGuideGrid: View {
         // the grid had been scrolled to in time.
         .onChange(of: store.nowRequests) { _, _ in scrollToStart() }
         .onChange(of: store.guideResets) { _, _ in
+            // The arrow keys start at the first channel again.
+            highlighted = nil
             // Rows from further down stay until the first ones arrive.
             if guide.startOffset == 0 { glideToTop() }
         }

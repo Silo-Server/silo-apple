@@ -11,6 +11,8 @@ final class TVLiveTVFocusTests: XCTestCase {
     private var offsets: [String] = []
     /// Holds a page back, so there is a moment to look at the screen before it.
     private var isSlow = false
+    /// The server does not answer for the guide.
+    private var guideFails = false
     /// The server says how long the list is.
     private var saysTotal = false
     /// The server is still checking what is on.
@@ -124,6 +126,7 @@ final class TVLiveTVFocusTests: XCTestCase {
         }
         service.guidePage = { query in
             if self.isSlow { try await Task.sleep(for: .seconds(1)) }
+            if self.guideFails { throw LiveTVFixtures.unreachable }
             let start = try self.start(of: query.listing, cursor: query.cursor, limit: query.limit, in: self.channels)
             let rows = self.channels.dropFirst(start).prefix(query.limit).map { channel in
                 LiveTVGuideRow(channel: channel, cells: self.programs(on: channel, from: query.start, to: query.end))
@@ -616,6 +619,67 @@ final class TVLiveTVFocusTests: XCTestCase {
         try await waitUntilFocusRests()
         XCTAssertEqual(try XCTUnwrap(focusFrame).midY + list.contentOffset.y, place, accuracy: 4)
         XCTAssertTrue((1000..<1010).contains(try XCTUnwrap(store.tvPlace).position))
+    }
+
+    /// Back to the switch and Guide, while the rows a held arrow ended at are read.
+    func testGuideStartsOverWhileRowsFarDownAreRead() async throws {
+        saysTotal = true
+        let store = makeStore()
+        defer { store.reset() }
+        store.showGuide()
+        try await wait("The guide opens") { store.guideLoad == .loaded && store.guide?.rows.count == 40 }
+        isSlow = true
+        store.guideShows(1000..<1010)
+        try await Task.sleep(for: .milliseconds(200))
+        store.resetGuide()
+        try await wait("Both reads end") { store.guideLoad == .loaded && store.loadingMore.isEmpty }
+        try await Task.sleep(for: .milliseconds(1300))
+        XCTAssertEqual(store.guide?.rows.first?.id, "c0")
+    }
+
+    func testTheRowsOnScreenGoOnWhenTheTopOfTheGuideCannotBeRead() async throws {
+        saysTotal = true
+        let store = makeStore()
+        defer { store.reset() }
+        store.resumeTVListing(.fullGuide, at: "c1700")
+        try await wait("The guide opens far down") { store.guideLoad == .loaded && store.guide?.startOffset == 1680 }
+        guideFails = true
+        store.resetGuide()
+        try await wait("The read fails") { store.guideLoad == .failed }
+        guideFails = false
+        store.loadMore(.fullGuide)
+        try await wait("More rows are read") { store.guide?.rows.count == 80 }
+        store.resetGuide()
+        try await wait("Guide asks again") { store.guide?.startOffset == 0 && store.guideLoad == .loaded }
+    }
+
+    func testOnNowStartsOverAtTheFirstCard() async throws {
+        let store = makeStore()
+        defer { store.reset() }
+        store.selectTVView(.onNow)
+        store.tvPlace = TVLiveTVListingEntry(previousID: "c1700", position: 1700)
+        try show(Guide(store: store, shell: shell))
+        try await wait("The cards open far down") { store.tvPlace?.previousID == "c1700" && self.focusFrame != nil }
+        try await waitUntilFocusRests()
+        // What the On Now button does.
+        store.resetOnNow()
+        shell.focusRequest += 1
+        try await wait("The first card has focus") { store.tvPlace?.previousID == "c0" && self.focusFrame != nil }
+        try await waitUntilFocusRests()
+        XCTAssertEqual(store.onNow?.startOffset, 0)
+        let first = try XCTUnwrap(focusFrame)
+        XCTAssertLessThan(first.minX, 200)
+        XCTAssertLessThan(first.minY, 400, "At the top of the page")
+
+        // Further down the same page, it goes back up.
+        try await moveFocus(right: 1, inNextRow: true)
+        try await moveFocus(right: 1, inNextRow: true)
+        XCTAssertNotEqual(store.tvPlace?.previousID, "c0")
+        store.resetOnNow()
+        shell.focusRequest += 1
+        try await wait("The first card has it again") { store.tvPlace?.previousID == "c0" }
+        try await waitUntilFocusRests()
+        XCTAssertEqual(try XCTUnwrap(focusFrame).minY, first.minY, accuracy: 4)
     }
 
     func testUpStaysInThePlayersListWhileTheRowsAboveAreRead() async throws {

@@ -282,9 +282,12 @@ final class TVLiveTVGridController: UIViewController, UICollectionViewDelegate, 
             programLayout.set(rows: rows, startOffset: grid.guide.startOffset, start: grid.guide.start, end: grid.guide.end)
             channelLayout.set(count: rows.count, startOffset: grid.guide.startOffset)
             applySnapshots()
-            let total = max(grid.guide.totalChannels ?? 0, grid.guide.startOffset + rows.count)
+            let end = grid.guide.startOffset + rows.count
+            // Without a total nothing reads the rows above for these cells.
+            let first = grid.guide.totalChannels == nil ? 0 : grid.guide.startOffset
+            let total = max(grid.guide.totalChannels ?? 0, end)
             let isLonger = total != unreadLayout.count
-            unreadLayout.set(count: total, read: grid.guide.startOffset..<grid.guide.startOffset + rows.count)
+            unreadLayout.set(count: total, read: first..<end)
             if isLonger { unread.reloadData() }
             reported = nil
         }

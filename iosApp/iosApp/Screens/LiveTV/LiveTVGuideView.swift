@@ -13,6 +13,9 @@ struct LiveTVGuideView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    #if os(iOS)
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    #endif
     /// The page's own height, measured: a size class does not tell a short
     /// window from a tall one.
     @State private var pageSize: CGSize = .zero
@@ -287,21 +290,24 @@ struct LiveTVGuideView: View {
     }
 
     /// The view switch. Only the viewer's own pick is remembered, not the On
-    /// Now that a Home row opens. Guide starts over at the first channel, at
-    /// now, also when it is on screen already.
+    /// Now that a Home row opens. Each starts over at the first channel, and
+    /// Guide at now, also when it is on screen already.
     private func pick(_ choice: LiveTVGuideViewChoice) {
         choice.remember()
         if choice == .fullGuide {
             selectedProgram = nil
             store.resetGuide()
+        } else {
+            store.resetOnNow()
         }
         view = choice
     }
 
     @ViewBuilder private var viewSwitch: some View {
         #if os(iOS)
-        if dynamicTypeSize >= .xxLarge {
-            // The native segmented picker keeps its small fixed label size.
+        if dynamicTypeSize >= .xxLarge || voiceOver {
+            // The native segmented picker keeps its small fixed label size, and
+            // may not hear VoiceOver press the segment that is selected.
             HStack(spacing: 4) {
                 largeSegment(.fullGuide, title: .tvGuideGuide)
                 largeSegment(.onNow, title: .tvViewOnNow)

@@ -378,6 +378,7 @@ final class LiveTVStore {
             || visible.upperBound < held.lowerBound - LiveTVListing.pageSize
         if isPast {
             pendingPage[.fullGuide] = .seek(max(0, visible.lowerBound - 12))
+            seeksGuideRows = true
             loadingMore.insert(.fullGuide)
             guideReloader.requestNow()
         } else if visible.upperBound + 24 > held.upperBound, guide.hasMoreChannels {
@@ -388,6 +389,8 @@ final class LiveTVStore {
     }
 
     @ObservationIgnored private var guideVisible = 0..<0
+    /// The page on its way takes the place of the rows held.
+    @ObservationIgnored private var seeksGuideRows = false
     @ObservationIgnored private var guideRetryTimer: LiveTVTimer?
 
     /// Rows without a page have no button to try again.
@@ -397,7 +400,8 @@ final class LiveTVStore {
         guideRetryTimer = scheduler.schedule(after: 2) { [weak self] in
             guard let self else { return }
             moreFailed.remove(.fullGuide)
-            guideShows(guideVisible)
+            // A guide that is not on screen asks when it comes back.
+            if shownView == .fullGuide, activations > 0 { guideShows(guideVisible) }
         }
     }
 
@@ -420,6 +424,7 @@ final class LiveTVStore {
             let needsRow = missing.map { listsEveryChannel || guide?.row(for: $0) != nil } ?? false
             guard onNow == nil || onNowStale || onNowLoad == .failed || needsRow else { return }
             tvOpensAt = onNow == nil || needsRow ? missing : nil
+            if tvOpensAt != nil { onNowOpensAtTop = false }
             // Don't seed Channels with rows the viewer is not at.
             if needsRow, usesLiveGuide, !loadingMore.contains(.onNow) { onNowLoad = .loading }
             showOnNow()
@@ -461,6 +466,7 @@ final class LiveTVStore {
             onNow = nil
             onNowLoad = .loading
             opensOnNow = true
+            onNowOpensAtTop = false
             onNowReloader.requestNow()
         } else {
             return resumeTVListing(.onNow, at: channelID)
@@ -641,6 +647,11 @@ final class LiveTVStore {
     /// Counts the times the viewer asked for now, so a grid scrolled away
     /// in time comes back even when the window itself does not change.
     private(set) var nowRequests = 0
+    /// The same for On Now, which starts over at its first card.
+    private(set) var onNowResets = 0
+    private(set) var onNowTopReads = 0
+    @ObservationIgnored private var onNowOpensAtTop = false
+    @ObservationIgnored private var onNowReadsDropped = 0
     /// Counts the times the viewer asked for the top of the guide.
     private(set) var guideResets = 0
     /// Counts the guides read for it. The rows on screen stay until one arrives.
@@ -971,6 +982,9 @@ final class LiveTVStore {
     func activate() {
         activations += 1
         startWatching()
+        #if os(tvOS)
+        if shownView == .fullGuide { guideShows(guideVisible) }
+        #endif
     }
 
     func deactivate() {
@@ -1054,6 +1068,7 @@ final class LiveTVStore {
         opensOnNow = false
         opensGuide = false
         guideOpensAtTop = false
+        onNowOpensAtTop = false
         rowsMove(false, in: movingList ?? self)
         closeChannelList()
         pendingFavorites = [:]
@@ -1153,7 +1168,7 @@ final class LiveTVStore {
     /// A screen that shows On Now came up, or wants it fresh.
     func showOnNow() {
         shownView = .onNow
-        opensOnNow = true
+        opensOnNow = !onNowOpensAtTop
         if onNow == nil { onNowLoad = .loading }
         onNowReloader.requestNow()
     }
@@ -1326,8 +1341,10 @@ final class LiveTVStore {
         let askedListing = listing
         let sequence = beginRead()
         defer { endRead(sequence) }
+        let dropped = onNowReadsDropped
+        let opensAtTop = onNowOpensAtTop
         let page = pendingPage.removeValue(forKey: .onNow)
-        let more = page == .append || page == .prepend
+        let more = !opensAtTop && (page == .append || page == .prepend)
         // Only a list that is being opened goes to a channel. A refresh reads
         // the rows it has: the viewer may have scrolled on.
         #if os(tvOS)
@@ -1335,7 +1352,7 @@ final class LiveTVStore {
         #else
         let wanted = watchedChannelId
         #endif
-        let around = !more && (opensOnNow || onNow == nil) && onNow?.item(for: wanted ?? "") == nil ? wanted : nil
+        let around = !opensAtTop && !more && (opensOnNow || onNow == nil) && onNow?.item(for: wanted ?? "") == nil ? wanted : nil
         if !more { opensOnNow = false }
         defer {
             if page != nil, asked == generation, revision == listingRevision, pendingPage[.onNow] == nil {
@@ -1347,7 +1364,8 @@ final class LiveTVStore {
             var count = onNow?.items.count ?? 0
             if page == .rebuild { count += LiveTVListing.pageSize }
             let start = onNow?.startOffset ?? 0
-            request.listing = page == .prepend ? askedListing.range(before: start)
+            request.listing = opensAtTop ? askedListing.range(after: start == 0 ? count : 0, appending: false)
+                : page == .prepend ? askedListing.range(before: start)
                 : askedListing.range(after: count, appending: more, from: start)
         }
         switch askedFilter {
@@ -1366,7 +1384,8 @@ final class LiveTVStore {
             guard asked == generation else { return }
             // The viewer changed the filter while this read ran; the read
             // after it shows.
-            guard revision == listingRevision, askedFilter == filter, askedListing == listing else { return }
+            guard revision == listingRevision, askedFilter == filter, askedListing == listing,
+                  dropped == onNowReadsDropped else { return }
             clock.note(serverTime: answer.serverTime, receivedAt: answer.receivedAt)
             zone = (answer.timezone, answer.utcOffsetSeconds)
             onNowAttemptedAt = scheduler.now
@@ -1401,6 +1420,10 @@ final class LiveTVStore {
                 }
                 onNow = held
             } else {
+                if opensAtTop {
+                    onNowOpensAtTop = false
+                    onNowTopReads &+= 1
+                }
                 onNow = answer
                 if let around, answer.item(for: around) != nil { onNowOpenings &+= 1 }
                 #if os(tvOS)
@@ -1416,9 +1439,11 @@ final class LiveTVStore {
             note(lineupRevision: answer.lineupRevision, readBy: .onNow)
             armOnNowTimer()
         } catch {
-            guard asked == generation, revision == listingRevision, askedFilter == filter, askedListing == listing else { return }
+            guard asked == generation, revision == listingRevision, askedFilter == filter, askedListing == listing,
+                  dropped == onNowReadsDropped else { return }
             onNowAttemptedAt = scheduler.now
             if around != nil { opensOnNow = true }
+            if opensAtTop { onNowOpensAtTop = false }
             if page != nil {
                 moreFailed.insert(.onNow)
                 handleRefusal(error)
@@ -1783,7 +1808,8 @@ final class LiveTVStore {
     func loadMore(_ view: LiveTVGuideViewChoice, retry: Bool = false, earlier: Bool = false) {
         guard usesLiveGuide, !loadingMore.contains(view), retry || !moreFailed.contains(view) else { return }
         // The rows on screen are about to go.
-        guard view != .fullGuide || !guideOpensAtTop else { return }
+        guard !(view == .onNow ? onNowOpensAtTop : guideOpensAtTop) else { return }
+        if view == .fullGuide { seeksGuideRows = false }
         let start = view == .onNow ? onNow?.startOffset : guide?.startOffset
         let hasMore = view == .onNow ? onNow?.hasMoreChannels : guide?.hasMoreChannels
         guard earlier ? (start ?? 0) > 0 : hasMore == true else { return }
@@ -1815,6 +1841,8 @@ final class LiveTVStore {
     }
 
     private func clearPageRequests() {
+        guideRetryTimer?.cancel()
+        guideVisible = 0..<0
         noteSearch(partial: false, in: .onNow)
         listingRevision &+= 1
         loadingMore.removeAll()
@@ -1882,7 +1910,7 @@ final class LiveTVStore {
         tvPlace = .first
         #endif
         guideResets &+= 1
-        let isReading = guideLoad == .loading
+        let isReading = guideLoad == .loading || (seeksGuideRows && loadingMore.contains(.fullGuide))
         let beginsFurtherDown = (guide?.startOffset ?? 0) > 0
         guard isReading || beginsFurtherDown || guideStale || guide == nil else { return followNow() }
         // A read on its way can be around a channel far down the lineup.
@@ -1896,6 +1924,25 @@ final class LiveTVStore {
         guard isReading || guideLoad != .loading else { return }
         guideLoad = .loading
         guideReloader.requestNow()
+    }
+
+    /// The On Now button: the first card. The filter stays.
+    func resetOnNow() {
+        #if os(tvOS)
+        tvOpensAt = nil
+        tvPlace = .first
+        #endif
+        onNowResets &+= 1
+        let beginsFurtherDown = (onNow?.startOffset ?? 0) > 0
+        // A list that comes up is read, and must not go to the channel playing.
+        guard shownView != .onNow || beginsFurtherDown || onNowLoad == .loading || onNowStale || onNow == nil else { return }
+        onNowReadsDropped &+= 1
+        onNowOpensAtTop = true
+        onNowStale = false
+        pendingPage[.onNow] = nil
+        loadingMore.remove(.onNow)
+        if beginsFurtherDown || onNow == nil { onNowLoad = .loading }
+        onNowReloader.requestNow()
     }
 
     /// Earlier or Later: the viewer browses, and the window stays where they
@@ -2079,6 +2126,8 @@ final class LiveTVStore {
             guard revision == listingRevision, start == windowStart, askedFilter == filter, askedListing == listing,
                   dropped == guideReadsDropped else { return }
             if locate != nil { opensGuide = true }
+            // The rows held stay, and can be read on from. Guide asks again.
+            if opensAtTop { guideOpensAtTop = false }
             if page != nil {
                 if !more, seek == nil { guideLoad = .failed }
                 moreFailed.insert(.fullGuide)

@@ -146,6 +146,8 @@ struct TVLiveTVGuideView: View {
         /// particular, returning Down from Search must not select Search again.
         /// `store.tvPlace` keeps the same place as a channel and a time.
         fileprivate var lastFocus: Focus?
+        /// The cards of On Now are not at their top.
+        @ObservationIgnored var cardsAreScrolled = false
     }
 
     private var heroBlock: String? {
@@ -482,19 +484,17 @@ struct TVLiveTVGuideView: View {
     }
 
     /// Guide or On Now, first in the controls so that it stays in place
-    /// from one view to the other. Guide starts over at the first channel, at
-    /// now. On Now enters its list at the viewer's channel.
+    /// from one view to the other. Each starts over at the first channel, and
+    /// Guide at now.
     private var viewSwitch: some View {
         HStack(spacing: 4) {
             ForEach([LiveTVGuideViewChoice.fullGuide, .onNow], id: \.self) { choice in
                 pill(AppLanguage.string(choice.tvTitle, locale: locale), focus: .view(choice),
                      selected: choice == shownView, icon: choice.tvSymbol) {
                     store.selectTVView(choice)
-                    if choice == .fullGuide {
-                        heroBlock = nil
-                        lastListingFocus = nil
-                        store.resetGuide()
-                    }
+                    heroBlock = nil
+                    lastListingFocus = nil
+                    if choice == .fullGuide { store.resetGuide() } else { store.resetOnNow() }
                     pendingEntry = listingEntry
                 }
             }
@@ -1004,6 +1004,9 @@ struct TVLiveTVGuideView: View {
                     }
                 }
                 .clipped()
+                .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 1 } action: {
+                    following.cardsAreScrolled = $1
+                }
                 // Cards of one kind come and go above the one with focus. It
                 // keeps focus, and must stay on screen to do so.
                 .onChange(of: CardOrder(start: page.startOffset, ids: page.items.map(\.id))) { before, now in
@@ -1029,6 +1032,17 @@ struct TVLiveTVGuideView: View {
                         } else {
                             proxy.scrollTo(id, anchor: .center)
                         }
+                    }
+                    if index == 0, activeEntry == .first, following.cardsAreScrolled, !UIAccessibility.isReduceMotionEnabled {
+                        // From far down only the last rows go by.
+                        let last = page.items.prefix(6 * columns.count)
+                        if !last.contains(where: { store.hasOnNowCard($0.id) }), let id = last.last?.id {
+                            proxy.scrollTo(id, anchor: .top)
+                            try? await Task.sleep(for: .milliseconds(40))
+                        }
+                        withAnimation(.easeInOut(duration: 0.5)) { proxy.scrollTo(Self.gridTop, anchor: .top) }
+                        try? await Task.sleep(for: .milliseconds(550))
+                        guard !Task.isCancelled else { return }
                     }
                     reveal()
                     await Task.yield()
