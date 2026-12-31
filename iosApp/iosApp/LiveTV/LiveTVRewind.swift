@@ -83,7 +83,7 @@ struct LiveTVSpan: Equatable {
     /// With a place picked before all that, the bar goes back to the oldest
     /// moment, so that the place can be seen to move.
     init(_ rewind: LiveTVRewind, program: (start: Date, end: Date)?, now: Date, target: Double? = nil) {
-        guard let program, program.end > now, program.start < now else {
+        guard let program, program.end > now, program.start <= now else {
             start = rewind.start
             end = max(rewind.live, rewind.start + 1)
             return
@@ -107,6 +107,9 @@ final class LiveTVScrubber {
     @ObservationIgnored private let stream: LiveTVStreamPlayer
     @ObservationIgnored private var following: Task<Void, Never>?
     @ObservationIgnored private var lastClick: ContinuousClock.Instant?
+    /// Where the last seek of a few quick clicks went. The picture can still
+    /// tell its old place when the next one comes.
+    @ObservationIgnored private var sought: Double?
 
     init(stream: LiveTVStreamPlayer) { self.stream = stream }
 
@@ -117,9 +120,9 @@ final class LiveTVScrubber {
     var canSeek: Bool { stream.canSeek }
 
     /// Goes on from the place already picked, or from the picture.
-    private func change(_ edit: (inout LiveTVScrub, LiveTVRewind) -> Void) {
+    private func change(from start: Double? = nil, _ edit: (inout LiveTVScrub, LiveTVRewind) -> Void) {
         guard stream.phase == .playing, let rewind = stream.rewind else { return }
-        var next = scrub ?? LiveTVScrub(at: rewind.position)
+        var next = scrub ?? LiveTVScrub(at: start ?? rewind.position)
         edit(&next, rewind)
         guard next != scrub else { return }
         set(next)
@@ -138,8 +141,12 @@ final class LiveTVScrubber {
         let pair = SeekIntervalPreferences.shared.pair(for: .videoPlayer)
         let isFirst = scrub == nil && lastClick.map { $0.duration(to: now) >= PlayerViewModel.skipDebounce } != false
         lastClick = now
-        if isFirst { return stream.skip(by: direction == .left ? -Double(pair.backward) : Double(pair.forward)) }
-        change { scrub, rewind in
+        if isFirst {
+            let seconds = direction == .left ? -Double(pair.backward) : Double(pair.forward)
+            sought = stream.rewind.map { $0.clamped($0.position + seconds) }
+            return stream.skip(by: seconds)
+        }
+        change(from: sought) { scrub, rewind in
             if scrub.speed != 0 {
                 scrub.changeSpeed(by: direction == .left ? -1 : 1)
             } else {
@@ -164,7 +171,9 @@ final class LiveTVScrubber {
         guard let scrub else { return }
         cancel()
         guard stream.phase == .playing, let rewind = stream.rewind else { return }
-        stream.seek(to: scrub.destination(in: rewind))
+        let destination = scrub.destination(in: rewind)
+        sought = rewind.clamped(destination)
+        stream.seek(to: destination)
     }
 
     /// A few quick clicks that still wait for another go now. A place that waits
@@ -175,6 +184,7 @@ final class LiveTVScrubber {
 
     func cancel() {
         following?.cancel()
+        sought = nil
         set(nil)
     }
 

@@ -218,6 +218,9 @@ struct PlayerView: View {
                         // pill (the spec's root-level Select), so every other
                         // press keeps its playback meaning and a timed pill's
                         // timer runs on regardless.
+                        // The buffering prompt is the exception: it has two
+                        // buttons, so Left and Right move between them instead
+                        // of skipping.
                         // Never while the HUD is presented: the sink and the HUD's
                         // focus graph would be two owners for the same presses
                         // (docs/tvos-focus.md).
@@ -231,7 +234,7 @@ struct PlayerView: View {
                                         case .right: viewModel.adjustHoldSeekRate(delta: +1)
                                         case .up, .down: break
                                         }
-                                    } else {
+                                    } else if !moveBufferingSelectTarget(direction) {
                                         switch direction {
                                         case .left: skipOverPicture(forward: false)
                                         case .right: skipOverPicture(forward: true)
@@ -244,13 +247,18 @@ struct PlayerView: View {
                                     switch direction {
                                     case .left:  viewModel.beginHoldSeek(forward: false)
                                     case .right: viewModel.beginHoldSeek(forward: true)
-                                    case .up, .down:
-                                        if viewModel.isHoldSeeking { break }
-                                        // `TVPlayerControls` opens the list of a
-                                        // channel. It outlives this view, and so
-                                        // hears the button come up.
-                                        if channelSession == nil { viewModel.revealControls() }
+                                    // `TVPlayerControls` opens the list of a
+                                    // channel. It outlives this view, and so
+                                    // hears the button come up.
+                                    case .up, .down: break
                                     }
+                                },
+                                onArrowHoldEnd: { direction in
+                                    // Not before: the held button would carry
+                                    // focus on from Pause through the controls.
+                                    guard direction == .up || direction == .down,
+                                          channelSession == nil, !viewModel.isHoldSeeking else { return }
+                                    viewModel.revealControls()
                                 },
                                 onTouchSurfaceContactBegan: {
                                     handleTimelinePreviewContactBegan()
@@ -857,7 +865,7 @@ struct PlayerView: View {
         let isChannel = channelSession != nil
         if isChannel, forward, !liveChannelCanSkipForward(viewModel) {
             viewModel.showTimelineNote(.tvPlayerLive)
-        } else if isChannel, !forward, viewModel.currentTime < 1 {
+        } else if isChannel, !forward, viewModel.timelinePosition < 1 {
             viewModel.showTimelineNote(.tvPlayerRewindUnavailable)
         } else if forward {
             viewModel.skipForward(revealingControls: false)

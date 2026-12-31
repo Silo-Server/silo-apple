@@ -628,7 +628,9 @@ struct TVPlayerControls: View {
     private func title(_ row: TVPlayerShelfRow) -> Text {
         switch row {
         case .chapters: Text(.optionsTabChapters)
-        case .upNext: Text(upNext.isEmpty ? .upNextOnDeck : .tvPlayerNextEpisodes)
+        case .upNext:
+            // A shuffle can go on with a film.
+            Text(upNext.first.map { $0.isEpisode ? .tvPlayerNextEpisodes : .upNextHeading } ?? .upNextOnDeck)
         case .recentChannels: Text(.tvPlayerRecentChannels)
         case .neighbours: Text(.tvPlayerMoreIn(AppLanguage.isolated(LiveTVStore.shared.stream.rows.neighbours?.scope.name ?? "")))
         case .info: Text(.optionsTabInfo)

@@ -21,6 +21,8 @@ struct TVPressCaptureView: UIViewRepresentable {
     var onArrowTap: (ArrowDirection) -> Void = { _ in }
     /// Crossed the threshold while still held — seek session should start.
     var onArrowHoldBegin: (ArrowDirection) -> Void = { _ in }
+    /// The held arrow came up. tvOS goes on moving focus until then.
+    var onArrowHoldEnd: (ArrowDirection) -> Void = { _ in }
     /// Finger contact with the Siri Remote touch surface, without requiring
     /// the clickpad/Select button to be pressed.
     var onTouchSurfaceContactBegan: () -> Void = {}
@@ -43,6 +45,7 @@ struct TVPressCaptureView: UIViewRepresentable {
     private func apply(to view: PressCaptureUIView) {
         view.onArrowTap = onArrowTap
         view.onArrowHoldBegin = onArrowHoldBegin
+        view.onArrowHoldEnd = onArrowHoldEnd
         view.onTouchSurfaceContactBegan = onTouchSurfaceContactBegan
         view.onTouchSurfaceContactEnded = onTouchSurfaceContactEnded
         view.onTouchSurfaceContactCancelled = onTouchSurfaceContactCancelled
@@ -525,6 +528,7 @@ final class DirectionalPressGestureUIView: UIView, UIGestureRecognizerDelegate {
 final class PressCaptureUIView: UIView {
     var onArrowTap: (TVPressCaptureView.ArrowDirection) -> Void = { _ in }
     var onArrowHoldBegin: (TVPressCaptureView.ArrowDirection) -> Void = { _ in }
+    var onArrowHoldEnd: (TVPressCaptureView.ArrowDirection) -> Void = { _ in }
     var onTouchSurfaceContactBegan: () -> Void = {}
     var onTouchSurfaceContactEnded: () -> Void = {}
     var onTouchSurfaceContactCancelled: () -> Void = {}
@@ -657,7 +661,9 @@ final class PressCaptureUIView: UIView {
     private func endArrow(type: UIPress.PressType) {
         guard let entry = pending.removeValue(forKey: type) else { return }
         entry.holdTimer?.cancel()
-        if !entry.didFireHold {
+        if entry.didFireHold {
+            onArrowHoldEnd(entry.direction)
+        } else {
             onArrowTap(entry.direction)
         }
     }

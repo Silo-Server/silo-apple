@@ -79,6 +79,8 @@ final class LiveTVPlayerRows {
     @ObservationIgnored private var task: Task<Void, Never>?
     /// What was on a recent channel, good until that program ends.
     @ObservationIgnored var known: [String: LiveTVOnNowItem] = [:]
+    /// The rows are from an earlier lineup, and only an answer keeps a channel in them.
+    @ObservationIgnored private var isOutdated = false
     /// The groups of a lineup, for the list's side menu.
     @ObservationIgnored var groups: (revision: String?, groups: [LiveTVGroup])?
 
@@ -91,6 +93,7 @@ final class LiveTVPlayerRows {
         program = nil
         known = [:]
         groups = nil
+        isOutdated = false
     }
 
     /// Another channel was watched, so the row of recent ones is out of date.
@@ -100,6 +103,7 @@ final class LiveTVPlayerRows {
     func lineupChanged() {
         known = [:]
         readFor = nil
+        isOutdated = true
     }
 
     /// Reads what the program is about, unless its id says it is known.
@@ -128,9 +132,11 @@ final class LiveTVPlayerRows {
             async let neighbours = store.neighbours(of: channel, reach: Self.reach)
             let answer = await (recent, neighbours)
             guard !Task.isCancelled else { return }
-            // What a failed read leaves out stays as it was.
-            if answer.0.isWhole || !answer.0.items.isEmpty { self.recent = answer.0.items }
-            if answer.1.isWhole { self.neighbours = answer.1.found }
+            // What a failed read leaves out stays as it was, unless the profile
+            // may have lost it.
+            if answer.0.isWhole || !answer.0.items.isEmpty || isOutdated { self.recent = answer.0.items }
+            if answer.1.isWhole || isOutdated { self.neighbours = answer.1.found }
+            isOutdated = false
             store.overlayFavorites(readStarted: sequence)
             guard answer.0.isWhole, answer.1.isWhole, readFor?.channel == channel.id else { return }
             let now = store.serverNow

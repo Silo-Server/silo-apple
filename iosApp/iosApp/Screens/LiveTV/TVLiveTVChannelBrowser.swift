@@ -175,7 +175,7 @@ struct LiveTVChannelBrowser: View {
     private enum Pane: Equatable { case channels, kinds, groups, collections, schedule(LiveTVOnNowItem) }
     private enum Place: Hashable {
         /// The channels. Which of them has focus is their own business.
-        case channels, entry(LiveTVListEntry), program(String), name(String), search, retry
+        case channels, entry(LiveTVListEntry), program(String), name(String), search, retry, loading
         case menuGate, listGate, scheduleGate
     }
 
@@ -306,21 +306,22 @@ struct LiveTVChannelBrowser: View {
     private func moved(to now: Place?) {
         switch now {
         case .menuGate:
-            if pane == .channels {
-                isMenuOpen = true
-                focused = .entry(currentEntry)
-                // The rows of the wide menu are only there after this update.
-                DispatchQueue.main.async { if isMenuOpen { focused = .entry(currentEntry) } }
-            } else {
-                returnToChannels()
-            }
+            if pane == .channels { openMenu() } else { returnToChannels() }
         case .listGate:
             closeMenu()
         case .scheduleGate:
             openSchedule()
         case .channels, .program, .name, .search, .retry: hasLanded = true
-        case .entry, nil: break
+        // The edge of the menu stays closed until the rows have focus.
+        case .entry, .loading, nil: break
         }
+    }
+
+    private func openMenu() {
+        isMenuOpen = true
+        focused = .entry(currentEntry)
+        // The rows of the wide menu are only there after this update.
+        DispatchQueue.main.async { if isMenuOpen { focused = .entry(currentEntry) } }
     }
 
     /// Reached by the gate beside the list, or by a click that finds it closed.
@@ -366,8 +367,11 @@ struct LiveTVChannelBrowser: View {
                     ?? items?.first?.id {
                     lineup.place.item = id
                     focused = .channels
+                } else if isSearching {
+                    focused = .search
                 } else {
-                    focused = isSearching ? .search : .retry
+                    let isLoading = items == nil && store.onNowLoad != .failed
+                    focused = isLoading ? .loading : .retry
                 }
             case .kinds: focused = .name(store.listing.kind?.rawValue ?? Self.everyKind)
             case .groups: focused = .name(store.listing.group ?? groups.first?.name ?? "")
@@ -669,10 +673,13 @@ struct LiveTVChannelBrowser: View {
         if let known = store.stream.rows.groups, known.revision == revision { return groups = known.groups }
         var found: [LiveTVGroup] = []
         var cursor: String?
+        var names = Set<String>(), cursors = Set<String>()
         repeat {
             guard let page = try? await SiloAPI.shared.apiV2Client.liveTVGroups(cursor: cursor), !Task.isCancelled else { return }
-            found += page.items
+            // A lineup that changes between two pages can send a group twice.
+            found += page.items.filter { names.insert($0.name).inserted }
             cursor = page.page?.hasMore == true ? page.page?.nextCursor : nil
+            if let next = cursor, !cursors.insert(next).inserted { cursor = nil }
         } while cursor != nil && found.count < 5_000
         groups = found
         store.stream.rows.groups = (revision, found)
@@ -732,10 +739,25 @@ struct LiveTVChannelBrowser: View {
                 Button(.commonRetry) { store.showOnNow() }
                     .focused($focused, equals: .retry)
                     .frame(maxHeight: .infinity)
+                    .task(id: isHeld) { claim(.retry) }
             } else {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                // Something has to hold focus for the menu and Back.
+                ProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .focusable()
+                    .focused($focused, equals: .loading)
+                    .focusEffectDisabled()
+                    .onMoveCommand { if $0.inLayout(direction) == .left { openMenu() } }
+                    .task(id: isHeld) { claim(.loading) }
             }
         }
+    }
+
+    /// For what stands in for the rows. Nothing takes focus while the button
+    /// that opened the list is down.
+    private func claim(_ place: Place) {
+        if !isHeld, !isMenuOpen, focused != .search { focused = place }
     }
 
     /// How many channels are listed, once all of them are read.
@@ -786,7 +808,7 @@ struct LiveTVChannelBrowser: View {
             // The rows come while the list still opens, and tvOS can then drop
             // the claim. It takes none while the button that opened it is down.
             .task(id: isHeld) {
-                for _ in 0..<8 where !isHeld && !isMenuOpen && focused == nil {
+                for _ in 0..<8 where !isHeld && !isMenuOpen && (focused == nil || focused == .loading) {
                     focused = .channels
                     try? await Task.sleep(for: .milliseconds(60))
                     guard !Task.isCancelled else { return }
@@ -842,9 +864,9 @@ struct LiveTVChannelBrowser: View {
             .focused($focused, equals: .retry)
         }
         .padding(.top, 60)
-        .onAppear {
-            if focused == .search { return }
-            if isMenuOpen { hasLanded = true } else { focused = .retry }
+        .task(id: isHeld) {
+            if isMenuOpen, focused != .search { hasLanded = true }
+            claim(.retry)
         }
     }
 
@@ -950,6 +972,7 @@ struct LiveTVChannelBrowser: View {
                 .focusable()
                 .focused($focused, equals: .scheduleGate)
                 .focusEffectDisabled()
+                .disabled(!hasLanded || lineup.isReplaced)
                 .accessibilityHidden(true)
         }
     }

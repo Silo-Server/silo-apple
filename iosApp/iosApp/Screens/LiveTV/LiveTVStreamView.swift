@@ -1076,7 +1076,7 @@ struct LiveTVStreamView: View {
                             TVDirectionalPressGestureView(
                                 isActive: true, onArrowTap: skipOverPicture, onArrowHoldBegin: runOverPicture
                             )
-                            TVVerticalSwipeObserver(isActive: true, onTouch: touchedPicture) {
+                            TVVerticalSwipeObserver(isActive: !scrubbing, onTouch: touchedPicture) {
                                 openControls()
                             }
                         }

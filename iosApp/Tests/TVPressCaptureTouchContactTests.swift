@@ -36,6 +36,24 @@ final class TVPressCaptureTouchContactTests: XCTestCase {
         super.tearDown()
     }
 
+    private final class DownPress: UIPress {
+        override var type: UIPress.PressType { .downArrow }
+    }
+
+    /// Controls opened by a hold must wait for the button to come up.
+    func testAHeldArrowTellsWhenItComesUp() async throws {
+        var heard: [String] = []
+        view.onArrowTap = { heard.append("tap \($0)") }
+        view.onArrowHoldBegin = { heard.append("hold \($0)") }
+        view.onArrowHoldEnd = { heard.append("end \($0)") }
+        let press: Set<UIPress> = [DownPress()]
+        view.pressesBegan(press, with: nil)
+        try await Task.sleep(for: .seconds(TVVerticalPress.holdThreshold * 1.6))
+        XCTAssertEqual(heard, ["hold down"])
+        view.pressesEnded(press, with: nil)
+        XCTAssertEqual(heard, ["hold down", "end down"])
+    }
+
     private func rest() async throws { try await Task.sleep(for: .seconds(TVPlayerMetrics.touchRests + 0.2)) }
 
     func testABrushOfTheRemoteReportsNothing() async throws {

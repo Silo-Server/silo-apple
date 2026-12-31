@@ -1399,7 +1399,8 @@ class PlayerViewModel {
     private func offerReturn(from position: Double, to target: Double) {
         guard !isLiveChannelPlayback, !isWatchPartyPlayback, abs(position - target) > Self.returnDistance else { return }
         returnOffer = TVReturnOffer(
-            position: position, total: Self.returnPointSeconds, deadline: Date(timeIntervalSinceNow: Self.returnPointSeconds)
+            position: position, fileId: currentSelectedVersion?.fileId,
+            total: Self.returnPointSeconds, deadline: Date(timeIntervalSinceNow: Self.returnPointSeconds)
         )
         returnPointTask?.cancel()
         returnPointTask = Task { [weak self] in
@@ -8165,6 +8166,9 @@ class PlayerViewModel {
                 self.knownExternalSubtitles = self.pendingExternalSubtitles
                 self.currentWatchDetail = prepared.watchDetail
                 self.currentSelectedVersion = prepared.selectedVersion
+                #if os(tvOS)
+                if let offer = self.returnOffer, offer.fileId != prepared.selectedVersion.fileId { self.dropReturnPoint() }
+                #endif
                 self.activePreparedProtocolV3 = prepared.protocolV3
                 self.adoptProtocolV3RenewalIntent(from: prepared)
                 // Artwork and Next Up are catalog fetches; the offline path
@@ -10289,6 +10293,9 @@ class PlayerViewModel {
         let followedSystem = subtitleSelectionFollowsSystem
         currentSelectedVersion = version
         guard fileChanged else { return nil }
+        #if os(tvOS)
+        dropReturnPoint()
+        #endif
         // Whether the saved pick or the device policy chooses depends on the
         // file; a replan rollback restores the snapshot this replaces.
         if !hasExplicitSubtitleChoice, subtitleSelectionFollowsSystem != followedSystem {

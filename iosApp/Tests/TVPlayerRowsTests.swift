@@ -61,11 +61,16 @@ final class TVPlayerRowsTests: XCTestCase {
         XCTAssertEqual(reads, 1, "It is still good")
 
         isAway = true
-        rows.lineupChanged()
+        rows.historyChanged()
         rows.refresh(for: current, store: store)
         try await waitUntil { reads == 2 }
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(rows.neighbours?.items.count, 3)
+
+        // The profile may have lost these channels, so their names don't stay.
+        rows.lineupChanged()
+        rows.refresh(for: current, store: store)
+        try await waitUntil { rows.neighbours == nil }
     }
 
     func testAFavoriteShowsOnTheCardsAtOnce() async throws {
@@ -200,6 +205,9 @@ final class TVPlayerRowsTests: XCTestCase {
         XCTAssertEqual(span.start, 1_200)
         XCTAssertEqual(span.fraction(rewind.live), 1.0 / 3, accuracy: 0.001)
         XCTAssertEqual(span.fraction(0), 0)
+        XCTAssertEqual(
+            LiveTVSpan(rewind, program: (now, now.addingTimeInterval(600)), now: now).end, 2_400, "A program that begins right now"
+        )
 
         rewind.position = 900
         XCTAssertEqual(LiveTVSpan(rewind, program: program, now: now).start, 900, "The viewer went back past its start")
@@ -263,6 +271,24 @@ final class TVPlayerRowsTests: XCTestCase {
         XCTAssertEqual(player.returnPoint, 100)
         player.goToReturnPoint()
         XCTAssertNil(player.returnPoint)
+    }
+
+    func testTheWayBackBelongsToTheFileItWasIn() throws {
+        let player = PlayerViewModel()
+        defer { player.cleanup() }
+        func version(_ id: Int) throws -> FileVersion {
+            try JSONDecoder().decode(FileVersion.self, from: Data(#"{"fileId":\#(id)}"#.utf8))
+        }
+        player.bindMarkerReconciliationForTesting(
+            sessionId: "s", detail: Self.episode("e1", season: 1, number: 1), version: try version(7)
+        )
+        player.duration = 3_600
+        player.currentTime = 100
+        player.jumpToChapter(at: 900)
+        player.adoptReplannedVersion(try version(7))
+        XCTAssertEqual(player.returnPoint, 100)
+        player.adoptReplannedVersion(try version(8))
+        XCTAssertNil(player.returnPoint, "Another edition has its own times")
     }
 
     func testTheWayBackRunsOutLikeASkipPill() throws {

@@ -1380,6 +1380,26 @@ final class LiveTVStreamTests: XCTestCase {
         XCTAssertEqual(scrub.speed, PlayerViewModel.seekRates.last)
     }
 
+    /// The player can still tell its old place while the first seek lands.
+    func testAQuickSecondClickCountsFromWhereTheFirstWent() async throws {
+        let stream = try await openedPlayer {}
+        defer { stream.reset() }
+        let player = try XCTUnwrap(stream.player as? ObedientPlayer)
+        stream.timeline = { _ in (1000, 100...1000) }
+        player.hasPicture = true
+        await pass(5)
+        let back = Double(SeekIntervalPreferences.shared.pair(for: .videoPlayer).backward)
+        let start = try XCTUnwrap(stream.rewind).position
+        let scrubber = LiveTVScrubber(stream: stream)
+        let now = ContinuousClock.now
+
+        scrubber.click(.left, at: now)
+        await pass(1)
+        XCTAssertEqual(try XCTUnwrap(stream.rewind).position, start, accuracy: 0.5, "Read again before the seek landed")
+        scrubber.click(.left, at: now.advanced(by: .milliseconds(100)))
+        XCTAssertEqual(try XCTUnwrap(scrubber.scrub).target, start - 2 * back, accuracy: 0.5)
+    }
+
     func testQuickClicksMakeOneSeekAfterTheFirst() async throws {
         let stream = try await openedPlayer {}
         defer { stream.reset() }
