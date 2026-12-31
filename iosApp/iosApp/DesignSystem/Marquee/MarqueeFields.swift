@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Field semantics without UIKit types, so macOS can share the component.
-enum MarqueeFieldContent { case username, password, newPassword, url, number }
+enum MarqueeFieldContent { case username, password, newPassword, url, number, oneTimeCode }
 
 #if canImport(UIKit)
 extension MarqueeFieldContent {
@@ -12,13 +12,14 @@ extension MarqueeFieldContent {
         case .newPassword: .newPassword
         case .url: .URL
         case .number: nil
+        case .oneTimeCode: .oneTimeCode
         }
     }
 
     var keyboardType: UIKeyboardType {
         switch self {
         case .url: .URL
-        case .number: .numberPad
+        case .number, .oneTimeCode: .numberPad
         default: .default
         }
     }
@@ -80,6 +81,7 @@ struct MarqueeTextField<F: Hashable>: View {
                     .autocorrectionDisabled()
                     #else
                     .textFieldStyle(.plain)
+                    .textContentType(content == .oneTimeCode ? .oneTimeCode : nil)
                     .autocorrectionDisabled()
                     #endif
             }

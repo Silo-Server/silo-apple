@@ -57,12 +57,14 @@ struct LoginView: View {
         .navigationDestination(isPresented: $showsForgotPassword) {
             ForgotPasswordView(login: viewModel.username)
         }
+        // The app went somewhere else, for example to another server.
+        .onDisappear { viewModel.secondFactor?.leave() }
     }
 
     @ViewBuilder
     private var stage: some View {
         #if os(iOS)
-        MarqueeStage(scrim: .bottomDeep, frostStart: 0.40, onBack: viewModel.isBusy ? nil : { leave() }) {
+        MarqueeStage(scrim: .bottomDeep, frostStart: 0.40, onBack: blocksLeaving ? nil : { leave() }) {
             signInContent
         }
         .toolbar {
@@ -70,7 +72,7 @@ struct LoginView: View {
                 Button(action: leave) {
                     Label(backLabel, systemImage: "chevron.backward")
                 }
-                .disabled(viewModel.isBusy)
+                .disabled(blocksLeaving)
                 .accessibilityLabel(backLabel)
             }
             ToolbarItem(placement: .topBarTrailing) {
@@ -84,13 +86,13 @@ struct LoginView: View {
         }
         .marqueeTransparentNavigation(showsNavigationBar: true)
         #else
-        MarqueeStage(scrim: .bottomDeep, frostStart: 0.40, onBack: viewModel.isBusy ? nil : { leave() }) {
+        MarqueeStage(scrim: .bottomDeep, frostStart: 0.40, onBack: blocksLeaving ? nil : { leave() }) {
             MarqueeTopBar {
                 MarqueeIconButton(systemImage: "chevron.backward",
                                   accessibilityLabel: backLabel) {
                     leave()
                 }
-                .disabled(viewModel.isBusy)
+                .disabled(blocksLeaving)
             } trailing: {
                 serverMenu
             }
@@ -103,6 +105,26 @@ struct LoginView: View {
 
     @ViewBuilder
     private var signInContent: some View {
+        if let step = viewModel.secondFactor {
+            MarqueeHeadline(title: AppLanguage.string(.signInTwoStepTitle),
+                            lead: AppLanguage.string(.signInLead(server.serverName)))
+            SecondFactorForm(step: step)
+                .padding(.top, 24)
+        } else if viewModel.showsRecoveryCodeUsed {
+            MarqueeHeadline(title: AppLanguage.string(.signInTwoStepTitle),
+                            lead: AppLanguage.string(.signInTwoStepRecoveryUsed))
+            Button(.signInTwoStepSubmit) { viewModel.acknowledgeRecoveryCode() }
+                .buttonStyle(.marquee(.primary))
+                .keyboardShortcut(.defaultAction)
+                .padding(.top, 24)
+                .accessibilityIdentifier("secondFactor.recoveryUsed")
+        } else {
+            signInForm
+        }
+    }
+
+    @ViewBuilder
+    private var signInForm: some View {
         MarqueeHeadline(
             title: AppLanguage.string(.signInTitle),
             // An expired session says why sign-in is back on screen.
@@ -124,11 +146,18 @@ struct LoginView: View {
     /// Back to the picker while another saved account can be chosen, else to
     /// Change Account while other accounts or servers are saved; otherwise to
     /// server setup, as on a first sign-in (`AppRouter.leaveSignIn`).
+    /// From the code step, back to the username and password.
     private func leave() {
+        if let step = viewModel.secondFactor { return step.leave() }
         router.leaveSignIn()
     }
 
+    /// A finished sign-in would pull the app back. The code step can be left
+    /// at any time: it drops an answer that comes late.
+    private var blocksLeaving: Bool { viewModel.isBusy && viewModel.secondFactor == nil }
+
     private var backLabel: String {
+        if viewModel.secondFactor != nil { return AppLanguage.string(.signInTwoStepBack) }
         if router.canReturnToPicker { return AppLanguage.string(.commonBack) }
         return AppLanguage.string(router.signInLeavesForChangeAccount ? LocalizedStringResource.signInChangeAccount : .commonChangeServer)
     }
@@ -433,7 +462,8 @@ struct LoginView: View {
         guard !viewModel.isBusy else { return }
         focusedField = nil
         Task {
-            if await !viewModel.login(router: router) { passwordFailures += 1 }
+            // Leaving the code step is not a failure.
+            if await !viewModel.login(router: router), viewModel.error != nil { passwordFailures += 1 }
         }
     }
 

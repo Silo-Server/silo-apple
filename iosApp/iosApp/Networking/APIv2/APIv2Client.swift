@@ -1121,8 +1121,12 @@ struct APIv2Client: Sendable {
 
     /// `login` is `non_retryable` and public: one dispatch with no bearer, and
     /// a 401 is the wrong-credentials answer, never a refresh trigger.
-    func login(username: String, password: String, expectedAccount: RefreshAccountIdentity) async throws -> APIv2LoginTokens {
-        let body = try JSONEncoder().encode(LoginRequest(username: username, password: password))
+    /// `asksSecondFactor` tells the server this app can ask for the second
+    /// step; true only where `acceptsSecondFactor` says so.
+    func login(username: String, password: String, asksSecondFactor: Bool = false,
+               expectedAccount: RefreshAccountIdentity) async throws -> APIv2LoginTokens {
+        let body = try Self.snakeCaseEncoder.encode(LoginRequest(username: username, password: password,
+            secondFactor: asksSecondFactor ? true : nil))
         return try await postForLoginTokens(path: "/api/v2/auth/login", body: body, expectedAccount: expectedAccount)
     }
 
@@ -1137,6 +1141,11 @@ struct APIv2Client: Sendable {
             try await http.requestData(method: "POST", path: path, body: body, expectedAccount: expectedAccount)
         }
         guard await tokenStore.refreshAccountIdentity() == expectedAccount else { throw HTTPError.requestIdentityChanged }
+        return try Self.loginTokens(from: response)
+    }
+
+    /// The login token pair in `response`, refused when any part is missing.
+    static func loginTokens(from response: HTTPRawResponse) throws -> APIv2LoginTokens {
         guard response.statusCode == 200 else { throw APIv2Error.incompleteAuthResponse }
         let value = try HTTPClient.makeJSONDecoder().decode(APIv2LoginTokens.self, from: response.data)
         guard !value.accessToken.isEmpty, !value.refreshToken.isEmpty,

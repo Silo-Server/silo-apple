@@ -372,6 +372,9 @@ struct APIv2Problem: Decodable, Hashable, Sendable {
     /// Set by some problems to say which of several causes it was, such as
     /// `playback_session_ended`.
     var reason: String? = nil
+    /// The second step the server asks for, on `second_factor_required` and
+    /// `recent_second_factor_required`.
+    var secondFactor: APIv2SecondFactorChallenge? = nil
 
     /// The stable problem identifier: the final segment of `type`
     /// (`.../problems/validation_failed` → `validation_failed`).

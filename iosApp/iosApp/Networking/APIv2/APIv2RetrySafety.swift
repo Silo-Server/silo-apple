@@ -162,6 +162,9 @@ enum APIv2MutationCatalog {
     /// without an entry too; listing them lets the contract test cover each
     /// one by name.
     private static let nonRetryable: [APIv2MutationOperation] = [
+        // Two-step sign-in: a code works once.
+        .init("POST", "/api/v2/auth/login/second-factor", .nonRetryable),
+        .init("POST", "/api/v2/account/second-factor/verify", .nonRetryable),
         .init("POST", "/api/v2/sync/progress", .nonRetryable),
         // Personal collections
         .init("POST", "/api/v2/collections", .nonRetryable),

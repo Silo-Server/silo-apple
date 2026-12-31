@@ -21,6 +21,13 @@ final class LoginViewModel {
     /// button rather than in the password form.
     var networkSignInError: FormError?
 
+    /// The code step after the password, while it is on screen.
+    private(set) var secondFactor: SecondFactorStep?
+    /// The session is open and a recovery code was used for it: the screen
+    /// says so once, then `acknowledgeRecoveryCode` goes on.
+    private(set) var showsRecoveryCodeUsed = false
+    @ObservationIgnored private var recoveryCodeRead: CheckedContinuation<Void, Never>?
+
     private let auth: AuthService
 
     init(auth: AuthService = .shared) {
@@ -112,7 +119,8 @@ final class LoginViewModel {
     }
 
     /// Authenticate with username or email and password. Returns whether the
-    /// sign-in succeeded (and routed on).
+    /// sign-in succeeded (and routed on). For an account with two-step
+    /// sign-in it returns once the code step (`secondFactor`) ended.
     @discardableResult
     func login(router: AppRouter) async -> Bool {
         let identifier = username.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -131,7 +139,11 @@ final class LoginViewModel {
         defer { isLoading = false }
 
         do {
-            try await auth.login(username: identifier, password: password)
+            do {
+                try await auth.login(username: identifier, password: password)
+            } catch let pending as PendingSecondFactor {
+                guard try await passSecondFactor(pending) else { return false }
+            }
             StartupContentPrefetcher.prefetchProfiles()
             router.skipsSingleProfilePicker = true
             router.showProfileSelection()
@@ -141,6 +153,32 @@ final class LoginViewModel {
                 phoneHint: phoneHint, offersPhoneRoute: offersPhoneRoute))
             return false
         }
+    }
+
+    /// Shows the code step and waits for its end. False when the person left
+    /// it; throws when the server ended it. The password goes either way.
+    private func passSecondFactor(_ pending: PendingSecondFactor) async throws -> Bool {
+        let step = SecondFactorStep(purpose: .signIn, methods: pending.methods) { [auth] answer, mayFinish in
+            try await auth.completeSecondFactor(pending, answer: answer, mayInstall: mayFinish)
+        }
+        secondFactor = step
+        let end = await step.result()
+        secondFactor = nil
+        password = ""
+        switch end {
+        case .left: return false
+        case .failed(let error): throw error
+        case .passed(.totp): return true
+        case .passed(.recoveryCode):
+            showsRecoveryCodeUsed = true
+            await withCheckedContinuation { recoveryCodeRead = $0 }
+            return true
+        }
+    }
+
+    func acknowledgeRecoveryCode() {
+        recoveryCodeRead?.resume()
+        recoveryCodeRead = nil
     }
 
     /// Signs this device's owner in through a network provider ("Continue
@@ -247,6 +285,7 @@ final class LoginViewModel {
     nonisolated static func message(for error: Error, browserProviders: [APIv2AuthProvider] = [],
                                     phoneHint: String? = nil, offersPhoneRoute: Bool = true) -> String {
         if let requirement = UpdateRequirement(error) { return requirement.message }
+        if let text = SecondFactorError.message(for: error) { return text }
         let status: Int
         switch error {
         case APIv2Error.problem(let problem):

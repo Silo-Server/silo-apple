@@ -1183,7 +1183,7 @@ final class AccountSessionPersistenceTests: XCTestCase {
             apiV2Client: APIv2Client(http: http, tokenStore: store, isUpdateRequired: { false }),
             httpClient: http, tokenStore: store)
         try await auth.login(username: "new", password: "password")
-        XCTAssertEqual(stub.requestedPaths, ["/api/v2/auth/login"])
+        XCTAssertEqual(stub.requestedPaths, [APIv2Client.secondFactorCapabilityPath, "/api/v2/auth/login"])
         XCTAssertEqual(stub.requests.first?.url?.host, "session.example")
         let access = await store.getAccessToken()
         let proof = await store.getProfileToken()
@@ -1216,7 +1216,7 @@ final class AccountSessionPersistenceTests: XCTestCase {
         } catch APIv2Error.problem(let problem) {
             XCTAssertEqual(problem.status, 401)
         }
-        XCTAssertEqual(stub.requestedPaths, ["/api/v2/auth/login"])
+        XCTAssertEqual(stub.requestedPaths, [APIv2Client.secondFactorCapabilityPath, "/api/v2/auth/login"])
         let access = await store.getAccessToken()
         let profile = await store.getProfileId()
         XCTAssertEqual(access, "original")

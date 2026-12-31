@@ -405,7 +405,7 @@ final class ExternalSignInTests: XCTestCase {
 
         await model.login(router: AppRouter())
 
-        XCTAssertEqual(try body(stub.requests.first), ["username": "laura@example.com", "password": " pass "])
+        XCTAssertEqual(try body(stub.requests.last), ["username": "laura@example.com", "password": " pass "])
     }
 
     // MARK: The handshake end to end

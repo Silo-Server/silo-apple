@@ -1964,7 +1964,7 @@ actor HTTPClient {
     }
 
     private static let publicAuthPathSuffixes = [
-        "/auth/refresh", "/auth/login",
+        "/auth/refresh", "/auth/login", "/auth/login/second-factor",
         "/api/v2/auth/device/start", "/api/v2/auth/device/poll",
         "/api/v2/auth/device/capability", "/api/v2/auth/oauth/complete",
         "/api/v2/system/setup", "/api/v2/auth/signup",

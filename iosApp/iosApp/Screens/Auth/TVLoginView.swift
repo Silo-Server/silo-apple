@@ -83,6 +83,12 @@ struct TVLoginView: View {
             if isPairing {
                 TVPairingReceiverView(coordinator: receiver, advance: goToProfiles)
                     .transition(.opacity)
+            } else if let step = loginVM.secondFactor {
+                TVSecondFactorView(step: step)
+                    .transition(.opacity)
+            } else if loginVM.showsRecoveryCodeUsed {
+                TVRecoveryCodeUsedView { loginVM.acknowledgeRecoveryCode() }
+                    .transition(.opacity)
             } else if offersOnlyNetworkSignIn {
                 networkOnlyScreen
                     .transition(.opacity)
@@ -160,6 +166,7 @@ struct TVLoginView: View {
             Task { await loginVM.loadSignInOptions(showsLoading: false) }
         }
         .onDisappear {
+            loginVM.secondFactor?.leave()
             router.isReceivingCompanionSetup = false
             advertiser?.stop()
             advertiser = nil
@@ -622,7 +629,8 @@ struct TVLoginView: View {
             let succeeded = await loginVM.login(router: router)
             qrVM.finishPasswordSignIn(succeeded: succeeded)
             if !succeeded {
-                passwordFailures += 1
+                // Leaving the code step is not a failure.
+                if loginVM.error != nil { passwordFailures += 1 }
                 focusedField = loginVM.error?.field == .username ? .username : .password
             }
         }
