@@ -52,8 +52,11 @@ struct SecondFactorForm: View {
             .accessibilityIdentifier("secondFactor.submit")
 
             if let alternative = step.alternative {
-                Button(alternative == .totp ? LocalizedStringResource.signInTwoStepTotpUse : .signInTwoStepRecoveryUse) {
-                    step.switchMethod()
+                Button(action: step.switchMethod) {
+                    // Whole at large text sizes, where one line would cut it off.
+                    Text(alternative == .totp ? LocalizedStringResource.signInTwoStepTotpUse : .signInTwoStepRecoveryUse)
+                        .lineLimit(nil)
+                        .multilineTextAlignment(.center)
                 }
                 .buttonStyle(.marqueePlain)
                 .disabled(step.isChecking)

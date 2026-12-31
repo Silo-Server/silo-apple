@@ -21,6 +21,8 @@ final class LoginViewModel {
     /// button rather than in the password form.
     var networkSignInError: FormError?
 
+    /// Read ahead with the sign-in options, so that a sign-in need not wait for it.
+    @ObservationIgnored private var secondFactorSupport: SecondFactorSupport?
     /// The code step after the password, while it is on screen.
     private(set) var secondFactor: SecondFactorStep?
     /// The session is open and a recovery code was used for it: the screen
@@ -92,6 +94,7 @@ final class LoginViewModel {
         let read = discoveryReads
         if showsLoading { discovery = .loading }
         async let resetAvailable = readPasswordReset()
+        async let support = auth.secondFactorSupport()
         let options = await auth.signInOptions()
         let offersReset = await resetAvailable
         // A slower, older read never replaces a newer one.
@@ -107,6 +110,10 @@ final class LoginViewModel {
         } else if showsLoading {
             offersPasswordReset = false
         }
+        // Last: the form above never waits for it.
+        let readSupport = await support
+        guard !Task.isCancelled, read == discoveryReads else { return }
+        secondFactorSupport = readSupport
     }
 
     /// The TV has no "Forgot password?", so it skips the capability read.
@@ -140,7 +147,7 @@ final class LoginViewModel {
 
         do {
             do {
-                try await auth.login(username: identifier, password: password)
+                try await auth.login(username: identifier, password: password, support: secondFactorSupport)
             } catch let pending as PendingSecondFactor {
                 guard try await passSecondFactor(pending) else { return false }
             }

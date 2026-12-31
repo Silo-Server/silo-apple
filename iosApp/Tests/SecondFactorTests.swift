@@ -62,6 +62,23 @@ final class SecondFactorTests: XCTestCase {
         }
     }
 
+    /// The sign-in screen reads the capability ahead, so the password does not
+    /// wait for it. An answer from another server is never used.
+    func testCapabilityReadAheadIsUsedForItsServerOnly() async throws {
+        stub.reply(path: login, 200, tokenPair)
+        let readAhead = await auth.secondFactorSupport()
+        let support = try XCTUnwrap(readAhead)
+        try await auth.login(username: "laura", password: "password", support: support)
+        XCTAssertEqual(count(APIv2Client.secondFactorCapabilityPath), 1)
+        XCTAssertEqual(try body(of: login)["second_factor"] as? Bool, true)
+
+        stub.reply(path: APIv2Client.secondFactorCapabilityPath, 200, #"{"sign_in":false}"#)
+        try await auth.login(username: "laura", password: "password",
+            support: SecondFactorSupport(serverURL: "https://other.example", signIn: true))
+        XCTAssertEqual(count(APIv2Client.secondFactorCapabilityPath), 2)
+        XCTAssertNil(try body(of: login)["second_factor"])
+    }
+
     func testOnlyUnknownMethodsSaysTheAppCannotAsk() async throws {
         stub.reply(path: login, 403, problem("second_factor_required", 403,
             #","second_factor":{"challenge":"c","methods":["push"]}"#))

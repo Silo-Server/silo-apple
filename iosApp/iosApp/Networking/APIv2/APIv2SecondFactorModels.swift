@@ -18,6 +18,12 @@ struct APIv2SecondFactorCapability: Decodable, Sendable {
     let signIn: Bool
 }
 
+/// Whether `login` on one server accepts `second_factor`.
+struct SecondFactorSupport: Sendable {
+    let serverURL: String
+    let signIn: Bool
+}
+
 /// A problem's `second_factor` member. The challenge is a secret, so nothing
 /// that prints or mirrors a problem shows it.
 struct APIv2SecondFactorChallenge: Decodable, Hashable, Sendable,
