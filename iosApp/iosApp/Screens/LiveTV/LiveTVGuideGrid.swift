@@ -71,6 +71,9 @@ struct LiveTVGuideGrid: View {
 
     @Environment(\.locale) private var locale
     @Environment(\.layoutDirection) private var direction
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The last of the store's `guideTopReads` this grid has shown.
+    @State private var topReadShown: Int?
     @State private var scroll = LiveTVGridScroll()
     @State private var rowInset: CGFloat = 0
     @Namespace private var rowViewport
@@ -216,7 +219,10 @@ struct LiveTVGuideGrid: View {
         // Guide, Earlier and Later show the start of their window, wherever
         // the grid had been scrolled to in time.
         .onChange(of: store.nowRequests) { _, _ in scrollToStart() }
-        .onChange(of: store.guideResets) { _, _ in vertical.scrollTo(edge: .top) }
+        .onChange(of: store.guideResets) { _, _ in
+            // Rows from further down stay until the first ones arrive.
+            if guide.startOffset == 0 { glideToTop() }
+        }
         .onChange(of: guide.start) { _, _ in scrollToStart() }
         .onChange(of: metrics) { _, _ in scrollToStart() }
         .onAppear { scrollToStart() }
@@ -247,6 +253,9 @@ struct LiveTVGuideGrid: View {
 
     /// Rows went in or out above: stay on the channel the viewer was at.
     private func holdRows(_ before: LiveTVGuideWindow, _ now: LiveTVGuideWindow) {
+        let isTopRead = topReadShown.map { $0 != store.guideTopReads } ?? false
+        topReadShown = store.guideTopReads
+        if isTopRead { return glideToTop() }
         let top = Int(scroll.y / rowHeight)
         // At the very top a new first channel shows, unless it is an earlier page.
         guard scroll.y > 0 || now.startOffset < before.startOffset, before.rows.indices.contains(top) else { return }
@@ -269,6 +278,26 @@ struct LiveTVGuideGrid: View {
             onRestore?(block)
         }
         store.takeGuideReturnChannelID()
+    }
+
+    /// Goes to the first channel and to now. From far down, only the last rows
+    /// go by.
+    private func glideToTop() {
+        guard !reduceMotion else {
+            vertical.scrollTo(edge: .top)
+            return scrollToStart()
+        }
+        let farthest = 12 * rowHeight
+        let isFar = scroll.y > farthest
+        if isFar { vertical.scrollTo(y: farthest) }
+        Task {
+            // The list has to stand there before it can move on.
+            if isFar { try? await Task.sleep(for: .milliseconds(40)) }
+            withAnimation(.easeInOut(duration: 0.5)) {
+                vertical.scrollTo(y: 0)
+                scrollToStart()
+            }
+        }
     }
 
     /// Explicit Earlier and Later choices start at the requested time, even

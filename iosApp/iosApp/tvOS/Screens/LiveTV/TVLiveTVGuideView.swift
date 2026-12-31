@@ -510,6 +510,9 @@ struct TVLiveTVGuideView: View {
     /// focus from a control or a panel: they only find the
     /// new place on the next move into the listing.
     private func followSchedule(_ guide: LiveTVGuideWindow) {
+        // Other rows were read, for a viewer who went on past that channel.
+        if guide.totalChannels != nil, let channel = lastListingFocus?.gridTarget?.channelID, guide.row(for: channel) == nil,
+           !(guide.startOffset..<guide.startOffset + guide.rows.count).contains(place.position) { return }
         if case .grid(.channel(let id)) = lastListingFocus, guide.row(for: id) == nil, pendingEntry == nil,
            let index = place.destination(in: guide.rows, from: guide.startOffset) {
             // Favorites loses a channel with its mark. The next one took its place.
@@ -1178,6 +1181,10 @@ struct TVLiveTVGuideView: View {
                 .task(id: destination) {
                     guard let destination else { return }
                     await Task.yield()
+                    if destination.index == 0, activeEntry == .first {
+                        await gridFocus.glideToStart()
+                        guard !Task.isCancelled else { return }
+                    }
                     gridFocus.show(destination.target, row: destination.index, x: destination.x)
                     heroBlock = destination.blockID
                     guard await claim(.grid(destination.target)) else { return }

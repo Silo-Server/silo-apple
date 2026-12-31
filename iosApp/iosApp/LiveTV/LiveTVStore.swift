@@ -360,8 +360,45 @@ final class LiveTVStore {
     /// Focus is near the first row read so far, and the rows above it are not
     /// here yet. Up waits for them there instead of leaving the list.
     func holdsUp(_ view: LiveTVGuideViewChoice, focusedAt index: @autoclosure () -> Int?, columns: Int = 1) -> Bool {
+        // There, rows that are not read yet can take focus.
+        if view == .fullGuide, guide?.totalChannels != nil { return false }
         guard loadingMore.contains(view), let index = index(), index < 3 * columns else { return false }
         return (view == .onNow ? onNow?.startOffset : guide?.startOffset) ?? 0 > 0
+    }
+
+    /// The rows on screen, by their place in the whole list. Reads the ones
+    /// around them. A held arrow can get so far past the rows held that those
+    /// in between are no use any more.
+    func guideShows(_ visible: Range<Int>) {
+        guideVisible = visible
+        guard usesLiveGuide, let guide, guide.totalChannels != nil, !visible.isEmpty, guideLoad != .loading,
+              !guideOpensAtTop, !loadingMore.contains(.fullGuide), !moreFailed.contains(.fullGuide) else { return }
+        let held = guide.startOffset..<guide.startOffset + guide.rows.count
+        let isPast = visible.lowerBound > held.upperBound + LiveTVListing.pageSize
+            || visible.upperBound < held.lowerBound - LiveTVListing.pageSize
+        if isPast {
+            pendingPage[.fullGuide] = .seek(max(0, visible.lowerBound - 12))
+            loadingMore.insert(.fullGuide)
+            guideReloader.requestNow()
+        } else if visible.upperBound + 24 > held.upperBound, guide.hasMoreChannels {
+            loadMore(.fullGuide)
+        } else if visible.lowerBound < held.lowerBound + 12 {
+            loadMore(.fullGuide, earlier: true)
+        }
+    }
+
+    @ObservationIgnored private var guideVisible = 0..<0
+    @ObservationIgnored private var guideRetryTimer: LiveTVTimer?
+
+    /// Rows without a page have no button to try again.
+    private func retryGuideRows() {
+        guard guide?.totalChannels != nil else { return }
+        guideRetryTimer?.cancel()
+        guideRetryTimer = scheduler.schedule(after: 2) { [weak self] in
+            guard let self else { return }
+            moreFailed.remove(.fullGuide)
+            guideShows(guideVisible)
+        }
     }
 
     /// Returning from the player should reuse the current lineup. Only
@@ -512,7 +549,11 @@ final class LiveTVStore {
     private(set) var moreFailed: Set<LiveTVGuideViewChoice> = []
     /// A window or revision change makes an offset unusable. Rebuild through
     /// the requested page, even when the same last row stays on screen.
-    private enum PageRead { case append, prepend, rebuild }
+    private enum PageRead: Equatable {
+        case append, prepend, rebuild
+        /// The rows from this place on, instead of the ones held.
+        case seek(Int)
+    }
     @ObservationIgnored private var pendingPage: [LiveTVGuideViewChoice: PageRead] = [:]
     var usesLiveGuide: Bool {
         #if os(iOS) || os(tvOS)
@@ -602,6 +643,8 @@ final class LiveTVStore {
     private(set) var nowRequests = 0
     /// Counts the times the viewer asked for the top of the guide.
     private(set) var guideResets = 0
+    /// Counts the guides read for it. The rows on screen stay until one arrives.
+    private(set) var guideTopReads = 0
     /// The next read of the guide starts at the first channel, whatever plays.
     @ObservationIgnored private var guideOpensAtTop = false
     /// Goes up when a read of the guide already on its way is no longer wanted.
@@ -1739,6 +1782,8 @@ final class LiveTVStore {
     /// through the refresh queue so an older page can never replace a refresh.
     func loadMore(_ view: LiveTVGuideViewChoice, retry: Bool = false, earlier: Bool = false) {
         guard usesLiveGuide, !loadingMore.contains(view), retry || !moreFailed.contains(view) else { return }
+        // The rows on screen are about to go.
+        guard view != .fullGuide || !guideOpensAtTop else { return }
         let start = view == .onNow ? onNow?.startOffset : guide?.startOffset
         let hasMore = view == .onNow ? onNow?.hasMoreChannels : guide?.hasMoreChannels
         guard earlier ? (start ?? 0) > 0 : hasMore == true else { return }
@@ -1819,6 +1864,10 @@ final class LiveTVStore {
     /// the clock moves.
     func showNow() {
         nowRequests &+= 1
+        followNow()
+    }
+
+    private func followNow() {
         followsNow = true
         holdsGuideWindow = false
         let now = serverNow
@@ -1835,15 +1884,14 @@ final class LiveTVStore {
         guideResets &+= 1
         let isReading = guideLoad == .loading
         let beginsFurtherDown = (guide?.startOffset ?? 0) > 0
-        guard isReading || beginsFurtherDown || guideStale || guide == nil else { return showNow() }
+        guard isReading || beginsFurtherDown || guideStale || guide == nil else { return followNow() }
         // A read on its way can be around a channel far down the lineup.
         guideReadsDropped &+= 1
         guideOpensAtTop = true
         guideStale = false
         pendingPage[.fullGuide] = nil
         loadingMore.remove(.fullGuide)
-        if beginsFurtherDown { guide = nil }
-        showNow()
+        followNow()
         // Another window, or no guide, has been asked for by now.
         guard isReading || guideLoad != .loading else { return }
         guideLoad = .loading
@@ -1914,7 +1962,9 @@ final class LiveTVStore {
         let sequence = beginRead()
         defer { endRead(sequence) }
         let page = pendingPage.removeValue(forKey: .fullGuide)
-        let more = (page == .append || page == .prepend) && guide?.start == start
+        let opensAtTop = guideOpensAtTop
+        let seek: Int? = if case .seek(let place) = page, !opensAtTop, guide?.start == start { place } else { nil }
+        let more = !opensAtTop && (page == .append || page == .prepend) && guide?.start == start
         defer {
             if page != nil, asked == generation, revision == listingRevision {
                 if start != windowStart {
@@ -1933,7 +1983,9 @@ final class LiveTVStore {
             var count = guide?.rows.count ?? 0
             if page != nil && !more { count += LiveTVListing.pageSize }
             let first = guide?.startOffset ?? 0
-            request.listing = page == .prepend && more ? askedListing.range(before: first)
+            request.listing = seek != nil ? askedListing.range(after: 0, appending: false, from: seek ?? 0)
+                : opensAtTop ? askedListing.range(after: 0, appending: false)
+                : page == .prepend && more ? askedListing.range(before: first)
                 : askedListing.range(after: count, appending: more, from: first)
         }
         // As On Now: only a guide that is being opened goes to a channel, and
@@ -1945,7 +1997,7 @@ final class LiveTVStore {
         let wanted = watchedChannelId ?? returnChannelID
         let opens = !more && (opensGuide || guide == nil || returnChannelID != nil)
         #endif
-        let locate = guideOpensAtTop || !opens || wanted.map { guide?.row(for: $0) != nil } == true ? nil : wanted
+        let locate = opensAtTop || !opens || wanted.map { guide?.row(for: $0) != nil } == true ? nil : wanted
         if !more { opensGuide = false }
         switch askedFilter {
         case .all: break
@@ -1989,6 +2041,7 @@ final class LiveTVStore {
                 let seen = Set(held.rows.map(\.id))
                 let additions = window.rows.filter { !seen.contains($0.id) }
                 held.summaries.merge(window.summaries) { _, latest in latest }
+                held.totalChannels = window.totalChannels
                 if page == .prepend {
                     held.rows.insert(contentsOf: additions, at: 0)
                     held.startOffset = window.startOffset
@@ -2011,7 +2064,10 @@ final class LiveTVStore {
             #elseif os(tvOS)
             if !more, tvOpensAt == wanted { tvOpensAt = nil }
             #endif
-            guideOpensAtTop = false
+            if opensAtTop {
+                guideOpensAtTop = false
+                guideTopReads &+= 1
+            }
             guideFilter = askedFilter
             guideStale = false
             guideLoad = .loaded
@@ -2024,8 +2080,11 @@ final class LiveTVStore {
                   dropped == guideReadsDropped else { return }
             if locate != nil { opensGuide = true }
             if page != nil {
-                if !more { guideLoad = .failed }
+                if !more, seek == nil { guideLoad = .failed }
                 moreFailed.insert(.fullGuide)
+                #if os(tvOS)
+                retryGuideRows()
+                #endif
                 handleRefusal(error)
                 return
             }

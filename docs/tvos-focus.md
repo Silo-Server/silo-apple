@@ -357,7 +357,8 @@ switch, and from the switch to the top bar. Nothing between the switch and the
 guide's list takes focus, so Down returns to the channel the viewer left.
 Choosing On Now enters its list there. Choosing Guide starts the guide over at
 the first channel, at now, also when the guide is already on screen
-(`LiveTVStore.resetGuide`).
+(`LiveTVStore.resetGuide`). The grid glides there first, and focus follows once it
+has arrived (`glideToStart`).
 
 A channel is on only in the full screen player. Back, Close and the player's
 Guide button all end it, and focus goes to the channel that was on last, not to
@@ -406,6 +407,13 @@ to enter the list once it has been read.
 What changes with each step is kept in an observable (`Following`), not in state
 of the page. The page's body would run for every step otherwise.
 
+The list is as long as the whole lineup when the server says how many channels
+there are. A held arrow stops where the list ends, so a list of only the rows
+read stopped it at every page. Rows not read yet are cells of their own
+(`TVLiveTVUnreadCell`) and take focus, which goes on to the channel once it is
+there. The store reads the rows around those on screen (`guideShows`), and past
+a long hold only those, not all on the way.
+
 The guide can begin anywhere in a long lineup. Its rows stand at their place in
 the whole lineup, with empty space above the first one read, so earlier rows
 arrive without moving the focused one. They are asked for when focus is a dozen
@@ -413,7 +421,8 @@ rows below them (`loadEarlierRows`), in the On Now grid too, where a row is
 four cards.
 
 An arrow held through all of them must not end in the controls or the top bar.
-Near the first row read, and only while the rows above are being read,
+The guide's unread rows see to that. In On Now, and with a server that does not
+say how many channels there are, the page does: near the first row read, and only while the rows above are being read,
 everything above the list is disabled (`LiveTVStore.holdsUp`), the view switch
 with it, so Back leads straight to the bar.
 
