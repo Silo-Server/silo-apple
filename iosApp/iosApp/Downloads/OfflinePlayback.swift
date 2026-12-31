@@ -82,7 +82,6 @@ enum OfflinePlaybackBuilder {
         guard manager.isCurrentOfflinePlayback(owner) else {
             throw OfflinePlaybackError.downloadNotFound
         }
-        manager.noteProfileSubtitlePrefs()
         let trackPrefs = manager.trackPrefs
         guard let mediaURL = manager.absoluteMediaURL(for: record),
               FileManager.default.fileExists(atPath: mediaURL.path) else {
@@ -96,7 +95,7 @@ enum OfflinePlaybackBuilder {
             manifest: manifest,
             mediaURL: mediaURL,
             subtitleURLs: localSubtitleUrls(record: record, manifest: manifest, manager: manager),
-            subtitlePrefs: trackPrefKey.map(trackPrefs.subtitlePrefs(forKey:)) ?? trackPrefs.profileSubtitle,
+            subtitlePrefs: trackPrefKey.flatMap(trackPrefs.subtitlePrefs(forKey:)),
             audioPref: trackPrefKey.flatMap(trackPrefs.audioPref(forKey:)),
             resumePosition: resolvedResumePosition(
                 startFromBeginning: startFromBeginning,
@@ -347,7 +346,8 @@ extension WatchDetail {
         episodeNumber = manifest.episodeNumber
         effectiveSubtitleLanguage = subtitlePrefs?.language
         effectiveSubtitleMode = subtitlePrefs?.mode
-        effectiveShowForcedSubtitles = subtitlePrefs?.showForced
+        // With no settings known, nothing starts: a missing value means on.
+        effectiveShowForcedSubtitles = subtitlePrefs == nil ? false : subtitlePrefs?.showForced
         effectiveSubtitleTrackSignature = manifest.isServerPreparedFile
             ? OfflinePreparedTrackInventory.signature(subtitlePrefs?.signature)
             : subtitlePrefs?.signature

@@ -30,9 +30,8 @@ enum SubtitleAutoSelection: Equatable {
 struct SubtitleAutoResolver {
 
     struct Inputs {
-        /// `subtitle_language` cascaded down to this content. `nil`
-        /// means the user has no preference at any level. Empty
-        /// string means "no subs" — distinct from no preference.
+        /// `subtitle_language` cascaded down to this content. `nil`, empty
+        /// (a language set back to None) and `und` all mean no language.
         let preferredLanguage: String?
         /// Additional ordered language fallbacks. Used by Apple's caption
         /// profile, which exposes a stack rather than one server value.
@@ -166,17 +165,11 @@ struct SubtitleAutoResolver {
             return .select(match)
         }
 
-        guard let rawLang = inputs.preferredLanguage, rawLang.isEmpty || !preferredLanguages.isEmpty else {
-            // No language preference recorded anywhere: picking an untagged
-            // track can save `und`, which names none. There is no language to
-            // choose by, so no dialogue subtitles in any mode: not
-            // `.noChange`, which would start the file's default track.
+        guard !preferredLanguages.isEmpty else {
+            // There is no language to choose by, so no dialogue subtitles in
+            // any mode: not `.noChange`, which would start the file's default
+            // track.
             return forcedInAudioLanguage(inputs)
-        }
-
-        if rawLang.isEmpty {
-            // User explicitly said "no subs" at this level.
-            return .disable
         }
 
         // Auto mode skips subs when the audio is already in the

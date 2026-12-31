@@ -299,26 +299,6 @@ final class OfflineTrackPrefsTests: XCTestCase {
         XCTAssertEqual(store.subtitlePrefs(forKey: "never"), profileDefault, "no row was seen, so none was in it")
     }
 
-    /// A download of a title never streamed here has no cascade, which must
-    /// not read as a profile without a subtitle language.
-    func testAnUnstreamedDownloadUsesTheProfilesSubtitleSettings() throws {
-        func profile(_ language: String, _ mode: String) -> EffectiveSubtitlePrefs {
-            EffectiveSubtitlePrefs(UserProfile(id: "p", name: "P", avatarEmoji: nil, hasPin: false, isChild: false,
-                                               subtitleLanguage: language, subtitleMode: mode, showForcedSubtitles: false))
-        }
-        var store = TrackPrefsStore()
-        store.profileSubtitle = profile("en", "always")
-        XCTAssertEqual(store.subtitlePrefs(forKey: "s"),
-                       EffectiveSubtitlePrefs(language: "en", mode: "always", showForced: false, signature: nil))
-        store.effectiveSubtitle["s"] = EffectiveSubtitlePrefs(language: "ja", mode: "auto", showForced: true, signature: nil)
-        XCTAssertEqual(store.subtitlePrefs(forKey: "s")?.language, "ja", "what streaming resolved wins")
-        XCTAssertNil(profile("", "auto").language, "the server reports no language as empty")
-
-        // A store saved before the profile's settings were kept still loads.
-        let old = try JSONDecoder().decode(TrackPrefsStore.self, from: JSONEncoder().encode(TrackPrefsStore()))
-        XCTAssertNil(old.profileSubtitle)
-    }
-
     func testAReadThatStartedBeforeAWriteDoesNotUndoIt() {
         var store = TrackPrefsStore()
         let revision = store.audio.revision("s")

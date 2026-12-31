@@ -482,8 +482,11 @@ final class SubtitleAutoResolverTests: XCTestCase {
                 ))
             }
             XCTAssertEqual(resolve("kor"), .select(korean))
-            // Picking an untagged track can save its `und` as the language.
-            XCTAssertEqual(resolve("kor", language: "und"), .select(korean))
+            // The server reports a language set back to None as empty, and
+            // picking an untagged track can save its `und`.
+            for none in ["", "und"] {
+                XCTAssertEqual(resolve("kor", language: none), .select(korean))
+            }
             XCTAssertEqual(resolve("kor", showForced: false), .disable)
             XCTAssertEqual(resolve("kor", tracks: [english, fullKorean]), .disable, "never a full track")
             XCTAssertEqual(resolve("ja"), .disable, "forced Korean is not in the audio's language")
