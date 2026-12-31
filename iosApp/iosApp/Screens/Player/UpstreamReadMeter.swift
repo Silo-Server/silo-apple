@@ -36,6 +36,10 @@ import Foundation
 /// ``linkThroughputKbps`` and ``arrivalLowerBoundKbps``) starts over with each
 /// of them: averaged over the plan, the bursts would hide a link that turned
 /// slow later. Where the buffer never fills, it covers the whole plan.
+///
+/// The engine says how long the reader has waited on a full buffer, so a wait
+/// between two ticks counts too, and so does a buffer limited in bytes. Where
+/// it does not say, the caller's estimate from the seconds ahead decides.
 struct UpstreamReadMeter {
     /// `OUTAGE_NO_DATA_MS`: a wait with no media data for this long is an
     /// outage, counted from the tick that saw the last byte. That tick comes
@@ -59,6 +63,8 @@ struct UpstreamReadMeter {
     /// source may have been receiving, whether the buffer was full, and the
     /// device's receive count; nil while there is no reader.
     private var last: (bytes: Int64, atMs: Int, intervalMs: Int, shared: Bool, bufferIsFull: Bool, deviceBytes: Int64?)?
+    /// The reader's running wait on a full buffer at the last tick.
+    private var lastFullWaitSeconds: Double?
     /// When media data last arrived, or the reader appeared.
     private var lastDataAtMs: Int?
 
@@ -104,7 +110,9 @@ struct UpstreamReadMeter {
     /// neither this tick nor the one before was `shared`, with another reader
     /// of the source possibly receiving beside the counted one, or had
     /// `bufferIsFull`, with the reader waiting for playback, which also starts
-    /// the evidence over. A shared tick counts toward ``linkThroughputKbps``
+    /// the evidence over. With `fullWaitSeconds`, the reader's running wait,
+    /// the buffer was full when that grew since the last tick, and
+    /// `bufferIsFull` is not used. A shared tick counts toward ``linkThroughputKbps``
     /// with `deviceBytes`, the device's running receive count, when it and
     /// the tick before have one. True when media data arrived.
     @discardableResult
@@ -114,9 +122,13 @@ struct UpstreamReadMeter {
         networkKey key: String,
         counts: Bool = true,
         shared: Bool = false,
-        bufferIsFull: Bool = false,
+        bufferIsFull estimatedFull: Bool = false,
+        fullWaitSeconds: Double? = nil,
         deviceBytes: Int64? = nil
     ) -> Bool {
+        // Each load counts from 0, so a lower total is a new load's own.
+        let bufferIsFull = fullWaitSeconds.map { $0 > 0 && $0 != lastFullWaitSeconds } ?? estimatedFull
+        lastFullWaitSeconds = fullWaitSeconds
         if networkKey != nil, key != networkKey { networkChanged = true }
         let crossesCleanRestart = cleanRestartedSinceTick
         cleanRestartedSinceTick = false
