@@ -282,14 +282,7 @@ struct TVSeriesDetailView: View {
                 selectedVersionFileId: selectedNextUpFileId,
                 selectedAudioTrackIndex: selectedNextUpAudioTrackIndex,
                 selectedSubtitleTrackIndex: selectedNextUpSubtitleTrackIndex,
-                subtitleMode: nextUpSubtitleOverrideCleared
-                    ? nil
-                    : matchingPlaybackDetail?.effectiveSubtitleMode,
-                subtitleSignature: nextUpSubtitleOverrideCleared
-                    ? nil
-                    : matchingPlaybackDetail?.effectiveSubtitleTrackSignature,
-                preferredSubtitleLanguage: profilePrefsStore.preferredSubtitleLanguage,
-                showForcedSubtitles: matchingPlaybackDetail?.showsForcedSubtitles ?? true,
+                subtitleAutoContext: subtitleAutoContext,
                 locale: locale
             ),
             showsPlaybackSummary: heroGap == nil && (isLoadingEpisodes || playbackEpisode != nil),
@@ -507,13 +500,7 @@ struct TVSeriesDetailView: View {
                     selectedVersionFileId: selectedNextUpFileId,
                     selectedAudioTrackIndex: selectedNextUpAudioTrackIndex,
                     selectedSubtitleTrackIndex: selectedNextUpSubtitleTrackIndex,
-                    subtitleMode: nextUpSubtitleOverrideCleared
-                        ? nil
-                        : matchingPlaybackDetail?.effectiveSubtitleMode,
-                    subtitleSignature: nextUpSubtitleOverrideCleared
-                        ? nil
-                        : matchingPlaybackDetail?.effectiveSubtitleTrackSignature,
-                    showForcedSubtitles: matchingPlaybackDetail?.showsForcedSubtitles ?? true,
+                    subtitleAutoContext: subtitleAutoContext,
                     preferredSubtitleLanguage: profilePrefsStore.preferredSubtitleLanguage,
                     onSelectVersion: onSelectNextUpVersion,
                     onSelectEdition: onSelectNextUpEdition,
@@ -1469,6 +1456,17 @@ struct TVSeriesDetailView: View {
             editionId: selectedNextUpEditionId,
             lastEditionKey: matchingPlaybackDetail?.userData?.lastEditionKey,
             variants: matchingPlaybackDetail?.playbackVariants
+        )
+    }
+
+    /// Nil after a reset to Auto, when the detail still describes the old
+    /// pick, and while the device's caption settings choose.
+    private var subtitleAutoContext: DetailPlaybackFormatting.SubtitleAutoContext? {
+        guard !nextUpSubtitleOverrideCleared, !PlayerSettings.shared.subtitleMatchesSystemAppearance else { return nil }
+        return .init(
+            detail: matchingPlaybackDetail,
+            version: effectiveNextUpVersion,
+            selectedAudioTrackIndex: selectedNextUpAudioTrackIndex
         )
     }
 

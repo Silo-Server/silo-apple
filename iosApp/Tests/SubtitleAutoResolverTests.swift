@@ -510,11 +510,18 @@ final class SubtitleAutoResolverTests: XCTestCase {
                 signature: signature
             )), expected)
         }
-        // The same track in a downloaded file.
-        XCTAssertEqual(SubtitleAutoResolver.resolve(inputs(
-            preferredLanguage: nil, mode: .always, showForced: false, tracks: [track(id: 4, lang: "und", codec: "srt")],
-            audioLanguage: "ko", signature: SubtitleTrackSignature(source: "embedded", codec: "subrip")
-        )), .select(track(id: 4, lang: "und", codec: "srt")))
+        // The same track in a downloaded file, saved with the title the
+        // server gives an untitled one.
+        for (saved, probed) in [("subrip", "srt"), ("hdmv_pgs_subtitle", "pgssub")] {
+            let download = track(id: 4, lang: "und", title: "Track 4 (\(probed))", codec: probed)
+            let titled = track(id: 3, lang: "und", title: "Signs", codec: probed)
+            for label in [nil, saved.uppercased()] {
+                XCTAssertEqual(SubtitleAutoResolver.resolve(inputs(
+                    preferredLanguage: nil, mode: .always, showForced: false, tracks: [english, titled, download],
+                    audioLanguage: "ko", signature: SubtitleTrackSignature(source: "embedded", codec: saved, label: label)
+                )), .select(download))
+            }
+        }
     }
 
     // MARK: - Mode off with forced subtitles

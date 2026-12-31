@@ -807,4 +807,18 @@ extension DetailPlaybackFormatting.SubtitleAutoContext {
             showForced: showForced
         )
     }
+
+    /// The preview for a title page, from the policy playback starts with.
+    /// Nil for a bare "Auto" before that policy loads.
+    init?(detail: ItemDetail?, version: FileVersion?, selectedAudioTrackIndex: Int?) {
+        guard let detail, detail.hasWatchDetailSubtitlePolicy == true else { return nil }
+        self.init(
+            version: version,
+            selectedAudioTrackIndex: selectedAudioTrackIndex,
+            preferredLanguage: detail.effectiveSubtitleLanguage,
+            mode: detail.effectiveSubtitleMode,
+            signature: detail.effectiveSubtitleTrackSignature,
+            showForced: detail.showsForcedSubtitles
+        )
+    }
 }

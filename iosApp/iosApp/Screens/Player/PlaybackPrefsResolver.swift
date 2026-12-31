@@ -343,28 +343,28 @@ struct SubtitleAutoResolver {
         return best?.track
     }
 
-    /// The remembered track when it has neither a language nor a title, which
-    /// `bestSignatureMatch` can't find: an untagged track sharing every other
-    /// trait, an untitled one first. A title can differ, since the server
-    /// names an untitled track after its codec, but not name a commentary.
+    /// The remembered track when nothing names it, which `bestSignatureMatch`
+    /// can't find: an untagged track sharing every other trait, an untitled
+    /// one first. An untitled track is named after its codec, by the server as
+    /// "SUBRIP" and by the engine as "Track 2 (srt)" in a downloaded file, so
+    /// such a label counts as none. A title may differ, but not name a
+    /// commentary.
     private static func exactUnnamedMatch(_ sig: SubtitleTrackSignature, in tracks: [PlayerTrack]) -> PlayerTrack? {
-        guard isUntagged(sig.language), (sig.label ?? "").isEmpty else { return nil }
+        let codec = ApplePlaybackV3Capabilities.normalizedSubtitleCodec(sig.codec ?? "")
+        let label = sig.label ?? ""
+        guard TrackSelectionPersistence.taggedLanguage(sig.language) == nil,
+              label.isEmpty || ApplePlaybackV3Capabilities.normalizedSubtitleCodec(label) == codec else { return nil }
         // This app saves a downloaded subtitle as external, others as
         // downloaded; an offline file calls `subrip` `srt`.
         let source = sig.source ?? "embedded"
-        let codec = ApplePlaybackV3Capabilities.normalizedSubtitleCodec(sig.codec ?? "")
         let matches = tracks.filter {
-            isUntagged($0.lang) && !titleIndicatesCommentary($0.title)
+            TrackSelectionPersistence.taggedLanguage($0.lang) == nil && !titleIndicatesCommentary($0.title)
                 && (source == "downloaded" ? $0.isDownloaded : $0.isExternal == (source == "external"))
                 && ApplePlaybackV3Capabilities.normalizedSubtitleCodec($0.codec ?? "") == codec
                 && sig.forced == $0.isForced && sig.hearingImpaired == $0.isHearingImpaired
         }
-        return matches.first { ($0.title ?? "").isEmpty } ?? matches.first
-    }
-
-    /// The server writes a missing language as empty, `und` or `unknown`.
-    private static func isUntagged(_ language: String?) -> Bool {
-        ["", "und", "unknown"].contains((language ?? "").trimmingCharacters(in: .whitespaces).lowercased())
+        return matches.first { ($0.title ?? "").isEmpty || OfflinePreparedTrackInventory.hasSynthesizedName($0) }
+            ?? matches.first
     }
 
     /// Pick the best language-matched track. Prefers non-forced
