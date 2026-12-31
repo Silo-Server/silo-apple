@@ -268,6 +268,8 @@ final class ProfilePrefsEditor {
         ProfileSettingKeys.subtitleMode,
         ProfileSettingKeys.showForcedSubtitles,
     ]
+    /// What `setAlwaysOn` saves together.
+    private static let alwaysOnKeys = [ProfileSettingKeys.subtitleLanguage, ProfileSettingKeys.subtitleMode]
 
     init(
         writer: ProfileSettingsWriter = ProfileSettingsWriter(),
@@ -432,7 +434,7 @@ final class ProfilePrefsEditor {
         // on its way: sent after it, the old value would undo the pair.
         let sendsPair = isSavingAlwaysOn
         for (identity, value) in heldSubtitleEditorValues
-        where !sendsPair || identity.key == ProfileSettingKeys.showForcedSubtitles {
+        where !sendsPair || !Self.alwaysOnKeys.contains(identity.key) {
             heldSubtitleEditorValues.removeValue(forKey: identity)
             if pendingSubtitleEditorValues[identity] == nil { pendingSubtitleEditorValues[identity] = value }
         }
@@ -523,6 +525,7 @@ final class ProfilePrefsEditor {
     /// read overwrites this, and is the authority — it is the only source that
     /// accounts for library, series and device overrides. Once one has
     /// answered for this profile, the profile's own values would only hide it.
+    /// A value saved since is newer than the profile, so it stays too.
     /// Like a read, this only paints; it never sends.
     @MainActor
     func seed(from profile: UserProfile?) {
@@ -530,10 +533,17 @@ final class ProfilePrefsEditor {
         let language = profile?.subtitleLanguage ?? ""
         let mode = profile?.subtitleMode ?? ""
         let metadata = profile?.preferredMetadataLanguage ?? ""
+        func unlessSaved(_ value: String, for key: SettingKey) -> String? {
+            resolvedSources[key] == nil ? value : nil
+        }
         paintServerValues(ServerValues(
-            subtitleLanguage: language.isEmpty ? PlaybackPrefSentinel.none : language,
-            subtitleMode: mode.isEmpty ? SubtitleMode.auto.rawValue : mode,
-            showForcedSubtitles: (profile?.showForcedSubtitles ?? true) ? "on" : "off",
+            subtitleLanguage: unlessSaved(
+                language.isEmpty ? PlaybackPrefSentinel.none : language, for: ProfileSettingKeys.subtitleLanguage
+            ),
+            subtitleMode: unlessSaved(mode.isEmpty ? SubtitleMode.auto.rawValue : mode, for: ProfileSettingKeys.subtitleMode),
+            showForcedSubtitles: unlessSaved(
+                (profile?.showForcedSubtitles ?? true) ? "on" : "off", for: ProfileSettingKeys.showForcedSubtitles
+            ),
             metadataLanguage: metadata.isEmpty ? PlaybackPrefSentinel.none : metadata
         ))
         showHeldValues()
@@ -656,7 +666,7 @@ final class ProfilePrefsEditor {
         }
         // While the pair is being sent, the value shown isn't the one the server
         // will have, so choosing it is an edit to send after the pair.
-        let replacesPair = [ProfileSettingKeys.subtitleLanguage, ProfileSettingKeys.subtitleMode].contains(key)
+        let replacesPair = Self.alwaysOnKeys.contains(key)
             && sendingAlwaysOn == subtitleIdentity(ProfileSettingKeys.subtitleMode)
         guard currentEditorValue(for: key) != value || replacesPair else { return }
         setEditorValue(value, for: key)

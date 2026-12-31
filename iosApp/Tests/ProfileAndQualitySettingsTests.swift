@@ -1396,6 +1396,25 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         XCTAssertFalse(editor.hasHeldChanges)
     }
 
+    /// The pair doesn't touch the fallback language, so Try Again sends it.
+    func testTryingAgainDuringTheAlwaysOnSaveSendsTheFallbackLanguage() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+        transport.failWritesWith = .transport(description: "offline")
+        await editor.setSubtitleFallbackLanguage("en")
+        XCTAssertTrue(editor.hasHeldChanges)
+
+        transport.failWritesWith = nil
+        transport.effective = Self.subtitleRows(language: .string("nl"), mode: "always")
+        let sent = transport.writes().count
+        transport.duringAlwaysOn = { await editor.retryHeldChanges() }
+        await editor.setAlwaysOn(language: "nl")
+        XCTAssertEqual(transport.writes().dropFirst(sent).map(\.value), [.string("en")])
+        XCTAssertFalse(editor.hasHeldChanges)
+    }
+
     /// Always on waits for the first read to say which language applies. A mode
     /// chosen meanwhile is newer, so nothing is asked and Always on isn't sent.
     func testAModeChosenDuringTheLanguageReadWins() async throws {
@@ -2289,6 +2308,23 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
             XCTAssertEqual(editor.subtitleFallbackLanguage, "en", mode)
         }
         XCTAssertEqual(Set(transport.writes().map(\.key)), [.playbackSubtitleMode], "stored languages are never rewritten")
+    }
+
+    /// The profile held by the app can be older than a change saved here.
+    func testReopeningWithoutAReadKeepsTheBehaviorSavedMeanwhile() async {
+        let transport = FakeProfileSettingsTransport()
+        transport.failReadsWith = .transport(description: "offline")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        let off = UserProfile(id: "p", name: "P", avatarEmoji: nil, hasPin: false, isChild: false,
+                              subtitleLanguage: "nl", subtitleMode: "off")
+        editor.seed(from: off)
+        await editor.load()
+        await editor.setSubtitleMode("auto")
+        editor.seed(from: off)
+        await editor.load()
+        XCTAssertEqual(editor.subtitleMode, "auto")
+        XCTAssertTrue(editor.usesSubtitleLanguage)
+        XCTAssertEqual(editor.subtitleLanguage, "nl")
     }
 
     /// Reopening Settings seeds from the profile, which has no fallback
