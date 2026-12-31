@@ -2206,6 +2206,7 @@ final class DownloadManager {
         await DownloadStore.shared.saveManifest(manifest, to: url)
         // A delete or new revision during the save owns the record now.
         guard ownsPipeline(recordId, token) else { return }
+        noteProfileSubtitlePrefs()
         if var record = file.records[recordId] {
             record.manifestFilename = "manifest.json"
             file.records[recordId] = record
@@ -4594,6 +4595,15 @@ final class DownloadManager {
         let prefs = EffectiveSubtitlePrefs(detail)
         guard trackPrefs.effectiveSubtitle[key] != prefs else { return }
         updateTrackPrefs { $0.effectiveSubtitle[key] = prefs }
+    }
+
+    /// Keeps the active profile's subtitle settings for downloads of titles
+    /// that were never streamed here.
+    func noteProfileSubtitlePrefs() {
+        guard let profile = CurrentProfileStore.shared.freshProfile, profile.id == loadedScope?.profileId else { return }
+        let prefs = EffectiveSubtitlePrefs(profile)
+        guard trackPrefs.profileSubtitle != prefs else { return }
+        updateTrackPrefs { $0.profileSubtitle = prefs }
     }
 
     /// Reads both series rows for `key` into the store, giving up after

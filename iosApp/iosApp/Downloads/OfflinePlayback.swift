@@ -82,6 +82,7 @@ enum OfflinePlaybackBuilder {
         guard manager.isCurrentOfflinePlayback(owner) else {
             throw OfflinePlaybackError.downloadNotFound
         }
+        manager.noteProfileSubtitlePrefs()
         let trackPrefs = manager.trackPrefs
         guard let mediaURL = manager.absoluteMediaURL(for: record),
               FileManager.default.fileExists(atPath: mediaURL.path) else {
@@ -95,7 +96,7 @@ enum OfflinePlaybackBuilder {
             manifest: manifest,
             mediaURL: mediaURL,
             subtitleURLs: localSubtitleUrls(record: record, manifest: manifest, manager: manager),
-            subtitlePrefs: trackPrefKey.flatMap(trackPrefs.subtitlePrefs(forKey:)),
+            subtitlePrefs: trackPrefKey.map(trackPrefs.subtitlePrefs(forKey:)) ?? trackPrefs.profileSubtitle,
             audioPref: trackPrefKey.flatMap(trackPrefs.audioPref(forKey:)),
             resumePosition: resolvedResumePosition(
                 startFromBeginning: startFromBeginning,

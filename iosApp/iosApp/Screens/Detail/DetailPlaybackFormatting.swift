@@ -437,8 +437,9 @@ enum DetailPlaybackFormatting {
     /// Preview the track the player's `SubtitleAutoResolver` would auto-select
     /// for the "Auto" (no explicit override) case, applied to the detail
     /// payload's `SubtitleTrack` list. Returns nil when Auto resolves to no
-    /// subtitles (mode off with no forced track in the audio language, or
-    /// audio already in the preferred language). When the resolver leaves the
+    /// subtitles (mode off or no preferred language, with no forced track in
+    /// the audio language, or audio already in the preferred language). When
+    /// no track is in the preferred language and the resolver leaves the
     /// choice to the file, this names the default or forced track playback
     /// starts on. Runs the
     /// resolver itself, with the inputs the detail page can supply, over the

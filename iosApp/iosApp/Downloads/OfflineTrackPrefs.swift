@@ -24,6 +24,9 @@ struct TrackPrefsStore: Codable, Equatable, Sendable {
     /// It may include the series row's own choices, so it is dropped when
     /// the row is cleared, until streaming shows the cascade again.
     var effectiveSubtitle: [String: EffectiveSubtitlePrefs] = [:]
+    /// The profile's own subtitle settings, for a title no cascade was seen
+    /// for: without them its download would play as if no language were set.
+    var profileSubtitle: EffectiveSubtitlePrefs?
 
     var hasPending: Bool { !audio.pending.isEmpty || !subtitle.pending.isEmpty }
 
@@ -33,10 +36,11 @@ struct TrackPrefsStore: Codable, Equatable, Sendable {
     }
 
     /// The subtitle preference downloaded playback starts with: a series row
-    /// (pending or observed) over the last cascade seen. An empty member of
-    /// the row means no preference at that level, as on the server.
+    /// (pending or observed) over the last cascade seen, else the profile's
+    /// settings. An empty member of the row means no preference at that level,
+    /// as on the server.
     func subtitlePrefs(forKey key: String) -> EffectiveSubtitlePrefs? {
-        let inherited = effectiveSubtitle[key]
+        let inherited = effectiveSubtitle[key] ?? profileSubtitle
         guard case .some(.some(let row)) = subtitle.current(key) else { return inherited }
         return EffectiveSubtitlePrefs(
             language: row.subtitleLanguage.isEmpty ? inherited?.language : row.subtitleLanguage,
@@ -90,6 +94,7 @@ struct TrackPrefsStore: Codable, Equatable, Sendable {
         audio.merge(other.audio)
         subtitle.merge(other.subtitle)
         effectiveSubtitle.merge(other.effectiveSubtitle) { current, _ in current }
+        profileSubtitle = profileSubtitle ?? other.profileSubtitle
     }
 
     private mutating func clearedRow<Body: TrackPrefBody>(_: Body.Type, key: String) {
@@ -108,6 +113,13 @@ extension EffectiveSubtitlePrefs {
     init(_ detail: WatchDetail) {
         self.init(language: detail.effectiveSubtitleLanguage, mode: detail.effectiveSubtitleMode,
                   showForced: detail.effectiveShowForcedSubtitles, signature: detail.effectiveSubtitleTrackSignature)
+    }
+
+    /// The profile list reports an unset language as empty.
+    init(_ profile: UserProfile) {
+        self.init(language: PlayerTrack.normalizedText(profile.subtitleLanguage),
+                  mode: PlayerTrack.normalizedText(profile.subtitleMode),
+                  showForced: profile.showForcedSubtitles, signature: nil)
     }
 }
 

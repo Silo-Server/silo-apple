@@ -14094,7 +14094,7 @@ class PlayerViewModel {
     }
 
     /// Apply a resolver verdict. `noChange` is the "leave the player
-    /// alone" case (no preference points anywhere); `disable` and
+    /// alone" case (no track in the preferred language); `disable` and
     /// `select` actually mutate state.
     private func applyAutoSubtitle(_ pick: SubtitleAutoSelection) {
         if pick != .noChange {

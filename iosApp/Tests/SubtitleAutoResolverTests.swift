@@ -476,10 +476,30 @@ final class SubtitleAutoResolverTests: XCTestCase {
         XCTAssertEqual(SubtitleAutoResolver.resolve(inputs(
             preferredLanguage: "und", mode: .always, showForced: true, tracks: tracks, audioLanguage: "ko"
         )), .disable)
-        // Auto still leaves the choice to the file.
-        XCTAssertEqual(SubtitleAutoResolver.resolve(inputs(
-            preferredLanguage: nil, mode: .auto, showForced: true, tracks: tracks, audioLanguage: "ko"
-        )), .noChange)
+    }
+
+    /// Auto has no language to choose by either: only the forced track in the
+    /// audio's language starts, never one the file marks default.
+    func testAutoWithoutALanguageOnlyStartsForcedSubtitlesInTheAudioLanguage() {
+        let english = track(id: 1, lang: "en", isDefault: true)
+        let korean = track(id: 2, lang: "ko", forced: true)
+        let untagged = track(id: 3, lang: "und", forced: true)
+        func resolve(_ audio: String?, showForced: Bool = true, language: String? = nil,
+                     signature: SubtitleTrackSignature? = nil) -> SubtitleAutoSelection {
+            SubtitleAutoResolver.resolve(inputs(
+                preferredLanguage: language, mode: .auto, showForced: showForced,
+                tracks: [english, korean, untagged], audioLanguage: audio, signature: signature
+            ))
+        }
+        XCTAssertEqual(resolve("kor"), .select(korean))
+        XCTAssertEqual(resolve("kor", language: "und"), .select(korean))
+        XCTAssertEqual(resolve("kor", showForced: false), .disable)
+        XCTAssertEqual(resolve("ja"), .disable, "forced Korean is not in the audio's language")
+        for unknown in [nil, "", "und"] {
+            XCTAssertEqual(resolve(unknown), .disable, "audio in no known language matches nothing")
+        }
+        XCTAssertEqual(resolve("ja", signature: SubtitleTrackSignature(source: "embedded", language: "en", codec: "subrip")),
+                       .select(english), "a saved track still wins")
     }
 
     /// Picking a track saves the mode as Always on, so the next episode has

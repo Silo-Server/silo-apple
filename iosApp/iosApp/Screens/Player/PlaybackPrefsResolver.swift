@@ -18,9 +18,8 @@
 import Foundation
 
 enum SubtitleAutoSelection: Equatable {
-    /// User had no preferences that point at a track, or already had
-    /// an explicit override. Caller should leave the
-    /// subtitle slot however the player started it.
+    /// The file has no known tracks, or none in the preferred language.
+    /// Caller should leave the subtitle slot however the player started it.
     case noChange
     /// User wants subs disabled for this content.
     case disable
@@ -131,8 +130,7 @@ struct SubtitleAutoResolver {
             // forced subtitles" on, the forced track in the language of the
             // audio that will play still covers foreign-language lines, as
             // the settings copy promises and as web does (Android follows in
-            // silo-android#572). Nothing when the audio language is unknown or
-            // no forced track matches.
+            // silo-android#572).
             //
             // Reached by every automatic start: the start request's intent
             // (`initialProtocolV3SubtitleIntent`) when the load carries no
@@ -145,18 +143,7 @@ struct SubtitleAutoResolver {
             // into its reloads, and an Off picked in the detail page's
             // selector on this visit launches with `-1`, also after the
             // viewer returns from the player.
-            guard inputs.showForced,
-                  let audio = inputs.currentAudioLanguage, !audio.isEmpty,
-                  let forced = bestLanguageMatch(
-                      audio,
-                      in: inputs.availableSubtitles.filter(\.isForced),
-                      preferForced: true,
-                      preferAccessibility: inputs.preferAccessibilityTracks,
-                      sourceContainer: inputs.sourceContainer
-                  ) else {
-                return .disable
-            }
-            return .select(forced)
+            return forcedInAudioLanguage(inputs)
         }
 
         let preferredLanguages = orderedLanguages(from: inputs)
@@ -181,10 +168,10 @@ struct SubtitleAutoResolver {
 
         guard let rawLang = inputs.preferredLanguage, rawLang.isEmpty || !preferredLanguages.isEmpty else {
             // No language preference recorded anywhere: picking an untagged
-            // track can save `und`, which names none. `always` has no
-            // language to choose by, so it shows nothing, as on web: not
-            // `.noChange`, which would start the file's default track.
-            return mode == .always ? .disable : .noChange
+            // track can save `und`, which names none. There is no language to
+            // choose by, so no dialogue subtitles, as on web: not `.noChange`,
+            // which would start the file's default track.
+            return mode == .always ? .disable : forcedInAudioLanguage(inputs)
         }
 
         if rawLang.isEmpty {
@@ -237,6 +224,23 @@ struct SubtitleAutoResolver {
             return .select(forced)
         }
         return inputs.disableWhenNoLanguageMatch ? .disable : .noChange
+    }
+
+    /// The forced track in the language of the audio that plays, when forced
+    /// subtitles are wanted, else off. Audio in no known language matches none.
+    private static func forcedInAudioLanguage(_ inputs: Inputs) -> SubtitleAutoSelection {
+        guard inputs.showForced,
+              let audio = TrackSelectionPersistence.taggedLanguage(inputs.currentAudioLanguage),
+              let forced = bestLanguageMatch(
+                  audio,
+                  in: inputs.availableSubtitles.filter(\.isForced),
+                  preferForced: true,
+                  preferAccessibility: inputs.preferAccessibilityTracks,
+                  sourceContainer: inputs.sourceContainer
+              ) else {
+            return .disable
+        }
+        return .select(forced)
     }
 
     /// Whether a subtitle the viewer picked for this title (the server's
