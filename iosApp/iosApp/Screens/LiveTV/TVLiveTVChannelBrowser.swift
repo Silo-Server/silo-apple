@@ -141,11 +141,19 @@ struct LiveTVChannelBrowser: View {
 
     @MainActor
     private final class Lineup {
-        var items: [LiveTVOnNowItem]?
+        private(set) var items: [LiveTVOnNowItem]?
+        /// This drawing has rows in place of the button of an empty list, or the
+        /// other way around, so what had focus goes away.
+        var isReplaced = false
         /// `Trail.channel`, for the list, which must not follow it.
         let place = TVPlayerCollectionPlace()
         /// Rows the store counts as on screen.
         var counted: Set<String> = []
+
+        func take(_ new: [LiveTVOnNowItem]?) {
+            if let items, items.isEmpty != new?.isEmpty { isReplaced = true }
+            items = new
+        }
     }
 
     private enum Pane: Equatable { case channels, kinds, groups, collections, schedule(LiveTVOnNowItem) }
@@ -169,6 +177,7 @@ struct LiveTVChannelBrowser: View {
     /// Focus is in the column. While it is on its way there, tvOS would find
     /// the edge of the menu first, which leads back to where it came from.
     @State private var hasLanded = false
+    @State private var replacements = 0
     @State private var trail = Trail()
     @State private var preview = LiveTVChannelPreview()
     @State private var lineup = Lineup()
@@ -194,7 +203,7 @@ struct LiveTVChannelBrowser: View {
     }
 
     var body: some View {
-        let _ = lineup.items = currentItems
+        let _ = lineup.take(currentItems), _ = replacements
         ZStack(alignment: .topLeading) {
             column
                 .frame(width: Self.listWidth, alignment: .top)
@@ -234,7 +243,16 @@ struct LiveTVChannelBrowser: View {
             }
             preparedPagedList = paged
         }
-        .onChange(of: items?.map(\.id), initial: true) { _, ids in checkScope(ids) }
+        .onChange(of: items?.map(\.id), initial: true) { _, ids in
+            checkScope(ids)
+            guard lineup.isReplaced else { return }
+            lineup.isReplaced = false
+            // Focus goes to what is in the column now. On the edge of the side
+            // menu it would open that.
+            if focused != .search, !isMenuOpen, pane == .channels { hasLanded = false }
+            // The edge was drawn closed for this, and has to be drawn again.
+            replacements += 1
+        }
         .onChange(of: store.isCheckingPrograms) { _, _ in checkScope(items?.map(\.id)) }
         .onAppear {
             store.noteKindList(.player, onScreen: true)
@@ -355,7 +373,8 @@ struct LiveTVChannelBrowser: View {
         hasLanded = false
         isMenuOpen = false
         DispatchQueue.main.async {
-            if pane == .channels, !isMenuOpen, focused == nil, items?.isEmpty == false { focused = .channels }
+            guard pane == .channels, !isMenuOpen, focused == nil, let items else { return }
+            focused = items.isEmpty ? .retry : .channels
         }
     }
 
@@ -442,7 +461,7 @@ struct LiveTVChannelBrowser: View {
                 .focusable()
                 .focused($focused, equals: .menuGate)
                 .focusEffectDisabled()
-                .disabled(!hasLanded)
+                .disabled(!hasLanded || lineup.isReplaced)
                 .accessibilityLabel(Text(.tvGuideFilterLabel))
         }
     }
@@ -786,8 +805,8 @@ struct LiveTVChannelBrowser: View {
         }
         .padding(.top, 60)
         .onAppear {
-            hasLanded = true
-            if focused == nil { focused = .retry }
+            if focused == .search { return }
+            if isMenuOpen { hasLanded = true } else { focused = .retry }
         }
     }
 
