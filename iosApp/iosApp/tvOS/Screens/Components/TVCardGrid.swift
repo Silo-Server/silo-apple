@@ -22,6 +22,7 @@ struct TVCardGrid<Content: Equatable>: UIViewRepresentable {
     var focusAbove: ((Int) -> Void)?
     /// The title that has focus, or whose menu does. Nil when focus leaves.
     var onFocus: ((String?) -> Void)?
+    var libraryScroll: TVLibraryScroll?
 
     final class Coordinator {
         private var content: Content?
@@ -47,6 +48,7 @@ struct TVCardGrid<Content: Equatable>: UIViewRepresentable {
         )
         view.setRowAbove(focusedColumn: columnAbove, focus: focusAbove)
         view.onFocus = onFocus
+        view.libraryScroll = libraryScroll
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: TVCardGridView, context: Context) -> CGSize? {
@@ -86,7 +88,27 @@ struct TVCardGridMetrics: Equatable {
     private(set) var rows: [CGFloat] = [0]
     private var widest: CGFloat = 0
 
+    private(set) var positionCount: Int?
+    private var rowStride: CGFloat = 0
+    var count: Int { positionCount ?? artwork.count }
+
     init() {}
+
+    /// A full library reserves the second caption line on every row. Neither
+    /// its geometry nor its data source needs an array of unloaded titles.
+    init(positions: Int, columnCount: Int, columnSpacing: CGFloat, rowSpacing: CGFloat, size: CGSize, caption: CGFloat) {
+        self.columnCount = max(1, columnCount)
+        self.columnSpacing = columnSpacing
+        self.rowSpacing = rowSpacing
+        self.positionCount = positions
+        self.widest = size.width
+        self.artwork = [size]
+        self.rowStride = size.height + caption + rowSpacing
+    }
+
+    func top(of row: Int) -> CGFloat {
+        positionCount == nil ? rows[row] : CGFloat(row) * rowStride
+    }
 
     /// `captions` holds the height of each card below its artwork.
     init(columnCount: Int, columnSpacing: CGFloat, rowSpacing: CGFloat, artwork: [CGSize], captions: [CGFloat]) {
@@ -104,8 +126,8 @@ struct TVCardGridMetrics: Equatable {
         }
     }
 
-    var height: CGFloat { max(0, rows[rows.count - 1] - rowSpacing) }
-    var rowCount: Int { rows.count - 1 }
+    var height: CGFloat { max(0, top(of: rowCount) - rowSpacing) }
+    var rowCount: Int { positionCount.map { ($0 + columnCount - 1) / columnCount } ?? (rows.count - 1) }
     /// Cards don't move closer together where they don't fit. They reach into
     /// the page's margin, as in a SwiftUI row.
     var minimumWidth: CGFloat {
@@ -115,21 +137,24 @@ struct TVCardGridMetrics: Equatable {
     /// In a grid `width` across, whose columns share it evenly. On whole pixels,
     /// or a card is drawn soft.
     func frame(at index: Int, width: CGFloat, scale: CGFloat = 1) -> CGRect {
-        let column = CGFloat(index % columnCount), size = artwork[index]
+        let column = CGFloat(index % columnCount), size = artwork[positionCount == nil ? index : 0]
         let columnWidth = (width - columnSpacing * CGFloat(columnCount - 1)) / CGFloat(columnCount)
         let x = column * (columnWidth + columnSpacing) + (columnWidth - size.width) / 2
-        return CGRect(x: (x * scale).rounded() / scale, y: rows[index / columnCount], width: size.width, height: size.height)
+        return CGRect(x: (x * scale).rounded() / scale, y: top(of: index / columnCount), width: size.width, height: size.height)
     }
 
     /// The rows with any part between `top` and `bottom`.
     func rows(from top: CGFloat, to bottom: CGFloat) -> Range<Int> {
         guard rowCount > 0, bottom > 0, top < height else { return 0..<0 }
-        func row(at y: CGFloat) -> Int { rows.dropLast().lastIndex { $0 <= y } ?? 0 }
+        func row(at y: CGFloat) -> Int {
+            if positionCount != nil { return min(rowCount - 1, Int(max(0, y) / rowStride)) }
+            return rows.dropLast().lastIndex { $0 <= y } ?? 0
+        }
         return row(at: top)..<row(at: min(bottom, height)) + 1
     }
 
     func items(in rows: Range<Int>) -> Range<Int> {
-        min(rows.lowerBound * columnCount, artwork.count)..<min(rows.upperBound * columnCount, artwork.count)
+        min(rows.lowerBound * columnCount, count)..<min(rows.upperBound * columnCount, count)
     }
 }
 
@@ -137,7 +162,7 @@ struct TVCardGridMetrics: Equatable {
 
 /// As tall as the whole grid. Its list covers the part on screen and a row more
 /// on each side for focus to move to.
-final class TVCardGridView: UIView, UICollectionViewDelegate {
+final class TVCardGridView: UIView, UICollectionViewDelegate, UICollectionViewDataSource {
     /// The cards of a page, which gives each change to them a new revision.
     struct Layout {
         var ids: [String] = []
@@ -148,9 +173,14 @@ final class TVCardGridView: UIView, UICollectionViewDelegate {
     private let layout = TVCardGridLayout()
     private lazy var list = TVLiveTVCellList(frame: .zero, collectionViewLayout: layout)
     /// A list can hold a title twice, and a data source can't.
-    private struct CardID: Hashable {
-        let title: String
-        let occurrence: Int
+    private enum CardID: Hashable {
+        case item(String, occurrence: Int)
+        case position(Int)
+
+        var title: String? {
+            if case let .item(id, _) = self { return id }
+            return nil
+        }
     }
 
     private lazy var source = UICollectionViewDiffableDataSource<Int, CardID>(collectionView: list) { [weak self] list, path, _ in
@@ -167,6 +197,7 @@ final class TVCardGridView: UIView, UICollectionViewDelegate {
     private var columnAbove: Int?
     private var focusAbove: ((Int) -> Void)?
     var onFocus: ((String?) -> Void)?
+    var libraryScroll: TVLibraryScroll?
 
     private weak var scrollView: UIScrollView?
     private var scrolling: NSKeyValueObservation?
@@ -207,7 +238,30 @@ final class TVCardGridView: UIView, UICollectionViewDelegate {
     private var shown: [Range<Int>] = []
     /// The card with focus, or whose menu has it.
     private var focusedCard: CardID?
-    private var focusedIndex: Int? { focusedCard.flatMap { source.indexPath(for: $0)?.item } }
+    private var focusedIndex: Int? { focusedCard.flatMap(index(for:)) }
+
+    // In a position-paged grid, focus belongs to a slot even while its title
+    // loads. Other grids use title IDs so insertions and deletions follow it.
+    private func index(for id: CardID) -> Int? {
+        if case .position(let position) = id { return layout.metrics.positionCount == nil ? nil : position }
+        guard layout.metrics.positionCount == nil else { return nil }
+        return source.indexPath(for: id)?.item
+    }
+
+    private func identifier(at path: IndexPath) -> CardID? {
+        if layout.metrics.positionCount != nil { return .position(path.item) }
+        return source.itemIdentifier(for: path)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+        layout.metrics.count
+    }
+
+    func collectionView(_ collectionView: UICollectionView, cellForItemAt path: IndexPath) -> UICollectionViewCell {
+        let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "card", for: path)
+        if let cell = cell as? TVCardCell { setUp(cell, at: path.item) }
+        return cell
+    }
 
     init() {
         super.init(frame: .zero)
@@ -268,13 +322,24 @@ final class TVCardGridView: UIView, UICollectionViewDelegate {
             setNeedsLayout()
         }
         let ids = new.ids, isNewList = ids != shownLayout.ids
+        let previousCount = shownLayout.metrics.positionCount
         shownLayout = new
-        if isNewList {
+        if let positions = new.metrics.positionCount {
+            if previousCount != positions {
+                focusedCard = nil
+                list.dataSource = self
+                list.reloadData()
+            }
+        } else if isNewList || previousCount != nil {
+            if previousCount != nil {
+                focusedCard = nil
+                list.dataSource = source
+            }
             var snapshot = NSDiffableDataSourceSnapshot<Int, CardID>(), seen: [String: Int] = [:]
             snapshot.appendSections([0])
             snapshot.appendItems(ids.map { id in
                 seen[id, default: -1] += 1
-                return CardID(title: id, occurrence: seen[id] ?? 0)
+                return CardID.item(id, occurrence: seen[id] ?? 0)
             })
             // The card with focus can go. The one that takes its place is next.
             if let focusedCard, let lastFocused = focusedIndex, snapshot.indexOfItem(focusedCard) == nil, !ids.isEmpty {
@@ -298,12 +363,12 @@ final class TVCardGridView: UIView, UICollectionViewDelegate {
     }
 
     private func setUp(_ cell: TVCardCell, at index: Int) {
-        guard index < layout.metrics.artwork.count, let id = source.itemIdentifier(for: IndexPath(item: index, section: 0)),
+        guard index < layout.metrics.count, let id = identifier(at: IndexPath(item: index, section: 0)),
               cell.revision != revision || cell.id != AnyHashable(id) else { return }
         cell.revision = revision
         // Looked up when a button is pressed: the page can have moved on since.
         cell.show(card(index, cell.state), id: id, environment: environment, appearance: appearance) { [weak self] in
-            guard let self, let index = source.indexPath(for: id)?.item, index < layout.metrics.artwork.count else { return nil }
+            guard let self, let index = self.index(for: id), index < layout.metrics.count else { return nil }
             return self.actions?(index)
         }
     }
@@ -313,9 +378,15 @@ final class TVCardGridView: UIView, UICollectionViewDelegate {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         scrollView = window == nil ? nil : sequence(first: self as UIView, next: \.superview).first { $0 is UIScrollView } as? UIScrollView
-        if window == nil { report([]) }
+        if window == nil { libraryScroll?.reset(); report([]) }
         scrolling = scrollView?.observe(\.contentOffset) { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.follow() }
+            MainActor.assumeIsolated {
+                guard let self, let scrollView = self.scrollView else { return }
+                if self.layout.metrics.positionCount != nil, !self.appearance.reducesMotion {
+                    self.libraryScroll?.advance(scrollView, time: CACurrentMediaTime())
+                }
+                self.follow()
+            }
         }
         follow()
     }
@@ -332,16 +403,19 @@ final class TVCardGridView: UIView, UICollectionViewDelegate {
         let onScreen = metrics.rows(from: seen.minY, to: seen.maxY)
         report(onScreen.map { metrics.items(in: $0..<$0 + 1) })
         guard metrics.rowCount > 0 else { return }
-        // Focus can come from above the grid or from below it, too.
+        // Repeated presses can move focus more than a row ahead of the
+        // animation before the native index takes over. Keep the next row
+        // reachable or Up can skip straight to the first SwiftUI row.
+        let margin = libraryScroll != nil && focusedCard != nil ? 2 : 1
         let near = if !onScreen.isEmpty {
-            max(0, onScreen.lowerBound - 1)..<min(metrics.rowCount, onScreen.upperBound + 1)
+            max(0, onScreen.lowerBound - margin)..<min(metrics.rowCount, onScreen.upperBound + margin)
         } else if seen.minY < metrics.height {
             0..<1
         } else {
             metrics.rowCount - 1..<metrics.rowCount
         }
-        let part = CGRect(x: 0, y: metrics.rows[near.lowerBound], width: bounds.width,
-                          height: min(metrics.rows[near.upperBound], metrics.height) - metrics.rows[near.lowerBound])
+        let part = CGRect(x: 0, y: metrics.top(of: near.lowerBound), width: bounds.width,
+                          height: min(metrics.top(of: near.upperBound), metrics.height) - metrics.top(of: near.lowerBound))
         guard list.frame != part || list.contentOffset.y != part.minY else { return }
         list.frame = part
         list.contentOffset = CGPoint(x: 0, y: part.minY)
@@ -379,7 +453,20 @@ final class TVCardGridView: UIView, UICollectionViewDelegate {
         let cell = context.nextFocusedItem as? TVCardCell
         // The menu of a card has focus for it, and can take the card away.
         if cell == nil, (context.previouslyFocusedItem as? TVCardCell)?.state.isMenuOpen == true { return }
-        focusedCard = cell.flatMap { list.indexPath(for: $0) }.flatMap(source.itemIdentifier)
+        if let libraryScroll, let page = scrollView {
+            // tvOS transfers focus to its fast-scroll index without a
+            // direction. A normal move to another row or the rail has one.
+            if context.focusHeading.isEmpty, cell == nil, context.previouslyFocusedItem is TVCardCell, appearance.isEnabled {
+                libraryScroll.leftGrid(at: page.contentOffset.y, time: CACurrentMediaTime())
+            } else if let cell, list.indexPath(for: cell) != nil {
+                let frame = cell.convert(cell.bounds, to: page)
+                let visible = frame.minY >= page.bounds.minY + 70 && frame.maxY <= page.bounds.maxY - 70
+                libraryScroll.landed(at: page.contentOffset.y, visible: visible, time: CACurrentMediaTime())
+            } else {
+                libraryScroll.reset()
+            }
+        }
+        focusedCard = cell.flatMap { list.indexPath(for: $0) }.flatMap(identifier(at:))
         // A grid that goes away with its last title takes focus along. The
         // page still has to know which title that was.
         if window != nil { onFocus?(focusedCard?.title) }
@@ -404,14 +491,14 @@ final class TVCardGridView: UIView, UICollectionViewDelegate {
     }
 
     private func updateGuides() {
-        let metrics = layout.metrics, count = metrics.artwork.count, columns = metrics.columnCount
+        let metrics = layout.metrics, count = metrics.count, columns = metrics.columnCount
         // Outside the grid is above its first row.
         let row = focusedIndex.map { $0 / columns } ?? -1
         let above = focusedIndex.flatMap { row > 0 && $0 < count ? $0 - columns : nil }
         let target = above ?? columnAbove.map { min($0, count - 1) }
         between.isEnabled = appearance.isEnabled && count > 0 && target != nil
         if let target, between.isEnabled {
-            let top = above == nil ? -metrics.rowSpacing : frame(at: target).maxY, bottom = above == nil ? 0 : metrics.rows[row]
+            let top = above == nil ? -metrics.rowSpacing : frame(at: target).maxY, bottom = above == nil ? 0 : metrics.top(of: row)
             move(betweenFrame, to: CGRect(x: 0, y: top, width: bounds.width, height: max(1, bottom - top - 1)))
             between.preferredFocusEnvironments = list.cellForItem(at: IndexPath(item: target, section: 0)).map { [$0] } ?? []
         }
@@ -449,7 +536,7 @@ private final class TVCardGridLayout: UICollectionViewLayout {
     }
 
     private func attributes(for path: IndexPath, in metrics: TVCardGridMetrics) -> UICollectionViewLayoutAttributes? {
-        guard path.item < metrics.artwork.count else { return nil }
+        guard path.item < metrics.count else { return nil }
         let attributes = UICollectionViewLayoutAttributes(forCellWith: path)
         attributes.frame = metrics.frame(
             at: path.item, width: collectionViewContentSize.width, scale: collectionView?.traitCollection.displayScale ?? 1

@@ -33,6 +33,9 @@ struct TVCatalogGrid: View {
     var prefersDefaultFocusOnFirstItem: Bool = false
     var focusRequest: Int = 0
     var onRowVisibilityChange: ((Range<Int>, Bool) -> Void)? = nil
+    var pager: CatalogPositionPager?
+    var pageRevision = 0
+    var libraryScroll: TVLibraryScroll?
     var onUserStateChanged: ((BrowseItem, MediaItemUserState) -> Void)? = nil
 
     @Namespace private var gridFocusNamespace
@@ -69,6 +72,8 @@ struct TVCatalogGrid: View {
         let size: CGSize
         let aspect: MediaCardAspect?
         let isBold: Bool
+        let total: Int?
+        let pageRevision: Int
     }
 
     private let columnSpacing: CGFloat = 40
@@ -116,24 +121,35 @@ struct TVCatalogGrid: View {
                 TVCardGrid(
                     content: Content(
                         items: items, columnCount: count, size: artworkSize(.poster),
-                        aspect: aspectOverride, isBold: legibilityWeight == .bold
+                        aspect: aspectOverride, isBold: legibilityWeight == .bold,
+                        total: pager?.total, pageRevision: pageRevision
                     ),
-                    ids: { items[count...].map(\.contentId) },
+                    ids: { pager != nil ? [] : items[count...].map(\.contentId) },
                     metrics: { metrics(columnCount: count) },
                     card: { index, cell in
-                        let item = items[index + count]
+                        guard let item = item(at: index + count) else {
+                            return LoadingCard(size: artworkSize(aspectOverride ?? .poster), cell: cell)
+                        }
                         return TVCatalogGridCell(
                             item: item, size: artworkSize(aspect(for: item)), state: cardStates.state(for: item), cell: cell
                         )
                     },
-                    actions: { actions(for: items[$0 + count]) },
+                    actions: { index in
+                        guard let item = item(at: index + count) else {
+                            return TVCardActions(select: {}, accessibilityLabel: {
+                                AppLanguage.string(.commonLoading, locale: locale)
+                            }, accessibilityIdentifier: "loading.\(index + count)")
+                        }
+                        return actions(for: item)
+                    },
                     onShow: { noteShown($0 + count) },
                     onRowVisibilityChange: onRowVisibilityChange.map { report in
                         { report($0.lowerBound + count..<$0.upperBound + count, $1) }
                     },
                     columnAbove: focusedItemId.flatMap { id in items.prefix(count).firstIndex { $0.contentId == id } },
                     focusAbove: { focusedItemId = items[$0].contentId },
-                    onFocus: { focused.id = $0 }
+                    onFocus: { focused.id = $0 },
+                    libraryScroll: libraryScroll
                 )
             }
         }
@@ -185,7 +201,13 @@ struct TVCatalogGrid: View {
         .onAppear { noteShown(index) }
     }
 
+    private func item(at index: Int) -> BrowseItem? {
+        if let pager { return pager.item(at: index) }
+        return items.indices.contains(index) ? items[index] : nil
+    }
+
     private func noteShown(_ index: Int) {
+        guard pager == nil else { return }
         // Eight rows of lead time still catch fast scrolls that skip cells.
         if hasMore, index >= items.count - 8 * resolvedColumnCount { onNearEnd(index) }
     }
@@ -199,6 +221,13 @@ struct TVCatalogGrid: View {
     }
 
     private func metrics(columnCount: Int) -> TVCardGridMetrics {
+        if let pager {
+            return TVCardGridMetrics(
+                positions: pager.total - columnCount, columnCount: columnCount,
+                columnSpacing: columnSpacing, rowSpacing: rowSpacing,
+                size: artworkSize(aspectOverride ?? .poster), caption: TVCardCaptionHeight.height(hasSecondLine: true)
+            )
+        }
         let items = items[columnCount...]
         return TVCardGridMetrics(
             columnCount: columnCount, columnSpacing: columnSpacing, rowSpacing: rowSpacing,
@@ -283,6 +312,29 @@ struct TVCatalogGrid: View {
 
 private extension BrowseItem {
     var shownBoxSet: CatalogBoxSet? { isBoxSet ? boxSet : nil }
+}
+
+/// A position is focusable before its page arrives. The same cell takes
+/// the title and its actions as soon as the read completes.
+private struct LoadingCard: View, Equatable {
+    let size: CGSize
+    let cell: TVCardCellState
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.size == rhs.size && lhs.cell === rhs.cell
+    }
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: SiloTheme.cornerRadius)
+            .fill(Color.siloOnSurface.opacity(0.1))
+            .frame(width: size.width, height: size.height)
+            .overlay {
+                if cell.isFocused {
+                    RoundedRectangle(cornerRadius: SiloTheme.cornerRadius).stroke(Color.siloOnSurface, lineWidth: 4)
+                    ProgressView()
+                }
+            }
+    }
 }
 
 /// A title in the grid.

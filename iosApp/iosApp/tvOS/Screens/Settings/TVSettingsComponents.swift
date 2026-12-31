@@ -399,6 +399,8 @@ struct TVSettingsPickerRow: View {
 /// Click flips the value immediately; Left still returns cleanly to the rail.
 struct TVSettingsToggleRow: View {
     let title: LocalizedStringResource
+    /// For a page without the caption bar that explains the focused row.
+    var detail: LocalizedStringResource? = nil
     let isOn: Bool
     var isCustom: Bool = false
     let action: () -> Void
@@ -406,9 +408,17 @@ struct TVSettingsToggleRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 14) {
-                Text(title)
-                    .font(.system(size: 25, weight: .medium))
-                    .lineLimit(1)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title)
+                        .font(.system(size: 25, weight: .medium))
+                        .lineLimit(1)
+                    if let detail {
+                        Text(detail)
+                            .font(.system(size: 20))
+                            .opacity(0.68)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
                 if isCustom {
                     TVSettingsCustomBadge()
                 }
@@ -1013,19 +1023,17 @@ struct TVSettingsPickerSheet: View {
                 Color.siloSettingsCanvas.opacity(0.88)
                     .ignoresSafeArea()
 
-                pickerCard(
-                    width: min(760, geometry.size.width - 240),
-                    height: min(
-                        max(preferredCardHeight, 390),
-                        min(760, geometry.size.height - 160)
-                    )
-                )
+                TVSettingsPickerCardLayout(maxHeight: min(760, geometry.size.height - 160)) {
+                    pickerCard(width: min(760, geometry.size.width - 240))
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .preferredColorScheme(.dark)
         .focusScope(pickerFocusScope)
         .focusSection()
+        // Without this the engine opens the sheet on its first option.
+        .defaultFocus($focusedOptionID, selectedOptionID, priority: .userInitiated)
         .onExitCommand(perform: close)
         .onDisappear { isClosing = true }
         .onChange(of: focusedOptionID) { _, value in
@@ -1035,7 +1043,7 @@ struct TVSettingsPickerSheet: View {
         }
     }
 
-    private func pickerCard(width: CGFloat, height: CGFloat) -> some View {
+    private func pickerCard(width: CGFloat) -> some View {
         let cardShape = RoundedRectangle(cornerRadius: 30, style: .continuous)
 
         return VStack(alignment: .leading, spacing: 18) {
@@ -1109,7 +1117,7 @@ struct TVSettingsPickerSheet: View {
             }
         }
         .padding(30)
-        .frame(width: width, height: height, alignment: .top)
+        .frame(width: width)
         .background(cardShape.fill(Color.siloSurfaceElevated.opacity(0.98)))
         .clipShape(cardShape)
         .overlay {
@@ -1123,22 +1131,12 @@ struct TVSettingsPickerSheet: View {
         .accessibilityLabel(Text(.settingsPickerOptionsLabel(AppLanguage.string(title, locale: locale))))
     }
 
-    private var preferredCardHeight: CGFloat {
-        let chromeHeight: CGFloat = subtitlePreviewAppearance == nil ? 158 : 344
-        let rowsHeight = options.reduce(CGFloat(0)) { $0 + estimatedRowHeight(for: $1) }
-        return chromeHeight + rowsHeight
-    }
-
-    private func estimatedRowHeight(for option: TVSettingsOption) -> CGFloat {
-        if let detail = option.detail {
-            let detailLines = max(1.0, (Double(AppLanguage.string(detail, locale: locale).count) / 54).rounded(.up))
-            return 88 + CGFloat(detailLines) * 26
-        }
-        return option.previewFontName != nil ? 88 : 72
-    }
-
     private func focusSelection() {
-        focusedOptionID = options.first { $0.id.caseInsensitiveCompare(selection) == .orderedSame }?.id
+        focusedOptionID = selectedOptionID
+    }
+
+    private var selectedOptionID: String? {
+        options.first { $0.id.caseInsensitiveCompare(selection) == .orderedSame }?.id
             ?? options.first?.id
     }
 
@@ -1170,10 +1168,7 @@ struct TVSettingsPickerSheet: View {
     }
 
     private func scrollToFocusedOption(with proxy: ScrollViewProxy, animated: Bool = true) {
-        let targetID = focusedOptionID
-            ?? options.first { $0.id.caseInsensitiveCompare(selection) == .orderedSame }?.id
-            ?? options.first?.id
-        guard let targetID else { return }
+        guard let targetID = focusedOptionID ?? selectedOptionID else { return }
         if animated, !reduceMotion {
             withAnimation(.easeOut(duration: SiloTheme.fastDuration)) {
                 proxy.scrollTo(targetID, anchor: .center)
@@ -1181,6 +1176,22 @@ struct TVSettingsPickerSheet: View {
         } else {
             proxy.scrollTo(targetID, anchor: .center)
         }
+    }
+}
+
+/// Makes the card as tall as its header and options, up to `maxHeight`.
+/// Past that, the option list scrolls.
+private struct TVSettingsPickerCardLayout: Layout {
+    let maxHeight: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let card = subviews.first else { return .zero }
+        let ideal = card.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        return CGSize(width: ideal.width, height: min(ideal.height, max(0, maxHeight)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
 

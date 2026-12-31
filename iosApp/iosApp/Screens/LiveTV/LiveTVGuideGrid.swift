@@ -71,6 +71,9 @@ struct LiveTVGuideGrid: View {
 
     @Environment(\.locale) private var locale
     @Environment(\.layoutDirection) private var direction
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The last of the store's `guideTopReads` this grid has shown.
+    @State private var topReadShown: Int?
     @State private var scroll = LiveTVGridScroll()
     @State private var rowInset: CGFloat = 0
     @Namespace private var rowViewport
@@ -114,38 +117,6 @@ struct LiveTVGuideGrid: View {
             LiveTVGridRuler(guide: guide, store: store, format: format, metrics: metrics, scroll: scroll)
                 .padding(.leading, metrics.channelColumnWidth + rowInset)
                 .accessibilityHidden(true)
-                .overlay(alignment: .leading) {
-                    if store.usesLiveGuide {
-                        let aligned = showsNow
-                        HStack(spacing: 0) {
-                            if !aligned {
-                                Button { store.showNow() } label: {
-                                    Text(.tvGuideNow).font(.subheadline.bold())
-                                        .lineLimit(1).minimumScaleFactor(0.5)
-                                        .frame(width: metrics.channelColumnWidth - 44, height: 44)
-                                        .contentShape(Rectangle())
-                                }
-                            }
-                            Menu {
-                                Button(.tvGuideNow) { store.showNow() }
-                                Button(.tvGuideEarlier) { store.shiftWindow(by: -LiveTVGuideLoader.shift) }
-                                    .disabled(!store.canShiftEarlier)
-                                Button(.tvGuideLater) { store.shiftWindow(by: LiveTVGuideLoader.shift) }
-                                    .disabled(!store.canShiftLater)
-                            } label: {
-                                HStack(spacing: 4) {
-                                    if aligned { Text(.tvGuideNow).lineLimit(1).minimumScaleFactor(0.5) }
-                                    Image(systemName: aligned ? "chevron.down" : "clock").font(aligned ? .caption2 : .body)
-                                }
-                                .font(.subheadline.bold())
-                                .frame(width: aligned ? metrics.channelColumnWidth : 44, height: 44)
-                                .contentShape(Rectangle())
-                            }
-                            .accessibilityLabel(Text(.tvGuideGuide))
-                        }
-                        .frame(width: metrics.channelColumnWidth)
-                    }
-                }
 
             // The time axis scrolls outside and the channels inside it, so
             // the rows are a lazy stack of the vertical scroll and each axis
@@ -245,9 +216,15 @@ struct LiveTVGuideGrid: View {
             restoreChannel()
         }
         .onChange(of: store.fullGuideRequests) { _, _ in restoreChannel() }
-        // Now, Earlier and Later show the start of their window, wherever
+        // Guide, Earlier and Later show the start of their window, wherever
         // the grid had been scrolled to in time.
         .onChange(of: store.nowRequests) { _, _ in scrollToStart() }
+        .onChange(of: store.guideResets) { _, _ in
+            // The arrow keys start at the first channel again.
+            highlighted = nil
+            // Rows from further down stay until the first ones arrive.
+            if guide.startOffset == 0 { glideToTop() }
+        }
         .onChange(of: guide.start) { _, _ in scrollToStart() }
         .onChange(of: metrics) { _, _ in scrollToStart() }
         .onAppear { scrollToStart() }
@@ -278,6 +255,9 @@ struct LiveTVGuideGrid: View {
 
     /// Rows went in or out above: stay on the channel the viewer was at.
     private func holdRows(_ before: LiveTVGuideWindow, _ now: LiveTVGuideWindow) {
+        let isTopRead = topReadShown.map { $0 != store.guideTopReads } ?? false
+        topReadShown = store.guideTopReads
+        if isTopRead { return glideToTop() }
         let top = Int(scroll.y / rowHeight)
         // At the very top a new first channel shows, unless it is an earlier page.
         guard scroll.y > 0 || now.startOffset < before.startOffset, before.rows.indices.contains(top) else { return }
@@ -300,6 +280,26 @@ struct LiveTVGuideGrid: View {
             onRestore?(block)
         }
         store.takeGuideReturnChannelID()
+    }
+
+    /// Goes to the first channel and to now. From far down, only the last rows
+    /// go by.
+    private func glideToTop() {
+        guard !reduceMotion else {
+            vertical.scrollTo(edge: .top)
+            return scrollToStart()
+        }
+        let farthest = 12 * rowHeight
+        let isFar = scroll.y > farthest
+        if isFar { vertical.scrollTo(y: farthest) }
+        Task {
+            // The list has to stand there before it can move on.
+            if isFar { try? await Task.sleep(for: .milliseconds(40)) }
+            withAnimation(.easeInOut(duration: 0.5)) {
+                vertical.scrollTo(y: 0)
+                scrollToStart()
+            }
+        }
     }
 
     /// Explicit Earlier and Later choices start at the requested time, even
@@ -537,11 +537,33 @@ private struct LiveTVGridRow: View {
         .frame(width: width, height: rowHeight)
         .contextMenu {
             if let onDetails {
-                Button(.tvMenuDetails) { onDetails(row.channel, block) }
+                Button { onDetails(row.channel, block) } label: {
+                    Label(AppLanguage.string(.tvMenuDetails, locale: format.locale), systemImage: "info.circle")
+                }
             }
+            LiveTVGridFavoriteButton(channel: row.channel, onToggle: onToggleFavorite)
         }
         .accessibilityLabel(Text(verbatim: format.accessibilityLabel(for: block, channel: row.channel, isOnNow: isNow)))
         .accessibilityAction(named: Text(.tvChannelWatch(row.channel.displayName))) { onWatch(row.channel) }
+    }
+}
+
+/// The favorite action in the long-press menus of a channel and its programs.
+private struct LiveTVGridFavoriteButton: View {
+    let channel: LiveTVChannel
+    let onToggle: (LiveTVChannel) -> Void
+
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        Button {
+            onToggle(channel)
+        } label: {
+            Label(
+                AppLanguage.string(channel.favorite ? .tvMenuRemoveFavorite : .tvMenuAddFavorite, locale: locale),
+                systemImage: channel.favorite ? "star.slash" : "star"
+            )
+        }
     }
 }
 
@@ -555,8 +577,6 @@ private struct LiveTVGridChannelCell: View {
     let scroll: LiveTVGridScroll
     let onWatch: (LiveTVChannel) -> Void
     let onToggleFavorite: (LiveTVChannel) -> Void
-
-    @Environment(\.locale) private var locale
 
     var body: some View {
         Button {
@@ -608,14 +628,7 @@ private struct LiveTVGridChannelCell: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
-            Button {
-                onToggleFavorite(channel)
-            } label: {
-                Label(
-                    AppLanguage.string(channel.favorite ? .tvMenuRemoveFavorite : .tvMenuAddFavorite, locale: locale),
-                    systemImage: channel.favorite ? "star.slash" : "star"
-                )
-            }
+            LiveTVGridFavoriteButton(channel: channel, onToggle: onToggleFavorite)
         }
         .accessibilityLabel(Text(.tvChannelWatch(channel.displayName)))
         .accessibilityValue(channel.isUnplayable ? Text(.tvLiveUnplayable) : Text(verbatim: ""))

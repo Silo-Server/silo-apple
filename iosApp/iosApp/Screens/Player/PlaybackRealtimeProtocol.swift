@@ -358,6 +358,26 @@ struct PlaybackRealtimeMarkersUpdatedPayload: Equatable {
     }
 }
 
+/// `chapter_thumbnail_ready`: the server made the picture of one chapter.
+/// `chapter_index` is the server's own number for it.
+struct PlaybackRealtimeChapterThumbnailReadyPayload: Equatable {
+    let sessionId: String?
+    let fileId: Int
+    let chapterIndex: Int
+    let url: String
+    let thumbhash: String?
+
+    init?(payload: PlaybackRealtimePayload) {
+        guard let fileId = payload.int(forKeys: "file_id"), let index = payload.int(forKeys: "chapter_index"),
+              let url = payload.string(forKeys: "thumbnail_url"), !url.isEmpty else { return nil }
+        sessionId = payload.string(forKeys: "session_id")
+        self.fileId = fileId
+        chapterIndex = index
+        self.url = url
+        thumbhash = payload.string(forKeys: "thumbnail_thumbhash")
+    }
+}
+
 /// `subtitle_timing_changed`: `{session_id, file_id, sync_key, subtitle_id?,
 /// track?}`. The sync key is all a player needs; `track` is not read. A
 /// server that predates sync keys sends only `subtitle_id`, which names a

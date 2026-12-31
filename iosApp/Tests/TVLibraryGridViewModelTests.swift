@@ -57,7 +57,7 @@ final class TVLibraryGridViewModelTests: XCTestCase {
         .json(200, Self.pageBody(ids, nextCursor: nextCursor))
     }
 
-    private static func pageBody(_ ids: [String], nextCursor: String? = nil) -> String {
+    nonisolated private static func pageBody(_ ids: [String], nextCursor: String? = nil) -> String {
         let items = ids.map { #"{"content_id":"\#($0)","type":"movie","title":"\#($0)"}"# }.joined(separator: ",")
         let page = nextCursor.map { #"{"has_more":true,"next_cursor":"\#($0)"}"# } ?? #"{"has_more":false}"#
         return #"{"items":[\#(items)],"page":\#(page),"total":\#(ids.count),"total_exact":true,"window_cursor":"w"}"#
@@ -232,6 +232,51 @@ final class TVLibraryGridViewModelTests: XCTestCase {
         await refresh.value
         XCTAssertTrue(model.items.isEmpty)
         XCTAssertEqual(model.emptyReason, .noFilterMatches)
+    }
+
+    func testLargeLibrarySeeksAroundTheVisibleRowAndDropsOldReadsAfterFiltering() async throws {
+        let server = StubURLProtocol.Handler()
+        server.route(StubURLProtocol.any) { request in
+            let start = Int(request.query["seek"] ?? "0") ?? 0
+            let titles = (start..<min(start + 100, 5203)).map { "movie:\($0)" }
+            let body = Self.pageBody(titles, nextCursor: start < 5200 ? "next" : nil)
+                .replacingOccurrences(of: #""total":\#(titles.count)"#, with: #""total":5203"#)
+            return .json(body)
+        }
+        let model = TVLibraryGridViewModel(
+            libraryId: 990_116, libraryType: "mixed", mediaScope: .movie, api: try await api(session: server.makeSession())
+        )
+        await model.loadInitial()
+        let pager = try XCTUnwrap(model.pager)
+        XCTAssertEqual(pager.total, 5203)
+        XCTAssertEqual(pager.item(at: 99)?.contentId, "movie:99")
+        model.setPosterRowVisibility(5200..<5203, isVisible: true)
+        let deadline = ContinuousClock.now + .seconds(5)
+        while pager.item(at: 5202) == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(pager.item(at: 5202)?.contentId, "movie:5202")
+        XCTAssertNil(pager.item(at: 1800))
+        let read = try XCTUnwrap(server.requests.first { $0.query["seek"] == "5200" })
+        XCTAssertEqual(read.query["limit"], "3")
+        XCTAssertEqual(read.query["type"], "movie")
+        XCTAssertNil(read.query["cursor"])
+        await model.jumpToPrefix("M")
+        XCTAssertNil(model.pager)
+        XCTAssertNil(pager.onChange)
+    }
+
+    func testServerIgnoringSeekFallsBackToOriginalCursor() async throws {
+        let ids = (0..<100).map { "movie:\($0)" }
+        let first = Self.pageBody(ids, nextCursor: "next")
+            .replacingOccurrences(of: #""total":100"#, with: #""total":200"#)
+        stub.sequence([.json(200, first), .json(200, first), page(["movie:last"])])
+        let model = TVLibraryGridViewModel(libraryId: 990_117, libraryType: "movies", api: try await api())
+        await model.loadInitial()
+        model.setPosterRowVisibility(0..<6, isVisible: true)
+        let deadline = ContinuousClock.now + .seconds(5)
+        while model.items.count == 100, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertNil(model.pager)
+        XCTAssertEqual(model.items.map(\.contentId), ids + ["movie:last"])
+        XCTAssertEqual(stub.requests.last?.query["cursor"], "next")
     }
 
     func testLivePagedListIsLeftAloneWhenTheGridReappears() async throws {

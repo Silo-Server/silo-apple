@@ -12,8 +12,12 @@ struct LiveTVOnNowView: View {
     @Environment(\.locale) private var locale
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private static let top = "top"
 
     #if os(iOS)
+    /// The last of the store's `onNowTopReads` this grid has shown.
+    @State private var topReadShown: Int?
     private static let columnSpacing: CGFloat = 14
     @State private var place = LiveTVRowPlace()
     @State private var width: CGFloat = 0
@@ -31,10 +35,18 @@ struct LiveTVOnNowView: View {
     }
 
     var body: some View {
-        #if os(iOS)
         ScrollViewReader { proxy in
-            grid.onChange(of: store.onNowRows, initial: true) { before, now in
-                if before == now || before.openings != now.openings {
+            grid.onChange(of: store.onNowResets) {
+                // Cards from further down stay until the first ones arrive.
+                if store.onNow?.startOffset == 0 { glideToTop(with: proxy) }
+            }
+            #if os(iOS)
+            .onChange(of: store.onNowRows, initial: true) { before, now in
+                let isTopRead = topReadShown.map { $0 != store.onNowTopReads } ?? false
+                topReadShown = store.onNowTopReads
+                if isTopRead {
+                    glideToTop(with: proxy)
+                } else if before == now || before.openings != now.openings {
                     // A long lineup opens on the channel that is playing.
                     if now.start > 0, let id = store.stream.channel?.id { proxy.scrollTo(id, anchor: .center) }
                 } else {
@@ -44,10 +56,21 @@ struct LiveTVOnNowView: View {
             .onChange(of: width) {
                 place.holdAcrossWidths(items.map(\.id), playing: store.stream.channel?.id, with: proxy)
             }
+            #endif
         }
-        #else
-        grid
-        #endif
+    }
+
+    /// Goes to the first card. From far down, only the last rows go by.
+    private func glideToTop(with proxy: ScrollViewProxy) {
+        guard !reduceMotion else { return proxy.scrollTo(Self.top, anchor: .top) }
+        let last = items.prefix(24)
+        let isFar = !last.contains { store.hasOnNowCard($0.id) }
+        if isFar, let id = last.last?.id { proxy.scrollTo(id, anchor: .top) }
+        Task {
+            // The list has to stand there before it can move on.
+            if isFar { try? await Task.sleep(for: .milliseconds(40)) }
+            withAnimation(.easeInOut(duration: 0.5)) { proxy.scrollTo(Self.top, anchor: .top) }
+        }
     }
 
     private var grid: some View {
@@ -94,6 +117,7 @@ struct LiveTVOnNowView: View {
                     .padding(.horizontal, SiloTheme.safePadding)
                     #endif
                     .padding(.bottom, SiloTheme.largePadding)
+                    .id(Self.top)
                 }
             }
         }

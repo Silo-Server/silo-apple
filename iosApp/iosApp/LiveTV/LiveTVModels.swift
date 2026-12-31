@@ -37,6 +37,8 @@ struct LiveTVChannel: Decodable, Hashable, Identifiable, Sendable {
     let name: String
     var mode: String?
     var logoTone: String?
+    /// The group a live channel's source puts it in. Absent on scheduled channels.
+    var group: String?
     var isLive: Bool { mode == "live" }
     // Mac only has the scheduled library player.
     var supportsPlayback: Bool {
@@ -73,7 +75,7 @@ struct LiveTVChannel: Decodable, Hashable, Identifiable, Sendable {
     var matched: LiveTVSearchMatch?
 
     enum CodingKeys: String, CodingKey {
-        case id, number, name, callsign, contentRating, favorite, listed, color, logoUrl, mode, logoTone, unplayable, matched
+        case id, number, name, callsign, contentRating, favorite, listed, color, logoUrl, mode, logoTone, unplayable, matched, group
         case onScreenLogo, onScreenLogoUrl
     }
 
@@ -100,6 +102,7 @@ struct LiveTVChannel: Decodable, Hashable, Identifiable, Sendable {
         name = try container.decode(String.self, forKey: .name)
         mode = try container.decodeIfPresent(String.self, forKey: .mode)
         logoTone = try container.decodeIfPresent(String.self, forKey: .logoTone)
+        group = try container.decodeIfPresent(String.self, forKey: .group)
         callsign = try container.decodeIfPresent(String.self, forKey: .callsign)
         contentRating = try container.decodeIfPresent(String.self, forKey: .contentRating)
         favorite = try container.decodeIfPresent(Bool.self, forKey: .favorite) ?? false
@@ -327,6 +330,8 @@ struct LiveTVGuideRow: Decodable, Sendable {
 /// Where a page starts in the list its query names.
 struct LiveTVListPosition: Decodable, Sendable {
     let offset: Int
+    /// How long the whole list is.
+    var total: Int? = nil
 }
 
 struct LiveTVPageInfo: Decodable, Sendable {

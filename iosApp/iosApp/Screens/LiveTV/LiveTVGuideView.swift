@@ -13,6 +13,9 @@ struct LiveTVGuideView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    #if os(iOS)
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    #endif
     /// The page's own height, measured: a size class does not tell a short
     /// window from a tall one.
     @State private var pageSize: CGSize = .zero
@@ -287,18 +290,24 @@ struct LiveTVGuideView: View {
     }
 
     /// The view switch. Only the viewer's own pick is remembered, not the On
-    /// Now that a Home row opens.
-    private var picked: Binding<LiveTVGuideViewChoice> {
-        Binding(get: { view }, set: { choice in
-            choice.remember()
-            view = choice
-        })
+    /// Now that a Home row opens. Each starts over at the first channel, and
+    /// Guide at now, also when it is on screen already.
+    private func pick(_ choice: LiveTVGuideViewChoice) {
+        choice.remember()
+        if choice == .fullGuide {
+            selectedProgram = nil
+            store.resetGuide()
+        } else {
+            store.resetOnNow()
+        }
+        view = choice
     }
 
     @ViewBuilder private var viewSwitch: some View {
         #if os(iOS)
-        if dynamicTypeSize >= .xxLarge {
-            // The native segmented picker keeps its small fixed label size.
+        if dynamicTypeSize >= .xxLarge || voiceOver {
+            // The native segmented picker keeps its small fixed label size, and
+            // may not hear VoiceOver press the segment that is selected.
             HStack(spacing: 4) {
                 largeSegment(.fullGuide, title: .tvGuideGuide)
                 largeSegment(.onNow, title: .tvViewOnNow)
@@ -317,7 +326,7 @@ struct LiveTVGuideView: View {
 
     #if os(iOS)
     private func largeSegment(_ choice: LiveTVGuideViewChoice, title: LocalizedStringResource) -> some View {
-        Button { picked.wrappedValue = choice } label: {
+        Button { pick(choice) } label: {
             Text(title)
                 .font(.subheadline.bold())
                 .lineLimit(2)
@@ -334,18 +343,12 @@ struct LiveTVGuideView: View {
     #endif
 
     private var segmentedPicker: some View {
-        Picker(selection: picked) {
-            Label(AppLanguage.string(.tvGuideGuide, locale: locale), systemImage: "tablecells")
-                .tag(LiveTVGuideViewChoice.fullGuide)
-            Label(AppLanguage.string(.tvViewOnNow, locale: locale), systemImage: "square.grid.2x2")
-                .tag(LiveTVGuideViewChoice.onNow)
-        } label: {
-            Text(.tvViewLabel)
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .accessibilityLabel(Text(.tvViewLabel))
-        .labelStyle(.titleOnly)
+        LiveTVViewSwitch(
+            titles: LiveTVViewSwitch.choices.map {
+                AppLanguage.string($0 == .fullGuide ? .tvGuideGuide : .tvViewOnNow, locale: locale)
+            },
+            label: AppLanguage.string(.tvViewLabel, locale: locale), selection: view, pick: pick
+        )
     }
 
     private var guideZone: String? {
@@ -447,11 +450,6 @@ struct LiveTVGuideView: View {
                 Label(AppLanguage.string(.tvGuideEarlier, locale: locale), systemImage: "chevron.backward")
             }
             .disabled(!store.canShiftEarlier)
-            Button {
-                store.showNow()
-            } label: {
-                Text(.tvGuideNow)
-            }
             Button {
                 store.shiftWindow(by: LiveTVGuideLoader.shift)
             } label: {

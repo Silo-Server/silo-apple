@@ -11,6 +11,10 @@ final class TVLiveTVFocusTests: XCTestCase {
     private var offsets: [String] = []
     /// Holds a page back, so there is a moment to look at the screen before it.
     private var isSlow = false
+    /// The server does not answer for the guide.
+    private var guideFails = false
+    /// The server says how long the list is.
+    private var saysTotal = false
     /// The server is still checking what is on.
     private var isPartial = false
     /// The page on screen. It stays after its test until the next one takes its
@@ -122,6 +126,7 @@ final class TVLiveTVFocusTests: XCTestCase {
         }
         service.guidePage = { query in
             if self.isSlow { try await Task.sleep(for: .seconds(1)) }
+            if self.guideFails { throw LiveTVFixtures.unreachable }
             let start = try self.start(of: query.listing, cursor: query.cursor, limit: query.limit, in: self.channels)
             let rows = self.channels.dropFirst(start).prefix(query.limit).map { channel in
                 LiveTVGuideRow(channel: channel, cells: self.programs(on: channel, from: query.start, to: query.end))
@@ -129,7 +134,7 @@ final class TVLiveTVFocusTests: XCTestCase {
             let end = start + rows.count
             var page = LiveTVGuidePage(items: rows, page: .init(hasMore: end < self.channels.count, nextCursor: String(end)),
                                    lineupRevision: "1", start: query.start, end: query.end, serverTime: .now, timezone: "UTC",
-                                   position: .init(offset: start))
+                                   position: .init(offset: start, total: self.saysTotal ? self.channels.count : nil))
             page.searchPartial = self.isPartial
             return page
         }
@@ -585,6 +590,98 @@ final class TVLiveTVFocusTests: XCTestCase {
         XCTAssertTrue(targets.contains { $0.frame.minX > 480 && $0.frame.minY > program.maxY })
     }
 
+    /// A held arrow ends where the list does, so the list is as long as the
+    /// lineup. Focus can come to rest on a row that is still being read.
+    func testAHeldArrowHasTheWholeLineupAndLandsOnRowsStillBeingRead() async throws {
+        saysTotal = true
+        let store = makeStore()
+        defer { store.reset() }
+        store.selectTVView(.fullGuide)
+        try show(Guide(store: store, shell: shell))
+        try await wait("The guide opens") { store.tvPlace?.previousID == "c0" && (self.focusFrame?.minY ?? 0) > 450 }
+        try await waitUntilFocusRests()
+        func lists(in view: UIView) -> [UIScrollView] {
+            ((view as? UIScrollView).map { [$0] } ?? []) + view.subviews.flatMap(lists)
+        }
+        let height = CGFloat(channels.count) * TVLiveTVGuideGrid.rowHeight
+        let list = try XCTUnwrap(lists(in: XCTUnwrap(window)).first { !($0 is UICollectionView) && $0.contentSize.height >= height })
+
+        isSlow = true
+        list.contentOffset.y = 1000 * TVLiveTVGuideGrid.rowHeight
+        try await Task.sleep(for: .milliseconds(100))
+        let row = try XCTUnwrap(targets.first { $0.frame.minY > 600 && $0.frame.width > 1000 }, "A row to land on")
+        // The list scrolls a little to give the row with focus more room.
+        let place = row.frame.midY + list.contentOffset.y
+        try await moveFocus(to: row)
+        try await wait("The rows there are read") { store.guide?.row(for: "c1004") != nil }
+        XCTAssertLessThan(try XCTUnwrap(store.guide).rows.count, 200, "Not every row on the way")
+        try await wait("Its channel has focus") { (self.focusFrame?.width ?? 2000) < 400 }
+        try await waitUntilFocusRests()
+        XCTAssertEqual(try XCTUnwrap(focusFrame).midY + list.contentOffset.y, place, accuracy: 4)
+        XCTAssertTrue((1000..<1010).contains(try XCTUnwrap(store.tvPlace).position))
+    }
+
+    /// Back to the switch and Guide, while the rows a held arrow ended at are read.
+    func testGuideStartsOverWhileRowsFarDownAreRead() async throws {
+        saysTotal = true
+        let store = makeStore()
+        defer { store.reset() }
+        store.showGuide()
+        try await wait("The guide opens") { store.guideLoad == .loaded && store.guide?.rows.count == 40 }
+        isSlow = true
+        store.guideShows(1000..<1010)
+        try await Task.sleep(for: .milliseconds(200))
+        store.resetGuide()
+        try await wait("Both reads end") { store.guideLoad == .loaded && store.loadingMore.isEmpty }
+        try await Task.sleep(for: .milliseconds(1300))
+        XCTAssertEqual(store.guide?.rows.first?.id, "c0")
+    }
+
+    func testTheRowsOnScreenGoOnWhenTheTopOfTheGuideCannotBeRead() async throws {
+        saysTotal = true
+        let store = makeStore()
+        defer { store.reset() }
+        store.resumeTVListing(.fullGuide, at: "c1700")
+        try await wait("The guide opens far down") { store.guideLoad == .loaded && store.guide?.startOffset == 1680 }
+        guideFails = true
+        store.resetGuide()
+        try await wait("The read fails") { store.guideLoad == .failed }
+        guideFails = false
+        store.loadMore(.fullGuide)
+        try await wait("More rows are read") { store.guide?.rows.count == 80 }
+        store.resetGuide()
+        try await wait("Guide asks again") { store.guide?.startOffset == 0 && store.guideLoad == .loaded }
+    }
+
+    func testOnNowStartsOverAtTheFirstCard() async throws {
+        let store = makeStore()
+        defer { store.reset() }
+        store.selectTVView(.onNow)
+        store.tvPlace = TVLiveTVListingEntry(previousID: "c1700", position: 1700)
+        try show(Guide(store: store, shell: shell))
+        try await wait("The cards open far down") { store.tvPlace?.previousID == "c1700" && self.focusFrame != nil }
+        try await waitUntilFocusRests()
+        // What the On Now button does.
+        store.resetOnNow()
+        shell.focusRequest += 1
+        try await wait("The first card has focus") { store.tvPlace?.previousID == "c0" && self.focusFrame != nil }
+        try await waitUntilFocusRests()
+        XCTAssertEqual(store.onNow?.startOffset, 0)
+        let first = try XCTUnwrap(focusFrame)
+        XCTAssertLessThan(first.minX, 200)
+        XCTAssertLessThan(first.minY, 400, "At the top of the page")
+
+        // Further down the same page, it goes back up.
+        try await moveFocus(right: 1, inNextRow: true)
+        try await moveFocus(right: 1, inNextRow: true)
+        XCTAssertNotEqual(store.tvPlace?.previousID, "c0")
+        store.resetOnNow()
+        shell.focusRequest += 1
+        try await wait("The first card has it again") { store.tvPlace?.previousID == "c0" }
+        try await waitUntilFocusRests()
+        XCTAssertEqual(try XCTUnwrap(focusFrame).minY, first.minY, accuracy: 4)
+    }
+
     func testUpStaysInThePlayersListWhileTheRowsAboveAreRead() async throws {
         let store = makeStore()
         defer { store.reset() }
@@ -595,11 +692,11 @@ final class TVLiveTVFocusTests: XCTestCase {
         try await wait("The rows above are read") { self.focusFrame != nil && store.loadingMore.contains(.onNow) }
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(store.onNow?.startOffset, 1680)
-        XCTAssertGreaterThan(try XCTUnwrap(focusFrame).width, 900, "A channel, not a button above the list")
+        XCTAssertGreaterThan(try XCTUnwrap(focusFrame).width, 500, "A channel, not the edge of the side menu")
         XCTAssertFalse(canLeaveUpwards)
         try await wait("They arrive") { store.onNow?.startOffset == 1644 }
         try await Task.sleep(for: .milliseconds(700))
-        XCTAssertGreaterThan(try XCTUnwrap(focusFrame).width, 900)
+        XCTAssertGreaterThan(try XCTUnwrap(focusFrame).width, 500)
         XCTAssertTrue(canLeaveUpwards)
     }
 
@@ -618,7 +715,7 @@ final class TVLiveTVFocusTests: XCTestCase {
         try await Task.sleep(for: .seconds(2))
         let after = try XCTUnwrap(focusFrame)
         XCTAssertEqual(after.midY, before.midY, accuracy: 4)
-        XCTAssertGreaterThan(after.width, 900, "A channel, not a button above the list")
+        XCTAssertGreaterThan(after.width, 500, "A channel, not the edge of the side menu")
         XCTAssertEqual(store.onNow?.startOffset, 1644, "One page for one visit to the top")
     }
 
@@ -647,27 +744,92 @@ final class TVLiveTVFocusTests: XCTestCase {
         }
     }
 
-    /// The player's list opens on its channel. One that was empty fills by
-    /// itself later, and the viewer can be on a button above it then.
-    func testThePlayersListThatFillsLeavesFocusOnTheButtonAbove() async throws {
-        channels = []
+    /// The player's list of one kind can empty and fill by itself. Focus stays in
+    /// its column: on the side menu's edge it would open the menu.
+    func testThePlayersListThatEmptiesAndFillsLeavesTheSideMenuClosed() async throws {
+        channels = Array(lineup.prefix(5))
         let store = makeStore()
         defer { store.reset() }
-        store.setKind(.sports)
+        store.openPlayerList(at: "c2", filter: .all)
         try show(LiveTVChannelBrowser(store: store, channelID: "c2", select: { _ in }))
-        try await wait("Nothing is on") { store.onNow?.items.isEmpty == true && self.focusFrame != nil }
+        try await wait("The list opens") { (self.focusFrame?.width ?? 0) > 500 }
+
+        channels = []
+        store.setKind(.sports)
+        try await wait("Nothing is on") { store.onNow?.items.isEmpty == true && (self.focusFrame?.width ?? 999) < 500 }
         try await waitUntilFocusRests()
-        let before = try XCTUnwrap(focusFrame)
-        XCTAssertLessThan(before.maxY, 220, "Focus is on a button above the list")
+        XCTAssertFalse(isMenuOpen, "It empties")
 
         channels = Array(lineup.prefix(5))
         store.cameToFront()
         try await wait("Channels join") { store.onNow?.items.count == 5 }
         try await Task.sleep(for: .milliseconds(900))
-        XCTAssertEqual(try XCTUnwrap(focusFrame), before)
+        XCTAssertFalse(isMenuOpen, "It fills")
+        XCTAssertGreaterThan(try XCTUnwrap(focusFrame).width, 500, "On a channel")
+    }
 
-        store.setKind(.news)
-        try await wait("Another choice is entered") { (self.focusFrame?.width ?? 0) > 900 }
+    /// The viewer is in the search field meanwhile, and goes on to the menu.
+    func testTheSideMenuOpensAfterASearchThatEmptiedAndFilled() async throws {
+        channels = Array(lineup.prefix(5))
+        let store = makeStore()
+        defer { store.reset() }
+        store.stream.listChoice = LiveTVListChoice(search: "Station")
+        defer { store.stream.listChoice = nil }
+        try show(LiveTVChannelBrowser(store: store, channelID: "c2", select: { _ in }))
+        try await wait("The list opens") { (self.focusFrame?.width ?? 0) > 500 && store.onNow?.items.count == 5 }
+        try await waitUntilFocusRests()
+        let field = try XCTUnwrap(targets.filter { $0.frame.width > 300 }.min { $0.frame.minY < $1.frame.minY })
+        if abs(try XCTUnwrap(focusFrame).midY - field.frame.midY) > 4 { try await moveFocus(to: field) }
+        XCTAssertNotNil(edgeOfMenu, "\(targets.map(\.frame))")
+
+        channels = []
+        store.cameToFront()
+        try await wait("Nothing is found") { store.onNow?.items.isEmpty == true }
+        channels = Array(lineup.prefix(5))
+        store.cameToFront()
+        try await wait("Channels join") { store.onNow?.items.count == 5 }
+        try await Task.sleep(for: .milliseconds(900))
+        XCTAssertNotNil(edgeOfMenu, "Left leads to the menu: \(targets.map(\.frame))")
+    }
+
+    /// The guide was left on one type, and the server still checks what is on.
+    func testATypeStaysWhenTheCheckFindsTheChannelFarDown() async throws {
+        channels = []
+        isPartial = true
+        let store = makeStore()
+        defer { store.reset() }
+        store.setKind(.sports)
+        try show(LiveTVChannelBrowser(store: store, channelID: "c200", select: { _ in }))
+        try await wait("The server is checking") { store.isCheckingPrograms }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(store.listing.kind, .sports)
+
+        channels = lineup
+        isPartial = false
+        store.cameToFront()
+        try await wait("The list opens at the channel") { store.onNow?.item(for: "c200") != nil }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(store.listing.kind, .sports)
+        XCTAssertNotNil(store.onNow?.item(for: "c200"))
+    }
+
+    func testAChannelOfAnEarlierLineupIsNotTakenForRecent() async throws {
+        let store = makeStore()
+        defer { store.reset() }
+        store.openPlayerList(at: "c2", filter: .all)
+        try await wait("The list is read") { store.onNow?.item(for: "c2") != nil }
+        XCTAssertNotNil(store.currentItem(for: "c2", at: store.serverNow))
+        XCTAssertNotNil(store.currentItem(for: "c2", at: store.serverNow, lineup: "1"))
+        XCTAssertNil(store.currentItem(for: "c2", at: store.serverNow, lineup: "2"))
+    }
+
+    private var edgeOfMenu: (item: UIFocusItem, frame: CGRect)? {
+        targets.first { abs($0.frame.width - LiveTVChannelBrowser.railWidth) < 5 && $0.frame.height > 500 }
+    }
+
+    /// The menu of the player's list shows four rows or more when it is open.
+    private var isMenuOpen: Bool {
+        targets.filter { abs($0.frame.width - (LiveTVChannelBrowser.wideRailWidth - 32)) < 1 }.count > 3
     }
 
     /// Without live channels the bar has no Clear. Focus waits on the filter.

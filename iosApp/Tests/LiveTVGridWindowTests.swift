@@ -124,14 +124,6 @@ final class LiveTVGridWindowTests: XCTestCase {
         }
     }
 
-    func testChannelFocusAfterSteppingOutsideASavedSearch() {
-        let harbor = LiveTVOnNowItem(channel: LiveTVChannel(id: "1", name: "Harbor News"))
-        let summit = LiveTVOnNowItem(channel: LiveTVChannel(id: "2", name: "Summit Sports"))
-        XCTAssertEqual(LiveTVListing.initialFocus(in: [harbor, summit], tunedID: "2"), "2")
-        XCTAssertEqual(LiveTVListing.initialFocus(in: [harbor], tunedID: "2"), "1")
-        XCTAssertNil(LiveTVListing.initialFocus(in: [], tunedID: "2"))
-    }
-
     func testScheduledLineupSearchMatchesWordsAcrossNumberNameAndCallSign() {
         let harbor = LiveTVChannel(id: "h", number: "12", name: "Hárbor News", callsign: "HN")
         let sports = LiveTVChannel(id: "s", number: "2", name: "Harbor Sports")
