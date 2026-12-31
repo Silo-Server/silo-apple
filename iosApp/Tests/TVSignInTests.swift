@@ -550,6 +550,36 @@ final class TVSignInTests: XCTestCase {
     }
     #endif
 
+    /// The server wants a recent code before it signs a TV in. Entering one
+    /// approves the same request once more; closing the step keeps the card,
+    /// with nothing sent and no error.
+    @MainActor
+    func testApprovalAsksForACodeAndRepeatsOnce() async throws {
+        let api = FakeTVApprovalAPI()
+        api.approveError = APIv2Error.problem(APIv2Problem(type: "problems/recent_second_factor_required", title: "t",
+            status: 403, detail: "", instance: nil, errors: nil, secondFactor: .init(challenge: nil, methods: ["totp"])))
+        api.lookups = [DeviceLookupResponse(matchCode: "w", deviceName: "TV", devicePlatform: "tvos", status: "pending")]
+        var enters = false
+        let model = TVApprovalModel(server: Self.home, code: "48217730", api: api, secondFactor: SecondFactorGuard { step in
+            if enters { step.enter("123456"); step.submit() } else { step.leave() }
+            return await step.result()
+        }, watchInterval: .seconds(60))
+        await model.lookUp()
+        await model.approve()
+        guard case .review = model.phase else { return XCTFail("\(model.phase)") }
+        XCTAssertEqual(model.note, "Nothing was changed, because no code was entered.")
+        XCTAssertEqual(api.approved.count, 1)
+        XCTAssertTrue(api.verified.isEmpty)
+
+        enters = true
+        await model.approve()
+        guard case .approved = model.phase else { return XCTFail("\(model.phase)") }
+        XCTAssertNil(model.note)
+        XCTAssertEqual(api.verified, [SecondFactorAnswer(method: .totp, code: "123456")])
+        XCTAssertEqual(api.approved.count, 3)
+        model.stop()
+    }
+
     private static let home = ServerEntry(id: "home", url: "https://home.example", fetchedName: "Home", lastUsedAt: Date(), verifiedServerId: "srv-home")
 }
 
@@ -581,6 +611,15 @@ private final class FakeTVApprovalAPI: TVApprovalAPI, @unchecked Sendable {
     func approve(serverURL: String, bearer: String, code: String) async throws {
         approved.append(code)
         if let approveError { throw approveError }
+    }
+    /// What each code answers, in order; a right code once empty. A right
+    /// code clears `approveError`, as a proved step does on the server.
+    var verifyErrors: [Error] = []
+    private(set) var verified: [SecondFactorAnswer] = []
+    func verifySecondFactor(serverURL: String, bearer: String, answer: SecondFactorAnswer) async throws {
+        verified.append(answer)
+        if !verifyErrors.isEmpty { throw verifyErrors.removeFirst() }
+        approveError = nil
     }
     func deny(serverURL: String, bearer: String, code: String) async throws {
         if let denyError { throw denyError }

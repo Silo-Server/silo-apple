@@ -12,6 +12,9 @@ protocol PairingDeviceAuthorizing: Sendable {
     func poll(serverURL: String, deviceCode: String, bindingSecret: String?) async throws -> APIv2DevicePoll
     func lookup(serverURL: String, bearer: String, userCode: String) async throws -> DeviceLookupResponse
     func approve(serverURL: String, bearer: String, userCode: String) async throws
+    /// Proves the second step for the bearer's session, which an account with
+    /// two-step sign-in needs before `approve`.
+    func verifySecondFactor(serverURL: String, bearer: String, answer: SecondFactorAnswer) async throws
     /// Withdraw a request the TV abandoned (`cancelDeviceLogin`). Callers
     /// go through `withdraw(serverURL:deviceCode:capability:)`.
     func cancel(serverURL: String, deviceCode: String) async throws
@@ -136,6 +139,28 @@ struct PairingDeviceAPI: PairingDeviceAuthorizing {
             body: JSONSerialization.data(withJSONObject: ["code": userCode])
         )
         guard value.status == "approved" else { throw APIv2Error.incompleteAuthResponse }
+    }
+
+    /// `POST /api/v2/account/second-factor/verify` (`non_retryable`), sent
+    /// once: a code works once.
+    func verifySecondFactor(serverURL: String, bearer: String, answer: SecondFactorAnswer) async throws {
+        guard let url = URL(string: serverURL.appending(APIv2Client.verifySecondFactorPath)) else { throw APIError.badURL }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try answer.body()
+        applyHeaders(&request, bearer: bearer)
+        let data: Data, response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch is URLError {
+            throw SecondFactorError.unreachable
+        }
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        guard http.statusCode == 200 else {
+            throw SecondFactorError.refusal(status: http.statusCode, data: data,
+                retryAfter: http.value(forHTTPHeaderField: "Retry-After"))
+        }
     }
 
     /// `POST /api/v2/auth/device/deny` ("Not now" on the approval card).

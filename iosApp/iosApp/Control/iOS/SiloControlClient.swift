@@ -714,6 +714,13 @@ final class SiloControlClient {
                 request: request, nowPlaying: nowPlaying,
                 tvName: activeTarget?.name, fallbackMessage: message
             )
+        } catch let refusal as SecondFactorError {
+            // The TV was told no; the session stays for another try.
+            guard self.connectionId == connectionId, pendingLaunch?.id == launchId else { return }
+            isConnecting = false
+            clearPendingLaunch(matching: launchId)
+            errorMessage = refusal.message
+            errorUntil = .now + .seconds(3)
         } catch SiloControlHandoffError.cancelled(let message)
                     where handshake.tvSupports(SiloControlFeature.multiController) {
             // A TV that keeps several controllers keeps this one too when it
@@ -856,8 +863,13 @@ final class SiloControlClient {
             }
 
             try requirePendingLaunch()
-            try await api.decideDeviceLogin(code: challenge.userCode, approveHandoff: true, identity: identity,
-                expectedAccount: auth.account, expectedAuth: auth)
+            try await SecondFactorGuard.live.run(verify: {
+                try await api.verifySecondFactor($0, expectedAccount: auth.account)
+            }) {
+                try requirePendingLaunch()
+                try await api.decideDeviceLogin(code: challenge.userCode, approveHandoff: true, identity: identity,
+                    expectedAccount: auth.account, expectedAuth: auth)
+            }
 
             try requirePendingLaunch()
             // Tell the TV immediately over LAN so it polls for tokens right

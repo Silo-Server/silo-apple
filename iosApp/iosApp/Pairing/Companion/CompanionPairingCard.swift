@@ -366,6 +366,10 @@ struct CompanionPairingCard: View {
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 4)
+            if let note = coordinator?.note {
+                SecondFactorNote(text: note)
+                    .padding(.top, 14)
+            }
             primaryButton(.companionConfirmYes) { Task { await coordinator?.confirmMatch() } }
                 .padding(.top, 22)
             tertiaryButton(.companionConfirmDoesntMatch) { Task { await coordinator?.declineMatch() } }

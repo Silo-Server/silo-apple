@@ -15,7 +15,7 @@ enum SiloRemotePickerPresenter {
         top.present(SiloRemotePickerHost(session: session, onDismiss: onDismiss), animated: true)
     }
 
-    private static var top: UIViewController? {
+    static var top: UIViewController? {
         guard var top = SiloRemoteScreen.scene?.keyWindow?.rootViewController else { return nil }
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
         return top

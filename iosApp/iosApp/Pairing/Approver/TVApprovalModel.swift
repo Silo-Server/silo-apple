@@ -12,6 +12,7 @@ protocol TVApprovalAPI: Sendable {
     func bearer(serverId: String, localAccountId: String?) async -> ApproverBearer
     func lookup(serverURL: String, bearer: String, code: String) async throws -> DeviceLookupResponse
     func approve(serverURL: String, bearer: String, code: String) async throws
+    func verifySecondFactor(serverURL: String, bearer: String, answer: SecondFactorAnswer) async throws
     func deny(serverURL: String, bearer: String, code: String) async throws
     /// Who approving would sign the TV in as.
     func accountName(serverURL: String, bearer: String) async -> String?
@@ -71,6 +72,10 @@ struct LiveTVApprovalAPI: TVApprovalAPI {
 
     func approve(serverURL: String, bearer: String, code: String) async throws {
         try await devices.approve(serverURL: serverURL, bearer: bearer, userCode: code)
+    }
+
+    func verifySecondFactor(serverURL: String, bearer: String, answer: SecondFactorAnswer) async throws {
+        try await devices.verifySecondFactor(serverURL: serverURL, bearer: bearer, answer: answer)
     }
 
     func deny(serverURL: String, bearer: String, code: String) async throws {
@@ -144,6 +149,8 @@ final class TVApprovalModel {
     }
 
     private(set) var phase: Phase = .idle
+    /// A neutral note on the review, after the person closed the code step.
+    private(set) var note: String?
     /// What signing in with another account from "Not you?" can promise on
     /// this server; nothing until the lookup has read the server's discovery.
     private(set) var accountSwitch: TVApprovalAccountSwitch = .signOut
@@ -156,6 +163,7 @@ final class TVApprovalModel {
     let code: String
 
     private let api: any TVApprovalAPI
+    private let secondFactor: SecondFactorGuard
     private let watchInterval: Duration
     private let watchLimit: Int
     private var watchTask: Task<Void, Never>?
@@ -169,6 +177,7 @@ final class TVApprovalModel {
         code: String,
         localAccountId: String? = nil,
         api: any TVApprovalAPI = LiveTVApprovalAPI(),
+        secondFactor: SecondFactorGuard = .live,
         watchInterval: Duration = .seconds(3),
         watchLimit: Int = 40
     ) {
@@ -176,6 +185,7 @@ final class TVApprovalModel {
         self.localAccountId = localAccountId
         self.code = DeviceUserCode.normalized(code)
         self.api = api
+        self.secondFactor = secondFactor
         self.watchInterval = watchInterval
         self.watchLimit = watchLimit
     }
@@ -226,6 +236,7 @@ final class TVApprovalModel {
     func approve() async {
         guard case .review(let request) = phase else { return }
         phase = .approving(request)
+        note = nil
         guard let bearer = await bearerOrFailure() else { return }
         if bearer != reviewedBearer {
             // The TV gets a session for whoever this bearer belongs to. If
@@ -239,9 +250,16 @@ final class TVApprovalModel {
             }
         }
         do {
-            try await api.approve(serverURL: server.url, bearer: bearer, code: code)
+            try await secondFactor.run(verify: { [api, server] in
+                try await api.verifySecondFactor(serverURL: server.url, bearer: bearer, answer: $0)
+            }) {
+                try await api.approve(serverURL: server.url, bearer: bearer, code: code)
+            }
             phase = .approved(request, tvSignedIn: false)
             watch(request, bearer: bearer)
+        } catch SecondFactorError.canceled {
+            phase = .review(request)
+            note = SecondFactorError.canceled.message
         } catch {
             // An approval is sent once. A 404 after a successful lookup
             // means the request expired in between.
@@ -351,6 +369,7 @@ final class TVApprovalModel {
 
     private func failure(for error: Error, notFound: Phase) -> Phase {
         if let requirement = UpdateRequirement(error) { return .failed(requirement.message) }
+        if let message = SecondFactorError.message(for: error) { return .failed(message) }
         let status: Int?
         switch error {
         case APIv2Error.problem(let problem): status = problem.status

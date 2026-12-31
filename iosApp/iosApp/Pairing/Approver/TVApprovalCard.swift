@@ -145,6 +145,10 @@ struct TVApprovalCard: View {
                 Text(line).font(.siloCaption).foregroundStyle(.secondary)
             }
 
+            if let note = model.note {
+                SecondFactorNote(text: note)
+            }
+
             Button {
                 Task { await model.approve() }
             } label: {

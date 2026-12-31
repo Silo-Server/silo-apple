@@ -103,6 +103,13 @@ private final class FakePairingAPI: PairingDeviceAuthorizing, @unchecked Sendabl
                                     binding: binding)
     }
 
+    private(set) var verified: [SecondFactorAnswer] = []
+    /// A right code clears `approveError`, as a proved step does on the server.
+    func verifySecondFactor(serverURL: String, bearer: String, answer: SecondFactorAnswer) async throws {
+        verified.append(answer)
+        approveError = nil
+    }
+
     private(set) var cancelledCodes: [String] = []
     /// Whether the server's capability offers `cancelDeviceLogin`.
     var supportsCancel = true
@@ -266,7 +273,8 @@ final class CompanionPairingCoordinatorTests: XCTestCase {
         accountLimit: Int? = nil,
         accounts: (@MainActor (ServerEntry) async -> [CompanionAccountOption])? = nil,
         activeServerId: String? = nil,
-        accountName: String? = "laura"
+        accountName: String? = "laura",
+        secondFactor: SecondFactorGuard = SecondFactorGuard { _ in .left }
     ) -> CompanionPairingCoordinator {
         let coordinator = CompanionPairingCoordinator(
             channel: channel,
@@ -276,6 +284,7 @@ final class CompanionPairingCoordinatorTests: XCTestCase {
             acceptsSeveralAccounts: acceptsSeveralAccounts,
             accountLimit: accountLimit,
             api: api,
+            secondFactor: secondFactor,
             deviceModel: "iPhone",
             availableServers: { servers },
             accessToken: { _ in .token("token") },
@@ -524,6 +533,39 @@ final class CompanionPairingCoordinatorTests: XCTestCase {
         }
         XCTAssertEqual(api.approveAttempts, 1)
         XCTAssertEqual(channel.lastSent, .cancel(reason: "approve_failed"))
+    }
+
+    /// Closing the code step brings the comparison back with a neutral note,
+    /// and the pairing goes on: the next press asks again and approves once.
+    func testClosingTheCodeStepKeepsThePairingOpen() async {
+        let channel = FakePairingChannel()
+        let api = FakePairingAPI()
+        api.approveError = APIv2Error.problem(APIv2Problem(type: "problems/recent_second_factor_required", title: "t",
+            status: 403, detail: "", instance: nil, errors: nil, secondFactor: .init(challenge: nil, methods: ["totp"])))
+        var enters = false
+        let coordinator = makeCoordinator(channel: channel, api: api, servers: [entry("a", name: "Home")],
+            secondFactor: SecondFactorGuard { step in
+                if enters { step.enter("123456"); step.submit() } else { step.leave() }
+                return await step.result()
+            })
+        guard let home = await pushSavedAccounts(channel, coordinator) else { return }
+        channel.deliver(.deviceStarted(serverURL: home.url, userCode: "USER-1", matchCode: "ABCD"))
+        await expectEventually("confirm prompt") {
+            if case .confirmMatch = coordinator.state { return true }
+            return false
+        }
+        await coordinator.confirmMatch()
+        guard case .confirmMatch = coordinator.state else { return XCTFail("\(coordinator.state)") }
+        XCTAssertEqual(coordinator.note, "Nothing was changed, because no code was entered.")
+        XCTAssertTrue(api.verified.isEmpty)
+        XCTAssertTrue(api.approvedCodes.isEmpty)
+
+        enters = true
+        await coordinator.confirmMatch()
+        XCTAssertNil(coordinator.note)
+        XCTAssertEqual(api.verified, [SecondFactorAnswer(method: .totp, code: "123456")])
+        XCTAssertEqual(api.approvedCodes, ["USER-1"])
+        await coordinator.cancel()
     }
 }
 

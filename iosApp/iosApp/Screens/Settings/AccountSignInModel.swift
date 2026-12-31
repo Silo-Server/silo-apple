@@ -47,19 +47,24 @@ final class AccountSignInModel {
     private(set) var busyID: String?
     var errorMessage: String?
     var resultMessage: LocalizedStringResource?
+    /// A neutral note, after the person closed the code step.
+    private(set) var note: String?
 
     private let api: APIv2Client
     private let tokenStore: TokenStore
     private let link: @Sendable (APIv2AuthProvider, String) async throws -> Void
+    private let secondFactor: SecondFactorGuard
 
     init(
         api: APIv2Client,
         tokenStore: TokenStore,
+        secondFactor: SecondFactorGuard = .live,
         link: @escaping @Sendable (APIv2AuthProvider, String) async throws -> Void
     ) {
         self.api = api
         self.tokenStore = tokenStore
         self.link = link
+        self.secondFactor = secondFactor
     }
 
     /// Whether Settings shows the Sign-in entry: the server serves identities
@@ -185,8 +190,7 @@ final class AccountSignInModel {
             }
         }
         busyID = provider.id
-        errorMessage = nil
-        resultMessage = nil
+        clearMessages()
         defer { busyID = nil }
         do {
             if provider.isCredentials, let directory {
@@ -201,12 +205,15 @@ final class AccountSignInModel {
             return true
         } catch ExternalSignInError.canceled {
             return false
+        } catch SecondFactorError.canceled {
+            note = SecondFactorError.canceled.message
+            return false
         } catch is CancellationError {
             return false
         } catch {
-            errorMessage = provider.isNetwork
+            errorMessage = SecondFactorError.message(for: error) ?? (provider.isNetwork
                 ? NetworkSignIn.linkMessage(for: error, provider: provider)
-                : Self.message(for: error, action: .connect)
+                : Self.message(for: error, action: .connect))
             return false
         }
     }
@@ -217,10 +224,24 @@ final class AccountSignInModel {
               let account = await tokenStore.refreshAccountIdentity() else {
             throw HTTPError.serverUrlNotConfigured
         }
-        _ = try await api.linkIdentityWithCredentials(
-            installationId: installationId, password: password,
-            username: directory.username.trimmingCharacters(in: .whitespaces),
-            directoryPassword: directory.password, expectedAccount: account)
+        _ = try await afterSecondFactor(account) { [api] in
+            try await api.linkIdentityWithCredentials(
+                installationId: installationId, password: password,
+                username: directory.username.trimmingCharacters(in: .whitespaces),
+                directoryPassword: directory.password, expectedAccount: account)
+        }
+    }
+
+    /// Runs `action`, asking for a code first when the server wants a recent one.
+    private func afterSecondFactor<T: Sendable>(_ account: RefreshAccountIdentity,
+                                                _ action: @MainActor () async throws -> T) async throws -> T {
+        try await secondFactor.run(verify: { [api] in try await api.verifySecondFactor($0, expectedAccount: account) }, action)
+    }
+
+    func clearMessages() {
+        errorMessage = nil
+        resultMessage = nil
+        note = nil
     }
 
     /// Links the network identity of this device. The server asks the
@@ -230,8 +251,10 @@ final class AccountSignInModel {
               let account = await tokenStore.refreshAccountIdentity() else {
             throw HTTPError.serverUrlNotConfigured
         }
-        _ = try await api.linkIdentityWithNetwork(installationId: installationId, password: password,
-            expectedAccount: account)
+        _ = try await afterSecondFactor(account) { [api] in
+            try await api.linkIdentityWithNetwork(installationId: installationId, password: password,
+                expectedAccount: account)
+        }
     }
 
     /// Disconnects `identity`; the server refuses the account's last way to
@@ -240,18 +263,22 @@ final class AccountSignInModel {
     func disconnect(_ identity: APIv2AccountIdentity) async -> Bool {
         guard !isBusy, let account = await tokenStore.refreshAccountIdentity() else { return false }
         busyID = identity.id
-        errorMessage = nil
-        resultMessage = nil
+        clearMessages()
         defer { busyID = nil }
         do {
-            try await api.deleteAccountIdentity(id: identity.id, expectedAccount: account)
+            try await afterSecondFactor(account) { [api] in
+                try await api.deleteAccountIdentity(id: identity.id, expectedAccount: account)
+            }
             resultMessage = identity.providerName.isEmpty
                 ? .settingsSignInDisconnectedFromUnnamed
                 : .settingsSignInDisconnectedFrom(identity.providerName)
             await load()
             return true
+        } catch SecondFactorError.canceled {
+            note = SecondFactorError.canceled.message
+            return false
         } catch {
-            errorMessage = Self.message(for: error, action: .disconnect)
+            errorMessage = SecondFactorError.message(for: error) ?? Self.message(for: error, action: .disconnect)
             return false
         }
     }

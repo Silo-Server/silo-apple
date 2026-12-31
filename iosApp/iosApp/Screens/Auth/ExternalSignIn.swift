@@ -318,6 +318,7 @@ final class ExternalSignInService: Sendable {
     private let verifiedServerId: @Sendable () async -> String?
     private let installSession: InstallSession
     private let randomToken: @Sendable () -> String
+    private let secondFactor: SecondFactorGuard
 
     init(
         api: APIv2Client,
@@ -325,8 +326,10 @@ final class ExternalSignInService: Sendable {
         runner: WebAuthenticationRunning,
         verifiedServerId: @escaping @Sendable () async -> String?,
         installSession: @escaping InstallSession,
-        randomToken: @escaping @Sendable () -> String = { NativeSignInPKCE.randomToken() }
+        randomToken: @escaping @Sendable () -> String = { NativeSignInPKCE.randomToken() },
+        secondFactor: SecondFactorGuard = .live
     ) {
+        self.secondFactor = secondFactor
         self.api = api
         self.tokenStore = tokenStore
         self.runner = runner
@@ -367,12 +370,18 @@ final class ExternalSignInService: Sendable {
         // Check what the flow needs before the password check and the
         // ticket are spent.
         let (target, serverId) = try await flowPrerequisites(provider: provider, serverURL: expectedAccount.serverURL)
-        let ticket = try await api.createIdentityLinkTicket(installationId: installationId, password: password,
-            expectedAccount: expectedAccount)
+        let api = self.api
+        let ticket = try await secondFactor.run(verify: { try await api.verifySecondFactor($0, expectedAccount: expectedAccount) }) {
+            try await api.createIdentityLinkTicket(installationId: installationId, password: password,
+                expectedAccount: expectedAccount)
+        }
         let flow = try await runFlow(target: target, serverId: serverId, linkTicket: ticket.ticket, prompt: nil)
         do {
-            try await api.completeIdentityLink(code: flow.code, codeVerifier: flow.verifier,
-                expectedAccount: expectedAccount)
+            // The browser part can outlast the step proved for the ticket.
+            try await secondFactor.run(verify: { try await api.verifySecondFactor($0, expectedAccount: expectedAccount) }) {
+                try await api.completeIdentityLink(code: flow.code, codeVerifier: flow.verifier,
+                    expectedAccount: expectedAccount)
+            }
         } catch {
             throw ExternalSignInError.completionError(error)
         }
