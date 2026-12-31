@@ -3119,23 +3119,25 @@ class PlayerViewModel {
     }
 
     private func publishBufferedAhead() {
-        let buffered: Double
-        if aetherPlaybackController.activeSpec == nil {
-            buffered = 0
-        } else if !engineBufferMatchesPlayhead, let lastSeek, lastSeek.sent.duration(to: .now) < .seconds(10) {
-            // The engine can't say yet. The buffer stays drawn where it was
-            // instead of going away with every skip and coming back.
-            buffered = Self.bufferedAhead(of: currentTime, before: lastSeek.from, end: lastSeek.bufferedEnd)
-        } else {
-            buffered = max(
+        var buffered = aetherPlaybackController.activeSpec == nil
+            ? 0
+            : max(
                 0,
                 aetherPlaybackController.engine.liveTelemetry?.forwardBufferSeconds ?? 0,
                 engineBufferMatchesPlayhead ? engineBufferedAheadSeconds ?? 0 : 0
             )
+        #if os(tvOS)
+        if aetherPlaybackController.activeSpec != nil, !engineBufferMatchesPlayhead, let lastSeek,
+           lastSeek.sent.duration(to: .now) < .seconds(10) {
+            // The engine can't say yet. The buffer stays drawn where it was
+            // instead of going away with every skip and coming back.
+            buffered = Self.bufferedAhead(of: currentTime, before: lastSeek.from, end: lastSeek.bufferedEnd)
         }
+        #endif
         if bufferedAheadSeconds != buffered { bufferedAheadSeconds = buffered }
     }
 
+    #if os(tvOS)
     /// What is left of a buffer that ended at `end` while a seek from `origin`
     /// is on its way to `target`. Nothing after a jump past it, or so far back
     /// that what played there is likely gone.
@@ -3143,6 +3145,7 @@ class PlayerViewModel {
         guard target < end, target >= origin - 60 else { return 0 }
         return end - target
     }
+    #endif
 
     private func leaveDirectPathWhenBufferEnds() {
         if let held = deferredDirectPlanAction?.action, held == .leaveSlowPath || held == .replan, !waitsForBuffer(held) {
@@ -10146,8 +10149,8 @@ class PlayerViewModel {
         seekOriginTime = origin
         seekTargetTime = shownTarget
         currentTime = shownTarget
-        publishBufferedAhead()
         #if os(tvOS)
+        publishBufferedAhead()
         readyChapterPictures()
         #endif
         sourceWatch.seekCommitted(to: clampedTarget)
