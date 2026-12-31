@@ -287,12 +287,15 @@ struct LiveTVGuideView: View {
     }
 
     /// The view switch. Only the viewer's own pick is remembered, not the On
-    /// Now that a Home row opens.
-    private var picked: Binding<LiveTVGuideViewChoice> {
-        Binding(get: { view }, set: { choice in
-            choice.remember()
-            view = choice
-        })
+    /// Now that a Home row opens. Guide starts over at the first channel, at
+    /// now, also when it is on screen already.
+    private func pick(_ choice: LiveTVGuideViewChoice) {
+        choice.remember()
+        if choice == .fullGuide {
+            selectedProgram = nil
+            store.resetGuide()
+        }
+        view = choice
     }
 
     @ViewBuilder private var viewSwitch: some View {
@@ -317,7 +320,7 @@ struct LiveTVGuideView: View {
 
     #if os(iOS)
     private func largeSegment(_ choice: LiveTVGuideViewChoice, title: LocalizedStringResource) -> some View {
-        Button { picked.wrappedValue = choice } label: {
+        Button { pick(choice) } label: {
             Text(title)
                 .font(.subheadline.bold())
                 .lineLimit(2)
@@ -334,18 +337,12 @@ struct LiveTVGuideView: View {
     #endif
 
     private var segmentedPicker: some View {
-        Picker(selection: picked) {
-            Label(AppLanguage.string(.tvGuideGuide, locale: locale), systemImage: "tablecells")
-                .tag(LiveTVGuideViewChoice.fullGuide)
-            Label(AppLanguage.string(.tvViewOnNow, locale: locale), systemImage: "square.grid.2x2")
-                .tag(LiveTVGuideViewChoice.onNow)
-        } label: {
-            Text(.tvViewLabel)
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .accessibilityLabel(Text(.tvViewLabel))
-        .labelStyle(.titleOnly)
+        LiveTVViewSwitch(
+            titles: LiveTVViewSwitch.choices.map {
+                AppLanguage.string($0 == .fullGuide ? .tvGuideGuide : .tvViewOnNow, locale: locale)
+            },
+            label: AppLanguage.string(.tvViewLabel, locale: locale), selection: view, pick: pick
+        )
     }
 
     private var guideZone: String? {
@@ -447,11 +444,6 @@ struct LiveTVGuideView: View {
                 Label(AppLanguage.string(.tvGuideEarlier, locale: locale), systemImage: "chevron.backward")
             }
             .disabled(!store.canShiftEarlier)
-            Button {
-                store.showNow()
-            } label: {
-                Text(.tvGuideNow)
-            }
             Button {
                 store.shiftWindow(by: LiveTVGuideLoader.shift)
             } label: {

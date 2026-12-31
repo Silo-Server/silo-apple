@@ -353,10 +353,11 @@ menu, Back and other tabs return to the channel and time the viewer left
 
 Guide and On Now are switched on the page, first in the row of controls.
 Up is no way back to it from deep in a lineup, so Back goes from the list to the
-switch, and from the switch to the top bar. In the guide, what lies between the
-switch and the list is disabled after Back until focus moves on
-(`returnsToList`), so Down returns to the channel the viewer left. Choosing a
-view enters its list there.
+switch, and from the switch to the top bar. Nothing between the switch and the
+guide's list takes focus, so Down returns to the channel the viewer left.
+Choosing On Now enters its list there. Choosing Guide starts the guide over at
+the first channel, at now, also when the guide is already on screen
+(`LiveTVStore.resetGuide`).
 
 A channel is on only in the full screen player. Back, Close and the player's
 Guide button all end it, and focus goes to the channel that was on last, not to

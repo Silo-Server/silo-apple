@@ -114,38 +114,6 @@ struct LiveTVGuideGrid: View {
             LiveTVGridRuler(guide: guide, store: store, format: format, metrics: metrics, scroll: scroll)
                 .padding(.leading, metrics.channelColumnWidth + rowInset)
                 .accessibilityHidden(true)
-                .overlay(alignment: .leading) {
-                    if store.usesLiveGuide {
-                        let aligned = showsNow
-                        HStack(spacing: 0) {
-                            if !aligned {
-                                Button { store.showNow() } label: {
-                                    Text(.tvGuideNow).font(.subheadline.bold())
-                                        .lineLimit(1).minimumScaleFactor(0.5)
-                                        .frame(width: metrics.channelColumnWidth - 44, height: 44)
-                                        .contentShape(Rectangle())
-                                }
-                            }
-                            Menu {
-                                Button(.tvGuideNow) { store.showNow() }
-                                Button(.tvGuideEarlier) { store.shiftWindow(by: -LiveTVGuideLoader.shift) }
-                                    .disabled(!store.canShiftEarlier)
-                                Button(.tvGuideLater) { store.shiftWindow(by: LiveTVGuideLoader.shift) }
-                                    .disabled(!store.canShiftLater)
-                            } label: {
-                                HStack(spacing: 4) {
-                                    if aligned { Text(.tvGuideNow).lineLimit(1).minimumScaleFactor(0.5) }
-                                    Image(systemName: aligned ? "chevron.down" : "clock").font(aligned ? .caption2 : .body)
-                                }
-                                .font(.subheadline.bold())
-                                .frame(width: aligned ? metrics.channelColumnWidth : 44, height: 44)
-                                .contentShape(Rectangle())
-                            }
-                            .accessibilityLabel(Text(.tvGuideGuide))
-                        }
-                        .frame(width: metrics.channelColumnWidth)
-                    }
-                }
 
             // The time axis scrolls outside and the channels inside it, so
             // the rows are a lazy stack of the vertical scroll and each axis
@@ -245,9 +213,10 @@ struct LiveTVGuideGrid: View {
             restoreChannel()
         }
         .onChange(of: store.fullGuideRequests) { _, _ in restoreChannel() }
-        // Now, Earlier and Later show the start of their window, wherever
+        // Guide, Earlier and Later show the start of their window, wherever
         // the grid had been scrolled to in time.
         .onChange(of: store.nowRequests) { _, _ in scrollToStart() }
+        .onChange(of: store.guideResets) { _, _ in vertical.scrollTo(edge: .top) }
         .onChange(of: guide.start) { _, _ in scrollToStart() }
         .onChange(of: metrics) { _, _ in scrollToStart() }
         .onAppear { scrollToStart() }

@@ -110,11 +110,10 @@ struct TVLiveTVGuideView: View {
     @State private var searchSelection: LiveTVChannel?
     /// A later program chosen in search, entered once the cover has closed.
     @State private var searchEntry: TVLiveTVListingEntry?
-    private var showingPanel: Bool { store.tvPanel != nil || showsTimeChoices }
+    private var showingPanel: Bool { store.tvPanel != nil }
     private var filtered: Bool {
         store.filter != .all || store.listing.completeScope != nil || !store.listing.search.isEmpty
     }
-    @State private var showsTimeChoices = false
     @State private var scroll = LiveTVGridScroll()
     /// The block each channel shows now, by channel.
     @State private var onNow: [String: String] = [:]
@@ -127,9 +126,6 @@ struct TVLiveTVGuideView: View {
     @State private var following = Following()
     @State private var panelOrigin: Focus?
     @State private var panelScope: Scope?
-    /// Back led from the list to the view switch. What lies between the two
-    /// steps aside until focus moves on, so Down returns to the same channel.
-    @State private var returnsToList = false
 
     /// What changes with each step of focus. It is not state of the page, whose
     /// body would run for every step then: only the hero reads it in its own.
@@ -226,7 +222,7 @@ struct TVLiveTVGuideView: View {
         case card(String)
         case view(LiveTVGuideViewChoice)
         case filter(LiveTVStore.Filter)
-        case earlier, now, later, collections, search, scope, clear, retry
+        case earlier, later, collections, search, scope, clear, retry
         /// A cell of the grid, or the grid wherever focus enters it.
         case grid(TVLiveTVGuideGrid.Target?)
 
@@ -271,18 +267,10 @@ struct TVLiveTVGuideView: View {
         })
         .preference(key: TVPagePanelOpenKey.self, value: showingPanel || selection != nil || showsCollections || holdsUp)
         // Hit testing alone does not prevent tvOS from repairing focus
-        // to Now or a program while the tab hands focus to its menu.
-        .disabled(isBehindMenu || store.tvPanel == .filters || showsTimeChoices)
+        // to a control or a program while the tab hands focus to its menu.
+        .disabled(isBehindMenu || store.tvPanel == .filters)
         .overlay {
-            if showsTimeChoices {
-                ZStack {
-                    Color.black.opacity(0.58).ignoresSafeArea()
-                    TVLiveTVTimeChoices(store: store) {
-                        showsTimeChoices = false
-                        focus = .now
-                    }
-                }
-            } else if store.tvPanel == .filters {
+            if store.tvPanel == .filters {
                 ZStack {
                     Color.black.opacity(0.58).ignoresSafeArea()
                     LiveTVFilters(store: store, close: closePanel, manageCollections: {
@@ -379,7 +367,7 @@ struct TVLiveTVGuideView: View {
         .onChange(of: store.loadingMore) { _, _ in
             if !focusIsElsewhere, pendingEntry == nil { loadEarlierRows(before: lastListingFocus, retry: false) }
         }
-        // Now, Earlier and Later show the start of their window, wherever
+        // Guide, Earlier and Later show the start of their window, wherever
         // focus had scrolled the grid to in time.
         .onChange(of: store.nowRequests) { _, _ in
             gridFocus.scrollToStart()
@@ -446,8 +434,6 @@ struct TVLiveTVGuideView: View {
         let channel: String? = if case .channel(let id) = gridFocus.target { id } else { nil }
         if following.channel != channel { following.channel = channel }
         guard let next = focused else { return }
-        // On the way to the switch the grid can still say where focus was.
-        if case .view = focus {} else if case .view = next {} else if returnsToList { returnsToList = false }
         if case .grid(.block(let id)) = next, let item = block(id) {
             // A return brings its own time.
             let from = if let pendingEntry { pendingEntry.time.map(TVLiveTVTimeFocus.init(time:)) } else { gridFocus.time }
@@ -479,10 +465,9 @@ struct TVLiveTVGuideView: View {
               !store.stream.expanded, !store.stream.coverPresented,
               selection == nil, !showsCollections else { return nil }
         // The switch is disabled while rows above the list are read.
-        guard isBelowControls, !holdsUp else { return nil }
+        guard isInListing, !holdsUp else { return nil }
         return {
             pendingEntry = nil
-            returnsToList = isInListing
             focus = .view(shownView)
         }
     }
@@ -496,19 +481,20 @@ struct TVLiveTVGuideView: View {
         }
     }
 
-    private var isBelowControls: Bool {
-        isInListing || (store.usesLiveGuide && focus == .now)
-    }
-
     /// Guide or On Now, first in the controls so that it stays in place
-    /// from one view to the other. A choice enters the list at the viewer's
-    /// channel, and so does choosing the view already on screen.
+    /// from one view to the other. Guide starts over at the first channel, at
+    /// now. On Now enters its list at the viewer's channel.
     private var viewSwitch: some View {
         HStack(spacing: 4) {
             ForEach([LiveTVGuideViewChoice.fullGuide, .onNow], id: \.self) { choice in
                 pill(AppLanguage.string(choice.tvTitle, locale: locale), focus: .view(choice),
                      selected: choice == shownView, icon: choice.tvSymbol) {
                     store.selectTVView(choice)
+                    if choice == .fullGuide {
+                        heroBlock = nil
+                        lastListingFocus = nil
+                        store.resetGuide()
+                    }
                     pendingEntry = listingEntry
                 }
             }
@@ -673,22 +659,6 @@ struct TVLiveTVGuideView: View {
         }
     }
 
-    private var timePicker: some View {
-        pill(windowLabel, focus: .now, selected: !store.followsNow, icon: "clock") {
-            showsTimeChoices = true
-        }
-        .frame(maxWidth: TVLiveTVGuideGrid.channelColumnWidth - 12, alignment: .leading)
-    }
-
-    private var windowLabel: String {
-        let now = AppLanguage.string(.tvGuideNow, locale: locale)
-        guard let window = store.windowStart else { return now }
-        let start = window.addingTimeInterval(Double(scroll.window.firstStep) * LiveTVGuideLoader.step)
-        if store.followsNow && start <= store.serverNow { return now }
-        if LiveTVTimeZone.isSameDay(start, store.serverNow, in: format.zone) { return format.time(start) }
-        return "\(format.shortDay(start)) \(format.time(start))"
-    }
-
     private var liveControls: some View {
         HStack(spacing: 18) {
             viewSwitch
@@ -764,9 +734,6 @@ struct TVLiveTVGuideView: View {
                         store.shiftWindow(by: -LiveTVGuideLoader.shift)
                     }
                     .disabled(!store.canShiftEarlier)
-                    pill(AppLanguage.string(.tvGuideNow, locale: locale), focus: .now, selected: false) {
-                        store.showNow()
-                    }
                     pill(AppLanguage.string(.tvGuideLater, locale: locale), focus: .later, selected: false) {
                         store.shiftWindow(by: LiveTVGuideLoader.shift)
                     }
@@ -796,7 +763,7 @@ struct TVLiveTVGuideView: View {
             HStack(spacing: 10) {
                 if let icon { Image(systemName: icon) }
                 Text(verbatim: title).minimumScaleFactor(0.78)
-                if target == .scope || (target == .now && store.usesLiveGuide) {
+                if target == .scope {
                     Image(systemName: "chevron.down").font(.system(size: 18, weight: .bold))
                 }
             }
@@ -804,7 +771,7 @@ struct TVLiveTVGuideView: View {
             .lineLimit(1)
             .foregroundStyle(isFocused ? Color.black : Color.white.opacity(selected ? 1 : 0.75))
             .padding(.horizontal, 26)
-            .frame(height: target == .now && store.usesLiveGuide ? 42 : 56)
+            .frame(height: 56)
             .background(
                 Capsule().fill(isFocused ? Color.white : Color.white.opacity(selected ? 0.22 : 0.08))
             )
@@ -1184,10 +1151,8 @@ struct TVLiveTVGuideView: View {
             VStack(spacing: 8) {
                 // Keep both halves of the ruler out of the scrolling clip.
                 HStack(spacing: 0) {
-                    Group {
-                        if store.usesLiveGuide { timePicker } else { Color.clear }
-                    }
-                    .frame(width: TVLiveTVGuideGrid.channelColumnWidth, height: Self.rulerHeight, alignment: .leading)
+                    Color.clear
+                        .frame(width: TVLiveTVGuideGrid.channelColumnWidth, height: Self.rulerHeight)
                     TVLiveTVGridRuler(scroll: scroll) {
                         ruler(guide)
                             .overlay(alignment: .bottomLeading) {
@@ -1196,8 +1161,6 @@ struct TVLiveTVGuideView: View {
                     }
                     .accessibilityHidden(true)
                 }
-                .focusSection()
-                .disabled(holdsUp || returnsToList)
                 LiveTVNow(store: store) { now in
                     TVLiveTVGuideGrid(
                         guide: guide, store: store, format: format, now: now, onNow: onNow, colorBy: store.guideColor, scroll: scroll,
@@ -1325,7 +1288,6 @@ struct TVLiveTVGuideView: View {
                     .foregroundStyle(Color.white.opacity(0.75))
                     .lineLimit(1)
                     // A sliver such as "PM" at the station rail is ambiguous.
-                    // The time button shows this partial slot in full.
                     .opacity(index < scroll.hiddenTicks ? 0 : 1)
                     .padding(.leading, LiveTVGridScroll.tickInset)
                     .frame(width: TVLiveTVGuideGrid.width(of: step), height: Self.rulerHeight, alignment: .leading)
@@ -1427,63 +1389,6 @@ private struct TVLiveTVActionFailure: ViewModifier {
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
                 store.actionFailure = nil
             }
-    }
-}
-
-/// These are native focus targets. The same button style as the filter
-/// panel keeps focused text dark even when the shell supplies a pale tint.
-private struct TVLiveTVTimeChoices: View {
-    let store: LiveTVStore
-    let close: () -> Void
-
-    @Environment(\.locale) private var locale
-    @FocusState private var nowFocused: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            let date = store.followsNow ? store.serverNow : store.windowStart?.addingTimeInterval(LiveTVGuideLoader.step) ?? store.serverNow
-            if let zone = store.format(locale: locale).zoneLabel(at: date) {
-                Text(.tvGuideZoneNamed(zone))
-                    .font(.siloCaption)
-                    .foregroundStyle(Color.siloSecondaryText)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
-            }
-            Button {
-                store.showNow()
-                close()
-            } label: {
-                Label(.tvGuideNow, systemImage: "clock")
-            }
-            .focused($nowFocused)
-            if store.canShiftEarlier {
-                Button {
-                    store.shiftWindow(by: -LiveTVGuideLoader.shift)
-                    close()
-                } label: {
-                    Label(.tvGuideEarlier, systemImage: "chevron.backward")
-                }
-            }
-            if store.canShiftLater {
-                Button {
-                    store.shiftWindow(by: LiveTVGuideLoader.shift)
-                    close()
-                } label: {
-                    Label(.tvGuideLater, systemImage: "chevron.forward")
-                }
-            }
-            Divider().overlay(Color.siloDivider)
-            Button(action: close) { Label(.commonCancel, systemImage: "xmark") }
-        }
-        .font(.system(size: 26, weight: .medium))
-        .buttonStyle(TVBrowsePanelRowStyle())
-        .padding(22)
-        .frame(width: 500)
-        .modifier(TVSkylinePanelChrome())
-        .focusSection()
-        .defaultFocus($nowFocused, true)
-        .onAppear { nowFocused = true }
-        .onExitCommand(perform: close)
     }
 }
 

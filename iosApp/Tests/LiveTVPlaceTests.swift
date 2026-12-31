@@ -113,6 +113,34 @@ final class LiveTVPlaceTests: XCTestCase {
         XCTAssertEqual(store.guide?.startOffset, 280)
     }
 
+    /// The guide was opened on the channel playing, whose rows begin far down.
+    func testGuideStartsOverAtTheFirstChannelAndAtNow() async throws {
+        let store = store()
+        defer { store.reset() }
+        store.watchChannel("c300")
+        store.requestFullGuide(channelID: "c300")
+        try await wait { store.guideLoad == .loaded && store.guide?.startOffset == 280 }
+        store.shiftWindow(by: LiveTVGuideLoader.shift)
+        try await wait { store.guideLoad == .loaded && !store.followsNow }
+        // Rows on their way for the old place must not land in the new one.
+        store.loadMore(.fullGuide, earlier: true)
+        store.resetGuide()
+        try await wait { store.guideLoad == .loaded && store.guide != nil }
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(store.guide?.rows.first?.id, "c0")
+        XCTAssertEqual(store.guide?.startOffset, 0)
+        XCTAssertTrue(store.followsNow)
+        XCTAssertEqual(store.guide?.start, store.windowStart)
+        XCTAssertNil(store.returnChannelID)
+        XCTAssertTrue(store.loadingMore.isEmpty)
+
+        // At the top already, there is nothing to read again.
+        requests = []
+        store.resetGuide()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(requests.isEmpty)
+    }
+
     // Rows that arrive during a scroll or its bounce cannot be kept from jumping.
     func testRowsAboveWaitUntilTheListRests() async throws {
         let store = store()

@@ -210,6 +210,7 @@ final class LiveTVStore {
     /// a choice of view like any other: Live opens on it next time.
     /// Ordinary Back keeps the guide's view and time window.
     func requestFullGuide(channelID: String?) {
+        guideOpensAtTop = false
         returnChannelID = channelID
         fullGuideRequests &+= 1
         #if os(tvOS)
@@ -599,6 +600,12 @@ final class LiveTVStore {
     /// Counts the times the viewer asked for now, so a grid scrolled away
     /// in time comes back even when the window itself does not change.
     private(set) var nowRequests = 0
+    /// Counts the times the viewer asked for the top of the guide.
+    private(set) var guideResets = 0
+    /// The next read of the guide starts at the first channel, whatever plays.
+    @ObservationIgnored private var guideOpensAtTop = false
+    /// Goes up when a read of the guide already on its way is no longer wanted.
+    @ObservationIgnored private var guideReadsDropped = 0
     private(set) var clock = LiveTVServerClock()
     private(set) var settings = LiveTVSettings()
     var hiddenCollection: HiddenCollection?
@@ -1003,6 +1010,7 @@ final class LiveTVStore {
         onNowStale = false
         opensOnNow = false
         opensGuide = false
+        guideOpensAtTop = false
         rowsMove(false, in: movingList ?? self)
         closeChannelList()
         pendingFavorites = [:]
@@ -1817,6 +1825,31 @@ final class LiveTVStore {
         setWindowStart(LiveTVGuideLoader.windowStart(now: now), now: now)
     }
 
+    /// The Guide button: the first channel, at now. The filter stays.
+    func resetGuide() {
+        returnChannelID = nil
+        #if os(tvOS)
+        tvOpensAt = nil
+        tvPlace = .first
+        #endif
+        guideResets &+= 1
+        let isReading = guideLoad == .loading
+        let beginsFurtherDown = (guide?.startOffset ?? 0) > 0
+        guard isReading || beginsFurtherDown || guideStale || guide == nil else { return showNow() }
+        // A read on its way can be around a channel far down the lineup.
+        guideReadsDropped &+= 1
+        guideOpensAtTop = true
+        guideStale = false
+        pendingPage[.fullGuide] = nil
+        loadingMore.remove(.fullGuide)
+        if beginsFurtherDown { guide = nil }
+        showNow()
+        // Another window, or no guide, has been asked for by now.
+        guard isReading || guideLoad != .loading else { return }
+        guideLoad = .loading
+        guideReloader.requestNow()
+    }
+
     /// Earlier or Later: the viewer browses, and the window stays where they
     /// put it until they come back to now.
     func shiftWindow(by interval: TimeInterval) {
@@ -1876,6 +1909,7 @@ final class LiveTVStore {
         let asked = generation
         let askedFilter = filter
         let revision = listingRevision
+        let dropped = guideReadsDropped
         let askedListing = listing
         let sequence = beginRead()
         defer { endRead(sequence) }
@@ -1911,7 +1945,7 @@ final class LiveTVStore {
         let wanted = watchedChannelId ?? returnChannelID
         let opens = !more && (opensGuide || guide == nil || returnChannelID != nil)
         #endif
-        let locate = !opens || wanted.map { guide?.row(for: $0) != nil } == true ? nil : wanted
+        let locate = guideOpensAtTop || !opens || wanted.map { guide?.row(for: $0) != nil } == true ? nil : wanted
         if !more { opensGuide = false }
         switch askedFilter {
         case .all: break
@@ -1926,7 +1960,8 @@ final class LiveTVStore {
             }
             guard asked == generation else { return }
             // The viewer moved on while this read ran; the read after it shows.
-            guard revision == listingRevision, start == windowStart, askedFilter == filter, askedListing == listing else { return }
+            guard revision == listingRevision, start == windowStart, askedFilter == filter, askedListing == listing,
+                  dropped == guideReadsDropped else { return }
             // The first window was placed by this device's clock. If the
             // server's time puts now in another half hour, read that one.
             followClock()
@@ -1976,6 +2011,7 @@ final class LiveTVStore {
             #elseif os(tvOS)
             if !more, tvOpensAt == wanted { tvOpensAt = nil }
             #endif
+            guideOpensAtTop = false
             guideFilter = askedFilter
             guideStale = false
             guideLoad = .loaded
@@ -1984,7 +2020,8 @@ final class LiveTVStore {
             note(lineupRevision: window.lineupRevision, readBy: .fullGuide)
         } catch {
             guard asked == generation else { return }
-            guard revision == listingRevision, start == windowStart, askedFilter == filter, askedListing == listing else { return }
+            guard revision == listingRevision, start == windowStart, askedFilter == filter, askedListing == listing,
+                  dropped == guideReadsDropped else { return }
             if locate != nil { opensGuide = true }
             if page != nil {
                 if !more { guideLoad = .failed }
