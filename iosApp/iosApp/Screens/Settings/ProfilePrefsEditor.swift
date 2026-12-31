@@ -203,6 +203,9 @@ final class ProfilePrefsEditor {
     private var pendingAlwaysOn: (language: String, profileId: String?, owner: HTTPRequestIdentity?)?
     /// The mode's identity while the pair is on its way.
     private var sendingAlwaysOn: SubtitleWriteIdentity?
+    /// The mode's identity when neither the pair's answer nor the read after it
+    /// arrived. The pair may have been saved, so the next save reads again.
+    private var unconfirmedAlwaysOn: SubtitleWriteIdentity?
     /// The pair can wait behind another save, so ``setAlwaysOn(language:)``
     /// may return before it is sent.
     var isSavingAlwaysOn: Bool { pendingAlwaysOn != nil || sendingAlwaysOn != nil }
@@ -279,6 +282,7 @@ final class ProfilePrefsEditor {
             showHeldValues()
             resolvedSources = byKey.compactMapValues { $0.source }
             hasEffectiveValues = true
+            unconfirmedAlwaysOn = nil
             adoptLanguageSuggestions(from: byKey)
         } catch SettingsAPIError.serverUpgradeRequired where boundOwner == owner && boundProfileId == profileId {
             serverUpgradeRequired = true
@@ -788,6 +792,7 @@ final class ProfilePrefsEditor {
                             // Its answer may have been lost after it applied. Only
                             // the profile's own values say so, not an override's.
                             let read = await refreshSubtitleResolutionAfterWrite()
+                            if read.isEmpty { unconfirmedAlwaysOn = mode }
                             func hasSaved(_ value: String, for key: SettingKey) -> Bool {
                                 read[key]?.source == .scope(.profile) && read[key]?.value.stringValue == value
                             }
@@ -800,9 +805,6 @@ final class ProfilePrefsEditor {
                     if let failure {
                         failures[mode] = failure
                         failedAlwaysOn = mode
-                        // It may still have been saved. A newer mode can clear the
-                        // failure, and the language is read again then.
-                        if mode == subtitleIdentity(mode.key) { needsEffectiveRefresh = true }
                         for (identity, value) in owed where pendingSubtitleEditorValues[identity] == nil {
                             pendingSubtitleEditorValues[identity] = value
                             if identity == subtitleIdentity(identity.key) { setEditorValue(value, for: identity.key) }
@@ -816,7 +818,8 @@ final class ProfilePrefsEditor {
                 }
             }
 
-            if failures.isEmpty, needsEffectiveRefresh {
+            if failures.isEmpty,
+               needsEffectiveRefresh || unconfirmedAlwaysOn == subtitleIdentity(ProfileSettingKeys.subtitleMode) {
                 needsEffectiveRefresh = false
                 await refreshSubtitleResolutionAfterWrite()
                 // An edit made while the effective read was suspended queued
@@ -970,6 +973,7 @@ final class ProfilePrefsEditor {
                 resolvedSources[key] = byKey[key]?.source
             }
             hasEffectiveValues = true
+            unconfirmedAlwaysOn = nil
             showHeldValues()
             adoptLanguageSuggestions(from: byKey)
             return byKey

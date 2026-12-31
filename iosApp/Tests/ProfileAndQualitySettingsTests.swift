@@ -1617,6 +1617,26 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         XCTAssertEqual(editor.saveState, .saved)
     }
 
+    func testAModeChosenAfterALostPairShowsItsLanguage() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+        transport.failAlwaysOnWith = .transport(description: "lost")
+        transport.failReadsWith = .transport(description: "offline")
+        await editor.setAlwaysOn(language: "nl")
+        guard case .failed = editor.saveState else { return XCTFail("the failure must show") }
+
+        transport.failReadsWith = nil
+        transport.effective = Self.subtitleRows(language: .string("nl"), mode: "off")
+        await editor.setSubtitleMode("off")
+        XCTAssertEqual(editor.subtitleLanguage, "nl")
+        XCTAssertEqual(editor.subtitleMode, "off")
+        let reads = transport.effectiveCalls().count
+        await editor.setSubtitleMode("auto")
+        XCTAssertEqual(transport.effectiveCalls().count, reads, "read again only once")
+    }
+
     /// Choosing a value another profile already shows saves nothing there.
     func testAPairBeingSentDoesNotAffectAnotherProfilesChoices() async throws {
         let transport = FakeProfileSettingsTransport()
