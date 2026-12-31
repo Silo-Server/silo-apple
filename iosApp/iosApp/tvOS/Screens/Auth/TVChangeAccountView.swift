@@ -80,8 +80,12 @@ struct TVChangeAccountView: View {
             }
             MarqueeScrim(style: .leading)
         }
-        .onAppear(perform: seedFocus)
-        .task { model.reload() }
+        .onAppear {
+            // The shared list can predate the server just added or opened;
+            // focus starts on the active server's open account.
+            model.reload()
+            seedFocus()
+        }
         .onChange(of: directory.accounts) { _, _ in
             model.reload(refreshingDirectory: false)
         }

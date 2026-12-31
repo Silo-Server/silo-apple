@@ -55,9 +55,16 @@ extension PairingDeviceAuthorizing {
 struct PairingDeviceAPI: PairingDeviceAuthorizing {
     enum APIError: Error { case badURL }
 
+    /// These requests carry a device code, its session secret or an account's
+    /// bearer, and an approved poll answers with login tokens, so none may be
+    /// redirected from HTTPS onto plain HTTP.
+    static let defaultSession = URLSession(configuration: .default,
+                                           delegate: InsecureRedirectRefusingDelegate.shared,
+                                           delegateQueue: nil)
+
     private let session: URLSession
 
-    init(session: URLSession = .shared) {
+    init(session: URLSession = PairingDeviceAPI.defaultSession) {
         self.session = session
     }
 

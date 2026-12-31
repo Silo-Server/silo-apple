@@ -64,6 +64,11 @@ final class AppRouter {
             // commit `.authenticated` over `.authenticated` under a new owner.
             authenticatedOwner = authState == .authenticated ? sessionOwner() : nil
             if authState != .needsPasswordChange { passwordChangeAccount = nil }
+            #if !os(tvOS)
+            // "Sign in with another account" on a TV approval opens the
+            // browser on the visit it led to, never on a later one.
+            if oldValue == .needsLogin, authState != .needsLogin { SelectAccountPrompt.shared.cancelAutoStart() }
+            #endif
             // Add Profile's PIN prompt and form belong to the profile that
             // was open when the menu row was chosen. Any route change, even
             // to Home again under another account or profile, closes them.

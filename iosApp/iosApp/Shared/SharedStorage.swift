@@ -524,13 +524,20 @@ struct SharedKeychain {
         // with no `kSecAttrAccessGroup` does *not* always unify across
         // the default group and the entitlement groups on tvOS, so we
         // have to try each candidate access group explicitly.
-        guard accessGroup != nil else { return nil }
+        guard let accessGroup else { return nil }
         for candidate in Self.legacyFallbackAccessGroups() {
-            guard let legacy = read(account: account, accessGroup: candidate) else { continue }
+            let result = readResultWithAccessGroup(account: account, accessGroup: candidate)
+            guard let legacy = result.value else { continue }
+            // The search without a group also finds the shared group, which
+            // holds a value written since the read above.
+            if result.accessGroup == accessGroup { return legacy }
             // Only retire the legacy entry once the shared-access-group
             // write confirms. If the write fails, leave legacy in place.
-            if set(legacy, for: account) {
-                deleteLegacy(account: account, accessGroup: candidate)
+            // Deleted only from the group it was found in, as in
+            // `getCheckedIncludingOlderLocations`: a query without one would
+            // delete the shared copy too.
+            if set(legacy, for: account), let found = result.accessGroup {
+                deleteLegacy(account: account, accessGroup: found)
             }
             return legacy
         }
@@ -671,10 +678,6 @@ struct SharedKeychain {
     }
 
     // MARK: - Private
-
-    private func read(account: String, accessGroup: String?) -> String? {
-        readResult(account: account, accessGroup: accessGroup).value
-    }
 
     /// `errSecDecode` is reported when the item exists but its payload is not
     /// UTF-8 text, so a strict reader can tell a corrupt record from an absent

@@ -41,4 +41,23 @@ final class SharedKeychainCheckedReadTests: XCTestCase {
         }
         XCTAssertNil(keychain.get("binary"), "the lenient read still treats it as no value")
     }
+
+    /// A build without the shared group's entitlement keeps its items in the
+    /// app's own group. The first read by a build that has it moves them to
+    /// the shared group, and must not delete the copy it just wrote.
+    func testAValueMovedOutOfTheAppsOwnGroupSurvivesTheMove() throws {
+        let sharedGroup = try XCTUnwrap(SharedStorage.keychainAccessGroup)
+        let ownGroup = String(sharedGroup.dropLast(".shared".count))
+        let older = SharedKeychain(service: service, accessGroup: ownGroup)
+        let shared = SharedKeychain(service: service, accessGroup: sharedGroup)
+        defer { older.delete("moved"); shared.delete("moved") }
+        XCTAssertTrue(older.set("value", for: "moved"))
+
+        XCTAssertEqual(shared.get("moved"), "value")
+
+        XCTAssertEqual(shared.get("moved"), "value", "still there on the next read")
+        // The strict read looks only in its own group; `get` would move the
+        // value back.
+        XCTAssertNil(try older.getChecked("moved"), "and only in the shared group")
+    }
 }

@@ -530,6 +530,59 @@ final class LocalRouteControllerTests: XCTestCase {
         XCTAssertNil(LocalRoute.active)
     }
 
+    /// Requests fall back to the saved address, and a proxy there presents its
+    /// own certificate. Naming that address as the local one must not hold it
+    /// to the server's own key.
+    func testTheSavedAddressIsNeverPinned() async throws {
+        let document = try connections(pin: pin, url: "https://192.168.1.20")
+        for provesItself in [false, true] {
+            let controller = makeController(document: { document }, confirms: { _ in provesItself })
+            controller.update(activeServer: entry(url: "https://192.168.1.20"), isSignedIn: true)
+            await controller.settle()
+
+            XCTAssertNil(pinVerdict(host: "192.168.1.20", port: 443), "left to the system, proved: \(provesItself)")
+            XCTAssertEqual(LocalRoute.active != nil, provesItself)
+        }
+    }
+
+    /// The local address works, fails and comes back. Until it first proves
+    /// itself, whatever else answers there keeps the system's handling.
+    func testALocalAddressIsPinnedOnceItProvesItselfAndRecoversFromAFailure() async throws {
+        let document = try connections(pin: pin)
+        let answers = LockedBox(false)
+        let controller = makeController(document: { document }, confirms: { _ in answers.value })
+        controller.update(activeServer: entry(), isSignedIn: true)
+        await controller.settle()
+        XCTAssertNil(LocalRoute.active)
+        XCTAssertNil(pinVerdict(host: "192.168.1.20", port: 8080))
+
+        answers.value = true
+        controller.refresh()
+        await controller.settle()
+        let route = try XCTUnwrap(LocalRoute.active)
+        XCTAssertEqual(pinVerdict(host: "192.168.1.20", port: 8080), false, "only the pinned key is accepted now")
+
+        answers.value = false
+        controller.routeFailed(route)
+        XCTAssertNil(LocalRoute.active, "requests go to the saved address")
+        controller.refresh()
+        await controller.settle()
+        XCTAssertNil(LocalRoute.active)
+
+        answers.value = true
+        controller.refresh()
+        await controller.settle()
+        XCTAssertEqual(LocalRoute.active?.localOrigin, "https://192.168.1.20:8080")
+    }
+
+    /// `LocalRouteTrust`'s answer for a connection that presents no key: false
+    /// for a pinned address, nil for one left to the system.
+    private func pinVerdict(host: String, port: Int) -> Bool? {
+        LocalRouteTrust.evaluate(URLProtectionSpace(
+            host: host, port: port, protocol: "https", realm: nil,
+            authenticationMethod: NSURLAuthenticationMethodServerTrust))
+    }
+
     func testNeedsAnHTTPSSavedAddressAndAnIdentity() async throws {
         let document = try connections(pin: pin)
         let controller = makeController(document: { document }, confirms: { _ in true })

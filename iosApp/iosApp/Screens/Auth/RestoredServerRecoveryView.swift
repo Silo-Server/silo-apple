@@ -50,6 +50,10 @@ final class RestoredServerRecoveryCoordinator {
         forgetTask = task
         return task
     }
+
+    /// The person moved on from a failed removal. This outlives the recovery
+    /// screen, which can come back for another server.
+    func clearError() { error = nil }
 }
 
 /// Recovery surface for a remembered server that responded authoritatively but
@@ -276,6 +280,7 @@ struct RestoredServerRecoveryView: View {
         guard !isChecking, !coordinator.isForgetting else { return }
         isChecking = true
         error = nil
+        coordinator.clearError()
         let expectedServerID = registry.activeServerId
 
         retryTask = Task {
@@ -332,6 +337,7 @@ struct RestoredServerRecoveryView: View {
     private func manageServers() {
         guard !coordinator.isForgetting else { return }
         cancelWork()
+        coordinator.clearError()
         router.navigate(to: .serverList)
     }
 
