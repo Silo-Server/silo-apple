@@ -1579,6 +1579,28 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         XCTAssertEqual(editor.subtitleMode, "auto")
     }
 
+    func testDiscardingTheLanguageDropsAPairThatWaitsWithIt() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+        transport.setWriteFailure(.transport(description: "offline"), for: .playbackSubtitleLanguage)
+        await editor.setSubtitleLanguage("nl")
+        XCTAssertTrue(editor.hasHeldChanges)
+
+        await transport.writeGate.block(.bool(false))
+        let forced = Task { await editor.setShowForcedSubtitles(false) }
+        await transport.writeGate.waitUntilEntered(.bool(false))
+        _ = await editor.chooseSubtitleMode(.always)
+        XCTAssertTrue(editor.isSavingAlwaysOn)
+        await editor.discardHeldChanges()
+        await transport.writeGate.release(.bool(false))
+        await forced.value
+        XCTAssertEqual(transport.alwaysOnLanguages(), [])
+        XCTAssertEqual(editor.subtitleLanguage, PlaybackPrefSentinel.none)
+        XCTAssertEqual(editor.subtitleMode, "auto")
+    }
+
     /// The first read ends after another profile's settings opened.
     func testAlwaysOnIsNotSavedToAProfileOpenedMeanwhile() async throws {
         let transport = FakeProfileSettingsTransport()

@@ -90,7 +90,7 @@ class OnboardingTourViewModel {
     var error: String?
     var completionRoute: String?
     /// The step whose Always on waits for a subtitle language, because none
-    /// applies yet and Always on shows nothing without one.
+    /// applies yet and Always on has nothing to choose by without one.
     var stepAwaitingLanguage: OnboardingStep?
     /// Chosen setting values keyed by step id (UI selection state).
     var selectedValues: [String: String] = [:]

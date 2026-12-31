@@ -82,7 +82,7 @@ final class OnboardingInvitationTests: XCTestCase {
         XCTAssertFalse(model.finished)
     }
 
-    /// Always on shows nothing without a language, so the tour asks for one
+    /// Always on has nothing to choose by without a language, so the tour asks for one
     /// and saves both together.
     @MainActor
     func testAlwaysOnWithoutALanguageAsksForOneFirst() async throws {

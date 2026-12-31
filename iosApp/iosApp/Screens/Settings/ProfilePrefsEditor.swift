@@ -271,15 +271,15 @@ final class ProfilePrefsEditor {
         let generations = editGenerations
         do {
             let (preferences, byKey) = try await writer.load()
-            serverUpgradeRequired = false
             // Another profile opened meanwhile, with a read of its own.
             guard boundOwner == owner, boundProfileId == profileId else { return }
+            serverUpgradeRequired = false
             apply(preferences, editedSince: generations)
             showHeldValues()
             resolvedSources = byKey.compactMapValues { $0.source }
             hasEffectiveValues = true
             adoptLanguageSuggestions(from: byKey)
-        } catch SettingsAPIError.serverUpgradeRequired {
+        } catch SettingsAPIError.serverUpgradeRequired where boundOwner == owner && boundProfileId == profileId {
             serverUpgradeRequired = true
         } catch {
             // Offline or transient: leave whatever is on screen rather than
@@ -409,6 +409,12 @@ final class ProfilePrefsEditor {
     @MainActor
     func discardHeldChanges() async {
         heldDeviceClears = heldDeviceClears.filter { $0 != subtitleIdentity($0.key) }
+        // Always on may be waiting to take the discarded language along.
+        let language = subtitleIdentity(ProfileSettingKeys.subtitleLanguage)
+        if let waiting = pendingAlwaysOn, waiting.profileId == language.profileId, waiting.owner == language.owner,
+           heldSubtitleEditorValues[language] == waiting.language {
+            pendingAlwaysOn = nil
+        }
         for (identity, held) in heldSubtitleEditorValues
         where identity == subtitleIdentity(identity.key) && currentEditorValue(for: identity.key) == held {
             if pendingSubtitleEditorValues[identity] == held {
@@ -493,7 +499,7 @@ final class ProfilePrefsEditor {
     }
 
     /// Chooses the mode, or answers true when the screen must ask for a
-    /// language first: Always on shows nothing without one. Nothing is saved
+    /// language first: Always on has nothing to choose by without one. Nothing is saved
     /// while the language that applies can't be read.
     @MainActor
     func chooseSubtitleMode(_ mode: SubtitleMode) async -> Bool {
@@ -571,8 +577,8 @@ final class ProfilePrefsEditor {
 
     @MainActor
     private func editSubtitle(_ key: SettingKey, to value: String) async {
-        // Before the check below: until the pair is saved, the controls still
-        // show the values it replaces, and choosing one of those cancels it.
+        // Before the check below: while the pair waits, the language list still
+        // shows None, and choosing that cancels the pair.
         if let waiting = pendingAlwaysOn, waiting.profileId == boundProfileId, waiting.owner == boundOwner {
             if key == ProfileSettingKeys.subtitleMode || value == PlaybackPrefSentinel.none {
                 pendingAlwaysOn = nil
