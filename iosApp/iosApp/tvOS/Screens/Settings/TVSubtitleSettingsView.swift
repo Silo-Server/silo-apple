@@ -107,7 +107,8 @@ struct TVSubtitleSettingsPane: View {
     private var shownMode: SubtitleMode { SubtitleMode(rawValue: viewModel.prefs.subtitleMode) ?? .auto }
 
     private func chooseAlwaysOn() async {
-        // A second press while the first still reads the language is the same.
+        // A second press while the first still reads the language, or while the
+        // chosen one is being saved, is the same.
         guard !isChoosingAlwaysOn else { return }
         isChoosingAlwaysOn = true
         defer { isChoosingAlwaysOn = false }
@@ -128,7 +129,11 @@ struct TVSubtitleSettingsPane: View {
             options: viewModel.subtitleLanguageOptions.map { .init(id: $0.code, label: .verbatim($0.label)) },
             selection: Binding(get: { "" }, set: { code in
                 declinedAlwaysOn = false
-                Task { await viewModel.prefs.setAlwaysOn(language: code) }
+                isChoosingAlwaysOn = true
+                Task {
+                    await viewModel.prefs.setAlwaysOn(language: code)
+                    isChoosingAlwaysOn = false
+                }
             })
         ))
     }

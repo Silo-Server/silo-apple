@@ -203,6 +203,9 @@ final class ProfilePrefsEditor {
     /// Always on and the language chosen for it, waiting to be sent together.
     private var pendingAlwaysOn: (language: String, profileId: String?, owner: HTTPRequestIdentity?)?
     private var isSendingAlwaysOn = false
+    /// Counts the modes the user chose. Unlike ``editGenerations``, a write
+    /// that lands doesn't count.
+    private var modeChoices = 0
     /// Writes taken from the queue whose request has not settled yet.
     private var inFlightSubtitleWrites: Set<SubtitleWriteIdentity> = []
 
@@ -489,17 +492,19 @@ final class ProfilePrefsEditor {
             return false
         }
         if !knowsSubtitleLanguage {
-            let edits = editGenerations[ProfileSettingKeys.subtitleMode]
+            let choices = modeChoices
             await load()
             // A mode chosen during the read is newer than this one.
-            guard editGenerations[ProfileSettingKeys.subtitleMode] == edits else { return false }
+            guard modeChoices == choices else { return false }
             guard knowsSubtitleLanguage else {
                 if !serverUpgradeRequired { saveState = Self.saveState(for: SettingsAPIError.transport(description: "")) }
                 return false
             }
         }
         guard subtitleLanguage != PlaybackPrefSentinel.none else { return true }
-        if subtitleLanguage == serverValues.subtitleLanguage {
+        let language = ProfileSettingKeys.subtitleLanguage
+        if subtitleLanguage == serverValues.subtitleLanguage, !hasUnsettledEdit(for: language),
+           heldSubtitleEditorValues[subtitleIdentity(language)] == nil {
             await setSubtitleMode(mode.rawValue)
         } else {
             // A chosen language not saved yet goes along with the mode, which
@@ -557,12 +562,19 @@ final class ProfilePrefsEditor {
         guard currentEditorValue(for: key) != value else { return }
         setEditorValue(value, for: key)
         noteEdit(for: key)
+        if key == ProfileSettingKeys.subtitleMode { modeChoices += 1 }
         guard !serverUpgradeRequired else {
             saveState = .serverUpgradeRequired
             return
         }
         let identity = subtitleIdentity(key)
-        if key != ProfileSettingKeys.showForcedSubtitles { pendingAlwaysOn = nil }
+        if let waiting = pendingAlwaysOn, waiting.profileId == boundProfileId, waiting.owner == boundOwner {
+            if key == ProfileSettingKeys.subtitleMode || value == PlaybackPrefSentinel.none {
+                pendingAlwaysOn = nil
+            } else if key == ProfileSettingKeys.subtitleLanguage {
+                pendingAlwaysOn?.language = value
+            }
+        }
         // A new edit replaces a held one. It is sent even when it matches the
         // server value, because the held one may have reached the server.
         heldDeviceClears.remove(identity)
@@ -722,8 +734,8 @@ final class ProfilePrefsEditor {
                     }
                 }
 
-                // Taken only now: a language or mode chosen during the writes
-                // above cancels it.
+                // Taken only now: a mode chosen during the writes above cancels
+                // it, and a language chosen then replaces its language.
                 if let alwaysOn = pendingAlwaysOn {
                     pendingAlwaysOn = nil
                     let language = SubtitleWriteIdentity(
@@ -745,10 +757,12 @@ final class ProfilePrefsEditor {
                     } catch {
                         failure = error
                         if mode == subtitleIdentity(mode.key) {
-                            // Its answer may have been lost after it applied.
-                            await refreshSubtitleResolutionAfterWrite()
-                            if mode == subtitleIdentity(mode.key),
-                               serverValues.subtitleLanguage == alwaysOn.language,
+                            // Its answer may have been lost after it applied. Only
+                            // the profile's own values say so, not an override's.
+                            let read = await refreshSubtitleResolutionAfterWrite()
+                            if [language.key, mode.key].allSatisfy({
+                                read.contains($0) && resolvedSources[$0] == .scope(.profile)
+                            }), serverValues.subtitleLanguage == alwaysOn.language,
                                serverValues.subtitleMode == SubtitleMode.always.rawValue {
                                 failure = nil
                             }
@@ -906,30 +920,28 @@ final class ProfilePrefsEditor {
     }
 
     /// Re-resolve after writing a profile row that was known to be shadowed by
-    /// a narrower scope. Apply only if no newer edit appeared during the read.
+    /// a narrower scope. A key edited or written during the read is left alone.
+    /// Returns the keys the read answered.
     @MainActor
-    private func refreshSubtitleResolutionAfterWrite() async {
+    @discardableResult
+    private func refreshSubtitleResolutionAfterWrite() async -> Set<SettingKey> {
         let owner = boundOwner
         let profileId = boundProfileId
         let generations = editGenerations
         do {
             let (preferences, byKey) = try await writer.load()
-            guard boundOwner == owner, boundProfileId == profileId,
-                  Self.subtitleKeys.allSatisfy({ editGenerations[$0] == generations[$0] }) else { return }
+            guard boundOwner == owner, boundProfileId == profileId else { return [] }
 
-            serverValues.subtitleLanguage = preferences.subtitleLanguage ?? PlaybackPrefSentinel.none
-            serverValues.subtitleMode = preferences.subtitleMode
-            serverValues.showForcedSubtitles = preferences.showForcedSubtitles ? "on" : "off"
-            for key in Self.subtitleKeys {
-                resolvedSources[key] = byKey[key]?.source
-                // An edit made while the write ran is still to be sent.
-                if !hasUnsettledEdit(for: key), let value = serverValue(for: key) { setEditorValue(value, for: key) }
-            }
+            let read = Self.subtitleKeys.filter { editGenerations[$0] == generations[$0] }
+            apply(preferences, editedSince: generations)
+            for key in read { resolvedSources[key] = byKey[key]?.source }
             showHeldValues()
             adoptLanguageSuggestions(from: byKey)
+            return Set(read)
         } catch {
-            // The profile write itself succeeded. Keep the captured values and
-            // retry effective resolution on the next ordinary load.
+            // Keep the captured values and retry effective resolution on the
+            // next ordinary load.
+            return []
         }
     }
 
