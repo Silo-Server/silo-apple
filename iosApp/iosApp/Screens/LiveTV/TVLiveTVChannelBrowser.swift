@@ -78,6 +78,22 @@ final class LiveTVChannelPreview {
         guard item?.id != id else { return }
         if rest > .zero { try? await Task.sleep(for: rest) }
         guard !Task.isCancelled else { return }
+        await load(id, store: store)
+    }
+
+    /// Reads it, and again when the program ends while the viewer stays there.
+    func follow(_ id: String?, store: LiveTVStore) async {
+        await read(id, store: store)
+        while !Task.isCancelled, let id, item?.id == id, let program = item?.now?.program, program.hasListing {
+            // One that has ended already is asked for again in a while.
+            let left = max(program.endAt.timeIntervalSince(store.serverNow) + 1, 15)
+            try? await Task.sleep(for: .seconds(left))
+            guard !Task.isCancelled else { return }
+            await load(id, store: store)
+        }
+    }
+
+    private func load(_ id: String, store: LiveTVStore) async {
         let page = try? await store.service.onNowPage(LiveTVOnNowQuery(limit: 1, channelId: id, upcoming: Self.upcoming))
         guard !Task.isCancelled, let found = page?.items.first, found.id == id else { return }
         item = found
@@ -158,6 +174,7 @@ struct LiveTVChannelBrowser: View {
     @State private var lineup = Lineup()
     @FocusState private var focused: Place?
     @Environment(\.locale) private var locale
+    @Environment(\.layoutDirection) private var direction
 
     private var format: LiveTVFormat { store.format(locale: locale) }
     private var target: String? { store.playerListEntry ?? channelID }
@@ -218,6 +235,7 @@ struct LiveTVChannelBrowser: View {
             preparedPagedList = paged
         }
         .onChange(of: items?.map(\.id), initial: true) { _, ids in checkScope(ids) }
+        .onChange(of: store.isCheckingPrograms) { _, _ in checkScope(items?.map(\.id)) }
         .onAppear {
             store.noteKindList(.player, onScreen: true)
         }
@@ -328,10 +346,17 @@ struct LiveTVChannelBrowser: View {
         case .collection(let id): store.setFilter(.collection(id))
         case .group(let name): store.setFilter(.all, group: name)
         }
-        // The rows take focus when they are there. Meanwhile it must not fall
-        // back into the menu.
+        landInList()
+    }
+
+    /// The rows take focus when they are there. Meanwhile it must not fall back
+    /// into the menu. A list that was there already only needs to be told.
+    private func landInList() {
         hasLanded = false
         isMenuOpen = false
+        DispatchQueue.main.async {
+            if pane == .channels, !isMenuOpen, focused == nil, items?.isEmpty == false { focused = .channels }
+        }
     }
 
     private static let everyKind = "all"
@@ -344,14 +369,15 @@ struct LiveTVChannelBrowser: View {
         trail.channel = nil
         store.playerListEntry = nil
         store.setKind(kind)
-        hasLanded = false
-        isMenuOpen = false
+        landInList()
     }
 
     /// Opens on the channel playing. A filter that doesn't hold it gives way.
     private func checkScope(_ ids: [String]?) {
         guard let ids, let target, !hasChosen, !showsRecent, store.listing.search.isEmpty else { return }
         if ids.contains(target) { return hasChosen = true }
+        // The server hasn't looked at every program yet, and is asked again.
+        guard !store.isCheckingPrograms else { return }
         guard scope != .all || store.listing.kind != nil else { return hasChosen = true }
         store.openPlayerList(at: target, filter: .all)
     }
@@ -605,13 +631,17 @@ struct LiveTVChannelBrowser: View {
         case .channels: channels
         case .kinds: kinds
         case .groups:
-            nameList(.tvPlayerAllGroups, prompt: .tvPlayerSearchGroups, groups.map { ($0.name, $0.name, $0.channelCount) }) {
+            nameList(
+                .tvPlayerAllGroups, prompt: .tvPlayerSearchGroups, groups.map { ($0.name, $0.name, $0.channelCount) },
+                inUse: store.listing.group
+            ) {
                 choose(.group($0))
             }
         case .collections:
             nameList(
                 .tvPlayerAllCollections, prompt: .searchTitle,
-                store.collections.map { ($0.id, $0.name, $0.channelCount ?? $0.channelIds.count) }
+                store.collections.map { ($0.id, $0.name, $0.channelCount ?? $0.channelIds.count) },
+                inUse: store.filter.collectionID
             ) { choose(.collection($0)) }
         case .schedule(let item): schedule(item)
         }
@@ -692,7 +722,7 @@ struct LiveTVChannelBrowser: View {
             .focused($focused, equals: .channels)
             .focusSection()
             .defaultFocus($focused, .channels, priority: .userInitiated)
-            .onMoveCommand { if $0 == .right { openSchedule() } }
+            .onMoveCommand { if $0.inLayout(direction) == .right { openSchedule() } }
             .overlay(alignment: .bottom) { more }
             // A read of the rows below keeps one for the rows above from going out.
             .onChange(of: store.loadingMore) { _, _ in
@@ -806,14 +836,14 @@ struct LiveTVChannelBrowser: View {
 
     private func nameList(
         _ title: LocalizedStringResource, prompt: LocalizedStringResource, _ all: [(id: String, name: String, count: Int)],
-        choose: @escaping (String) -> Void
+        inUse: String?, choose: @escaping (String) -> Void
     ) -> some View {
         let words = names.split(whereSeparator: \.isWhitespace)
         let shown = all.filter { entry in words.allSatisfy { entry.name.localizedStandardContains($0) } }
         return VStack(spacing: 0) {
             heading(Text(title), count: all.count)
             field($names, prompt: prompt).padding(.top, -24)
-            ScrollView(showsIndicators: false) {
+            ScrollViewReader { proxy in ScrollView(showsIndicators: false) {
                 LazyVStack(spacing: 5) {
                     ForEach(shown, id: \.id) { entry in
                         Button { choose(entry.id) } label: {
@@ -827,13 +857,20 @@ struct LiveTVChannelBrowser: View {
                             .padding(.horizontal, 20)
                             .frame(height: 80)
                         }
-                        .buttonStyle(TVListRowStyle())
+                        .buttonStyle(TVListRowStyle(isCurrent: entry.id == inUse))
                         .focused($focused, equals: .name(entry.id))
+                        .accessibilityAddTraits(entry.id == inUse ? .isSelected : [])
                     }
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 44)
             }
+            .onAppear {
+                // A row far down is only built once it is scrolled to.
+                guard let inUse, all.contains(where: { $0.id == inUse }) else { return }
+                proxy.scrollTo(inUse, anchor: .center)
+                DispatchQueue.main.async { focused = .name(inUse) }
+            } }
             .focusSection()
         }
     }
@@ -861,8 +898,13 @@ struct LiveTVChannelBrowser: View {
     }
 
     private func upcoming(_ item: LiveTVOnNowItem) -> [LiveTVProgram] {
-        let known = preview.item?.id == item.id ? preview.item ?? item : item
+        let known = known(item)
         return (known.upcoming ?? [known.next].compactMap { $0 }).map(\.program)
+    }
+
+    /// The channel as it was read last. The schedule can stay open for long.
+    private func known(_ item: LiveTVOnNowItem) -> LiveTVOnNowItem {
+        preview.item?.id == item.id ? preview.item ?? item : item
     }
 
     private func schedule(_ item: LiveTVOnNowItem) -> some View {
@@ -882,14 +924,14 @@ struct LiveTVChannelBrowser: View {
             ScrollView(showsIndicators: false) {
                 LiveTVNow(store: store) { now in
                     VStack(spacing: 5) {
-                        let card = LiveTVOnNowCard(item.at(now))
+                        let card = LiveTVOnNowCard(known(item).at(now))
                         programRow(
                             nowKey, time: Text(.tvGuideOnNow), title: card.playerTitle(format),
                             trailing: card.end.map { Text(.tvProgressTimeLeft(format.duration(minutes: liveTVMinutesLeft(until: $0, at: now)))) }
                         ) {
                             if item.id == channelID { close?() } else { select(item.channel) }
                         }
-                        ForEach(upcoming(item)) { program in
+                        ForEach(upcoming(item).filter { $0.startAt > now }) { program in
                             let minutes = Int(program.endAt.timeIntervalSince(program.startAt) / 60)
                             programRow(
                                 program.id, time: Text(verbatim: format.time(program.startAt)), title: program.title,
@@ -953,7 +995,7 @@ struct LiveTVChannelBrowser: View {
             let program = program()
             Color.clear.frame(width: 0, height: 0)
                 .accessibilityHidden(true)
-                .task(id: id) { await preview.read(id, store: store) }
+                .task(id: id) { await preview.follow(id, store: store) }
                 .task(id: program?.id) { await preview.describe(program, store: store) }
                 .onChange(of: Rest(channel: id, program: program?.id), initial: true) { _, _ in onRest() }
                 .onChange(of: preview.item) { _, _ in onRest() }

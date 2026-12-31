@@ -25,7 +25,6 @@ struct TVPlayerControls: View {
     /// buffering pill out of the focus graph during it as `skipPillLayer`
     /// does for the skip pill.
     let onTimelineScrubbingChange: (Bool) -> Void
-    let onDismiss: () -> Void
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.locale) private var locale
@@ -52,6 +51,8 @@ struct TVPlayerControls: View {
     @State private var skipPillGeneration = 0
     @State private var isBehindLive = false
     @State private var currentChapter: Int?
+    /// When the film ends, to the minute.
+    @State private var end: Date?
 
     @FocusState private var isScrubberFocused: Bool
     @FocusState private var focusedTransportButton: TVPlayerTransportCluster.FocusTarget?
@@ -87,7 +88,10 @@ struct TVPlayerControls: View {
         // In two parts, or the compiler gives up on the chain.
         layers
         .onChange(of: viewModel.showControls) { _, shown in
-            if !shown { skipPillGeneration += 1 }
+            guard !shown else { return }
+            skipPillGeneration += 1
+            // The rows open at what plays the next time, not where they were left.
+            shelfPlaces = TVPlayerShelfPlaces()
         }
         .onChange(of: isTimelineScrubbing) { _, scrubbing in
             onTimelineScrubbingChange(scrubbing)
@@ -137,7 +141,10 @@ struct TVPlayerControls: View {
             // The button left with what it offered.
             if old != nil, new != old, viewModel.showControls, hasNoFocus { focusTransport() }
         }
-        .onChange(of: isShelfOpen && viewModel.showControls) { _, open in viewModel.isTVShelfOpen = open }
+        // From the start: controls that went away with a row open left it set.
+        .onChange(of: isShelfOpen && viewModel.showControls, initial: true) { _, open in
+            if viewModel.isTVShelfOpen != open { viewModel.isTVShelfOpen = open }
+        }
         .onChange(of: channelSession?.channelId) { _, _ in if viewModel.showControls { refreshChannelRows() } }
         .onChange(of: viewModel.showControls, initial: true) { _, shown in
             if shown, channelSession != nil { refreshChannelRows() }
@@ -349,16 +356,13 @@ struct TVPlayerControls: View {
     }
 
     private var clock: some View {
-        TVPlayerClock(timeZone: playerClockZone(viewModel), ends: { now in
+        TVPlayerClock(timeZone: playerClockZone(viewModel), ends: { _ in
             if let program = viewModel.liveChannelPlay?.program { return program.endAt }
-            guard viewModel.duration > 0 else { return nil }
-            return PlayerEndTime.date(
-                now: now, remaining: viewModel.duration - viewModel.timelineDisplayTime,
-                speed: viewModel.nominalPlaybackSpeed
-            )
+            return end
         }) {
             TVPlayerSleepCapsule(timer: viewModel.sleepTimer)
         }
+        .background { if channelSession == nil { EndTimeReader(viewModel: viewModel, end: $end) } }
         // The Watch Party capsule holds the corner itself.
         .padding(.top, showsCornerCapsule ? 56 : 0)
     }
@@ -492,7 +496,7 @@ struct TVPlayerControls: View {
         if channelSession != nil {
             TVVerticalPressObserver(
                 // Over the bare picture too, where a tap is the shell's.
-                isActive: !isHUDPresented && !channelsPresented && !isTimelineScrubbing,
+                isActive: !isHUDPresented && !channelsPresented && !isTimelineScrubbing && !hasPanel,
                 onBegan: {
                     pressOrigin = isScrubberFocused ? .timeline
                         : shelfFocus.map { .shelf(shelfPlaces[$0]) } ?? focusedTransportButton.map { .button($0) } ?? .corner
@@ -825,6 +829,29 @@ private extension PlayerViewModel {
     }
 }
 
+/// Keeps the playback clock out of the clock in the corner, which only changes
+/// with the minute.
+private struct EndTimeReader: View {
+    let viewModel: PlayerViewModel
+    @Binding var end: Date?
+
+    var body: some View {
+        // In a pause it moves on with the time of day.
+        TimelineView(.everyMinute) { _ in
+            let end = minute(at: Date())
+            Color.clear.onChange(of: end, initial: true) { _, now in self.end = now }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func minute(at now: Date) -> Date? {
+        guard viewModel.duration > 0, let end = PlayerEndTime.date(
+            now: now, remaining: viewModel.duration - viewModel.timelineDisplayTime, speed: viewModel.nominalPlaybackSpeed
+        ) else { return nil }
+        return Date(timeIntervalSinceReferenceDate: (end.timeIntervalSinceReferenceDate / 60).rounded(.down) * 60)
+    }
+}
+
 /// Under the timeline: where the viewer is and what is left. A channel says
 /// when its program started instead. It reads the playback clock, so clock
 /// ticks re-render this view rather than the whole overlay.
@@ -833,22 +860,27 @@ private struct TVPlayerTimeRow: View {
     @Environment(\.locale) private var locale
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { _ in
-            HStack(spacing: 22) {
-                Text(verbatim: leading)
-                if let note = viewModel.timelineNote {
-                    Text(note).fontWeight(.semibold)
-                } else if let chapter {
-                    Text(verbatim: chapter).fontWeight(.medium).foregroundStyle(.white.opacity(0.76))
-                }
-                Spacer(minLength: 0)
-                Text(verbatim: trailing)
-            }
+        Group {
+            // The time left of a program runs on while the picture stands.
+            if program != nil { TimelineView(.periodic(from: .now, by: 1)) { _ in row } } else { row }
         }
         .font(.system(size: 27, weight: .semibold))
         .foregroundStyle(.white)
         .monospacedDigit()
         .lineLimit(1)
+    }
+
+    private var row: some View {
+        HStack(spacing: 22) {
+            Text(verbatim: leading)
+            if let note = viewModel.timelineNote {
+                Text(note).fontWeight(.semibold)
+            } else if let chapter {
+                Text(verbatim: chapter).fontWeight(.medium).foregroundStyle(.white.opacity(0.76))
+            }
+            Spacer(minLength: 0)
+            Text(verbatim: trailing)
+        }
     }
 
     private var program: LiveTVProgram? { viewModel.liveChannelPlay?.program }

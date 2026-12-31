@@ -150,6 +150,7 @@ struct TVPlayerChannelRow: View, Equatable {
     /// A card's panel opened or closed. The controls have to stay behind it.
     let onPanel: (Bool) -> Void
     let onMove: () -> Void
+    @State private var openPanel: UUID?
     @Environment(\.locale) private var locale
     @Environment(\.layoutDirection) private var direction
 
@@ -165,6 +166,12 @@ struct TVPlayerChannelRow: View, Equatable {
             )
         }
         .focused(focus, equals: row)
+        .onDisappear {
+            // The controls went away under the panel, such as with the stream.
+            guard let openPanel else { return }
+            TVActionMenuPresenter.shared.close(openPanel)
+            onPanel(false)
+        }
     }
 
     private func items(at now: Date) -> [TVPlayerItem] {
@@ -199,6 +206,7 @@ struct TVPlayerChannelRow: View, Equatable {
             id: menuID, locale: locale, layoutDirection: direction,
             onFocusReturned: {
                 onFocusReturned()
+                openPanel = nil
                 onPanel(false)
                 if removes { rows.removeRecent(id, store: store) }
             }
@@ -210,7 +218,10 @@ struct TVPlayerChannelRow: View, Equatable {
                 close: { TVActionMenuPresenter.shared.close(menuID, then: $0) }
             )
         }
-        if isOpen { onPanel(true) }
+        if isOpen {
+            openPanel = menuID
+            onPanel(true)
+        }
         return isOpen
     }
 }

@@ -479,6 +479,7 @@ final class LiveTVStreamPlayer {
         recent = Array(recent.prefix(7))
         #if os(tvOS)
         LiveTVRecentStore().note(channel.id)
+        rows.historyChanged()
         #endif
     }
 
@@ -748,6 +749,10 @@ final class LiveTVStreamPlayer {
         self.direct = nil
         direct.onChange = {}
         direct.close()
+        #if os(tvOS)
+        // They were that picture's.
+        audioTracks = []
+        #endif
     }
 
     /// Closed captions of the channel's own stream. A playlist's are the item's.
@@ -1216,7 +1221,11 @@ final class LiveTVStreamPlayer {
     func lineupChanged(to revision: String) {
         if lineupRevision != nil, lineupRevision != revision { recent = [] }
         #if os(tvOS)
-        if lineupRevision != nil, lineupRevision != revision { rows.lineupChanged() }
+        if lineupRevision != nil, lineupRevision != revision {
+            rows.lineupChanged()
+            // They also say which channel was before this one.
+            if let store { rows.refresh(for: channel, store: store) }
+        }
         #endif
         lineupRevision = revision
     }

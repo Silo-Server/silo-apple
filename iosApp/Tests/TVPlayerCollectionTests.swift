@@ -84,6 +84,48 @@ final class TVPlayerCollectionTests: XCTestCase {
         XCTAssertEqual(after.convert(after.bounds, to: view).minY, before, accuracy: 1)
     }
 
+    /// Nothing else takes focus from outside, so the way in must be on screen.
+    func testAListLeftFarDownShowsItsWayInAgain() throws {
+        let place = TVPlayerCollectionPlace()
+        let items = (0..<200).map { item($0, row: true) }
+        let (view, list) = try show(model(items, start: "3", place: place, isList: true))
+        place.item = "150"
+        list.scrollToItem(at: IndexPath(item: 150, section: 0), at: .centeredVertically, animated: false)
+        view.update(model(items, start: "3", place: place, isList: true), locale: format.locale, direction: .leftToRight, isEnabled: true)
+        view.layoutIfNeeded()
+        XCTAssertNotNil(list.cellForItem(at: IndexPath(item: 150, section: 0)), "It stays where the viewer was")
+
+        // "All Channels" was picked again in the side menu.
+        place.item = nil
+        view.update(model(items, start: "3", place: place, isList: true), locale: format.locale, direction: .leftToRight, isEnabled: true)
+        view.layoutIfNeeded()
+        XCTAssertNotNil(list.cellForItem(at: IndexPath(item: 3, section: 0)))
+        XCTAssertTrue(canFocus(3, view, list))
+    }
+
+    func testARowReadAgainAroundAnotherChannelShowsIt() throws {
+        let place = TVPlayerCollectionPlace()
+        let (view, list) = try show(model((0..<21).map { item($0) }, start: "10", place: place))
+        place.item = "20"
+        view.update(model((0..<21).map { item($0) }, start: "20", place: place), locale: format.locale, direction: .leftToRight, isEnabled: true)
+        view.layoutIfNeeded()
+        view.update(model((20..<60).map { item($0) }, start: "20", place: place), locale: format.locale, direction: .leftToRight, isEnabled: true)
+        view.layoutIfNeeded()
+        XCTAssertNotNil(list.cellForItem(at: IndexPath(item: 0, section: 0)))
+    }
+
+    func testAnUnplayableChannelAndALaterProgramSaySo() throws {
+        var channel = LiveTVChannel(id: "1", name: "Harbor")
+        channel.unplayable = "source_down"
+        let face = TVPlayerChannelFace(item: LiveTVOnNowItem(channel: channel), now: now, format: format)
+        let (_, list) = try show(model(
+            [TVPlayerItem(id: "1", content: .channelRow(face))], place: TVPlayerCollectionPlace(), isList: true
+        ))
+        let cell = try XCTUnwrap(list.cellForItem(at: IndexPath(item: 0, section: 0)))
+        let text = AppLanguage.string(.tvLiveUnplayable, locale: format.locale)
+        XCTAssertTrue(cell.accessibilityLabel?.contains(text) == true)
+    }
+
     func testAChangedChannelKeepsItsCell() throws {
         let place = TVPlayerCollectionPlace()
         let (view, list) = try show(model([1, 2].map { item($0, row: true) }, place: place, isList: true))

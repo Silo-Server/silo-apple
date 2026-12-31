@@ -66,37 +66,38 @@ final class TVPlayerHUDNavigationTests: XCTestCase {
         player.closeHUD()
     }
 
-    func testQuickInfoRestoresThePictureOnlyWhilePlaying() {
-        let player = PlayerViewModel()
-        player.isPlaying = true
-        player.dismissControls()
-        player.openHUD(.info)
-        player.closeHUD()
-        XCTAssertFalse(player.showControls)
-
-        player.revealControls()
-        player.openHUD(.info)
-        player.closeHUD()
-        XCTAssertTrue(player.showControls)
-
-        player.dismissControls()
-        player.openHUD(.info)
-        player.isPlaying = false
-        player.closeHUD()
-        XCTAssertTrue(player.showControls)
-    }
-
     func testControlsOpenOnPlayPauseAlsoRightAfterASkip() async throws {
-        let revealed = try await focusedWidth(revealingWith: { $0.revealControls() })
-        XCTAssertLessThan(revealed, 300, "Focus isn't on a transport button.")
-
-        let skipped = try await focusedWidth(revealingWith: { $0.skipForward() })
-        XCTAssertLessThan(skipped, 300, "Focus isn't on a transport button.")
+        for reveal: (PlayerViewModel) -> Void in [
+            { $0.revealControls() },
+            { $0.skipForward(revealingControls: false); $0.revealControls() }
+        ] {
+            let frame = try await focusedFrame(revealingWith: reveal)
+            // Pause is the first button, and the timeline spans the screen.
+            XCTAssertEqual(frame.minX, TVPlayerMetrics.margin, accuracy: 30)
+            XCTAssertLessThan(frame.width, 300)
+        }
     }
 
-    /// The width of what has focus once the controls are up: a button
-    /// is under 300 points wide and the timeline spans the screen.
-    private func focusedWidth(revealingWith reveal: (PlayerViewModel) -> Void) async throws -> CGFloat {
+    func testAMenuReadsFromTheRightInArabic() async throws {
+        final class Seen { var direction: LayoutDirection? }
+        struct Probe: View {
+            let seen: Seen
+            @Environment(\.layoutDirection) private var direction
+            var body: some View { Color.clear.frame(width: 300, height: 200).onAppear { seen.direction = direction } }
+        }
+        let seen = Seen()
+        let window = try makeTestWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = UIHostingController(
+            rootView: Probe(seen: seen).playerMenuPosition().environment(\.layoutDirection, .rightToLeft)
+        )
+        window.isHidden = false
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(seen.direction, .rightToLeft)
+    }
+
+    /// The frame of what has focus once the controls are up.
+    private func focusedFrame(revealingWith reveal: (PlayerViewModel) -> Void) async throws -> CGRect {
         let player = PlayerViewModel()
         defer { player.cleanup() }
         player.isLoading = false
@@ -117,7 +118,7 @@ final class TVPlayerHUDNavigationTests: XCTestCase {
         reveal(player)
         XCTAssertTrue(player.showControls)
         try await Task.sleep(for: .milliseconds(500))
-        return try XCTUnwrap(TVFocusSystemProbe.focusedItemFrame(), "Nothing has focus.").width
+        return try XCTUnwrap(TVFocusSystemProbe.focusedItemFrame(), "Nothing has focus.")
     }
 
     private struct ControlsHost: View {
@@ -130,8 +131,7 @@ final class TVPlayerHUDNavigationTests: XCTestCase {
                 showsTimelinePreview: false,
                 bufferingPillFocus: $bufferingAction,
                 showsCornerCapsule: false,
-                onTimelineScrubbingChange: { _ in },
-                onDismiss: {}
+                onTimelineScrubbingChange: { _ in }
             )
         }
     }

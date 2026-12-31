@@ -103,11 +103,13 @@ final class LiveTVScrubber {
     private(set) var scrub: LiveTVScrub?
     @ObservationIgnored private let stream: LiveTVStreamPlayer
     @ObservationIgnored private var following: Task<Void, Never>?
+    @ObservationIgnored private var lastClick: ContinuousClock.Instant?
 
     init(stream: LiveTVStreamPlayer) { self.stream = stream }
 
-    /// Only Select or Back leads on from here.
-    var waitsForSelect: Bool { scrub?.waitsForSelect == true }
+    /// Only Select or Back leads on from here. Kept on its own: the place moves
+    /// many times a second, and the player's view only wants to know this.
+    private(set) var waitsForSelect = false
     var isRunning: Bool { (scrub?.speed ?? 0) != 0 }
 
     /// Goes on from the place already picked, or from the picture.
@@ -116,12 +118,23 @@ final class LiveTVScrubber {
         var next = scrub ?? LiveTVScrub(at: rewind.position)
         edit(&next, rewind)
         guard next != scrub else { return }
-        scrub = next
+        set(next)
         follow()
     }
 
-    func click(_ direction: TVPressCaptureView.ArrowDirection) {
+    private func set(_ next: LiveTVScrub?) {
+        if scrub != next { scrub = next }
+        let waits = next?.waitsForSelect == true
+        if waitsForSelect != waits { waitsForSelect = waits }
+    }
+
+    /// As in the film player, the first of a few quick clicks goes at once and
+    /// the rest make one more seek together.
+    func click(_ direction: TVPressCaptureView.ArrowDirection, at now: ContinuousClock.Instant = .now) {
         let pair = SeekIntervalPreferences.shared.pair(for: .videoPlayer)
+        let isFirst = scrub == nil && lastClick.map { $0.duration(to: now) >= PlayerViewModel.skipDebounce } != false
+        lastClick = now
+        if isFirst { return stream.skip(by: direction == .left ? -Double(pair.backward) : Double(pair.forward)) }
         change { scrub, rewind in
             if scrub.speed != 0 {
                 scrub.changeSpeed(by: direction == .left ? -1 : 1)
@@ -152,7 +165,7 @@ final class LiveTVScrubber {
 
     func cancel() {
         following?.cancel()
-        if scrub != nil { scrub = nil }
+        set(nil)
     }
 
     /// Starts again with every change, so clicks in a row make one seek.
@@ -160,7 +173,7 @@ final class LiveTVScrubber {
         following?.cancel()
         guard let scrub, scrub.speed != 0 || !scrub.waitsForSelect else { return }
         following = Task { [weak self] in
-            try? await Task.sleep(for: scrub.speed == 0 ? .milliseconds(600) : .milliseconds(100))
+            try? await Task.sleep(for: scrub.speed == 0 ? PlayerViewModel.skipDebounce : .milliseconds(100))
             guard !Task.isCancelled, let self else { return }
             if scrub.speed == 0 { commit() } else { change { $0.move(by: 2 * Double($0.speed), in: $1) } }
             // At either end nothing changes any more, and live moves on.

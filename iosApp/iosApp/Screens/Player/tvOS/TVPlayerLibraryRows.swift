@@ -140,7 +140,7 @@ struct TVPlayerEpisodeName: Equatable {
 
     init(_ episode: PlayerNextUpEpisode, playingSeason: Int?, locale: Locale) {
         self.init(
-            title: episode.title, season: episode.isEpisode ? episode.seasonNumber : nil, episode: episode.episodeNumber,
+            title: episode.shownTitle ?? "", season: episode.isEpisode ? episode.seasonNumber : nil, episode: episode.episodeNumber,
             end: episode.episodeNumberEnd, playingSeason: playingSeason,
             labels: episode.episodeLabels, airDate: episode.airDate, locale: locale
         )
@@ -216,7 +216,8 @@ struct TVPlayerUpNextRow: View, Equatable {
                     title: item.seriesTitle ?? item.title, season: item.seasonNumber, episode: item.episodeNumber,
                     playingSeason: nil, labels: item.sectionItem.episodeLabels, airDate: item.sectionItem.airDate, locale: locale
                 ),
-                artwork: .image(url: item.artworkUrl, thumbhash: item.artworkThumbhash)
+                runtime: item.durationSeconds.flatMap { $0 >= 60 ? MediaTextFormatting.runtime(minutes: Int($0 / 60), locale: locale) : nil },
+                artwork: .image(url: item.hidesArtwork(using: spoilers) ? nil : item.artworkUrl, thumbhash: item.artworkThumbhash)
             )))
         }
     }

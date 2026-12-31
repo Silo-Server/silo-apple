@@ -93,6 +93,9 @@ final class LiveTVPlayerRows {
         groups = nil
     }
 
+    /// Another channel was watched, so the row of recent ones is out of date.
+    func historyChanged() { readFor = nil }
+
     /// What was read can hold channels the profile no longer has.
     func lineupChanged() {
         known = [:]

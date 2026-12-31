@@ -21,8 +21,7 @@ struct AetherSubtitleOverlay: View {
     /// Height of player chrome covering the bottom of this view, such as a
     /// control bar that is showing. Text cues placed at the bottom by default
     /// rise above it, and on Apple TV pictures of text do too; positioned cues
-    /// and ASS stay where
-    /// they were authored.
+    /// and ASS stay where they were authored.
     var bottomObstruction: CGFloat = 0
 
     @State private var primary: [SubtitleCue] = []
@@ -377,9 +376,6 @@ struct AetherSubtitleOverlay: View {
         }
     }
 
-    /// How far bottom placements rise to clear `clearance`: enough to lift
-    /// the primary slot above it. The secondary slot moves by the same
-    /// amount, so the two keep their separation.
     /// How far pictures of text in the lower half go up to clear `top`, the
     /// upper edge of what covers them. All of them move alike, so that the
     /// lines of one caption stay together.
@@ -388,6 +384,9 @@ struct AetherSubtitleOverlay: View {
         return max(0, lowest - top)
     }
 
+    /// How far bottom placements rise to clear `clearance`: enough to lift
+    /// the primary slot above it. The secondary slot moves by the same
+    /// amount, so the two keep their separation.
     private func bottomLift(
         clearance: CGFloat,
         authoredAlignment: Int?,

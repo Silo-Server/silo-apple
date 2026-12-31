@@ -582,6 +582,14 @@ final class LiveChannelSeekTests: XCTestCase {
         ))
     }
 
+    func testRightGoesForwardAfterOneSkipBack() throws {
+        let now = Date()
+        let tune = try tune(position: 600, receivedAt: now)
+        XCTAssertFalse(LiveChannelSeek.canSkipForward(position: 598, tune: tune, now: now), "A stream starts a little late")
+        XCTAssertTrue(LiveChannelSeek.canSkipForward(position: 590, tune: tune, now: now))
+        XCTAssertFalse(LiveChannelSeek.isBehindLive(position: 590, tune: tune, now: now), "Not enough for Go to Live")
+    }
+
     func testGoToLiveSeeksAReadyStreamAndRestartsOneThatIsGone() {
         XCTAssertEqual(
             LiveChannelRestore.goLive(livePosition: 2900, duration: 3600, transportReady: true, fileEnded: false),

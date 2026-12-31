@@ -6,7 +6,9 @@ extension LiveTVStore {
     /// left out, and comes back when it can. Not whole when a read failed.
     func recentItems(besides channelID: String, limit: Int) async -> (items: [LiveTVOnNowItem], isWhole: Bool) {
         var isWhole = true
-        let ids = LiveTVRecentStore().load().filter { $0 != channelID }
+        let saved = LiveTVRecentStore().load()
+        stream.rows.known = stream.rows.known.filter { saved.contains($0.key) }
+        let ids = saved.filter { $0 != channelID }
         var found: [LiveTVOnNowItem] = []
         var rest = ids[...]
         while found.count < limit, !rest.isEmpty, !Task.isCancelled {
@@ -35,13 +37,19 @@ extension LiveTVStore {
             return item
         }
         // The guide may just have read it.
-        if let item = currentItem(for: id, at: serverNow), item.channel.supportsPlayback, item.now?.program.hasListing == true {
+        if let item = currentItem(for: id, at: serverNow), !item.channel.isUnplayable, item.now?.program.hasListing == true {
             return item
         }
-        let page = try await service.onNowPage(LiveTVOnNowQuery(limit: 1, channelId: id))
-        let item = page.items.first { $0.id == id && $0.channel.supportsPlayback }
-        stream.rows.known[id] = item
-        return item
+        do {
+            let page = try await service.onNowPage(LiveTVOnNowQuery(limit: 1, channelId: id))
+            let item = page.items.first { $0.id == id && !$0.channel.isUnplayable }
+            stream.rows.known[id] = item
+            return item
+        } catch where LiveTVRefusal(error) == .notFound {
+            // An answer too: the profile can't watch it now.
+            stream.rows.known[id] = nil
+            return nil
+        }
     }
 
     /// The channel's own group around it. A scheduled channel has no group, so

@@ -1379,6 +1379,33 @@ final class LiveTVStreamTests: XCTestCase {
         for _ in 0..<20 { scrub.changeSpeed(by: 1) }
         XCTAssertEqual(scrub.speed, PlayerViewModel.seekRates.last)
     }
+
+    func testQuickClicksMakeOneSeekAfterTheFirst() async throws {
+        let stream = try await openedPlayer {}
+        defer { stream.reset() }
+        let player = try XCTUnwrap(stream.player as? ObedientPlayer)
+        stream.timeline = { _ in (1000, 100...1000) }
+        player.hasPicture = true
+        await pass(5)
+        let back = Double(SeekIntervalPreferences.shared.pair(for: .videoPlayer).backward)
+        let start = try XCTUnwrap(stream.rewind).position
+        let scrubber = LiveTVScrubber(stream: stream)
+        let now = ContinuousClock.now
+
+        scrubber.click(.left, at: now)
+        XCTAssertNil(scrubber.scrub, "The first goes at once")
+        XCTAssertEqual(try XCTUnwrap(stream.rewind).position, start - back, accuracy: 0.5)
+
+        scrubber.click(.left, at: now.advanced(by: .milliseconds(100)))
+        scrubber.click(.left, at: now.advanced(by: .milliseconds(200)))
+        XCTAssertEqual(try XCTUnwrap(scrubber.scrub).target, start - 3 * back, accuracy: 0.5)
+        XCTAssertFalse(scrubber.waitsForSelect)
+        XCTAssertEqual(try XCTUnwrap(stream.rewind).position, start - back, accuracy: 0.5, "Not yet")
+        scrubber.cancel()
+
+        scrubber.click(.left, at: now.advanced(by: .seconds(2)))
+        XCTAssertNil(scrubber.scrub, "A later one goes at once again")
+    }
     #endif
 
     /// A test would take the bandwidth the picture needs.

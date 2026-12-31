@@ -104,7 +104,13 @@ struct LiveTVTimeline: View {
                     times(rewind, span, program: program, now: now)
                 } else {
                     let share = program.map { liveTVProgress(start: $0.start, end: $0.end, now: now) } ?? 1
-                    line { width in Capsule().fill(.white).frame(width: width * share, height: 8) }
+                    line { width in
+                        let puck = TVPlayerMetrics.restingPuck
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(.white).frame(width: width * share, height: 8)
+                            Circle().fill(.white).frame(width: puck, height: puck).offset(x: width * share - puck / 2)
+                        }
+                    }
                     times(nil, nil, program: program, now: now)
                 }
             }

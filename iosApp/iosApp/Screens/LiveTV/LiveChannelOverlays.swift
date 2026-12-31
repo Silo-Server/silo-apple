@@ -360,6 +360,15 @@ func liveChannelIsBehind(_ viewModel: PlayerViewModel, at now: Date = Date()) ->
     return LiveChannelSeek.isBehindLive(position: viewModel.currentTime, tune: play.tune, now: now)
 }
 
+#if os(tvOS)
+/// Before live by at least a short skip, from the place being picked if there is one.
+@MainActor
+func liveChannelCanSkipForward(_ viewModel: PlayerViewModel, at now: Date = Date()) -> Bool {
+    guard let play = viewModel.liveChannelPlay, !viewModel.isStartingPlayback else { return false }
+    return LiveChannelSeek.canSkipForward(position: viewModel.timelinePosition, tune: play.tune, now: now)
+}
+#endif
+
 #if os(macOS)
 /// The channel's row in the Mac player controls: Live or "Go to live", what
 /// is on next, and channel down, up and the list.

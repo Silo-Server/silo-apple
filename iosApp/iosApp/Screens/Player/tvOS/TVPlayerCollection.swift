@@ -113,6 +113,8 @@ final class TVPlayerCollectionView: UIView, UICollectionViewDelegate {
     private var ids: [String] = []
     private var isInside = false
     private var isPlaced = false
+    /// The item it was scrolled to, or that had focus last.
+    private var placedAt: String?
 
     /// The item that focus enters at.
     private var target: String? {
@@ -179,15 +181,21 @@ final class TVPlayerCollectionView: UIView, UICollectionViewDelegate {
     // MARK: Contents
 
     func update(_ new: TVPlayerCollection, locale: Locale, direction: LayoutDirection, isEnabled: Bool) {
-        let oldStart = model.start, isNewLocale = locale != self.locale
+        let isNewLocale = locale != self.locale
         model = new
         self.locale = locale
         self.isEnabled = isEnabled
         let semantic: UISemanticContentAttribute = direction == .rightToLeft ? .forceRightToLeft : .forceLeftToRight
         if list.semanticContentAttribute != semantic { list.semanticContentAttribute = semantic }
         show(new.items, isNewLocale: isNewLocale)
-        // Follows what plays until the viewer has been in the row.
-        if oldStart != new.start, new.place.item == nil, !isInside { isPlaced = false; setNeedsLayout() }
+        // Only the target takes focus from outside, so it has to be on screen:
+        // another one after a choice in the menu, or the same one among others.
+        if isPlaced, !isInside, target != placedAt || !isTargetOnScreen { isPlaced = false; setNeedsLayout() }
+    }
+
+    private var isTargetOnScreen: Bool {
+        guard let target, let path = source.indexPath(for: target) else { return true }
+        return list.layoutAttributesForItem(at: path).map { $0.frame.intersects(list.bounds) } ?? false
     }
 
     private func show(_ new: [TVPlayerItem], isNewLocale: Bool) {
@@ -234,6 +242,7 @@ final class TVPlayerCollectionView: UIView, UICollectionViewDelegate {
         }
         guard !isPlaced, !bounds.isEmpty, let target, let path = source.indexPath(for: target) else { return }
         isPlaced = true
+        placedAt = target
         list.layoutIfNeeded()
         list.scrollToItem(at: path, at: isRow ? .centeredHorizontally : .centeredVertically, animated: false)
     }
@@ -266,6 +275,7 @@ final class TVPlayerCollectionView: UIView, UICollectionViewDelegate {
         isInside = cell != nil
         guard let id = cell?.item?.id else { return }
         model.place.item = id
+        placedAt = id
         model.onFocus(id)
     }
 }

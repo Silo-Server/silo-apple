@@ -27,7 +27,8 @@ struct LiveTVHUD: View {
 
     @State private var note: LocalizedStringResource?
     @State private var noteCount = 0
-    @State private var lastButton = Button.pause
+    /// The way back from the rows. Kept without drawing anything.
+    @State private var last = LastButton()
     /// A card's panel has focus.
     @State private var hasPanel = false
     @State private var hasShelfFocus = false
@@ -40,6 +41,9 @@ struct LiveTVHUD: View {
     private var stream: LiveTVStreamPlayer { store.stream }
     private var format: LiveTVFormat { store.format(locale: locale) }
     private var isShelfOpen: Bool { hasShelfFocus || menu == .info || hasPanel }
+
+    @MainActor
+    private final class LastButton { var button = Button.pause }
 
     private func moved(to place: Place?) {
         if let place { onFocus(place) }
@@ -63,7 +67,7 @@ struct LiveTVHUD: View {
             }
             .disabled(menu != nil)
             .accessibilityHidden(menu != nil)
-            if stream.canSeek, stream.behindLive, !scrubber.waitsForSelect {
+            if stream.canSeek, stream.behindLive, !scrubber.waitsForSelect, menu != .info {
                 TVPlayerButton(
                     title: .tvPlayerGoLive, systemImage: "dot.radiowaves.left.and.right", focus: $button, target: .goLive,
                     identifier: "player.go-live", isProminent: true
@@ -89,10 +93,11 @@ struct LiveTVHUD: View {
         .task(id: slot?.detailProgram?.id) {
             await stream.rows.readProgram(slot?.detailProgram?.id, store: store)
         }
-        .onChange(of: isTimelineFocused) { _, focused in moved(to: focused ? .timeline : nil) }
         .background {
+            LiveTVScrubReader(scrubber: scrubber, onChange: onInteraction)
+            TimelineFocusReader(focus: $isTimelineFocused) { moved(to: $0 ? .timeline : nil) }
             TVFocusReader(focus: $button) { _, now in
-                if let now, now != .goLive { lastButton = now }
+                if let now, now != .goLive { last.button = now }
                 moved(to: now.map { .button($0) })
             }
             TVFocusReader(focus: $shelf) { _, now in
@@ -100,7 +105,6 @@ struct LiveTVHUD: View {
                 moved(to: now.map { .shelf(places[$0]) })
             }
         }
-        .onChange(of: scrubber.scrub) { _, _ in onInteraction() }
         .onChange(of: menu) { _, _ in onInteraction() }
         .onChange(of: stream.canSeek) { _, canSeek in
             // The timeline takes no focus once there is nothing to go back
@@ -109,6 +113,11 @@ struct LiveTVHUD: View {
             let wasPicking = scrubber.scrub != nil
             scrubber.cancel()
             if isTimelineFocused || wasPicking { DispatchQueue.main.async { button = .pause } }
+        }
+        .onChange(of: stream.audioTracks.count > 1) { _, hasChoice in
+            // The channel went on from a stream without a choice.
+            guard !hasChoice, menu == .audio || button == .audio else { return }
+            close(to: .playback)
         }
         .onChange(of: stream.behindLive) { _, behind in
             if !behind, button == .goLive { button = .pause }
@@ -150,7 +159,7 @@ struct LiveTVHUD: View {
     // MARK: Buttons
 
     private var buttons: some View {
-        HStack(spacing: 14) {
+        ButtonRow(focus: $button) {
             control(stream.paused ? .playerControlsPlay : .playerControlsPause, stream.paused ? "play.fill" : "pause.fill", .pause) {
                 stream.togglePause()
             }
@@ -172,9 +181,6 @@ struct LiveTVHUD: View {
             }
             control(.playerHudPlayback, "slider.horizontal.3", .playback, isOpen: menu == .playback) { menu = .playback }
         }
-        .fixedSize()
-        .focusSection()
-        .defaultFocus($button, lastButton, priority: .userInitiated)
         .onMoveCommand { direction in
             // Nothing above to go to: say why.
             if direction == .up, !stream.canSeek { show(.tvPlayerRewindUnavailable) }
@@ -206,7 +212,7 @@ struct LiveTVHUD: View {
     }
 
     private var rows: some View {
-        TVPlayerShelf(rows: shelfRows, focus: $shelf, title: title, isHeld: hasPanel, opensOn: rowOpenedOn, onBack: { button = lastButton }) { row in
+        TVPlayerShelf(rows: shelfRows, focus: $shelf, title: title, isHeld: hasPanel, opensOn: rowOpenedOn, onBack: { button = last.button }) { row in
             if row == .info {
                 TVPlayerInfoRow(
                     version: "\(showsCaptions) \(locale.identifier)", overview: overview, time: time, facts: { facts }, focus: $shelf
@@ -300,6 +306,48 @@ struct LiveTVHUD: View {
                 overview: overview, stats: { stream.direct?.stats }, onClose: { close(to: nil) }
             )
         }
+    }
+}
+
+/// The buttons, entered at the one used last. Only the row itself is built
+/// again when focus moves along it.
+private struct ButtonRow<Content: View>: View {
+    let focus: FocusState<LiveTVHUD.Button?>.Binding
+    @ViewBuilder let content: Content
+    @State private var last = LiveTVHUD.Button.pause
+
+    var body: some View {
+        HStack(spacing: 14) { content }
+            .fixedSize()
+            .focusSection()
+            .defaultFocus(focus, last, priority: .userInitiated)
+            .onChange(of: focus.wrappedValue) { _, now in
+                if let now, now != .goLive { last = now }
+            }
+    }
+}
+
+private struct TimelineFocusReader: View {
+    let focus: FocusState<Bool>.Binding
+    let onChange: (Bool) -> Void
+
+    var body: some View {
+        Color.clear.frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+            .onChange(of: focus.wrappedValue) { _, now in onChange(now) }
+    }
+}
+
+/// Hears the picked place move, ten times a second while a held button runs,
+/// for a view that is not to be built again with it.
+struct LiveTVScrubReader: View {
+    let scrubber: LiveTVScrubber
+    let onChange: () -> Void
+
+    var body: some View {
+        Color.clear.frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+            .onChange(of: scrubber.scrub) { _, _ in onChange() }
     }
 }
 

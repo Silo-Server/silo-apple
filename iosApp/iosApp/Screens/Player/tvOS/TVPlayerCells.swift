@@ -78,6 +78,7 @@ private extension TVPlayerChannelFace {
 
     /// "Watching", or how long the program still runs.
     func status(_ card: LiveTVOnNowCard, locale: Locale) -> String? {
+        if item.channel.isUnplayable { return AppLanguage.string(.tvLiveUnplayable, locale: locale) }
         if isWatching { return AppLanguage.string(.tvPlayerWatching, locale: locale) }
         guard let end = card.end, !card.isUnlisted else { return nil }
         return AppLanguage.string(.tvProgressTimeLeft(format.duration(minutes: liveTVMinutesLeft(until: end, at: now))), locale: locale)
@@ -479,6 +480,7 @@ final class TVPlayerChannelRowCell: TVPlayerCell {
     private var channel: LiveTVChannel?
     private var isWatching = false
     private var hasSchedule = false
+    private var isUnplayable = false
     private var isLit = false
 
     override init(frame: CGRect) {
@@ -507,10 +509,13 @@ final class TVPlayerChannelRowCell: TVPlayerCell {
         number.text = face.item.channel.number
         name.text = face.item.channel.name
         star.isHidden = !face.item.channel.favorite
-        title.text = card.playerTitle(face.format)
+        // What a search found the channel by can come later than what is on.
+        let later = face.item.channel.matched?.upcoming
+        title.text = later.map { face.format.upcoming($0, now: face.now) } ?? card.playerTitle(face.format)
+        isUnplayable = face.item.channel.isUnplayable
         schedule.text = AppLanguage.string(.homeAddRowSectionSchedule, locale: locale)
-        status.text = face.status(card, locale: locale)
-        bar.fraction = face.fraction(card)
+        status.text = later == nil || isUnplayable || isWatching ? face.status(card, locale: locale) : nil
+        bar.fraction = later == nil ? face.fraction(card) : nil
     }
 
     override func layoutSubviews() {
@@ -545,6 +550,7 @@ final class TVPlayerChannelRowCell: TVPlayerCell {
         bar.isOnWhite = isLit
         schedule.isHidden = !(isLit && hasSchedule)
         arrow.isHidden = schedule.isHidden
+        contentView.alpha = isUnplayable && !isLit ? 0.5 : 1
         contentView.backgroundColor = isLit ? .white : .white.withAlphaComponent(isWatching ? 0.12 : 0)
         // A long title gives way to "Schedule".
         if self.isLit != isLit {

@@ -73,6 +73,8 @@ struct PlayerView: View {
     private var scheduled: LiveTVStreamPlayer.Scheduled?
     private var channelSession: LiveChannelSession? { scheduled?.session }
     @State private var latePause: Task<Void, Never>?
+    /// Until when a skip keeps the timeline over the picture.
+    @State private var skippedTimelineEnds: ContinuousClock.Instant?
     @State private var showsChannelList = false
     @State private var isChannelListHeld = false
     @State private var listOpener = LiveTVListOpener.other
@@ -243,7 +245,7 @@ struct PlayerView: View {
                                     case .left:  viewModel.beginHoldSeek(forward: false)
                                     case .right: viewModel.beginHoldSeek(forward: true)
                                     case .up, .down:
-                                        if viewModel.isHoldSeeking || showsBufferingPill { break }
+                                        if viewModel.isHoldSeeking { break }
                                         // `TVPlayerControls` opens the list of a
                                         // channel. It outlives this view, and so
                                         // hears the button come up.
@@ -303,8 +305,7 @@ struct PlayerView: View {
                                 },
                                 channelsPresented: showsChannelList,
                                 onChannelsHeld: { isChannelListHeld = $0 },
-                                onTimelineScrubbingChange: { isTimelineScrubbing = $0 },
-                                onDismiss: { dismissPlayer() }
+                                onTimelineScrubbingChange: { isTimelineScrubbing = $0 }
                             )
                         }
 
@@ -854,7 +855,7 @@ struct PlayerView: View {
     /// stops at live.
     private func skipOverPicture(forward: Bool) {
         let isChannel = channelSession != nil
-        if isChannel, forward, !liveChannelIsBehind(viewModel) {
+        if isChannel, forward, !liveChannelCanSkipForward(viewModel) {
             viewModel.showTimelineNote(.tvPlayerLive)
         } else if isChannel, !forward, viewModel.currentTime < 1 {
             viewModel.showTimelineNote(.tvPlayerRewindUnavailable)
@@ -866,6 +867,7 @@ struct PlayerView: View {
         timelinePreviewHideTask?.cancel()
         timelinePreviewFade = nil
         withAnimation(.easeOut(duration: SiloTheme.fastDuration)) { isTimelinePreviewVisible = true }
+        skippedTimelineEnds = .now.advanced(by: .seconds(TVPlayerMetrics.skippedTimelineStays))
         scheduleTimelinePreviewHide()
     }
 
@@ -907,8 +909,11 @@ struct PlayerView: View {
     private func scheduleTimelinePreviewHide(after seconds: Double = TVPlayerMetrics.skippedTimelineStays) {
         guard isTimelinePreviewVisible else { return }
         timelinePreviewHideTask?.cancel()
+        // The finger that clicked leaves the remote right after. The skip's
+        // own time goes on.
+        let end = max(ContinuousClock.now.advanced(by: .seconds(seconds)), skippedTimelineEnds ?? .now)
         timelinePreviewHideTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(seconds))
+            try? await Task.sleep(until: end, clock: .continuous)
             guard !Task.isCancelled else { return }
             hideTimelinePreview()
         }

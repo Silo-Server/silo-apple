@@ -215,13 +215,21 @@ struct PlayerOnDeckItem: Identifiable, Hashable {
     let durationSeconds: Double?
     let artworkUrl: String?
     let artworkThumbhash: String?
+    /// Whether `artworkUrl` is a picture from the episode itself. Nil when unknown.
+    let artworkIsEpisodeStill: Bool?
 
     var id: String { contentId }
+
+    func hidesArtwork(using spoilers: EpisodeSpoilerSettings) -> Bool {
+        sectionItem.isEpisodeItem
+            && spoilers.hidesImage(for: EpisodeWatchState(sectionItem: sectionItem), isEpisodeStill: artworkIsEpisodeStill)
+    }
 
     init(
         item: SectionItem,
         artworkUrl preferredArtworkUrl: String? = nil,
-        artworkThumbhash preferredArtworkThumbhash: String? = nil
+        artworkThumbhash preferredArtworkThumbhash: String? = nil,
+        artworkIsEpisodeStill: Bool? = nil
     ) {
         sectionItem = item
         contentId = item.contentId
@@ -233,6 +241,7 @@ struct PlayerOnDeckItem: Identifiable, Hashable {
         durationSeconds = item.durationSeconds
         artworkUrl = preferredArtworkUrl ?? item.backdropUrl
         artworkThumbhash = preferredArtworkThumbhash ?? item.backdropThumbhash
+        self.artworkIsEpisodeStill = preferredArtworkUrl == nil ? item.backdropIsEpisodeStill : artworkIsEpisodeStill
     }
 }
 
@@ -1226,8 +1235,11 @@ class PlayerViewModel {
         case credits
     }
     private var nextUpPresentationSource: NextUpPresentationSource = .automatic
-    private var serverProvidedChapters: [PlayerChapterInfo] = []
+    private(set) var serverProvidedChapters: [PlayerChapterInfo] = []
     @ObservationIgnored private var chapterPicturesReadAt = ContinuousClock.now
+    /// Chapters whose picture was announced since the details were last asked
+    /// for. An answer on its way can be older than those.
+    @ObservationIgnored private var announcedChapterPictures: Set<Int> = []
 
     /// Secondary metadata surfaced to the player overlay. Populated from
     /// `WatchDetail` + `FileVersion` once `PlaybackSessionBridge.startSession`
@@ -1411,7 +1423,6 @@ class PlayerViewModel {
     var showsTVInfo: Bool {
         isHUDPresented && tvMenu == .info
     }
-    private var infoOpenedOverVideo = false
 
     /// Also observed by the chapter strip if the manifest arrives while it is open.
     private(set) var chapterPreviews: ServerTrickplaySheets?
@@ -4215,6 +4226,7 @@ class PlayerViewModel {
             // Captured when the replan replaces them, not here: a
             // markers_updated event can land while the replan is in flight.
             var replacedMarkers: PlayerMarkerTimeline?
+            var replacedChapters: [PlayerChapterInfo] = []
             /// Puts back the state this replan overwrote when it fails or is
             /// abandoned before committing.
             @MainActor func restorePriorReplanState() {
@@ -4224,6 +4236,7 @@ class PlayerViewModel {
                 self.liveChannelPlay?.tune.playing = priorChannelVersion
                 if let replacedMarkers {
                     self.restoreReplacedMarkers(replacedMarkers)
+                    self.serverProvidedChapters = replacedChapters
                 }
                 // A pick made while a report was out is newer than anything
                 // this replan replaced, and already showing, so it stays the
@@ -4446,6 +4459,7 @@ class PlayerViewModel {
                 let previousSessionId = self.activePlaybackSessionId
                 self.activePlaybackSessionId = prepared.session.sessionId
                 self.currentWatchDetail = prepared.watchDetail
+                replacedChapters = self.serverProvidedChapters
                 replacedMarkers = self.adoptReplannedVersion(prepared.selectedVersion)
                 self.activePreparedProtocolV3 = prepared.protocolV3
                 if targetsSubtitle || classification == "subtitle_track_changed" {
@@ -5019,7 +5033,8 @@ class PlayerViewModel {
                         PlayerOnDeckItem(
                             item: item,
                             artworkUrl: artwork.url,
-                            artworkThumbhash: artwork.thumbhash
+                            artworkThumbhash: artwork.thumbhash,
+                            artworkIsEpisodeStill: artwork.isEpisodeStill
                         )
                     )
                 }
@@ -5076,7 +5091,7 @@ class PlayerViewModel {
     private static func horizontalArtwork(
         for item: SectionItem,
         seasons: [SeasonKey: [EpisodeListItem]]
-    ) async -> (url: String, thumbhash: String?)? {
+    ) async -> (url: String, thumbhash: String?, isEpisodeStill: Bool?)? {
         // Episode items: prefer the per-episode still (genuine 16:9 scene art)
         // over item.backdropUrl, which usually points at the show-level keyart.
         if let key = SeasonKey(item),
@@ -5085,17 +5100,17 @@ class PlayerViewModel {
                $0.contentId == item.contentId || $0.folds(item.contentId) || $0.episodeNumber == item.episodeNumber
            }),
            let stillUrl = nonEmpty(episode.stillUrl) {
-            return (stillUrl, episode.stillThumbhash)
+            return (stillUrl, episode.stillThumbhash, episode.stillIsEpisodeStill)
         }
 
         if let backdropUrl = nonEmpty(item.backdropUrl) {
-            return (backdropUrl, item.backdropThumbhash)
+            return (backdropUrl, item.backdropThumbhash, item.backdropIsEpisodeStill)
         }
 
         do {
             let detail = try await SiloAPI.shared.itemDetail(contentId: item.contentId)
             if let backdropUrl = nonEmpty(detail.backdropUrl) {
-                return (backdropUrl, detail.backdropThumbhash)
+                return (backdropUrl, detail.backdropThumbhash, detail.backdropIsEpisodeStill)
             }
         } catch {
             // No horizontal source — caller drops the item rather than stretching a poster.
@@ -5667,15 +5682,16 @@ class PlayerViewModel {
     func playUpcomingEpisode(_ episode: PlayerNextUpEpisode) {
         if episode.contentId == nextUpEpisode?.contentId { return playNextEpisodeNow() }
         stillWatchingGuard.recordViewerAction()
-        playInstead(contentId: episode.contentId)
+        playInstead(contentId: episode.contentId, libraryId: libraryId)
     }
 
-    private func playInstead(contentId: String) {
+    /// `libraryId` for a title of the series that plays, which goes on in its library.
+    private func playInstead(contentId: String, libraryId: Int? = nil) {
         guard !isWatchPartyPlayback, !isLiveChannelPlayback else { return }
         // Choosing another title leaves the shuffle; it is not stopped, so
         // like an abandoned one the server cleans it up.
         leaveShuffle()
-        let request = LoadRequest(
+        var request = LoadRequest(
             contentId: contentId,
             preferredFileId: nil,
             preferredAudioTrackIndex: nil,
@@ -5683,6 +5699,7 @@ class PlayerViewModel {
             preferredSidecarSubtitleTrackId: nil,
             startFromBeginning: false
         )
+        request.libraryId = libraryId
         beginFreshLoad(
             request: request,
             progressPosition: completionProgressPositionForCurrentItem(),
@@ -5774,6 +5791,14 @@ class PlayerViewModel {
                     ? nil
                     : AppLanguage.string(.upNextShuffleContinueFailed)
                 self.publishShuffleNextUp()
+                #if os(tvOS)
+                // Picked from the controls, which don't show the reason.
+                if !self.showNextUpScreen, let message = self.shuffleActionError {
+                    self.showNotice(
+                        title: AppLanguage.string(.upNextNextPickFailedTitle), message: message, tone: .warning, duration: 6
+                    )
+                }
+                #endif
                 notify?(nil)
             }
         }
@@ -7433,9 +7458,6 @@ class PlayerViewModel {
     ) {
         isLoadingSubtitles = false
         isLoading = true
-        #if os(tvOS)
-        dropReturnPoint()
-        #endif
         error = nil
         errorOffersAutomatic = false
         streamOwner = nil
@@ -7804,6 +7826,8 @@ class PlayerViewModel {
         let isSwitchingContent = lastLoadRequest != nil && isNewContent
         if isNewContent {
             #if os(tvOS)
+            // A long jump can load the same title again, and keeps its way back.
+            dropReturnPoint()
             dropTitleReturn()
             #endif
             nowPlaying.setArtworkURL(nil)
@@ -10268,6 +10292,10 @@ class PlayerViewModel {
         }
         let replaced = fileMarkers
         applyMarkerTimeline(PlayerMarkerTimeline(version: version))
+        // The numbers and pictures of its chapters are its own.
+        serverProvidedChapters = chapterInfoList(from: version)
+        announcedChapterPictures = []
+        chapterPicturesReadAt = .now
         return replaced
     }
 
@@ -10312,6 +10340,7 @@ class PlayerViewModel {
         let requestId = UUID()
         let libraryId = self.libraryId
         markerReconcileRequestId = requestId
+        announcedChapterPictures = []
         markerReconcileTask?.cancel()
         markerReconcileTask = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -10348,7 +10377,12 @@ class PlayerViewModel {
     /// a while, so the newest replace the ones from before.
     private func applyChapterPictures(of version: FileVersion) {
         chapterPicturesReadAt = .now
-        let fresh = chapterInfoList(from: version)
+        var fresh = chapterInfoList(from: version)
+        for index in fresh.indices where fresh[index].thumbnailUrl == nil && announcedChapterPictures.contains(fresh[index].index) {
+            guard let known = serverProvidedChapters.first(where: { $0.index == fresh[index].index }) else { continue }
+            fresh[index].thumbnailUrl = known.thumbnailUrl
+            fresh[index].thumbnailThumbhash = known.thumbnailThumbhash
+        }
         guard !fresh.isEmpty, fresh.contains(where: { $0.thumbnailUrl != nil }) else { return }
         serverProvidedChapters = fresh
         chapters = PlayerChapterInfo.adding(picturesOf: fresh, to: chapters)
@@ -10369,19 +10403,26 @@ class PlayerViewModel {
     /// before the viewer's eyes. Waits until the film plays and skips are over.
     private func readyChapterPictures() {
         chapterPicturesTask?.cancel()
-        guard hasStartedPlayback, chapters.contains(where: { $0.thumbnailUrl != nil }) else { return }
+        // A channel has no row of chapters.
+        guard hasStartedPlayback, !isDisposed, !isLiveChannelPlayback,
+              chapters.contains(where: { $0.thumbnailUrl != nil }) else { return }
         chapterPicturesTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(3))
-            guard let self, !Task.isCancelled, !self.chapters.isEmpty else { return }
-            let current = self.chapters.lastIndex { $0.time <= self.currentTime } ?? 0
-            let urls = self.chapters[Self.chaptersOnScreen(around: current, count: self.chapters.count)].compactMap(\.thumbnailUrl)
-            for url in urls.compactMap(URL.init(string:)) {
+            guard !Task.isCancelled, let urls = self?.picturesOfChaptersOnScreen() else { return }
+            for url in urls {
                 guard !Task.isCancelled else { return }
                 await TVPlayerPictureCell.ready(url)
             }
         }
     }
     @ObservationIgnored private var chapterPicturesTask: Task<Void, Never>?
+
+    private func picturesOfChaptersOnScreen() -> [URL] {
+        guard !chapters.isEmpty else { return [] }
+        let current = chapters.lastIndex { $0.time <= currentTime } ?? 0
+        return chapters[Self.chaptersOnScreen(around: current, count: chapters.count)]
+            .compactMap { $0.thumbnailUrl.flatMap(URL.init(string:)) }
+    }
     #endif
 
     /// Before the chapters come on screen. An address is good for 15 minutes.
@@ -11973,7 +12014,6 @@ class PlayerViewModel {
 
     func openHUD(_ menu: TVPlayerMenu) {
         if isHoldSeeking { cancelHoldSeek() }
-        infoOpenedOverVideo = menu == .info && !showControls
         tvPlaybackDetail = nil
         tvMenu = menu
         pinControlsVisible()
@@ -11989,10 +12029,6 @@ class PlayerViewModel {
         isHUDPresented = false
         #if os(tvOS)
         tvPlaybackDetail = nil
-        if infoOpenedOverVideo && isPlaying && !keepsControlsPinned {
-            dismissControls()
-            return
-        }
         #endif
         scheduleHideControls()
     }
@@ -12006,6 +12042,11 @@ class PlayerViewModel {
         watchPartyAdapter = nil
         partyAdapter?.playerDidExit()
         Self.logger.info("PlayerViewModel.cleanup()")
+        #if os(tvOS)
+        chapterPicturesTask?.cancel()
+        dropReturnPoint()
+        dropTitleReturn()
+        #endif
         // Resolve the credits latch against the current position now: the
         // teardown below clears `creditsRange` before the final progress
         // flush reads the latch.
@@ -12304,6 +12345,7 @@ class PlayerViewModel {
                 payload.url, serverURL: streamOwner.flatMap { URL(string: $0.account.serverURL) }
             )
             serverProvidedChapters[index].thumbnailThumbhash = payload.thumbhash
+            announcedChapterPictures.insert(payload.chapterIndex)
             chapters = PlayerChapterInfo.adding(picturesOf: serverProvidedChapters, to: chapters)
             #if os(tvOS)
             readyChapterPictures()
@@ -15383,7 +15425,8 @@ extension PlayerViewModel {
         #elseif os(iOS)
         let competingPill = touchesLocked || showIntroSkip || showSegmentSkip || showNextUpScreen
         #else
-        let competingPill = showIntroSkip || showSegmentSkip || showNextUpScreen
+        // Select over the picture answers one thing at a time.
+        let competingPill = showIntroSkip || showSegmentSkip || showNextUpScreen || returnPoint != nil
         #endif
         return (settings.bufferingQualityMode, isWatchPartyPlayback, competingPill || !canShowPlayerOverlays)
     }

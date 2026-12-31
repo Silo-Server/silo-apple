@@ -358,7 +358,7 @@ struct LiveTVStreamView: View {
             if paused { openControls() } else { keepControls() }
         }
         .onChange(of: focused) { _, _ in keepControls() }
-        .onChange(of: scrubber.scrub) { _, _ in keepControls() }
+        .background { LiveTVScrubReader(scrubber: scrubber) { keepControls() } }
         .onChange(of: drawer) { _, open in
             keepControls()
             // Back returns to the button, or the picture, that opened the list.
@@ -522,12 +522,9 @@ struct LiveTVStreamView: View {
     /// Left and Right over the picture. They stop at live and at the oldest
     /// moment the channel keeps.
     private func skipOverPicture(_ direction: TVPressCaptureView.ArrowDirection) {
-        if scrubber.isRunning { return scrubber.click(direction) }
+        if scrubber.scrub != nil { return scrubber.click(direction) }
         limit = stream.limit(direction)
-        if limit == nil {
-            let pair = SeekIntervalPreferences.shared.pair(for: .videoPlayer)
-            stream.skip(by: direction == .left ? -Double(pair.backward) : Double(pair.forward))
-        }
+        if limit == nil { scrubber.click(direction) }
         showTimeline()
     }
 
@@ -1087,6 +1084,8 @@ struct LiveTVStreamView: View {
                 onBegan: { focus.pressOrigin = focus.place },
                 onTap: { _ in if !takesFocus { openControls() } },
                 onHold: { _ in
+                    // A card's panel stands over the controls and has the remote.
+                    guard !focus.hasPanel else { return }
                     isDrawerHeld = true
                     showChannels(from: takesFocus ? focus.pressOrigin ?? .button(.pause) : nil)
                 },

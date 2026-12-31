@@ -165,10 +165,12 @@ extension View {
 
 private struct TVPlayerMenuPosition: ViewModifier {
     @State private var width: CGFloat = 0
+    @Environment(\.layoutDirection) private var direction
 
     func body(content: Content) -> some View {
         GeometryReader { proxy in
             content
+                .environment(\.layoutDirection, direction)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
                 .padding(.leading, max(TVPlayerMetrics.margin, min(
                     TVPlayerMenuAnchor.shared.x, proxy.size.width - TVPlayerMetrics.margin - width
@@ -177,7 +179,7 @@ private struct TVPlayerMenuPosition: ViewModifier {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
         }
         .ignoresSafeArea()
-        // Buttons run left to right in every language.
+        // Buttons run left to right in every language. The menu itself doesn't.
         .mediaLayoutDirection()
     }
 }

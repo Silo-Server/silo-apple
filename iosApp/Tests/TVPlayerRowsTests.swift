@@ -86,6 +86,58 @@ final class TVPlayerRowsTests: XCTestCase {
         XCTAssertEqual(rows.item("1")?.channel.favorite, false)
     }
 
+    func testAnotherChannelWatchedMakesTheRowsReadAgain() async throws {
+        var reads = 0
+        var service = LiveTVService.live
+        service.onNowPage = { _ in
+            reads += 1
+            return LiveTVOnNowPage(
+                items: (1...3).map { LiveTVOnNowItem(channel: LiveTVChannel(id: "\($0)", name: "News \($0)")) },
+                page: .init(hasMore: false), position: .init(offset: 0), lineupRevision: "r", serverTime: .now, timezone: "UTC"
+            )
+        }
+        let store = LiveTVStore(service: service)
+        let rows = LiveTVPlayerRows()
+        var current = LiveTVChannel(id: "2", name: "News 2")
+        current.group = "News"
+        rows.refresh(for: current, store: store)
+        try await waitUntil { rows.neighbours != nil }
+        rows.historyChanged()
+        rows.refresh(for: current, store: store)
+        try await waitUntil { reads == 2 }
+    }
+
+    func testAnOnDeckCardHidesTheStillOfAnUnwatchedEpisode() throws {
+        func card(isStill: Bool?, played: Bool = false) throws -> PlayerOnDeckItem {
+            let item = try JSONDecoder().decode(SectionItem.self, from: Data(
+                #"{"contentId":"e","type":"episode","title":"T","positionSeconds":\#(played ? 60 : 0)}"#.utf8
+            ))
+            return PlayerOnDeckItem(item: item, artworkUrl: "/still.jpg", artworkIsEpisodeStill: isStill)
+        }
+        let hides = EpisodeSpoilerSettings(hidesImages: true, hidesOverviews: false)
+        XCTAssertTrue(try card(isStill: true).hidesArtwork(using: hides))
+        XCTAssertFalse(try card(isStill: false).hidesArtwork(using: hides), "A picture of the series")
+        XCTAssertFalse(try card(isStill: true, played: true).hidesArtwork(using: hides))
+        XCTAssertFalse(try card(isStill: true).hidesArtwork(using: .off))
+    }
+
+    func testALaterEpisodeStaysInTheLibraryThatPlays() throws {
+        let player = PlayerViewModel()
+        defer { player.cleanup() }
+        var request = PlayerViewModel.LoadRequest(
+            contentId: "e1", preferredFileId: nil, preferredAudioTrackIndex: nil, preferredSubtitleTrackIndex: nil,
+            preferredSidecarSubtitleTrackId: nil, startFromBeginning: false
+        )
+        request.libraryId = 9
+        player.lastLoadRequest = request
+        let episode = try JSONDecoder().decode(
+            EpisodeListItem.self, from: Data(#"{"contentId":"e4","seasonNumber":1,"episodeNumber":4,"title":"T"}"#.utf8)
+        )
+        player.playUpcomingEpisode(PlayerNextUpEpisode(episode: episode, seriesId: "s", seriesTitle: "Show"))
+        XCTAssertEqual(player.lastLoadRequest?.contentId, "e4")
+        XCTAssertEqual(player.lastLoadRequest?.libraryId, 9)
+    }
+
     /// Rows on screen are only drawn again when this changes.
     func testTimeLeftMovesOnEachHalfMinute() {
         let start = Date(timeIntervalSinceReferenceDate: 60)

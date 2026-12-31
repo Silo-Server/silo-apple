@@ -62,7 +62,10 @@ struct TVPlayerTransportCluster: View {
                 button(menu.title, menu.symbol, .menu(menu)) { onOpenHUD(menu) }
             }
             if viewModel.offersNextEpisodeButton {
-                button(.settingsPlaybackNextEpisode, "forward.end.fill", .nextUp, action: viewModel.showNextUpNow)
+                button(
+                    viewModel.nextUpEpisode?.isEpisode == true ? .settingsPlaybackNextEpisode : .upNextPickAnother,
+                    "forward.end.fill", .nextUp, action: viewModel.showNextUpNow
+                )
             }
         }
         // As wide as its buttons: the corner button stands beside this section.
@@ -92,9 +95,11 @@ struct TVPlayerTransportCluster: View {
 
 extension PlayerViewModel {
     /// Only an episode has a next one to name. A movie's On Deck row says
-    /// what else there is, and a shuffle has its pick.
+    /// what else there is. In a shuffle of movies the button leads to the
+    /// screen where the viewer can pick another or stop.
     var offersNextEpisodeButton: Bool {
-        nextUpEpisode?.isEpisode == true && !isWatchPartyPlayback && !isLiveChannelPlayback
+        guard let nextUpEpisode, !isWatchPartyPlayback, !isLiveChannelPlayback else { return false }
+        return nextUpEpisode.isEpisode || shuffleState != nil
     }
 }
 #endif

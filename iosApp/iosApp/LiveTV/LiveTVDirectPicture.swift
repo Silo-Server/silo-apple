@@ -101,7 +101,8 @@ final class LiveTVEnginePicture: LiveTVDirectPicture {
             engine.$isBuffering.map { _ in () }.eraseToAnyPublisher(),
             engine.$hasFirstFrameReadyForDisplay.map { _ in () }.eraseToAnyPublisher(),
             engine.$subtitleTracks.map { _ in () }.eraseToAnyPublisher(),
-            engine.$audioTracks.map { _ in () }.eraseToAnyPublisher()
+            engine.$audioTracks.map { _ in () }.eraseToAnyPublisher(),
+            engine.$activeAudioTrackIndex.map { _ in () }.eraseToAnyPublisher()
         )
         .receive(on: DispatchQueue.main)
         .sink { [weak self] in

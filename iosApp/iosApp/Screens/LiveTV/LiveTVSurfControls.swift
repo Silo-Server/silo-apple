@@ -983,8 +983,6 @@ struct LiveTVChannelsLayout: ViewModifier {
         )
         #if os(iOS)
         browser.headerStyle = header
-        #elseif os(tvOS)
-        browser.isHeld = isHeld
         #endif
         return browser
     }
@@ -1000,7 +998,7 @@ struct LiveTVChannelsLayout: ViewModifier {
 
 /// Counts a row as on screen with live channels, which can be switched on or
 /// off meanwhile. It gives back only what it counted.
-struct CountedRow: ViewModifier {
+private struct CountedRow: ViewModifier {
     private final class Count { var isOn = false }
     let store: LiveTVStore
     let id: String
