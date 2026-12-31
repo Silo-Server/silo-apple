@@ -74,7 +74,7 @@ packages:
   # reviewed revision; Package.resolved also freezes its binary dependencies.
   AetherEngine:
     url: https://github.com/Silo-Server/AetherEngine
-    revision: 1900f33bc7d5786b11a8a05dd8008944eae5a1cc
+    revision: 04cdbbd8837530ec4fc0e155e70d77239692a2c4
   SwiftLibass:
     url: https://github.com/mihai8804858/swift-libass
     exactVersion: 1.5.0
@@ -414,6 +414,10 @@ targets:
           - "WatchParty*Tests.swift"
           - "LiveTVTestSupport.swift"
           - "LiveTVOnNowTests.swift"
+          - "EpisodeMembershipTests.swift"
+          - "APIv2FixtureTestSupport.swift"
+          - "Fixtures/APIv2/get_catalog_search_capabilities_ok.json"
+          - "Fixtures/APIv2/not_found.json"
           # The Silo Direct bundle's key store needs a signed, provisioned
           # process on macOS, which this bundle's host app is.
           - "DirectConnections*Tests.swift"

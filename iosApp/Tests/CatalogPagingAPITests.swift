@@ -20,7 +20,10 @@ final class CatalogPagingAPITests: XCTestCase {
         await tokens.setServerUrl("https://catalog.example")
         await tokens.setProfileId("profile-one")
         let http = HTTPClient(session: stub.makeSession(), tokenStore: tokens)
-        return (SiloAPI(http: http, tokenStore: tokens), tokens)
+        let images = try APIv2FixtureTestSupport.decode(ImageSizeCapabilityResponse.self,
+            named: "get_image_capabilities_ok", bundleClass: Self.self)
+        let capability = ImageSizeCapability(platformPrefersLargeImages: false) { images }
+        return (SiloAPI(http: http, tokenStore: tokens, imageSizeCapability: capability), tokens)
     }
 
     func testHistoryPagesByCursorWithTheFirstPageQuery() async throws {
@@ -51,6 +54,170 @@ final class CatalogPagingAPITests: XCTestCase {
         XCTAssertEqual(requests[1].query["cursor"], "cursor-2")
     }
 
+    private func historyPage(_ rows: ClosedRange<Int>, total: Int? = nil, next: String? = nil) -> APIv2TestStub.Reply {
+        let items = rows.map {
+            #"{"content_id":"item-\#($0)","type":"movie","title":"Title \#($0)"}"#
+        }.joined(separator: ",")
+        let cursor = next.map { #","next_cursor":"\#($0)""# } ?? ""
+        return .json(200, """
+        {"items":[\(items)],"total":\(total ?? 0),"total_exact":\(total != nil),
+         "page":{"has_more":\(next != nil)\(cursor)}}
+        """)
+    }
+
+    @MainActor
+    func testHistoryCountsOnceThenUsesTheLoadedCountAfterRemovals() async throws {
+        let stub = APIv2TestStub()
+        let (api, _) = try await client(stub: stub)
+        let model = HistoryViewModel(api: api)
+        defer { ResponseCache.shared.remove(CacheKey.history) }
+        stub.sequence([
+            historyPage(1...60, total: 184, next: "two"),
+            historyPage(61...120, next: "three"),
+            historyPage(121...180, next: "four"),
+            // Three unseen titles disappeared while the viewer paged.
+            historyPage(181...181),
+        ])
+        for page in 1...3 {
+            await model.load(reset: page == 1)
+            XCTAssertEqual(model.totalItems, 184)
+            XCTAssertTrue(model.hasMore)
+        }
+        await model.load(reset: false)
+        XCTAssertFalse(model.hasMore)
+        XCTAssertEqual(model.totalItems, 181)
+        XCTAssertEqual(model.items.map(\.contentId), (1...181).map { "item-\($0)" })
+        let requests = stub.requests
+        XCTAssertEqual(requests.map { $0.query["cursor"] }, [nil, "two", "three", "four"])
+        XCTAssertEqual(requests.map { $0.query["skip_total"] }, [nil, "true", "true", "true"])
+        let original = try XCTUnwrap(requests.first?.query)
+        XCTAssertNotNil(original["poster_width"])
+        for request in requests {
+            XCTAssertEqual(request.query.filter { !["skip_total", "cursor"].contains($0.key) }, original)
+            XCTAssertEqual(request.header("X-Profile-Id"), "profile-one")
+        }
+    }
+
+    @MainActor
+    func testHistoryRecountsOnCursorRestartAndExplicitReset() async throws {
+        let stub = APIv2TestStub()
+        let (api, _) = try await client(stub: stub)
+        let model = HistoryViewModel(api: api)
+        defer { ResponseCache.shared.remove(CacheKey.history) }
+        stub.sequence([
+            historyPage(1...60, total: 200, next: "two"),
+            historyPage(61...120, next: "stale"),
+            .json(400, changedSource),
+            historyPage(201...260, total: 61, next: "fresh"),
+            historyPage(261...261),
+            historyPage(301...302, total: 2),
+        ])
+        await model.load(reset: true)
+        await model.load(reset: false)
+        await model.load(reset: false)
+        XCTAssertEqual(model.totalItems, 61)
+        XCTAssertEqual(model.items.map(\.contentId), (201...260).map { "item-\($0)" })
+        let cached: CatalogResponse? = ResponseCache.shared.get(CacheKey.history)
+        XCTAssertEqual(cached?.total, 61)
+        await model.load(reset: false)
+        XCTAssertEqual(model.items.last?.contentId, "item-261")
+        await model.load(reset: true)
+        XCTAssertEqual(model.totalItems, 2)
+        XCTAssertEqual(model.items.map(\.contentId), ["item-301", "item-302"])
+        XCTAssertEqual(stub.requests.map { $0.query["cursor"] }, [nil, "two", "stale", nil, "fresh", nil])
+        XCTAssertEqual(stub.requests.map { $0.query["skip_total"] }, [nil, "true", "true", nil, "true", nil])
+    }
+
+    @MainActor
+    func testHistoryAsksForAnUnknownOrInvalidatedTotal() async throws {
+        let stub = APIv2TestStub()
+        let (api, _) = try await client(stub: stub)
+        let model = HistoryViewModel(api: api)
+        defer { ResponseCache.shared.remove(CacheKey.history) }
+        stub.sequence([
+            historyPage(1...60, next: "two"),
+            historyPage(61...120, total: 203, next: "three"),
+            historyPage(121...180, total: 190, next: "four"),
+            historyPage(181...190),
+        ])
+        await model.load(reset: true)
+        XCTAssertNil(model.totalItems)
+        await model.load(reset: false)
+        XCTAssertEqual(model.totalItems, 203)
+        ResponseCache.shared.remove(CacheKey.history)
+        await model.load(reset: false)
+        XCTAssertEqual(model.totalItems, 190)
+        await model.load(reset: false)
+        XCTAssertEqual(model.totalItems, 190)
+        XCTAssertEqual(stub.requests.map { $0.query["skip_total"] }, [nil, nil, nil, "true"])
+    }
+
+    @MainActor
+    func testHistoryInvalidatedWhilePagingDropsTheCountUntilRecounted() async throws {
+        let stub = APIv2TestStub()
+        let (api, _) = try await client(stub: stub)
+        let model = HistoryViewModel(api: api)
+        defer { ResponseCache.shared.remove(CacheKey.history) }
+        stub.sequence([
+            historyPage(1...60, total: 126, next: "two"),
+            historyPage(61...120, next: "three"),
+            historyPage(121...124, total: 124),
+        ])
+        await model.load(reset: true)
+        stub.hold()
+        let second = Task { await model.load(reset: false) }
+        await stub.waitUntilHeld()
+        ResponseCache.shared.remove(CacheKey.history)
+        stub.release()
+        await second.value
+        XCTAssertNil(model.totalItems)
+        XCTAssertTrue(model.hasMore)
+        await model.load(reset: false)
+        XCTAssertEqual(model.totalItems, 124)
+        XCTAssertEqual(model.items.count, 124)
+        XCTAssertEqual(stub.requests.map { $0.query["skip_total"] }, [nil, "true", nil])
+    }
+
+    @MainActor
+    func testInvalidatedFirstPageCannotRestoreACachedCount() async throws {
+        let stub = APIv2TestStub()
+        let (api, _) = try await client(stub: stub)
+        let model = HistoryViewModel(api: api)
+        defer { ResponseCache.shared.remove(CacheKey.history) }
+        stub.sequence([historyPage(1...60, total: 80, next: "two"), historyPage(61...70, total: 70)])
+        stub.hold()
+        let first = Task { await model.load(reset: true) }
+        await stub.waitUntilHeld()
+        ResponseCache.shared.remove(CacheKey.history)
+        stub.release()
+        await first.value
+        XCTAssertNil(ResponseCache.shared.get(CacheKey.history, as: CatalogResponse.self))
+        XCTAssertNil(model.totalItems)
+        await model.load(reset: false)
+        XCTAssertEqual(model.totalItems, 70)
+        XCTAssertEqual(stub.requests.map { $0.query["skip_total"] }, [nil, nil])
+    }
+
+    @MainActor
+    func testHistoryOutgrowingTheFirstCountAsksForANewTotal() async throws {
+        let stub = APIv2TestStub()
+        let (api, _) = try await client(stub: stub)
+        let model = HistoryViewModel(api: api)
+        defer { ResponseCache.shared.remove(CacheKey.history) }
+        stub.sequence([
+            historyPage(1...60, total: 120, next: "two"),
+            historyPage(61...120, next: "three"),
+            historyPage(121...122, total: 122),
+        ])
+        await model.load(reset: true)
+        await model.load(reset: false)
+        XCTAssertTrue(model.hasMore)
+        XCTAssertNil(model.totalItems)
+        await model.load(reset: false)
+        XCTAssertEqual(model.totalItems, 122)
+        XCTAssertEqual(stub.requests.map { $0.query["skip_total"] }, [nil, "true", nil])
+    }
+
     func testSavedListMatchesReadEveryPage() async throws {
         let stub = APIv2TestStub()
         let (api, _) = try await client(stub: stub)
@@ -61,6 +228,7 @@ final class CatalogPagingAPITests: XCTestCase {
         XCTAssertEqual(ids, ["movie:heat", "movie:ronin"])
         XCTAssertEqual(stub.requests.map { $0.query["source"] }, ["watchlist", "watchlist"])
         XCTAssertEqual(stub.requests.map { $0.query["cursor"] }, [nil, "cursor-2"])
+        XCTAssertEqual(stub.requests.map { $0.query["skip_total"] }, ["true", "true"])
     }
 
     func testSourceQueriesCarryTheirScope() async throws {
@@ -97,7 +265,7 @@ final class CatalogPagingAPITests: XCTestCase {
         let query = CatalogQueryBuilder.build(state, libraryId: 7, mediaType: .movie, limit: 60, includeType: false)
 
         let first = try await api.catalogPage(query)
-        _ = try await api.nextCatalogPage(XCTUnwrap(first.continuation))
+        _ = try await api.nextCatalogPage(XCTUnwrap(first.continuation), skipTotal: true)
 
         let requests = stub.requests
         XCTAssertEqual(requests.map(\.method), ["POST", "POST"], "the continuation keeps the operation")
@@ -113,6 +281,7 @@ final class CatalogPagingAPITests: XCTestCase {
         XCTAssertEqual((bodies[0]["groups"] as? [Any])?.count, 1)
         XCTAssertNil(bodies[0]["cursor"])
         XCTAssertEqual(bodies[1]["cursor"] as? String, "cursor-2")
+        XCTAssertEqual(bodies.map { $0["skip_total"] as? Bool }, [false, true])
         XCTAssertEqual((bodies[1]["groups"] as? [Any])?.count, 1, "later pages resend the first page's query")
         for key in ["offset", "snapshot_at", "include_total"] {
             XCTAssertNil(bodies[0][key], "\(key) is v1 paging")
@@ -141,6 +310,7 @@ final class CatalogPagingAPITests: XCTestCase {
         for request in requests {
             XCTAssertEqual(request.query["source"], "user_collection")
             XCTAssertEqual(request.query["collection_id"], "c1")
+            XCTAssertNil(request.query["skip_total"])
             XCTAssertEqual(request.header("x-profile-id"), "profile-one")
         }
     }
@@ -151,11 +321,12 @@ final class CatalogPagingAPITests: XCTestCase {
         stub.sequence([.json(200, firstPage), .json(200, firstPage), .json(200, freshFirstPage)])
 
         let first = try await api.catalogPage(.history(limit: 60))
-        let restarted = try await api.nextCatalogPage(XCTUnwrap(first.continuation))
+        let restarted = try await api.nextCatalogPage(XCTUnwrap(first.continuation), skipTotal: true)
 
         XCTAssertTrue(restarted.startsOver)
         XCTAssertEqual(restarted.response.items.map(\.contentId), ["movie:thief"])
         XCTAssertEqual(stub.requests.map { $0.query["cursor"] }, [nil, "cursor-2", nil])
+        XCTAssertEqual(stub.requests.map { $0.query["skip_total"] }, [nil, "true", nil])
     }
 
     func testOtherPageFailuresDoNotStartOver() async throws {
@@ -184,7 +355,7 @@ final class CatalogPagingAPITests: XCTestCase {
         await tokens.setProfileId("profile-two")
 
         do {
-            _ = try await api.nextCatalogPage(XCTUnwrap(first.continuation))
+            _ = try await api.nextCatalogPage(XCTUnwrap(first.continuation), skipTotal: true)
             XCTFail("A continuation cannot page another profile's list")
         } catch HTTPError.requestIdentityChanged {
         } catch {

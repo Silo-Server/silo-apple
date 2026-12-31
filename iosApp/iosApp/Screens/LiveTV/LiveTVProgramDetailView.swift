@@ -77,8 +77,11 @@ struct LiveTVProgramDetailView: View {
     private func metadata(format: LiveTVFormat) -> String? {
         guard let program = selection.block.detailProgram else { return nil }
         let info = selection.summary(store: store)
+        let kind = program.programKind.map { AppLanguage.string($0.name, locale: locale) }
+        let genre = info?.genres?.first ?? program.categories?.first
         let parts = [
-            info?.genres?.first ?? program.categories?.first,
+            // Not said twice where the kind's label already does.
+            genre?.caseInsensitiveCompare(kind ?? "") == .orderedSame ? nil : genre,
             (info?.year ?? program.year).map(String.init),
             info?.contentRating ?? program.rating,
             info?.runtime.map(format.duration(minutes:)),
@@ -150,11 +153,12 @@ struct LiveTVProgramDetailView: View {
                                         .foregroundStyle(Color.siloSecondaryText)
                                 }
                             }
-                            if let facts = metadata(format: format) {
-                                Text(verbatim: facts)
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(Color.siloSecondaryText)
+                            Group {
+                                if let kind = block.detailProgram?.programKind { LiveTVKindLabel(kind: kind) }
+                                if let facts = metadata(format: format) { Text(verbatim: facts) }
                             }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.siloSecondaryText)
                         }
                         Spacer(minLength: 0)
                     }

@@ -45,8 +45,8 @@ struct LiveTVOnNow: Equatable, Sendable {
 
 struct LiveTVOnNowRequest: Equatable, Sendable {
     var collectionId: String? = nil
-    /// A Home group also scopes complete reads on clients with local search.
-    var group: String? = nil
+    /// A group and a kind also scope complete reads on clients with local search.
+    var scope: LiveTVListing? = nil
     var listing: LiveTVListing? = nil
     var favoritesOnly = false
     var backdropWidth: Int? = nil
@@ -87,7 +87,7 @@ enum LiveTVOnNowLoader {
             let page = try await readPage(LiveTVOnNowQuery(
                 limit: min(pageLimit, request.listing.map { $0.rowLimit - seen.count } ?? pageLimit),
                 cursor: cursor, collectionId: request.collectionId,
-                listing: request.listing ?? request.group.map { LiveTVListing(group: $0) },
+                listing: request.listing ?? request.scope,
                 favoritesOnly: request.favoritesOnly, backdropWidth: request.backdropWidth
             ))
             if let result {
@@ -306,5 +306,22 @@ enum LiveTVGuideViewChoice: String, CaseIterable, Sendable {
 
     func remember(in defaults: UserDefaults = .standard) {
         defaults.set(rawValue, forKey: Self.defaultsKey)
+    }
+}
+
+/// What the guide's program cells are tinted by. The web guide has the same three.
+enum LiveTVGuideColor: String, CaseIterable, Identifiable, Sendable {
+    case type, channel, none
+
+    var id: Self { self }
+
+    private static func key(_ profile: String) -> String { "liveTV.guideColor.\(profile)" }
+
+    static func remembered(for profile: String, in defaults: UserDefaults = .standard) -> Self {
+        defaults.string(forKey: key(profile)).flatMap(Self.init(rawValue:)) ?? .type
+    }
+
+    func remember(for profile: String, in defaults: UserDefaults = .standard) {
+        defaults.set(rawValue, forKey: Self.key(profile))
     }
 }

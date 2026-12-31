@@ -1,4 +1,5 @@
 #if os(iOS)
+import AetherEngine
 import AVFoundation
 import MediaPlayer
 
@@ -18,6 +19,8 @@ final class LiveTVSystemPlayback {
     private let nowPlaying = NowPlayingController()
     private var session: MPNowPlayingSession?
     private var shown: Shown?
+    /// The engine that shows the channel's own stream; nil for a playlist.
+    private weak var engine: AetherEngine?
     private var pictureInPicture: PictureInPictureCoordinator { .shared }
 
     /// A scheduled channel's player lasts from tune to close.
@@ -32,12 +35,23 @@ final class LiveTVSystemPlayback {
 
     /// The live channel on screen, as it is now.
     func showLive(_ stream: LiveTVStreamPlayer, title: String?) {
-        guard let channel = stream.channel, stream.lastItem != nil || shown != nil else { return }
-        pictureInPicture.bind(
-            layer: stream.videoLayer, owner: stream,
-            onEngagementEnded: { [weak stream] in stream?.pictureInPictureEnded() },
-            onRestoreUserInterface: { [weak stream] in Self.restore(stream, $0) }
-        )
+        guard let channel = stream.channel, stream.isOpen || shown != nil else { return }
+        let engine = (stream.direct as? LiveTVEnginePicture)?.engine
+        if stream.isOpen, engine !== self.engine {
+            // The channel goes on in another player, which has its own controls.
+            let hasLeftPlayer = pictureInPicture.isLeavingPlayer && pictureInPicture.ownsEngagedSession(stream)
+            clearLive(stream)
+            // The window that the full player closed for ends here.
+            if hasLeftPlayer { stream.expanded = true }
+            self.engine = engine
+        }
+        let ended = { [weak stream] in stream?.pictureInPictureEnded() ?? () }
+        let restore = { [weak stream] in Self.restore(stream, $0) }
+        if let engine {
+            pictureInPicture.bind(engine: engine, owner: stream, onEngagementEnded: ended, onRestoreUserInterface: restore)
+        } else if self.engine == nil {
+            pictureInPicture.bind(layer: stream.videoLayer, owner: stream, onEngagementEnded: ended, onRestoreUserInterface: restore)
+        }
         let next = Shown(title: title ?? channel.displayName, channel: channel.displayName, artwork: channel.logoUrl,
                          playing: stream.isRunning && !stream.paused, canSkip: stream.canSeek)
         guard next != shown else { return }
@@ -56,11 +70,12 @@ final class LiveTVSystemPlayback {
     }
 
     private func attach(_ stream: LiveTVStreamPlayer) {
-        let session = session ?? MPNowPlayingSession(players: [stream.player])
+        // Only an AVPlayer can have a session of its own.
+        let session = engine == nil ? session ?? MPNowPlayingSession(players: [stream.player]) : nil
         self.session = session
         let skips = SeekIntervalPreferences.shared.pair(for: .videoSystemControls)
         nowPlaying.setPreferredSkipIntervals(backward: Double(skips.backward), forward: Double(skips.forward))
-        nowPlaying.attach(session: session, useSharedFallback: false, handlers: .init(
+        nowPlaying.attach(session: session, useSharedFallback: session == nil, handlers: .init(
             play: { [weak stream] in stream?.setPaused(false) },
             pause: { [weak stream] in stream?.setPaused(true) },
             isPaused: { [weak stream] in stream?.paused ?? true },

@@ -99,6 +99,7 @@ enum APIv2MutationCatalog {
         .init("DELETE", "/api/v2/settings/values/{key}", .naturalIdempotent),
         // Catalog and home
         .init("POST", "/api/v2/catalog/query", .naturalIdempotent),
+        .init("POST", "/api/v2/catalog/items/batch", .naturalIdempotent),
         .init("PUT", "/api/v2/home/dismissals/{surface}/{item_id}", .naturalIdempotent),
         // A replayed theme grant only issues another short-lived URL.
         .init("POST", "/api/v2/catalog/items/{id}/themes/{theme_id}/playback", .naturalIdempotent),

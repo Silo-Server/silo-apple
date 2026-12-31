@@ -111,7 +111,7 @@ struct TVLiveTVGuideView: View {
     @State private var searchEntry: TVLiveTVListingEntry?
     private var showingPanel: Bool { store.tvPanel != nil || showsTimeChoices }
     private var filtered: Bool {
-        store.filter != .all || store.listing.group != nil || !store.listing.search.isEmpty
+        store.filter != .all || store.listing.completeScope != nil || !store.listing.search.isEmpty
     }
     @State private var showsTimeChoices = false
     @State private var scroll = LiveTVGridScroll()
@@ -165,7 +165,7 @@ struct TVLiveTVGuideView: View {
     }
 
     private var playerEntry: TVLiveTVListingEntry {
-        TVLiveTVListingEntry(channelID: store.stream.channel?.id ?? store.returnChannelID, previousID: lastChannel)
+        TVLiveTVListingEntry(channelID: store.returnChannelID, previousID: lastChannel)
     }
 
     /// Where the viewer was, for a return from the menu or another tab.
@@ -175,7 +175,7 @@ struct TVLiveTVGuideView: View {
         return place
     }
 
-    /// Back from the player: the channel playing, at the time the viewer
+    /// Back from the player: the channel that was on, at the time the viewer
     /// opened it from.
     private var returnEntry: TVLiveTVListingEntry {
         let entry = playerEntry
@@ -183,9 +183,9 @@ struct TVLiveTVGuideView: View {
     }
 
     /// Where a view is entered: from the menu or another tab, or from the
-    /// player with its Guide button.
+    /// player.
     private var listingEntry: TVLiveTVListingEntry {
-        store.tvPlace == nil || store.stream.presentation == .guide ? playerEntry : place
+        store.tvPlace == nil ? playerEntry : place
     }
 
     private var activeEntry: TVLiveTVListingEntry? {
@@ -201,11 +201,24 @@ struct TVLiveTVGuideView: View {
         if let target = gridFocus.target { return .grid(target) }
         return focus == .grid(nil) ? nil : focus
     }
-    @FocusState private var dockFocus: LiveTVDock.Target?
+
+    private struct EmptyList: Equatable {
+        let entry: TVLiveTVListingEntry?
+        let scope: Scope
+        let isRead: Bool
+    }
+
+    private struct CardOrder: Equatable {
+        let start: Int
+        let ids: [String]
+
+        func place(of id: String) -> Int? { ids.firstIndex(of: id).map { start + $0 } }
+    }
 
     private struct Scope: Equatable {
         let filter: LiveTVStore.Filter
         let group: String?
+        let kind: LiveTVProgramKind?
     }
 
     fileprivate enum Focus: Hashable {
@@ -239,15 +252,7 @@ struct TVLiveTVGuideView: View {
                 }
                 .disabled(holdsUp)
                 if shownView == .fullGuide {
-                    if store.stream.channel != nil {
-                        // The picture sits at the trailing edge. Use the whole
-                        // header as its entry area so Up works from any column.
-                        hero
-                            .focusSection()
-                            .defaultFocus($dockFocus, .expand, priority: .userInitiated)
-                    } else {
-                        hero
-                    }
+                    hero
                     content
                 } else {
                     onNowContent
@@ -258,9 +263,8 @@ struct TVLiveTVGuideView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .modifier(TVLiveTVActionFailure(store: store))
         .onExitCommand(perform: guideExit)
-        .modifier(LiveTVStreamPresentation(store: store, presentingDetails: selection != nil || showsCollections || showingPanel) {
-            // Full Guide asks for what is on now.
-            let entry = store.stream.presentation == .guide ? playerEntry : returnEntry
+        .modifier(LiveTVStreamPresentation(store: store) {
+            let entry = returnEntry
             store.resumeTVListing(shownView, at: entry.opensAt)
             pendingEntry = entry
         })
@@ -307,7 +311,10 @@ struct TVLiveTVGuideView: View {
                 TVLiveTVSearch(store: store) { choice, everywhere in
                     switch choice {
                     case .list(let query):
-                        if everywhere { store.setFilter(.all) }
+                        if everywhere {
+                            store.setFilter(.all)
+                            store.setKind(nil)
+                        }
                         store.search(query)
                     case .watch(let channel):
                         // The guide keeps the channels it had.
@@ -321,7 +328,10 @@ struct TVLiveTVGuideView: View {
                 }
             }
         }
-        .onAppear { store.activate() }
+        .onAppear {
+            store.activate()
+            store.noteKindList(.guide, onScreen: true)
+        }
         .task {
             // A player or detail cover can hide the page. Returning keeps
             // the same scroll position, lineup and guide window.
@@ -346,10 +356,12 @@ struct TVLiveTVGuideView: View {
         .onChange(of: isTopMenuFocused) { _, owns in
             if owns { pendingEntry = nil }
         }
-        .onDisappear { store.deactivate() }
+        .onDisappear {
+            store.noteKindList(.guide, onScreen: false)
+            store.deactivate()
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background {
-                if dockFocus != nil { pendingEntry = playerEntry }
                 store.stream.stop()
             }
             if phase == .active { store.cameToFront() }
@@ -370,22 +382,18 @@ struct TVLiveTVGuideView: View {
         // focus had scrolled the grid to in time.
         .onChange(of: store.nowRequests) { _, _ in
             gridFocus.scrollToStart()
-            if store.stream.channel != nil { heroBlock = nil }
         }
         .onChange(of: store.guide?.start) { _, _ in gridFocus.scrollToStart() }
         .onReceive(clock) { _ in refreshOnNow() }
         .onAppear { applyFocusRequest(focusRequest) }
         .onChange(of: focusRequest) { _, request in applyFocusRequest(request) }
-        .onChange(of: focus) { _, _ in focusMoved() }
-        // One remote handler for the guide. While a channel plays, Play/Pause
-        // goes back to it from anywhere on the page, as its dock shows, and a
-        // held Select has the details. Otherwise it opens the details.
+        .onChange(of: focus) { old, _ in
+            if old == emptyListFocus, leavesEmptyList { pendingEntry = nil }
+            focusMoved()
+        }
+        // One remote handler for the guide: Play/Pause opens the details.
         .onPlayPauseCommand {
             guard !store.stream.expanded, !store.stream.coverPresented, !showingPanel else { return }
-            if store.stream.channel != nil {
-                store.stream.expanded = true
-                return
-            }
             switch focused {
             case .grid(.block(let id)):
                 guard let found = block(id) else { return }
@@ -420,6 +428,22 @@ struct TVLiveTVGuideView: View {
         }
         .fullScreenCover(isPresented: $showsCollections, onDismiss: restoreListingFocus) {
             TVLiveTVCollectionsView(store: store)
+        }
+    }
+
+    /// The control that has focus while the list is empty.
+    private var emptyListFocus: Focus {
+        store.usesLiveGuide ? (filtered ? .clear : .scope) : .filter(store.filter)
+    }
+
+    /// An empty list holds focus there while programs are checked. A viewer
+    /// who goes on to another control stays there, whatever the check finds.
+    private var leavesEmptyList: Bool {
+        // Without Clear on the page, focus had to go somewhere.
+        guard filtered, activeEntry != nil, let focus else { return false }
+        return switch focus {
+        case .clear, .retry, .card, .grid: false
+        default: true
         }
     }
 
@@ -461,9 +485,6 @@ struct TVLiveTVGuideView: View {
         guard !showingPanel, !isBehindMenu, !isTopMenuFocused,
               !store.stream.expanded, !store.stream.coverPresented,
               selection == nil, !showsCollections else { return nil }
-        if store.stream.presentation == .guide {
-            return { store.stream.expanded = true }
-        }
         // The switch is disabled while rows above the list are read.
         guard isBelowControls, !holdsUp else { return nil }
         return {
@@ -483,7 +504,7 @@ struct TVLiveTVGuideView: View {
     }
 
     private var isBelowControls: Bool {
-        isInListing || dockFocus != nil || (store.usesLiveGuide && focus == .now)
+        isInListing || (store.usesLiveGuide && focus == .now)
     }
 
     /// Guide or On Now, first in the controls so that it stays in place
@@ -507,7 +528,7 @@ struct TVLiveTVGuideView: View {
 
     /// The program the viewer was on can leave the schedule, or end while the
     /// window moves on. Stay on its channel and time. A reload never takes
-    /// focus from the docked player, a control or a panel: they only find the
+    /// focus from a control or a panel: they only find the
     /// new place on the next move into the listing.
     private func followSchedule(_ guide: LiveTVGuideWindow) {
         if case .grid(.channel(let id)) = lastListingFocus, guide.row(for: id) == nil, pendingEntry == nil,
@@ -535,7 +556,7 @@ struct TVLiveTVGuideView: View {
     }
 
     private var focusIsElsewhere: Bool {
-        dockFocus != nil || isTopMenuFocused || isBehindMenu || showingPanel || store.stream.expanded
+        isTopMenuFocused || isBehindMenu || showingPanel || store.stream.expanded
             || selection != nil || showsCollections || (focused != nil && focused != lastListingFocus)
     }
 
@@ -557,17 +578,15 @@ struct TVLiveTVGuideView: View {
         store.holdsUp(shownView, focusedAt: listingIndex(of: lastListingFocus), columns: columns) && !focusIsElsewhere
     }
 
-    private var columns: Int {
-        guard shownView == .onNow else { return 1 }
-        return store.stream.channel == nil ? 4 : 3
-    }
+    private var columns: Int { shownView == .onNow ? 4 : 1 }
 
     /// A player that closes can hand focus back to the card that opened it
     /// just after this claim. Ask until it holds. False when the entry is
-    /// no longer wanted.
-    private func claim(_ target: Focus) async -> Bool {
-        for _ in 0..<5 {
+    /// no longer wanted. `reveal` brings the target on screen for another try.
+    private func claim(_ target: Focus, reveal: () -> Void = {}) async -> Bool {
+        for attempt in 0..<5 {
             guard !Task.isCancelled, activeEntry != nil else { return false }
+            if attempt > 0 { reveal() }
             lastListingFocus = target
             setFocus(target)
             try? await Task.sleep(for: .milliseconds(80))
@@ -629,7 +648,7 @@ struct TVLiveTVGuideView: View {
         pendingEntry = listingEntry
     }
 
-    private var scope: Scope { Scope(filter: store.filter, group: store.listing.group) }
+    private var scope: Scope { Scope(filter: store.filter, group: store.listing.group, kind: store.listing.kind) }
 
     /// Back returns to the button. A new choice opens its first channel.
     private func closePanel() {
@@ -687,12 +706,8 @@ struct TVLiveTVGuideView: View {
                     pendingEntry = .first
                 }
             }
-            pill(store.scopeName(locale: locale), focus: .scope, selected: store.filter != .all || store.listing.group != nil,
-                 icon: store.filter == .favorites ? "star.fill" : "line.3.horizontal.decrease") {
-                panelOrigin = .scope
-                panelScope = scope
-                withAnimation(.easeOut(duration: 0.18)) { store.tvPanel = .filters }
-            }
+            pill(store.filterSummary(locale: locale), focus: .scope, selected: store.filter != .all || store.listing.completeScope != nil,
+                 icon: store.filter == .favorites ? "star.fill" : "line.3.horizontal.decrease", action: openFilters)
             .accessibilityHint(Text(.tvGuideFilterLabel))
             let query = store.listing.search
             pill(query.isEmpty ? AppLanguage.string(.searchTitle, locale: locale) : query,
@@ -715,13 +730,19 @@ struct TVLiveTVGuideView: View {
 
     // MARK: Filters and window
 
+    private func openFilters() {
+        panelOrigin = .scope
+        panelScope = scope
+        withAnimation(.easeOut(duration: 0.18)) { store.tvPanel = .filters }
+    }
+
     private var controlBar: some View {
         HStack(spacing: 14) {
             viewSwitch
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 12) {
-                    pill(AppLanguage.string(.tvGuideAll, locale: locale), focus: .filter(.all), selected: store.filter == .all && store.listing.group == nil) {
-                        store.setFilter(.all)
+                    pill(AppLanguage.string(.tvGuideAll, locale: locale), focus: .filter(.all), selected: store.filter == .all && store.listing.completeScope == nil) {
+                        if store.listing.kind == nil { store.setFilter(.all) } else { store.clearFilters() }
                     }
                     pill(
                         AppLanguage.string(.tvGuideFavorites, locale: locale),
@@ -738,10 +759,11 @@ struct TVLiveTVGuideView: View {
                         }
                     }
                 }
+                // Room for the focused filter to grow. The strip is clipped:
+                // a filter must not show through the next button.
                 .padding(.vertical, 10)
                 .padding(.horizontal, 6)
             }
-            .scrollClipDisabled()
             Spacer(minLength: 20)
             HStack(spacing: 12) {
                 if shownView == .fullGuide {
@@ -757,6 +779,9 @@ struct TVLiveTVGuideView: View {
                     }
                     .disabled(!store.canShiftLater)
                 }
+                pill(AppLanguage.string(store.listing.kind?.name ?? .webTvTypeFilterLabel, locale: locale), focus: .scope,
+                     selected: store.listing.kind != nil, action: openFilters)
+                    .accessibilityHint(Text(.webTvTypeFilterLabel))
                 pill(AppLanguage.string(.tvCollectionsTitle, locale: locale), focus: .collections, selected: false) {
                     showsCollections = true
                 }
@@ -802,16 +827,16 @@ struct TVLiveTVGuideView: View {
 
     private typealias Program = (channel: LiveTVChannel, block: LiveTVGuideBlock, next: LiveTVGuideBlock?)
 
-    /// Keep the player's title in place while the schedule loads and focus
-    /// moves to the tuned channel, including channels on later pages.
+    /// On the way back from the player this is its channel, while the schedule
+    /// loads and focus moves there, also for one on a later page.
     private var heroProgram: Program? {
         if let id = following.channel, let row = store.guide?.row(for: id) {
             let shows = store.nowAndNext(for: id)
             guard let current = shows.now else { return nil }
             return (row.channel, current, shows.next)
         }
-        if dockFocus == nil, pendingEntry?.channelID == nil, let id = heroBlock, let focused = block(id) { return focused }
-        if let channel = store.stream.channel {
+        if pendingEntry?.channelID == nil, let id = heroBlock, let focused = block(id) { return focused }
+        if let entry = pendingEntry, entry.time == nil, let id = entry.channelID, let channel = store.channel(id) {
             let shows = store.nowAndNext(for: channel.id)
             if let current = shows.now { return (channel, current, shows.next) }
         }
@@ -831,11 +856,6 @@ struct TVLiveTVGuideView: View {
         return following.descriptions[id] ?? Self.pendingDescription
     }
 
-    private func previewDescription(of card: LiveTVOnNowCard) -> String? {
-        guard card.channel.isLive, let id = card.block?.program?.id else { return nil }
-        return following.descriptions[id] ?? Self.pendingDescription
-    }
-
     private func readDescription(of id: String) async {
         guard following.descriptions[id] == nil, let details = try? await store.program(id) else { return }
         following.descriptions[id] = details.description?.liveTVNonblank ?? ""
@@ -847,7 +867,6 @@ struct TVLiveTVGuideView: View {
             .frame(height: heroHeight)
             .overlay(alignment: .topLeading) { OwnBody { heroContent } }
             .padding(.horizontal, SiloTheme.safePadding)
-            .disabled(holdsUp || returnsToList)
     }
 
     /// Runs again for what `content` reads of an observable, and the page
@@ -910,12 +929,10 @@ struct TVLiveTVGuideView: View {
                         .font(.system(size: 44, weight: .bold))
                         .foregroundStyle(.white.opacity(found.block.isUnlisted ? 0.6 : 1))
                         .lineLimit(1)
-                    if let card = found.block.tvCard(on: found.channel, summary: summary),
-                       let facts = format.tvCardFacts(card, expanded: true) {
-                        Text(verbatim: facts)
+                    if let card = found.block.tvCard(on: found.channel, summary: summary) {
+                        TVLiveTVFacts(card: card, format: format)
                             .font(.system(size: 24))
                             .foregroundStyle(Color.white.opacity(0.75))
-                            .lineLimit(1)
                     }
                     let overview = summary?.overview?.liveTVNonblank ?? heroDescription(of: found)
                     if let overview, !overview.isEmpty {
@@ -949,21 +966,7 @@ struct TVLiveTVGuideView: View {
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
 
-            if let tuned = store.stream.channel {
-                VStack(alignment: .leading, spacing: 5) {
-                    LiveTVDock(store: store, focus: $dockFocus, onClose: { pendingEntry = playerEntry })
-                    // The hero follows focus. Keep the tuned title below
-                    // the picture, clear of subtitles even on small previews.
-                    LiveTVNow(store: store) { _ in
-                        if let title = store.nowAndNext(for: tuned.id).now?.gridTitle(locale: locale) {
-                            Text(verbatim: title)
-                                .font(.system(size: 23, weight: .semibold))
-                                .lineLimit(1)
-                                .frame(width: 304, height: 28, alignment: .leading)
-                        }
-                    }
-                }
-            } else if let found {
+            if let found {
                 let rested = heroBlock == nil || following.heroPicture == heroBlock
                 if store.usesLiveGuide || picture != nil {
                     artwork(channel: found.channel, url: rested ? picture : nil, thumbhash: summary?.backdropThumbhash,
@@ -997,36 +1000,9 @@ struct TVLiveTVGuideView: View {
     // MARK: On Now
 
     private var onNowContent: some View {
-        let docked = store.stream.channel != nil
-        return HStack(alignment: .top, spacing: 32) {
-            channelResults
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            // The playing channel belongs to the viewer, even when a search
-            // or filter leaves no cards to describe beside it.
-            if let playing = store.stream.channel {
-                VStack(alignment: .leading, spacing: 14) {
-                    LiveTVDock(store: store, large: true, focus: $dockFocus, onClose: { pendingEntry = playerEntry })
-                    if let item = store.currentItem(for: playing.id, at: store.serverNow) {
-                        preview(LiveTVOnNowCard(item))
-                    } else if let title = store.nowAndNext(for: playing.id).now?.gridTitle(locale: locale) {
-                        Text(verbatim: title).font(.headline).lineLimit(2)
-                    }
-                }
-                .frame(width: 600, alignment: .leading)
-                .padding(.top, 14)
-                .frame(maxHeight: .infinity, alignment: .top)
-                .focusSection()
-                .defaultFocus($dockFocus, .expand, priority: .userInitiated)
-            }
-        }
-        .padding(.horizontal, SiloTheme.safePadding)
-        // A press releases as four columns become three. Keep that press
-        // animation from carrying the focused card across its neighbours.
-        .transaction(value: docked) { transaction in
-            transaction.animation = nil
-            transaction.disablesAnimations = true
-        }
+        channelResults
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, SiloTheme.safePadding)
     }
 
     @ViewBuilder
@@ -1058,26 +1034,45 @@ struct TVLiveTVGuideView: View {
                         .padding(.horizontal, 12)
                         .padding(.top, 12)
                         // A taller grid needs space to lift its last row
-                        // above the TV safe area when a dock opens. Keep
-                        // two rows in place when the whole lineup fits.
+                        // above the TV safe area. Keep two rows in place
+                        // when the whole lineup fits.
                         .padding(.bottom, page.items.count > columns.count * 2 ? SiloTheme.safePadding : 12)
                         .id(Self.gridTop)
                     }
                 }
                 .clipped()
+                // Cards of one kind come and go above the one with focus. It
+                // keeps focus, and must stay on screen to do so.
+                .onChange(of: CardOrder(start: page.startOffset, ids: page.items.map(\.id))) { before, now in
+                    // Earlier cards that are read leave it at its place in the lineup.
+                    guard store.listing.kind != nil, case .card(let id) = focus,
+                          let old = before.place(of: id), let new = now.place(of: id), old != new else { return }
+                    if abs(new - old) < 2 * columns.count {
+                        proxy.scrollTo(id)
+                    } else if !focusIsElsewhere {
+                        // The grid has unloaded a card this far away, and focus went to another.
+                        pendingEntry = place
+                    }
+                }
                 .task(id: target) {
                     guard let index = target else { return }
                     let id = page.items[index].id
                     // The first two rows show from the top, with the focus
                     // ring inside the padding. Aim at the whole grid: a card's
                     // own edge also moves the grid sideways by its padding.
-                    if index < columns.count * 2 {
-                        proxy.scrollTo(Self.gridTop, anchor: .top)
-                    } else {
-                        proxy.scrollTo(id, anchor: .center)
+                    func reveal() {
+                        if index < columns.count * 2 {
+                            proxy.scrollTo(Self.gridTop, anchor: .top)
+                        } else {
+                            proxy.scrollTo(id, anchor: .center)
+                        }
                     }
+                    reveal()
                     await Task.yield()
-                    guard await claim(.card(id)) else { return }
+                    // Focus can only reach a card that is loaded, and tvOS 26 can
+                    // drop a scroll away from the card that has it. A card that is
+                    // there stays where it is.
+                    guard await claim(.card(id), reveal: { if !store.hasOnNowCard(id) { reveal() } }) else { return }
                     pendingEntry = nil
                     notePlace(.card(id))
                     loadEarlierRows(before: .card(id))
@@ -1113,50 +1108,6 @@ struct TVLiveTVGuideView: View {
 
         func body(content: Content) -> some View {
             content.defaultFocus(focus, following.lastFocus, priority: .userInitiated)
-        }
-    }
-
-    private func preview(_ card: LiveTVOnNowCard) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 14) {
-                Text(verbatim: card.channel.displayName).fontWeight(.semibold).lineLimit(1)
-                Spacer(minLength: 0)
-                if let start = card.start, let end = card.end {
-                    Text(verbatim: format.zonedTimeRange(start, end)).monospacedDigit().fixedSize()
-                }
-            }
-            .font(.system(size: 25))
-            .foregroundStyle(.secondary)
-            if card.isUnlisted {
-                Text(.tvGuideNoListings).font(.system(size: 46, weight: .bold)).opacity(0.6)
-            } else if let heading = card.heading, heading != card.channel.name {
-                LiveTVNow(store: store) { now in
-                    Text(verbatim: heading).font(.system(size: 46, weight: .bold)).marked(card.mark(at: now)).lineLimit(2)
-                }
-            }
-            LiveTVNow(store: store) { now in
-                if let fraction = card.progress(at: now) {
-                    LiveTVElapsed(fraction: fraction, tint: card.channel.liveTint, thickness: 6)
-                }
-            }
-            if let facts = format.tvCardFacts(card, expanded: true) {
-                Text(verbatim: facts).font(.system(size: 24, weight: .medium)).lineLimit(1)
-            }
-            if let overview = card.overview ?? previewDescription(of: card), !overview.isEmpty {
-                Text(verbatim: overview).font(.system(size: 25)).foregroundStyle(.secondary)
-                    .lineLimit(2, reservesSpace: true)
-            }
-            if let next = card.upNext, next.title != card.channel.name {
-                Text(.tvOnNowNext(format.zonedTime(next.start), AppLanguage.isolated(next.title)))
-                    .font(.system(size: 25, weight: .medium)).lineLimit(1)
-                    .padding(.top, 6)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .task(id: card.overview == nil ? card.block?.program?.id : nil) {
-            guard card.channel.isLive, card.overview == nil, let id = card.block?.program?.id else { return }
-            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
-            await readDescription(of: id)
         }
     }
 
@@ -1206,7 +1157,7 @@ struct TVLiveTVGuideView: View {
             return Button {
                 watch(card.channel)
             } label: {
-                TVLiveTVCardFace(card: card, format: format, now: now, playing: store.stream.channel?.id == card.id)
+                TVLiveTVCardFace(card: card, format: format, now: now)
             }
             .buttonStyle(.siloFlat)
             .focused(focus, equals: .card(card.id))
@@ -1262,7 +1213,8 @@ struct TVLiveTVGuideView: View {
                 .disabled(holdsUp || returnsToList)
                 LiveTVNow(store: store) { now in
                     TVLiveTVGuideGrid(
-                        guide: guide, store: store, format: format, now: now, onNow: onNow, scroll: scroll, focus: gridFocus,
+                        guide: guide, store: store, format: format, now: now, onNow: onNow, colorBy: store.guideColor, scroll: scroll,
+                        focus: gridFocus,
                         restingRow: guide.startOffset > 0
                             ? listingEntry.destination(in: guide.rows, from: guide.startOffset).map { guide.startOffset + $0 } : nil,
                         selection: $selection, watch: watch, onFocusMove: focusMoved
@@ -1317,9 +1269,15 @@ struct TVLiveTVGuideView: View {
                 onMoveUp: onTopMenuFocusRequest
             )
         } else {
-            message.task(id: pendingEntry) {
-                guard !showingPanel, !isTopMenuFocused else { return }
-                focus = store.usesLiveGuide ? (filtered ? .clear : .scope) : .filter(store.filter)
+            let isRead = shownView == .onNow ? store.onNow != nil && store.onNowLoad == .loaded
+                : store.guide != nil && store.guideLoad == .loaded
+            message.task(id: EmptyList(entry: pendingEntry, scope: scope, isRead: isRead && !store.isCheckingPrograms)) {
+                // The guide is read again every half hour. That takes no focus
+                // from a control the viewer went to since.
+                guard !showingPanel, !isTopMenuFocused, pendingEntry != nil || focused == nil else { return }
+                focus = emptyListFocus
+                // A list of one kind fills by itself later, and must not take focus then.
+                if isRead, !store.isCheckingPrograms { pendingEntry = nil }
             }
         }
     }
@@ -1345,9 +1303,16 @@ struct TVLiveTVGuideView: View {
     /// The filter shows no channel.
     @ViewBuilder
     private var emptyLineup: some View {
-        if store.usesLiveGuide && (!store.listing.search.isEmpty || store.listing.group != nil) {
+        if store.isEmptyOfKind {
+            let checking = store.isCheckingPrograms
+            EmptyStateView(
+                icon: "tv",
+                title: AppLanguage.string(checking ? store.emptySearchTitle : .webTvTypeFilterEmptyTitle, locale: locale),
+                subtitle: checking ? nil : AppLanguage.string(.webTvTypeFilterEmptyBody, locale: locale)
+            )
+        } else if store.usesLiveGuide && (!store.listing.search.isEmpty || store.listing.group != nil) {
             let query = store.listing.search
-            let scope = store.scopeName(locale: locale)
+            let scope = store.filterSummary(locale: locale)
             EmptyStateView(
                 icon: "magnifyingglass",
                 title: AppLanguage.string(store.emptySearchTitle, locale: locale),
@@ -1602,11 +1567,10 @@ struct TVLiveTVProgramDetail: View {
                         .foregroundStyle(Color.siloOnSurface)
                         .lineLimit(2)
                         .accessibilityAddTraits(.isHeader)
-                    if let card, let facts = format.tvCardFacts(card, expanded: true) {
-                        Text(verbatim: facts)
+                    if let card {
+                        TVLiveTVFacts(card: card, format: format)
                             .font(.siloCaption)
                             .foregroundStyle(Color.siloSecondaryText)
-                            .lineLimit(1)
                     }
                     if hasProgram {
                         HStack(spacing: 12) {

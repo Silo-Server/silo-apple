@@ -289,7 +289,7 @@ final class LiveChannelPlayerTests: XCTestCase {
 /// change of picture mode the player asks for: true to one of the stream's,
 /// false back to the TV's own.
 @MainActor
-private final class StandInTV {
+final class StandInTV {
     var requests: [Bool] = []
     private var criteria: AVDisplayCriteria?
     private var originals: [(Method, IMP)] = []

@@ -245,7 +245,7 @@ struct TVRootHeroBackdrop: View {
             // The first tint (cold-entry seed with a prefetch-warmed sample)
             // snaps in with the artwork; only tint→tint changes crossfade.
             animatesChanges: !reduceMotion && hasDisplayedArtwork,
-            crossfadeDuration: washCrossfadeDuration
+            crossfadeDuration: reduceMotion ? 0 : washCrossfadeDuration
         )
     }
 
