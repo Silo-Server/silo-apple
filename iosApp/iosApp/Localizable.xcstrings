@@ -481394,7 +481394,7 @@
       }
     },
     "home.seasonEpisode" : {
-      "comment" : "Home card subtitle (Roku) and Home marquee line (Apple tvOS) for an episode. {season}: the season number; {episode}: the episode number. S and E abbreviate Season and Episode. Apple iOS and macOS: the first fact on a downloaded episode's offline page.",
+      "comment" : "Home card subtitle (Roku) and Home marquee line (Apple tvOS) for an episode. {season}: the season number; {episode}: the episode number. S and E abbreviate Season and Episode. Apple iOS and macOS: the first fact on a downloaded episode's offline page. Android TV: the number of an episode from another season on a card in the player.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -481622,7 +481622,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "第%1$@季第%2$@集"
+            "value" : "S%1$@ E%2$@"
           }
         },
         "zh-Hant" : {
@@ -604568,49 +604568,49 @@
       }
     },
     "player.info.selectForDetails" : {
-      "comment" : "Apple TV player: small hint on the player’s Info row. Select is a button on the remote.",
+      "comment" : "Apple TV and Android TV player: small hint on the player’s Info row. Select is a button on the remote.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "اختر لعرض التفاصيل الكاملة"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "Натиснете OK за всички подробности"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "Selecciona per veure tots els detalls"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "Výběrem zobrazíte všechny podrobnosti"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "Vælg for at se alle detaljer"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "Für alle Details auswählen"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "Επιλέξτε για όλες τις λεπτομέρειες"
           }
         },
         "en" : {
@@ -604621,188 +604621,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "Presiona OK para ver todos los detalles"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "Kõigi üksikasjade nägemiseks valige"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "Näytä kaikki tiedot valitsemalla"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "Sélectionnez pour voir tous les détails"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "יש לבחור כדי להציג את כל הפרטים"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "पूरी जानकारी के लिए चुनें"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "Odaberite za sve pojedinosti"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "A részletekért válassza ki"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "Tekan OK untuk detail lengkap"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "Seleziona per tutti i dettagli"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "選択すると詳細を表示"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "선택해 전체 정보 보기"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "Pasirinkite, kad matytumėte visą informaciją"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "Atlasiet, lai skatītu pilnu informāciju"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "Pilih untuk butiran penuh"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "Velg for å se alle detaljer"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "Selecteer voor alle details"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "Wybierz, aby zobaczyć szczegóły"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "Selecione para ver todos os detalhes"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "Selecione para ver todos os detalhes"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "Selectați pentru detalii complete"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "Нажмите OK, чтобы открыть подробности"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "Výberom zobrazíte všetky podrobnosti"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "Izberite za vse podrobnosti"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "Tryck på OK för fullständig information"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "เลือกเพื่อดูรายละเอียดทั้งหมด"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "Tüm ayrıntılar için seçin"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "Натисніть OK, щоб переглянути всі подробиці"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "Chọn để xem đầy đủ chi tiết"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "按确定键查看完整详情"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Select for full details"
+            "state" : "translated",
+            "value" : "按下「確定」鍵查看完整詳細資料"
           }
         }
       }
@@ -622328,49 +622328,49 @@
       }
     },
     "player.returnTo" : {
-      "comment" : "Apple TV player: player button shown for a few seconds after a jump. Goes back to where the viewer was. {time}: that position, such as 18:50.",
+      "comment" : "Apple TV and Android TV player: player button shown for a few seconds after a jump. Goes back to where the viewer was. {time}: that position, such as 18:50.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "العودة إلى %1$@"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Връщане към %1$@"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Torna a %1$@"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Zpět na %1$@"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Tilbage til %1$@"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Zurück zu %1$@"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Επιστροφή στο σημείο %1$@"
           }
         },
         "en" : {
@@ -622381,236 +622381,236 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Volver a %1$@"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Naase kohta %1$@"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Palaa kohtaan %1$@"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Revenir à %1$@"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "חזרה ל-%1$@"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "%1$@ पर वापस जाएँ"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Natrag na %1$@"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Visszatérés ide: %1$@"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Kembali ke %1$@"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Torna a %1$@"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "%1$@に戻る"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "%1$@ 위치로 돌아가기"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Grįžti į %1$@"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Atgriezties pie %1$@"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Kembali ke %1$@"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Tilbake til %1$@"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Terug naar %1$@"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Wróć do %1$@"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Retornar a %1$@"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Voltar para %1$@"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Reveniți la %1$@"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Вернуться к %1$@"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Vrátiť sa na %1$@"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Nazaj na %1$@"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Tillbaka till %1$@"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "กลับไปที่ %1$@"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "%1$@ konumuna dön"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Повернутися до %1$@"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Quay lại %1$@"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "返回%1$@"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "回到 %1$@"
           }
         }
       }
     },
     "player.returnToTitle" : {
-      "comment" : "Apple TV player: player button shown for a short time after the viewer switched to another episode or title. Plays the one before again, where the viewer left it. {title}: a short episode code such as E1 or S1 E8, or the name of a series or movie.",
+      "comment" : "Apple TV and Android TV player: player button shown for a short time after the viewer switched to another episode or title. Plays the one before again, where the viewer left it. {title}: a short episode code such as E1 or S1 E8, or the name of a series or movie.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "العودة إلى %1$@"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Връщане към %1$@"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Torna a %1$@"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Zpět na %1$@"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Tilbage til %1$@"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Zurück zu %1$@"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Επιστροφή σε %1$@"
           }
         },
         "en" : {
@@ -622621,188 +622621,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Volver a %1$@"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Naase: %1$@"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Palaa kohteeseen %1$@"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Revenir à %1$@"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "חזרה ל-%1$@"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "%1$@ पर वापस जाएँ"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Natrag na %1$@"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Visszatérés ide: %1$@"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Kembali ke %1$@"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Torna a %1$@"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "%1$@に戻る"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "%1$@(으)로 돌아가기"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Grįžti: %1$@"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Atgriezties: %1$@"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Kembali ke %1$@"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Tilbake til %1$@"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Terug naar %1$@"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Wróć do: %1$@"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Retornar a %1$@"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Voltar para %1$@"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Reveniți la %1$@"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Вернуться: %1$@"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Vrátiť sa k položke %1$@"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Nazaj na %1$@"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Tillbaka till %1$@"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "กลับไปที่ %1$@"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Geri dön: %1$@"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Повернутися до %1$@"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "Quay lại %1$@"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "返回%1$@"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Return to %1$@"
+            "state" : "translated",
+            "value" : "回到 %1$@"
           }
         }
       }
@@ -1211054,49 +1211054,49 @@
       }
     },
     "tv.player.allChannels" : {
-      "comment" : "Apple TV player: card at the end of a row of channels, and an entry of the channel list’s side menu. Opens the full channel list.",
+      "comment" : "Apple TV and Android TV player: card at the end of a row of channels, and an entry of the channel list’s side menu. Opens the full channel list.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "كل القنوات"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "Всички канали"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "Tots els canals"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "Všechny kanály"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "Alle kanaler"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "Alle Sender"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "Όλα τα κανάλια"
           }
         },
         "en" : {
@@ -1211107,236 +1211107,236 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "Todos los canales"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "Kõik kanalid"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "Kaikki kanavat"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "Toutes les chaînes"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "כל הערוצים"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "सभी चैनल"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "Svi kanali"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "Összes csatorna"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "Semua saluran"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "Tutti i canali"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "すべてのチャンネル"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "모든 채널"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "Visi kanalai"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "Visi kanāli"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "Semua saluran"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "Alle kanaler"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "Alle zenders"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "Wszystkie kanały"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "Todos os canais"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "Todos os canais"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "Toate canalele"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "Все каналы"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "Všetky kanály"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "Vsi kanali"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "Alla kanaler"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "ช่องทั้งหมด"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "Tüm kanallar"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "Усі канали"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "Tất cả kênh"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "所有频道"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All channels"
+            "state" : "translated",
+            "value" : "所有頻道"
           }
         }
       }
     },
     "tv.player.allCollections" : {
-      "comment" : "Apple TV player: entry of the channel list’s side menu that opens a searchable list of every collection of channels.",
+      "comment" : "Apple TV and Android TV player: entry of the channel list’s side menu that opens a searchable list of every collection of channels.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "كل المجموعات"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "Всички колекции"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "Totes les col·leccions"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "Všechny kolekce"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "Alle samlinger"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "Alle Sammlungen"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "Όλες οι συλλογές"
           }
         },
         "en" : {
@@ -1211347,236 +1211347,236 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "Todas las colecciones"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "Kõik kollektsioonid"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "Kaikki kokoelmat"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "Toutes les collections"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "כל האוספים"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "सभी कलेक्शन"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "Sve kolekcije"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "Összes gyűjtemény"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "Semua koleksi"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "Tutte le raccolte"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "すべてのコレクション"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "모든 컬렉션"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "Visos kolekcijos"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "Visas kolekcijas"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "Semua koleksi"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "Alle samlinger"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "Alle collecties"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "Wszystkie kolekcje"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "Todas as coleções"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "Todas as coleções"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "Toate colecțiile"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "Все коллекции"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "Všetky kolekcie"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "Vse zbirke"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "Alla samlingar"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "คอลเลกชันทั้งหมด"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "Tüm koleksiyonlar"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "Усі колекції"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "Tất cả bộ sưu tập"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "所有合集"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All collections"
+            "state" : "translated",
+            "value" : "所有合輯"
           }
         }
       }
     },
     "tv.player.allGroups" : {
-      "comment" : "Apple TV player: entry of the channel list’s side menu that opens a searchable list of every channel group.",
+      "comment" : "Apple TV and Android TV player: entry of the channel list’s side menu that opens a searchable list of every channel group.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "كل الفئات"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "Всички групи"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "Tots els grups"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "Všechny skupiny"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "Alle grupper"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "Alle Gruppen"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "Όλες οι ομάδες"
           }
         },
         "en" : {
@@ -1211587,188 +1211587,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "Todos los grupos"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "Kõik rühmad"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "Kaikki ryhmät"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "Tous les groupes"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "כל הקבוצות"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "सभी ग्रुप"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "Sve grupe"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "Összes csoport"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "Semua grup"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "Tutti i gruppi"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "すべてのグループ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "모든 그룹"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "Visos grupės"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "Visas grupas"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "Semua kumpulan"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "Alle grupper"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "Alle groepen"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "Wszystkie grupy"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "Todos os grupos"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "Todos os grupos"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "Toate grupurile"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "Все группы"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "Všetky skupiny"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "Vse skupine"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "Alla grupper"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "กลุ่มทั้งหมด"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "Tüm gruplar"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "Усі групи"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "Tất cả nhóm"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "所有分组"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "All groups"
+            "state" : "translated",
+            "value" : "所有群組"
           }
         }
       }
@@ -1213454,49 +1213454,49 @@
       }
     },
     "tv.player.groups" : {
-      "comment" : "Apple TV player: heading in the channel list’s side menu, above the names of the channel groups.",
+      "comment" : "Apple TV and Android TV player: heading in the channel list’s side menu, above the names of the channel groups.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "الفئات"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "Групи"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "Grups"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "Skupiny"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "Grupper"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "Gruppen"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "Ομάδες"
           }
         },
         "en" : {
@@ -1213507,236 +1213507,236 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "Grupos"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "Rühmad"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "Ryhmät"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "Groupes"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "קבוצות"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "ग्रुप"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "Grupe"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "Csoportok"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "Grup"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "Gruppi"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "グループ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "그룹"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "Grupės"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "Grupas"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "Kumpulan"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "Grupper"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "Groepen"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "Grupy"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "Grupos"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "Grupos"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "Grupuri"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "Группы"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "Skupiny"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "Skupine"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "Grupper"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "กลุ่ม"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "Gruplar"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "Групи"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "Nhóm"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "分组"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Groups"
+            "state" : "translated",
+            "value" : "群組"
           }
         }
       }
     },
     "tv.player.hideTips" : {
-      "comment" : "Apple TV player: last entry of the channel list’s side menu. Hides the tip above the picture for good.",
+      "comment" : "Apple TV and Android TV player: last entry of the channel list’s side menu. Hides the tip above the picture for good.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "إخفاء التلميحات"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "Скриване на съветите"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "Amaga els consells"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "Skrýt tipy"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "Skjul tips"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "Tipps ausblenden"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "Απόκρυψη συμβουλών"
           }
         },
         "en" : {
@@ -1213747,236 +1213747,236 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "Ocultar consejos"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "Peida näpunäited"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "Piilota vinkit"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "Masquer les astuces"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "הסתרת הטיפים"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "टिप्स छिपाएँ"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "Sakrij savjete"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "Tippek elrejtése"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "Sembunyikan tips"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "Nascondi suggerimenti"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "ヒントを非表示"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "팁 숨기기"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "Slėpti patarimus"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "Paslēpt padomus"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "Sembunyikan petua"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "Skjul tips"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "Tips verbergen"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "Ukryj wskazówki"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "Ocultar dicas"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "Ocultar dicas"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "Ascundeți sfaturile"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "Скрыть подсказки"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "Skryť tipy"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "Skrij namige"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "Dölj tips"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "ซ่อนเคล็ดลับ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "İpuçlarını gizle"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "Приховати підказки"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "Ẩn mẹo"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "隐藏提示"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hide tips"
+            "state" : "translated",
+            "value" : "隱藏提示"
           }
         }
       }
     },
     "tv.player.holdTip" : {
-      "comment" : "Apple TV player: small tip above the picture beside the channel list. Up and Down are buttons on the remote.",
+      "comment" : "Apple TV and Android TV player: small tip above the picture beside the channel list. Up and Down are buttons on the remote.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "اضغط مع الاستمرار على السهم لأعلى أو لأسفل أثناء المشاهدة لفتح هذه القائمة"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "Задръжте бутона нагоре или надолу по време на гледане, за да отворите този списък"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "Mantén premut Amunt o Avall mentre mires per obrir aquesta llista"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "Podržením tlačítka Nahoru nebo Dolů během sledování otevřete tento seznam"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "Hold Op eller Ned inde, mens du ser, for at åbne denne liste"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "Halte beim Schauen Oben oder Unten gedrückt, um diese Liste zu öffnen"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "Κρατήστε πατημένο το πάνω ή το κάτω βέλος κατά την παρακολούθηση για να ανοίξει αυτή η λίστα"
           }
         },
         "en" : {
@@ -1213987,188 +1213987,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "Mantén presionado Arriba o Abajo mientras ves algo para abrir esta lista"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "Selle loendi avamiseks hoidke vaatamise ajal all nuppu Üles või Alla"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "Avaa tämä luettelo katselun aikana pitämällä ylös tai alas painettuna"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "Maintenez Haut ou Bas pendant le visionnage pour ouvrir cette liste"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "אפשר ללחוץ לחיצה ארוכה על החץ למעלה או למטה בזמן הצפייה כדי לפתוח את הרשימה הזו"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "यह सूची खोलने के लिए देखते समय ऊपर या नीचे वाला बटन दबाकर रखें"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "Tijekom gledanja držite Gore ili Dolje da biste otvorili ovaj popis"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "A lista megnyitásához nézés közben tartsa lenyomva a Fel vagy a Le gombot"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "Tahan Atas atau Bawah saat menonton untuk membuka daftar ini"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "Tieni premuto Su o Giù durante la visione per aprire questo elenco"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "視聴中に上または下ボタンを長押しすると、このリストが開きます"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "시청 중에 위쪽 또는 아래쪽 버튼을 길게 누르면 이 목록이 열려요."
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "Žiūrint laikykite nuspaustą rodyklę aukštyn arba žemyn, kad atidarytumėte šį sąrašą"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "Skatīšanās laikā turiet nospiestu bultiņu uz augšu vai uz leju, lai atvērtu šo sarakstu"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "Tahan Atas atau Bawah semasa menonton untuk membuka senarai ini"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "Hold inne Opp eller Ned mens du ser, for å åpne denne listen"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "Houd tijdens het kijken Omhoog of Omlaag ingedrukt om deze lijst te openen"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "Podczas oglądania przytrzymaj przycisk w górę lub w dół, aby otworzyć tę listę"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "Mantenha Cima ou Baixo pressionado enquanto assiste para abrir esta lista"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "Mantenha premido Cima ou Baixo enquanto vê para abrir esta lista"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "Țineți apăsat Sus sau Jos în timpul vizionării pentru a deschide această listă"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "Удерживайте «Вверх» или «Вниз» во время просмотра, чтобы открыть этот список"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "Ak chcete otvoriť tento zoznam, počas pozerania podržte tlačidlo hore alebo dole"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "Med gledanjem pridržite gumb gor ali dol, da odprete ta seznam"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "Håll in Upp eller Ned medan du tittar för att öppna den här listan"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "กดปุ่มขึ้นหรือลงค้างไว้ระหว่างรับชมเพื่อเปิดรายการนี้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "Bu listeyi açmak için izlerken Yukarı veya Aşağı düğmesini basılı tutun"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "Під час перегляду утримуйте «Угору» або «Униз», щоб відкрити цей список"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "Giữ nút Lên hoặc Xuống khi đang xem để mở danh sách này"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "观看时按住向上键或向下键即可打开此列表"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hold Up or Down while watching to open this list"
+            "state" : "translated",
+            "value" : "觀看時按住向上或向下鍵即可開啟此清單"
           }
         }
       }
@@ -1214414,49 +1214414,49 @@
       }
     },
     "tv.player.moreIn" : {
-      "comment" : "Apple TV player: heading of a row of the channels around the one playing. {group}: name of the channel group or collection, not translated.",
+      "comment" : "Apple TV and Android TV player: heading of a row of the channels around the one playing. {group}: name of the channel group or collection, not translated.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "المزيد في %1$@"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "Още в %1$@"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "Més a %1$@"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "Další kanály: %1$@"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "Mere i %1$@"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "Mehr aus %1$@"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "Περισσότερα από %1$@"
           }
         },
         "en" : {
@@ -1214467,188 +1214467,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "Más en %1$@"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "Veel: %1$@"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "Lisää kanavia: %1$@"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "Plus dans %1$@"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "עוד ב-%1$@"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "%1$@ में और चैनल"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "Više u: %1$@"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "Továbbiak innen: %1$@"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "Lainnya di %1$@"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "Altro in %1$@"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "%1$@の他のチャンネル"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "%1$@의 다른 채널"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "Daugiau: %1$@"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "Vairāk: %1$@"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "Lagi dalam %1$@"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "Mer i %1$@"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "Meer in %1$@"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "Więcej: %1$@"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "Mais em %1$@"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "Mais em %1$@"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "Mai multe din %1$@"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "Другие каналы: %1$@"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "Ďalšie kanály: %1$@"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "Več kanalov: %1$@"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "Mer i %1$@"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "เพิ่มเติมใน %1$@"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "Daha fazlası: %1$@"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "Ще в «%1$@»"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "Kênh khác trong %1$@"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "%1$@中的更多频道"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "More in %1$@"
+            "state" : "translated",
+            "value" : "%1$@ 的更多頻道"
           }
         }
       }
@@ -1214894,49 +1214894,49 @@
       }
     },
     "tv.player.nextEpisodes" : {
-      "comment" : "Apple TV player: heading of a row of the episodes that come after the one playing, under the player buttons. Select on a card plays that episode instead.",
+      "comment" : "Apple TV and Android TV player: heading of a row of the episodes that come after the one playing, under the player buttons. Select on a card plays that episode instead.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "الحلقات اللاحقة"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "Следващи епизоди"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "Episodis següents"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "Další díly"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "Næste afsnit"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "Nächste Folgen"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "Επόμενα επεισόδια"
           }
         },
         "en" : {
@@ -1214947,236 +1214947,236 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "Próximos episodios"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "Järgmised osad"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "Seuraavat jaksot"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "Épisodes suivants"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "הפרקים הבאים"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "अगले एपिसोड"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "Sljedeće epizode"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "Következő epizódok"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "Episode berikutnya"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "Prossimi episodi"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "次のエピソード"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "다음 에피소드"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "Kiti epizodai"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "Nākamās epizodes"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "Episod seterusnya"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "Neste episoder"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "Volgende afleveringen"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "Następne odcinki"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "Próximos episódios"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "Próximos episódios"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "Episoadele următoare"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "Следующие серии"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "Ďalšie epizódy"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "Naslednje epizode"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "Kommande avsnitt"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "ตอนถัดไป"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "Sonraki bölümler"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "Наступні епізоди"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "Các tập tiếp theo"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "后续单集"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next Episodes"
+            "state" : "translated",
+            "value" : "接下來的集數"
           }
         }
       }
     },
     "tv.player.nextLabel" : {
-      "comment" : "Apple TV player: label of a row in the Info panel of a channel. Its value is the next program and its time, such as “Canal News, 10:30 PM”. Not a button.",
+      "comment" : "Apple TV and Android TV player: label of a row in the Info panel of a channel. Its value is the next program and its time, such as “Canal News, 10:30 PM”. Not a button.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "التالي"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "Следва"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "Següent"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "Následuje"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "Næste"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "Als Nächstes"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "Επόμενο"
           }
         },
         "en" : {
@@ -1215187,236 +1215187,236 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "A continuación"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "Järgmine"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "Seuraavaksi"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "À suivre"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "בהמשך"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "अगला"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "Sljedeće"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "Következő"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "Berikutnya"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "A seguire"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "次の番組"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "다음"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "Toliau"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "Nākamais"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "Seterusnya"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "Neste"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "Hierna"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "Następnie"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "A seguir"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "A seguir"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "Urmează"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "Далее"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "Nasleduje"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "Sledi"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "Nästa"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "ถัดไป"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "Sonraki"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "Далі"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "Tiếp theo"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "下个节目"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Next"
+            "state" : "translated",
+            "value" : "下一個節目"
           }
         }
       }
     },
     "tv.player.notAired" : {
-      "comment" : "Apple TV player: under a chapter of a scheduled channel’s program that the channel has not reached, so it can’t be opened.",
+      "comment" : "Apple TV and Android TV player: under a chapter of a scheduled channel’s program that the channel has not reached, so it can’t be opened.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "لم يُعرض بعد"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "Още не е излъчено"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "Encara no s’ha emès"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "Zatím neodvysíláno"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "Ikke sendt endnu"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "Noch nicht ausgestrahlt"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "Δεν έχει προβληθεί ακόμα"
           }
         },
         "en" : {
@@ -1215427,188 +1215427,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "Aún sin emitir"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "Pole veel eetris olnud"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "Ei vielä esitetty"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "Pas encore diffusé"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "עדיין לא שודר"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "अभी प्रसारण नहीं हुआ"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "Još nije emitirano"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "Még nem került adásba"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "Belum tayang"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "Non ancora trasmesso"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "未放送"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "아직 방영 전"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "Dar neparodyta"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "Pārraide vēl nav sākusies"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "Belum disiarkan"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "Ikke sendt ennå"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "Nog niet uitgezonden"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "Jeszcze nie wyemitowano"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "Ainda não exibido"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "Ainda não emitido"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "Încă nu s-a difuzat"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "Ещё не в эфире"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "Zatiaľ neodvysielané"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "Še ni predvajano"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "Inte sänt än"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "ยังไม่ออกอากาศ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "Henüz yayınlanmadı"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "Ще не в ефірі"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "Chưa phát sóng"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "尚未播出"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not aired yet"
+            "state" : "translated",
+            "value" : "尚未播出"
           }
         }
       }
@@ -1216334,49 +1216334,49 @@
       }
     },
     "tv.player.recentChannels" : {
-      "comment" : "Apple TV player: heading of a row of the channels watched last, under the player buttons.",
+      "comment" : "Apple TV and Android TV player: heading of a row of the channels watched last, under the player buttons.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "القنوات الأخيرة"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "Последни канали"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "Canals recents"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "Nedávné kanály"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "Seneste kanaler"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "Zuletzt gesehene Sender"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "Πρόσφατα κανάλια"
           }
         },
         "en" : {
@@ -1216387,236 +1216387,236 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "Canales recientes"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "Hiljutised kanalid"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "Viimeisimmät kanavat"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "Chaînes récentes"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "ערוצים אחרונים"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "हाल के चैनल"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "Nedavni kanali"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "Legutóbbi csatornák"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "Saluran terbaru"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "Canali recenti"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "最近のチャンネル"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "최근 채널"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "Neseniai žiūrėti kanalai"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "Nesenie kanāli"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "Saluran terkini"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "Nylige kanaler"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "Recente zenders"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "Ostatnie kanały"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "Canais recentes"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "Canais recentes"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "Canale recente"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "Недавние каналы"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "Nedávne kanály"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "Nedavni kanali"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "Senaste kanaler"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "ช่องล่าสุด"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "Son kanallar"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "Нещодавні канали"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "Kênh gần đây"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "最近频道"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Recent Channels"
+            "state" : "translated",
+            "value" : "最近的頻道"
           }
         }
       }
     },
     "tv.player.removeRecent" : {
-      "comment" : "Apple TV player: button in the panel of a channel card. Takes the channel out of Recent Channels, the row of channels watched last. Recent is also the name of that list.",
+      "comment" : "Apple TV and Android TV player: button in the panel of a channel card. Takes the channel out of Recent Channels, the row of channels watched last. Recent is also the name of that list.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "إزالة من القنوات الأخيرة"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "Премахване от „Последни канали“"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "Treu de Recents"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "Odebrat z nedávných"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "Fjern fra Seneste"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "Aus „Zuletzt gesehene Sender“ entfernen"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "Αφαίρεση από τα Πρόσφατα"
           }
         },
         "en" : {
@@ -1216627,236 +1216627,236 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "Quitar de Recientes"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "Eemalda hiljutistest"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "Poista viimeisimmistä"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "Retirer des récentes"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "הסרה מהערוצים האחרונים"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "हाल के चैनल से हटाएँ"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "Ukloni iz nedavnih"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "Eltávolítás a Legutóbbi csatornák közül"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "Hapus dari Terbaru"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "Rimuovi da Recenti"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "最近のチャンネルから外す"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "최근 채널에서 제거"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "Pašalinti iš neseniai žiūrėtų"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "Noņemt no nesenajiem"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "Alih keluar daripada Terkini"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "Fjern fra Nylige"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "Uit Recent verwijderen"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "Usuń z ostatnich"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "Remover dos Recentes"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "Remover de Recentes"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "Eliminați din Recente"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "Убрать из недавних"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "Odobrať z nedávnych"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "Odstrani iz nedavnih"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "Ta bort från Senaste"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "นำออกจากช่องล่าสุด"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "Son kanallardan kaldır"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "Вилучити з нещодавніх"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "Xóa khỏi Gần đây"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "从最近频道中移除"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove from Recent"
+            "state" : "translated",
+            "value" : "從最近的頻道中移除"
           }
         }
       }
     },
     "tv.player.rewindFrom" : {
-      "comment" : "Apple TV player: beside the player timeline of a live channel. {time}: the earliest clock time the viewer can go back to, already formatted.",
+      "comment" : "Apple TV and Android TV player: beside the player timeline of a live channel. {time}: the earliest clock time the viewer can go back to, already formatted.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "يمكن الترجيع حتى %1$@"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "Може да се превърти назад до %1$@"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "Pots retrocedir fins a %1$@"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "Lze přetočit zpět až na %1$@"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "Kan spole tilbage til %1$@"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "Zurückspulen bis %1$@ möglich"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "Μπορείτε να γυρίσετε πίσω έως %1$@"
           }
         },
         "en" : {
@@ -1216867,236 +1216867,236 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "Puedes retroceder hasta %1$@"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "Tagasi saab kerida kuni %1$@"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "Voit kelata taaksepäin aikaan %1$@"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "Retour possible jusqu’à %1$@"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "אפשר להריץ אחורה עד %1$@"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "%1$@ तक रिवाइंड किया जा सकता है"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "Premotavanje moguće do %1$@"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "Visszatekerhető eddig: %1$@"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "Dapat diputar mundur ke %1$@"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "Puoi riavvolgere fino alle %1$@"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "%1$@まで巻き戻し可能"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "%1$@까지 되감기 가능"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "Galima atsukti iki %1$@"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "Var attīt atpakaļ līdz %1$@"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "Boleh mundur ke %1$@"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "Kan spole tilbake til %1$@"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "Terugspoelen kan tot %1$@"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "Można przewinąć do %1$@"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "Pode retroceder até %1$@"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "É possível recuar até %1$@"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "Puteți derula înapoi până la %1$@"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "Можно перемотать до %1$@"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "Pretáčať späť sa dá až na %1$@"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "Previjete lahko nazaj do %1$@"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "Kan spola tillbaka till %1$@"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "ย้อนกลับได้ถึง %1$@"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "%1$@ saatine kadar geri sarılabilir"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "Можна перемотати до %1$@"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "Có thể tua lại đến %1$@"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "可回退到%1$@"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Can rewind to %1$@"
+            "state" : "translated",
+            "value" : "可倒轉至 %1$@"
           }
         }
       }
     },
     "tv.player.rewindUnavailable" : {
-      "comment" : "Apple TV player: beside the player timeline when the viewer tries to go back on a channel that can’t, or further than it keeps.",
+      "comment" : "Apple TV and Android TV player: beside the player timeline when the viewer tries to go back on a channel that can’t, or further than it keeps.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "الترجيع غير متاح"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "Превъртането назад не е налично"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "No es pot retrocedir"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "Přetáčení zpět není k dispozici"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "Tilbagespoling er ikke tilgængelig"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "Zurückspulen ist nicht verfügbar"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "Η μετακίνηση προς τα πίσω δεν είναι διαθέσιμη"
           }
         },
         "en" : {
@@ -1217107,236 +1217107,236 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "No se puede retroceder"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "Tagasikerimine pole saadaval"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "Kelaus taaksepäin ei ole käytettävissä"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "Retour en arrière indisponible"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "אין אפשרות להריץ אחורה"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "रिवाइंड उपलब्ध नहीं है"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "Premotavanje nije dostupno"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "A visszatekerés nem érhető el"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "Putar mundur tidak tersedia"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "Riavvolgimento non disponibile"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "巻き戻しはできません"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "되감기를 사용할 수 없어요"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "Atsukti negalima"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "Attīšana atpakaļ nav pieejama"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "Mundur tidak tersedia"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "Tilbakespoling er ikke tilgjengelig"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "Terugspoelen is niet beschikbaar"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "Przewijanie niedostępne"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "Não é possível retroceder"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "Não é possível recuar"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "Derularea înapoi nu este disponibilă"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "Перемотка недоступна"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "Pretáčanie späť nie je k dispozícii"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "Previjanje nazaj ni na voljo"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "Det går inte att spola tillbaka"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "ย้อนกลับไม่ได้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "Geri sarma kullanılamıyor"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "Перемотування назад недоступне"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "Không thể tua lại"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "无法回退"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rewind isn’t available"
+            "state" : "translated",
+            "value" : "無法倒轉"
           }
         }
       }
     },
     "tv.player.searchGroups" : {
-      "comment" : "Apple TV player: search field above the list of channel groups.",
+      "comment" : "Apple TV and Android TV player: search field above the list of channel groups.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "البحث في الفئات"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "Търсене на групи"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "Cerca grups"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "Hledat skupiny"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "Søg i grupper"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "Gruppen durchsuchen"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "Αναζήτηση ομάδων"
           }
         },
         "en" : {
@@ -1217347,188 +1217347,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "Buscar grupos"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "Otsi rühmi"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "Hae ryhmiä"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "Rechercher des groupes"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "חיפוש קבוצות"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "ग्रुप खोजें"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "Pretraži grupe"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "Csoportok keresése"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "Cari grup"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "Cerca gruppi"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "グループを検索"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "그룹 검색"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "Ieškoti grupių"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "Meklēt grupas"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "Cari kumpulan"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "Søk i grupper"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "Groepen zoeken"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "Szukaj grup"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "Buscar grupos"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "Pesquisar grupos"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "Căutați grupuri"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "Поиск групп"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "Hľadať skupiny"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "Iskanje skupin"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "Sök grupper"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "ค้นหากลุ่ม"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "Gruplarda ara"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "Шукати групи"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "Tìm kiếm nhóm"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "搜索分组"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Search groups"
+            "state" : "translated",
+            "value" : "搜尋群組"
           }
         }
       }
@@ -1218494,49 +1218494,49 @@
       }
     },
     "tv.player.subtitlesOff" : {
-      "comment" : "Apple TV player: player button that turns a live channel’s subtitles on. It names what is set now.",
+      "comment" : "Apple TV and Android TV player: player button that turns a live channel’s subtitles on. It names what is set now.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "الترجمة: معطّلة"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "Субтитри: Изключено"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "Subtítols: Desactivat"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "Titulky: Vypnuto"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "Undertekster: Fra"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "Untertitel: Aus"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "Υπότιτλοι: Ανενεργό"
           }
         },
         "en" : {
@@ -1218547,236 +1218547,236 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "Subtítulos: Desactivado"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "Subtiitrid: Väljas"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "Tekstitys: Pois"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "Sous-titres : Désactivé"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "כתוביות: כבוי"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "सबटाइटल: बंद"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "Titlovi: Isključeno"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "Felirat: Ki"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "Subtitel: Nonaktif"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "Sottotitoli: Disattivato"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "字幕：オフ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "자막: 끔"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "Subtitrai: Išjungta"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "Subtitri: Izslēgts"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "Sari kata: Mati"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "Undertekster: Av"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "Ondertitels: Uit"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "Napisy: Wył."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "Legendas: Desativado"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "Legendas: Desativado"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "Subtitrări: Dezactivat"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "Субтитры: Выкл."
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "Titulky: Vypnuté"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "Podnapisi: Izklopljeno"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "Undertext: Av"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "คำบรรยาย: ปิด"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "Altyazı: Kapalı"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "Субтитри: Вимк."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "Phụ đề: Tắt"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "字幕：关闭"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: Off"
+            "state" : "translated",
+            "value" : "字幕：關閉"
           }
         }
       }
     },
     "tv.player.subtitlesOn" : {
-      "comment" : "Apple TV player: player button that turns a live channel’s subtitles off. It names what is set now.",
+      "comment" : "Apple TV and Android TV player: player button that turns a live channel’s subtitles off. It names what is set now.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "الترجمة: مفعّلة"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "Субтитри: Включено"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "Subtítols: Activat"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "Titulky: Zapnuto"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "Undertekster: Til"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "Untertitel: Ein"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "Υπότιτλοι: Ενεργό"
           }
         },
         "en" : {
@@ -1218787,188 +1218787,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "Subtítulos: Activado"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "Subtiitrid: Sees"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "Tekstitys: Päällä"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "Sous-titres : Activé"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "כתוביות: מופעל"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "सबटाइटल: चालू"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "Titlovi: Uključeno"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "Felirat: Be"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "Subtitel: Aktif"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "Sottotitoli: Attivo"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "字幕：オン"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "자막: 켬"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "Subtitrai: Įjungta"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "Subtitri: Ieslēgts"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "Sari kata: Hidup"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "Undertekster: På"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "Ondertitels: Aan"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "Napisy: Wł."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "Legendas: Ativado"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "Legendas: Ativado"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "Subtitrări: Activat"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "Субтитры: Вкл."
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "Titulky: Zapnuté"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "Podnapisi: Vklopljeno"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "Undertext: På"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "คำบรรยาย: เปิด"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "Altyazı: Açık"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "Субтитри: Увімк."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "Phụ đề: Bật"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "字幕：开启"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Subtitles: On"
+            "state" : "translated",
+            "value" : "字幕：開啟"
           }
         }
       }
@@ -1219694,49 +1219694,49 @@
       }
     },
     "tv.player.watching" : {
-      "comment" : "Apple TV player: on the card or list row of the channel that is playing, where other channels say how much time is left.",
+      "comment" : "Apple TV and Android TV player: on the card or list row of the channel that is playing, where other channels say how much time is left.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "قيد المشاهدة"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "Гледате"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "En reproducció"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "Právě sledujete"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "Afspilles"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "Läuft gerade"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "Παρακολουθείτε"
           }
         },
         "en" : {
@@ -1219747,188 +1219747,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "Viendo ahora"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "Vaatamisel"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "Katselussa"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "En cours"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "בצפייה"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "अभी चल रहा है"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "Gledate"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "Most nézi"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "Sedang ditonton"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "In visione"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "視聴中"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "시청 중"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "Žiūrima"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "Pašlaik skatāties"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "Sedang ditonton"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "Ser nå"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "Speelt nu"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "Oglądasz"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "Assistindo"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "A ver"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "Se vizionează"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "Вы смотрите"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "Práve sledujete"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "Gledate"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "Tittar nu"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "กำลังดู"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "İzleniyor"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "Зараз дивитеся"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "Đang xem"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "正在观看"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Watching"
+            "state" : "translated",
+            "value" : "正在觀看"
           }
         }
       }
