@@ -94,15 +94,7 @@ struct TVMovieDetailView: View {
                             selectedVersionFileId: selectedVersionFileId,
                             selectedAudioTrackIndex: selectedAudioTrackIndex,
                             selectedSubtitleTrackIndex: selectedSubtitleTrackIndex,
-                            subtitleMode: subtitleOverrideCleared
-                                ? nil
-                                : detail.effectiveSubtitleMode,
-                            subtitleSignature: subtitleOverrideCleared
-                                ? nil
-                                : detail.effectiveSubtitleTrackSignature,
-                            preferredSubtitleLanguage: profilePrefsStore.preferredSubtitleLanguage,
-                            subtitleFallbackLanguage: detail.effectiveSubtitleFallbackLanguage,
-                            showForcedSubtitles: detail.showsForcedSubtitles,
+                            subtitleAutoContext: subtitleAutoContext,
                             locale: locale
                         ),
                         actions: { actionColumn },
@@ -203,15 +195,8 @@ struct TVMovieDetailView: View {
                     selectedVersionFileId: selectedVersionFileId,
                     selectedAudioTrackIndex: selectedAudioTrackIndex,
                     selectedSubtitleTrackIndex: selectedSubtitleTrackIndex,
-                    subtitleMode: subtitleOverrideCleared
-                        ? nil
-                        : detail.effectiveSubtitleMode,
-                    subtitleSignature: subtitleOverrideCleared
-                        ? nil
-                        : detail.effectiveSubtitleTrackSignature,
-                    showForcedSubtitles: detail.showsForcedSubtitles,
+                    subtitleAutoContext: subtitleAutoContext,
                     preferredSubtitleLanguage: profilePrefsStore.preferredSubtitleLanguage,
-                    subtitleFallbackLanguage: detail.effectiveSubtitleFallbackLanguage,
                     onSelectVersion: onSelectVersion,
                     onSelectEdition: onSelectEdition,
                     onSelectAudioTrack: onSelectAudioTrack,
@@ -402,6 +387,13 @@ struct TVMovieDetailView: View {
             lastEditionKey: detail.userData?.lastEditionKey,
             variants: detail.playbackVariants
         )
+    }
+
+    /// Nil after a reset to Auto, when `detail` still describes the old pick,
+    /// and while the device's caption settings choose.
+    private var subtitleAutoContext: DetailPlaybackFormatting.SubtitleAutoContext? {
+        guard !subtitleOverrideCleared, !PlayerSettings.shared.subtitleMatchesSystemAppearance else { return nil }
+        return .init(detail: detail, version: currentVersion, selectedAudioTrackIndex: selectedAudioTrackIndex)
     }
 
     /// The file a party starts from: the one the page shows once the viewer

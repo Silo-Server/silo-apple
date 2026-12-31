@@ -241,6 +241,20 @@ final class OfflinePlaybackMappingTests: XCTestCase {
         XCTAssertEqual(playback.watchDetail.effectiveSubtitleTrackSignature, signature)
     }
 
+    /// A title never streamed on this device has no known subtitle settings,
+    /// so nothing starts, not even a forced track.
+    func testDownloadWithoutKnownSubtitleSettingsStartsNoSubtitles() throws {
+        let detail = prepared(try manifest()).watchDetail
+        let forced = PlayerTrack(trackId: 1, kind: .sub, title: nil, lang: "ko", codec: "srt", audioChannelCount: nil,
+                                 bitrate: nil, isDefault: true, isForced: true, isHearingImpaired: false,
+                                 isExternal: false, isSelected: false, ffIndex: 1, srcId: nil)
+        XCTAssertEqual(SubtitleAutoResolver.resolve(.init(
+            preferredLanguage: detail.effectiveSubtitleLanguage,
+            mode: SubtitleMode(rawValue: detail.effectiveSubtitleMode ?? ""), showForced: detail.showsForcedSubtitles,
+            trackSignature: detail.effectiveSubtitleTrackSignature, availableSubtitles: [forced], currentAudioLanguage: "ko"
+        )), .disable)
+    }
+
     func testDownloadWithoutAnAudioListStartsFromTheSeriesLanguage() throws {
         let playback = OfflinePlaybackBuilder.makePreparedPlayback(
             leafContentId: "leaf",

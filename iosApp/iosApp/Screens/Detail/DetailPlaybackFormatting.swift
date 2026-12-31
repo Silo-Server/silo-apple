@@ -299,21 +299,20 @@ enum DetailPlaybackFormatting {
         if SubtitleMode(rawValue: mode ?? "") == .off {
             return showForced ? nil : -1
         }
+        guard let signature else { return nil }
         // The player's resolver never restores a track the server can't
-        // deliver, so the selector doesn't show one either.
-        if let signature,
-           let tracks = version?.subtitleTracks?.filter({ !$0.hasUnsupportedFormat }),
-           let match = bestSignatureMatch(signature, in: tracks) {
-            // A forced track other than the saved one: the resolver may start
-            // the fallback language instead, unless it is the pick's own.
-            if match.forced == true, let fallback = SubtitleAutoResolver.concreteLanguage(fallbackLanguage),
-               signature.language.map({ SubtitleAutoResolver.languagesMatch($0, fallback) }) != true,
-               !SubtitleTrackCandidates.playerTracks(from: [match]).contains(where: {
-                   SubtitleAutoResolver.isSavedTrack($0, signature)
-               }) { return nil }
-            return match.selectionIndex
-        }
-        return nil
+        // deliver, so the selector doesn't show one either. In its order, so
+        // a tie goes to the same track.
+        let tracks = (version?.subtitleTracks ?? []).filter { !$0.hasUnsupportedFormat }
+        let ordered = tracks.filter { $0.external == true } + tracks.filter { $0.external != true }
+        let candidates = SubtitleTrackCandidates.playerTracks(from: ordered)
+        guard let match = SubtitleAutoResolver.savedTrack(signature, in: candidates) else { return nil }
+        // A forced track other than the saved one: the resolver may start
+        // the fallback language instead, unless it is the pick's own.
+        if match.isForced, let fallback = SubtitleAutoResolver.concreteLanguage(fallbackLanguage),
+           signature.language.map({ SubtitleAutoResolver.languagesMatch($0, fallback) }) != true,
+           !SubtitleAutoResolver.isSavedTrack(match, signature) { return nil }
+        return candidates.firstIndex(of: match).flatMap { ordered[$0].selectionIndex }
     }
 
     /// The subtitle selection once Auto's file has changed under the page.
@@ -444,61 +443,12 @@ enum DetailPlaybackFormatting {
         )
     }
 
-    /// Mirrors `SubtitleAutoResolver.bestSignatureMatch` scoring, applied
-    /// to the detail payload's `SubtitleTrack` metadata, so the selector
-    /// shows the same track the player would restore on its own.
-    private static func bestSignatureMatch(
-        _ sig: SubtitleTrackSignature,
-        in tracks: [SubtitleTrack]
-    ) -> SubtitleTrack? {
-        var best: (SubtitleTrack, Int)?
-        // Every row is a candidate, external ones included, exactly as the
-        // player's `SubtitleAutoResolver.bestSignatureMatch` scores them.
-        for track in tracks {
-            if let sigLang = sig.language, !sigLang.isEmpty,
-               let lang = track.language, !lang.isEmpty,
-               !SubtitleAutoResolver.languagesMatch(lang, sigLang) {
-                continue
-            }
-            var score = 0
-            var strongSignal = false
-            if let sigLang = sig.language, !sigLang.isEmpty,
-               let lang = track.language,
-               SubtitleAutoResolver.languagesMatch(lang, sigLang) {
-                score += 5
-                strongSignal = true
-            }
-            if sig.forced == (track.forced ?? false) {
-                score += 1
-            }
-            if sig.hearingImpaired == (track.hearingImpaired ?? false) {
-                score += 1
-            }
-            if let sigCodec = sig.codec, let codec = track.codec,
-               sigCodec.caseInsensitiveCompare(codec) == .orderedSame {
-                score += 1
-            }
-            if let sigLabel = sig.label, !sigLabel.isEmpty,
-               let title = track.title ?? track.embeddedTitle,
-               title.localizedCaseInsensitiveContains(sigLabel) {
-                score += 2
-                strongSignal = true
-            }
-            // Forced/HI/codec equality alone is meaningless (`false ==
-            // false` holds for nearly every track); require a language or
-            // label hit so a weak "match" can't override Auto.
-            if strongSignal, score > (best?.1 ?? 0) {
-                best = (track, score)
-            }
-        }
-        return best?.0
-    }
-
     /// Preview the track the player's `SubtitleAutoResolver` would auto-select
     /// for the "Auto" (no explicit override) case, applied to the detail
     /// payload's `SubtitleTrack` list. Returns nil when Auto resolves to no
-    /// subtitles (mode off with no forced track in the audio language, or
-    /// audio already in the preferred language). When the resolver leaves the
+    /// subtitles (mode off or no preferred language, with no forced track in
+    /// the audio language, or audio already in the preferred language). When
+    /// no track is in the preferred language and the resolver leaves the
     /// choice to the file, this names the default or forced track playback
     /// starts on. Runs the
     /// resolver itself, with the inputs the detail page can supply, over the
@@ -821,6 +771,21 @@ extension DetailPlaybackFormatting.SubtitleAutoContext {
                 selectedAudioTrackIndex: selectedAudioTrackIndex
             ),
             showForced: showForced
+        )
+    }
+
+    /// The preview for a title page, from the policy playback starts with.
+    /// Nil for a bare "Auto" before that policy loads.
+    init?(detail: ItemDetail?, version: FileVersion?, selectedAudioTrackIndex: Int?) {
+        guard let detail, detail.hasWatchDetailSubtitlePolicy == true else { return nil }
+        self.init(
+            version: version,
+            selectedAudioTrackIndex: selectedAudioTrackIndex,
+            preferredLanguage: detail.effectiveSubtitleLanguage,
+            fallbackLanguage: detail.effectiveSubtitleFallbackLanguage,
+            mode: detail.effectiveSubtitleMode,
+            signature: detail.effectiveSubtitleTrackSignature,
+            showForced: detail.showsForcedSubtitles
         )
     }
 }

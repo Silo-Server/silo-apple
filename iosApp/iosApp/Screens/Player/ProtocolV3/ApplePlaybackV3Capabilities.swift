@@ -164,7 +164,7 @@ enum ApplePlaybackV3Capabilities {
         case "srt": return "subrip"
         case "vtt": return "webvtt"
         case "tx3g": return "mov_text"
-        case "pgs", "pgssub": return "hdmv_pgs_subtitle"
+        case "pgs", "pgssub", "sup": return "hdmv_pgs_subtitle"
         case "dvdsub", "vobsub": return "dvd_subtitle"
         case "dvbsub": return "dvb_subtitle"
         default: return codec.lowercased()

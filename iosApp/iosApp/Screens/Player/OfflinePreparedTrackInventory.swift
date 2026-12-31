@@ -45,6 +45,31 @@ enum OfflinePreparedTrackInventory {
         }
     }
 
+    /// The saved pick as a prepared file carries that track: plain text
+    /// becomes MP4 text, and ASS and PGS become sidecar files (silo-server's
+    /// `preparedTextSubtitleCodecs` and `PreparedSubtitleSidecarFormat`).
+    static func signature(_ saved: SubtitleTrackSignature?) -> SubtitleTrackSignature? {
+        guard let saved, (saved.source ?? "embedded") == "embedded" else { return saved }
+        let source: String, codec: String
+        switch ApplePlaybackV3Capabilities.normalizedSubtitleCodec(saved.codec ?? "") {
+        case "subrip", "webvtt", "text": (source, codec) = ("embedded", "mov_text")
+        case "ass", "ssa": (source, codec) = ("external", "ass")
+        case "hdmv_pgs_subtitle": (source, codec) = ("external", "hdmv_pgs_subtitle")
+        default: return saved
+        }
+        return SubtitleTrackSignature(
+            source: source,
+            language: saved.language,
+            codec: codec,
+            // A title made from the old codec becomes one made from the new.
+            label: saved.label.map {
+                SubtitleAutoResolver.namesOnlyFormat($0, codec: saved.codec, external: false) ? codec : $0
+            },
+            forced: saved.forced,
+            hearingImpaired: saved.hearingImpaired
+        )
+    }
+
     /// Aether names an untitled stream "<LANG> (<codec>)", or
     /// "Track <id> (<codec>)" without a language (`Demuxer.trackInfo`).
     static func hasSynthesizedName(_ track: PlayerTrack) -> Bool {

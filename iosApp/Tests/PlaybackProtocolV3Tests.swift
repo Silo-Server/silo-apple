@@ -2215,7 +2215,7 @@ final class PlaybackProtocolV3Tests: XCTestCase {
                 version: version,
                 explicitFFmpegIndex: nil,
                 explicitCombinedIndex: nil,
-                preferredLanguage: nil,
+                preferredLanguage: "de",
                 mode: nil,
                 showForced: false,
                 trackSignature: nil,
