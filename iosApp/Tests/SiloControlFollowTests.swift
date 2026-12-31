@@ -12,6 +12,8 @@ final class SiloControlFollowTests: XCTestCase {
     private let serverId = "follow-test-\(UUID().uuidString.lowercased())"
     /// The server, where a TV's sign-in is looked up and approved.
     private var server: LoopbackHTTPListener!
+    /// Why it refuses to approve, in the tests about codes.
+    private var refusal = ""
 
     override func setUp() async throws {
         _ = await SessionBootstrap.shared.localResolution(applyingAwayTimeout: false)
@@ -22,10 +24,14 @@ final class SiloControlFollowTests: XCTestCase {
             _ = await ServerRegistry.shared.remove(serverId: serverId)
         }
         // Answers the lookup and the decision.
+        refusal = name.contains("CodeStep") ? "recent_second_factor_required" : "second_factor_unavailable"
+        let asks = name.contains("Code")
         server = try LoopbackHTTPListener(status: 200, body: Data("""
         {"status":"approved","user_code":"4821-7730","match_code":"MATCH","device_name":"TV","device_platform":"tvos",
          "ip_address_hint":"","client_purpose":"remote_playback","temporary":true}
-        """.utf8), headers: ["Content-Type": "application/json"])
+        """.utf8), headers: ["Content-Type": "application/json"], except: asks ? ["/approve-handoff": (403, Data("""
+        {"type":"problems/\(refusal)","title":"t","status":403,"detail":"d","second_factor":{"methods":["totp"]}}
+        """.utf8))] : [:])
         let port = try await server.start()
         addTeardownBlock { [server] in server?.stop() }
         XCTAssertNotNil(ServerRegistry.shared.addOrUpdate(
@@ -203,6 +209,42 @@ final class SiloControlFollowTests: XCTestCase {
         // It sent a token, which nobody asked for.
         await client.play(on: other.target, request: request)
         XCTAssertNil(other.offers.last?.resumeToken)
+        client.disconnect()
+    }
+
+    /// The connection breaks while the code is asked: the step closes, and the
+    /// phone says so instead of preparing for ever.
+    func testALaunchLostDuringItsCodeStepIsOver() async throws {
+        let client = SiloControlClient()
+        var step: SecondFactorStep?
+        client.secondFactor = SecondFactorGuard { step = $0; return await $0.result() }
+        let tv = try await FakeTV.start("tv", serverId: serverId, signIn: .asks) { tv, session in session.enqueue(tv.state(nil)) }
+        _ = await client.connect(to: tv.target)
+        let launching = Task { await client.launchOnEngagedTV(self.request) }
+        try await waitUntil("the code step") { step != nil }
+        await tv.drop()
+        try await waitUntil("the step closes") { step?.isOpen == false }
+        XCTAssertNil(client.pendingLaunch)
+        await launching.value
+        try await waitUntil("says so once connected again") {
+            client.hasActiveSession && !client.isReconnecting && client.errorMessage == AppLanguage.string(.castRemoteErrorLostTv)
+        }
+        XCTAssertNil(client.pendingLaunch)
+        XCTAssertFalse(tv.received.contains(where: \.isApprovalOrLaunch))
+        client.disconnect()
+    }
+
+    /// The server can't check codes for this account: that ends the launch,
+    /// not the connection.
+    func testARefusedCodeKeepsTheTV() async throws {
+        let client = SiloControlClient()
+        client.secondFactor = SecondFactorGuard { _ in .left }
+        let tv = try await FakeTV.start("tv", serverId: serverId, signIn: .asks) { tv, session in session.enqueue(tv.state(nil)) }
+        _ = await client.connect(to: tv.target)
+        await client.launchOnEngagedTV(request)
+        XCTAssertEqual(client.errorMessage, AppLanguage.string(.errorSecondFactorUnavailable))
+        XCTAssertTrue(client.hasActiveSession)
+        XCTAssertNil(client.pendingLaunch)
         client.disconnect()
     }
 
