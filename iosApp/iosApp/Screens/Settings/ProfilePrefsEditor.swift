@@ -201,10 +201,11 @@ final class ProfilePrefsEditor {
     private var pendingSubtitleEditorValues: [SubtitleWriteIdentity: String] = [:]
     /// Always on and the language chosen for it, waiting to be sent together.
     private var pendingAlwaysOn: (language: String, profileId: String?, owner: HTTPRequestIdentity?)?
-    private var isSendingAlwaysOn = false
+    /// The mode's identity while the pair is on its way.
+    private var sendingAlwaysOn: SubtitleWriteIdentity?
     /// The pair can wait behind another save, so ``setAlwaysOn(language:)``
     /// may return before it is sent.
-    var isSavingAlwaysOn: Bool { pendingAlwaysOn != nil || isSendingAlwaysOn }
+    var isSavingAlwaysOn: Bool { pendingAlwaysOn != nil || sendingAlwaysOn != nil }
     /// Counts the modes the user chose. Unlike ``editGenerations``, a write
     /// that lands doesn't count.
     private var modeChoices = 0
@@ -379,7 +380,7 @@ final class ProfilePrefsEditor {
         }
         // A language or mode held from before stays held while a newer pair is
         // on its way: sent after it, the old value would undo the pair.
-        let sendsPair = isSendingAlwaysOn || pendingAlwaysOn != nil
+        let sendsPair = isSavingAlwaysOn
         for (identity, value) in heldSubtitleEditorValues
         where !sendsPair || identity.key == ProfileSettingKeys.showForcedSubtitles {
             heldSubtitleEditorValues.removeValue(forKey: identity)
@@ -588,7 +589,8 @@ final class ProfilePrefsEditor {
         }
         // While the pair is being sent, the value shown isn't the one the server
         // will have, so choosing it is an edit to send after the pair.
-        let replacesPair = isSendingAlwaysOn && key != ProfileSettingKeys.showForcedSubtitles
+        let replacesPair = key != ProfileSettingKeys.showForcedSubtitles
+            && sendingAlwaysOn == subtitleIdentity(ProfileSettingKeys.subtitleMode)
         guard currentEditorValue(for: key) != value || replacesPair else { return }
         setEditorValue(value, for: key)
         noteEdit(for: key)
@@ -773,8 +775,8 @@ final class ProfilePrefsEditor {
                     let owed = [language, mode].compactMap { identity in
                         pendingSubtitleEditorValues.removeValue(forKey: identity).map { (identity, $0) }
                     }
-                    isSendingAlwaysOn = true
-                    defer { isSendingAlwaysOn = false }
+                    sendingAlwaysOn = mode
+                    defer { sendingAlwaysOn = nil }
                     var failure: Error?
                     do {
                         try await writer.writeAlwaysOnSubtitles(

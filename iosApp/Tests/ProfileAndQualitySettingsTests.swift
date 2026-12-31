@@ -1594,6 +1594,23 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         XCTAssertEqual(editor.subtitleMode, "always")
     }
 
+    /// Choosing a value another profile already shows saves nothing there.
+    func testAPairBeingSentDoesNotAffectAnotherProfilesChoices() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        editor.bindProfile(id: "a")
+        await editor.load()
+        transport.duringAlwaysOn = {
+            editor.bindProfile(id: "b")
+            await editor.load()
+            await editor.setSubtitleLanguage(PlaybackPrefSentinel.none)
+            await editor.setSubtitleMode("auto")
+        }
+        await editor.setAlwaysOn(language: "nl")
+        XCTAssertTrue(transport.writes().isEmpty)
+    }
+
     func testDiscardingTheLanguageDropsAPairThatWaitsWithIt() async throws {
         let transport = FakeProfileSettingsTransport()
         transport.effective = Self.subtitleRows(language: .null, mode: "auto")
