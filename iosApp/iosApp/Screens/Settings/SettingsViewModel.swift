@@ -229,8 +229,9 @@ final class SettingsViewModel {
     let playerSettings: PlayerSettings
 
     @MainActor
-    init(playerSettings: PlayerSettings = .shared) {
+    init(playerSettings: PlayerSettings = .shared, prefs: ProfilePrefsEditor = ProfilePrefsEditor()) {
         self.playerSettings = playerSettings
+        self.prefs = prefs
         showCachedAccount()
     }
 
@@ -334,7 +335,7 @@ final class SettingsViewModel {
     }
 
     /// Profile-scoped preferences written through the canonical settings API.
-    let prefs = ProfilePrefsEditor()
+    let prefs: ProfilePrefsEditor
 
     var audioLanguageOptions: [PlaybackLanguageOption] {
         PlaybackLanguageOption.options(
