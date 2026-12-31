@@ -15,6 +15,12 @@ struct LiveTVCapabilities: Decodable, Equatable, Sendable {
     /// Whether a heartbeat may carry ``LiveTVStalls``. A server without this
     /// refuses the members, and a refused heartbeat costs the session.
     var liveStallReports: Bool? = nil
+    /// Whether a start may declare HEVC and HDR (``LiveTVHEVC``). A server
+    /// without this refuses the members.
+    var liveHevc: Bool? = nil
+    /// Whether a start may ask for the channel's own stream (``LiveTVDirect``).
+    /// A server without this refuses the member.
+    var liveDirect: Bool? = nil
     /// The administrator's extra buffer for whoever has not chosen one. A
     /// server without this has no such setting.
     var liveBufferDefaultSeconds: Int? = nil
@@ -165,6 +171,8 @@ struct LiveTVProgram: Decodable, Hashable, Identifiable, Sendable {
     var isPremiere: Bool? = nil
     var year: Int?
     var categories: [String]?
+    /// What the program is, as the server names it. Read through ``programKind``.
+    var kind: String? = nil
     var description: String?
     @ArtworkURL var imageUrl: String? = nil
     /// The catalog item the slot plays. Carried by a program read, by on-now
@@ -189,6 +197,18 @@ struct LiveTVProgram: Decodable, Hashable, Identifiable, Sendable {
         let mark = mark(at: now)
         return mark == .live ? nil : mark
     }
+}
+
+/// What a program is, for coloring the guide, naming the type and filtering.
+/// A kind this app does not know reads as none.
+enum LiveTVProgramKind: String, CaseIterable, Identifiable, Sendable {
+    case movie, series, sports, news, kids, music, documentary, shopping
+
+    var id: Self { self }
+}
+
+extension LiveTVProgram {
+    var programKind: LiveTVProgramKind? { kind.flatMap(LiveTVProgramKind.init(rawValue:)) }
 }
 
 /// The word beside a program's title.

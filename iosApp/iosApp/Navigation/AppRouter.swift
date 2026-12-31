@@ -924,7 +924,7 @@ final class AppRouter {
             router.watchChannel(channel, in: store)
         }) { return }
         #if os(iOS) || os(tvOS)
-        // Keep a single cover and dock when the viewer switches between
+        // Keep a single player when the viewer switches between
         // a scheduled library channel and a live stream.
         store.stream.tune(channel, store: store)
         #else

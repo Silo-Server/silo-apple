@@ -158,7 +158,7 @@ struct LiveTVGuideGrid: View {
                                 row: row, guideStart: guide.start, metrics: metrics, rowHeight: rowHeight,
                                 contentWidth: contentWidth, rowInset: rowInset, format: format, scroll: scroll,
                                 onNowId: onNow[row.id], highlighted: gridFocused ? highlighted : nil,
-                                selected: selected, onDetails: onDetails,
+                                selected: selected, colorBy: store.guideColor, onDetails: onDetails,
                                 onSelect: { block in
                                     highlighted = block.id
                                     onSelect(block)
@@ -239,13 +239,10 @@ struct LiveTVGuideGrid: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(.tvGuideGridLabel))
-        .onChange(of: guide, initial: true) { _, _ in
+        .onChange(of: guide, initial: true) { before, now in
+            holdRows(before, now)
             refreshOnNow()
             restoreChannel()
-        }
-        .onChange(of: guide.startOffset) { before, now in
-            // Earlier rows went in above: stay where the viewer was.
-            if now < before { vertical.scrollTo(y: scroll.y + CGFloat(before - now) * rowHeight) }
         }
         .onChange(of: store.fullGuideRequests) { _, _ in restoreChannel() }
         // Now, Earlier and Later show the start of their window, wherever
@@ -277,6 +274,19 @@ struct LiveTVGuideGrid: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    /// Rows went in or out above: stay on the channel the viewer was at.
+    private func holdRows(_ before: LiveTVGuideWindow, _ now: LiveTVGuideWindow) {
+        let top = Int(scroll.y / rowHeight)
+        // At the very top a new first channel shows, unless it is an earlier page.
+        guard scroll.y > 0 || now.startOffset < before.startOffset, before.rows.indices.contains(top) else { return }
+        let places = Dictionary(now.rows.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for index in top..<before.rows.count {
+            guard let place = places[before.rows[index].id] else { continue }
+            if place != index { vertical.scrollTo(y: max(0, scroll.y + CGFloat(place - index) * rowHeight)) }
+            return
+        }
     }
 
     /// A request from the player can arrive before the guide or its viewport.
@@ -478,6 +488,7 @@ private struct LiveTVGridRow: View {
     let onNowId: String?
     let highlighted: String?
     let selected: String?
+    let colorBy: LiveTVGuideColor
     let onDetails: ((LiveTVChannel, LiveTVGuideBlock) -> Void)?
     let onSelect: (LiveTVGuideBlock) -> Void
     let onWatch: (LiveTVChannel) -> Void
@@ -515,6 +526,7 @@ private struct LiveTVGridRow: View {
             LiveTVGridCellLabel(
                 block: block, format: format, scroll: scroll, start: start, totalWidth: width,
                 isNow: isNow, isHighlighted: highlighted == block.id, isSelected: selected == block.id,
+                tint: colorBy.tint(of: block, on: row.channel)?.accent, showsMark: !metrics.isCompact,
                 accent: row.channel.isLive ? row.channel.liveTint : row.channel.accentColor
             )
             .frame(width: max(0, width - 2), height: rowHeight - 6, alignment: .leading)
@@ -629,6 +641,11 @@ private struct LiveTVGridCellLabel: View {
     let isNow: Bool
     let isHighlighted: Bool
     let isSelected: Bool
+    /// The color of the program's kind or of its channel, as the viewer chose.
+    let tint: Color?
+    /// A phone's cells are too narrow for New and Live beside a title. The
+    /// details, the player and VoiceOver say them.
+    let showsMark: Bool
     /// The channel's color, for the edge of what is on now.
     let accent: Color
 
@@ -639,8 +656,8 @@ private struct LiveTVGridCellLabel: View {
         ZStack(alignment: .leading) {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(fill)
-            if isNow, block.hasListing, width >= 10 {
-                Capsule().fill(accent.opacity(0.75)).frame(width: 3, height: 28)
+            if isNow || tint != nil, block.hasListing, width >= 10 {
+                Capsule().fill((tint ?? accent).opacity(isNow ? 0.9 : 0.6)).frame(width: 3, height: 28)
                     .padding(.leading, hiddenWidth + 4)
             }
             if isHighlighted || isSelected {
@@ -654,7 +671,7 @@ private struct LiveTVGridCellLabel: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: title)
                         .font((narrow ? Font.caption : .subheadline).weight(.semibold))
-                        .marked(block.detailProgram?.mark(onNow: isNow), orElse: .nowhere)
+                        .marked(showsMark ? block.detailProgram?.mark(onNow: isNow) : nil, orElse: .nowhere)
                         .foregroundStyle(block.isUnlisted ? Color.siloSecondaryText : .siloOnSurface)
                         .multilineTextAlignment(.leading)
                         .lineLimit(typeSize.isAccessibilitySize && narrow ? 3 : 2)
@@ -665,19 +682,19 @@ private struct LiveTVGridCellLabel: View {
                     } else if !clockChanges, !narrow, block.shortProgramCount == 0, let program = block.program, let line = format.episodeLine(program) {
                         Text(verbatim: line)
                             .font(.caption)
-                            .foregroundStyle(Color.siloSecondaryText)
+                            .foregroundStyle(secondLine)
                             .lineLimit(1)
                     } else if !narrow {
                         Text(verbatim: format.timeRange(range.start, range.end))
                             .font(.caption)
-                            .foregroundStyle(Color.siloSecondaryText)
+                            .foregroundStyle(secondLine)
                             .lineLimit(typeSize.isAccessibilitySize || clockChanges ? 2 : 1)
                             .monospacedDigit()
                             .minimumScaleFactor(0.82)
                     }
                 }
                 .padding(.horizontal, 8)
-                .padding(.leading, isNow ? 4 : 0)
+                .padding(.leading, isNow || tint != nil ? 4 : 0)
                 .frame(width: width, alignment: .leading)
                 .padding(.leading, hiddenWidth)
             } else if width >= 52 {
@@ -701,8 +718,14 @@ private struct LiveTVGridCellLabel: View {
         .clipped()
     }
 
+    /// The muted ink is too faint on a strong tint.
+    private var secondLine: Color {
+        isNow && tint != nil ? Color.siloOnSurface.opacity(0.85) : Color.siloSecondaryText
+    }
+
     private var fill: Color {
         if !block.hasListing { return Color.secondary.opacity(0.06) }
+        if let tint { return tint.opacity(isNow ? 0.32 : 0.15) }
         return isNow ? Color.siloOnSurface.opacity(0.13) : Color.secondary.opacity(0.12)
     }
 }

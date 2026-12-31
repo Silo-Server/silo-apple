@@ -578,7 +578,7 @@ struct MediaRow: View {
     /// Decode the cards past `index` before they scroll into view: on tvOS
     /// from the focused card, elsewhere from each card that appears.
     private func warmCards(after index: Int) {
-        ArtworkLookahead.warmCards(after: index, in: items) { item in
+        ArtworkLookahead.warmCards(after: index, in: items, limit: ArtworkLookahead.cardsAhead(in: layout)) { item in
             Self.cardArtwork(for: item, layout: layout, cardWidth: cardWidth, thumbnailCardWidth: thumbnailCardWidth)
         }
         #if os(tvOS)

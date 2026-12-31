@@ -6,11 +6,28 @@ extension LiveTVFormat {
     func tvCardFacts(_ card: LiveTVOnNowCard, expanded: Bool = false) -> String? {
         // Guide providers can supply an episode title without numbering.
         let subtitle = card.episode == nil ? card.block?.detailProgram?.subtitle : nil
-        var parts = [subtitle, secondLine(card), card.rating].compactMap { $0?.liveTVNonblank }
+        var parts = [subtitle, secondLine(card, beside: expanded ? card.block?.detailProgram?.programKind : nil), card.rating].compactMap { $0?.liveTVNonblank }
         if expanded {
             if let runtime = card.runtimeMinutes { parts.append(duration(minutes: runtime)) }
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ") // i18n-ignore: punctuation between program facts
+    }
+}
+
+/// The program's kind and facts on one line, in the guide's header and the details.
+struct TVLiveTVFacts: View {
+    let card: LiveTVOnNowCard
+    let format: LiveTVFormat
+
+    var body: some View {
+        let kind = card.block?.detailProgram?.programKind, facts = format.tvCardFacts(card, expanded: true)
+        if kind != nil || facts != nil {
+            HStack(spacing: 18) {
+                if let kind { LiveTVKindLabel(kind: kind).layoutPriority(1) }
+                if let facts { Text(verbatim: facts) }
+            }
+            .lineLimit(1)
+        }
     }
 }
 #endif

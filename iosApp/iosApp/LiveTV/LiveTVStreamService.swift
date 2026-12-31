@@ -4,6 +4,25 @@ struct LiveTVStreamSession: Decodable, Sendable {
     struct Inventory: Decodable, Sendable {
         let captions: [String]
     }
+    /// What the source sends, once the session is ready.
+    struct Playback: Decodable, Sendable {
+        struct Source: Decodable, Sendable {
+            /// `hdr10` or `hlg`; nil for SDR.
+            var dynamicRange: String?
+            var frameRate: Double?
+            var interlaced: Bool?
+
+            /// How often a TV shows a picture of this source, `smooth` with one
+            /// for each field. Twice as often shows 25 and 30 a second as well,
+            /// and keeps the app's own movement smooth.
+            func screenRate(smooth: Bool) -> Double? {
+                guard var rate = frameRate, rate > 0 else { return nil }
+                if interlaced == true, smooth { rate *= 2 }
+                return (24.5...30.5).contains(rate) ? rate * 2 : rate
+            }
+        }
+        var source: Source?
+    }
     /// What a start was refused for after it was answered `starting`: the
     /// problem its request would have been answered with.
     struct Refusal: Decodable, Sendable {
@@ -17,19 +36,26 @@ struct LiveTVStreamSession: Decodable, Sendable {
     let heartbeatIntervalSeconds: Int
     let timeshiftWindowSeconds: Int
     var masterUrl: String?
+    /// What the session was given, once it is ready: `hls`, or `direct` with
+    /// `streamUrl` in place of `masterUrl`. Older servers leave it out.
+    var delivery: String?
+    var streamUrl: String?
     var endReason: String?
     var refusal: Refusal?
     var inventory: Inventory?
+    var playback: Playback?
 
     /// The server closes the session of a pause that lasts longer: than the
     /// channel keeps, or than half an hour where it keeps nothing.
     var pauseLimit: TimeInterval { timeshiftWindowSeconds > 0 ? TimeInterval(timeshiftWindowSeconds) : 30 * 60 }
 
-    /// Delivery has its own grant. Only pass the server's master path to AVPlayer.
+    var isDirect: Bool { delivery == "direct" }
+
+    /// Delivery has its own grant. Only pass the server's own path to a player.
     /// The path is rooted at the server, which may itself be saved with a path.
-    func playlist(on server: String) throws -> URL {
-        guard let path = masterUrl, path.hasPrefix("/api/v2/tv/live/s/"),
-              path.hasSuffix("/master.m3u8"), !path.contains(".."),
+    func media(on server: String) throws -> URL {
+        guard let path = isDirect ? streamUrl : masterUrl, path.hasPrefix("/api/v2/tv/live/s/"),
+              path.hasSuffix(isDirect ? "/stream.ts" : "/master.m3u8"), !path.contains(".."),
               var origin = URLComponents(string: server), origin.host != nil,
               ["http", "https"].contains(origin.scheme) else { throw URLError(.badURL) }
         origin.user = nil
@@ -89,11 +115,16 @@ struct LiveTVStreamService {
     let server: String
     /// The same attempt sent again answers the session it made, if any, and
     /// takes no second stream.
-    var start: (_ channel: String, _ replacing: String?, _ attempt: String) async throws -> LiveTVStreamSession
+    var start: (_ channel: String, _ replacing: String?, _ attempt: String, _ forms: LiveTVForms) async throws -> LiveTVStreamSession
     var read: (_ id: String) async throws -> LiveTVStreamSession
     var heartbeat: (_ id: String, _ beat: LiveTVHeartbeat) async throws -> LiveTVStreamSession
     var stop: (_ id: String) async throws -> Void
+    /// As `stop`, for a viewer who goes to another channel: the server closes
+    /// the old one's connection at once and keeps it for nobody.
+    var release: ((_ id: String) async throws -> Void)?
     var reportsStalls: @MainActor () -> Bool = { false }
+    /// `lastResort`: the server has the channel in no other form.
+    var forms: @MainActor (_ lastResort: Bool) -> LiveTVForms = { _ in LiveTVForms() }
 
     /// Names this app's one live player, so that a new start cancels the
     /// unfinished one before it.
@@ -111,11 +142,20 @@ struct LiveTVStreamService {
             login = await api.tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: owner) ?? login
             return try HTTPClient.makeJSONDecoder().decode(LiveTVStreamSession.self, from: response.data)
         }
-        return Self(server: owner.account.serverURL, start: { channel, replacing, attempt in
+        func end(_ id: String, query: [String: String] = [:]) async throws {
+            let path = "/api/v2/tv/sessions/\(try api.catalogPathSegment(id))"
+            do {
+                _ = try await api.ownedRequest(method: "DELETE", path: path, query: query, auth: owner)
+            } catch {
+                guard await api.wasReplaced(owner, after: error) else { throw error }
+                try await api.http.finishOutgoing(method: "DELETE", path: path, auth: login)
+            }
+        }
+        return Self(server: owner.account.serverURL, start: { channel, replacing, attempt, forms in
             // No rewind length is asked for: the server gives all it allows.
             var payload: [String: Any] = [
                 "installation_id": installation, "player_instance_id": playerInstanceID,
-                "attempt_id": attempt, "client_capabilities": [String: String]()
+                "attempt_id": attempt, "client_capabilities": forms.capabilities
             ]
             payload["replace_session_id"] = replacing
             return try await session(
@@ -127,14 +167,7 @@ struct LiveTVStreamService {
         }, heartbeat: { id, beat in
             try await session("POST", "sessions/\(try api.catalogPathSegment(id))/heartbeat",
                               body: JSONEncoder().encode(beat))
-        }, stop: { id in
-            let path = "/api/v2/tv/sessions/\(try api.catalogPathSegment(id))"
-            do {
-                _ = try await api.ownedRequest(method: "DELETE", path: path, auth: owner)
-            } catch {
-                guard await api.wasReplaced(owner, after: error) else { throw error }
-                try await api.http.finishOutgoing(method: "DELETE", path: path, auth: login)
-            }
-        }, reportsStalls: { LiveTVFeatureStore.shared.reportsStalls })
+        }, stop: { try await end($0) }, release: { try await end($0, query: ["release": "true"]) },
+           reportsStalls: { LiveTVFeatureStore.shared.reportsStalls }, forms: LiveTVForms.now(lastResort:))
     }
 }

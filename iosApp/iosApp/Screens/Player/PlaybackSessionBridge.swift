@@ -605,6 +605,17 @@ actor PlaybackSessionBridge {
         var rawPlan: Data?
     }
 
+    /// Takes over the quality pair of a new connection without a replan,
+    /// because the original that `planId` plays fits it. Later replans of the
+    /// session, such as a track change, then ask within the new limits.
+    func adoptQualityAxes(_ axes: AppleQualityAxes, forPlan planId: String) {
+        guard activeProtocolV3?.plan.planId == planId else { return }
+        let selection = ApplePlaybackQuality.protocolV3Selection(axes: axes)
+        activeProtocolV3?.clientQualityId = selection.clientQualityId
+        activeProtocolV3?.usesServerQualityPreference = selection.isServerOwned
+        activeProtocolV3?.bandwidthCapKbps = selection.bandwidthCapKbps
+    }
+
     private struct ProtocolV3AttemptIdentity: Equatable {
         let playbackAttemptId: String
         let planAttemptId: String

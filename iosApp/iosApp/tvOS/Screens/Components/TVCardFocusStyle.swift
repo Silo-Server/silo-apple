@@ -91,20 +91,33 @@ private struct TVCardOutlineButtonStyleBody: View {
 
     @Environment(\.isFocused) private var hasFocus
     @Environment(\.isTVMenuOpen) private var isMenuOpen
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var isFocused: Bool { hasFocus || isMenuOpen }
 
     var body: some View {
         configuration.label
-            .tvFocusRing(isFocused: isFocused, cornerRadius: cornerRadius)
-            .tvCardLift(isFocused: isFocused, isPressed: configuration.isPressed, cornerRadius: cornerRadius)
+            .modifier(TVCardOutlineModifier(
+                isFocused: hasFocus || isMenuOpen, isPressed: configuration.isPressed, cornerRadius: cornerRadius
+            ))
             .focusEffectDisabled()
+    }
+}
+
+/// What `TVCardOutlineButtonStyle` draws, for cards that aren't buttons.
+struct TVCardOutlineModifier: ViewModifier {
+    let isFocused: Bool
+    let isPressed: Bool
+    var cornerRadius: CGFloat = SiloTheme.cornerRadius
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .tvFocusRing(isFocused: isFocused, cornerRadius: cornerRadius)
+            .tvCardLift(isFocused: isFocused, isPressed: isPressed, cornerRadius: cornerRadius)
             .animation(
                 reduceMotion ? nil : .easeOut(duration: SiloTheme.fastDuration),
                 value: isFocused
             )
-            .animation(.easeOut(duration: SiloTheme.fastDuration), value: configuration.isPressed)
+            .animation(.easeOut(duration: SiloTheme.fastDuration), value: isPressed)
     }
 }
 
