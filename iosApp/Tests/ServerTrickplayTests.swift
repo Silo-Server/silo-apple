@@ -132,6 +132,74 @@ final class ServerTrickplaySheetsTests: XCTestCase {
     }
     #endif
 
+    /// The server's sheets are exact, the engine's keyframe is up to a minute
+    /// off: it shows only until the sheet is there.
+    @MainActor
+    func testTheEnginesKeyframeStandsInOnlyUntilTheSheetArrives() async throws {
+        let engine = FakeScrubPreviewEngine()
+        engine.keyframe = { _ in FakeScrubPreviewEngine.image(width: 7) }
+        let provider = AetherScrubPreviewProvider(engine: engine)
+        var shown: [Int] = []
+        provider.onPreview = { if let preview = $0 { shown.append(preview.image.width) } }
+        provider.activate(try FakeScrubPreviewEngine.film())
+
+        stub.route(StubURLProtocol.any) { _ in
+            try await Task.sleep(for: .milliseconds(1250))
+            return .init(status: 200, headers: ["Content-Type": "image/png"], body: Self.sheet)
+        }
+        provider.serverPreviews = ServerTrickplaySheets(manifest(signature: "slow")) { nil }
+        provider.request(atSourceTime: 25)
+        let replaced = await eventually { shown.count == 2 }
+        XCTAssertTrue(replaced)
+        XCTAssertEqual(shown, [7, 20])
+
+        provider.request(atSourceTime: 26)
+        let answered = await eventually { shown.count == 3 }
+        XCTAssertTrue(answered)
+        XCTAssertEqual(shown.last, 20)
+        XCTAssertEqual(engine.keyframesAsked.count, 1, "a sheet at hand answers alone")
+    }
+
+    /// The engine holds one keyframe, from 1:00, and answers only 1:30.
+    @MainActor
+    func testAStillComesDownWhereNothingAnswersFarFromIt() async throws {
+        let engine = FakeScrubPreviewEngine()
+        engine.keyframe = { $0 == 90 ? FakeScrubPreviewEngine.image(width: 7) : nil }
+        engine.keyframeTime = { _ in 60 }
+        let provider = AetherScrubPreviewProvider(engine: engine)
+        provider.activate(try FakeScrubPreviewEngine.film())
+        var published: [Int?] = []
+        provider.onPreview = { published.append($0?.image.width) }
+
+        provider.request(atSourceTime: 90)
+        var isDone = await eventually { published == [7] }
+        XCTAssertTrue(isDone)
+
+        // The second lookup starts only once the first one is dealt with.
+        for target in [115.0, 118] {
+            provider.request(atSourceTime: target)
+            isDone = await eventually { engine.keyframesAsked.last == target }
+            XCTAssertTrue(isDone)
+        }
+        XCTAssertEqual(published, [7], "55 s from the still")
+
+        provider.request(atSourceTime: 130)
+        isDone = await eventually { published == [7, nil] }
+        XCTAssertTrue(isDone, "70 s from the still, 40 s from the target it was shown for")
+
+        provider.request(atSourceTime: 90)
+        isDone = await eventually { published == [7, nil, 7] }
+        XCTAssertTrue(isDone)
+        stub.route(StubURLProtocol.any) { _ in
+            try await Task.sleep(for: .milliseconds(1250))
+            return .init(status: 200, headers: ["Content-Type": "image/png"], body: Self.sheet)
+        }
+        provider.serverPreviews = ServerTrickplaySheets(manifest(signature: "slow")) { nil }
+        provider.request(atSourceTime: 1_740)
+        isDone = await eventually { published == [7, nil, 7, nil, 20] }
+        XCTAssertTrue(isDone, "a sheet that arrives after the still came down")
+    }
+
     func testAFailingSheetIsNotRequestedForEveryScrub() async {
         stub.route(StubURLProtocol.any) { _ in .status(500) }
         let sheets = ServerTrickplaySheets(manifest(signature: "a")) { nil }

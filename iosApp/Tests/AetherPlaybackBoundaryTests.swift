@@ -909,6 +909,98 @@ final class AetherPlaybackBoundaryTests: XCTestCase {
         }
     }
 
+    /// A long pause on a full buffer can cost a progressive remux its place,
+    /// so Automatic sets no limit on it.
+    func testAutomaticBufferLimitLeavesAProgressiveRemuxReading() throws {
+        let automatic = BufferAheadMode.automaticForwardBufferSegments
+        for (delivery, requested, expected) in [
+            (PlaybackProtocolV3.PlanDelivery.originalHTTP, automatic, automatic),
+            (PlaybackProtocolV3.PlanDelivery.remuxProgressive, automatic, Int.max),
+            // A chosen depth stays what the viewer chose, and Automatic with
+            // Seek Cache off stays at the Minimal window.
+            (PlaybackProtocolV3.PlanDelivery.remuxProgressive, 10, 10),
+            (PlaybackProtocolV3.PlanDelivery.remuxProgressive, 4, 4),
+        ] {
+            var object = try PlaybackV3FixtureTestSupport.v2DecisionObject(bundleClass: Self.self)
+            var planObject = try XCTUnwrap(object["playback_plan"] as? [String: Any])
+            planObject["delivery"] = delivery
+            object["playback_plan"] = planObject
+            guard case .playable(let plan, let sessionID) = try PlaybackV3FixtureTestSupport.v2Decision(object)
+                .validatedForApple() else { return XCTFail("Expected a playable fixture") }
+            let spec = try AetherLoadSpec(
+                validating: plan,
+                sessionID: sessionID,
+                matchContentEnabled: false,
+                sourceURLOverride: URL(string: "https://dev.example.test/api/v2/stream/session"),
+                requestHeaders: ["Authorization": "Bearer test"],
+                forwardBufferSegments: requested,
+                panelIsInHDRMode: false
+            )
+            XCTAssertEqual(spec.options.forwardBufferSegments, expected, "\(delivery) \(requested)")
+        }
+    }
+
+    /// Shows and ordinary films play from memory on Apple TV; what a skip of
+    /// 30 seconds would leave plays from storage, unless a developer asks.
+    func testFilmsThatFitPlayFromMemory() {
+        typealias Policy = MemoryBufferPolicy
+        let automatic = BufferAheadMode.automaticForwardBufferSegments
+        let small = Policy.tier(isConstrainedDevice: true), large = Policy.tier(isConstrainedDevice: false)
+        for (kbps, tier, segments, bigFilms, fits) in [
+            (8_000, small, automatic, false, true), (13_000, small, automatic, false, true),
+            (13_001, small, automatic, false, false), (17_500, large, automatic, false, true),
+            (17_501, large, automatic, false, false), (73_000, small, automatic, true, true),
+            // An unknown bitrate, and a depth the viewer chose or Seek Cache off.
+            (nil, large, automatic, true, false), (0, large, automatic, true, false),
+            (8_000, large, 75, true, false), (8_000, large, 4, true, false), (8_000, large, Int.max, false, false),
+        ] as [(Int?, Policy.Tier, Int, Bool, Bool)] {
+            var expected = tier.limits
+            // A developer accepts that a skip leaves the buffer.
+            if bigFilms { expected.minimumAheadSeconds = 0 }
+            XCTAssertEqual(
+                Policy.limits(kbps: kbps, forwardBufferSegments: segments, tier: tier, includesBigFilms: bigFilms),
+                fits ? expected : nil, "\(String(describing: kbps)) kbps, \(segments) segments, big films \(bigFilms)")
+        }
+        for tier in [small, large] {
+            let seconds = Double(tier.limits.aheadBytes) * 8 / Double(tier.maximumKbps * 1_000) / 1.25
+            XCTAssertGreaterThanOrEqual(seconds, 48, "a skip of 30 s, 10 s more, and the segments at both ends")
+        }
+    }
+
+    /// Not a server remux, not a scheduled channel, and not a file whose own
+    /// bitrate is higher than the plan's.
+    func testOnlyAnOriginalFileOnAppleTVPlaysFromMemory() throws {
+        typealias Delivery = PlaybackProtocolV3.PlanDelivery
+        for (delivery, isChannel, sourceKbps, fits) in [
+            (Delivery.originalHTTP, false, 8_000, true), (Delivery.originalHTTP, false, 30_000, false),
+            (Delivery.originalHTTP, true, 8_000, false), (Delivery.remuxProgressive, false, 8_000, false),
+        ] {
+            var object = try PlaybackV3FixtureTestSupport.v2DecisionObject(bundleClass: Self.self)
+            var planObject = try XCTUnwrap(object["playback_plan"] as? [String: Any])
+            var recipe = try XCTUnwrap(planObject["effective_recipe"] as? [String: Any])
+            recipe["bitrate_kbps"] = 8_000
+            planObject["effective_recipe"] = recipe
+            var source = try XCTUnwrap(planObject["source"] as? [String: Any])
+            source["bitrate_kbps"] = sourceKbps
+            planObject["source"] = source
+            planObject["delivery"] = delivery
+            object["playback_plan"] = planObject
+            guard case .playable(let plan, let sessionID) = try PlaybackV3FixtureTestSupport.v2Decision(object)
+                .validatedForApple() else { return XCTFail("Expected a playable fixture") }
+            let spec = try AetherLoadSpec(
+                validating: plan, sessionID: sessionID, matchContentEnabled: false,
+                sourceURLOverride: URL(string: "https://dev.example.test/api/v2/stream/session"),
+                requestHeaders: ["Authorization": "Bearer test"],
+                forwardBufferSegments: BufferAheadMode.automaticForwardBufferSegments, isLiveChannel: isChannel,
+                panelIsInHDRMode: false)
+            #if os(tvOS)
+            XCTAssertEqual(spec.options.segmentMemoryLimits != nil, fits, "\(delivery) channel=\(isChannel) \(sourceKbps) kbps")
+            #else
+            XCTAssertNil(spec.options.segmentMemoryLimits, delivery)
+            #endif
+        }
+    }
+
     func testServerSubtitleArtifactsReachLoadSpecThroughProductionResolver() throws {
         let object = try PlaybackV3FixtureTestSupport.v2DecisionObject(bundleClass: Self.self)
         let originalPlan = try XCTUnwrap(object["playback_plan"] as? [String: Any])
