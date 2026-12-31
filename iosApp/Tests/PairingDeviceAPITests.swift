@@ -48,6 +48,24 @@ final class PairingDeviceAPITests: XCTestCase {
         XCTAssertEqual(try json(requests[1])["device_code"] as? String, "dev-1")
     }
 
+    /// What the app's own session does with a code when the server answers
+    /// with a redirect onto plain HTTP: it goes nowhere else.
+    func testACodeDoesNotFollowARedirectToPlainHTTP() async throws {
+        let plain = try XCTUnwrap(URL(string: "http://pair.example/elsewhere"))
+        stub.route({ $0.url == plain }) { _ in .status(200) }
+        stub.route(StubURLProtocol.any) { _ in .init(status: 307, redirect: plain) }
+        let configuration = URLSessionConfiguration.ephemeral
+        // The stub never finishes a redirect the session refuses.
+        configuration.timeoutIntervalForRequest = 3
+        stub.install(into: configuration)
+        let session = URLSession(configuration: configuration, delegate: PairingDeviceAPI().session.delegate, delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+
+        try? await PairingDeviceAPI(session: session).verifySecondFactor(
+            serverURL: server, bearer: "acc", answer: SecondFactorAnswer(method: .totp, code: "123456"))
+        XCTAssertEqual(stub.requests.map { $0.url?.scheme }, ["https"])
+    }
+
     func testStartRequiresCreated() async {
         stub.route(StubURLProtocol.any) { _ in .json(Self.start, status: 200) }
         do {

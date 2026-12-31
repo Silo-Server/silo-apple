@@ -58,9 +58,15 @@ extension PairingDeviceAuthorizing {
 struct PairingDeviceAPI: PairingDeviceAuthorizing {
     enum APIError: Error { case badURL }
 
-    private let session: URLSession
+    /// One session for every caller. It keeps bearers, codes and tokens off a
+    /// redirect from HTTPS to plain HTTP.
+    static let guardedSession = URLSession(
+        configuration: .default, delegate: InsecureRedirectRefusingDelegate.shared, delegateQueue: nil
+    )
 
-    init(session: URLSession = .shared) {
+    let session: URLSession
+
+    init(session: URLSession = Self.guardedSession) {
         self.session = session
     }
 
