@@ -40,8 +40,11 @@ final class ProfilePrefsEditor {
     private(set) var offersSubtitleFallbackLanguage = false
     /// With subtitles off, no language chooses a track, and without a preferred
     /// one the fallback does nothing. The screens disable what isn't used; it
-    /// still shows the stored value.
-    var usesSubtitleLanguage: Bool { subtitleMode != SubtitleMode.off.rawValue }
+    /// still shows the stored value. The profile's own Off doesn't count until a
+    /// read has said which behavior applies.
+    var usesSubtitleLanguage: Bool {
+        subtitleMode != SubtitleMode.off.rawValue || resolvedSources[ProfileSettingKeys.subtitleMode] == nil
+    }
     var usesSubtitleFallbackLanguage: Bool {
         usesSubtitleLanguage && subtitleLanguage != PlaybackPrefSentinel.none
     }
@@ -254,6 +257,7 @@ final class ProfilePrefsEditor {
         let owner = requestIdentity()
         if boundProfileId != next || boundOwner != owner {
             metadataError = nil
+            resolvedSources = [:]
             // `seed(from:)` can't replace it: the profile doesn't carry it.
             subtitleFallbackLanguage = PlaybackPrefSentinel.none
             serverValues.subtitleFallbackLanguage = nil
@@ -474,10 +478,12 @@ final class ProfilePrefsEditor {
     /// screen opens on the profile's own values rather than on contract
     /// defaults that visibly correct themselves a moment later. The effective
     /// read overwrites this, and is the authority — it is the only source that
-    /// accounts for library, series and device overrides. Like a read, this
-    /// only paints; it never sends.
+    /// accounts for library, series and device overrides, so once one has
+    /// answered for this profile, seeding leaves its values alone. Like a read,
+    /// this only paints; it never sends.
     @MainActor
     func seed(from profile: UserProfile?) {
+        guard resolvedSources.isEmpty else { return }
         let language = profile?.subtitleLanguage ?? ""
         let mode = profile?.subtitleMode ?? ""
         let metadata = profile?.preferredMetadataLanguage ?? ""

@@ -1639,7 +1639,22 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
             }
         }
         let editor = ProfilePrefsEditor(writer: Self.writer(transport))
-        XCTAssertTrue(editor.usesSubtitleLanguage, "a behavior that wasn't read disables nothing")
+        // The profile says Off, but which behavior applies can't be read.
+        let off = UserProfile(id: "p", name: "P", avatarEmoji: nil, hasPin: false, isChild: false,
+                              subtitleLanguage: "nl", subtitleMode: "off")
+        editor.seed(from: off)
+        transport.failReadsWith = .transport(description: "offline")
+        await editor.load()
+        XCTAssertEqual(editor.subtitleMode, "off")
+        XCTAssertTrue(editor.usesSubtitleLanguage)
+
+        // Another scope says Auto, and seeding again doesn't hide that.
+        transport.failReadsWith = nil
+        transport.effective = rows(mode: "auto")
+        await editor.load()
+        editor.seed(from: off)
+        XCTAssertEqual(editor.subtitleMode, "auto")
+        XCTAssertTrue(editor.usesSubtitleLanguage)
 
         transport.effective = rows(mode: "off")
         await editor.load()
