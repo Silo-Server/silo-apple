@@ -167,6 +167,11 @@ struct LiveTVChannelBrowser: View {
         }
     }
 
+    private struct Listed: Equatable {
+        let ids: [String]?
+        let isChecking: Bool
+    }
+
     private enum Pane: Equatable { case channels, kinds, groups, collections, schedule(LiveTVOnNowItem) }
     private enum Place: Hashable {
         /// The channels. Which of them has focus is their own business.
@@ -256,8 +261,11 @@ struct LiveTVChannelBrowser: View {
             }
             preparedPagedList = paged
         }
-        .onChange(of: items?.map(\.id), initial: true) { _, ids in
-            checkScope(ids)
+        // One change for both, or an answer that also ends the check counts twice.
+        .onChange(of: Listed(ids: items?.map(\.id), isChecking: store.isCheckingPrograms), initial: true) { _, now in
+            checkScope(now.ids)
+        }
+        .onChange(of: items?.map(\.id), initial: true) { _, _ in
             guard lineup.isReplaced else { return }
             lineup.isReplaced = false
             // Focus goes to what is in the column now. On the edge of the side
@@ -266,7 +274,6 @@ struct LiveTVChannelBrowser: View {
             // The edge was drawn closed for this, and has to be drawn again.
             replacements += 1
         }
-        .onChange(of: store.isCheckingPrograms) { _, _ in checkScope(items?.map(\.id)) }
         .onAppear {
             store.noteKindList(.player, onScreen: true)
         }
@@ -952,6 +959,10 @@ struct LiveTVChannelBrowser: View {
         return (known.upcoming ?? [known.next].compactMap { $0 }).map(\.program)
     }
 
+    private func watch(_ item: LiveTVOnNowItem) {
+        if item.id == channelID { close?() } else { select(item.channel) }
+    }
+
     /// One that starts leaves the list, unless it has focus: tvOS could take
     /// focus out of the schedule then.
     private func laterPrograms(_ item: LiveTVOnNowItem, at now: Date) -> [LiveTVProgram] {
@@ -990,15 +1001,13 @@ struct LiveTVChannelBrowser: View {
                         programRow(
                             nowKey, time: Text(.tvGuideOnNow), title: card.playerTitle(format),
                             trailing: card.end.map { Text(.tvProgressTimeLeft(format.duration(minutes: liveTVMinutesLeft(until: $0, at: now)))) }
-                        ) {
-                            if item.id == channelID { close?() } else { select(item.channel) }
-                        }
+                        ) { watch(item) }
                         ForEach(laterPrograms(item, at: now)) { program in
                             let minutes = Int(program.endAt.timeIntervalSince(program.startAt) / 60)
                             programRow(
                                 program.id, time: Text(verbatim: format.time(program.startAt)), title: program.title,
                                 trailing: Text(verbatim: format.duration(minutes: minutes))
-                            ) {}
+                            ) { if program.startAt <= store.serverNow { watch(item) } }
                         }
                     }
                     .padding(.horizontal, 20)

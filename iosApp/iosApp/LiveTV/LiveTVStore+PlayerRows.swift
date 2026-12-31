@@ -37,7 +37,7 @@ extension LiveTVStore {
             return item
         }
         // The guide may just have read it.
-        if let item = currentItem(for: id, at: serverNow), !item.channel.isUnplayable, item.now?.program.hasListing == true {
+        if let item = currentItem(for: id, at: serverNow, lineup: lineupRevision), !item.channel.isUnplayable, item.now?.program.hasListing == true {
             return item
         }
         // An answer from before a change of the lineup is not kept.

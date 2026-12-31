@@ -1425,10 +1425,12 @@ final class LiveTVStore {
 
     /// A station read is independent of the guide's scroll position, query
     /// and collection. A missing next slot in that answer is authoritative.
-    func currentItem(for channelId: String, at now: Date) -> LiveTVOnNowItem? {
+    /// With `lineup`, only an answer read from that lineup counts: an earlier
+    /// one can hold channels the profile has lost since.
+    func currentItem(for channelId: String, at now: Date, lineup: String? = nil) -> LiveTVOnNowItem? {
         guard refusedChannelId != channelId else { return nil }
         if let watchedItem, watchedItem.id == channelId { return watchedItem.at(now) }
-        let answers = [lineupOnNow, onNowStale ? nil : onNow].compactMap { $0 }
+        let answers = [lineupOnNow, onNowStale ? nil : onNow].compactMap { $0 }.filter { lineup == nil || $0.lineupRevision == lineup }
         for answer in answers.sorted(by: { $0.serverTime > $1.serverTime }) {
             guard let item = answer.item(for: channelId) else { continue }
             if let program = item.now?.program {

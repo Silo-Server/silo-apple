@@ -125,7 +125,7 @@ struct LiveTVTimeline: View {
             .focused(focus)
             .focusEffectDisabled()
             .onTapGesture(perform: scrubber.select)
-            .onExitCommand(perform: scrubber.scrub == nil ? nil : { scrubber.cancel() })
+            .onExitCommand(perform: scrubber.waitsForSelect ? { scrubber.cancel() } : nil)
             .background {
                 ZStack {
                     TVDirectionalPressGestureView(isActive: isFocused, onArrowTap: click, onArrowHoldBegin: scrubber.run)
