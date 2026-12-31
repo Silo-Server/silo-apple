@@ -442,9 +442,13 @@ final class LiveTVStreamPlayer {
         // a profile change while waiting must not open a stale library player.
         #if os(tvOS)
         // Before the player goes, which ends its timer.
-        let sleepSeconds = sleepTimer.remainingSeconds
+        let sleepSeconds = scheduled?.model.sleepTimer.remainingSeconds ?? 0
         #endif
         retire()
+        #if os(tvOS)
+        // It runs on meanwhile, also when another pick comes before the player.
+        keepSleepTimer(sleepSeconds)
+        #endif
         channel = next
         livePhase = .tuning
         liveStatus = .tuning
@@ -466,6 +470,7 @@ final class LiveTVStreamPlayer {
             }
             scheduled = Scheduled(model: model, session: session)
             #if os(tvOS)
+            let sleepSeconds = liveSleepTimer.remainingSeconds
             liveSleepTimer.cancel()
             keepSleepTimer(sleepSeconds)
             #endif
