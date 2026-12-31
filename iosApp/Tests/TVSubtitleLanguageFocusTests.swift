@@ -56,33 +56,8 @@ final class TVSubtitleLanguageFocusTests: XCTestCase {
     }
 
     func testFocusReturnsToBehaviorAfterTheLanguageList() async throws {
-        try XCTSkipIf(PlayerSettings.shared.subtitleMatchesSystemAppearance, "The row is off under system captions.")
-        let transport = FakeProfileSettingsTransport()
-        func serve(_ language: SettingJSONValue, _ mode: String) {
-            transport.effective = [
-                .init(key: SettingKey.playbackSubtitleLanguage.rawValue, value: language,
-                      source: .scope(.profile), scope: .profile),
-                .init(key: SettingKey.playbackSubtitleMode.rawValue, value: .string(mode),
-                      source: .scope(.profile), scope: .profile),
-            ]
-        }
-        serve(.null, "auto")
-        let prefs = ProfilePrefsEditor(writer: ProfileSettingsWriter(transport: transport))
-        await prefs.load()
-
-        let page = Page()
-        let previousKeyWindow = TVFocusSystemProbe.keyWindow
-        let root = UIHostingController(rootView: PageView(viewModel: SettingsViewModel(prefs: prefs), page: page)
-            .environment(\.locale, Locale(identifier: "en")))
-        let window = try makeTestWindow(frame: UIScreen.main.bounds)
-        window.rootViewController = root
-        window.makeKeyAndVisible()
-        defer {
-            window.isHidden = true
-            previousKeyWindow?.makeKeyAndVisible()
-        }
-        await wait { page.focus == .subtitleBehavior }
-        XCTAssertEqual(page.focus, .subtitleBehavior, "Behavior never took focus.")
+        let (transport, prefs, page, root) = try await openPage()
+        func serve(_ language: SettingJSONValue, _ mode: String) { Self.serve(language, mode, on: transport) }
 
         // Close the list without a choice.
         try await pressBehavior(showing: .optionsAuto, in: root.view)
@@ -124,6 +99,65 @@ final class TVSubtitleLanguageFocusTests: XCTestCase {
         XCTAssertTrue(prefs.lacksSubtitleLanguage)
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(page.focus, .subtitleBehavior)
+    }
+
+    /// Always on waits behind the language that is still being saved. Another
+    /// press meanwhile must not turn it into Off or open the list.
+    func testPressingAgainWhileAlwaysOnWaitsChangesNothing() async throws {
+        let (transport, prefs, page, root) = try await openPage()
+        await transport.writeGate.block(.string("nl"))
+        let language = Task { await prefs.setSubtitleLanguage("nl") }
+        await transport.writeGate.waitUntilEntered(.string("nl"))
+
+        for _ in 0..<2 {
+            try await pressBehavior(showing: .optionsAuto, in: root.view)
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        XCTAssertTrue(prefs.isSavingAlwaysOn)
+        XCTAssertNil(page.request)
+
+        Self.serve(.string("nl"), "always", on: transport)
+        await transport.writeGate.release(.string("nl"))
+        await language.value
+        XCTAssertEqual(transport.writes().map(\.value), [.string("nl")])
+        XCTAssertEqual(transport.alwaysOnLanguages(), ["nl"])
+        XCTAssertEqual(prefs.subtitleMode, "always")
+        XCTAssertFalse(prefs.isSavingAlwaysOn)
+    }
+
+    private static func serve(
+        _ language: SettingJSONValue, _ mode: String, on transport: FakeProfileSettingsTransport
+    ) {
+        transport.effective = [
+            .init(key: SettingKey.playbackSubtitleLanguage.rawValue, value: language,
+                  source: .scope(.profile), scope: .profile),
+            .init(key: SettingKey.playbackSubtitleMode.rawValue, value: .string(mode),
+                  source: .scope(.profile), scope: .profile),
+        ]
+    }
+
+    /// The settings page in Auto without a language, with focus on Behavior.
+    private func openPage() async throws -> (FakeProfileSettingsTransport, ProfilePrefsEditor, Page, UIViewController) {
+        try XCTSkipIf(PlayerSettings.shared.subtitleMatchesSystemAppearance, "The row is off under system captions.")
+        let transport = FakeProfileSettingsTransport()
+        Self.serve(.null, "auto", on: transport)
+        let prefs = ProfilePrefsEditor(writer: ProfileSettingsWriter(transport: transport))
+        await prefs.load()
+
+        let page = Page()
+        let previousKeyWindow = TVFocusSystemProbe.keyWindow
+        let root = UIHostingController(rootView: PageView(viewModel: SettingsViewModel(prefs: prefs), page: page)
+            .environment(\.locale, Locale(identifier: "en")))
+        let window = try makeTestWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        addTeardownBlock { @MainActor in
+            window.isHidden = true
+            previousKeyWindow?.makeKeyAndVisible()
+        }
+        await wait { page.focus == .subtitleBehavior }
+        XCTAssertEqual(page.focus, .subtitleBehavior, "Behavior never took focus.")
+        return (transport, prefs, page, root)
     }
 
     /// Presses the row once it shows `mode`. It acts on the mode it shows, which

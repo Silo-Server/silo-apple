@@ -1288,6 +1288,20 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         XCTAssertFalse(editor.lacksSubtitleLanguage)
     }
 
+    /// Saving a language isn't a read: the profile's other values still show.
+    func testSavingALanguageBeforeTheFirstReadKeepsTheProfilesOtherValues() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.failReadsWith = .transport(description: "offline")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.setSubtitleLanguage("nl")
+        editor.seed(from: UserProfile(
+            id: "p", name: "P", avatarEmoji: nil, hasPin: false, isChild: false,
+            subtitleLanguage: "nl", subtitleMode: "off"
+        ))
+        await editor.load()
+        XCTAssertEqual(editor.subtitleMode, "off")
+    }
+
     /// A chosen language that couldn't be saved yet isn't asked for again: it
     /// goes along with Always on.
     func testAlwaysOnTakesAHeldLanguageAlong() async throws {

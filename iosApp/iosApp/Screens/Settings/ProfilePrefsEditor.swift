@@ -58,14 +58,14 @@ final class ProfilePrefsEditor {
     /// whose value the user cannot explain.
     private(set) var resolvedSources: [SettingKey: SettingSource] = [:]
 
-    /// Whether a read has said which subtitle language applies here, an
-    /// inherited one included.
-    private var knowsSubtitleLanguage: Bool { resolvedSources[ProfileSettingKeys.subtitleLanguage] != nil }
+    /// Whether a read has said which values apply to this profile, inherited
+    /// ones included.
+    private var hasEffectiveValues = false
 
     /// No language to choose subtitles by, so only forced ones can appear. A
     /// language not saved yet doesn't count: nothing plays by it.
     var lacksSubtitleLanguage: Bool {
-        knowsSubtitleLanguage && serverValues.subtitleLanguage == PlaybackPrefSentinel.none
+        hasEffectiveValues && serverValues.subtitleLanguage == PlaybackPrefSentinel.none
     }
 
     /// User-facing explanation when a narrower subtitle scope wins over the
@@ -202,6 +202,9 @@ final class ProfilePrefsEditor {
     /// Always on and the language chosen for it, waiting to be sent together.
     private var pendingAlwaysOn: (language: String, profileId: String?, owner: HTTPRequestIdentity?)?
     private var isSendingAlwaysOn = false
+    /// The pair can wait behind another save, so ``setAlwaysOn(language:)``
+    /// may return before it is sent.
+    var isSavingAlwaysOn: Bool { pendingAlwaysOn != nil || isSendingAlwaysOn }
     /// Counts the modes the user chose. Unlike ``editGenerations``, a write
     /// that lands doesn't count.
     private var modeChoices = 0
@@ -252,6 +255,7 @@ final class ProfilePrefsEditor {
         if boundProfileId != next || boundOwner != owner {
             metadataError = nil
             resolvedSources = [:]
+            hasEffectiveValues = false
         }
         boundProfileId = next
         boundOwner = owner
@@ -269,6 +273,7 @@ final class ProfilePrefsEditor {
             apply(preferences, editedSince: generations)
             showHeldValues()
             resolvedSources = byKey.compactMapValues { $0.source }
+            hasEffectiveValues = true
             adoptLanguageSuggestions(from: byKey)
         } catch SettingsAPIError.serverUpgradeRequired {
             serverUpgradeRequired = true
@@ -452,7 +457,7 @@ final class ProfilePrefsEditor {
     /// Like a read, this only paints; it never sends.
     @MainActor
     func seed(from profile: UserProfile?) {
-        guard !knowsSubtitleLanguage else { return }
+        guard !hasEffectiveValues else { return }
         let language = profile?.subtitleLanguage ?? ""
         let mode = profile?.subtitleMode ?? ""
         let metadata = profile?.preferredMetadataLanguage ?? ""
@@ -492,12 +497,12 @@ final class ProfilePrefsEditor {
             await setSubtitleMode(mode.rawValue)
             return false
         }
-        if !knowsSubtitleLanguage {
+        if !hasEffectiveValues {
             let choices = modeChoices
             await load()
             // A mode chosen during the read is newer than this one.
             guard modeChoices == choices else { return false }
-            guard knowsSubtitleLanguage else {
+            guard hasEffectiveValues else {
                 if !serverUpgradeRequired { saveState = Self.saveState(for: SettingsAPIError.transport(description: "")) }
                 return false
             }
@@ -940,6 +945,7 @@ final class ProfilePrefsEditor {
             let read = Self.subtitleKeys.filter { editGenerations[$0] == generations[$0] }
             apply(preferences, editedSince: generations)
             for key in read { resolvedSources[key] = byKey[key]?.source }
+            hasEffectiveValues = true
             showHeldValues()
             adoptLanguageSuggestions(from: byKey)
             return Set(read)
