@@ -345,11 +345,24 @@ final class AuthService: @unchecked Sendable {
     func login(username: String, password: String, support: SecondFactorSupport? = nil) async throws {
         try await signIn { [apiV2Client] expectedAccount in
             let url = expectedAccount.serverURL
-            let known = support?.serverURL == url ? support?.signIn : await apiV2Client.acceptsSecondFactor(serverURL: url)
-            let asksSecondFactor = known == true
-            do {
-                return try await apiV2Client.login(username: username, password: password,
+            let known = support?.serverURL == url ? support?.signIn
+                : await apiV2Client.acceptsSecondFactor(serverURL: url, timeout: APIv2Client.submitCapabilityTimeout)
+            func send(asksSecondFactor: Bool) async throws -> APIv2LoginTokens {
+                try await apiV2Client.login(username: username, password: password,
                     asksSecondFactor: asksSecondFactor, expectedAccount: expectedAccount)
+            }
+            do {
+                do {
+                    return try await send(asksSecondFactor: known == true)
+                } catch APIv2Error.problem(let problem) where known == nil && problem.identifier == "local_login_disabled" {
+                    // A server refuses an app that can't take the code in the
+                    // same words. Find out which it is before saying so.
+                    switch await apiV2Client.acceptsSecondFactor(serverURL: url) {
+                    case true?: return try await send(asksSecondFactor: true)
+                    case false?: throw APIv2Error.problem(problem)
+                    case nil: throw HTTPError.network(underlying: URLError(.cannotConnectToHost))
+                    }
+                }
             } catch APIv2Error.problem(let problem) where problem.identifier == "second_factor_required" {
                 guard let challenge = problem.secondFactor?.challenge, !challenge.isEmpty else {
                     throw APIv2Error.problem(problem)

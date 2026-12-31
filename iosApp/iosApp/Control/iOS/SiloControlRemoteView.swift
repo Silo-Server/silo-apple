@@ -278,6 +278,7 @@ struct SiloControlRemoteView: View {
                 hidesPosterSpoiler: foregroundPosterSlot?.hidesSpoiler(with: spoilers.settings) == true,
                 posterAspectRatio: foregroundPosterAspectRatio,
                 errorMessage: controller.errorMessage,
+                errorIsNote: controller.errorIsNote,
                 onCommand: { controller.send($0) },
                 onTogglePlayPause: { controller.togglePlayPauseOptimistic() },
                 skipIntervals: controller.skipIntervals,
@@ -356,7 +357,8 @@ struct SiloControlRemoteView: View {
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.siloError.opacity(0.9)))
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(controller.errorIsNote ? Color.siloSurfaceElevated : Color.siloError.opacity(0.9)))
                 Button {
                     isShowingPicker = true
                 } label: {
@@ -409,6 +411,7 @@ struct RemoteNowPlayingContent: View {
     var hidesPosterSpoiler: Bool = false
     var posterAspectRatio: CGFloat = 2.0 / 3.0
     var errorMessage: String? = nil
+    var errorIsNote = false
     let onCommand: (SiloControlCommand) -> Void
     let onTogglePlayPause: () -> Void
     /// The profile's video intervals, or 10/30 on servers without them.
@@ -1168,7 +1171,8 @@ struct RemoteNowPlayingContent: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 10)
             .padding(.horizontal, 14)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.siloError.opacity(0.9)))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(errorIsNote && message == errorMessage ? Color.siloSurfaceElevated : Color.siloError.opacity(0.9)))
     }
 }
 

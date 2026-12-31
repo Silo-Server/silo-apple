@@ -167,6 +167,8 @@ final class TVApprovalModel {
     private let watchInterval: Duration
     private let watchLimit: Int
     private var watchTask: Task<Void, Never>?
+    /// The code step on screen, which closes when the card does.
+    private var codeStep: SecondFactorStep?
     /// The bearer the review was read with. Approving with another one (it
     /// was renewed, or the saved session changed) first checks that it still
     /// signs in the account the card showed.
@@ -250,7 +252,10 @@ final class TVApprovalModel {
             }
         }
         do {
-            try await secondFactor.run(verify: { [api, server] in
+            let asking = secondFactor.reporting { [weak self] in self?.codeStep = $0 }
+            try await asking.run(for: SecondFactorGuard.subject(account: request.accountName, server: request.serverName),
+                                 until: { [weak self] in await self?.requestEnds(bearer: bearer) },
+                                 verify: { [api, server] in
                 try await api.verifySecondFactor(serverURL: server.url, bearer: bearer, answer: $0)
             }) {
                 try await api.approve(serverURL: server.url, bearer: bearer, code: code)
@@ -260,6 +265,10 @@ final class TVApprovalModel {
         } catch SecondFactorError.canceled {
             phase = .review(request)
             note = SecondFactorError.canceled.message
+        } catch SecondFactorError.superseded {
+            // Say what became of the request.
+            phase = .lookingUp
+            await lookUp()
         } catch {
             // An approval is sent once. A 404 after a successful lookup
             // means the request expired in between.
@@ -289,7 +298,22 @@ final class TVApprovalModel {
         }
     }
 
+    /// Returns once the request no longer waits for an approval.
+    private func requestEnds(bearer: String) async {
+        while !Task.isCancelled {
+            try? await Task.sleep(for: watchInterval)
+            guard !Task.isCancelled else { return }
+            do {
+                let status = try await api.lookup(serverURL: server.url, bearer: bearer, code: code).status
+                if let status, status != "pending" { return }
+            } catch APIv2Error.problem(let problem) where [404, 410].contains(problem.status) {
+                return
+            } catch {}
+        }
+    }
+
     func stop() {
+        codeStep?.leave()
         watchTask?.cancel()
         watchTask = nil
     }

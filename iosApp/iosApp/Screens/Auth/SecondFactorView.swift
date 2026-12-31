@@ -92,8 +92,21 @@ struct SecondFactorSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                MarqueeHeadline(title: AppLanguage.string(.signInTwoStepFreshTitle),
-                                lead: AppLanguage.string(.signInTwoStepFreshDescription))
+                MarqueeHeadline(title: AppLanguage.string(.signInTwoStepFreshTitle))
+                if let subject = step.subject {
+                    Text(verbatim: subject)
+                        .siloScaledFont(size: 15, weight: .semibold, relativeTo: .subheadline)
+                        .foregroundStyle(Color.siloOnSurface)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 8)
+                        .accessibilityIdentifier("secondFactor.subject")
+                }
+                Text(.signInTwoStepFreshDescription)
+                    .siloScaledFont(size: MarqueeMetrics.leadFont, relativeTo: .callout)
+                    .foregroundStyle(Color.siloOnSurface.opacity(0.62))
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
                 SecondFactorForm(step: step)
                     .padding(.top, 24)
                 Button(.commonCancel, role: .cancel) { step.leave() }

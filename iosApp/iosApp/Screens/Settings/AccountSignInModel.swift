@@ -235,7 +235,9 @@ final class AccountSignInModel {
     /// Runs `action`, asking for a code first when the server wants a recent one.
     private func afterSecondFactor<T: Sendable>(_ account: RefreshAccountIdentity,
                                                 _ action: @MainActor () async throws -> T) async throws -> T {
-        try await secondFactor.run(verify: { [api] in try await api.verifySecondFactor($0, expectedAccount: account) }, action)
+        try await secondFactor.run(for: SecondFactorGuard.subject(for: account), verify: { [api] in
+            try await api.verifySecondFactor($0, expectedAccount: account)
+        }, action)
     }
 
     func clearMessages() {

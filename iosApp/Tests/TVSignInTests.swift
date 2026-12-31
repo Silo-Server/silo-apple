@@ -580,6 +580,39 @@ final class TVSignInTests: XCTestCase {
         model.stop()
     }
 
+    /// The TV gave up while the phone asks for the code, or the card closed:
+    /// the step closes too, and nothing is approved.
+    @MainActor
+    func testCodeStepClosesWithItsRequest() async throws {
+        for closesCard in [false, true] {
+            let api = FakeTVApprovalAPI()
+            api.approveError = APIv2Error.problem(APIv2Problem(type: "problems/recent_second_factor_required", title: "t",
+                status: 403, detail: "", instance: nil, errors: nil, secondFactor: .init(challenge: nil, methods: ["totp"])))
+            api.lookups = [DeviceLookupResponse(matchCode: "w", deviceName: "TV", devicePlatform: "tvos", status: "pending")]
+            var step: SecondFactorStep?
+            let model = TVApprovalModel(server: Self.home, code: "48217730", api: api, secondFactor: SecondFactorGuard {
+                step = $0
+                return await $0.result()
+            }, watchInterval: closesCard ? .seconds(60) : .milliseconds(20))
+            await model.lookUp()
+            let approving = Task { await model.approve() }
+            await expectEventually("code step") { step != nil }
+            XCTAssertEqual(step?.subject, "laura · Home")
+            if closesCard {
+                model.stop()
+            } else {
+                api.lookups = [DeviceLookupResponse(matchCode: "w", deviceName: "TV", devicePlatform: "tvos", status: "canceled")]
+            }
+            await approving.value
+            if !closesCard {
+                guard case .canceled = model.phase else { return XCTFail("\(model.phase)") }
+                XCTAssertNil(model.note)
+            }
+            XCTAssertEqual(api.approved.count, 1)
+            XCTAssertTrue(api.verified.isEmpty)
+        }
+    }
+
     private static let home = ServerEntry(id: "home", url: "https://home.example", fetchedName: "Home", lastUsedAt: Date(), verifiedServerId: "srv-home")
 }
 

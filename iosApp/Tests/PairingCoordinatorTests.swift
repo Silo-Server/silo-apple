@@ -567,6 +567,35 @@ final class CompanionPairingCoordinatorTests: XCTestCase {
         XCTAssertEqual(api.approvedCodes, ["USER-1"])
         await coordinator.cancel()
     }
+
+    /// The TV gave up while the phone asks for the code: the step closes and
+    /// nothing is approved.
+    func testCodeStepClosesWhenTheTVLeaves() async {
+        let channel = FakePairingChannel()
+        let api = FakePairingAPI()
+        api.approveError = APIv2Error.problem(APIv2Problem(type: "problems/recent_second_factor_required", title: "t",
+            status: 403, detail: "", instance: nil, errors: nil, secondFactor: .init(challenge: nil, methods: ["totp"])))
+        var step: SecondFactorStep?
+        let coordinator = makeCoordinator(channel: channel, api: api, servers: [entry("a", name: "Home")],
+            secondFactor: SecondFactorGuard {
+                step = $0
+                return await $0.result()
+            })
+        guard let home = await pushSavedAccounts(channel, coordinator) else { return }
+        channel.deliver(.deviceStarted(serverURL: home.url, userCode: "USER-1", matchCode: "ABCD"))
+        await expectEventually("confirm prompt") {
+            if case .confirmMatch = coordinator.state { return true }
+            return false
+        }
+        let confirming = Task { await coordinator.confirmMatch() }
+        await expectEventually("code step") { step != nil }
+        XCTAssertEqual(step?.subject, "laura · Home")
+        channel.deliver(.cancel(reason: "user_cancelled"))
+        await confirming.value
+        guard case .error = coordinator.state else { return XCTFail("\(coordinator.state)") }
+        XCTAssertTrue(api.verified.isEmpty)
+        XCTAssertTrue(api.approvedCodes.isEmpty)
+    }
 }
 
 // MARK: - Receiver
@@ -1636,12 +1665,13 @@ final class CompanionMultiAccountTests: XCTestCase {
         accounts: [String: [CompanionAccountOption]],
         isRoku: Bool = false,
         acceptsSeveralAccounts: Bool = true,
-        accountLimit: Int? = nil
+        accountLimit: Int? = nil,
+        secondFactor: SecondFactorGuard = SecondFactorGuard { _ in .left }
     ) -> CompanionPairingCoordinator {
         let coordinator = CompanionPairingCoordinator(
             channel: channel, stream: channel.stream, tvName: "Living Room",
             isRoku: isRoku, acceptsSeveralAccounts: acceptsSeveralAccounts, accountLimit: accountLimit,
-            api: api, deviceModel: "iPhone",
+            api: api, secondFactor: secondFactor, deviceModel: "iPhone",
             availableServers: { servers },
             accessToken: { _ in XCTFail("every target names its account"); return .token("token") },
             serverEndpoints: { _, _ in nil },
@@ -1764,6 +1794,51 @@ final class CompanionMultiAccountTests: XCTestCase {
             return false
         }
         XCTAssertEqual(channel.lastSent, .done)
+    }
+
+    /// Closing the code step of an account approved without a comparison is no
+    /// failure: its comparison appears with the note, and it can still go on.
+    func testClosingTheCodeStepOfATrustedRequestIsNoFailure() async {
+        let channel = FakePairingChannel()
+        let api = FakePairingAPI()
+        api.lookupBindings = ["B1", "B1"]
+        var enters = false
+        let coordinator = makeCoordinator(channel: channel, api: api, servers: [home, lake], accounts: [
+            "a": [option(home, "alex", "alex", inUse: true)],
+            "c": [option(lake, "alex-c", "alex", inUse: true)],
+        ], secondFactor: SecondFactorGuard { step in
+            XCTAssertEqual(step.subject, "alex · Lake")
+            if enters { step.enter("123456"); step.submit() } else { step.leave() }
+            return await step.result()
+        })
+        await openChooser(channel, coordinator)
+        await coordinator.pushSelected([CompanionAccountChoice(serverId: "a", localAccountId: "alex"),
+                                        CompanionAccountChoice(serverId: "c", localAccountId: "alex-c")])
+        await waitForPush(1, channel)
+        channel.deliver(.deviceStarted(serverURL: home.url, userCode: "USER-1", matchCode: "ABCD"))
+        await waitForConfirm(coordinator)
+        await coordinator.confirmMatch()
+        channel.deliver(.serverResult(serverURL: home.url, status: .signedIn, error: nil))
+
+        await waitForPush(2, channel)
+        api.approveError = APIv2Error.problem(APIv2Problem(type: "problems/recent_second_factor_required", title: "t",
+            status: 403, detail: "", instance: nil, errors: nil, secondFactor: .init(challenge: nil, methods: ["totp"])))
+        channel.deliver(.deviceStarted(serverURL: lake.url, userCode: "USER-2", matchCode: "ABCD"))
+        await expectEventually("comparison with the note") {
+            coordinator.state == .confirmMatch(tvName: "Living Room", serverName: "Lake",
+                                               serverHost: TVSignInPresentation.host(of: self.lake.url),
+                                               accountName: "alex", code: "USER-2", matchWords: "ABCD", step: "2 of 2")
+        }
+        XCTAssertEqual(coordinator.note, "Nothing was changed, because no code was entered.")
+        XCTAssertEqual(api.approvedCodes, ["USER-1"])
+
+        enters = true
+        await coordinator.confirmMatch()
+        XCTAssertEqual(api.approvedCodes, ["USER-1", "USER-2"])
+        channel.deliver(.serverResult(serverURL: lake.url, status: .signedIn, error: nil))
+        await expectEventually("summary") {
+            coordinator.state == .finished(signedIn: ["Home — alex", "Lake — alex"], failed: [])
+        }
     }
 
     /// A first server without binding gives nothing to trust: the next

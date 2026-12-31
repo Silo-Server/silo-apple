@@ -45,8 +45,14 @@ final class SiloControlClient {
     /// the target item (or reports an error / cancels). Keeps the remote and
     /// mini-bar responsive while connect, profile handoff, and initial stream
     /// loading are in flight.
-    private(set) var pendingLaunch: SiloControlPendingLaunch?
-    var errorMessage: String?
+    private(set) var pendingLaunch: SiloControlPendingLaunch? {
+        didSet { if pendingLaunch?.id != oldValue?.id { codeStep?.leave() } }
+    }
+    /// The code step a launch waits for, which closes when that launch ends.
+    @ObservationIgnored private var codeStep: SecondFactorStep?
+    var errorMessage: String? { didSet { errorIsNote = false } }
+    /// `errorMessage` says what the person chose, not that something failed.
+    private(set) var errorIsNote = false
     var isShowingRemoteControl = false
     /// A launch waiting for the user to agree to replace another profile's
     /// title on the TV.
@@ -184,6 +190,8 @@ final class SiloControlClient {
     /// How long a launch waits for each of the TV's handoff replies. Identity
     /// probing on the TV can precede its challenge.
     private static let handoffReplyWait: Duration = .seconds(30)
+    /// The TV's request has expired on the server by then.
+    private static let codeStepLimit: Duration = .seconds(900)
     private static let persistedTargetKey = "silocontrol.lastTarget"
     /// Reconnect reason for a dropped connection. Stays English: it is
     /// logged and compared; the remote shows `castRemoteErrorLostTv`.
@@ -720,6 +728,7 @@ final class SiloControlClient {
             isConnecting = false
             clearPendingLaunch(matching: launchId)
             errorMessage = refusal.message
+            errorIsNote = refusal == .canceled
             errorUntil = .now + .seconds(3)
         } catch SiloControlHandoffError.cancelled(let message)
                     where handshake.tvSupports(SiloControlFeature.multiController) {
@@ -863,12 +872,23 @@ final class SiloControlClient {
             }
 
             try requirePendingLaunch()
-            try await SecondFactorGuard.live.run(verify: {
-                try await api.verifySecondFactor($0, expectedAccount: auth.account)
-            }) {
+            do {
+                let asking = SecondFactorGuard.live.reporting { [weak self] in self?.codeStep = $0 }
+                try await asking.run(for: SecondFactorGuard.subject(for: auth.account), until: {
+                    await handshake.offerEnds(requestId, within: Self.codeStepLimit)
+                }, verify: {
+                    try await api.verifySecondFactor($0, expectedAccount: auth.account)
+                }) {
+                    try requirePendingLaunch()
+                    try handshake.requireOpenOffer(requestId)
+                    try await api.decideDeviceLogin(code: challenge.userCode, approveHandoff: true, identity: identity,
+                        expectedAccount: auth.account, expectedAuth: auth)
+                }
+            } catch SecondFactorError.superseded {
+                // Say what the TV said, if it did.
                 try requirePendingLaunch()
-                try await api.decideDeviceLogin(code: challenge.userCode, approveHandoff: true, identity: identity,
-                    expectedAccount: auth.account, expectedAuth: auth)
+                try handshake.requireOpenOffer(requestId)
+                throw SiloControlHandoffError.timedOut
             }
 
             try requirePendingLaunch()

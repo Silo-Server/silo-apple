@@ -79,6 +79,8 @@ enum SecondFactorError: Error, Equatable {
     case unreachable
     /// The person closed the step without a code.
     case canceled
+    /// What the step was for ended while it was open.
+    case superseded
 
     /// The error a refused answer means, from the server's response.
     static func refusal(status: Int, data: Data, retryAfter: String?) -> Error {

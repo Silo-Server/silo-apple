@@ -394,11 +394,23 @@ final class CompanionPairingCoordinator {
                 return
             }
             pendingUserCode = userCode
+            let shown = ServerIdentity.usable(lookup.userCode) ?? userCode
+            func comparison(account: String?) -> State {
+                .confirmMatch(
+                    tvName: tvName,
+                    serverName: server.displayName,
+                    serverHost: TVSignInPresentation.host(of: server.url),
+                    accountName: account,
+                    code: shown,
+                    matchWords: isSignIn || isRoku ? nil : serverCode,
+                    step: stepLabel
+                )
+            }
             switch PairingApprovalDecision.decide(trusted: trustedBinding, lookupBinding: lookup.binding) {
             case .approve:
                 // Started by the TV holding the session secret the person
                 // already vouched for; the server only mints tokens to it.
-                await approveCurrent(target)
+                await approveCurrent(target, comparison: comparison(account: target.username))
             case .refuse:
                 // Another session's request spliced into this one.
                 Self.logger.error("pairing session binding mismatch; refusing approval")
@@ -411,18 +423,9 @@ final class CompanionPairingCoordinator {
                 // A sign-in TV always shows the code: only TVs that show one
                 // advertise their sign-in screen.
                 pendingTrust = trust
-                let shown = ServerIdentity.usable(lookup.userCode) ?? userCode
                 let account = await accountName(server, token) ?? target.username
                 guard !concluded, queue.first == target else { return }
-                state = .confirmMatch(
-                    tvName: tvName,
-                    serverName: server.displayName,
-                    serverHost: TVSignInPresentation.host(of: server.url),
-                    accountName: account,
-                    code: shown,
-                    matchWords: isSignIn || isRoku ? nil : serverCode,
-                    step: stepLabel
-                )
+                state = comparison(account: account)
             }
         } catch {
             await failCurrentAndAdvance(target, code: UpdateRequirement(error) == nil ? .authFailed : .updateRequired)
@@ -563,10 +566,10 @@ final class CompanionPairingCoordinator {
         return AppLanguage.string(.companionProgressPosition(base, position, targetCount))
     }
 
-    /// `comparison` is the confirm step the person came from, which they get
-    /// back when they close the code step. A target approved without one is
-    /// reported as not signed in.
-    private func approveCurrent(_ target: PairingTarget, comparison: State? = nil) async {
+    /// `comparison` is the confirm step a person who closes the code step gets,
+    /// so that they can go on or cancel. An account approved without one shows
+    /// it only then.
+    private func approveCurrent(_ target: PairingTarget, comparison: State) async {
         let server = target.server
         state = .working(progress: progressText(for: target))
         let approver = await bearer(for: target)
@@ -581,13 +584,11 @@ final class CompanionPairingCoordinator {
         // `pushNext`): the TV reports back once its poll mints tokens, and
         // the window covers the HTTP round-trip plus that report.
         let api = self.api, userCode = pendingUserCode ?? ""
+        var account = target.username
+        if case let .confirmMatch(_, _, _, shown?, _, _, _) = comparison { account = shown }
         do {
-            let asking = SecondFactorGuard { [weak self, secondFactor] step in
-                self?.codeStep = step
-                defer { self?.codeStep = nil }
-                return await secondFactor.show(step)
-            }
-            try await asking.run(verify: {
+            let asking = secondFactor.reporting { [weak self] in self?.codeStep = $0 }
+            try await asking.run(for: SecondFactorGuard.subject(account: account, server: server.displayName), verify: {
                 try await api.verifySecondFactor(serverURL: server.url, bearer: token, answer: $0)
             }) {
                 guard !concluded else { throw CancellationError() }
@@ -600,8 +601,8 @@ final class CompanionPairingCoordinator {
                     throw error
                 }
             }
-        } catch SecondFactorError.canceled where comparison != nil {
-            guard !concluded, queue.first == target, let comparison else { return }
+        } catch SecondFactorError.canceled {
+            guard !concluded, queue.first == target else { return }
             note = SecondFactorError.canceled.message
             state = comparison
         } catch {

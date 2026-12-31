@@ -371,14 +371,14 @@ final class ExternalSignInService: Sendable {
         // ticket are spent.
         let (target, serverId) = try await flowPrerequisites(provider: provider, serverURL: expectedAccount.serverURL)
         let api = self.api
-        let ticket = try await secondFactor.run(verify: { try await api.verifySecondFactor($0, expectedAccount: expectedAccount) }) {
+        let ticket = try await secondFactor.run(for: SecondFactorGuard.subject(for: expectedAccount), verify: { try await api.verifySecondFactor($0, expectedAccount: expectedAccount) }) {
             try await api.createIdentityLinkTicket(installationId: installationId, password: password,
                 expectedAccount: expectedAccount)
         }
         let flow = try await runFlow(target: target, serverId: serverId, linkTicket: ticket.ticket, prompt: nil)
         do {
             // The browser part can outlast the step proved for the ticket.
-            try await secondFactor.run(verify: { try await api.verifySecondFactor($0, expectedAccount: expectedAccount) }) {
+            try await secondFactor.run(for: SecondFactorGuard.subject(for: expectedAccount), verify: { try await api.verifySecondFactor($0, expectedAccount: expectedAccount) }) {
                 try await api.completeIdentityLink(code: flow.code, codeVerifier: flow.verifier,
                     expectedAccount: expectedAccount)
             }

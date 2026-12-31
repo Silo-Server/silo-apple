@@ -79,6 +79,34 @@ final class SecondFactorTests: XCTestCase {
         XCTAssertNil(try body(of: login)["second_factor"])
     }
 
+    /// Password sign-in looks turned off to an app that did not say it can take
+    /// a code. After an unread capability the app finds out before it says so.
+    func testRefusalAfterAnUnreadCapabilityIsCheckedOnce() async throws {
+        let off = APIv2TestStub.Reply.json(403, problem("local_login_disabled", 403))
+        let unread = APIv2TestStub.Reply.failure(URLError(.timedOut))
+        let capability = APIv2Client.secondFactorCapabilityPath
+
+        stub.sequence(path: capability, [unread, .json(200, #"{"sign_in":true}"#)])
+        stub.sequence(path: login, [off, .json(200, tokenPair)])
+        try await auth.login(username: "laura", password: "password")
+        XCTAssertEqual(count(login), 2)
+        XCTAssertEqual(try body(of: login)["second_factor"] as? Bool, true)
+
+        // Off for real, and still unread.
+        for (second, expected) in [(APIv2TestStub.Reply.json(404, problem("not_found", 404)), true), (unread, false)] {
+            let before = count(login)
+            stub.sequence(path: capability, [unread, second])
+            stub.sequence(path: login, [off])
+            let model = signInModel()
+            let signedIn = await model.login(router: AppRouter())
+            XCTAssertFalse(signedIn)
+            XCTAssertEqual(count(login), before + 1)
+            let turnedOff = LoginViewModel.message(for: APIv2Error.problem(APIv2Problem(
+                type: "problems/local_login_disabled", title: "t", status: 403, detail: "d", instance: nil, errors: nil)))
+            XCTAssertEqual(model.error?.message == turnedOff, expected)
+        }
+    }
+
     func testOnlyUnknownMethodsSaysTheAppCannotAsk() async throws {
         stub.reply(path: login, 403, problem("second_factor_required", 403,
             #","second_factor":{"challenge":"c","methods":["push"]}"#))
@@ -305,6 +333,31 @@ final class SecondFactorTests: XCTestCase {
         XCTAssertEqual(count(verify), 0)
     }
 
+    /// The step names whose code it wants. When what it was for ends, it closes
+    /// and a code accepted at that moment approves nothing.
+    func testStepClosesWhenItsActionIsGone() async throws {
+        for accepted in [false, true] {
+            var shown: SecondFactorStep?
+            var sent = 0
+            let ended = SiloTestGate()
+            let guarding = SecondFactorGuard { step in
+                shown = step
+                if accepted { step.enter("123456"); step.submit() }
+                ended.open()
+                return await step.result()
+            }
+            do {
+                try await guarding.run(for: "laura · Home", until: { await ended.wait() }, verify: { _ in
+                    try await Task.sleep(for: .seconds(60))
+                }) { sent += 1; throw self.stale }
+                XCTFail("passed without its action")
+            } catch SecondFactorError.superseded {}
+            XCTAssertEqual(shown?.subject, "laura · Home")
+            XCTAssertEqual(shown?.code, "")
+            XCTAssertEqual(sent, 1)
+        }
+    }
+
     /// Two-step sign-in was turned off meanwhile: the action needs no code.
     func testActionGoesOnWhenTheAccountNeedsNoStep() async throws {
         stub.reply(path: verify, 409, problem("conflict", 409))
@@ -347,6 +400,22 @@ final class SecondFactorTests: XCTestCase {
 
     // MARK: - Helpers
 
+    private final class SiloTestGate {
+        private var isOpen = false
+        private var waiter: CheckedContinuation<Void, Never>?
+
+        func open() {
+            isOpen = true
+            waiter?.resume()
+            waiter = nil
+        }
+
+        func wait() async {
+            guard !isOpen else { return }
+            await withCheckedContinuation { waiter = $0 }
+        }
+    }
+
     private var stale: APIv2Error {
         .problem(APIv2Problem(type: "problems/recent_second_factor_required", title: "t", status: 403, detail: "",
             instance: nil, errors: nil, secondFactor: .init(challenge: nil, methods: ["totp", "push"])))
@@ -361,7 +430,7 @@ final class SecondFactorTests: XCTestCase {
             if leaves { step.leave() } else { step.enter("123456"); step.submit() }
             return await step.result()
         }
-        try await guarding.run(verify: { [api] in try await api!.verifySecondFactor($0, expectedAccount: account) }, action)
+        try await guarding.run(for: "laura · Home", verify: { [api] in try await api!.verifySecondFactor($0, expectedAccount: account) }, action)
     }
 
     private func signInModel() -> LoginViewModel {

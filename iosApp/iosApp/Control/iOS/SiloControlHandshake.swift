@@ -99,6 +99,7 @@ final class SiloControlHandshake {
         challenge = nil
         ready = nil
         cancellation = nil
+        changes.notify()
     }
 
     /// Stops accepting handoff replies.
@@ -152,6 +153,19 @@ final class SiloControlHandshake {
             if let ready, ready.requestId == requestId { return ready }
             return nil
         }
+    }
+
+    /// Returns once the offer `requestId` can't be approved any more: the TV
+    /// answered or withdrew it, a later offer took its place, the connection
+    /// closed, or `timeout` passed.
+    func offerEnds(_ requestId: String, within timeout: Duration) async {
+        _ = try? await ready(for: requestId, within: timeout)
+    }
+
+    /// Throws when the TV withdrew the offer `requestId` or can't hear about it.
+    func requireOpenOffer(_ requestId: String) throws {
+        if isClosed { throw SiloControlHandoffError.connectionClosed }
+        try throwIfCancelled(requestId)
     }
 
     private func throwIfCancelled(_ requestId: String) throws {

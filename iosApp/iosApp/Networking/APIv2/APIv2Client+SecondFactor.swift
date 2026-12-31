@@ -9,17 +9,17 @@ extension APIv2Client {
     static let loginSecondFactorPath = "/api/v2/auth/login/second-factor"
     static let verifySecondFactorPath = "/api/v2/account/second-factor/verify"
 
-    /// How long a sign-in waits for the capability when the sign-in screen
-    /// has not read it yet.
-    private static let capabilityTimeout: TimeInterval = 3
+    /// How long a pressed sign-in waits for the capability when the sign-in
+    /// screen has not read it yet.
+    static let submitCapabilityTimeout: TimeInterval = 1
 
     /// Whether `login` on `serverURL` accepts `second_factor`. False on a
     /// server without the operation, nil when the read failed.
-    func acceptsSecondFactor(serverURL: String) async -> Bool? {
+    func acceptsSecondFactor(serverURL: String, timeout: TimeInterval = 5) async -> Bool? {
         do {
             let capability: APIv2SecondFactorCapability = try await http.getUnauthenticated(
                 serverURL: serverURL, path: Self.secondFactorCapabilityPath,
-                quietStatuses: [404], timeout: Self.capabilityTimeout)
+                quietStatuses: [404], timeout: timeout)
             return capability.signIn == true
         } catch HTTPError.http(statusCode: 404, _) {
             return false
