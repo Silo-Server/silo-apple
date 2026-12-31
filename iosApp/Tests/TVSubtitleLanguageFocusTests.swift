@@ -78,8 +78,15 @@ final class TVSubtitleLanguageFocusTests: XCTestCase {
 
         // Off takes the note above the row away and Auto brings it back. The
         // row moves with it and keeps focus.
+        let viewModel = SettingsViewModel(prefs: prefs)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertNil(viewModel.subtitleLanguageNote)
+        XCTAssertEqual(page.focus, .subtitleBehavior)
         serve(.null, "auto")
         try await pressBehavior(showing: .optionsOff, in: root.view)
+        await wait { prefs.subtitleMode == "auto" }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertNotNil(viewModel.subtitleLanguageNote)
         XCTAssertEqual(page.focus, .subtitleBehavior)
 
         // Choose a language.
