@@ -24,9 +24,9 @@ struct TVSubtitleSettingsPane: View {
                 scopeAndResetSection
             }
         }
-        // A refused preferred language takes the row below it away again.
-        .onChange(of: viewModel.prefs.showsSubtitleFallbackLanguage) { _, isShown in
-            if !isShown, detailFocus.wrappedValue == .subtitleFallbackLanguage { detailFocus.wrappedValue = .top }
+        // A refused preferred language disables the row below it again.
+        .onChange(of: fallbackLanguageDisabled) { _, isDisabled in
+            if isDisabled, detailFocus.wrappedValue == .subtitleFallbackLanguage { detailFocus.wrappedValue = .top }
         }
     }
 
@@ -49,7 +49,7 @@ struct TVSubtitleSettingsPane: View {
         .disabled(tracksDisabled)
         .opacity(tracksDisabled ? 0.45 : 1)
 
-        if viewModel.prefs.showsSubtitleFallbackLanguage {
+        if viewModel.prefs.offersSubtitleFallbackLanguage {
             pickerRow(
                 .settingsManifestPlaybackSubtitleFallbackLanguageLabel,
                 focus: .subtitleFallbackLanguage,
@@ -64,8 +64,8 @@ struct TVSubtitleSettingsPane: View {
                     key: .playbackSubtitleFallbackLanguage
                 )
             }
-            .disabled(tracksDisabled)
-            .opacity(tracksDisabled ? 0.45 : 1)
+            .disabled(fallbackLanguageDisabled)
+            .opacity(fallbackLanguageDisabled ? 0.45 : 1)
         }
 
         TVSettingsSegmentedCycleRow(
@@ -114,6 +114,10 @@ struct TVSubtitleSettingsPane: View {
                 discard: { await viewModel.prefs.discardHeldChanges() }
             )
         }
+    }
+
+    private var fallbackLanguageDisabled: Bool {
+        tracksDisabled || !viewModel.prefs.usesSubtitleFallbackLanguage
     }
 
     private var tracksDisabled: Bool {

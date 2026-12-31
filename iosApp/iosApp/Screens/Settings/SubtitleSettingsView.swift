@@ -118,7 +118,7 @@ struct SubtitleSettingsView: View {
 
             TheatreGlassDivider()
 
-            if viewModel.prefs.showsSubtitleFallbackLanguage {
+            if viewModel.prefs.offersSubtitleFallbackLanguage {
                 TheatreGlassPickerRow(
                     title: .settingsManifestPlaybackSubtitleFallbackLanguageLabel,
                     subtitle: .settingsManifestPlaybackSubtitleFallbackLanguageDescription,
@@ -129,6 +129,9 @@ struct SubtitleSettingsView: View {
                         set: { value in Task { await viewModel.prefs.setSubtitleFallbackLanguage(value) } }
                     )
                 )
+                .disabled(!viewModel.prefs.usesSubtitleFallbackLanguage)
+                // The whole section dims when none of it can be used.
+                .opacity(viewModel.prefs.usesSubtitleFallbackLanguage || tracksDisabled ? 1 : 0.48)
 
                 TheatreGlassDivider()
             }
@@ -152,8 +155,12 @@ struct SubtitleSettingsView: View {
                 )
             )
         }
-        .disabled(viewModel.prefs.serverUpgradeRequired || viewModel.subtitleMatchesSystemAppearance)
-        .opacity((viewModel.prefs.serverUpgradeRequired || viewModel.subtitleMatchesSystemAppearance) ? 0.48 : 1)
+        .disabled(tracksDisabled)
+        .opacity(tracksDisabled ? 0.48 : 1)
+    }
+
+    private var tracksDisabled: Bool {
+        viewModel.prefs.serverUpgradeRequired || viewModel.subtitleMatchesSystemAppearance
     }
 
     private var tracksFooter: LocalizedStringResource? {

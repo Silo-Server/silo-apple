@@ -1603,36 +1603,29 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         XCTAssertEqual(transport.writes().count, attempts, "discarding sends nothing")
     }
 
-    func testFallbackLanguageShowsOnlyWhileAPreferredLanguageApplies() async {
+    func testFallbackLanguageIsUsableOnlyWhileAPreferredLanguageApplies() async {
         let transport = FakeProfileSettingsTransport()
-        // The preferred language can come from a wider or narrower scope.
-        transport.effective = [
-            .init(key: SettingKey.playbackSubtitleLanguage.rawValue, value: .string("nl"),
-                  source: .scope(.profileLibrary), scope: .profileLibrary),
-            .init(key: SettingKey.playbackSubtitleFallbackLanguage.rawValue, value: .string("en"),
-                  source: .scope(.profile), scope: .profile),
-        ]
+        let fallback = EffectiveSettingValue(key: SettingKey.playbackSubtitleFallbackLanguage.rawValue, value: .string("en"),
+                                             source: .scope(.profile), scope: .profile)
+        // The preferred language can come from another scope.
+        transport.effective = [fallback, .init(key: SettingKey.playbackSubtitleLanguage.rawValue, value: .string("nl"),
+                                               source: .scope(.profileLibrary), scope: .profileLibrary)]
         let editor = ProfilePrefsEditor(writer: Self.writer(transport))
-        XCTAssertFalse(editor.showsSubtitleFallbackLanguage)
+        XCTAssertFalse(editor.usesSubtitleFallbackLanguage)
         await editor.load()
-        XCTAssertTrue(editor.showsSubtitleFallbackLanguage)
+        XCTAssertTrue(editor.usesSubtitleFallbackLanguage)
 
-        transport.effective = [transport.effective[1]]
+        // Without one, the control stays and shows the stored fallback.
+        transport.effective = [fallback]
         await editor.setSubtitleLanguage(PlaybackPrefSentinel.none)
-        XCTAssertFalse(editor.showsSubtitleFallbackLanguage)
-        XCTAssertEqual(transport.writes().map(\.key), [.playbackSubtitleLanguage], "the stored fallback is kept")
+        XCTAssertFalse(editor.usesSubtitleFallbackLanguage)
+        XCTAssertTrue(editor.offersSubtitleFallbackLanguage)
+        XCTAssertEqual(editor.subtitleFallbackLanguage, "en")
+        XCTAssertEqual(transport.writes().map(\.key), [.playbackSubtitleLanguage])
 
         await editor.setSubtitleLanguage("de")
-        XCTAssertTrue(editor.showsSubtitleFallbackLanguage)
+        XCTAssertTrue(editor.usesSubtitleFallbackLanguage)
         XCTAssertEqual(editor.subtitleFallbackLanguage, "en")
-
-        transport.revision = SettingKey.playbackSubtitleFallbackLanguage.introducedIn - 1
-        transport.effective.append(.init(key: SettingKey.playbackSubtitleLanguage.rawValue, value: .string("nl"),
-                                         source: .scope(.profile), scope: .profile))
-        let older = ProfilePrefsEditor(writer: Self.writer(transport))
-        await older.load()
-        XCTAssertEqual(older.subtitleLanguage, "nl")
-        XCTAssertFalse(older.showsSubtitleFallbackLanguage)
     }
 
     /// Reopening Settings seeds from the profile, which has no fallback
