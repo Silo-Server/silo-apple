@@ -330,6 +330,8 @@ struct LiveTVGuideRow: Decodable, Sendable {
 /// Where a page starts in the list its query names.
 struct LiveTVListPosition: Decodable, Sendable {
     let offset: Int
+    /// How long the whole list is.
+    var total: Int? = nil
 }
 
 struct LiveTVPageInfo: Decodable, Sendable {

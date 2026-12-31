@@ -5,9 +5,11 @@ struct TVLiveTVCardFace: View {
     let card: LiveTVOnNowCard
     let format: LiveTVFormat
     let now: Date
-    @Environment(\.isFocused) private var isFocused
+    @Environment(\.isFocused) private var hasFocus
+    @Environment(\.isTVMenuOpen) private var isMenuOpen
 
     var body: some View {
+        let isFocused = hasFocus || isMenuOpen
         let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
         LiveTVOnNowTile(card: card, format: format, now: now,
                         playing: false, focused: isFocused)
