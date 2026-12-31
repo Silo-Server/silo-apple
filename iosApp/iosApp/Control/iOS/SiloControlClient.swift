@@ -913,9 +913,12 @@ final class SiloControlClient {
             return ready
         } catch {
             // Best effort: a deny that fails (or is refused because the owner
-            // changed) leaves the request to expire on the server.
-            try? await api.decideDeviceLogin(code: challenge.userCode, approveHandoff: false, identity: identity,
-                expectedAccount: auth.account, expectedAuth: auth)
+            // changed) leaves the request to expire on the server. It names
+            // this request only, and Play doesn't wait for it.
+            Task {
+                try? await api.decideDeviceLogin(code: challenge.userCode, approveHandoff: false, identity: identity,
+                    expectedAccount: auth.account, expectedAuth: auth)
+            }
             throw error
         }
     }

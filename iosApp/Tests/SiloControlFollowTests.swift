@@ -31,7 +31,7 @@ final class SiloControlFollowTests: XCTestCase {
          "ip_address_hint":"","client_purpose":"remote_playback","temporary":true}
         """.utf8), headers: ["Content-Type": "application/json"], except: asks ? ["/approve-handoff": (403, Data("""
         {"type":"problems/\(refusal)","title":"t","status":403,"detail":"d","second_factor":{"methods":["totp"]}}
-        """.utf8))] : [:])
+        """.utf8))] : [:], silentFor: name.contains("SlowServer") ? "/auth/device/deny" : nil)
         let port = try await server.start()
         addTeardownBlock { [server] in server?.stop() }
         XCTAssertNotNil(ServerRegistry.shared.addOrUpdate(
@@ -231,6 +231,30 @@ final class SiloControlFollowTests: XCTestCase {
         }
         XCTAssertNil(client.pendingLaunch)
         XCTAssertFalse(tv.received.contains(where: \.isApprovalOrLaunch))
+        client.disconnect()
+    }
+
+    /// The person closes the code step, and the server is slow to take back
+    /// the TV's request: Play works again at once.
+    func testPlayWorksRightAfterAClosedCodeStepOnASlowServer() async throws {
+        let client = SiloControlClient()
+        client.secondFactor = SecondFactorGuard { step in
+            step.leave()
+            return await step.result()
+        }
+        let tv = try await FakeTV.start("tv", serverId: serverId, signIn: .asks) { tv, session in session.enqueue(tv.state(nil)) }
+        _ = await client.connect(to: tv.target)
+        for plays in 1...2 {
+            let launching = Task { await client.launchOnEngagedTV(self.request) }
+            let began = ContinuousClock.now
+            try await waitUntil("the request is taken back") { signIns.filter { $0.contains("/deny") }.count == plays }
+            try await waitUntil("the launch is over") { client.pendingLaunch == nil && client.errorMessage != nil }
+            XCTAssertLessThan(began.duration(to: .now), .seconds(8), "it waited for the server")
+            await launching.value
+            XCTAssertEqual(client.errorMessage, AppLanguage.string(.signInTwoStepFreshCanceled))
+            XCTAssertTrue(client.hasActiveSession)
+            XCTAssertEqual(tv.offers.count, plays)
+        }
         client.disconnect()
     }
 

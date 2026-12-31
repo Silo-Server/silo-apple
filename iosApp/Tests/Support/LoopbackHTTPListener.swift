@@ -18,12 +18,14 @@ final class LoopbackHTTPListener: @unchecked Sendable {
     private let headers: [String: String]
     /// Another answer for request lines that contain a text.
     private let exceptions: [String: (status: Int, body: Data)]
+    /// Request lines that contain this text get no answer.
+    private let silence: String?
     private var connections: [NWConnection] = []
     private var lines: [String] = []
     private var startContinuation: CheckedContinuation<Int, Error>?
 
     init(status: Int, body: Data = Data(), headers: [String: String] = [:],
-         except exceptions: [String: (status: Int, body: Data)] = [:]) throws {
+         except exceptions: [String: (status: Int, body: Data)] = [:], silentFor silence: String? = nil) throws {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         listener = try NWListener(using: parameters)
@@ -32,6 +34,7 @@ final class LoopbackHTTPListener: @unchecked Sendable {
         cut = nil
         self.headers = headers
         self.exceptions = exceptions
+        self.silence = silence
     }
 
     /// Answers `200` and promises `declaredLength` bytes, sends `piece`
@@ -46,6 +49,7 @@ final class LoopbackHTTPListener: @unchecked Sendable {
         cut = (declaredLength, seconds)
         self.headers = headers
         exceptions = [:]
+        silence = nil
     }
 
     /// Starts listening and returns the port.
@@ -99,6 +103,7 @@ final class LoopbackHTTPListener: @unchecked Sendable {
                 let header = String(decoding: accumulated[..<headerEnd.lowerBound], as: UTF8.self)
                 let line = header.components(separatedBy: "\r\n").first ?? ""
                 self.lines.append(line)
+                if let silence = self.silence, line.contains(silence) { return }
                 let (status, body) = self.exceptions.first { line.contains($0.key) }?.value ?? (self.status, self.body)
                 let length = self.cut?.declaredLength ?? body.count
                 let extra = self.headers.map { "\($0.key): \($0.value)\r\n" }.joined()
