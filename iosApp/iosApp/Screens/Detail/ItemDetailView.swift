@@ -622,7 +622,14 @@ private struct ItemDetailPhoneContent: View {
     /// Keep the iPad navigation bar visible as the window resizes, including
     /// the frame before the landscape canvas reports its preference.
     private var usesSplitSidebar: Bool {
-        splitSidebarWidth != nil && !isPadVideo && !isDuoLandscapeCanvas
+        splitSidebarWidth != nil && drawsTitlePage && !isPadVideo && !isDuoLandscapeCanvas
+    }
+
+    /// False while loading, on an error, and on a season or episode, which
+    /// only leads to its series: none of them draws a sidebar.
+    private var drawsTitlePage: Bool {
+        guard let type = viewModel.detail?.type, pageError == nil else { return false }
+        return type != "season" && type != "episode"
     }
     #endif
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -658,11 +665,15 @@ private struct ItemDetailPhoneContent: View {
     #endif
     @Environment(AppRouter.self) private var router
 
+    /// A card seed whose detail failed to load gives way to the error:
+    /// nothing on it can play until the detail arrives.
+    private var pageError: ErrorState? {
+        viewModel.detail == nil || viewModel.isDetailProvisional ? viewModel.error : nil
+    }
+
     var body: some View {
         Group {
-            // A card seed whose detail failed to load gives way to the error:
-            // nothing on it can play until the detail arrives.
-            if let error = viewModel.error, viewModel.detail == nil || viewModel.isDetailProvisional {
+            if let error = pageError {
                 ErrorView(state: error, onRetry: { Task { await viewModel.loadDetail(contentId: contentId) } })
             } else if let detail = viewModel.detail {
                 content(for: detail)
