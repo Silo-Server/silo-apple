@@ -463,43 +463,38 @@ final class SubtitleAutoResolverTests: XCTestCase {
         XCTAssertNotEqual(result, .select(english))
     }
 
-    // MARK: - Always on without a preferred language
+    // MARK: - No preferred language
 
-    func testAlwaysWithoutALanguageTurnsSubtitlesOff() {
-        let tracks = [track(id: 1, lang: "en", isDefault: true), track(id: 2, lang: "ko", forced: true), track(id: 3, lang: "fr")]
-        for showForced in [false, true] {
-            XCTAssertEqual(SubtitleAutoResolver.resolve(inputs(
-                preferredLanguage: nil, mode: .always, showForced: showForced, tracks: tracks, audioLanguage: "ko"
-            )), .disable)
-        }
-        // Picking an untagged track can save its `und` as the language.
-        XCTAssertEqual(SubtitleAutoResolver.resolve(inputs(
-            preferredLanguage: "und", mode: .always, showForced: true, tracks: tracks, audioLanguage: "ko"
-        )), .disable)
-    }
-
-    /// Auto has no language to choose by either: only the forced track in the
-    /// audio's language starts, never one the file marks default.
-    func testAutoWithoutALanguageOnlyStartsForcedSubtitlesInTheAudioLanguage() {
+    /// There is no language to choose by, in Auto or Always on: only the
+    /// forced track in the audio's language starts, never one the file marks
+    /// default.
+    func testWithoutALanguageOnlyForcedSubtitlesInTheAudioLanguageStart() {
         let english = track(id: 1, lang: "en", isDefault: true)
         let korean = track(id: 2, lang: "ko", forced: true)
         let untagged = track(id: 3, lang: "und", forced: true)
-        func resolve(_ audio: String?, showForced: Bool = true, language: String? = nil,
-                     signature: SubtitleTrackSignature? = nil) -> SubtitleAutoSelection {
-            SubtitleAutoResolver.resolve(inputs(
-                preferredLanguage: language, mode: .auto, showForced: showForced,
-                tracks: [english, korean, untagged], audioLanguage: audio, signature: signature
-            ))
+        let fullKorean = track(id: 4, lang: "ko")
+        for mode in [nil, .auto, .always] as [SubtitleMode?] {
+            func resolve(_ audio: String?, showForced: Bool = true, language: String? = nil,
+                         signature: SubtitleTrackSignature? = nil, tracks: [PlayerTrack]? = nil) -> SubtitleAutoSelection {
+                SubtitleAutoResolver.resolve(inputs(
+                    preferredLanguage: language, mode: mode, showForced: showForced,
+                    tracks: tracks ?? [english, fullKorean, korean, untagged], audioLanguage: audio, signature: signature
+                ))
+            }
+            XCTAssertEqual(resolve("kor"), .select(korean))
+            // Picking an untagged track can save its `und` as the language.
+            XCTAssertEqual(resolve("kor", language: "und"), .select(korean))
+            XCTAssertEqual(resolve("kor", showForced: false), .disable)
+            XCTAssertEqual(resolve("kor", tracks: [english, fullKorean]), .disable, "never a full track")
+            XCTAssertEqual(resolve("ja"), .disable, "forced Korean is not in the audio's language")
+            for unknown in [nil, "", "und"] {
+                XCTAssertEqual(resolve(unknown), .disable, "audio in no known language matches nothing")
+            }
+            XCTAssertEqual(
+                resolve("kor", signature: SubtitleTrackSignature(source: "embedded", language: "en", codec: "subrip")),
+                .select(english), "a saved track still wins"
+            )
         }
-        XCTAssertEqual(resolve("kor"), .select(korean))
-        XCTAssertEqual(resolve("kor", language: "und"), .select(korean))
-        XCTAssertEqual(resolve("kor", showForced: false), .disable)
-        XCTAssertEqual(resolve("ja"), .disable, "forced Korean is not in the audio's language")
-        for unknown in [nil, "", "und"] {
-            XCTAssertEqual(resolve(unknown), .disable, "audio in no known language matches nothing")
-        }
-        XCTAssertEqual(resolve("ja", signature: SubtitleTrackSignature(source: "embedded", language: "en", codec: "subrip")),
-                       .select(english), "a saved track still wins")
     }
 
     /// Picking a track saves the mode as Always on, so the next episode has

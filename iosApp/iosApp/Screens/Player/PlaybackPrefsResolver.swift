@@ -169,9 +169,9 @@ struct SubtitleAutoResolver {
         guard let rawLang = inputs.preferredLanguage, rawLang.isEmpty || !preferredLanguages.isEmpty else {
             // No language preference recorded anywhere: picking an untagged
             // track can save `und`, which names none. There is no language to
-            // choose by, so no dialogue subtitles, as on web: not `.noChange`,
-            // which would start the file's default track.
-            return mode == .always ? .disable : forcedInAudioLanguage(inputs)
+            // choose by, so no dialogue subtitles in any mode: not
+            // `.noChange`, which would start the file's default track.
+            return forcedInAudioLanguage(inputs)
         }
 
         if rawLang.isEmpty {
