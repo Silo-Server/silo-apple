@@ -184,9 +184,9 @@ struct SubtitleAutoResolver {
 
         if let signature = inputs.trackSignature,
            let match = bestSignatureMatch(signature, in: inputs.availableSubtitles) {
-            // A saved full track whose file has only the forced one isn't an
-            // exact match, so signs alone still give way to the fallback.
-            if match.isForced, !signature.forced,
+            // Only the saved track itself keeps signs alone over the fallback,
+            // not a forced track that merely shares its language.
+            if match.isForced, !containsSavedTrack(signature, in: inputs.availableSubtitles),
                let full = fullFallback(over: orderedLanguages(from: inputs), inputs, mode: mode) {
                 return .select(full)
             }
@@ -389,6 +389,35 @@ struct SubtitleAutoResolver {
             }
         }
         return best?.track
+    }
+
+    /// Whether `tracks` holds the track `signature` was saved from, as web's
+    /// `subtitleTrackMatchesSignature` compares them; an empty label matches
+    /// any. The server labels an untitled track with its language, which the
+    /// catalog's tracks don't carry. Apple saves a downloaded subtitle as
+    /// external.
+    static func containsSavedTrack(_ signature: SubtitleTrackSignature, in tracks: [PlayerTrack]) -> Bool {
+        func text(_ value: String?) -> String {
+            (value ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
+        func codec(_ value: String?) -> String { ApplePlaybackV3Capabilities.normalizedSubtitleCodec(text(value)) }
+        let language = TrackSelectionPersistence.taggedLanguage(signature.language)
+        let label = text(signature.label)
+        return tracks.contains { track in
+            let trackLanguage = TrackSelectionPersistence.taggedLanguage(track.lang)
+            let sameLanguage = if let language, let trackLanguage {
+                languagesMatch(language, trackLanguage)
+            } else {
+                language == nil && trackLanguage == nil
+            }
+            let title = text(track.title)
+            return sameLanguage
+                && (text(signature.source) == "embedded") == !track.isExternal
+                && codec(signature.codec) == codec(track.codec)
+                && (label.isEmpty || label == (title.isEmpty ? text(track.lang) : title))
+                && signature.forced == track.isForced
+                && signature.hearingImpaired == track.isHearingImpaired
+        }
     }
 
     /// Pick the best language-matched track. Prefers non-forced

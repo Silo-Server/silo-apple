@@ -880,15 +880,17 @@ final class DetailVersionSelectionTests: XCTestCase {
         check("\(english), \(dutchForced), \(dutchBurnIn)", audio: "kor", starts: 5)
     }
 
-    func testASavedFullTrackDoesNotKeepForcedSubtitlesOverTheFallback() {
-        // The viewer picked full Dutch subtitles on another episode.
+    func testOnlyTheSavedTrackItselfKeepsForcedSubtitlesOverTheFallback() {
+        // The viewer picked Dutch subtitles, full unless `savedForced`, on
+        // another episode.
         func check(
-            _ tracks: String, savedForced: Bool = false, fallback: String? = "en",
+            _ tracks: String, savedForced: Bool = false, savedCodec: String = "subrip", savedLabel: String = "",
+            fallback: String? = "en",
             mode: SubtitleMode = .always, audio: String = "kor", seeds: Int?, starts: Int?, line: UInt = #line
         ) {
             let version = decodedVersions(#"[{ "file_id": 1, "subtitle_tracks": [\#(tracks)] }]"#)[0]
-            let signature = SubtitleTrackSignature(source: "embedded", language: "nl", codec: "subrip",
-                                                   label: "", forced: savedForced, hearingImpaired: false)
+            let signature = SubtitleTrackSignature(source: "embedded", language: "nl", codec: savedCodec,
+                                                   label: savedLabel, forced: savedForced, hearingImpaired: false)
             let seed = DetailPlaybackFormatting.launchPreferredSubtitleIndex(
                 version: version, signature: signature, fallbackLanguage: fallback, mode: mode.rawValue,
                 showForced: false, usesDeviceSettings: false
@@ -912,9 +914,18 @@ final class DetailVersionSelectionTests: XCTestCase {
         check(dutchForced, seeds: nil, starts: 5)
         check("\(english), \(dutchForced)", mode: .auto, audio: "eng", seeds: nil, starts: 5)
         check("\(english), \(dutchForced)", mode: .auto, audio: "dut", seeds: nil, starts: 5)
-        // A saved forced track is an exact match, and no fallback changes nothing.
+        // The saved forced track itself, whose label the server made from its
+        // language, and whose codec has two names.
         check("\(english), \(dutchForced)", savedForced: true, seeds: 5, starts: 5)
+        check("\(english), \(dutchForced)", savedForced: true, savedCodec: "srt", savedLabel: "dut", seeds: 5, starts: 5)
+        // Another forced track, by codec or by label.
+        for mode in [SubtitleMode.always, .auto] {
+            check("\(english), \(dutchForced)", savedForced: true, savedCodec: "ass", mode: mode, seeds: nil, starts: 3)
+            check("\(english), \(dutchForced)", savedForced: true, savedLabel: "Signs", mode: mode, seeds: nil, starts: 3)
+        }
+        // Without a fallback, a loose match still counts.
         check("\(english), \(dutchForced)", fallback: nil, seeds: 5, starts: 5)
+        check("\(english), \(dutchForced)", savedForced: true, savedCodec: "ass", fallback: nil, seeds: 5, starts: 5)
     }
 
     func testAutoSubtitlePreviewKeepsEmbeddedStreamZero() {
