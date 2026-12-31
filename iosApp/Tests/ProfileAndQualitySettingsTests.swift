@@ -1280,10 +1280,18 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         await editor.setSubtitleLanguage("nl")
         XCTAssertEqual(editor.saveState, .held)
 
+        // Try Again sends only the language, so the lost mode must show.
+        transport.failAlwaysOnWith = .transport(description: "offline")
+        _ = await editor.chooseSubtitleMode(.always)
+        XCTAssertEqual(editor.subtitleMode, "auto")
+        XCTAssertTrue(editor.hasHeldChanges)
+        guard case .failed = editor.saveState else { return XCTFail("the failure must show") }
+
+        transport.failAlwaysOnWith = nil
         transport.effective = Self.subtitleRows(language: .string("nl"), mode: "always")
         let asks = await editor.chooseSubtitleMode(.always)
         XCTAssertFalse(asks)
-        XCTAssertEqual(transport.alwaysOnLanguages(), ["nl"])
+        XCTAssertEqual(transport.alwaysOnLanguages(), ["nl", "nl"])
         XCTAssertFalse(editor.hasHeldChanges)
         XCTAssertEqual(editor.subtitleMode, "always")
     }
@@ -1316,6 +1324,39 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         XCTAssertEqual(transport.writes().count, sent)
         XCTAssertEqual(editor.subtitleMode, "always")
         XCTAssertFalse(editor.hasHeldChanges)
+    }
+
+    /// Always on waits for the first read to say which language applies. A mode
+    /// chosen meanwhile is newer, so nothing is asked and Always on isn't sent.
+    func testAModeChosenDuringTheLanguageReadWins() async throws {
+        for language in [SettingJSONValue.null, .string("nl")] {
+            let transport = FakeProfileSettingsTransport()
+            transport.effective = Self.subtitleRows(language: language, mode: "auto")
+            let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+            transport.duringNextRead = { await editor.setSubtitleMode("off") }
+            let asks = await editor.chooseSubtitleMode(.always)
+            XCTAssertFalse(asks)
+            XCTAssertEqual(transport.writes().map(\.value), [.string("off")])
+            XCTAssertEqual(editor.subtitleMode, "off")
+        }
+    }
+
+    /// A mode that couldn't be sent stays owed. Once the newer pair is saved,
+    /// sending the owed mode would undo it.
+    func testAnOwedModeIsNotSentAfterTheAlwaysOnSave() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+        transport.setWriteFailure(.profileRequired, for: .playbackSubtitleMode)
+        await editor.setSubtitleMode("off")
+
+        transport.effective = Self.subtitleRows(language: .string("nl"), mode: "always")
+        await editor.setAlwaysOn(language: "nl")
+        XCTAssertEqual(transport.writes().count, 2, "sent once on its own and once before the pair")
+        XCTAssertEqual(transport.alwaysOnLanguages(), ["nl"])
+        XCTAssertEqual(editor.subtitleMode, "always")
+        XCTAssertEqual(editor.saveState, .saved)
     }
 
     func testAlwaysOnAndItsLanguageAreSavedTogether() async throws {
@@ -2361,6 +2402,7 @@ final class FakeProfileSettingsTransport: ProfileSettingsTransport, @unchecked S
     var failWritesWith: SettingsAPIError?
     var failAlwaysOnWith: SettingsAPIError?
     var duringAlwaysOn: (@MainActor () async -> Void)?
+    var duringNextRead: (@MainActor () async -> Void)?
     var failDeviceDeletesWith: SettingsAPIError?
     var failWritesByKey: [SettingKey: SettingsAPIError] = [:]
     var writeDelays: [SettingJSONValue: Duration] = [:]
@@ -2430,6 +2472,9 @@ final class FakeProfileSettingsTransport: ProfileSettingsTransport, @unchecked S
             recordedEffectiveCalls.append(keys)
             return (effective, failReadsWith, effectiveDelay)
         }
+        let during = duringNextRead
+        duringNextRead = nil
+        await during?()
         if let delay { try? await Task.sleep(for: delay) }
         if let failure { throw failure }
         return EffectiveSettingValuesResponse(settings: settings, revision: SettingKey.revision)

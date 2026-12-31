@@ -109,6 +109,18 @@ final class OnboardingInvitationTests: XCTestCase {
     }
 
     @MainActor
+    func testAlwaysOnShowsReadableTextWhenTheLanguageCannotBeRead() async throws {
+        let json = Self.settingStep(id: "subtitles", target: "profile_field", key: "subtitle_mode")
+        server.setFlow(steps: Self.steps([json]))
+        let model = try await makeModel(failLanguageRead: true)
+        await model.load()
+        await model.choose(step: Self.step(json), value: "always")
+        XCTAssertEqual(model.error, AppLanguage.string(.settingsProfilePrefsUnreachable))
+        XCTAssertNil(model.stepAwaitingLanguage)
+        XCTAssertEqual(server.events, [])
+    }
+
+    @MainActor
     func testUnrenderableFlowDismissesWhenCompletionWriteFails() async throws {
         server.failNextWrite()
         let model = try await makeModel()
@@ -492,10 +504,12 @@ final class OnboardingInvitationTests: XCTestCase {
     private func makeModel(
         failProfileWrites: Bool = false,
         subtitleLanguage: String? = nil,
+        failLanguageRead: Bool = false,
         runtime: OnboardingRuntimeSettingsRefresherStub? = nil,
         activeProfileId: String = "profile-1"
     ) async throws -> OnboardingTourViewModel {
-        let api = try await makeAPI(failProfileWrites: failProfileWrites, subtitleLanguage: subtitleLanguage)
+        var api = try await makeAPI(failProfileWrites: failProfileWrites, subtitleLanguage: subtitleLanguage)
+        api.failLanguageRead = failLanguageRead
         return OnboardingTourViewModel(
             api: api,
             runtimeSettingsRefresher: runtime ?? OnboardingRuntimeSettingsRefresherStub(),
@@ -581,8 +595,12 @@ private struct OnboardingTestAPI: OnboardingTourAPI {
     let server: OnboardingServerStub
     let failProfileWrites: Bool
     var subtitleLanguage: String?
+    var failLanguageRead = false
 
-    func appliedSubtitleLanguage() async throws -> String? { subtitleLanguage }
+    func appliedSubtitleLanguage() async throws -> String? {
+        if failLanguageRead { throw SettingsAPIError.transport(description: "offline") }
+        return subtitleLanguage
+    }
 
     func onboardingRead(surface: String?) async throws -> APIv2OnboardingSession {
         try await client.onboardingRead(surface: surface)

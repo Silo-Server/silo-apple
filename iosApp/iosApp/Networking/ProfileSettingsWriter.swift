@@ -2,9 +2,9 @@
 //  metadata language — through the canonical settings API at `scope=profile`.
 //
 //  Writes go to the canonical rows so a value authored here reads back
-//  identically on web and Android. (The onboarding tour still writes its
-//  choices through `PATCH /api/v2/profiles/{id}`, which the server mirrors
-//  into these rows.)
+//  identically on web and Android. (The onboarding tour, and Always on saved
+//  together with a subtitle language, go through `PATCH /api/v2/profiles/{id}`,
+//  which the server mirrors into these rows.)
 //
 //  Reads go through the same batched effective endpoint every other surface
 //  uses, so a value overridden at a library, series or device scope is reported

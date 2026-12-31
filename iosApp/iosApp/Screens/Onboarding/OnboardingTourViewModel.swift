@@ -46,6 +46,7 @@ extension SiloAPI: OnboardingTourAPI {
 private enum OnboardingTourError: LocalizedError {
     case unsupportedSetting(String)
     case missingProfile
+    case unreadSubtitleLanguage
 
     var errorDescription: String? {
         switch self {
@@ -53,6 +54,8 @@ private enum OnboardingTourError: LocalizedError {
             return AppLanguage.string(.firstRunTourErrorUnsupportedSetting(key))
         case .missingProfile:
             return AppLanguage.string(.firstRunTourErrorMissingProfile)
+        case .unreadSubtitleLanguage:
+            return AppLanguage.string(.settingsProfilePrefsUnreachable)
         }
     }
 }
@@ -338,7 +341,7 @@ class OnboardingTourViewModel {
 
         do {
             if spec.key == "subtitle_mode", value == SubtitleMode.always.rawValue,
-               try await api.appliedSubtitleLanguage() == nil {
+               try await appliedSubtitleLanguage() == nil {
                 stepAwaitingLanguage = step
                 return
             }
@@ -346,6 +349,15 @@ class OnboardingTourViewModel {
             selectedValues[step.id] = value
         } catch {
             self.error = error.localizedDescription
+        }
+    }
+
+    /// The settings read's own errors have no text to show.
+    private func appliedSubtitleLanguage() async throws -> String? {
+        do {
+            return try await api.appliedSubtitleLanguage()
+        } catch {
+            throw OnboardingTourError.unreadSubtitleLanguage
         }
     }
 
