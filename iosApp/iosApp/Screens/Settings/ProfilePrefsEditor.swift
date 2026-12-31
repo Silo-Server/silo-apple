@@ -577,8 +577,8 @@ final class ProfilePrefsEditor {
 
     @MainActor
     private func editSubtitle(_ key: SettingKey, to value: String) async {
-        // Before the check below: while the pair waits, the language list still
-        // shows None, and choosing that cancels the pair.
+        // Before the check below: while the pair waits, the language list may still
+        // show None, and choosing that cancels the pair.
         if let waiting = pendingAlwaysOn, waiting.profileId == boundProfileId, waiting.owner == boundOwner {
             if key == ProfileSettingKeys.subtitleMode || value == PlaybackPrefSentinel.none {
                 pendingAlwaysOn = nil
