@@ -19,7 +19,7 @@ struct TVSettingsView: View {
     @State private var selectedCategory: TVSettingsCategory = .general
     @State private var subtitlePreviewRange: SubtitleDynamicRange = .sdr
     @State private var modal: Modal?
-    /// Set when closing a modal removes the row that opened it.
+    /// Set when the row that opened a modal is gone or disabled as it closes.
     @State private var focusAfterModal: TVSettingsDetailFocus?
     @State private var preferredFocusOwner: FocusOwner = .rail
     @State private var preferredRailFocus: RailItem = .category(.general)
@@ -84,6 +84,17 @@ struct TVSettingsView: View {
                 preferredDetailFocus = focus
                 preferredFocusOwner = .detail
                 syncSubtitlePreviewRange(for: focus)
+            }
+        }
+        .onChange(of: viewModel.prefs.usesSubtitleFallbackLanguage) { _, isUsed in
+            // A refused preferred language disables the fallback row again,
+            // which can have focus or its list open.
+            guard !isUsed, preferredDetailFocus == .subtitleFallbackLanguage else { return }
+            preferredDetailFocus = .top
+            if modal != nil {
+                focusAfterModal = .top
+            } else if preferredFocusOwner == .detail {
+                detailFocus = .top
             }
         }
         .onChange(of: WatchPartySession.shared.isEngaged) { _, engaged in

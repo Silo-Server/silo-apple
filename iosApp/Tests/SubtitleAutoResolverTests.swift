@@ -561,6 +561,19 @@ final class SubtitleAutoResolverTests: XCTestCase {
             trackSignature: .init(source: "embedded", language: "pt-BR", codec: "subrip", label: "Signs", forced: true),
             availableSubtitles: tracks, currentAudioLanguage: "ko"
         )), .select(tracks[1]))
+
+        // File names don't identify a track, but still tell two apart.
+        let sidecars = [
+            track(id: 0, lang: "nl", forced: true, title: "Film.nl.forced.srt", external: true),
+            track(id: 1, lang: "nl", forced: true, title: "Film.nl.signs.forced.srt", external: true),
+            track(id: 2, lang: "en"),
+        ]
+        XCTAssertEqual(SubtitleAutoResolver.resolve(.init(
+            preferredLanguage: "nl", fallbackLanguage: "en", mode: .always, showForced: false,
+            trackSignature: .init(source: "external", language: "nl", codec: "subrip",
+                                  label: "Film.nl.signs.forced.srt", forced: true),
+            availableSubtitles: sidecars, currentAudioLanguage: "ko"
+        )), .select(sidecars[1]))
     }
 
     /// The cases every client shares (`Fixtures/SubtitleSelection`).

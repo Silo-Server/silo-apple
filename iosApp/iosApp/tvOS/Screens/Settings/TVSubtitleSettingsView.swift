@@ -24,10 +24,6 @@ struct TVSubtitleSettingsPane: View {
                 scopeAndResetSection
             }
         }
-        // A refused preferred language disables the row below it again.
-        .onChange(of: fallbackLanguageDisabled) { _, isDisabled in
-            if isDisabled, detailFocus.wrappedValue == .subtitleFallbackLanguage { detailFocus.wrappedValue = .top }
-        }
     }
 
     // MARK: - Tracks (profile-backed)

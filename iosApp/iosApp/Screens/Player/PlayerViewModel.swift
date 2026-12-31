@@ -13400,7 +13400,8 @@ class PlayerViewModel {
         }
         // A download's embedded tracks arrive before its sidecars, so the
         // fallback language may have won over a preferred track among these.
-        if offlinePlaybackContext != nil, prefsForCurrentItem?.fallbackLanguage != nil {
+        if offlinePlaybackContext != nil, let prefs = prefsForCurrentItem,
+           SubtitleAutoResolver.usableFallbackLanguage(prefs.fallbackLanguage, preferred: prefs.preferredLanguage) != nil {
             prefsResolvedForCurrentItem = false
         }
         adoptAetherInventory()

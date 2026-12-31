@@ -188,7 +188,9 @@ struct SubtitleAutoResolver {
             // not a forced track that merely shares its language.
             if match.isForced,
                let full = fullFallback(over: orderedLanguages(from: inputs), inputs, mode: mode) {
-                return .select(inputs.availableSubtitles.first { isSavedTrack($0, signature) } ?? full)
+                let saved = isSavedTrack(match, signature)
+                    ? match : inputs.availableSubtitles.first { isSavedTrack($0, signature) }
+                return .select(saved ?? full)
             }
             return .select(match)
         }
@@ -253,7 +255,7 @@ struct SubtitleAutoResolver {
         // Nothing in the preferred language: the viewer's fallback language.
         // In Auto, audio they already understand needs no full subtitles, so
         // the file's default track must not start either.
-        if let fallback = usableFallbackLanguage(inputs) {
+        if let fallback = usableFallbackLanguage(inputs.fallbackLanguage, preferred: inputs.preferredLanguage) {
             if mode == .auto, let audio = inputs.currentAudioLanguage, languagesMatch(audio, fallback) {
                 guard inputs.showForced,
                       let forced = bestLanguageMatch(
@@ -611,7 +613,7 @@ struct SubtitleAutoResolver {
         _ inputs: Inputs,
         mode: SubtitleMode
     ) -> PlayerTrack? {
-        guard let fallback = usableFallbackLanguage(inputs) else { return nil }
+        guard let fallback = usableFallbackLanguage(inputs.fallbackLanguage, preferred: inputs.preferredLanguage) else { return nil }
         if mode == .auto, let audio = inputs.currentAudioLanguage,
            (preferredLanguages + [fallback]).contains(where: { languagesMatch(audio, $0) }) { return nil }
         let full = inputs.availableSubtitles.filter { !$0.isForced }
@@ -629,9 +631,9 @@ struct SubtitleAutoResolver {
 
     /// The fallback language when it can change the pick: both languages name
     /// a real language, and not the same one.
-    private static func usableFallbackLanguage(_ inputs: Inputs) -> String? {
-        guard let preferred = concreteLanguage(inputs.preferredLanguage),
-              let fallback = concreteLanguage(inputs.fallbackLanguage),
+    static func usableFallbackLanguage(_ fallback: String?, preferred: String?) -> String? {
+        guard let preferred = concreteLanguage(preferred),
+              let fallback = concreteLanguage(fallback),
               !languagesMatch(preferred, fallback) else { return nil }
         return fallback
     }
