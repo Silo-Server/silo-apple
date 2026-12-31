@@ -272,7 +272,8 @@ persistent-artifact constraints:
   `platform_attested` until its rollout policy is changed explicitly. An Apple
   silicon Mac still sends `client_managed_dynamic_range_v1` while its HDR
   setting is on, so AVPlayer maps HDR originals onto an SDR display instead of
-  the server tone-mapping them;
+  the server tone-mapping them. A Mac also lets Aether select the requested
+  audio stream in an original file;
 - a simulator follows the policy of the device model it simulates;
 - downloads retain the bounded attestation because an offline artifact cannot
   ask the server for a different plan.
