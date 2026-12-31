@@ -20,11 +20,9 @@ struct AetherSubtitleOverlay: View {
     var brightnessPercent: Int = SubtitleBrightness.maxPercent
     /// Height of player chrome covering the bottom of this view, such as a
     /// control bar that is showing. Text cues placed at the bottom by default
-    /// rise above it; positioned cues, ASS and bitmap subtitles stay where
-    /// they were authored.
+    /// rise above it, and on Apple TV pictures of text do too; positioned cues
+    /// and ASS stay where they were authored.
     var bottomObstruction: CGFloat = 0
-    /// A trailing player menu can occupy part of the raised captions' line.
-    var trailingObstruction: CGFloat = 0
 
     @State private var primary: [SubtitleCue] = []
     @State private var secondary: [SubtitleCue] = []
@@ -207,6 +205,16 @@ struct AetherSubtitleOverlay: View {
         // Runs on every evaluation, even with nothing showing, so the stack
         // always knows which captions are still on screen.
         let stacked = stack.bottomUp(cues.filter(SubtitleCueStack.stacks))
+        #if os(tvOS)
+        let imageLift = Self.imageLift(
+            cues.compactMap { cue in
+                if case .image(let image) = cue.body { bitmapRect(image, videoRect: videoRect) } else { nil }
+            },
+            above: bottomClearance > 0 ? textRect.maxY - bottomClearance : nil, videoRect: videoRect
+        )
+        #else
+        let imageLift: CGFloat = 0
+        #endif
         ForEach(cues.filter { !SubtitleCueStack.stacks($0) }) { cue in
             let layoutRect = cue.placement?.position == nil ? textRect : videoRect
             switch cue.body {
@@ -215,7 +223,7 @@ struct AetherSubtitleOverlay: View {
                 Image(decorative: subtitleImage.cgImage, scale: 1)
                     .resizable()
                     .frame(width: rect.width, height: rect.height)
-                    .position(x: rect.midX, y: rect.midY)
+                    .position(x: rect.midX, y: rect.midY - (rect.midY > videoRect.midY ? imageLift : 0))
             case .text, .richText:
                 positionedText(
                     cueText(cue, style: style, videoRect: layoutRect),
@@ -294,8 +302,6 @@ struct AetherSubtitleOverlay: View {
                         rendered
                             .padding(resolved.insets)
                             .padding(.horizontal, videoRect.width * 0.04)
-                            .padding(.trailing, resolved.alignment.vertical == .bottom
-                                ? max(0, trailingObstruction - videoRect.minX) : 0)
                     }
                     .frame(
                         width: videoRect.width,
@@ -368,6 +374,14 @@ struct AetherSubtitleOverlay: View {
             insets.bottom += lift
             return ResolvedPlacement(alignment: alignment, insets: insets)
         }
+    }
+
+    /// How far pictures of text in the lower half go up to clear `top`, the
+    /// upper edge of what covers them. All of them move alike, so that the
+    /// lines of one caption stay together.
+    static func imageLift(_ rects: [CGRect], above top: CGFloat?, videoRect: CGRect) -> CGFloat {
+        guard let top, let lowest = rects.filter({ $0.midY > videoRect.midY }).map(\.maxY).max() else { return 0 }
+        return max(0, lowest - top)
     }
 
     /// How far bottom placements rise to clear `clearance`: enough to lift

@@ -67,8 +67,8 @@ final class TrackpadScrubTests: XCTestCase {
         player.trackpadScrubBegan()
         player.trackpadScrubMoved(by: CGSize(width: 40, height: 0))
         player.skipForward(10)
-        // Past the skip's 200 ms debounce.
-        try await Task.sleep(nanoseconds: 400_000_000)
+        // Past the skip's debounce.
+        try await Task.sleep(for: PlayerViewModel.skipDebounce + .milliseconds(200))
         XCTAssertEqual(seeks(), [])
         player.trackpadScrubMoved(by: CGSize(width: 5, height: 0))
         player.trackpadScrubEnded(committing: true)

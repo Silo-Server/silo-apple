@@ -37,7 +37,30 @@ protocol LiveTVDirectPicture: AnyObject {
     func play()
     func pause()
     func seek(to seconds: Double) async
+    #if os(tvOS)
+    var audioTracks: [LiveTVAudioTrack] { get }
+    func selectAudio(_ id: Int)
+    func fit(_ gravity: VideoGravity)
+    /// What reaches the screen, for the player's Info and Stats.
+    var stats: PlaybackStats? { get }
+    #endif
 }
+
+#if os(tvOS)
+struct LiveTVAudioTrack: Equatable, Identifiable {
+    let id: Int
+    let name: String
+    let detail: String?
+    let isSelected: Bool
+}
+
+extension LiveTVDirectPicture {
+    var audioTracks: [LiveTVAudioTrack] { [] }
+    func selectAudio(_ id: Int) {}
+    func fit(_ gravity: VideoGravity) {}
+    var stats: PlaybackStats? { nil }
+}
+#endif
 
 /// Aether reads the endless stream, decodes it and keeps it on disk. After a
 /// break it asks for the same address again by itself.
@@ -77,7 +100,9 @@ final class LiveTVEnginePicture: LiveTVDirectPicture {
             engine.$state.map { _ in () }.eraseToAnyPublisher(),
             engine.$isBuffering.map { _ in () }.eraseToAnyPublisher(),
             engine.$hasFirstFrameReadyForDisplay.map { _ in () }.eraseToAnyPublisher(),
-            engine.$subtitleTracks.map { _ in () }.eraseToAnyPublisher()
+            engine.$subtitleTracks.map { _ in () }.eraseToAnyPublisher(),
+            engine.$audioTracks.map { _ in () }.eraseToAnyPublisher(),
+            engine.$activeAudioTrackIndex.map { _ in () }.eraseToAnyPublisher()
         )
         .receive(on: DispatchQueue.main)
         .sink { [weak self] in
@@ -214,6 +239,37 @@ final class LiveTVEnginePicture: LiveTVDirectPicture {
     }
 
     func seek(to seconds: Double) async { await engine.seek(to: seconds) }
+
+    #if os(tvOS)
+    var audioTracks: [LiveTVAudioTrack] {
+        guard isLoaded else { return [] }
+        return engine.audioTracks.enumerated().map { index, track in
+            let language = track.language.flatMap { $0.isEmpty || $0 == "und" ? nil : $0 }
+                .flatMap { AppLanguage.formattingLocale.localizedString(forLanguageCode: $0) }
+            let format = [TrackLabels.audioCodec(track.codec), TrackLabels.audioLayout(channelLayout: track.channelLayout, channels: track.channels)]
+                .compactMap { $0 }.joined(separator: " ")
+            return LiveTVAudioTrack(
+                id: track.id, name: language ?? "\(AppLanguage.string(.optionsTabAudio)) \(LocaleFormat.integer(index + 1))",
+                detail: format.isEmpty ? nil : format, isSelected: track.id == engine.activeAudioTrackIndex
+            )
+        }
+    }
+
+    func selectAudio(_ id: Int) { engine.selectAudioTrack(index: id) }
+
+    func fit(_ gravity: VideoGravity) { engine.videoGravity = gravity.avGravity }
+
+    var stats: PlaybackStats? {
+        guard isLoaded else { return nil }
+        return AetherPlaybackStatsProjection.make(
+            snapshot: AetherPlaybackStatsSnapshot(engine: engine),
+            source: AetherPlaybackStatsSourceMetadata(
+                sourceURL: opened?.url, delivery: PlaybackProtocolV3.PlanDelivery.originalHTTP, container: "mpegts",
+                playbackRate: 1
+            )
+        )
+    }
+    #endif
 
     // MARK: Captions
 

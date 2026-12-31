@@ -76,7 +76,7 @@ struct HUDChaptersPane: View {
         .buttonStyle(HUDRowButtonStyle(cornerRadius: 18, isSelected: current))
         .focused($focusedChapter, equals: index)
         .accessibilityLabel(Text(verbatim: "\(title), \(time)"))
-        .accessibilityValue(later ? Text(.tvGuideLater) : current ? Text(.playerHudCurrentlyPlaying) : Text(verbatim: ""))
+        .accessibilityValue(later ? Text(.tvPlayerNotAired) : current ? Text(.playerHudCurrentlyPlaying) : Text(verbatim: ""))
         .accessibilityHint(later ? Text(.tvPlayerGoLive) : Text(verbatim: ""))
         .id(index)
     }
@@ -140,7 +140,7 @@ private struct HUDChapterCard: View {
             .overlay(alignment: .topLeading) {
                 if later {
                     Label {
-                        Text(.tvGuideLater).lineLimit(1)
+                        Text(.tvPlayerNotAired).lineLimit(1)
                     } icon: {
                         Image(systemName: "clock")
                     }
