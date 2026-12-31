@@ -24,6 +24,10 @@ struct TVSubtitleSettingsPane: View {
                 scopeAndResetSection
             }
         }
+        // A refused preferred language takes the row below it away again.
+        .onChange(of: viewModel.prefs.showsSubtitleFallbackLanguage) { _, isShown in
+            if !isShown, detailFocus.wrappedValue == .subtitleFallbackLanguage { detailFocus.wrappedValue = .top }
+        }
     }
 
     // MARK: - Tracks (profile-backed)
@@ -45,7 +49,7 @@ struct TVSubtitleSettingsPane: View {
         .disabled(tracksDisabled)
         .opacity(tracksDisabled ? 0.45 : 1)
 
-        if viewModel.prefs.offersSubtitleFallbackLanguage {
+        if viewModel.prefs.showsSubtitleFallbackLanguage {
             pickerRow(
                 .settingsManifestPlaybackSubtitleFallbackLanguageLabel,
                 focus: .subtitleFallbackLanguage,

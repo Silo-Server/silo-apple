@@ -118,7 +118,7 @@ struct SubtitleSettingsView: View {
 
             TheatreGlassDivider()
 
-            if viewModel.prefs.offersSubtitleFallbackLanguage {
+            if viewModel.prefs.showsSubtitleFallbackLanguage {
                 TheatreGlassPickerRow(
                     title: .settingsManifestPlaybackSubtitleFallbackLanguageLabel,
                     subtitle: .settingsManifestPlaybackSubtitleFallbackLanguageDescription,

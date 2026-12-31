@@ -36,8 +36,13 @@ final class ProfilePrefsEditor {
     private(set) var subtitleLanguage: String = PlaybackPrefSentinel.none
     private(set) var subtitleFallbackLanguage: String = PlaybackPrefSentinel.none
     /// Whether the server defines the fallback language; false until a read
-    /// says so, and the screens hide the control.
+    /// says so.
     private(set) var offersSubtitleFallbackLanguage = false
+    /// Whether the screens show the fallback language. Without a preferred
+    /// language it does nothing, so it is hidden and its stored value kept.
+    var showsSubtitleFallbackLanguage: Bool {
+        offersSubtitleFallbackLanguage && subtitleLanguage != PlaybackPrefSentinel.none
+    }
     /// Whether every value here was read for the bound profile.
     @ObservationIgnored private var isLoaded = false
     private(set) var subtitleMode: String = SubtitleMode.auto.rawValue
