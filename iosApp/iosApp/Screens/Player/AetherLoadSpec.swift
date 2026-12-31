@@ -766,6 +766,7 @@ enum MemoryBufferPolicy {
     /// Not in Settings. It also works in a Release build, as the launch
     /// argument `-SiloMemoryBigFilms YES`.
     static let bigFilmsKey = "SiloMemoryBigFilms"
+    nonisolated(unsafe) private static var trialTurn = 0
 
     struct Tier: Equatable {
         let limits: SegmentMemoryLimits
@@ -794,8 +795,15 @@ enum MemoryBufferPolicy {
         kbps: Int?,
         forwardBufferSegments: Int?,
         tier: Tier = tier(isConstrainedDevice: PosterImageCache.isConstrainedMemoryDevice),
-        includesBigFilms: Bool = UserDefaults.standard.bool(forKey: bigFilmsKey)
+        includesBigFilms: Bool? = nil
     ) -> SegmentMemoryLimits? {
+        // TRIAL ONLY. Not for a pull request. Big films take turns: storage,
+        // memory, storage. The log line [CMP-BUFFER] says which.
+        let includesBigFilms = includesBigFilms ?? {
+            guard let kbps, kbps > tier.maximumKbps else { return false }
+            trialTurn += 1
+            return trialTurn % 2 == 0
+        }()
         guard let kbps, kbps > 0, forwardBufferSegments == BufferAheadMode.automaticForwardBufferSegments,
               includesBigFilms || kbps <= tier.maximumKbps else { return nil }
         var limits = tier.limits

@@ -7910,6 +7910,10 @@ class PlayerViewModel {
         progressTask = nil
         freshLoadTask?.cancel()
         cancelProtocolV3Replacement()
+        #if os(tvOS)
+        // TRIAL ONLY. Not for a pull request.
+        TVControlsTiming.shared.playbackLoads()
+        #endif
         freshLoadGeneration &+= 1
         let currentFreshLoadGeneration = freshLoadGeneration
         freshLoadBeganAt = .now
