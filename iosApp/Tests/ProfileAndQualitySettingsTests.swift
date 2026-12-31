@@ -1579,6 +1579,21 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         XCTAssertEqual(editor.subtitleMode, "auto")
     }
 
+    func testChoosingTheShownNoneWhileThePairIsSentWins() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+        transport.duringAlwaysOn = {
+            transport.effective = Self.subtitleRows(language: .null, mode: "always")
+            await editor.setSubtitleLanguage(PlaybackPrefSentinel.none)
+        }
+        await editor.setAlwaysOn(language: "nl")
+        XCTAssertEqual(transport.writes().map(\.value), [.null])
+        XCTAssertEqual(editor.subtitleLanguage, PlaybackPrefSentinel.none)
+        XCTAssertEqual(editor.subtitleMode, "always")
+    }
+
     func testDiscardingTheLanguageDropsAPairThatWaitsWithIt() async throws {
         let transport = FakeProfileSettingsTransport()
         transport.effective = Self.subtitleRows(language: .null, mode: "auto")

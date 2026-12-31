@@ -586,7 +586,10 @@ final class ProfilePrefsEditor {
                 pendingAlwaysOn?.language = value
             }
         }
-        guard currentEditorValue(for: key) != value else { return }
+        // While the pair is being sent, the value shown isn't the one the server
+        // will have, so choosing it is an edit to send after the pair.
+        let replacesPair = isSendingAlwaysOn && key != ProfileSettingKeys.showForcedSubtitles
+        guard currentEditorValue(for: key) != value || replacesPair else { return }
         setEditorValue(value, for: key)
         noteEdit(for: key)
         if key == ProfileSettingKeys.subtitleMode { modeChoices += 1 }
