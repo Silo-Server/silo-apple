@@ -2362,6 +2362,22 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         }
     }
 
+    func testAReadFromBeforeAProfileSwitchStaysOutWhenThatProfileReturns() async {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .string("nl"), mode: "off")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        editor.bindProfile(id: "a")
+        transport.duringNextRead = {
+            editor.bindProfile(id: "b")
+            editor.bindProfile(id: "a")
+            transport.effective = Self.subtitleRows(language: .string("nl"), mode: "auto")
+            await editor.load()
+        }
+        await editor.load()
+        XCTAssertEqual(editor.subtitleLanguage, "nl")
+        XCTAssertEqual(editor.subtitleMode, "auto")
+    }
+
     /// Subtitles can also open before the overview gets to its own read.
     func testTheOverviewWaitsForTheReadSubtitlesStarted() async {
         let transport = FakeProfileSettingsTransport()

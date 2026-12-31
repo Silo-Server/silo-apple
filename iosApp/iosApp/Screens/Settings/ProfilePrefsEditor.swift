@@ -51,6 +51,8 @@ final class ProfilePrefsEditor {
     /// Whether every value here was read for the bound profile.
     @ObservationIgnored private var isLoaded = false
     @ObservationIgnored private var runningLoad: Task<Void, Never>?
+    /// Counts the profiles opened in this editor, the same one again included.
+    @ObservationIgnored private var bindings = 0
     private(set) var subtitleMode: String = SubtitleMode.auto.rawValue
     /// Stored as "on" / "off" so it can share the picker plumbing on tvOS.
     private(set) var showForcedSubtitles: String = "on"
@@ -299,7 +301,9 @@ final class ProfilePrefsEditor {
             serverValues.subtitleFallbackLanguage = nil
             offersSubtitleFallbackLanguage = false
             isLoaded = false
-            // Its answer is for the other profile, so nothing here waits for it.
+            // Its answer is for the other profile. Nothing here waits for it, and
+            // it stays out even if that profile is opened again first.
+            bindings += 1
             runningLoad = nil
         }
         boundProfileId = next
@@ -330,15 +334,14 @@ final class ProfilePrefsEditor {
     func load() async {
         await waitForRunningLoad()
         guard !Task.isCancelled else { return }
-        let owner = boundOwner
-        let profileId = boundProfileId
+        let binding = bindings
         let generations = editGenerations
         let settlesPair = hasUnconfirmedAlwaysOn
         let read = Task {
             do {
                 let (preferences, byKey) = try await writer.load()
                 // Another profile opened meanwhile, with a read of its own.
-                guard boundOwner == owner, boundProfileId == profileId else { return }
+                guard bindings == binding else { return }
                 serverUpgradeRequired = false
                 adoptSubtitleFallbackOffer(preferences)
                 isLoaded = preferences.offersSubtitleFallbackLanguage != nil
@@ -348,7 +351,7 @@ final class ProfilePrefsEditor {
                 hasEffectiveValues = true
                 if settlesPair { unconfirmedAlwaysOn = nil }
                 adoptLanguageSuggestions(from: byKey)
-            } catch SettingsAPIError.serverUpgradeRequired where boundOwner == owner && boundProfileId == profileId {
+            } catch SettingsAPIError.serverUpgradeRequired where bindings == binding {
                 serverUpgradeRequired = true
             } catch {
                 // Offline or transient: leave whatever is on screen rather than
