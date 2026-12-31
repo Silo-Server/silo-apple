@@ -388,11 +388,6 @@ final class LiveTVStore {
         }
     }
 
-    @ObservationIgnored private var guideVisible = 0..<0
-    /// The page on its way takes the place of the rows held.
-    @ObservationIgnored private var seeksGuideRows = false
-    @ObservationIgnored private var guideRetryTimer: LiveTVTimer?
-
     /// Rows without a page have no button to try again.
     private func retryGuideRows() {
         guard guide?.totalChannels != nil else { return }
@@ -658,6 +653,10 @@ final class LiveTVStore {
     private(set) var guideTopReads = 0
     /// The next read of the guide starts at the first channel, whatever plays.
     @ObservationIgnored private var guideOpensAtTop = false
+    @ObservationIgnored private var guideVisible = 0..<0
+    /// The page on its way takes the place of the rows held.
+    @ObservationIgnored private var seeksGuideRows = false
+    @ObservationIgnored private var guideRetryTimer: LiveTVTimer?
     /// Goes up when a read of the guide already on its way is no longer wanted.
     @ObservationIgnored private var guideReadsDropped = 0
     private(set) var clock = LiveTVServerClock()
