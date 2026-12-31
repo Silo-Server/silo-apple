@@ -308,9 +308,9 @@ enum DetailPlaybackFormatting {
             // the fallback language instead, unless it is the pick's own.
             if match.forced == true, let fallback = SubtitleAutoResolver.concreteLanguage(fallbackLanguage),
                signature.language.map({ SubtitleAutoResolver.languagesMatch($0, fallback) }) != true,
-               !SubtitleAutoResolver.containsSavedTrack(
-                   signature, in: SubtitleTrackCandidates.playerTracks(from: tracks)
-               ) { return nil }
+               !SubtitleTrackCandidates.playerTracks(from: [match]).contains(where: {
+                   SubtitleAutoResolver.isSavedTrack($0, signature)
+               }) { return nil }
             return match.selectionIndex
         }
         return nil

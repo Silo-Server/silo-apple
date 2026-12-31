@@ -186,9 +186,9 @@ struct SubtitleAutoResolver {
            let match = bestSignatureMatch(signature, in: inputs.availableSubtitles) {
             // Only the saved track itself keeps signs alone over the fallback,
             // not a forced track that merely shares its language.
-            if match.isForced, !containsSavedTrack(signature, in: inputs.availableSubtitles),
+            if match.isForced,
                let full = fullFallback(over: orderedLanguages(from: inputs), inputs, mode: mode) {
-                return .select(full)
+                return .select(inputs.availableSubtitles.first { isSavedTrack($0, signature) } ?? full)
             }
             return .select(match)
         }
@@ -391,40 +391,48 @@ struct SubtitleAutoResolver {
         return best?.track
     }
 
-    /// Whether `tracks` holds the track `signature` was saved from, by the
+    /// Whether `track` is the one `signature` was saved from, by the
     /// members web's `subtitleTrackMatchesSignature` compares; an empty label
     /// matches any. A pick can be saved while streaming and read for a
     /// download, or the other way around, so what a download changes doesn't
     /// count: names made from the codec or language, the source (a prepared
     /// MP4 has its ASS and PGS tracks as sidecars), and in a prepared MP4 the
     /// missing title and the `mov_text` that plain text becomes.
-    static func containsSavedTrack(_ signature: SubtitleTrackSignature, in tracks: [PlayerTrack]) -> Bool {
+    static func isSavedTrack(_ track: PlayerTrack, _ signature: SubtitleTrackSignature) -> Bool {
         let saved = PlayerTrack(
             trackId: 0, kind: .sub, title: signature.label, lang: signature.language, codec: signature.codec,
             audioChannelCount: nil, bitrate: nil, isDefault: false, isForced: signature.forced,
             isHearingImpaired: signature.hearingImpaired, isExternal: false, isSelected: false, ffIndex: nil, srcId: nil
         )
         func codec(_ track: PlayerTrack) -> String {
-            ApplePlaybackV3Capabilities.normalizedSubtitleCodec(PlayerTrack.normalizedText(track.codec) ?? "")
+            switch ApplePlaybackV3Capabilities.normalizedSubtitleCodec(PlayerTrack.normalizedText(track.codec) ?? "") {
+            // The formats the server delivers PGS and SSA tracks in.
+            case "sup": "hdmv_pgs_subtitle"
+            case "ssa": "ass"
+            case let other: other
+            }
         }
-        // The server names an untitled track by its language, in any spelling.
+        // An untitled track goes by its language, as a code from the server or
+        // a name from the engine, and a sidecar can go by its file name.
         func title(_ track: PlayerTrack) -> String? {
             guard let title = track.meaningfulTitle else { return nil }
-            return track.normalizedLanguageCode.map { languagesMatch(title, $0) } == true ? nil : title
+            let fileExtension = (title as NSString).pathExtension.lowercased()
+            if ["srt", "ass", "ssa", "vtt", "sup", "sub"].contains(fileExtension) { return nil }
+            guard let language = track.normalizedLanguageCode else { return title }
+            return languagesMatch(title, language)
+                || title == Locale.current.localizedString(forIdentifier: language) ? nil : title
         }
-        return tracks.contains { track in
-            let codecs: Set = [codec(saved), codec(track)]
-            let converted = codecs.contains("mov_text")
-            guard saved.isForced == track.isForced, saved.isHearingImpaired == track.isHearingImpaired,
-                  sameLanguageAndRegion(saved.normalizedLanguageCode, track.normalizedLanguageCode),
-                  codecs.count == 1 || (converted && codecs.isSubset(of: ["mov_text", "subrip", "webvtt"]))
-            else { return false }
-            guard saved.normalizedTitle != nil else { return true }
-            guard let savedTitle = title(saved), let trackTitle = title(track) else {
-                return converted || (title(saved) == nil && title(track) == nil)
-            }
-            return savedTitle.caseInsensitiveCompare(trackTitle) == .orderedSame
+        let codecs: Set = [codec(saved), codec(track)]
+        let converted = codecs.contains("mov_text")
+        guard saved.isForced == track.isForced, saved.isHearingImpaired == track.isHearingImpaired,
+              sameLanguageAndRegion(saved.normalizedLanguageCode, track.normalizedLanguageCode),
+              codecs.count == 1 || (converted && codecs.isSubset(of: ["mov_text", "subrip", "webvtt"]))
+        else { return false }
+        guard saved.normalizedTitle != nil else { return true }
+        guard let savedTitle = title(saved), let trackTitle = title(track) else {
+            return converted || (title(saved) == nil && title(track) == nil)
         }
+        return savedTitle.caseInsensitiveCompare(trackTitle) == .orderedSame
     }
 
     /// The same language, and the same region or script when both name one.

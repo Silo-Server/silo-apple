@@ -537,10 +537,30 @@ final class SubtitleAutoResolverTests: XCTestCase {
         // A prepared MP4: plain text loses its title, ASS becomes a sidecar.
         check("dut", "subrip", "Signs", and: ("dut", "mov_text", "DUT (mov_text)", false), same: true)
         check("dut", "ass", "Signs", and: ("dut", "ass", "Signs", true), same: true)
+        // A sidecar goes by its file name or, for some viewers, its language,
+        // and the engine names an untitled one after its language.
+        check("dut", "subrip", "dut", external: true, and: ("dut", "subrip", "Film.nl.forced.srt", true), same: true)
+        check("pt-BR", "ass", "ASS",
+              and: ("pt-BR", "ass", Locale.current.localizedString(forIdentifier: "pt-BR"), true), same: true)
+        // PGS and SSA arrive under the names of their delivery formats.
+        check("dut", "hdmv_pgs_subtitle", "Signs", and: ("dut", "sup", "Signs", true), same: true)
+        check("dut", "ssa", "Signs", and: ("dut", "ass", "Signs", true), same: true)
         // The engine can drop the region, but another region is another track.
         check("pt-BR", "subrip", "SUBRIP", and: ("por", "subrip", "POR (subrip)", false), same: true)
         check("pt-BR", "subrip", "SUBRIP", and: ("pt-PT", "subrip", "SUBRIP", false), same: false)
         check("dut", "subrip", "Signs", and: ("dut", "subrip", "Songs", false), same: false)
+
+        // The saved track, not the other region's listed before it.
+        let tracks = [
+            track(id: 0, lang: "pt-PT", forced: true, title: "Signs"),
+            track(id: 1, lang: "pt-BR", forced: true, title: "Signs"),
+            track(id: 2, lang: "en"),
+        ]
+        XCTAssertEqual(SubtitleAutoResolver.resolve(.init(
+            preferredLanguage: "pt-BR", fallbackLanguage: "en", mode: .always, showForced: false,
+            trackSignature: .init(source: "embedded", language: "pt-BR", codec: "subrip", label: "Signs", forced: true),
+            availableSubtitles: tracks, currentAudioLanguage: "ko"
+        )), .select(tracks[1]))
     }
 
     /// The cases every client shares (`Fixtures/SubtitleSelection`).

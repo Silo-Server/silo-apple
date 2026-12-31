@@ -13076,6 +13076,11 @@ class PlayerViewModel {
                 fontRequest: descriptor.fontBundleUrl.map(makeSubtitleFontRequest)
             )
         }
+        // A download's embedded tracks arrive before its sidecars, so the
+        // fallback language may have won over a preferred track among these.
+        if offlinePlaybackContext != nil, prefsForCurrentItem?.fallbackLanguage != nil {
+            prefsResolvedForCurrentItem = false
+        }
         adoptAetherInventory()
     }
 

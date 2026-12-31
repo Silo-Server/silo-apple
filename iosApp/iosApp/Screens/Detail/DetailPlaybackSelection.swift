@@ -187,7 +187,8 @@ struct DetailPlaybackSelection: Equatable {
         let seed = launchSubtitleIndex(in: source, quality: quality)
         // A fallback language set since the page was seeded can leave the
         // choice to Auto.
-        let seedLapsed = seed == nil && source.effectiveSubtitleFallbackLanguage != nil
+        let seedLapsed = seed == nil
+            && SubtitleAutoResolver.concreteLanguage(source.effectiveSubtitleFallbackLanguage) != nil
         if subtitleTrackIndex == nil || seedLapsed { subtitleTrackIndex = seed }
     }
 
