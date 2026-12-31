@@ -1252,13 +1252,13 @@ final class LiveTVStore {
         )
     }
 
-    private func beginRead() -> Int {
+    func beginRead() -> Int {
         readSequence += 1
         activeReads.insert(readSequence)
         return readSequence
     }
 
-    private func endRead(_ sequence: Int) {
+    func endRead(_ sequence: Int) {
         guard activeReads.remove(sequence) != nil, !pendingFavorites.isEmpty else { return }
         // A lineup refresh may finish before an older guide or card read.
         // Keep each star until every read that could predate it has returned.
@@ -2107,7 +2107,7 @@ final class LiveTVStore {
     /// Puts the viewer's own recent marks over an answer that was asked for
     /// before their writes finished: such an answer may not know them, and
     /// taking it as it is would bounce the star off and on again.
-    private func overlayFavorites(readStarted sequence: Int) {
+    func overlayFavorites(readStarted sequence: Int) {
         for (channelId, pending) in pendingFavorites {
             if let writtenAt = pending.writtenAt, sequence > writtenAt { continue }
             applyFavorite(channelId: channelId, favorite: pending.favorite)

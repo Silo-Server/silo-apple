@@ -153,6 +153,16 @@ final class TVPlayerCollectionTests: XCTestCase {
         XCTAssertTrue(cell.accessibilityTraits.contains(.button))
     }
 
+    func testOnlyACardWithAPanelOffersMore() throws {
+        var row = model(
+            [item(1), TVPlayerItem(id: "all", content: .allChannels(scope: "News"))], place: TVPlayerCollectionPlace()
+        )
+        row.onHold = { _, _ in true }
+        let (_, list) = try show(row)
+        XCTAssertEqual(try XCTUnwrap(list.cellForItem(at: IndexPath(item: 0, section: 0))).accessibilityCustomActions?.count, 1)
+        XCTAssertNil(try XCTUnwrap(list.cellForItem(at: IndexPath(item: 1, section: 0))).accessibilityCustomActions)
+    }
+
     func testEachRowOnScreenIsCountedOnce() throws {
         var shown: [String] = []
         _ = try show(model((0..<40).map { item($0, row: true) }, place: TVPlayerCollectionPlace(), isList: true) { id, isVisible in

@@ -204,6 +204,49 @@ final class TVPlayerRowsTests: XCTestCase {
         rewind.position = 900
         XCTAssertEqual(LiveTVSpan(rewind, program: program, now: now).start, 900, "The viewer went back past its start")
         XCTAssertEqual(LiveTVSpan(rewind, program: nil, now: now), LiveTVSpan(rewind, program: (now, now), now: now))
+
+        // Picking a place before the program: it has to be seen to move.
+        rewind.position = 1_800
+        let near = LiveTVSpan(rewind, program: program, now: now, target: 900)
+        XCTAssertGreaterThan(near.fraction(900), near.fraction(600))
+        XCTAssertEqual(near, LiveTVSpan(rewind, program: program, now: now, target: 600), "The bar itself stands still")
+        XCTAssertEqual(LiveTVSpan(rewind, program: program, now: now, target: 1_500), span)
+    }
+
+    func testAStarSetDuringAReadStays() async throws {
+        var answers: [CheckedContinuation<Void, Never>] = []
+        var service = LiveTVService.live
+        service.setFavorite = { _, _ in try await Task.sleep(for: .seconds(30)) }
+        service.onNowPage = { _ in
+            await withCheckedContinuation { answers.append($0) }
+            return LiveTVOnNowPage(
+                items: (1...2).map { LiveTVOnNowItem(channel: LiveTVChannel(id: "\($0)", name: "News \($0)")) },
+                page: .init(hasMore: false), position: .init(offset: 0), lineupRevision: "r", serverTime: .now, timezone: "UTC"
+            )
+        }
+        let store = LiveTVStore(service: service)
+        var current = LiveTVChannel(id: "1", name: "News 1")
+        current.group = "News"
+        let rows = store.stream.rows
+        rows.refresh(for: current, store: store)
+        try await waitUntil { !answers.isEmpty }
+        let write = Task { await store.setFavorite(channelId: "2", favorite: true) }
+        defer { write.cancel(); store.reset() }
+        await Task.yield()
+        answers.forEach { $0.resume() }
+        try await waitUntil { rows.item("2") != nil }
+        XCTAssertEqual(rows.item("2")?.channel.favorite, true)
+    }
+
+    func testAHeldSeekCanBeTakenBack() {
+        let player = PlayerViewModel()
+        defer { player.cleanup() }
+        player.duration = 3_600
+        player.currentTime = 100
+        player.beginHoldSeek(forward: true)
+        player.updateScrub(fraction: 0.5)
+        player.commitHoldSeek()
+        XCTAssertEqual(player.returnPoint, 100)
     }
 
     func testALongJumpCanBeTakenBackAndASkipCannot() {

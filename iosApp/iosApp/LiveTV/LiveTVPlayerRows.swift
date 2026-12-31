@@ -121,6 +121,9 @@ final class LiveTVPlayerRows {
         readFor = (channel.id, store.serverNow.addingTimeInterval(Self.retry))
         task?.cancel()
         task = Task {
+            // A star the viewer just set outlives an answer from before it.
+            let sequence = store.beginRead()
+            defer { store.endRead(sequence) }
             async let recent = store.recentItems(besides: channel.id, limit: Self.recentShown)
             async let neighbours = store.neighbours(of: channel, reach: Self.reach)
             let answer = await (recent, neighbours)
@@ -128,6 +131,7 @@ final class LiveTVPlayerRows {
             // What a failed read leaves out stays as it was.
             if answer.0.isWhole || !answer.0.items.isEmpty { self.recent = answer.0.items }
             if answer.1.isWhole { self.neighbours = answer.1.found }
+            store.overlayFavorites(readStarted: sequence)
             guard answer.0.isWhole, answer.1.isWhole, readFor?.channel == channel.id else { return }
             let now = store.serverNow
             let ends = (answer.0.items + (answer.1.found?.items ?? [])).compactMap { $0.now?.program.endAt }.filter { $0 > now }

@@ -358,7 +358,10 @@ struct LiveTVStreamView: View {
             if paused { openControls() } else { keepControls() }
         }
         .onChange(of: focused) { _, _ in keepControls() }
-        .background { LiveTVScrubReader(scrubber: scrubber) { keepControls() } }
+        .background {
+            // The controls do it themselves, and move focus along.
+            LiveTVScrubReader(scrubber: scrubber, onLost: { if !takesFocus { scrubber.cancel() } }) { keepControls() }
+        }
         .onChange(of: drawer) { _, open in
             keepControls()
             // Back returns to the button, or the picture, that opened the list.

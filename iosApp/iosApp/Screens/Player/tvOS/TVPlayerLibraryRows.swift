@@ -86,6 +86,8 @@ private struct TVPlayerChapterPicture: View {
     let chapter: PlayerChapterInfo
     let previews: ServerTrickplaySheets?
     @State private var picture: CGImage?
+    /// The previews it was taken from. Another edition has its own.
+    @State private var source: ObjectIdentifier?
 
     var body: some View {
         if let url = chapter.thumbnailUrl, !url.isEmpty {
@@ -99,9 +101,13 @@ private struct TVPlayerChapterPicture: View {
                 if let picture { Image(decorative: picture, scale: 1).resizable().scaledToFill() }
             }
             .task(id: previews.map(ObjectIdentifier.init)) {
+                let id = previews.map(ObjectIdentifier.init)
+                if source != id { picture = nil }
                 guard let previews, picture == nil else { return }
                 let image = await previews.chapterThumbnail(at: chapter.time)
-                if !Task.isCancelled { picture = image }
+                guard !Task.isCancelled else { return }
+                picture = image
+                source = id
             }
         }
     }

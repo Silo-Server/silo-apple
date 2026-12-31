@@ -16,6 +16,9 @@ struct TVPlayerItem: Equatable {
 
     let id: String
     let content: Content
+
+    /// The cards that open the list have nothing more to say.
+    var hasPanel: Bool { if case .allChannels = content { false } else { true } }
 }
 
 struct TVPlayerChannelFace: Equatable {
@@ -173,7 +176,7 @@ final class TVPlayerCollectionView: UIView, UICollectionViewDelegate {
         UICollectionView.CellRegistration { [weak self] cell, _, id in
             guard let self, let item = items[id] else { return }
             cell.onSelect = { [weak self] in self?.model.onSelect(id) }
-            cell.onHold = model.onHold == nil ? nil : { [weak self] returned in self?.model.onHold?(id, returned) ?? false }
+            cell.onHold = model.onHold == nil || !item.hasPanel ? nil : { [weak self] returned in self?.model.onHold?(id, returned) ?? false }
             cell.show(item, locale: locale)
         }
     }

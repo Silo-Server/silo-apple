@@ -9887,6 +9887,9 @@ class PlayerViewModel {
             "[CMP-SEEK] hold seek commit target=\(self.scrubPreviewTime, privacy: .public) current=\(self.currentTime, privacy: .public)"
         )
         tearDownHoldSeek()
+        #if os(tvOS)
+        offerReturn(from: currentTime, to: scrubPreviewTime)
+        #endif
         commitSeek(to: scrubPreviewTime, source: "holdSeek")
         scheduleHideControls()
     }

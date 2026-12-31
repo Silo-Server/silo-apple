@@ -99,7 +99,7 @@ struct LiveTVTimeline: View {
             let program = slot.flatMap { $0.hasListing ? (start: $0.shownStart, end: $0.shownEnd) : nil }
             VStack(spacing: 0) {
                 if let rewind = stream.rewind, stream.canSeek {
-                    let span = LiveTVSpan(rewind, program: program, now: now)
+                    let span = LiveTVSpan(rewind, program: program, now: now, target: scrubber.scrub?.target)
                     if let focus { focusable(bar(rewind, span), rewind, focus) } else { bar(rewind, span) }
                     times(rewind, span, program: program, now: now)
                 } else {
@@ -215,7 +215,7 @@ struct LiveTVTimeline: View {
                     Image(systemName: scrub.speed < 0 ? "backward.fill" : "forward.fill")
                     Text(verbatim: LocaleFormat.localized("\(abs(scrub.speed))") + "x")
                 }
-                Text(verbatim: moment(scrub.target))
+                Text(verbatim: moment(rewind.clamped(scrub.target)))
                 LiveTVLag.label(rewind.live - rewind.clamped(scrub.target))
             } else {
                 if let span { Text(verbatim: moment(span.start)) } else if let program { Text(verbatim: format.time(program.start)) }

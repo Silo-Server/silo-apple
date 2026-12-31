@@ -898,11 +898,13 @@ struct PlayerView: View {
         }
         viewModel.revealControls()
         let model = viewModel
-        let content = model.currentRemoteContentId
+        let content = model.currentRemoteContentId, commands = model.viewerTransportCommandCount
         latePause = Task { @MainActor in
             await TVFrames.pass(2)
-            // Another press, or another film, can have come in between.
-            if !Task.isCancelled, model.currentRemoteContentId == content, model.offersPause { model.togglePlayPause() }
+            // Another press, another film or a command from a phone can have
+            // come in between.
+            if !Task.isCancelled, model.currentRemoteContentId == content, model.viewerTransportCommandCount == commands,
+               model.offersPause { model.togglePlayPause() }
         }
     }
 

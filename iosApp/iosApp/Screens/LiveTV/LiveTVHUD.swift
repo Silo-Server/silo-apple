@@ -351,12 +351,15 @@ private struct TimelineFocusReader: View {
 /// for a view that is not to be built again with it.
 struct LiveTVScrubReader: View {
     let scrubber: LiveTVScrubber
+    /// The channel can't be rewound any more.
+    var onLost: () -> Void = {}
     let onChange: () -> Void
 
     var body: some View {
         Color.clear.frame(width: 0, height: 0)
             .accessibilityHidden(true)
             .onChange(of: scrubber.scrub) { _, _ in onChange() }
+            .onChange(of: scrubber.canSeek) { _, canSeek in if !canSeek { onLost() } }
     }
 }
 

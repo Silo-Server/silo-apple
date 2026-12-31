@@ -440,6 +440,10 @@ final class LiveTVStreamPlayer {
 
         // Wait for any in-flight stream grant to be returned. Another tap or
         // a profile change while waiting must not open a stale library player.
+        #if os(tvOS)
+        // Before the player goes, which ends its timer.
+        let sleepSeconds = sleepTimer.remainingSeconds
+        #endif
         retire()
         channel = next
         livePhase = .tuning
@@ -462,7 +466,6 @@ final class LiveTVStreamPlayer {
             }
             scheduled = Scheduled(model: model, session: session)
             #if os(tvOS)
-            let sleepSeconds = liveSleepTimer.remainingSeconds
             liveSleepTimer.cancel()
             keepSleepTimer(sleepSeconds)
             #endif

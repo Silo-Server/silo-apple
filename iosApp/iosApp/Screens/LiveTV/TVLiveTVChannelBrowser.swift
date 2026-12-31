@@ -292,7 +292,7 @@ struct LiveTVChannelBrowser: View {
             guard !Task.isCancelled, answer.isWhole || !answer.items.isEmpty || recent == nil else { return }
             recent = answer.items
         }
-        .task(id: store.usesLiveGuide) { await readGroups() }
+        .task(id: store.usesLiveGuide ? store.lineupRevision ?? "" : nil) { await readGroups() }
         .onChange(of: items?.count) { _, _ in rest() }
         .task(id: text) {
             guard isSearching, store.usesLiveGuide, LiveTVListing.terms(text) != store.listing.search else { return }

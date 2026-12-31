@@ -80,13 +80,16 @@ struct LiveTVSpan: Equatable {
     let start: Double
     let end: Double
 
-    init(_ rewind: LiveTVRewind, program: (start: Date, end: Date)?, now: Date) {
+    /// With a place picked before all that, the bar goes back to the oldest
+    /// moment, so that the place can be seen to move.
+    init(_ rewind: LiveTVRewind, program: (start: Date, end: Date)?, now: Date, target: Double? = nil) {
         guard let program, program.end > now, program.start < now else {
             start = rewind.start
             end = max(rewind.live, rewind.start + 1)
             return
         }
-        start = min(rewind.live - now.timeIntervalSince(program.start), rewind.position)
+        let begin = min(rewind.live - now.timeIntervalSince(program.start), rewind.position)
+        start = target.map { $0 < begin } == true ? min(begin, rewind.earliest) : begin
         end = rewind.live + program.end.timeIntervalSince(now)
     }
 
@@ -111,6 +114,7 @@ final class LiveTVScrubber {
     /// many times a second, and the player's view only wants to know this.
     private(set) var waitsForSelect = false
     var isRunning: Bool { (scrub?.speed ?? 0) != 0 }
+    var canSeek: Bool { stream.canSeek }
 
     /// Goes on from the place already picked, or from the picture.
     private func change(_ edit: (inout LiveTVScrub, LiveTVRewind) -> Void) {
