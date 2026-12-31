@@ -3239,7 +3239,9 @@ final class FakeProfileSettingsTransport: ProfileSettingsTransport, @unchecked S
         if let delay { try? await Task.sleep(for: delay) }
         if let failure { throw failure }
         if let failReadsOf, keys.contains(failReadsOf) { throw SettingsAPIError.transport(description: "offline") }
-        return EffectiveSettingValuesResponse(settings: settings, revision: revision)
+        // Only what was asked for, as the server answers.
+        let asked = Set(keys.map(\.rawValue))
+        return EffectiveSettingValuesResponse(settings: settings.filter { asked.contains($0.key) }, revision: revision)
     }
 
     func putValue(key: SettingKey, value: SettingJSONValue, profileId: String?) async throws {
