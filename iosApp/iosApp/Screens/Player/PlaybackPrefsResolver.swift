@@ -179,7 +179,7 @@ struct SubtitleAutoResolver {
             return .select(match)
         }
 
-        guard let rawLang = inputs.preferredLanguage, rawLang.lowercased() != "und" else {
+        guard let rawLang = inputs.preferredLanguage, rawLang.isEmpty || !preferredLanguages.isEmpty else {
             // No language preference recorded anywhere: picking an untagged
             // track can save `und`, which names none. `always` has no
             // language to choose by, so it shows nothing, as on web: not
@@ -267,7 +267,7 @@ struct SubtitleAutoResolver {
         // `resolve` never picks an unsupported track, so it can't carry the pick.
         let tracks = tracks.filter { !$0.hasUnsupportedFormat }
         if isUnnamed(signature) { return unnamedMatch(signature, in: tracks) != nil }
-        if let language = signature.language, !language.isEmpty {
+        if let language = TrackSelectionPersistence.taggedLanguage(signature.language) {
             return tracks.contains { track in
                 guard let trackLanguage = track.lang, !trackLanguage.isEmpty else { return false }
                 return languagesMatch(trackLanguage, language)
@@ -297,19 +297,18 @@ struct SubtitleAutoResolver {
         // A commentary transcribes the commentary, not the film, so the
         // remembered track's role outranks every trait it shares with another.
         let sigCommentary = titleIndicatesCommentary(sig.label)
+        let sigLang = TrackSelectionPersistence.taggedLanguage(sig.language)
         var best: (track: PlayerTrack, rank: (Int, Int, Int))?
         for track in tracks {
             // A track in another known language can't be the remembered one,
             // whatever its title or flags share with it.
-            if let sigLang = sig.language, !sigLang.isEmpty,
-               let trackLang = track.lang, !trackLang.isEmpty,
-               !languagesMatch(trackLang, sigLang) {
+            let trackLang = TrackSelectionPersistence.taggedLanguage(track.lang)
+            if let sigLang, let trackLang, !languagesMatch(trackLang, sigLang) {
                 continue
             }
             var score = 0
             var strongSignal = false
-            if let sigLang = sig.language, !sigLang.isEmpty,
-               let trackLang = track.lang, languagesMatch(trackLang, sigLang) {
+            if let sigLang, let trackLang, languagesMatch(trackLang, sigLang) {
                 score += 5
                 strongSignal = true
             }
@@ -319,8 +318,7 @@ struct SubtitleAutoResolver {
             if sig.hearingImpaired == track.isHearingImpaired {
                 score += 1
             }
-            if let sigCodec = sig.codec, let trackCodec = track.codec,
-               sigCodec.caseInsensitiveCompare(trackCodec) == .orderedSame {
+            if sig.codec != nil, normalizedCodec(sig.codec) == normalizedCodec(track.codec) {
                 score += 1
             }
             if let sigLabel = sig.label, !sigLabel.isEmpty,
@@ -341,15 +339,15 @@ struct SubtitleAutoResolver {
     /// track can share that, whatever its language.
     private static func isUnnamed(_ signature: SubtitleTrackSignature) -> Bool {
         TrackSelectionPersistence.taggedLanguage(signature.language) == nil
-            && namesOnlyFormat(signature.label, codec: signature.codec)
+            && namesOnlyFormat(signature.label, codec: signature.codec, external: signature.source == "external")
     }
 
     /// Whether a title is missing or made up from the codec: the server calls
-    /// an untitled track "SUBRIP", the engine "Track 2 (srt)", "UND (srt)" or
-    /// "External 1".
-    static func namesOnlyFormat(_ title: String?, codec: String?) -> Bool {
+    /// an untitled track "SUBRIP", the engine "Track 2 (srt)" or "UND (srt)",
+    /// or "External 1" for a sidecar.
+    static func namesOnlyFormat(_ title: String?, codec: String?, external: Bool) -> Bool {
         guard let title = PlayerTrack.normalizedText(title) else { return true }
-        if title.wholeMatch(of: #/External \d+/#) != nil { return true }
+        if external, title.wholeMatch(of: #/External \d+/#) != nil { return true }
         let format = title.wholeMatch(of: #/(?:Track \d+|UND) \((.+)\)/#).map { String($0.1) } ?? title
         return normalizedCodec(format) == normalizedCodec(codec)
     }
@@ -378,7 +376,7 @@ struct SubtitleAutoResolver {
         }
         let label = PlayerTrack.normalizedText(sig.label)
         return matches.first { PlayerTrack.normalizedText($0.title) == label }
-            ?? matches.first { namesOnlyFormat($0.title, codec: $0.codec) }
+            ?? matches.first { namesOnlyFormat($0.title, codec: $0.codec, external: $0.isExternal) }
             ?? (label == nil ? matches.first : nil)
     }
 
@@ -525,7 +523,8 @@ struct SubtitleAutoResolver {
     private static func orderedLanguages(from inputs: Inputs) -> [String] {
         guard let first = inputs.preferredLanguage, !first.isEmpty else { return [] }
         var result: [String] = []
-        for language in [first] + inputs.additionalPreferredLanguages where !language.isEmpty {
+        for language in [first] + inputs.additionalPreferredLanguages
+            where TrackSelectionPersistence.taggedLanguage(language) != nil {
             let normalized = normalizedLanguageIdentifier(language)
             if !result.contains(where: {
                 normalizedLanguageIdentifier($0) == normalized

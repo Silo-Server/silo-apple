@@ -61,8 +61,10 @@ enum OfflinePreparedTrackInventory {
             source: source,
             language: saved.language,
             codec: codec,
-            // A title made from the old codec says nothing about this file.
-            label: SubtitleAutoResolver.namesOnlyFormat(saved.label, codec: saved.codec) ? nil : saved.label,
+            // A title made from the old codec becomes one made from the new.
+            label: saved.label.map {
+                SubtitleAutoResolver.namesOnlyFormat($0, codec: saved.codec, external: false) ? codec : $0
+            },
             forced: saved.forced,
             hearingImpaired: saved.hearingImpaired
         )
