@@ -6167,7 +6167,9 @@ class PlayerViewModel {
         streamLocalRoute = nil
         streamOwner = nil
         abandonedLoadPlayIntent = nil
-        let preferredSubtitles = subtitleOrderingLanguage.map { [$0] } ?? []
+        // The engine picks a track in this language itself, so `und` must not
+        // reach it as one.
+        let preferredSubtitles = TrackSelectionPersistence.taggedLanguage(subtitleOrderingLanguage).map { [$0] } ?? []
         let preferredAudio = AetherInitialAudioPreference.languages(
             for: prepared, profileLanguage: settings.audioLanguage
         )
@@ -11183,7 +11185,10 @@ class PlayerViewModel {
             guard let key = offline.trackPrefKey else { return }
             let request: SubtitlePrefRequest
             if let track {
-                guard let pick = OfflineTrackPrefs.subtitleRequest(track: track) else { return }
+                let sidecar = track.isExternal ? knownExternalSubtitles.first { $0.index == track.srcId } : nil
+                guard let pick = OfflineTrackPrefs.subtitleRequest(
+                    track: track, extractedFromSource: sidecar?.source == "embedded"
+                ) else { return }
                 request = pick
             } else {
                 request = TrackSelectionPersistence.subtitleOffRequest()
@@ -14091,7 +14096,7 @@ class PlayerViewModel {
     }
 
     /// Apply a resolver verdict. `noChange` is the "leave the player
-    /// alone" case (no preference points anywhere); `disable` and
+    /// alone" case (no track in the preferred language); `disable` and
     /// `select` actually mutate state.
     private func applyAutoSubtitle(_ pick: SubtitleAutoSelection) {
         if pick != .noChange {

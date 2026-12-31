@@ -115,10 +115,7 @@ final class SelectedMediaRuntimeTests: XCTestCase {
                 selectedVersionFileId: versions[1].fileId,
                 selectedAudioTrackIndex: nil,
                 selectedSubtitleTrackIndex: 0,
-                subtitleMode: nil,
-                subtitleSignature: nil,
-                preferredSubtitleLanguage: nil,
-                showForcedSubtitles: false
+                subtitleAutoContext: nil
             ),
             TVPlaybackSelectionSummary(
                 version: "2160p · DV",
@@ -126,6 +123,23 @@ final class SelectedMediaRuntimeTests: XCTestCase {
                 subtitles: "English · SRT"
             )
         )
+        // Auto names what playback starts with: the title's own language, not
+        // the profile's. A bare Auto until that policy has loaded.
+        func subtitles(language: String?, policyLoaded: Bool = true) -> String? {
+            var detail = detail
+            detail.effectiveSubtitleLanguage = language
+            detail.hasWatchDetailSubtitlePolicy = policyLoaded
+            return TVPlaybackSelectionSummary.make(
+                currentVersion: versions[1],
+                selectedVersionFileId: nil,
+                selectedAudioTrackIndex: nil,
+                selectedSubtitleTrackIndex: nil,
+                subtitleAutoContext: .init(detail: detail, version: versions[1], selectedAudioTrackIndex: nil)
+            ).subtitles
+        }
+        XCTAssertEqual(subtitles(language: "en"), "Auto · English · SRT")
+        XCTAssertEqual(subtitles(language: nil), "Auto · None")
+        XCTAssertEqual(subtitles(language: "en", policyLoaded: false), "Auto")
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         let episode = try decoder.decode(
@@ -148,6 +162,7 @@ final class SelectedMediaRuntimeTests: XCTestCase {
         let json = """
         {
           "content_id":"movie","type":"movie","title":"Once Upon a Time in America","runtime":229,
+          "effective_subtitle_mode":"always",
           "versions":[
             {
               "file_id":1,"duration":13740,"resolution":"1080p","codec_video":"h264","codec_audio":"aac",

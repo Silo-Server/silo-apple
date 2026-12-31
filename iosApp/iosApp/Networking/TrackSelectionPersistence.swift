@@ -314,10 +314,9 @@ enum TrackSelectionPersistence {
         /// fields that detail selectors and playback start read. An unsettled
         /// "Auto" cannot be folded in: the profile defaults it falls back to
         /// are only resolved by the server. Nor can a subtitle track picked
-        /// without a language unless its title identifies it: the start's
-        /// resolver finds a subtitle by its language or title, and in mode
-        /// `always` an unidentified pick falls back to whichever track ranks
-        /// first. The server's state stands for those.
+        /// without a language unless its title identifies it: by its format
+        /// alone, the start's resolver can turn subtitles off or land on
+        /// another track. The server's state stands for those.
         func applied(to detail: WatchDetail) -> WatchDetail {
             var detail = detail
             if case .subtitle(let request)? = unsettled[.subtitle] {
@@ -437,10 +436,9 @@ enum TrackSelectionPersistence {
     }
 
     /// Whether an untagged subtitle pick's title finds it on every version:
-    /// the start's resolver (`SubtitleAutoResolver.bestSignatureMatch`)
-    /// identifies a track without a language only by a title containing the
-    /// signature's label, so exactly one track may carry it, and that track
-    /// must be untagged.
+    /// exactly one track may carry the signature's label, and that track must
+    /// be untagged. Stricter than the start's resolver
+    /// (`SubtitleAutoResolver.savedTrack`), which can also go by the format.
     fileprivate static func identifiesUntaggedSubtitle(_ request: SubtitlePrefRequest, on versions: [FileVersion]) -> Bool {
         guard let label = request.trackSignature?.label, !label.isEmpty, !versions.isEmpty else { return false }
         return versions.allSatisfy { version in

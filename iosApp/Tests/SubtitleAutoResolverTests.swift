@@ -11,7 +11,8 @@ final class SubtitleAutoResolverTests: XCTestCase {
         codec: String = "subrip",
         external: Bool = false,
         downloaded: Bool = false,
-        unsupported: Bool = false
+        unsupported: Bool = false,
+        isDefault: Bool = false
     ) -> PlayerTrack {
         var result = PlayerTrack(
             trackId: id,
@@ -21,7 +22,7 @@ final class SubtitleAutoResolverTests: XCTestCase {
             codec: codec,
             audioChannelCount: nil,
             bitrate: nil,
-            isDefault: false,
+            isDefault: isDefault,
             isForced: forced,
             isHearingImpaired: hearingImpaired,
             isExternal: external || downloaded,
@@ -460,6 +461,202 @@ final class SubtitleAutoResolverTests: XCTestCase {
             )
         ))
         XCTAssertNotEqual(result, .select(english))
+    }
+
+    // MARK: - No preferred language
+
+    /// There is no language to choose by, in Auto or Always on: only the
+    /// forced track in the audio's language starts, never one the file marks
+    /// default.
+    func testWithoutALanguageOnlyForcedSubtitlesInTheAudioLanguageStart() {
+        let english = track(id: 1, lang: "en", isDefault: true)
+        let korean = track(id: 2, lang: "ko", forced: true)
+        let untagged = track(id: 3, lang: "und", forced: true)
+        let fullKorean = track(id: 4, lang: "ko")
+        for mode in [nil, .auto, .always] as [SubtitleMode?] {
+            func resolve(_ audio: String?, showForced: Bool = true, language: String? = nil,
+                         signature: SubtitleTrackSignature? = nil, tracks: [PlayerTrack]? = nil) -> SubtitleAutoSelection {
+                SubtitleAutoResolver.resolve(inputs(
+                    preferredLanguage: language, mode: mode, showForced: showForced,
+                    tracks: tracks ?? [english, fullKorean, korean, untagged], audioLanguage: audio, signature: signature
+                ))
+            }
+            XCTAssertEqual(resolve("kor"), .select(korean))
+            // The server reports a language set back to None as empty, and
+            // picking an untagged track can save its `und`.
+            for none in ["", "und"] {
+                XCTAssertEqual(resolve("kor", language: none), .select(korean))
+            }
+            XCTAssertEqual(resolve("kor", showForced: false), .disable)
+            XCTAssertEqual(resolve("kor", tracks: [english, fullKorean]), .disable, "never a full track")
+            XCTAssertEqual(resolve("ja"), .disable, "forced Korean is not in the audio's language")
+            for unknown in [nil, "", "und"] {
+                XCTAssertEqual(resolve(unknown), .disable, "audio in no known language matches nothing")
+            }
+            XCTAssertEqual(
+                resolve("kor", signature: SubtitleTrackSignature(source: "embedded", language: "en", codec: "subrip")),
+                .select(english), "a saved track still wins"
+            )
+        }
+    }
+
+    /// Picking a track saves the mode as Always on, so the next episode has
+    /// to find that track again even when nothing names it.
+    func testAlwaysWithoutALanguageKeepsTheSavedTrack() {
+        let english = track(id: 1, lang: "en", title: "English")
+        let untagged = track(id: 2, lang: nil, codec: "ass")
+        func resolve(_ signature: SubtitleTrackSignature) -> SubtitleAutoSelection {
+            SubtitleAutoResolver.resolve(inputs(
+                preferredLanguage: nil, mode: .always, showForced: false, tracks: [english, untagged],
+                audioLanguage: "ko", signature: signature
+            ))
+        }
+        XCTAssertEqual(resolve(SubtitleTrackSignature(source: "embedded", language: "en", codec: "subrip", label: "English")),
+                       .select(english))
+        XCTAssertEqual(resolve(SubtitleTrackSignature(source: "embedded", codec: "ass")), .select(untagged))
+        XCTAssertEqual(resolve(SubtitleTrackSignature(source: "embedded", codec: "subrip")), .disable,
+                       "an untagged pick isn't the English track")
+        // A pick another client saved as downloaded isn't an ordinary sidecar,
+        // and an untitled pick isn't a commentary.
+        let downloaded = SubtitleTrackSignature(source: "downloaded", codec: "subrip")
+        let sidecar = track(id: 5, lang: nil, external: true)
+        let download = track(id: 6, lang: nil, downloaded: true)
+        let commentary = track(id: 7, lang: nil, title: "Commentary", codec: "ass")
+        for (signature, tracks, expected) in [
+            (downloaded, [sidecar, download], SubtitleAutoSelection.select(download)),
+            (downloaded, [sidecar], .disable),
+            (SubtitleTrackSignature(source: "embedded", codec: "ass"), [commentary], .disable),
+        ] {
+            XCTAssertEqual(SubtitleAutoResolver.resolve(inputs(
+                preferredLanguage: nil, mode: .always, showForced: false, tracks: tracks, audioLanguage: "ko",
+                signature: signature
+            )), expected)
+        }
+        // The same track in a downloaded file, saved with the title the
+        // server gives an untitled one.
+        for (saved, probed) in [("subrip", "srt"), ("hdmv_pgs_subtitle", "pgssub")] {
+            let download = track(id: 4, lang: "und", title: "Track 4 (\(probed))", codec: probed)
+            let titled = track(id: 3, lang: "und", title: "Signs", codec: probed)
+            for label in [nil, saved.uppercased()] {
+                XCTAssertEqual(SubtitleAutoResolver.resolve(inputs(
+                    preferredLanguage: nil, mode: .always, showForced: false, tracks: [english, titled, download],
+                    audioLanguage: "ko", signature: SubtitleTrackSignature(source: "embedded", codec: saved, label: label)
+                )), .select(download))
+            }
+        }
+    }
+
+    /// The server titles an untitled track after its codec, so another
+    /// language's track can carry the saved title.
+    func testASavedTrackTitledAfterItsCodecIsNotAnotherLanguagesTrack() {
+        let korean = track(id: 1, lang: "ko", title: "SUBRIP")
+        let untagged = track(id: 2, lang: nil, title: "SUBRIP")
+        // Picked while streaming, and in a downloaded file.
+        for signature in [
+            SubtitleTrackSignature(source: "embedded", codec: "subrip", label: "SUBRIP"),
+            SubtitleTrackSignature(source: "embedded", codec: "srt", label: "Track 2 (srt)"),
+        ] {
+            func resolve(_ tracks: [PlayerTrack]) -> SubtitleAutoSelection {
+                SubtitleAutoResolver.resolve(inputs(
+                    preferredLanguage: nil, mode: .always, showForced: true, tracks: tracks, audioLanguage: "ko",
+                    signature: signature
+                ))
+            }
+            XCTAssertEqual(resolve([korean, untagged]), .select(untagged))
+            XCTAssertEqual(resolve([korean]), .disable)
+            XCTAssertTrue(SubtitleAutoResolver.savedPickApplies(signature, toPlayerTracks: [korean, untagged]))
+            XCTAssertFalse(SubtitleAutoResolver.savedPickApplies(signature, toPlayerTracks: [korean]))
+        }
+    }
+
+    /// A prepared download turns embedded text into MP4 text and carries ASS
+    /// and PGS as sidecar files.
+    func testAnUnnamedSavedTrackIsFoundInAPreparedDownload() throws {
+        let english = track(id: 1, lang: "en", codec: "mov_text")
+        let text = track(id: 2, lang: nil, codec: "mov_text")
+        let ass = track(id: 3, lang: nil, title: "External 1", codec: "ass", external: true)
+        let pgs = track(id: 4, lang: nil, title: "External 2", codec: "pgssub", external: true)
+        for (codec, expected) in [("subrip", text), ("ass", ass), ("ssa", ass), ("hdmv_pgs_subtitle", pgs)] {
+            let saved = SubtitleTrackSignature(source: "embedded", codec: codec, label: codec.uppercased())
+            func resolve(_ signature: SubtitleTrackSignature?) -> SubtitleAutoSelection {
+                SubtitleAutoResolver.resolve(inputs(
+                    preferredLanguage: nil, mode: .always, showForced: false, tracks: [english, text, ass, pgs],
+                    audioLanguage: "ko", signature: signature
+                ))
+            }
+            XCTAssertEqual(resolve(OfflinePreparedTrackInventory.signature(saved)), .select(expected), codec)
+            // In any other file, those are different tracks.
+            XCTAssertEqual(resolve(saved), .disable, codec)
+        }
+        // Neither titled sidecar is the untitled track.
+        let titled = ["Signs", "Dialogue"].enumerated().map {
+            track(id: Int64($0.offset), lang: nil, title: $0.element, codec: "ass", external: true)
+        }
+        XCTAssertNil(SubtitleAutoResolver.savedTrack(
+            try XCTUnwrap(OfflinePreparedTrackInventory.signature(.init(source: "embedded", codec: "ass", label: "ASS"))),
+            in: titled
+        ))
+        // A labelled pick keeps its format.
+        let formats = ["ass", "pgssub"].enumerated().map {
+            track(id: Int64($0.offset), lang: "en", title: "English", codec: $0.element, external: true)
+        }
+        XCTAssertEqual(SubtitleAutoResolver.savedTrack(
+            try XCTUnwrap(OfflinePreparedTrackInventory.signature(
+                .init(source: "embedded", language: "en", codec: "pgssub", label: "English")
+            )),
+            in: formats
+        ), formats[1])
+    }
+
+    func testASavedUntitledTrackIsNotATitledOne() {
+        let second = track(id: 2, lang: nil, title: "Track 2 (srt)", codec: "srt")
+        let fourth = track(id: 4, lang: nil, title: "Track 4 (srt)", codec: "srt")
+        let signs = track(id: 3, lang: nil, title: "Signs & Songs", codec: "srt")
+        func resolve(_ label: String, _ tracks: [PlayerTrack]) -> SubtitleAutoSelection {
+            SubtitleAutoResolver.resolve(inputs(
+                preferredLanguage: nil, mode: .always, showForced: false, tracks: tracks, audioLanguage: "ko",
+                signature: SubtitleTrackSignature(source: "embedded", codec: "srt", label: label)
+            ))
+        }
+        XCTAssertEqual(resolve("Track 4 (srt)", [second, signs, fourth]), .select(fourth))
+        XCTAssertEqual(resolve("SUBRIP", [signs, fourth]), .select(fourth))
+        XCTAssertEqual(resolve("SUBRIP", [signs]), .disable)
+        XCTAssertEqual(resolve("External 1", [fourth]), .disable, "an embedded track's own title")
+        // `und` names no language, so two such tracks don't share one.
+        XCTAssertNil(SubtitleAutoResolver.savedTrack(
+            SubtitleTrackSignature(source: "embedded", language: "und", codec: "srt", label: "Dialogue"),
+            in: [track(id: 3, lang: "und", title: "Signs", codec: "srt")]
+        ))
+        // Nor is a titled one another language's track with the same title.
+        let koreanSigns = track(id: 5, lang: "ko", title: "Signs", codec: "srt")
+        let untaggedSigns = track(id: 6, lang: "und", title: "Signs", codec: "srt")
+        for language in [nil, "und"] {
+            let saved = SubtitleTrackSignature(source: "embedded", language: language, codec: "srt", label: "Signs")
+            XCTAssertEqual(SubtitleAutoResolver.savedTrack(saved, in: [koreanSigns, untaggedSigns]), untaggedSigns)
+            XCTAssertNil(SubtitleAutoResolver.savedTrack(saved, in: [koreanSigns]))
+            XCTAssertFalse(SubtitleAutoResolver.savedPickApplies(saved, toPlayerTracks: [koreanSigns]))
+        }
+    }
+
+    func testAnUndefinedDeviceLanguageLeavesTheOthers() {
+        let spanish = track(id: 1, lang: "es")
+        XCTAssertEqual(SubtitleAutoResolver.resolve(.init(
+            preferredLanguage: "und", additionalPreferredLanguages: ["es"], mode: .always, showForced: false,
+            disableWhenNoLanguageMatch: true, trackSignature: nil, availableSubtitles: [spanish],
+            currentAudioLanguage: "fr"
+        )), .select(spanish))
+    }
+
+    func testTheSavedSourceBreaksATie() {
+        let sidecar = track(id: 1, lang: "en", title: "English", codec: "ass", external: true)
+        let embedded = track(id: 2, lang: "en", title: "English", codec: "ass")
+        for (source, expected) in [("embedded", embedded), ("external", sidecar)] {
+            for tracks in [[sidecar, embedded], [embedded, sidecar]] {
+                XCTAssertEqual(SubtitleAutoResolver.savedTrack(
+                    SubtitleTrackSignature(source: source, language: "en", codec: "ass", label: "English"), in: tracks
+                ), expected)
+            }
+        }
     }
 
     // MARK: - Mode off with forced subtitles

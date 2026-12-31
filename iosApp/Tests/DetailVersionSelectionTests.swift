@@ -231,6 +231,27 @@ final class DetailVersionSelectionTests: XCTestCase {
         ), 2)
     }
 
+    /// The page seeds the track the player restores: a title the server made
+    /// from the codec doesn't stand for another language's track.
+    func testASavedUntitledTrackSeedsTheUntaggedTrack() {
+        let version = decodedVersions("""
+        [
+          {
+            "file_id": 1,
+            "subtitle_tracks": [
+              { "index": 2, "codec": "subrip", "language": "kor", "title": "SUBRIP" },
+              { "index": 3, "codec": "subrip", "title": "SUBRIP" }
+            ]
+          }
+        ]
+        """)[0]
+        XCTAssertEqual(DetailPlaybackFormatting.launchPreferredSubtitleIndex(
+            version: version,
+            signature: SubtitleTrackSignature(source: "embedded", codec: "subrip", label: "SUBRIP"),
+            mode: SubtitleMode.always.rawValue, showForced: true, usesDeviceSettings: false
+        ), 3)
+    }
+
     /// The Auto preview names the track that launch then starts on: the
     /// forced track in the audio language, with the audio language resolved
     /// as the start request resolves it. The audio track here carries no
@@ -798,7 +819,7 @@ final class DetailVersionSelectionTests: XCTestCase {
     }
 
     func testAutoSubtitlePreviewNamesTheDefaultTrackPlaybackStarts() {
-        // With no language or saved pick in Auto mode the resolver leaves the
+        // With no track in the preferred language the resolver leaves the
         // choice to the file, and playback starts its default track. The
         // preview must name that track, not promise "Off".
         let versions = decodedVersions("""
@@ -815,13 +836,13 @@ final class DetailVersionSelectionTests: XCTestCase {
         let label = DetailPlaybackFormatting.subtitleValueLabel(
             version: versions[0],
             selectedSubtitleTrackIndex: nil,
-            autoContext: .init(preferredLanguage: nil, mode: "auto", audioLanguage: "ja")
+            autoContext: .init(preferredLanguage: "de", mode: "auto", audioLanguage: "ja")
         )
         let intent = PlaybackSessionBridge.initialProtocolV3SubtitleIntent(
             version: versions[0],
             explicitFFmpegIndex: nil,
             explicitCombinedIndex: nil,
-            preferredLanguage: nil,
+            preferredLanguage: "de",
             mode: .auto,
             showForced: false,
             trackSignature: nil,
@@ -833,6 +854,39 @@ final class DetailVersionSelectionTests: XCTestCase {
             selectedSubtitleTrackIndex: 3
         )
         XCTAssertEqual(label, "Auto: \(french)")
+    }
+
+    /// The page and the start request agree in Auto and Always on: the file's
+    /// default track doesn't start, only the forced one in the audio's language.
+    func testWithoutALanguagePreviewsAndStartsOnlyForcedSubtitles() {
+        let version = decodedVersions("""
+        [
+          {
+            "file_id": 1,
+            "subtitle_tracks": [
+              { "index": 2, "codec": "subrip", "language": "eng", "default": true },
+              { "index": 3, "codec": "subrip", "language": "kor", "forced": true }
+            ]
+          }
+        ]
+        """)[0]
+        for mode in [SubtitleMode.auto, .always] {
+            for (audio, stream) in [("kor", 3), ("jpn", nil), ("und", nil)] as [(String, Int?)] {
+                let intent = PlaybackSessionBridge.initialProtocolV3SubtitleIntent(
+                    version: version, explicitFFmpegIndex: nil, explicitCombinedIndex: nil, preferredLanguage: nil,
+                    mode: mode, showForced: true, trackSignature: nil, currentAudioLanguage: audio
+                )
+                XCTAssertEqual(intent.ffmpegStreamIndex, stream, audio)
+                let label = DetailPlaybackFormatting.subtitleValueLabel(
+                    version: version, selectedSubtitleTrackIndex: nil,
+                    autoContext: .init(preferredLanguage: nil, mode: mode.rawValue, audioLanguage: audio, showForced: true)
+                )
+                let named = stream.map {
+                    DetailPlaybackFormatting.subtitleValueLabel(version: version, selectedSubtitleTrackIndex: $0)
+                }
+                XCTAssertEqual(label, "Auto: \(named ?? "Off")", audio)
+            }
+        }
     }
 
     func testAutoSubtitlePreviewKeepsEmbeddedStreamZero() {
@@ -909,7 +963,7 @@ final class DetailVersionSelectionTests: XCTestCase {
         // can't be delivered, so it starts without subtitles.
         let fileDefault = PlaybackSessionBridge.initialProtocolV3SubtitleIntent(
             version: version, explicitFFmpegIndex: nil, explicitCombinedIndex: nil,
-            preferredLanguage: nil, mode: .auto, showForced: false, trackSignature: nil,
+            preferredLanguage: "de", mode: .auto, showForced: false, trackSignature: nil,
             currentAudioLanguage: "ja"
         )
         XCTAssertNil(fileDefault.ffmpegStreamIndex)
@@ -917,7 +971,7 @@ final class DetailVersionSelectionTests: XCTestCase {
         XCTAssertEqual(
             DetailPlaybackFormatting.subtitleValueLabel(
                 version: version, selectedSubtitleTrackIndex: nil,
-                autoContext: .init(preferredLanguage: nil, mode: "auto", audioLanguage: "ja")
+                autoContext: .init(preferredLanguage: "de", mode: "auto", audioLanguage: "ja")
             ),
             "Auto: Off"
         )
