@@ -53,7 +53,7 @@ struct LiveTVGuideView: View {
     }
 
     private var canResume: Bool {
-        guard search.isEmpty, store.filter == .all, store.listing.group == nil,
+        guard search.isEmpty, store.filter == .all, store.listing.completeScope == nil,
               store.startChannelId != nil else { return false }
         switch view {
         case .onNow: return store.onNowLoad == .loaded && store.onNow?.items.isEmpty == false
@@ -117,6 +117,7 @@ struct LiveTVGuideView: View {
         #endif
         .task {
             store.activate()
+            store.noteKindList(.guide, onScreen: true)
             show(view)
             await store.openLineup()
         }
@@ -127,7 +128,10 @@ struct LiveTVGuideView: View {
                 view = .onNow
             }
         }
-        .onDisappear { store.deactivate() }
+        .onDisappear {
+            store.noteKindList(.guide, onScreen: false)
+            store.deactivate()
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { store.cameToFront() }
         }
@@ -253,6 +257,9 @@ struct LiveTVGuideView: View {
                     .keyboardShortcut(.defaultAction)
                 }
                 if !unavailable { filterMenu }
+                #if os(iOS)
+                HeaderProfileMenu()
+                #endif
             }
             .clearsWindowControls()
 
@@ -382,6 +389,9 @@ struct LiveTVGuideView: View {
                 Button(.filtersClear) { store.setFilter(.all) }
             }
             Divider()
+            LiveTVKindMenu(store: store)
+            LiveTVGuideColorPicker(store: store)
+            Divider()
             Button { showsCollections = true } label: {
                 Label(AppLanguage.string(.tvMenuCollectionsDetail, locale: locale), systemImage: "square.stack.3d.up")
             }
@@ -393,7 +403,7 @@ struct LiveTVGuideView: View {
                 }
             }
         } label: {
-            Label(store.scopeName(locale: locale), systemImage: store.filter == .favorites ? "star.fill" : "line.3.horizontal.decrease")
+            Label(store.filterSummary(locale: locale), systemImage: store.filter == .favorites ? "star.fill" : "line.3.horizontal.decrease")
                 .lineLimit(1)
                 .frame(maxWidth: 220, alignment: .trailing)
         }
@@ -599,7 +609,7 @@ struct LiveTVGuideView: View {
     /// profile that has live ones.
     private var onlyUnsupportedStations: Bool {
         let isEmpty = view == .onNow ? store.onNow?.items.isEmpty : store.guide?.rows.isEmpty
-        guard isEmpty == true, LiveTVFeatureStore.shared.supportsLive else { return false }
+        guard isEmpty == true, store.listing.kind == nil, LiveTVFeatureStore.shared.supportsLive else { return false }
         switch store.filter {
         case .all: return true
         case .favorites: return false
@@ -630,7 +640,9 @@ struct LiveTVGuideView: View {
 
     @ViewBuilder
     private var filteredEmptyState: some View {
-        if !search.isEmpty || (!store.usesLiveGuide && store.listing.group != nil) {
+        if store.isEmptyOfKind, search.isEmpty {
+            LiveTVNothingOfKind(store: store).frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if !search.isEmpty || (!store.usesLiveGuide && store.listing.group != nil) {
             EmptyStateView(icon: "magnifyingglass", title: AppLanguage.string(.searchEmpty, locale: locale)) {
                 Button(search.isEmpty ? LocalizedStringResource.filtersClear : .settingsSearchClear) {
                     if search.isEmpty { store.setFilter(.all) } else { searchText = "" }
@@ -645,7 +657,7 @@ struct LiveTVGuideView: View {
     @ViewBuilder
     private var listingEmptyState: some View {
         #if os(iOS)
-        if !store.listing.search.isEmpty || store.listing.group != nil {
+        if !store.listing.search.isEmpty || store.listing.completeScope != nil {
             LiveTVNoMatches(store: store)
         } else {
             emptyLineup

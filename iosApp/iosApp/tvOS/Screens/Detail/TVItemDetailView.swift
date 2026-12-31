@@ -163,7 +163,6 @@ struct TVItemDetailView: View {
             isPageVisible = false
             viewModel.cancelDetailLoading()
             Self.focusLogger.debug("itemDetail.disappear contentId=\(contentId, privacy: .public) pathDepth=\(router.path.count, privacy: .public)")
-            viewModel.cancelDeferredEpisodePersonalListStateRefresh()
             // The coordinator's poll is not owned by `.task`, so it would
             // otherwise keep running (and retaining the view model) after
             // this route pops.
@@ -322,6 +321,10 @@ struct TVItemDetailView: View {
                 Task { await viewModel.loadDetail(contentId: contentId) }
             }
         } else if detail.type == "series" {
+            // An episode link can select the card before its season arrives.
+            let activeCardId = activeSeriesEpisodeContentId.flatMap { id in
+                viewModel.episodes.first { $0.contentId == id }?.contentId
+            }
             TVSeriesDetailView(
                 detail: detail,
                 libraryId: libraryId,
@@ -461,8 +464,8 @@ struct TVItemDetailView: View {
             .onChange(of: activeSeriesEpisodeContentId) { _, _ in
                 selectFoldedEpisodeAnchor()
             }
-            .task(id: activeSeriesEpisodeContentId) {
-                guard let id = activeSeriesEpisodeContentId else { return }
+            .task(id: activeCardId) {
+                guard let id = activeCardId else { return }
                 do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
                 await viewModel.refreshSeriesEpisodePersonalLists(contentId: id)
             }

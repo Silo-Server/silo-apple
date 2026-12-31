@@ -583,24 +583,29 @@ struct APIv2Client: Sendable {
             identity: identity, auth: auth)
     }
 
-    func nextCatalogPage(_ continuation: APIv2CatalogContinuation) async throws -> APIv2CatalogResult {
+    func nextCatalogPage(_ continuation: APIv2CatalogContinuation,
+                         skipTotal: Bool = false) async throws -> APIv2CatalogResult {
         try await fetchCatalogPage(query: continuation.query, operation: continuation.operation,
             cursor: continuation.cursor, seen: continuation.seen,
-            identity: continuation.identity, auth: continuation.auth)
+            identity: continuation.identity, auth: continuation.auth, skipTotal: skipTotal)
     }
 
     private func fetchCatalogPage(query: APIv2CatalogQuery, operation: APIv2CatalogOperation,
         cursor: String?, seen: Set<String>, identity: HTTPRequestIdentity,
-        auth: CapturedOrdinaryRequestAuth) async throws -> APIv2CatalogResult {
+        auth: CapturedOrdinaryRequestAuth, skipTotal: Bool = false) async throws -> APIv2CatalogResult {
         try await gate()
         guard await tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: auth) != nil else {
             throw HTTPError.requestIdentityChanged
         }
         try Task.checkCancellation()
-        var parameters = try query.getParameters()
+        // skip_total is outside the cursor scope. Override only the request
+        // being sent: a later cursor restart needs the original query.
+        var pageQuery = query
+        if skipTotal { pageQuery.skipTotal = true }
+        var parameters = try pageQuery.getParameters()
         var body: Data?
         if operation == .query {
-            body = try Self.snakeCaseEncoder.encode(APIv2CatalogQueryBody(query: query, cursor: cursor))
+            body = try Self.snakeCaseEncoder.encode(APIv2CatalogQueryBody(query: pageQuery, cursor: cursor))
             parameters = query.artwork
         } else {
             guard (parameters["groups"]?.utf8.count ?? 0) <= 32768 else { throw APIv2Error.invalidCatalogQuery }
@@ -673,6 +678,39 @@ struct APIv2Client: Sendable {
         return try HTTPClient.makeJSONDecoder().decode(APIv2CatalogSearchCapabilities.self, from: raw.data)
     }
 
+    static let catalogBatchLimit = 100
+
+    /// Read the same unscoped memberships as the two single-item GETs.
+    /// Cards can be missing or out of order, so match only requested IDs.
+    func catalogMemberships(ids: [String], auth: CapturedOrdinaryRequestAuth) async throws -> [String: APIv2CatalogMembership] {
+        try await gate()
+        let identity = try await checkedProfileIdentity(auth)
+        var requested = Set(ids)
+        guard (1...Self.catalogBatchLimit).contains(ids.count), requested.count == ids.count,
+              !ids.contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+            throw APIv2Error.invalidCatalogQuery
+        }
+        let body = try Self.snakeCaseEncoder.encode(["ids": ids])
+        let raw = try await sendProfileRequest("POST", path: "/api/v2/catalog/items/batch",
+            body: body, identity: identity, auth: auth)
+        guard raw.statusCode == 200 else { throw APIv2Error.httpStatus(raw.statusCode) }
+        struct Card: Decodable {
+            let contentId: String
+            let userState: APIv2CatalogMembership?
+        }
+        struct Batch: Decodable {
+            let items: [Card]
+            let missingIds: [String]?
+        }
+        let batch = try HTTPClient.makeJSONDecoder().decode(Batch.self, from: raw.data)
+        requested.subtract(batch.missingIds ?? [])
+        var states: [String: APIv2CatalogMembership] = [:]
+        for item in batch.items where requested.remove(item.contentId) != nil {
+            states[item.contentId] = item.userState
+        }
+        return states
+    }
+
     /// The Collections tab as the captured profile sees it: curated
     /// collections, their groups, and the profile's opted-in personal ones.
     func libraryCollectionTab(libraryId: String, auth: CapturedOrdinaryRequestAuth) async throws -> APIv2LibraryCollectionTab {
@@ -721,6 +759,23 @@ struct APIv2Client: Sendable {
         }
         try Task.checkCancellation()
         guard raw.statusCode == 204 else { throw APIv2Error.httpStatus(raw.statusCode) }
+    }
+
+    /// Older servers answer only one membership at a time. The caller
+    /// limits each group to six episodes and checks the page between groups.
+    func legacyMemberships(ids: ArraySlice<String>, auth: CapturedOrdinaryRequestAuth) async -> [String: APIv2CatalogMembership] {
+        await withTaskGroup(of: (String, APIv2CatalogMembership).self) { group in
+            for id in ids {
+                group.addTask {
+                    async let favorite = try? personalMembership(id: id, watchlist: false, auth: auth)
+                    async let watchlist = try? personalMembership(id: id, watchlist: true, auth: auth)
+                    return await (id, APIv2CatalogMembership(isFavorite: favorite, inWatchlist: watchlist))
+                }
+            }
+            var states: [String: APIv2CatalogMembership] = [:]
+            for await (id, state) in group { states[id] = state }
+            return states
+        }
     }
 
     /// Membership reads return an entry on 200 and absence on 404, never legacy 204.

@@ -5,57 +5,91 @@ import Foundation
 import UIKit
 #endif
 
-/// One player for the guide, the channel drawer and the full screen picture.
+/// One player for the channel drawer, the full screen picture and, on iPhone
+/// and iPad, the small one.
 /// Only an explicit selection starts a session. Focus never calls the tuner.
 @MainActor
 @Observable
 final class LiveTVStreamPlayer {
     enum Phase: Equatable { case idle, tuning, playing, reconnecting, failed }
 
+    /// Shows playlists. `direct` shows a channel's own stream instead.
     let player: AVPlayer
     /// Keep the decoder's display layer through fullscreen, guide and
     /// Picture in Picture changes.
     @ObservationIgnored lazy var videoLayer = AVPlayerLayer(player: player)
     private let audioClaim: AetherAudioSessionOwnership.Claim
+    /// Also between two channels, so that no other app's sound comes back there.
+    private final class AudioHold { var isOn = false }
+    private let audioHold = AudioHold()
     private var livePhase = Phase.idle
     private(set) var channel: LiveTVChannel?
     private(set) var recent: [LiveTVChannel] = []
     private var livePaused = false
     private var liveStatus: LiveTVMessage?
     private(set) var hasCaptions = false
+    /// What shows the channel's own stream while it is on.
+    private(set) var direct: (any LiveTVDirectPicture)?
+    /// Kept between channels: a new one takes longer to make.
+    @ObservationIgnored private var directPicture: (any LiveTVDirectPicture)?
+    private let makeDirect: @MainActor () throws -> any LiveTVDirectPicture
+    #if os(tvOS)
+    @ObservationIgnored private let display = ChannelDisplay()
+    /// What the TV was last asked for. Nil is what it is set to.
+    private struct ScreenMode: Equatable {
+        var range: String?
+        var rate: Double?
+    }
+    @ObservationIgnored private var screenMode = ScreenMode()
+    #endif
+    private(set) var showsDirectCaptions = false
     /// What a live channel can be rewound through; nil for one with no
     /// rewind. It moves every second, so only a time line reads it.
     private(set) var rewind: LiveTVRewind?
     private var liveCanSeek = false
     private var liveBehindLive = false
     #if os(tvOS)
-    /// Back from the player docks it. Choosing Guide instead makes the
-    /// schedule a temporary detour with a return to the same stream.
-    enum Presentation { case docked, fullscreen, guide }
-    private(set) var presentation: Presentation = .docked
     // A phone title uses the root player cover. Wait for the guide's
     // cover dismissal and the old server slot to finish independently.
-    var coverPresented = false
+    private(set) var coverPresented = false
     private var pendingRetirements = 0
     var blocksLibraryPlayer: Bool { coverPresented || pendingRetirements > 0 }
+    /// The player of a channel that ended is still on its way out.
+    private var coverCloses = false
+    @ObservationIgnored private var coverTimer: LiveTVTimer?
+    /// Far longer than it takes. A page that left can't say that its player
+    /// closed, which would keep the next one and a film away.
+    static let coverLimit: TimeInterval = 5
 
+    /// A channel is on only in the full screen player. Closing that for the
+    /// guide ends the channel. SwiftUI can also say false around the end of a
+    /// closing, when the next channel is on already. Only a player on screen
+    /// that isn't closing can end one, and the next waits for its own.
     var expanded: Bool {
-        get { presentation == .fullscreen }
-        set {
-            // Dismissing the cover can write false back after Guide has
-            // already collapsed it. Only act on a visibility change.
-            if newValue != expanded { presentation = newValue ? .fullscreen : .docked }
-        }
+        get { channel != nil && !coverCloses }
+        set { if !newValue, coverPresented, !coverCloses { stop() } }
     }
 
-    func openGuide() {
-        guard expanded, channel != nil else { return }
-        presentation = .guide
+    func coverAppeared() {
+        coverPresented = true
+        if channel == nil { closeCover() }
     }
 
-    func leaveGuide() {
-        if presentation == .guide { presentation = .docked }
+    func coverDismissed() {
+        coverTimer?.cancel()
+        coverTimer = nil
+        coverPresented = false
+        coverCloses = false
     }
+
+    private func closeCover() {
+        coverCloses = true
+        coverTimer?.cancel()
+        coverTimer = scheduler.schedule(after: Self.coverLimit) { [weak self] in self?.coverDismissed() }
+    }
+
+    /// The channel that was on before the last stop, for the way back to it.
+    private(set) var lastChannel: LiveTVChannel?
     #else
     var expanded = false
     /// The full player is on screen.
@@ -75,6 +109,7 @@ final class LiveTVStreamPlayer {
     @ObservationIgnored private var outputLostAt: Date?
     /// After a call, until the headphones are back.
     @ObservationIgnored private var outputReturn: LiveTVTimer?
+    @ObservationIgnored private var receiverCheck: LiveTVTimer?
     @ObservationIgnored private var wasPlaying = false
     /// Time without playback, outside the app, is time away from the profile.
     @ObservationIgnored var notePlayback: (Bool) -> Void = { ProfileLaunchPreferences.shared.noteChannelPlayback(isPlaying: $0) }
@@ -153,7 +188,7 @@ final class LiveTVStreamPlayer {
         return livePaused || liveBehindLive
     }
 
-    private let live: LiveTVStreamController
+    let live: LiveTVStreamController
     private let scheduler: LiveTVScheduler
     private var lineupRevision: String?
     private var generation = 0
@@ -196,6 +231,10 @@ final class LiveTVStreamPlayer {
     /// the picture ran dry. It would have gone on from there at one second a second.
     private var undisturbed: (at: Date, position: Double)?
     private var isMoved = false
+    /// Where what this device keeps of the load began.
+    private var keptFrom: Double?
+    /// Tells a seek that a later one overtook.
+    private var seeks = 0
     /// `rewind` is from the moment `placed`: the pause, or a later rewind in it.
     private var pause: (at: Date, rewind: LiveTVRewind?, placed: Date)?
     /// When Play ended a pause, and how long that was. The buffer can play on
@@ -219,16 +258,18 @@ final class LiveTVStreamPlayer {
         scheduler: LiveTVScheduler? = nil,
         player: AVPlayer = AVPlayer(),
         speedTests: BandwidthProbeScheduler? = nil,
-        connect: @escaping @MainActor () async throws -> LiveTVStreamService = { try await .connect() }
+        connect: @escaping @MainActor () async throws -> LiveTVStreamService = { try await .connect() },
+        makeDirect: @escaping @MainActor () throws -> any LiveTVDirectPicture = { try LiveTVEnginePicture() }
     ) {
         self.scheduler = scheduler ?? LiveTVSystemScheduler.shared
         self.player = player
         self.speedTests = speedTests ?? .shared
+        self.makeDirect = makeDirect
         live = LiveTVStreamController(scheduler: self.scheduler, connect: connect)
         // Even a paused stream owns its audio route. Removing the item on
         // retirement lets the last remaining owner release the shared session.
-        audioClaim = AetherAudioSessionOwnership.Claim(isHoldingAudio: { [weak player] in
-            player?.currentItem != nil
+        audioClaim = AetherAudioSessionOwnership.Claim(isHoldingAudio: { [weak player, audioHold] in
+            audioHold.isOn || player?.currentItem != nil
         })
         live.onChange = { [weak self] in self?.liveChanged() }
         live.onRefusedChange = { [weak self] in self?.notice = $0 }
@@ -304,7 +345,9 @@ final class LiveTVStreamPlayer {
     func tune(_ next: LiveTVChannel, store: LiveTVStore? = nil) {
         // A late retry or picker action can arrive as the room takes over.
         guard profileSwitches == 0, !WatchPartySession.shared.isEngaged else { return }
+        #if os(iOS)
         expanded = true
+        #endif
         if channel?.id == next.id, channel?.isLive == next.isLive, phase != .failed { return }
         begin(next, store: store ?? .shared)
     }
@@ -330,6 +373,7 @@ final class LiveTVStreamPlayer {
         if scheduled != nil { retire() } else { generation += 1 }
         clearPicture()
         channel = next
+        audioHold.isOn = true
         live.watch(next, after: closing, from: before)
     }
 
@@ -391,7 +435,7 @@ final class LiveTVStreamPlayer {
     /// The session moved on: open its address, or say what it waits for.
     private func liveChanged() {
         if live.state != .idle { channel = live.channel }
-        hasCaptions = live.session?.inventory?.captions.isEmpty == false
+        hasCaptions = direct?.hasCaptions ?? (live.session?.inventory?.captions.isEmpty == false)
         if case .ready(let next) = live.state, next != load { open(next) }
         refresh()
     }
@@ -424,12 +468,13 @@ final class LiveTVStreamPlayer {
     /// on as sound where the viewer allows that.
     func pictureInPictureEnded(away: Bool = UIApplication.shared.applicationState == .background) {
         guard away else { return }
-        let plays = scheduled.map { $0.model.isPlaying || $0.model.isLoading } ?? (player.timeControlStatus != .paused)
+        let plays = scheduled.map { $0.model.isPlaying || $0.model.isLoading }
+            ?? direct.map { [.moving, .waiting].contains($0.motion) } ?? (player.timeControlStatus != .paused)
         if plays {
             if !PlayerSettings.shared.backgroundPlaybackEnabled { giveBack() }
             return
         }
-        if lastItem != nil {
+        if isOpen {
             isInterrupted = false
             if !livePaused { hold() }
         }
@@ -466,8 +511,19 @@ final class LiveTVStreamPlayer {
 
     /// The viewer put headphones on or chose another speaker while it plays.
     private func noteOutput() {
+        if mustLeaveDirect, receiverCheck == nil {
+            // The sound output changes before the screen says that it is mirrored.
+            receiverCheck = scheduler.schedule(after: 1.5) { [weak self] in
+                guard let self else { return }
+                receiverCheck = nil
+                if mustLeaveDirect { live.leaveOutDirect() }
+            }
+        }
         if isPlaying, !isAway, !isInterrupted { wasElsewhere = !isOnSpeaker() }
     }
+
+    /// Where the server has no playlist, the sound alone goes to the receiver.
+    private var mustLeaveDirect: Bool { direct != nil && LiveTVAirPlay.isOn && !live.triedFormsAgain }
 
     /// Headphones unplugged, out of reach or out of the ear: the viewer's
     /// pause, whatever the channel is doing. While it is brought back, and
@@ -538,6 +594,8 @@ final class LiveTVStreamPlayer {
     #endif
 
     private func open(_ next: LiveTVStreamController.Load) {
+        // A receiver was chosen while the channel started.
+        if next.isDirect, LiveTVAirPlay.isOn, !live.triedFormsAgain { return live.leaveOutDirect() }
         load = next
         loadPlayed = false
         stalledSince = nil
@@ -545,22 +603,13 @@ final class LiveTVStreamPlayer {
         askedAt = nil
         undisturbed = nil
         isMoved = false
+        keptFrom = nil
         #if os(iOS)
         // A live tune can be the first media playback after launch.
         // AVPlayer activates the session when it starts playing.
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         #endif
-        let item = AVPlayerItem(url: next.url)
-        lastItem = item
-        // Remove the tuning card as playback starts, and notice a stall,
-        // without waiting for the next look at the player.
-        statusObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self, weak item] _, _ in
-            Task { @MainActor [weak self, weak item] in
-                guard let self, let item, lastItem === item else { return }
-                if !loadPlayed || (!livePaused && player.timeControlStatus != .paused) { look() }
-            }
-        }
-        player.replaceCurrentItem(with: item)
+        if next.isDirect { openDirect(next.url) } else { openPlaylist(next.url) }
         #if os(iOS)
         if hasMovedToSpeaker { setPaused(true) }
         #endif
@@ -568,15 +617,127 @@ final class LiveTVStreamPlayer {
             sayRestarted(tooLong: resumed.after >= live.session?.pauseLimit ?? .infinity)
         }
         resumed = nil
-        if !livePaused { player.play() }
+        if !livePaused, direct == nil { player.play() }
         if watch == nil { watchPicture() }
+    }
+
+    private func openPlaylist(_ url: URL) {
+        releaseScreen()
+        let item = AVPlayerItem(url: url)
+        lastItem = item
+        // Remove the tuning card as playback starts, and notice a stall,
+        // without waiting for the next look at the player.
+        statusObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self, weak item] _, _ in
+            Task { @MainActor [weak self, weak item] in
+                guard let self, let item, lastItem === item else { return }
+                moved()
+            }
+        }
+        player.replaceCurrentItem(with: item)
+        // Last, so that somebody holds the audio session throughout.
+        closeDirect()
+    }
+
+    private func openDirect(_ url: URL) {
+        closePlaylist()
+        guard let picture = try? directPicture ?? makeDirect() else { return live.leaveOutDirect() }
+        directPicture = picture
+        direct = picture
+        picture.onChange = { [weak self, weak picture] in
+            guard let self, let picture, direct === picture else { return }
+            hasCaptions = picture.hasCaptions
+            showsDirectCaptions = picture.showsCaptions
+            moved()
+        }
+        showsDirectCaptions = picture.showsCaptions
+        picture.open(url, window: live.session?.timeshiftWindowSeconds ?? 0, plays: !livePaused, switchesScreen: matchScreen())
+    }
+
+    /// Asks the TV for the channel's dynamic range and frame rate, as far as
+    /// the settings say, before its picture is opened. True when that is
+    /// another mode than before.
+    private func matchScreen() -> Bool {
+        #if os(tvOS)
+        let settings = PlayerSettings.shared, source = live.session?.playback?.source
+        let rate = settings.channelMatchFrameRate ? source?.screenRate(smooth: settings.deinterlaceFieldRate != .film) : nil
+        let mode = ScreenMode(range: settings.channelMatchDynamicRange ? source?.dynamicRange ?? "sdr" : nil,
+                              rate: rate.map { ($0 * 100).rounded() })
+        display.configure(rate: rate != nil, range: mode.range != nil, fps: rate, format: mode.range, asksForBoth: true)
+        defer { screenMode = mode }
+        return mode != screenMode
+        #else
+        return false
+        #endif
+    }
+
+    /// The TV goes back to its own picture mode.
+    private func releaseScreen() {
+        #if os(tvOS)
+        display.clear()
+        screenMode = ScreenMode()
+        #endif
+    }
+
+    private func closePlaylist() {
+        statusObservation = nil
+        lastItem = nil
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+    }
+
+    private func closeDirect() {
+        guard let direct else { return }
+        self.direct = nil
+        direct.onChange = {}
+        direct.close()
+    }
+
+    /// Closed captions of the channel's own stream. A playlist's are the item's.
+    func toggleDirectCaptions() {
+        guard let direct else { return }
+        direct.showsCaptions.toggle()
+        showsDirectCaptions = direct.showsCaptions
+    }
+
+    var keepsRewind: Bool { live.session.map { $0.timeshiftWindowSeconds > 0 } ?? false }
+
+    /// A player holds the channel, with or without a picture yet.
+    var isOpen: Bool { direct != nil || lastItem != nil }
+
+    /// Nil when what was opened is no longer what the player has.
+    private var motion: LiveTVMotion? {
+        if let direct { return direct.motion }
+        guard let item = lastItem, player.currentItem === item else { return nil }
+        if item.status == .failed { return .failed }
+        switch player.timeControlStatus {
+        case .playing: return .moving
+        case .paused: return .paused
+        default: return .waiting
+        }
+    }
+
+    /// It failed for want of an answer, which says nothing about the stream.
+    private var wasNotReached: Bool {
+        if let direct { return direct.wasNotReached }
+        return lastItem?.error.map(Self.isUnreached) ?? false
+    }
+
+    static func isUnreached(_ error: Error) -> Bool {
+        let codes: Set<URLError.Code> = [.timedOut, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed,
+                                         .networkConnectionLost, .notConnectedToInternet]
+        return (error as? URLError).map { codes.contains($0.code) } ?? false
+    }
+
+    /// The player reports a change by itself.
+    private func moved() {
+        if !loadPlayed || (!livePaused && motion != .paused) { look() }
     }
 
     private func watchPicture() {
         watch = scheduler.schedule(after: 1) { [weak self] in
             guard let self else { return }
             watch = nil
-            guard lastItem != nil else { return }
+            guard isOpen else { return }
             look()
             watchPicture()
         }
@@ -591,31 +752,33 @@ final class LiveTVStreamPlayer {
 
     /// Reads what the player is doing and tells the session.
     private func look() {
-        guard let item = lastItem, player.currentItem === item else { return }
-        measureRewind(item)
+        guard let motion else { return }
+        measureRewind()
         // Play in the Picture in Picture window reaches only the player, and
         // does nothing there once the stream has closed. For a moment after a
         // pause the player can still tell of the Play before it.
-        if livePaused, player.rate != 0, !isRecent(pause?.at) { play() }
-        switch player.timeControlStatus {
-        case _ where item.status == .failed:
-            stop(item)
-        case .playing:
+        let runs = direct?.isPlaying ?? (player.rate != 0)
+        if livePaused, runs, !isRecent(pause?.at) { play() }
+        switch motion {
+        case .failed:
+            breakOff()
+        case .moving:
             stalledSince = nil
             if !loadPlayed { pictureStarted() }
             live.stallEnded()
             // What the player still does for a seek or Play is no stall.
             if !isRecent(askedAt) { isFlowing = true }
             live.pictureIsMoving()
-        case .paused where loadPlayed && !livePaused:
+        // After a call the engine plays once it has the sound back.
+        case .paused where loadPlayed && !livePaused && (direct == nil || !isRecent(askedAt)):
             // A stream that closed pauses at its end.
-            if hasFailed || item.duration.isNumeric {
-                stop(item)
+            if hasFailed || lastItem?.duration.isNumeric == true {
+                breakOff()
             } else {
                 hold()
                 foundPausedAt = scheduler.now
             }
-        case .waitingToPlayAtSpecifiedRate where loadPlayed && !livePaused:
+        case .waiting where loadPlayed && !livePaused:
             if isFlowing {
                 isFlowing = false
                 live.stallBegan()
@@ -655,6 +818,7 @@ final class LiveTVStreamPlayer {
             liveStatus = .tuning
         case .stopped(let trouble):
             clearPicture()
+            releaseScreen()
             livePhase = .failed
             liveStatus = .stopped(trouble)
         case .ready, .waiting:
@@ -680,11 +844,11 @@ final class LiveTVStreamPlayer {
     }
 
     func playbackFailed(_ item: AVPlayerItem?) {
-        if let item, item === lastItem { stop(item) }
+        if let item, item === lastItem { breakOff() }
     }
 
-    /// The item cannot go on by itself.
-    private func stop(_ item: AVPlayerItem) {
+    /// The picture cannot go on by itself.
+    private func breakOff() {
         stalledSince = .distantPast
         if wasJustFoundPaused {
             // The pause was this failure. A later one leaves the pause alone.
@@ -692,7 +856,7 @@ final class LiveTVStreamPlayer {
             livePaused = false
             live.isPaused = false
         }
-        live.pictureStopped(failed: true)
+        live.pictureStopped(failed: true, notReached: wasNotReached)
         refresh()
     }
 
@@ -736,7 +900,7 @@ final class LiveTVStreamPlayer {
         isMoved = true
         pause = (scheduler.now, rewind, scheduler.now)
         resumed = nil
-        player.pause()
+        if let direct { direct.pause() } else { player.pause() }
         refresh()
     }
 
@@ -757,17 +921,31 @@ final class LiveTVStreamPlayer {
             sayRestarted(tooLong: found == .pausedTooLong)
         } else {
             resumed = ended.map { (scheduler.now, scheduler.now.timeIntervalSince($0.at)) }
-            if let resumed, let ended, let held = ended.rewind,
-               held.isLost(after: resumed.at.timeIntervalSince(ended.placed)) {
+            if direct?.timeline != nil { measureRewind() }
+            if live.session?.timeshiftWindowSeconds != 0, let resumed, let ended, let held = ended.rewind,
+               isLost(held, after: resumed.at.timeIntervalSince(ended.placed)) {
                 notice = LiveTVMessage(title: .tvLivePausedPastWindow)
                 seek(to: rewind?.earliest ?? 0)
-            } else if rewind == nil {
+            } else if rewind == nil, direct == nil {
                 // Nothing was kept meanwhile: go on where the channel is.
                 player.seek(to: .positiveInfinity)
             }
-            player.play()
+            if let direct, let load, !keepsRewind, loadPlayed {
+                loadPlayed = false
+                direct.open(load.url, window: 0, plays: true, switchesScreen: false)
+            } else if let direct {
+                direct.play()
+            } else {
+                player.play()
+            }
         }
         refresh()
+    }
+
+    /// What this device keeps can be less than the window, when space runs out.
+    private func isLost(_ held: LiveTVRewind, after pause: TimeInterval) -> Bool {
+        guard direct?.timeline != nil, let rewind else { return held.isLost(after: pause) }
+        return held.position < rewind.start
     }
 
     /// The stream ended in a pause: the channel comes back at live.
@@ -795,13 +973,24 @@ final class LiveTVStreamPlayer {
 
     /// `seconds` on the time line of ``rewind``.
     func seek(to seconds: Double) {
-        guard let item = lastItem, var next = rewind else { return }
+        guard isOpen, var next = rewind else { return }
         viewerActed()
         isMoved = true
         next.position = next.clamped(seconds)
         set(next)
         if livePaused { pause?.rewind = next; pause?.placed = scheduler.now }
         let atLive = next.position >= next.live
+        if let direct {
+            let sought = load
+            seeks += 1
+            let seek = seeks
+            Task {
+                await direct.seek(to: next.position)
+                if atLive, seek == seeks, load == sought, !livePaused { isMoved = false }
+            }
+            return
+        }
+        guard let item = lastItem else { return }
         item.seek(to: CMTime(seconds: next.position, preferredTimescale: 600)) { [weak self] landed in
             Task { @MainActor in
                 if landed, atLive, let self, item === self.lastItem, !self.livePaused { self.isMoved = false }
@@ -809,14 +998,14 @@ final class LiveTVStreamPlayer {
         }
     }
 
-    private func measureRewind(_ item: AVPlayerItem) {
+    private func measureRewind() {
         let now = scheduler.now
         let undisturbedNow = undisturbed.map { $0.position + now.timeIntervalSince($0.at) }
         guard let window = live.session?.timeshiftWindowSeconds, window > 0,
-              let (position, range) = timeline(item) else {
+              let (position, range) = direct.map(\.timeline) ?? lastItem.flatMap(timeline) else {
             // The system forgets the ranges of a stream paused for a while.
             // What the channel keeps goes on moving with the clock.
-            if livePaused, var kept = rewind, let undisturbedNow {
+            if livePaused, live.session?.timeshiftWindowSeconds != 0, var kept = rewind, let undisturbedNow {
                 kept.live = undisturbedNow
                 kept.start = max(kept.start, undisturbedNow - kept.length)
                 set(kept)
@@ -825,9 +1014,21 @@ final class LiveTVStreamPlayer {
             }
             return
         }
+        // The small window skips without asking here.
+        if direct != nil, !isMoved, let undisturbedNow, undisturbedNow - position > LiveTVRewind.behindLive { isMoved = true }
         if !isMoved { undisturbed = (now, position) }
         let live = min(range.upperBound, isMoved ? undisturbedNow ?? position : position)
-        set(LiveTVRewind(start: min(range.lowerBound, live), live: live, position: position, length: Double(window)))
+        var next = LiveTVRewind(start: min(range.lowerBound, live), live: live, position: position, length: Double(window))
+        if direct != nil {
+            // The server can shorten the window while the channel plays.
+            next.start = max(next.start, live - next.length)
+            let from = keptFrom ?? range.lowerBound
+            keptFrom = from
+            // Half of a short window always stays in reach.
+            next.room = min(LiveTVRewind.room(kept: range.upperBound - next.start, of: next.length, dropped: range.lowerBound - from),
+                            (live - next.start) / 2)
+        }
+        set(next)
     }
 
     private func set(_ next: LiveTVRewind?) {
@@ -839,14 +1040,12 @@ final class LiveTVStreamPlayer {
 
     private func clearPicture() {
         viewerActed()
-        statusObservation = nil
         watch?.cancel()
         watch = nil
         load = nil
         loadPlayed = false
-        lastItem = nil
-        player.pause()
-        player.replaceCurrentItem(with: nil)
+        closeDirect()
+        closePlaylist()
         livePaused = false
         foundPausedAt = nil
         isInterrupted = false
@@ -872,7 +1071,9 @@ final class LiveTVStreamPlayer {
             // Also when its picture is in the small window, which this closes.
             departing.model.cleanup()
         }
+        audioHold.isOn = false
         clearPicture()
+        releaseScreen()
         live.leave()
         #if os(tvOS)
         pendingRetirements += 1
@@ -918,15 +1119,17 @@ final class LiveTVStreamPlayer {
 
     func stop() {
         guard channel != nil else { return }
+        #if os(tvOS)
+        lastChannel = channel
+        if coverPresented { closeCover() }
+        #endif
         retire()
         channel = nil
         if followsStore {
             followsStore = false
             store?.deactivate()
         }
-        #if os(tvOS)
-        presentation = .docked
-        #else
+        #if os(iOS)
         expanded = false
         isAway = false
         #endif
@@ -956,6 +1159,9 @@ final class LiveTVStreamPlayer {
         lineupRevision = nil
         stop()
         recent = []
+        #if os(tvOS)
+        lastChannel = nil
+        #endif
     }
 }
 #endif
