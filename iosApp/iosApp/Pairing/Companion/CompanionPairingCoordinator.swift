@@ -162,8 +162,9 @@ final class CompanionPairingCoordinator {
 
     private let api: any PairingDeviceAuthorizing
     private let secondFactor: SecondFactorGuard
-    /// The code step on screen, which closes when the flow ends.
-    private var codeStep: SecondFactorStep?
+    /// The target being approved, as its code step sees it: gone with the
+    /// flow, or once the queue moves on.
+    @ObservationIgnored private var owner: SecondFactorOwner?
     private let channel: any PairingChannel
     private let stream: AsyncThrowingStream<PairingMessage, Error>
     /// "iPhone" or "iPad" — pairing copy names the device the user is holding.
@@ -193,7 +194,9 @@ final class CompanionPairingCoordinator {
     /// What the TV takes from one session (TXT `acct`, `lim`).
     let chooser: CompanionAccountChooser
     private var sections: [CompanionServerSection] = []
-    private var queue: [PairingTarget] = []
+    private var queue: [PairingTarget] = [] {
+        didSet { if queue.first != oldValue.first { owner?.end() } }
+    }
     private var targetCount = 0
     /// The binding of a request the person compared (contract §C.5). Later
     /// requests showing it are approved without another comparison.
@@ -209,7 +212,9 @@ final class CompanionPairingCoordinator {
     /// Set once the flow reaches a deliberate end (summary, error, or a
     /// user-initiated cancel), so a trailing stream close can't repaint the
     /// terminal state and late messages are ignored.
-    private var concluded = false
+    private var concluded = false {
+        didSet { owner?.end() }
+    }
     private static let logger = Logger(subsystem: "org.siloserver.silo", category: "pairing.companion")
 
     init(
@@ -366,6 +371,8 @@ final class CompanionPairingCoordinator {
 
     private func handleDeviceStarted(userCode: String, channelCode: String) async {
         guard let target = queue.first else { return }
+        // A newer request replaces the one a code is being entered for.
+        owner?.end()
         let server = target.server
         let approver = await bearer(for: target)
         guard let token = approver.token else {
@@ -410,7 +417,10 @@ final class CompanionPairingCoordinator {
             case .approve:
                 // Started by the TV holding the session secret the person
                 // already vouched for; the server only mints tokens to it.
-                await approveCurrent(target, comparison: comparison(account: target.username))
+                // Not awaited: the loop must keep hearing the TV while the
+                // person enters a code.
+                let shown = comparison(account: target.username)
+                Task { await approveCurrent(target, comparison: shown) }
             case .refuse:
                 // Another session's request spliced into this one.
                 Self.logger.error("pairing session binding mismatch; refusing approval")
@@ -497,7 +507,6 @@ final class CompanionPairingCoordinator {
     func cancel() async {
         guard !concluded else { return }
         concluded = true
-        codeStep?.leave()
         disarmWatchdog()
         await channel.closeGracefully(goodbye: .cancel(reason: "user_cancelled"))
     }
@@ -570,11 +579,15 @@ final class CompanionPairingCoordinator {
     /// so that they can go on or cancel. An account approved without one shows
     /// it only then.
     private func approveCurrent(_ target: PairingTarget, comparison: State) async {
+        guard !concluded, queue.first == target else { return }
         let server = target.server
+        // Gone once the flow ended, the queue moved on or the TV sent a newer
+        // request for this target.
+        let owner = SecondFactorOwner.replacing(&owner)
         state = .working(progress: progressText(for: target))
         let approver = await bearer(for: target)
-        guard !concluded, queue.first == target else { return }
-        guard let token = approver.token else {
+        guard !owner.isGone else { return }
+        guard var token = approver.token else {
             // This target fails; the rest still go (contract §C.6). The TV
             // drops the waiting request when the next push arrives.
             await failCurrentAndAdvance(target, message: bearerFailureMessage(approver, server: server))
@@ -587,27 +600,30 @@ final class CompanionPairingCoordinator {
         var account = target.username
         if case let .confirmMatch(_, _, _, shown?, _, _, _) = comparison { account = shown }
         do {
-            let asking = secondFactor.reporting { [weak self] in self?.codeStep = $0 }
-            try await asking.run(for: SecondFactorGuard.subject(account: account, server: server.displayName), verify: {
+            try await secondFactor.run(for: owner, subject: SecondFactorGuard.subject(account: account, server: server.displayName), verify: {
+                // Entering a code can outlast the bearer. The same saved
+                // account's next one then answers and repeats.
+                if target.localAccountId != nil, let renewed = await self.bearer(for: target).token { token = renewed }
                 try await api.verifySecondFactor(serverURL: server.url, bearer: token, answer: $0)
             }) {
-                guard !concluded else { throw CancellationError() }
                 // Not while the person enters a code.
-                armResultWatchdog()
+                armWatchdog(Timeouts.serverResult, stage: "server_result",
+                            AppLanguage.string(.pairingErrorStoppedRespondingFinishing(tvName)))
                 do {
                     try await api.approve(serverURL: server.url, bearer: token, userCode: userCode)
                 } catch {
-                    disarmWatchdog()
+                    // Once the queue moved on, the watchdog is the next target's.
+                    if !owner.isGone { disarmWatchdog() }
                     throw error
                 }
             }
-        } catch SecondFactorError.canceled {
-            guard !concluded, queue.first == target else { return }
-            note = SecondFactorError.canceled.message
+        } catch let error as SecondFactorError where error == .canceled || error == .notShown {
+            guard !owner.isGone else { return }
+            note = error.message
             state = comparison
         } catch {
             // The approval is never re-sent, even when its answer was lost.
-            guard !concluded, queue.first == target else { return }
+            guard !owner.isGone else { return }
             guard Self.isDefiniteRefusal(error) else {
                 // The server may have approved it after all, and the TV's
                 // late result could then be credited to the next target
@@ -627,11 +643,6 @@ final class CompanionPairingCoordinator {
                 message: approveFailureMessage(for: error, server: server)
             )
         }
-    }
-
-    private func armResultWatchdog() {
-        guard !concluded else { return }
-        armWatchdog(Timeouts.serverResult, stage: "server_result", AppLanguage.string(.pairingErrorStoppedRespondingFinishing(tvName)))
     }
 
     /// Why there is no bearer to approve with. Only a session the server
@@ -719,7 +730,6 @@ final class CompanionPairingCoordinator {
     private func conclude(_ terminal: State, goodbye: PairingMessage?) async {
         guard !concluded else { return }
         concluded = true
-        codeStep?.leave()
         disarmWatchdog()
         state = terminal
         if let goodbye {

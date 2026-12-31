@@ -16,6 +16,8 @@ protocol TVApprovalAPI: Sendable {
     func deny(serverURL: String, bearer: String, code: String) async throws
     /// Who approving would sign the TV in as.
     func accountName(serverURL: String, bearer: String) async -> String?
+    /// The name saved with the account, for when the server doesn't say.
+    func savedAccountName(serverId: String, localAccountId: String) -> String?
     /// What "Not you?" on the card can offer on the server.
     func accountSwitch(serverURL: String) async -> TVApprovalAccountSwitch
 }
@@ -23,6 +25,10 @@ protocol TVApprovalAPI: Sendable {
 extension TVApprovalAPI {
     func bearer(serverId: String, localAccountId: String?) async -> ApproverBearer {
         await bearer(serverId: serverId)
+    }
+
+    func savedAccountName(serverId: String, localAccountId: String) -> String? {
+        (try? AccountStore.shared.account(localAccountId, onServer: serverId))?.username
     }
 }
 
@@ -167,8 +173,8 @@ final class TVApprovalModel {
     private let watchInterval: Duration
     private let watchLimit: Int
     private var watchTask: Task<Void, Never>?
-    /// The code step on screen, which closes when the card does.
-    private var codeStep: SecondFactorStep?
+    /// The card as the running approval sees it: gone once it closed.
+    @ObservationIgnored private var owner: SecondFactorOwner?
     /// The bearer the review was read with. Approving with another one (it
     /// was renewed, or the saved session changed) first checks that it still
     /// signs in the account the card showed.
@@ -220,7 +226,8 @@ final class TVApprovalModel {
                 async let accountSwitch = api.accountSwitch(serverURL: serverURL)
                 self.accountSwitch = await accountSwitch
                 reviewedBearer = bearer
-                phase = .review(request(from: lookup, account: await account))
+                let savedName = localAccountId.flatMap { api.savedAccountName(serverId: server.id, localAccountId: $0) }
+                phase = .review(request(from: lookup, account: await account ?? savedName))
             case "approved", "consumed":
                 phase = .alreadyUsed
             case "denied":
@@ -239,6 +246,7 @@ final class TVApprovalModel {
         guard case .review(let request) = phase else { return }
         phase = .approving(request)
         note = nil
+        let owner = SecondFactorOwner.replacing(&owner)
         guard let bearer = await bearerOrFailure() else { return }
         if bearer != reviewedBearer {
             // The TV gets a session for whoever this bearer belongs to. If
@@ -252,19 +260,25 @@ final class TVApprovalModel {
             }
         }
         do {
-            let asking = secondFactor.reporting { [weak self] in self?.codeStep = $0 }
-            try await asking.run(for: SecondFactorGuard.subject(account: request.accountName, server: request.serverName),
-                                 until: { [weak self] in await self?.requestEnds(bearer: bearer) },
-                                 verify: { [api, server] in
+            // Entering a code can outlast the bearer. The same saved account's
+            // next one then answers and repeats.
+            var bearer = bearer
+            try await secondFactor.run(for: owner, subject: SecondFactorGuard.subject(account: request.accountName,
+                                                                                      server: request.serverName),
+                                       until: { [weak self, bearer] in await self?.requestEnds(bearer: bearer) },
+                                       verify: { [api, server, localAccountId] in
+                if localAccountId != nil,
+                   case .token(let renewed) = await api.bearer(serverId: server.id, localAccountId: localAccountId),
+                   !renewed.isEmpty { bearer = renewed }
                 try await api.verifySecondFactor(serverURL: server.url, bearer: bearer, answer: $0)
             }) {
                 try await api.approve(serverURL: server.url, bearer: bearer, code: code)
             }
             phase = .approved(request, tvSignedIn: false)
             watch(request, bearer: bearer)
-        } catch SecondFactorError.canceled {
+        } catch let error as SecondFactorError where error == .canceled || error == .notShown {
             phase = .review(request)
-            note = SecondFactorError.canceled.message
+            note = error.message
         } catch SecondFactorError.superseded {
             // Say what became of the request.
             phase = .lookingUp
@@ -298,22 +312,29 @@ final class TVApprovalModel {
         }
     }
 
-    /// Returns once the request no longer waits for an approval.
+    /// Returns once the request no longer waits for an approval, the server
+    /// refuses to say, or 15 minutes passed, by when every request expired.
+    /// Asks less often after the first minute; lookups are rate-limited.
     private func requestEnds(bearer: String) async {
-        while !Task.isCancelled {
-            try? await Task.sleep(for: watchInterval)
-            guard !Task.isCancelled else { return }
+        let start = ContinuousClock.now
+        let end = start + watchInterval * 300
+        var pause = watchInterval
+        while true {
+            try? await Task.sleep(until: min(.now + pause, end))
+            guard !Task.isCancelled, .now < end else { return }
+            pause = start.duration(to: .now) < watchInterval * 20 ? watchInterval : watchInterval * 5
             do {
                 let status = try await api.lookup(serverURL: server.url, bearer: bearer, code: code).status
                 if let status, status != "pending" { return }
-            } catch APIv2Error.problem(let problem) where [404, 410].contains(problem.status) {
-                return
+            } catch APIv2Error.problem(let problem) {
+                if [401, 403, 404, 410].contains(problem.status) { return }
+                pause = max(pause, .seconds(problem.retryAfter ?? 0))
             } catch {}
         }
     }
 
     func stop() {
-        codeStep?.leave()
+        owner?.end()
         watchTask?.cancel()
         watchTask = nil
     }

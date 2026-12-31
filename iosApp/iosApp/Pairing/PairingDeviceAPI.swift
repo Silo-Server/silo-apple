@@ -222,7 +222,8 @@ struct PairingDeviceAPI: PairingDeviceAuthorizing {
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         let decoder = HTTPClient.makeJSONDecoder()
         guard (200..<300).contains(http.statusCode) else {
-            if let problem = try? decoder.decode(APIv2Problem.self, from: data) {
+            if var problem = try? decoder.decode(APIv2Problem.self, from: data) {
+                problem.retryAfter = http.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
                 throw APIv2Error.problem(problem)
             }
             // Every path here is `/api/v2`, so Go's plain 404 can only come

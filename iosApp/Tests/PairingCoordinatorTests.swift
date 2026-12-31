@@ -540,8 +540,7 @@ final class CompanionPairingCoordinatorTests: XCTestCase {
     func testClosingTheCodeStepKeepsThePairingOpen() async {
         let channel = FakePairingChannel()
         let api = FakePairingAPI()
-        api.approveError = APIv2Error.problem(APIv2Problem(type: "problems/recent_second_factor_required", title: "t",
-            status: 403, detail: "", instance: nil, errors: nil, secondFactor: .init(challenge: nil, methods: ["totp"])))
+        api.approveError = APIv2Error.recentSecondFactorRequired
         var enters = false
         let coordinator = makeCoordinator(channel: channel, api: api, servers: [entry("a", name: "Home")],
             secondFactor: SecondFactorGuard { step in
@@ -568,33 +567,36 @@ final class CompanionPairingCoordinatorTests: XCTestCase {
         await coordinator.cancel()
     }
 
-    /// The TV gave up while the phone asks for the code: the step closes and
-    /// nothing is approved.
+    /// The TV gave up, or its connection broke, while the phone asks for the
+    /// code: the step closes and nothing is approved.
     func testCodeStepClosesWhenTheTVLeaves() async {
-        let channel = FakePairingChannel()
-        let api = FakePairingAPI()
-        api.approveError = APIv2Error.problem(APIv2Problem(type: "problems/recent_second_factor_required", title: "t",
-            status: 403, detail: "", instance: nil, errors: nil, secondFactor: .init(challenge: nil, methods: ["totp"])))
-        var step: SecondFactorStep?
-        let coordinator = makeCoordinator(channel: channel, api: api, servers: [entry("a", name: "Home")],
-            secondFactor: SecondFactorGuard {
-                step = $0
-                return await $0.result()
-            })
-        guard let home = await pushSavedAccounts(channel, coordinator) else { return }
-        channel.deliver(.deviceStarted(serverURL: home.url, userCode: "USER-1", matchCode: "ABCD"))
-        await expectEventually("confirm prompt") {
-            if case .confirmMatch = coordinator.state { return true }
-            return false
+        for drops in [false, true] {
+            let channel = FakePairingChannel()
+            let api = FakePairingAPI()
+            api.approveError = APIv2Error.recentSecondFactorRequired
+            var step: SecondFactorStep?
+            let coordinator = makeCoordinator(channel: channel, api: api, servers: [entry("a", name: "Home")],
+                secondFactor: SecondFactorGuard {
+                    step = $0
+                    return await $0.result()
+                })
+            guard let home = await pushSavedAccounts(channel, coordinator) else { return }
+            channel.deliver(.deviceStarted(serverURL: home.url, userCode: "USER-1", matchCode: "ABCD"))
+            await expectEventually("confirm prompt") {
+                if case .confirmMatch = coordinator.state { return true }
+                return false
+            }
+            let confirming = Task { await coordinator.confirmMatch() }
+            await expectEventually("code step") { step != nil }
+            XCTAssertEqual(step?.subject, "laura · Home")
+            if drops { channel.dropConnection() } else { channel.deliver(.cancel(reason: "user_cancelled")) }
+            await expectEventually("the step closes") { step?.isOpen == false }
+            step?.leave()
+            await confirming.value
+            guard case .error = coordinator.state else { return XCTFail("\(coordinator.state)") }
+            XCTAssertTrue(api.verified.isEmpty)
+            XCTAssertTrue(api.approvedCodes.isEmpty)
         }
-        let confirming = Task { await coordinator.confirmMatch() }
-        await expectEventually("code step") { step != nil }
-        XCTAssertEqual(step?.subject, "laura · Home")
-        channel.deliver(.cancel(reason: "user_cancelled"))
-        await confirming.value
-        guard case .error = coordinator.state else { return XCTFail("\(coordinator.state)") }
-        XCTAssertTrue(api.verified.isEmpty)
-        XCTAssertTrue(api.approvedCodes.isEmpty)
     }
 }
 
@@ -1796,6 +1798,60 @@ final class CompanionMultiAccountTests: XCTestCase {
         XCTAssertEqual(channel.lastSent, .done)
     }
 
+    /// The TV goes on, fails or gives up while a code is entered for a request
+    /// that needed no comparison: the phone hears it, that step closes, and the
+    /// next account gets its own.
+    func testATrustedRequestThatEndsClosesItsCodeStep() async {
+        for givesUp in [false, true] {
+            let channel = FakePairingChannel()
+            let api = FakePairingAPI()
+            api.lookupBindings = ["B1", "B1", "B1"]
+            var steps: [SecondFactorStep] = []
+            let coordinator = makeCoordinator(channel: channel, api: api, servers: [home, cabin, lake], accounts: [
+                "a": [option(home, "alex", "alex", inUse: true)],
+                "b": [option(cabin, "alex-b", "alex", inUse: true)],
+                "c": [option(lake, "alex-c", "alex", inUse: true)],
+            ], secondFactor: SecondFactorGuard { step in
+                steps.append(step)
+                return await step.result()
+            })
+            await openChooser(channel, coordinator)
+            await coordinator.pushSelected([CompanionAccountChoice(serverId: "a", localAccountId: "alex"),
+                                            CompanionAccountChoice(serverId: "b", localAccountId: "alex-b"),
+                                            CompanionAccountChoice(serverId: "c", localAccountId: "alex-c")])
+            let servers = [home, cabin, lake]
+            await waitForPush(1, channel)
+            channel.deliver(.deviceStarted(serverURL: servers[0].url, userCode: "USER-1", matchCode: "ABCD"))
+            await waitForConfirm(coordinator)
+            await coordinator.confirmMatch()
+            channel.deliver(.serverResult(serverURL: servers[0].url, status: .signedIn, error: nil))
+            await waitForPush(2, channel)
+            api.approveError = APIv2Error.recentSecondFactorRequired
+            channel.deliver(.deviceStarted(serverURL: servers[1].url, userCode: "USER-2", matchCode: "ABCD"))
+            await expectEventually("the second account's step") { steps.count == 1 }
+
+            if givesUp {
+                channel.deliver(.cancel(reason: "user_cancelled"))
+                await expectEventually("the phone hears it") {
+                    if case .error = coordinator.state { return true }
+                    return false
+                }
+            } else {
+                channel.deliver(.serverResult(serverURL: servers[1].url, status: .failed, error: "expired"))
+                await waitForPush(3, channel)
+                channel.deliver(.deviceStarted(serverURL: servers[2].url, userCode: "USER-3", matchCode: "ABCD"))
+                await expectEventually("the third account's step") { steps.count == 2 }
+                XCTAssertEqual(steps.last?.subject, "alex · Lake")
+                XCTAssertEqual(steps.last?.isOpen, true)
+            }
+            XCTAssertEqual(steps.first?.isOpen, false)
+            XCTAssertTrue(api.verified.isEmpty)
+            XCTAssertEqual(api.approvedCodes, ["USER-1"])
+            steps.forEach { $0.leave() }
+            await coordinator.cancel()
+        }
+    }
+
     /// Closing the code step of an account approved without a comparison is no
     /// failure: its comparison appears with the note, and it can still go on.
     func testClosingTheCodeStepOfATrustedRequestIsNoFailure() async {
@@ -1821,8 +1877,7 @@ final class CompanionMultiAccountTests: XCTestCase {
         channel.deliver(.serverResult(serverURL: home.url, status: .signedIn, error: nil))
 
         await waitForPush(2, channel)
-        api.approveError = APIv2Error.problem(APIv2Problem(type: "problems/recent_second_factor_required", title: "t",
-            status: 403, detail: "", instance: nil, errors: nil, secondFactor: .init(challenge: nil, methods: ["totp"])))
+        api.approveError = APIv2Error.recentSecondFactorRequired
         channel.deliver(.deviceStarted(serverURL: lake.url, userCode: "USER-2", matchCode: "ABCD"))
         await expectEventually("comparison with the note") {
             coordinator.state == .confirmMatch(tvName: "Living Room", serverName: "Lake",
