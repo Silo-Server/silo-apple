@@ -48,8 +48,13 @@ struct TVSubtitleSettingsPane: View {
         ) {
             TVSettingsOptions.subtitleLanguage(viewModel.subtitleLanguageOptions, language: AppLanguage.language(of: locale))
         }
+        .accessibilityHint(viewModel.subtitleLanguageNote.map { Text($0) } ?? Text(verbatim: ""))
         .disabled(tracksDisabled)
         .opacity(tracksDisabled ? 0.45 : 1)
+
+        if let note = viewModel.subtitleLanguageNote {
+            TVSettingsFooter(note)
+        }
 
         TVSettingsSegmentedCycleRow(
             title: .settingsControlBehavior,
@@ -61,11 +66,6 @@ struct TVSubtitleSettingsPane: View {
         .focused(detailFocus, equals: .subtitleBehavior)
         .disabled(tracksDisabled)
         .opacity(tracksDisabled ? 0.45 : 1)
-
-        // Use Device Settings picks its own languages.
-        if viewModel.prefs.alwaysOnLacksSubtitleLanguage, !viewModel.subtitleMatchesSystemAppearance {
-            TVSettingsFooter(.settingsSubtitlesChooseLanguageNote)
-        }
 
         TVSettingsToggleRow(
             title: .settingsControlForced,

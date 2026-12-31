@@ -111,6 +111,7 @@ struct SubtitleSettingsView: View {
         ) {
             TheatreGlassPickerRow(
                 title: .settingsControlLanguage,
+                subtitle: viewModel.subtitleLanguageNote,
                 value: .verbatim(selectedSubtitleLanguageLabel),
                 options: subtitleLanguageChoices,
                 selection: Binding(
@@ -123,9 +124,6 @@ struct SubtitleSettingsView: View {
 
             TheatreGlassSegmentedRow(
                 title: .settingsControlBehavior,
-                // Use Device Settings picks its own languages.
-                subtitle: viewModel.prefs.alwaysOnLacksSubtitleLanguage && !viewModel.subtitleMatchesSystemAppearance
-                    ? .settingsSubtitlesChooseLanguageNote : nil,
                 options: subtitleModeOptions,
                 selection: Binding(
                     get: { SubtitleMode(rawValue: viewModel.prefs.subtitleMode) ?? .auto },

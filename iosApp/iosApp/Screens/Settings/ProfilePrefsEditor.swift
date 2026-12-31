@@ -62,11 +62,10 @@ final class ProfilePrefsEditor {
     /// inherited one included.
     private var knowsSubtitleLanguage: Bool { resolvedSources[ProfileSettingKeys.subtitleLanguage] != nil }
 
-    /// Always on with no language to choose by, which shows no subtitles. A
+    /// No language to choose subtitles by, so only forced ones can appear. A
     /// language not saved yet doesn't count: nothing plays by it.
-    var alwaysOnLacksSubtitleLanguage: Bool {
+    var lacksSubtitleLanguage: Bool {
         knowsSubtitleLanguage && serverValues.subtitleLanguage == PlaybackPrefSentinel.none
-            && subtitleMode == SubtitleMode.always.rawValue
     }
 
     /// User-facing explanation when a narrower subtitle scope wins over the
@@ -102,7 +101,7 @@ final class ProfilePrefsEditor {
     /// The value the server last confirmed for each field: read by
     /// ``seed(from:)`` or ``load()``, or landed by a write this editor made.
     /// It puts a control back when the server refuses its value or the user
-    /// discards a held change, and tells whether Always on lacks a language.
+    /// discards a held change, and tells whether a subtitle language is missing.
     /// It does not decide what is sent: only the `set…` methods send, and each
     /// sends the one key it changed. ``setAlwaysOn(language:)`` sends two.
     ///

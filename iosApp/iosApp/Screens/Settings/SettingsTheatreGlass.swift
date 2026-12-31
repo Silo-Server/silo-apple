@@ -750,6 +750,7 @@ struct TheatreGlassPickerRow: View {
             .menuStyle(.borderlessButton)
             .accessibilityLabel(Text(title))
             .accessibilityValue(Text(value))
+            .accessibilityHint(subtitle.map { Text($0) } ?? Text(verbatim: ""))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)

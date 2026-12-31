@@ -1244,7 +1244,7 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         // The language that applies can't be read: nothing is asked or saved.
         let unread = await editor.chooseSubtitleMode(.always)
         XCTAssertFalse(unread)
-        XCTAssertFalse(editor.alwaysOnLacksSubtitleLanguage)
+        XCTAssertFalse(editor.lacksSubtitleLanguage)
         XCTAssertEqual(editor.subtitleMode, "auto")
         guard case .failed = editor.saveState else { return XCTFail("the failure must show") }
 
@@ -1255,10 +1255,12 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         XCTAssertEqual(editor.subtitleMode, "auto", "closing the list leaves the mode as it was")
         XCTAssertTrue(transport.writes().isEmpty)
 
-        // A profile already in that state gets the note and keeps its settings.
-        transport.effective = Self.subtitleRows(language: .null, mode: "always")
-        await editor.load()
-        XCTAssertTrue(editor.alwaysOnLacksSubtitleLanguage)
+        // Without a language every mode gets the note, and keeps its settings.
+        for mode in ["off", "auto", "always"] {
+            transport.effective = Self.subtitleRows(language: .null, mode: mode)
+            await editor.load()
+            XCTAssertTrue(editor.lacksSubtitleLanguage)
+        }
         XCTAssertTrue(transport.writes().isEmpty)
 
         transport.effective = Self.subtitleRows(language: .string("nl"), mode: "auto")
@@ -1266,7 +1268,7 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         let asksWithLanguage = await editor.chooseSubtitleMode(.always)
         XCTAssertFalse(asksWithLanguage)
         XCTAssertEqual(transport.writes().map(\.key), [.playbackSubtitleMode])
-        XCTAssertFalse(editor.alwaysOnLacksSubtitleLanguage)
+        XCTAssertFalse(editor.lacksSubtitleLanguage)
     }
 
     /// A chosen language that couldn't be saved yet isn't asked for again: it

@@ -114,12 +114,14 @@ final class TVSubtitleLanguageFocusTests: XCTestCase {
         page.request = nil
         await wait { prefs.subtitleMode == "always" && page.focus != nil }
         XCTAssertEqual(transport.alwaysOnLanguages(), ["nl"])
+        XCTAssertFalse(prefs.lacksSubtitleLanguage)
         XCTAssertEqual(page.focus, .subtitleBehavior)
 
-        // The note comes and goes below the row without moving focus.
+        // The note above the row went away with the choice. It comes back
+        // without moving focus.
         serve(.null, "always")
         await prefs.load()
-        XCTAssertTrue(prefs.alwaysOnLacksSubtitleLanguage)
+        XCTAssertTrue(prefs.lacksSubtitleLanguage)
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(page.focus, .subtitleBehavior)
     }
