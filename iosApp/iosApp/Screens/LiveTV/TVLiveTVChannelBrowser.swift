@@ -81,12 +81,19 @@ final class LiveTVChannelPreview {
         await load(id, store: store)
     }
 
-    /// Reads it, and again when the program ends while the viewer stays there.
+    /// When the channel shows something else: at the end of its program, or in a
+    /// gap when the next one starts.
+    private var changesAt: Date? {
+        if let program = item?.now?.program, program.hasListing { return program.endAt }
+        return item?.next?.program.startAt
+    }
+
+    /// Reads it, and again at each such moment while the viewer stays there.
     func follow(_ id: String?, store: LiveTVStore) async {
         await read(id, store: store)
-        while !Task.isCancelled, let id, item?.id == id, let program = item?.now?.program, program.hasListing {
-            // One that has ended already is asked for again in a while.
-            let left = max(program.endAt.timeIntervalSince(store.serverNow) + 1, 15)
+        while !Task.isCancelled, let id, item?.id == id, let changesAt {
+            // One that has passed already is asked for again in a while.
+            let left = max(changesAt.timeIntervalSince(store.serverNow) + 1, 15)
             try? await Task.sleep(for: .seconds(left))
             guard !Task.isCancelled else { return }
             await load(id, store: store)
@@ -147,6 +154,10 @@ struct LiveTVChannelBrowser: View {
         var isReplaced = false
         /// `Trail.channel`, for the list, which must not follow it.
         let place = TVPlayerCollectionPlace()
+        /// The row focus came to first. Another one is the viewer's own choice.
+        var landing: String?
+        /// The programs of the open schedule as they were drawn last.
+        var schedule: [LiveTVProgram] = []
         /// Rows the store counts as on screen.
         var counted: Set<String> = []
 
@@ -178,6 +189,8 @@ struct LiveTVChannelBrowser: View {
     /// the edge of the menu first, which leads back to where it came from.
     @State private var hasLanded = false
     @State private var replacements = 0
+    /// The list opened while the server was still checking what is on.
+    @State private var wasChecking = false
     @State private var trail = Trail()
     @State private var preview = LiveTVChannelPreview()
     @State private var lineup = Lineup()
@@ -267,7 +280,11 @@ struct LiveTVChannelBrowser: View {
             }
             if !store.listing.search.isEmpty { store.search("") }
         }
-        .task { recent = await store.recentItems(besides: "", limit: LiveTVRecentStore.limit).items }
+        .task(id: store.lineupRevision) {
+            let answer = await store.recentItems(besides: "", limit: LiveTVRecentStore.limit)
+            guard !Task.isCancelled, answer.isWhole || !answer.items.isEmpty || recent == nil else { return }
+            recent = answer.items
+        }
         .task(id: store.usesLiveGuide) { await readGroups() }
         .onChange(of: items?.count) { _, _ in rest() }
         .task(id: text) {
@@ -302,7 +319,13 @@ struct LiveTVChannelBrowser: View {
     /// Reached by the gate beside the list, or by a click that finds it closed.
     private func openSchedule() {
         guard pane == .channels, !isMenuOpen else { return }
-        if let id = trail.channel, let item = scheduleItem(id) { pane = .schedule(item) }
+        if let id = trail.channel, let item = scheduleItem(id) {
+            pane = .schedule(item)
+            hasChosen = true
+        } else if focused != .scheduleGate {
+            // A click where there is no schedule leaves everything as it is.
+            return
+        }
         enterColumn()
     }
 
@@ -396,8 +419,13 @@ struct LiveTVChannelBrowser: View {
         guard let ids, let target, !hasChosen, !showsRecent, store.listing.search.isEmpty else { return }
         if ids.contains(target) { return hasChosen = true }
         // The server hasn't looked at every program yet, and is asked again.
-        guard !store.isCheckingPrograms else { return }
+        guard !store.isCheckingPrograms else { return wasChecking = true }
         guard scope != .all || store.listing.kind != nil else { return hasChosen = true }
+        if wasChecking {
+            // Meanwhile the list began at its top. The channel can be further down.
+            wasChecking = false
+            return store.openPlayerList(at: target)
+        }
         store.openPlayerList(at: target, filter: .all)
     }
 
@@ -773,6 +801,9 @@ struct LiveTVChannelBrowser: View {
 
     private func moved(toChannel id: String) {
         if trail.channel != id { trail.channel = id }
+        // From here on the list stays as it is, also when the current channel
+        // turns out not to be in it.
+        if lineup.landing == nil { lineup.landing = id } else if lineup.landing != id, !hasChosen { hasChosen = true }
         if !hasLanded { hasLanded = true }
         guard !showsRecent, let index = items?.firstIndex(where: { $0.id == id }) else { return }
         store.loadEarlierRows(.onNow, focusedAt: index)
@@ -921,6 +952,18 @@ struct LiveTVChannelBrowser: View {
         return (known.upcoming ?? [known.next].compactMap { $0 }).map(\.program)
     }
 
+    /// One that starts leaves the list, unless it has focus: tvOS could take
+    /// focus out of the schedule then.
+    private func laterPrograms(_ item: LiveTVOnNowItem, at now: Date) -> [LiveTVProgram] {
+        var programs = upcoming(item).filter { $0.startAt > now }
+        if case .program(let id) = focused, id != nowKey, !programs.contains(where: { $0.id == id }),
+           let held = lineup.schedule.first(where: { $0.id == id }) {
+            programs.insert(held, at: 0)
+        }
+        lineup.schedule = programs
+        return programs
+    }
+
     /// The channel as it was read last. The schedule can stay open for long.
     private func known(_ item: LiveTVOnNowItem) -> LiveTVOnNowItem {
         preview.item?.id == item.id ? preview.item ?? item : item
@@ -950,7 +993,7 @@ struct LiveTVChannelBrowser: View {
                         ) {
                             if item.id == channelID { close?() } else { select(item.channel) }
                         }
-                        ForEach(upcoming(item).filter { $0.startAt > now }) { program in
+                        ForEach(laterPrograms(item, at: now)) { program in
                             let minutes = Int(program.endAt.timeIntervalSince(program.startAt) / 60)
                             programRow(
                                 program.id, time: Text(verbatim: format.time(program.startAt)), title: program.title,

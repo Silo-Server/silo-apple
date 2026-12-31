@@ -163,6 +163,12 @@ final class LiveTVScrubber {
         stream.seek(to: scrub.destination(in: rewind))
     }
 
+    /// A few quick clicks that still wait for another go now. A place that waits
+    /// for Select stays.
+    func settle() {
+        if scrub != nil, !waitsForSelect { commit() }
+    }
+
     func cancel() {
         following?.cancel()
         set(nil)

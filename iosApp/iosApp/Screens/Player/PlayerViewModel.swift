@@ -5793,9 +5793,10 @@ class PlayerViewModel {
                 self.publishShuffleNextUp()
                 #if os(tvOS)
                 // Picked from the controls, which don't show the reason.
-                if !self.showNextUpScreen, let message = self.shuffleActionError {
+                if !self.showNextUpScreen {
                     self.showNotice(
-                        title: AppLanguage.string(.upNextNextPickFailedTitle), message: message, tone: .warning, duration: 6
+                        title: AppLanguage.string(.upNextNextPickFailedTitle),
+                        message: self.shuffleActionError ?? AppLanguage.string(.upNextShuffleDone), tone: .warning, duration: 6
                     )
                 }
                 #endif

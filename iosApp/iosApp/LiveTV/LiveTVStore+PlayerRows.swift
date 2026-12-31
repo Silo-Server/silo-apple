@@ -40,14 +40,16 @@ extension LiveTVStore {
         if let item = currentItem(for: id, at: serverNow), !item.channel.isUnplayable, item.now?.program.hasListing == true {
             return item
         }
+        // An answer from before a change of the lineup is not kept.
+        let revision = lineupRevision
         do {
             let page = try await service.onNowPage(LiveTVOnNowQuery(limit: 1, channelId: id))
             let item = page.items.first { $0.id == id && !$0.channel.isUnplayable }
-            stream.rows.known[id] = item
+            if revision == lineupRevision { stream.rows.known[id] = item }
             return item
         } catch where LiveTVRefusal(error) == .notFound {
             // An answer too: the profile can't watch it now.
-            stream.rows.known[id] = nil
+            if revision == lineupRevision { stream.rows.known[id] = nil }
             return nil
         }
     }

@@ -1598,7 +1598,10 @@ final class LiveTVStore {
             collections = collectionAnswer.items
             // Only lists that were read make their revision the held one.
             lineupRevision = channelAnswer.lineupRevision
-            #if os(iOS) || os(tvOS)
+            #if os(tvOS)
+            // The rows of recent channels are there without live channels too.
+            stream.lineupChanged(to: channelAnswer.lineupRevision)
+            #elseif os(iOS)
             if usesLiveGuide { stream.lineupChanged(to: channelAnswer.lineupRevision) }
             #endif
             askedRevision = nil

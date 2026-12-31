@@ -205,6 +205,15 @@ struct LiveTVHUD: View {
         )
     }
 
+    /// Captions and Audio go with the stream that had them.
+    private func isShown(_ button: Button) -> Bool {
+        switch button {
+        case .captions: stream.hasCaptions
+        case .audio: stream.audioTracks.count > 1
+        default: true
+        }
+    }
+
     // MARK: Rows
 
     private var shelfRows: [TVPlayerShelfRow] {
@@ -212,7 +221,7 @@ struct LiveTVHUD: View {
     }
 
     private var rows: some View {
-        TVPlayerShelf(rows: shelfRows, focus: $shelf, title: title, isHeld: hasPanel, opensOn: rowOpenedOn, onBack: { button = last.button }) { row in
+        TVPlayerShelf(rows: shelfRows, focus: $shelf, title: title, isHeld: hasPanel, opensOn: rowOpenedOn, onBack: { button = isShown(last.button) ? last.button : .pause }) { row in
             if row == .info {
                 TVPlayerInfoRow(
                     version: "\(showsCaptions) \(locale.identifier)", overview: overview, time: time, facts: { facts }, focus: $shelf
@@ -451,6 +460,12 @@ private struct LiveTVPlaybackMenu: View {
         .defaultFocus($focused, .aspect)
         .modifier(HUDPaneEntry { if picker == nil, !showsStats { focused = .aspect } })
         .hiddenBehindPlayerDialog(picker != nil || showsStats)
+        .onChange(of: stream.direct == nil) { _, isGone in
+            // The channel went on from a stream without stats.
+            guard isGone, showsStats || focused == .stats else { return }
+            showsStats = false
+            DispatchQueue.main.async { focused = .aspect }
+        }
         .playerMenuPosition()
         .tvFocusCover(isPresented: showsStats) {
             TimelineView(.periodic(from: .now, by: 1)) { _ in

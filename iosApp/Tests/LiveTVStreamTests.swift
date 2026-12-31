@@ -1401,7 +1401,10 @@ final class LiveTVStreamTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(scrubber.scrub).target, start - 3 * back, accuracy: 0.5)
         XCTAssertFalse(scrubber.waitsForSelect)
         XCTAssertEqual(try XCTUnwrap(stream.rewind).position, start - back, accuracy: 0.5, "Not yet")
-        scrubber.cancel()
+        // The controls open before the wait is over.
+        scrubber.settle()
+        XCTAssertNil(scrubber.scrub)
+        XCTAssertEqual(try XCTUnwrap(stream.rewind).position, start - 3 * back, accuracy: 0.5)
 
         scrubber.click(.left, at: now.advanced(by: .seconds(2)))
         XCTAssertNil(scrubber.scrub, "A later one goes at once again")

@@ -455,6 +455,7 @@ struct LiveTVStreamView: View {
     /// Pause comes first, as in the library player, where a second Select pauses.
     private func openControls() {
         guard !takesFocus else { return keepControls() }
+        scrubber.settle()
         scrubber.cancel()
         entry = .button(stream.phase == .playing ? .pause : .channels)
         controls = true
@@ -492,6 +493,7 @@ struct LiveTVStreamView: View {
 
     /// Back closes one layer the viewer opened at a time, as in the library player.
     private func back() {
+        scrubber.settle()
         if drawer {
             drawer = false
         } else if scrubber.scrub != nil {
