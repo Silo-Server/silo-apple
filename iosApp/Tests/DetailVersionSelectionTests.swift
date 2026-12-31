@@ -914,8 +914,8 @@ final class DetailVersionSelectionTests: XCTestCase {
         check(dutchForced, seeds: nil, starts: 5)
         check("\(english), \(dutchForced)", mode: .auto, audio: "eng", seeds: nil, starts: 5)
         check("\(english), \(dutchForced)", mode: .auto, audio: "dut", seeds: nil, starts: 5)
-        // The saved forced track itself, whose label the server made from its
-        // language, and whose codec has two names.
+        // The saved forced track itself, whose codec has two names, and which
+        // the server names after its language when it has no title.
         check("\(english), \(dutchForced)", savedForced: true, seeds: 5, starts: 5)
         check("\(english), \(dutchForced)", savedForced: true, savedCodec: "srt", savedLabel: "dut", seeds: 5, starts: 5)
         // Another forced track, by codec or by label.
@@ -923,6 +923,9 @@ final class DetailVersionSelectionTests: XCTestCase {
             check("\(english), \(dutchForced)", savedForced: true, savedCodec: "ass", mode: mode, seeds: nil, starts: 3)
             check("\(english), \(dutchForced)", savedForced: true, savedLabel: "Signs", mode: mode, seeds: nil, starts: 3)
         }
+        // A fallback that is no language, or the pick's own, is none.
+        check("\(english), \(dutchForced)", savedForced: true, savedCodec: "ass", fallback: "und", seeds: 5, starts: 5)
+        check("\(english), \(dutchForced)", savedForced: true, savedCodec: "ass", fallback: "nl-BE", seeds: 5, starts: 5)
         // Without a fallback, a loose match still counts.
         check("\(english), \(dutchForced)", fallback: nil, seeds: 5, starts: 5)
         check("\(english), \(dutchForced)", savedForced: true, savedCodec: "ass", fallback: nil, seeds: 5, starts: 5)

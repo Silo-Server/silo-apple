@@ -99,4 +99,30 @@ final class DetailPlaybackSelectionTests: XCTestCase {
         )
         XCTAssertEqual(start.fileId, 32)
     }
+
+    /// The page is cached, so a fallback language set after it was seeded has
+    /// to clear the seed; a track the viewer picked stays.
+    func testAFallbackSetLaterClearsASeededForcedTrack() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        var source = Source(selectableVersions: try decoder.decode([FileVersion].self, from: Data(#"""
+        [{ "file_id": 1, "subtitle_tracks": [
+            { "index": 3, "codec": "subrip", "language": "eng" },
+            { "index": 5, "codec": "subrip", "language": "dut", "forced": true } ] }]
+        """#.utf8)))
+        source.effectiveSubtitleMode = "always"
+        source.effectiveSubtitleTrackSignature = .init(source: "embedded", language: "nl", codec: "subrip")
+        var selection = DetailPlaybackSelection()
+        selection.seedSubtitleIfNeeded(in: source, quality: "original")
+        XCTAssertEqual(selection.subtitleTrackIndex, 5)
+        var picked = selection
+        picked.subtitleWasManuallySelected = true
+
+        source.effectiveSubtitleFallbackLanguage = "en"
+        selection.seedSubtitleIfNeeded(in: source, quality: "original")
+        picked.seedSubtitleIfNeeded(in: source, quality: "original")
+
+        XCTAssertNil(selection.subtitleTrackIndex)
+        XCTAssertEqual(picked.subtitleTrackIndex, 5)
+    }
 }

@@ -391,33 +391,47 @@ struct SubtitleAutoResolver {
         return best?.track
     }
 
-    /// Whether `tracks` holds the track `signature` was saved from, as web's
-    /// `subtitleTrackMatchesSignature` compares them; an empty label matches
-    /// any. The server labels an untitled track with its language, which the
-    /// catalog's tracks don't carry. Apple saves a downloaded subtitle as
-    /// external.
+    /// Whether `tracks` holds the track `signature` was saved from, by the
+    /// members web's `subtitleTrackMatchesSignature` compares; an empty label
+    /// matches any. A pick can be saved while streaming and read for a
+    /// download, or the other way around, so what a download changes doesn't
+    /// count: names made from the codec or language, the source (a prepared
+    /// MP4 has its ASS and PGS tracks as sidecars), and in a prepared MP4 the
+    /// missing title and the `mov_text` that plain text becomes.
     static func containsSavedTrack(_ signature: SubtitleTrackSignature, in tracks: [PlayerTrack]) -> Bool {
-        func text(_ value: String?) -> String {
-            (value ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let saved = PlayerTrack(
+            trackId: 0, kind: .sub, title: signature.label, lang: signature.language, codec: signature.codec,
+            audioChannelCount: nil, bitrate: nil, isDefault: false, isForced: signature.forced,
+            isHearingImpaired: signature.hearingImpaired, isExternal: false, isSelected: false, ffIndex: nil, srcId: nil
+        )
+        func codec(_ track: PlayerTrack) -> String {
+            ApplePlaybackV3Capabilities.normalizedSubtitleCodec(PlayerTrack.normalizedText(track.codec) ?? "")
         }
-        func codec(_ value: String?) -> String { ApplePlaybackV3Capabilities.normalizedSubtitleCodec(text(value)) }
-        let language = TrackSelectionPersistence.taggedLanguage(signature.language)
-        let label = text(signature.label)
+        // The server names an untitled track by its language, in any spelling.
+        func title(_ track: PlayerTrack) -> String? {
+            guard let title = track.meaningfulTitle else { return nil }
+            return track.normalizedLanguageCode.map { languagesMatch(title, $0) } == true ? nil : title
+        }
         return tracks.contains { track in
-            let trackLanguage = TrackSelectionPersistence.taggedLanguage(track.lang)
-            let sameLanguage = if let language, let trackLanguage {
-                languagesMatch(language, trackLanguage)
-            } else {
-                language == nil && trackLanguage == nil
+            let codecs: Set = [codec(saved), codec(track)]
+            let converted = codecs.contains("mov_text")
+            guard saved.isForced == track.isForced, saved.isHearingImpaired == track.isHearingImpaired,
+                  sameLanguageAndRegion(saved.normalizedLanguageCode, track.normalizedLanguageCode),
+                  codecs.count == 1 || (converted && codecs.isSubset(of: ["mov_text", "subrip", "webvtt"]))
+            else { return false }
+            guard saved.normalizedTitle != nil else { return true }
+            guard let savedTitle = title(saved), let trackTitle = title(track) else {
+                return converted || (title(saved) == nil && title(track) == nil)
             }
-            let title = text(track.title)
-            return sameLanguage
-                && (text(signature.source) == "embedded") == !track.isExternal
-                && codec(signature.codec) == codec(track.codec)
-                && (label.isEmpty || label == (title.isEmpty ? text(track.lang) : title))
-                && signature.forced == track.isForced
-                && signature.hearingImpaired == track.isHearingImpaired
+            return savedTitle.caseInsensitiveCompare(trackTitle) == .orderedSame
         }
+    }
+
+    /// The same language, and the same region or script when both name one.
+    private static func sameLanguageAndRegion(_ a: String?, _ b: String?) -> Bool {
+        guard let a, let b else { return a == nil && b == nil }
+        let tags = [a, b].map(PlaybackLanguageOption.languageIdentity)
+        return tags[0] == tags[1] || (languagesMatch(a, b) && !tags.allSatisfy { $0.contains("-") })
     }
 
     /// Pick the best language-matched track. Prefers non-forced
@@ -614,7 +628,7 @@ struct SubtitleAutoResolver {
         return fallback
     }
 
-    private static func concreteLanguage(_ language: String?) -> String? {
+    static func concreteLanguage(_ language: String?) -> String? {
         guard let language = language?.trimmingCharacters(in: .whitespacesAndNewlines),
               !language.isEmpty, language.lowercased() != "und",
               !PlaybackPrefSentinel.isOriginalLanguage(language) else { return nil }

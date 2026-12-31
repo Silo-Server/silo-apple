@@ -13760,7 +13760,8 @@ class PlayerViewModel {
     private func serverSubtitlePrefsSnapshot(_ watchDetail: WatchDetail) -> PrefsSnapshot {
         PrefsSnapshot(
             preferredLanguage: watchDetail.effectiveSubtitleLanguage,
-            fallbackLanguage: watchDetail.effectiveSubtitleFallbackLanguage,
+            fallbackLanguage: settings.subtitleMatchesSystemAppearance
+                ? nil : watchDetail.effectiveSubtitleFallbackLanguage,
             additionalPreferredLanguages: [],
             mode: SubtitleMode(rawValue: watchDetail.effectiveSubtitleMode ?? ""),
             showForced: watchDetail.showsForcedSubtitles,

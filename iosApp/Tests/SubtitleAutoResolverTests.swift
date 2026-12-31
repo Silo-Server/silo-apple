@@ -506,6 +506,43 @@ final class SubtitleAutoResolverTests: XCTestCase {
         XCTAssertEqual(result, .select(tracks[1]))
     }
 
+    /// A forced track picked while streaming is the same track in a download
+    /// of the title, and the other way around, so it still beats the fallback.
+    func testASavedForcedTrackIsRecognizedBetweenStreamingAndDownloads() {
+        func check(
+            _ language: String, _ codec: String, _ label: String?, external: Bool = false,
+            and other: (language: String, codec: String, label: String?, external: Bool),
+            same: Bool, line: UInt = #line
+        ) {
+            typealias Side = (language: String, codec: String, label: String?, external: Bool)
+            let one: Side = (language, codec, label, external)
+            for (saved, played) in [(one, other), (other, one)] {
+                let tracks = [
+                    track(id: 0, lang: played.language, forced: true, title: played.label, codec: played.codec,
+                          external: played.external),
+                    track(id: 1, lang: "en"),
+                ]
+                let result = SubtitleAutoResolver.resolve(.init(
+                    preferredLanguage: language, fallbackLanguage: "en", mode: .always, showForced: false,
+                    trackSignature: .init(source: saved.external ? "external" : "embedded", language: saved.language,
+                                          codec: saved.codec, label: saved.label, forced: true),
+                    availableSubtitles: tracks, currentAudioLanguage: "ko"
+                ))
+                XCTAssertEqual(result, .select(tracks[same ? 0 : 1]), line: line)
+            }
+        }
+        // The server names an untitled track after its codec, the engine
+        // after its language and codec.
+        check("dut", "subrip", "SUBRIP", and: ("dut", "subrip", "DUT (subrip)", false), same: true)
+        // A prepared MP4: plain text loses its title, ASS becomes a sidecar.
+        check("dut", "subrip", "Signs", and: ("dut", "mov_text", "DUT (mov_text)", false), same: true)
+        check("dut", "ass", "Signs", and: ("dut", "ass", "Signs", true), same: true)
+        // The engine can drop the region, but another region is another track.
+        check("pt-BR", "subrip", "SUBRIP", and: ("por", "subrip", "POR (subrip)", false), same: true)
+        check("pt-BR", "subrip", "SUBRIP", and: ("pt-PT", "subrip", "SUBRIP", false), same: false)
+        check("dut", "subrip", "Signs", and: ("dut", "subrip", "Songs", false), same: false)
+    }
+
     /// The cases every client shares (`Fixtures/SubtitleSelection`).
     func testSharedSubtitleSelectionConformanceCases() throws {
         struct Suite: Decodable { let cases: [Case] }

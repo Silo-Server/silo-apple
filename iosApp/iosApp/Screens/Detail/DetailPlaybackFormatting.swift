@@ -305,8 +305,9 @@ enum DetailPlaybackFormatting {
            let tracks = version?.subtitleTracks?.filter({ !$0.hasUnsupportedFormat }),
            let match = bestSignatureMatch(signature, in: tracks) {
             // A forced track other than the saved one: the resolver may start
-            // the fallback language instead.
-            if match.forced == true, fallbackLanguage?.isEmpty == false,
+            // the fallback language instead, unless it is the pick's own.
+            if match.forced == true, let fallback = SubtitleAutoResolver.concreteLanguage(fallbackLanguage),
+               signature.language.map({ SubtitleAutoResolver.languagesMatch($0, fallback) }) != true,
                !SubtitleAutoResolver.containsSavedTrack(
                    signature, in: SubtitleTrackCandidates.playerTracks(from: tracks)
                ) { return nil }

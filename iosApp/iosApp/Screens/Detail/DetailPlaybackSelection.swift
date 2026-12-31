@@ -183,8 +183,12 @@ struct DetailPlaybackSelection: Equatable {
             if !subtitleWasManuallySelected { subtitleTrackIndex = nil }
             return
         }
-        guard !subtitleWasManuallySelected, subtitleTrackIndex == nil, let source else { return }
-        subtitleTrackIndex = launchSubtitleIndex(in: source, quality: quality)
+        guard !subtitleWasManuallySelected, let source else { return }
+        let seed = launchSubtitleIndex(in: source, quality: quality)
+        // A fallback language set since the page was seeded can leave the
+        // choice to Auto.
+        let seedLapsed = seed == nil && source.effectiveSubtitleFallbackLanguage != nil
+        if subtitleTrackIndex == nil || seedLapsed { subtitleTrackIndex = seed }
     }
 
     // MARK: - Play

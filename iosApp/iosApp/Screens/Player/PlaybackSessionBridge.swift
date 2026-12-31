@@ -658,7 +658,7 @@ actor PlaybackSessionBridge {
 
     struct InitialProtocolV3SubtitlePreferences: Equatable {
         let preferredLanguage: String?
-        /// Nil under the device's caption policy, which has its own list.
+        /// Nil under Use Device Settings, which has its own list.
         let fallbackLanguage: String?
         let additionalPreferredLanguages: [String]
         let mode: SubtitleMode?
@@ -1252,9 +1252,11 @@ actor PlaybackSessionBridge {
             preferredLanguage: devicePreferences == nil
                 ? watchDetail.effectiveSubtitleLanguage
                 : devicePreferences?.preferredLanguage,
-            fallbackLanguage: devicePreferences == nil
+            // Sent only under Use Device Settings, which has no fallback even
+            // when a saved pick chooses.
+            fallbackLanguage: initialSubtitlePreferences == nil
                 ? watchDetail.effectiveSubtitleFallbackLanguage
-                : devicePreferences?.fallbackLanguage,
+                : nil,
             additionalPreferredLanguages: devicePreferences?.additionalPreferredLanguages ?? [],
             mode: devicePreferences == nil
                 ? SubtitleMode(rawValue: watchDetail.effectiveSubtitleMode ?? "")
