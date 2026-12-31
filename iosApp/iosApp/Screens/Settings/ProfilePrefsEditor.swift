@@ -447,10 +447,12 @@ final class ProfilePrefsEditor {
     /// screen opens on the profile's own values rather than on contract
     /// defaults that visibly correct themselves a moment later. The effective
     /// read overwrites this, and is the authority — it is the only source that
-    /// accounts for library, series and device overrides. Like a read, this
-    /// only paints; it never sends.
+    /// accounts for library, series and device overrides. Once one has
+    /// answered for this profile, the profile's own values would only hide it.
+    /// Like a read, this only paints; it never sends.
     @MainActor
     func seed(from profile: UserProfile?) {
+        guard !knowsSubtitleLanguage else { return }
         let language = profile?.subtitleLanguage ?? ""
         let mode = profile?.subtitleMode ?? ""
         let metadata = profile?.preferredMetadataLanguage ?? ""

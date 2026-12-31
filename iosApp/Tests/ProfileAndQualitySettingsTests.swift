@@ -1271,6 +1271,23 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         XCTAssertFalse(editor.lacksSubtitleLanguage)
     }
 
+    /// Settings loads again with a device language over a profile without one.
+    /// When that read fails, the language still applies.
+    func testReloadingKeepsTheLanguageThatAppliesWhenTheReadFails() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .string("nl"), mode: "auto", scope: .profileDevice)
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        editor.seed(from: nil)
+        await editor.load()
+        XCTAssertEqual(editor.subtitleLanguage, "nl")
+
+        transport.failReadsWith = .transport(description: "offline")
+        editor.seed(from: nil)
+        await editor.load()
+        XCTAssertEqual(editor.subtitleLanguage, "nl")
+        XCTAssertFalse(editor.lacksSubtitleLanguage)
+    }
+
     /// A chosen language that couldn't be saved yet isn't asked for again: it
     /// goes along with Always on.
     func testAlwaysOnTakesAHeldLanguageAlong() async throws {

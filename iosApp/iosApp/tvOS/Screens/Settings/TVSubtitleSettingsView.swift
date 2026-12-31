@@ -53,7 +53,8 @@ struct TVSubtitleSettingsPane: View {
         .opacity(tracksDisabled ? 0.45 : 1)
 
         if let note = viewModel.subtitleLanguageNote {
-            TVSettingsFooter(note)
+            // The row reads it.
+            TVSettingsFooter(note).accessibilityHidden(true)
         }
 
         TVSettingsSegmentedCycleRow(
