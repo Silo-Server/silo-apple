@@ -125,11 +125,19 @@ struct LiveTVChannelBrowser: View {
 
     @MainActor
     private final class Lineup {
-        var items: [LiveTVOnNowItem]?
+        private(set) var items: [LiveTVOnNowItem]?
+        /// This drawing has rows in place of the button of an empty list, or the
+        /// other way around, so what had focus goes away.
+        var isReplaced = false
         /// `Trail.channel`, for the list, which must not follow it.
         let place = TVPlayerCollectionPlace()
         /// Rows the store counts as on screen.
         var counted: Set<String> = []
+
+        func take(_ new: [LiveTVOnNowItem]?) {
+            if let items, items.isEmpty != new?.isEmpty { isReplaced = true }
+            items = new
+        }
     }
 
     private enum Pane: Equatable { case channels, kinds, groups, collections, schedule(LiveTVOnNowItem) }
@@ -177,7 +185,7 @@ struct LiveTVChannelBrowser: View {
     }
 
     var body: some View {
-        let _ = lineup.items = currentItems
+        let _ = lineup.take(currentItems)
         ZStack(alignment: .topLeading) {
             column
                 .frame(width: Self.listWidth, alignment: .top)
@@ -217,7 +225,14 @@ struct LiveTVChannelBrowser: View {
             }
             preparedPagedList = paged
         }
-        .onChange(of: items?.map(\.id), initial: true) { _, ids in checkScope(ids) }
+        .onChange(of: items?.map(\.id), initial: true) { _, ids in
+            checkScope(ids)
+            guard lineup.isReplaced else { return }
+            lineup.isReplaced = false
+            // Focus goes to what is in the column now. On the edge of the side
+            // menu it would open that.
+            if focused != .search, !isMenuOpen, pane == .channels { hasLanded = false }
+        }
         .onAppear {
             store.noteKindList(.player, onScreen: true)
         }
@@ -416,7 +431,7 @@ struct LiveTVChannelBrowser: View {
                 .focusable()
                 .focused($focused, equals: .menuGate)
                 .focusEffectDisabled()
-                .disabled(!hasLanded)
+                .disabled(!hasLanded || lineup.isReplaced)
                 .accessibilityLabel(Text(.tvGuideFilterLabel))
         }
     }
@@ -756,8 +771,8 @@ struct LiveTVChannelBrowser: View {
         }
         .padding(.top, 60)
         .onAppear {
-            hasLanded = true
-            if focused == nil { focused = .retry }
+            if focused == .search { return }
+            if isMenuOpen { hasLanded = true } else { focused = .retry }
         }
     }
 

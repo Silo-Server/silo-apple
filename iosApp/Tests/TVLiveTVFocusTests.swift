@@ -647,31 +647,33 @@ final class TVLiveTVFocusTests: XCTestCase {
         }
     }
 
-    /// The player's list of one kind can be empty and fill by itself later. The
-    /// viewer can be in the side menu then, and stays there.
-    func testThePlayersListThatFillsLeavesFocusInTheSideMenu() async throws {
+    /// The player's list of one kind can empty and fill by itself. Focus stays in
+    /// its column: on the side menu's edge it would open the menu.
+    func testThePlayersListThatEmptiesAndFillsLeavesTheSideMenuClosed() async throws {
         channels = Array(lineup.prefix(5))
         let store = makeStore()
         defer { store.reset() }
         store.openPlayerList(at: "c2", filter: .all)
         try show(LiveTVChannelBrowser(store: store, channelID: "c2", select: { _ in }))
         try await wait("The list opens") { (self.focusFrame?.width ?? 0) > 500 }
+
         channels = []
         store.setKind(.sports)
         try await wait("Nothing is on") { store.onNow?.items.isEmpty == true && (self.focusFrame?.width ?? 999) < 500 }
         try await waitUntilFocusRests()
-        let button = try XCTUnwrap(focusFrame)
-        try await moveFocus(to: try XCTUnwrap(targets.filter { $0.frame.maxX < button.minX }.max { $0.frame.minX < $1.frame.minX }))
-        try await waitUntilFocusRests()
-        let before = try XCTUnwrap(focusFrame)
-        XCTAssertLessThan(before.minX, LiveTVChannelBrowser.railWidth, "Focus is in the side menu")
+        XCTAssertFalse(isMenuOpen, "It empties")
 
         channels = Array(lineup.prefix(5))
         store.cameToFront()
         try await wait("Channels join") { store.onNow?.items.count == 5 }
         try await Task.sleep(for: .milliseconds(900))
-        XCTAssertEqual(try XCTUnwrap(focusFrame).midY, before.midY, accuracy: 4)
-        XCTAssertLessThan(try XCTUnwrap(focusFrame).minX, LiveTVChannelBrowser.railWidth)
+        XCTAssertFalse(isMenuOpen, "It fills")
+        XCTAssertGreaterThan(try XCTUnwrap(focusFrame).width, 500, "On a channel")
+    }
+
+    /// The menu of the player's list shows four rows or more when it is open.
+    private var isMenuOpen: Bool {
+        targets.filter { abs($0.frame.width - (LiveTVChannelBrowser.wideRailWidth - 32)) < 1 }.count > 3
     }
 
     /// Without live channels the bar has no Clear. Focus waits on the filter.
