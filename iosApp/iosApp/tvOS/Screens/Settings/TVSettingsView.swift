@@ -86,17 +86,8 @@ struct TVSettingsView: View {
                 syncSubtitlePreviewRange(for: focus)
             }
         }
-        .onChange(of: viewModel.prefs.usesSubtitleFallbackLanguage) { _, isUsed in
-            // A refused preferred language disables the fallback row again,
-            // which can have focus or its list open.
-            guard !isUsed, preferredDetailFocus == .subtitleFallbackLanguage else { return }
-            preferredDetailFocus = .top
-            if modal != nil {
-                focusAfterModal = .top
-            } else if preferredFocusOwner == .detail {
-                detailFocus = .top
-            }
-        }
+        .onChange(of: viewModel.prefs.usesSubtitleLanguage) { leaveDisabledSubtitleRow() }
+        .onChange(of: viewModel.prefs.usesSubtitleFallbackLanguage) { leaveDisabledSubtitleRow() }
         .onChange(of: WatchPartySession.shared.isEngaged) { _, engaged in
             // The party ended while the question was open.
             if !engaged, case .leaveWatchParty = modal { closeModal() }
@@ -188,6 +179,25 @@ struct TVSettingsView: View {
         focusAfterModal = .playbackAdvanced
         closeModal()
         Task { await viewModel.resetPlaybackDeviceSettings() }
+    }
+
+    /// A refused choice can disable the language or fallback row again while it
+    /// has focus or its list is open.
+    private func leaveDisabledSubtitleRow() {
+        let prefs = viewModel.prefs
+        let isDisabled = switch preferredDetailFocus {
+        case .subtitleLanguage: !prefs.usesSubtitleLanguage
+        case .subtitleFallbackLanguage: !prefs.usesSubtitleFallbackLanguage
+        default: false
+        }
+        guard isDisabled else { return }
+        let target: TVSettingsDetailFocus = prefs.usesSubtitleLanguage ? .subtitleLanguage : .subtitleBehavior
+        preferredDetailFocus = target
+        if modal != nil {
+            focusAfterModal = target
+        } else if preferredFocusOwner == .detail {
+            detailFocus = target
+        }
     }
 
     private func syncSubtitlePreviewRange(for focus: TVSettingsDetailFocus) {
@@ -400,7 +410,7 @@ struct TVSettingsView: View {
             if viewModel.prefs.serverUpgradeRequired || viewModel.subtitleMatchesSystemAppearance {
                 return .subtitleUseDeviceSettings
             }
-            return .top
+            return .subtitleBehavior
         case .supportAbout:
             if diagnosticsModel.shouldShowSettings {
                 if diagnosticsModel.canManageDiagnostics {
@@ -632,8 +642,6 @@ struct TVSettingsView: View {
             switch selectedCategory {
             case .playback:
                 return AppLanguage.string(.settingsPlaybackVideoQualityCaption, locale: locale)
-            case .subtitles:
-                return AppLanguage.string(.settingsSubtitlesLanguageFooter, locale: locale)
             case .accountServer:
                 return AppLanguage.string(.settingsCategoryAccountServerSubtitle, locale: locale)
             default:
@@ -707,7 +715,7 @@ struct TVSettingsView: View {
             return AppLanguage.string(.settingsPlaybackResetForDeviceCaption, locale: locale)
         case .subtitleFallbackLanguage:
             return AppLanguage.string(.settingsManifestPlaybackSubtitleFallbackLanguageDescription, locale: locale)
-        case .subtitleBehavior, .subtitleForced:
+        case .subtitleBehavior, .subtitleLanguage, .subtitleForced:
             return AppLanguage.string(.settingsSubtitlesLanguageFooter, locale: locale)
         case .subtitleUseDeviceSettings:
             return AppLanguage.string(.settingsSubtitlesFollowsSystemAppearanceAppleTv, locale: locale)
@@ -786,8 +794,9 @@ enum TVSettingsDetailFocus: Hashable {
     case playbackAudiobookSkipForward
     case playbackAdvanced
     case playbackResetForDevice
-    case subtitleFallbackLanguage
     case subtitleBehavior
+    case subtitleLanguage
+    case subtitleFallbackLanguage
     case subtitleForced
     case subtitleUseDeviceSettings
     case subtitleFontSize

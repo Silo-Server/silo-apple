@@ -32,9 +32,20 @@ struct TVSubtitleSettingsPane: View {
     private var tracksSection: some View {
         TVSettingsSectionHeader(.settingsSubtitlesTvHeaderProfile)
 
+        TVSettingsSegmentedCycleRow(
+            title: .settingsControlBehavior,
+            options: subtitleModeOptions,
+            selection: SubtitleMode(rawValue: viewModel.prefs.subtitleMode) ?? .auto
+        ) { mode in
+            Task { await viewModel.prefs.setSubtitleMode(mode.rawValue) }
+        }
+        .focused(detailFocus, equals: .subtitleBehavior)
+        .disabled(tracksDisabled)
+        .opacity(tracksDisabled ? 0.45 : 1)
+
         pickerRow(
             .settingsControlLanguage,
-            focus: .top,
+            focus: .subtitleLanguage,
             selection: Binding(
                 get: { viewModel.prefs.subtitleLanguage },
                 set: { value in Task { await viewModel.prefs.setSubtitleLanguage(value) } }
@@ -42,8 +53,8 @@ struct TVSubtitleSettingsPane: View {
         ) {
             TVSettingsOptions.subtitleLanguage(viewModel.subtitleLanguageOptions, language: AppLanguage.language(of: locale))
         }
-        .disabled(tracksDisabled)
-        .opacity(tracksDisabled ? 0.45 : 1)
+        .disabled(languageDisabled)
+        .opacity(languageDisabled ? 0.45 : 1)
 
         if viewModel.prefs.offersSubtitleFallbackLanguage {
             pickerRow(
@@ -63,17 +74,6 @@ struct TVSubtitleSettingsPane: View {
             .disabled(fallbackLanguageDisabled)
             .opacity(fallbackLanguageDisabled ? 0.45 : 1)
         }
-
-        TVSettingsSegmentedCycleRow(
-            title: .settingsControlBehavior,
-            options: subtitleModeOptions,
-            selection: SubtitleMode(rawValue: viewModel.prefs.subtitleMode) ?? .auto
-        ) { mode in
-            Task { await viewModel.prefs.setSubtitleMode(mode.rawValue) }
-        }
-        .focused(detailFocus, equals: .subtitleBehavior)
-        .disabled(tracksDisabled)
-        .opacity(tracksDisabled ? 0.45 : 1)
 
         TVSettingsToggleRow(
             title: .settingsControlForced,
@@ -110,6 +110,10 @@ struct TVSubtitleSettingsPane: View {
                 discard: { await viewModel.prefs.discardHeldChanges() }
             )
         }
+    }
+
+    private var languageDisabled: Bool {
+        tracksDisabled || !viewModel.prefs.usesSubtitleLanguage
     }
 
     private var fallbackLanguageDisabled: Bool {

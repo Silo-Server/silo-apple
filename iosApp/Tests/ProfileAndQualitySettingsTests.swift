@@ -1628,6 +1628,35 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         XCTAssertEqual(editor.subtitleFallbackLanguage, "en")
     }
 
+    func testSubtitleLanguagesAreUsableOnlyWhileSubtitlesAreOn() async {
+        let transport = FakeProfileSettingsTransport()
+        func rows(mode: String) -> [EffectiveSettingValue] {
+            [(SettingKey.playbackSubtitleLanguage, "nl", SettingScope.profile),
+             (.playbackSubtitleFallbackLanguage, "en", .profile),
+             // The behavior can come from another scope.
+             (.playbackSubtitleMode, mode, .profileLibrary)].map { key, value, scope in
+                .init(key: key.rawValue, value: .string(value), source: .scope(scope), scope: scope)
+            }
+        }
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        XCTAssertTrue(editor.usesSubtitleLanguage, "a behavior that wasn't read disables nothing")
+
+        transport.effective = rows(mode: "off")
+        await editor.load()
+        XCTAssertFalse(editor.usesSubtitleLanguage)
+        XCTAssertFalse(editor.usesSubtitleFallbackLanguage)
+
+        for mode in ["auto", "off", "always"] {
+            transport.effective = rows(mode: mode)
+            await editor.setSubtitleMode(mode)
+            XCTAssertEqual(editor.usesSubtitleLanguage, mode != "off", mode)
+            XCTAssertEqual(editor.usesSubtitleFallbackLanguage, mode != "off", mode)
+            XCTAssertEqual(editor.subtitleLanguage, "nl", mode)
+            XCTAssertEqual(editor.subtitleFallbackLanguage, "en", mode)
+        }
+        XCTAssertEqual(Set(transport.writes().map(\.key)), [.playbackSubtitleMode], "stored languages are never rewritten")
+    }
+
     /// Reopening Settings seeds from the profile, which has no fallback
     /// language. Offline, a discard must still find the last value read.
     func testDiscardingAHeldFallbackLanguageOfflineAfterReopeningSettings() async {

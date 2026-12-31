@@ -106,6 +106,17 @@ struct SubtitleSettingsView: View {
             footer: tracksFooter,
             footerColor: tracksFooterColor
         ) {
+            TheatreGlassSegmentedRow(
+                title: .settingsControlBehavior,
+                options: subtitleModeOptions,
+                selection: Binding(
+                    get: { SubtitleMode(rawValue: viewModel.prefs.subtitleMode) ?? .auto },
+                    set: { mode in Task { await viewModel.prefs.setSubtitleMode(mode.rawValue) } }
+                )
+            )
+
+            TheatreGlassDivider()
+
             TheatreGlassPickerRow(
                 title: .settingsControlLanguage,
                 value: selectedLabel(viewModel.prefs.subtitleLanguage, in: subtitleLanguageChoices),
@@ -115,6 +126,8 @@ struct SubtitleSettingsView: View {
                     set: { value in Task { await viewModel.prefs.setSubtitleLanguage(value) } }
                 )
             )
+            .disabled(!viewModel.prefs.usesSubtitleLanguage)
+            .opacity(rowOpacity(isUsed: viewModel.prefs.usesSubtitleLanguage))
 
             TheatreGlassDivider()
 
@@ -130,22 +143,10 @@ struct SubtitleSettingsView: View {
                     )
                 )
                 .disabled(!viewModel.prefs.usesSubtitleFallbackLanguage)
-                // The whole section dims when none of it can be used.
-                .opacity(viewModel.prefs.usesSubtitleFallbackLanguage || tracksDisabled ? 1 : 0.48)
+                .opacity(rowOpacity(isUsed: viewModel.prefs.usesSubtitleFallbackLanguage))
 
                 TheatreGlassDivider()
             }
-
-            TheatreGlassSegmentedRow(
-                title: .settingsControlBehavior,
-                options: subtitleModeOptions,
-                selection: Binding(
-                    get: { SubtitleMode(rawValue: viewModel.prefs.subtitleMode) ?? .auto },
-                    set: { mode in Task { await viewModel.prefs.setSubtitleMode(mode.rawValue) } }
-                )
-            )
-
-            TheatreGlassDivider()
 
             TheatreGlassToggleRow(
                 title: .settingsControlForced,
@@ -157,6 +158,11 @@ struct SubtitleSettingsView: View {
         }
         .disabled(tracksDisabled)
         .opacity(tracksDisabled ? 0.48 : 1)
+    }
+
+    /// The whole section dims when none of it can be used.
+    private func rowOpacity(isUsed: Bool) -> Double {
+        isUsed || tracksDisabled ? 1 : 0.48
     }
 
     private var tracksDisabled: Bool {
