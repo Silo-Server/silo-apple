@@ -225,6 +225,10 @@ struct TVItemDetailView: View {
             if viewModel.detail?.isAudiobook == false { DirectConnections.shared.noteDetailOpened() }
             seedSubtitleOverrideIfNeeded()
         }
+        .onChange(of: viewModel.detail?.effectiveSubtitleFallbackLanguage) {
+            // `/watch` can bring a fallback language the cached detail lacked.
+            seedSubtitleOverrideIfNeeded()
+        }
         .onReceive(NotificationCenter.default.publisher(for: .seriesPlaybackDidReturn)) { _ in
             // The player can finish tearing down after this page reappears.
             // While the page is hidden, its reappearing task applies the return.
@@ -684,6 +688,7 @@ struct TVItemDetailView: View {
             viewModel.nextUpSelection.subtitleTrackIndex = DetailPlaybackFormatting.launchPreferredSubtitleIndex(
                 version: effectiveVersion(for: usableCached, versionFileId: nil),
                 signature: usableCached.effectiveSubtitleTrackSignature,
+                fallbackLanguage: usableCached.effectiveSubtitleFallbackLanguage,
                 mode: usableCached.effectiveSubtitleMode,
                 showForced: usableCached.showsForcedSubtitles,
                 usesDeviceSettings: PlayerSettings.shared.subtitleMatchesSystemAppearance
@@ -740,6 +745,7 @@ struct TVItemDetailView: View {
                     viewModel.nextUpSelection.subtitleTrackIndex = DetailPlaybackFormatting.launchPreferredSubtitleIndex(
                         version: effectiveVersion(for: resolved, versionFileId: viewModel.nextUpSelection.versionFileId),
                         signature: resolved.effectiveSubtitleTrackSignature,
+                        fallbackLanguage: resolved.effectiveSubtitleFallbackLanguage,
                         mode: resolved.effectiveSubtitleMode,
                         showForced: resolved.showsForcedSubtitles,
                         usesDeviceSettings: PlayerSettings.shared.subtitleMatchesSystemAppearance

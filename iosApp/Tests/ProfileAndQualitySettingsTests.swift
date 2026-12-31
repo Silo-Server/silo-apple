@@ -1396,6 +1396,25 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         XCTAssertFalse(editor.hasHeldChanges)
     }
 
+    /// The pair doesn't touch the fallback language, so Try Again sends it.
+    func testTryingAgainDuringTheAlwaysOnSaveSendsTheFallbackLanguage() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+        transport.failWritesWith = .transport(description: "offline")
+        await editor.setSubtitleFallbackLanguage("en")
+        XCTAssertTrue(editor.hasHeldChanges)
+
+        transport.failWritesWith = nil
+        transport.effective = Self.subtitleRows(language: .string("nl"), mode: "always")
+        let sent = transport.writes().count
+        transport.duringAlwaysOn = { await editor.retryHeldChanges() }
+        await editor.setAlwaysOn(language: "nl")
+        XCTAssertEqual(transport.writes().dropFirst(sent).map(\.value), [.string("en")])
+        XCTAssertFalse(editor.hasHeldChanges)
+    }
+
     /// Always on waits for the first read to say which language applies. A mode
     /// chosen meanwhile is newer, so nothing is asked and Always on isn't sent.
     func testAModeChosenDuringTheLanguageReadWins() async throws {
@@ -1733,6 +1752,37 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         XCTAssertEqual(editor.subtitleMode, "auto")
     }
 
+    /// The fallback language has a None of its own, which says nothing about
+    /// the language chosen for Always on.
+    func testClearingTheFallbackLanguageKeepsAPairThatWaits() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto") + [
+            .init(key: SettingKey.playbackSubtitleFallbackLanguage.rawValue, value: .string("en"),
+                  source: .scope(.profile), scope: .profile)]
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+        XCTAssertTrue(editor.lacksSubtitleLanguage)
+        XCTAssertFalse(editor.usesSubtitleFallbackLanguage)
+
+        transport.duringAlwaysOn = {
+            transport.effective = Self.subtitleRows(language: .string("nl"), mode: "always")
+        }
+        await transport.writeGate.block(.bool(false))
+        let forced = Task { await editor.setShowForcedSubtitles(false) }
+        await transport.writeGate.waitUntilEntered(.bool(false))
+        await editor.setAlwaysOn(language: "nl")
+        XCTAssertTrue(editor.isSavingAlwaysOn)
+        await editor.setSubtitleFallbackLanguage(PlaybackPrefSentinel.none)
+        await transport.writeGate.release(.bool(false))
+        await forced.value
+
+        XCTAssertEqual(transport.alwaysOnLanguages(), ["nl"])
+        XCTAssertEqual(editor.subtitleMode, "always")
+        XCTAssertTrue(editor.usesSubtitleFallbackLanguage)
+        XCTAssertFalse(editor.lacksSubtitleLanguage)
+        XCTAssertEqual(transport.writesByKey()[.playbackSubtitleFallbackLanguage]?.value, .null)
+    }
+
     /// The first read ends after another profile's settings opened.
     func testAlwaysOnIsNotSavedToAProfileOpenedMeanwhile() async throws {
         let transport = FakeProfileSettingsTransport()
@@ -1902,8 +1952,66 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
 
         await editor.load()
 
-        XCTAssertEqual(transport.effectiveCalls().count, 1, "the screen must not fan out one call per key")
-        XCTAssertEqual(Set(transport.effectiveCalls().first ?? []), Set(ProfileSettingKeys.all))
+        // The fallback subtitle language is newer than the oldest supported server.
+        XCTAssertEqual(transport.effectiveCalls(), [ProfileSettingKeys.all, [.playbackSubtitleFallbackLanguage]],
+                       "the screen must not fan out one call per key")
+    }
+
+    func testAnOlderServerHidesTheFallbackSubtitleLanguageAndKeepsTheRest() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.revision = SettingKey.playbackSubtitleFallbackLanguage.introducedIn - 1
+        transport.effective = [.init(key: SettingKey.playbackSubtitleLanguage.rawValue, value: .string("nl"),
+                                     source: .scope(.profile), scope: .profile)]
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+
+        await editor.load()
+
+        XCTAssertEqual(transport.effectiveCalls(), [ProfileSettingKeys.all], "an unknown key refuses its whole batch")
+        XCTAssertFalse(editor.offersSubtitleFallbackLanguage)
+        XCTAssertFalse(editor.serverUpgradeRequired)
+        XCTAssertEqual(editor.subtitleLanguage, "nl")
+    }
+
+    func testFallbackSubtitleLanguageIsReadAndWrittenAtProfileScope() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = [.init(key: SettingKey.playbackSubtitleFallbackLanguage.rawValue, value: .string("en"),
+                                     source: .scope(.profile), scope: .profile)]
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+        XCTAssertTrue(editor.offersSubtitleFallbackLanguage)
+        XCTAssertEqual(editor.subtitleFallbackLanguage, "en")
+
+        await editor.setSubtitleFallbackLanguage("fr")
+        await editor.setSubtitleFallbackLanguage(PlaybackPrefSentinel.none)
+
+        XCTAssertEqual(transport.writes().map(\.key), [.playbackSubtitleFallbackLanguage, .playbackSubtitleFallbackLanguage])
+        XCTAssertEqual(transport.writes().map(\.value), [.string("fr"), .null])
+        XCTAssertEqual(editor.saveState, .saved)
+
+        // The fallback's own read failing keeps the row and the other settings.
+        transport.effective.append(.init(key: SettingKey.playbackSubtitleMode.rawValue, value: .string("always"),
+                                         source: .scope(.profile), scope: .profile))
+        transport.failReadsOf = .playbackSubtitleFallbackLanguage
+        await editor.load()
+        XCTAssertTrue(editor.offersSubtitleFallbackLanguage)
+        XCTAssertEqual(editor.subtitleMode, "always")
+        XCTAssertFalse(editor.serverUpgradeRequired)
+
+        // Another profile's screen must not show this one's choice, nor take
+        // the answer of a read that began for it.
+        transport.failReadsOf = nil
+        transport.effectiveDelay = .milliseconds(50)
+        let stale = Task { @MainActor in await editor.load() }
+        await Task.yield()
+        editor.bindProfile(id: "other")
+        XCTAssertEqual(editor.subtitleFallbackLanguage, PlaybackPrefSentinel.none)
+        await stale.value
+        XCTAssertFalse(editor.offersSubtitleFallbackLanguage)
+        await editor.loadIfNeeded()
+        XCTAssertTrue(editor.offersSubtitleFallbackLanguage)
+        let reads = transport.effectiveCalls().count
+        await editor.loadIfNeeded()
+        XCTAssertEqual(transport.effectiveCalls().count, reads, "a loaded screen isn't read again")
     }
 
     // MARK: - Reads
@@ -2131,6 +2239,221 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         XCTAssertEqual(editor.subtitleLanguage, "en", "discarding shows what the server holds")
         XCTAssertNil(editor.saveState)
         XCTAssertEqual(transport.writes().count, attempts, "discarding sends nothing")
+    }
+
+    func testFallbackLanguageIsUsableOnlyWhileAPreferredLanguageApplies() async {
+        let transport = FakeProfileSettingsTransport()
+        let fallback = EffectiveSettingValue(key: SettingKey.playbackSubtitleFallbackLanguage.rawValue, value: .string("en"),
+                                             source: .scope(.profile), scope: .profile)
+        // The preferred language can come from another scope.
+        transport.effective = [fallback, .init(key: SettingKey.playbackSubtitleLanguage.rawValue, value: .string("nl"),
+                                               source: .scope(.profileLibrary), scope: .profileLibrary)]
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        XCTAssertFalse(editor.usesSubtitleFallbackLanguage)
+        await editor.load()
+        XCTAssertTrue(editor.usesSubtitleFallbackLanguage)
+
+        // Without one, the control stays and shows the stored fallback.
+        transport.effective = [fallback]
+        await editor.setSubtitleLanguage(PlaybackPrefSentinel.none)
+        XCTAssertFalse(editor.usesSubtitleFallbackLanguage)
+        XCTAssertTrue(editor.offersSubtitleFallbackLanguage)
+        XCTAssertEqual(editor.subtitleFallbackLanguage, "en")
+        XCTAssertEqual(transport.writes().map(\.key), [.playbackSubtitleLanguage])
+
+        await editor.setSubtitleLanguage("de")
+        XCTAssertTrue(editor.usesSubtitleFallbackLanguage)
+        XCTAssertEqual(editor.subtitleFallbackLanguage, "en")
+    }
+
+    func testSubtitleLanguagesAreUsableOnlyWhileSubtitlesAreOn() async {
+        let transport = FakeProfileSettingsTransport()
+        func rows(mode: String) -> [EffectiveSettingValue] {
+            [(SettingKey.playbackSubtitleLanguage, "nl", SettingScope.profile),
+             (.playbackSubtitleFallbackLanguage, "en", .profile),
+             // The behavior can come from another scope.
+             (.playbackSubtitleMode, mode, .profileLibrary)].map { key, value, scope in
+                .init(key: key.rawValue, value: .string(value), source: .scope(scope), scope: scope)
+            }
+        }
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        // The profile says Off, but which behavior applies can't be read.
+        let off = UserProfile(id: "p", name: "P", avatarEmoji: nil, hasPin: false, isChild: false,
+                              subtitleLanguage: "nl", subtitleMode: "off")
+        editor.seed(from: off)
+        transport.failReadsWith = .transport(description: "offline")
+        await editor.load()
+        XCTAssertEqual(editor.subtitleMode, "off")
+        XCTAssertTrue(editor.usesSubtitleLanguage)
+
+        // Another scope says Auto, and seeding again doesn't hide that.
+        transport.failReadsWith = nil
+        transport.effective = rows(mode: "auto")
+        await editor.load()
+        editor.seed(from: off)
+        XCTAssertEqual(editor.subtitleMode, "auto")
+        XCTAssertTrue(editor.usesSubtitleLanguage)
+
+        transport.effective = rows(mode: "off")
+        await editor.load()
+        XCTAssertFalse(editor.usesSubtitleLanguage)
+        XCTAssertFalse(editor.usesSubtitleFallbackLanguage)
+
+        for mode in ["auto", "off", "always"] {
+            transport.effective = rows(mode: mode)
+            await editor.setSubtitleMode(mode)
+            XCTAssertEqual(editor.usesSubtitleLanguage, mode != "off", mode)
+            XCTAssertEqual(editor.usesSubtitleFallbackLanguage, mode != "off", mode)
+            XCTAssertEqual(editor.subtitleLanguage, "nl", mode)
+            XCTAssertEqual(editor.subtitleFallbackLanguage, "en", mode)
+        }
+        XCTAssertEqual(Set(transport.writes().map(\.key)), [.playbackSubtitleMode], "stored languages are never rewritten")
+    }
+
+    /// The profile held by the app can be older than a change saved here,
+    /// whether or not the cleanup after the save has finished.
+    func testReopeningWithoutAReadKeepsTheBehaviorSavedMeanwhile() async {
+        let off = UserProfile(id: "p", name: "P", avatarEmoji: nil, hasPin: false, isChild: false,
+                              subtitleLanguage: "nl", subtitleMode: "off")
+        for cleanupFailure in [nil, SettingsAPIError.transport(description: "offline")] {
+            let transport = FakeProfileSettingsTransport()
+            transport.failReadsWith = .transport(description: "offline")
+            transport.failDeviceDeletesWith = cleanupFailure
+            let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+            editor.seed(from: off)
+            await editor.load()
+            await editor.setSubtitleMode("auto")
+            editor.seed(from: off)
+            await editor.load()
+            XCTAssertEqual(editor.subtitleMode, "auto")
+            XCTAssertTrue(editor.usesSubtitleLanguage)
+            XCTAssertEqual(editor.subtitleLanguage, "nl")
+        }
+    }
+
+    /// Two reads at once could show the older answer. Opening Subtitles on
+    /// iPhone cancels the overview's read; elsewhere that one finishes.
+    func testOpeningSubtitlesWaitsForTheReadAlreadyRunning() async {
+        for cancelled in [false, true] {
+            let transport = FakeProfileSettingsTransport()
+            transport.failsCancelledReads = true
+            transport.effective = Self.subtitleRows(language: .string("nl"), mode: "off")
+            let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+            var overview: Task<Void, Never>?
+            var subtitles: Task<Void, Never>?
+            var readsMeanwhile = 0
+            transport.duringNextRead = {
+                // An answer only a second read gets.
+                transport.effective = Self.subtitleRows(language: .string("nl"), mode: "auto")
+                let reads = transport.effectiveCalls().count
+                subtitles = Task { await editor.loadIfNeeded() }
+                for _ in 0..<20 { await Task.yield() }
+                readsMeanwhile = transport.effectiveCalls().count - reads
+                if cancelled { overview?.cancel() }
+            }
+            overview = Task { await editor.load() }
+            await overview?.value
+            await subtitles?.value
+            XCTAssertEqual(readsMeanwhile, 0)
+            XCTAssertEqual(transport.effectiveCalls().filter { $0 == ProfileSettingKeys.all }.count, cancelled ? 2 : 1)
+            XCTAssertEqual(editor.subtitleLanguage, "nl")
+            XCTAssertEqual(editor.subtitleMode, cancelled ? "auto" : "off")
+            XCTAssertEqual(editor.usesSubtitleLanguage, cancelled)
+        }
+    }
+
+    /// Always on needs the language that applies, which the read already
+    /// running is about to bring.
+    func testAlwaysOnUsesTheReadAlreadyRunning() async {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        var choice: Task<Bool, Never>?
+        transport.duringNextRead = {
+            choice = Task { await editor.chooseSubtitleMode(.always) }
+            for _ in 0..<20 { await Task.yield() }
+        }
+        await editor.load()
+        let asksForALanguage = await choice?.value
+        XCTAssertEqual(asksForALanguage, true)
+        XCTAssertEqual(transport.effectiveCalls().filter { $0 == ProfileSettingKeys.all }.count, 1)
+    }
+
+    func testAReadFromBeforeAProfileSwitchStaysOutWhenThatProfileReturns() async {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .string("nl"), mode: "off")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        editor.bindProfile(id: "a")
+        transport.duringNextRead = {
+            editor.bindProfile(id: "b")
+            editor.bindProfile(id: "a")
+            transport.effective = Self.subtitleRows(language: .string("nl"), mode: "auto")
+            await editor.load()
+        }
+        await editor.load()
+        XCTAssertEqual(editor.subtitleLanguage, "nl")
+        XCTAssertEqual(editor.subtitleMode, "auto")
+    }
+
+    /// Subtitles can also open before the overview gets to its own read.
+    func testTheOverviewWaitsForTheReadSubtitlesStarted() async {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .string("nl"), mode: "off")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        var overview: Task<Void, Never>?
+        var readsMeanwhile = 0
+        transport.duringNextRead = {
+            transport.effective = Self.subtitleRows(language: .string("nl"), mode: "auto")
+            let reads = transport.effectiveCalls().count
+            overview = Task { await editor.load() }
+            for _ in 0..<20 { await Task.yield() }
+            readsMeanwhile = transport.effectiveCalls().count - reads
+        }
+        await editor.loadIfNeeded()
+        await overview?.value
+        XCTAssertEqual(readsMeanwhile, 0)
+        XCTAssertEqual(editor.subtitleMode, "auto", "the newer answer stays")
+        XCTAssertTrue(editor.usesSubtitleLanguage)
+    }
+
+    /// Reopening while the cleanup runs must not change what a refusal goes back to.
+    func testReopeningDuringTheCleanupKeepsTheSavedBehaviorForARefusal() async {
+        let transport = FakeProfileSettingsTransport()
+        transport.failReadsWith = .transport(description: "offline")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        let off = UserProfile(id: "p", name: "P", avatarEmoji: nil, hasPin: false, isChild: false,
+                              subtitleLanguage: "nl", subtitleMode: "off")
+        editor.seed(from: off)
+        await transport.deleteGate.block(.null)
+        let save = Task { await editor.setSubtitleMode("auto") }
+        await transport.deleteGate.waitUntilEntered(.null)
+        editor.seed(from: off)
+        await transport.deleteGate.release(.null)
+        await save.value
+
+        transport.failWritesWith = .invalidValue(message: "refused")
+        await editor.setSubtitleMode("off")
+        XCTAssertEqual(editor.subtitleMode, "auto")
+        XCTAssertTrue(editor.usesSubtitleLanguage)
+    }
+
+    /// Reopening Settings seeds from the profile, which has no fallback
+    /// language. Offline, a discard must still find the last value read.
+    func testDiscardingAHeldFallbackLanguageOfflineAfterReopeningSettings() async {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = [.init(key: SettingKey.playbackSubtitleFallbackLanguage.rawValue, value: .string("en"),
+                                     source: .scope(.profile), scope: .profile)]
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+        transport.failWritesWith = .transport(description: "offline")
+        transport.failReadsWith = .transport(description: "offline")
+        await editor.setSubtitleFallbackLanguage("fr")
+        editor.seed(from: nil)
+        XCTAssertEqual(editor.subtitleFallbackLanguage, "fr", "the held choice stays on screen")
+
+        await editor.discardHeldChanges()
+
+        XCTAssertEqual(editor.subtitleFallbackLanguage, "en")
     }
 
     /// Offline, the reload after a discard fails and leaves the fields alone.
@@ -2699,7 +3022,7 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
             "a subtitle track profile write must first attempt to clear any stale profile_device override"
         )
         XCTAssertEqual(
-            transport.effectiveCalls().count,
+            transport.effectiveCalls().filter { $0 == ProfileSettingKeys.all }.count,
             2,
             "when clearing the shadowing override fails, a profile write must refresh the shadowed effective value"
         )
@@ -2731,10 +3054,10 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
 
         let firstSave = Task { @MainActor in await editor.setSubtitleLanguage("ja") }
         for _ in 0..<100 {
-            if transport.effectiveCalls().count >= 2 { break }
+            if transport.effectiveCalls().filter({ $0 == ProfileSettingKeys.all }).count >= 2 { break }
             try await Task.sleep(for: .milliseconds(10))
         }
-        XCTAssertEqual(transport.effectiveCalls().count, 2, "the post-write resolution read must start")
+        XCTAssertEqual(transport.effectiveCalls().filter { $0 == ProfileSettingKeys.all }.count, 2, "the post-write resolution read must start")
 
         await editor.setSubtitleLanguage("ko")
         await firstSave.value
@@ -2832,7 +3155,9 @@ final class FakeProfileSettingsTransport: ProfileSettingsTransport, @unchecked S
     }
 
     var effective: [EffectiveSettingValue] = []
+    var revision = SettingKey.revision
     var failReadsWith: SettingsAPIError?
+    var failReadsOf: SettingKey?
     var failWritesWith: SettingsAPIError?
     var failAlwaysOnWith: SettingsAPIError?
     var duringAlwaysOn: (@MainActor () async -> Void)?
@@ -2841,6 +3166,7 @@ final class FakeProfileSettingsTransport: ProfileSettingsTransport, @unchecked S
     var failWritesByKey: [SettingKey: SettingsAPIError] = [:]
     var writeDelays: [SettingJSONValue: Duration] = [:]
     var effectiveDelay: Duration?
+    var failsCancelledReads = false
     let writeGate = ProfileSettingsWriteGate()
     let deleteGate = ProfileSettingsWriteGate()
 
@@ -2909,9 +3235,13 @@ final class FakeProfileSettingsTransport: ProfileSettingsTransport, @unchecked S
         let during = duringNextRead
         duringNextRead = nil
         await during?()
+        if failsCancelledReads { try Task.checkCancellation() }
         if let delay { try? await Task.sleep(for: delay) }
         if let failure { throw failure }
-        return EffectiveSettingValuesResponse(settings: settings, revision: SettingKey.revision)
+        if let failReadsOf, keys.contains(failReadsOf) { throw SettingsAPIError.transport(description: "offline") }
+        // Only what was asked for, as the server answers.
+        let asked = Set(keys.map(\.rawValue))
+        return EffectiveSettingValuesResponse(settings: settings.filter { asked.contains($0.key) }, revision: revision)
     }
 
     func putValue(key: SettingKey, value: SettingJSONValue, profileId: String?) async throws {

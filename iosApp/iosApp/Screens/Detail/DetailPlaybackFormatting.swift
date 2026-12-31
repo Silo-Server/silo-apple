@@ -292,6 +292,7 @@ enum DetailPlaybackFormatting {
     static func serverPreferredSubtitleIndex(
         version: FileVersion?,
         signature: SubtitleTrackSignature?,
+        fallbackLanguage: String? = nil,
         mode: String?,
         showForced: Bool
     ) -> Int? {
@@ -305,9 +306,13 @@ enum DetailPlaybackFormatting {
         let tracks = (version?.subtitleTracks ?? []).filter { !$0.hasUnsupportedFormat }
         let ordered = tracks.filter { $0.external == true } + tracks.filter { $0.external != true }
         let candidates = SubtitleTrackCandidates.playerTracks(from: ordered)
-        return SubtitleAutoResolver.savedTrack(signature, in: candidates)
-            .flatMap(candidates.firstIndex(of:))
-            .flatMap { ordered[$0].selectionIndex }
+        guard let match = SubtitleAutoResolver.savedTrack(signature, in: candidates) else { return nil }
+        // A forced track other than the saved one: the resolver may start
+        // the fallback language instead, unless it is the pick's own.
+        if match.isForced, let fallback = SubtitleAutoResolver.concreteLanguage(fallbackLanguage),
+           signature.language.map({ SubtitleAutoResolver.languagesMatch($0, fallback) }) != true,
+           !SubtitleAutoResolver.isSavedTrack(match, signature) { return nil }
+        return candidates.firstIndex(of: match).flatMap { ordered[$0].selectionIndex }
     }
 
     /// The subtitle selection once Auto's file has changed under the page.
@@ -351,6 +356,7 @@ enum DetailPlaybackFormatting {
         to next: FileVersion?,
         isManualPick: Bool,
         signature: SubtitleTrackSignature?,
+        fallbackLanguage: String? = nil,
         mode: String?,
         showForced: Bool,
         usesDeviceSettings: Bool
@@ -360,6 +366,7 @@ enum DetailPlaybackFormatting {
             launchPreferredSubtitleIndex(
                 version: version,
                 signature: signature,
+                fallbackLanguage: fallbackLanguage,
                 mode: mode,
                 showForced: showForced,
                 usesDeviceSettings: usesDeviceSettings
@@ -421,6 +428,7 @@ enum DetailPlaybackFormatting {
     static func launchPreferredSubtitleIndex(
         version: FileVersion?,
         signature: SubtitleTrackSignature?,
+        fallbackLanguage: String? = nil,
         mode: String?,
         showForced: Bool,
         usesDeviceSettings: Bool
@@ -429,6 +437,7 @@ enum DetailPlaybackFormatting {
         return serverPreferredSubtitleIndex(
             version: version,
             signature: signature,
+            fallbackLanguage: fallbackLanguage,
             mode: mode,
             showForced: showForced
         )
@@ -458,6 +467,7 @@ enum DetailPlaybackFormatting {
         let candidates = SubtitleTrackCandidates.playerTracks(from: ordered.map(\.element))
         let resolution = SubtitleAutoResolver.resolve(.init(
             preferredLanguage: context.preferredLanguage,
+            fallbackLanguage: context.fallbackLanguage,
             mode: SubtitleMode(rawValue: context.mode ?? ""),
             showForced: context.showForced,
             trackSignature: context.signature,
@@ -531,6 +541,7 @@ enum DetailPlaybackFormatting {
     /// subset the detail payload can supply.
     struct SubtitleAutoContext {
         var preferredLanguage: String?
+        var fallbackLanguage: String?
         var mode: String?
         var signature: SubtitleTrackSignature?
         var audioLanguage: String?
@@ -745,12 +756,14 @@ extension DetailPlaybackFormatting.SubtitleAutoContext {
         version: FileVersion?,
         selectedAudioTrackIndex: Int?,
         preferredLanguage: String?,
+        fallbackLanguage: String?,
         mode: String?,
         signature: SubtitleTrackSignature?,
         showForced: Bool
     ) {
         self.init(
             preferredLanguage: preferredLanguage,
+            fallbackLanguage: fallbackLanguage,
             mode: mode,
             signature: signature,
             audioLanguage: DetailPlaybackFormatting.resolvedAudioLanguage(
@@ -769,6 +782,7 @@ extension DetailPlaybackFormatting.SubtitleAutoContext {
             version: version,
             selectedAudioTrackIndex: selectedAudioTrackIndex,
             preferredLanguage: detail.effectiveSubtitleLanguage,
+            fallbackLanguage: detail.effectiveSubtitleFallbackLanguage,
             mode: detail.effectiveSubtitleMode,
             signature: detail.effectiveSubtitleTrackSignature,
             showForced: detail.showsForcedSubtitles

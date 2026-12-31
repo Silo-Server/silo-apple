@@ -345,6 +345,7 @@ extension WatchDetail {
         seasonNumber = manifest.seasonNumber
         episodeNumber = manifest.episodeNumber
         effectiveSubtitleLanguage = subtitlePrefs?.language
+        effectiveSubtitleFallbackLanguage = subtitlePrefs?.fallbackLanguage
         effectiveSubtitleMode = subtitlePrefs?.mode
         // With no settings known, nothing starts: a missing value means on.
         effectiveShowForcedSubtitles = subtitlePrefs == nil ? false : subtitlePrefs?.showForced

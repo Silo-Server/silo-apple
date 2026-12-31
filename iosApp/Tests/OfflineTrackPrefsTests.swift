@@ -262,6 +262,26 @@ final class OfflineTrackPrefsTests: XCTestCase {
         XCTAssertFalse(store.hasPending)
     }
 
+    func testDownloadsKeepTheFallbackSubtitleLanguageLastStreamed() throws {
+        var store = TrackPrefsStore()
+        store.effectiveSubtitle["s"] = EffectiveSubtitlePrefs(
+            language: "nl", fallbackLanguage: "en", mode: "auto", showForced: false, signature: nil
+        )
+        store = try JSONDecoder().decode(TrackPrefsStore.self, from: JSONEncoder().encode(store))
+        XCTAssertEqual(store.subtitlePrefs(forKey: "s")?.fallbackLanguage, "en")
+
+        // The next episode of a series with a picked track still has it.
+        let row = SubtitlePrefRequest(subtitleLanguage: "de", subtitleTrackIndex: -1, externalSubtitlePath: "",
+                                      subtitleMode: "always", trackSignature: nil, showForcedSubtitles: nil)
+        store.record(row, key: "s", in: \.subtitle, at: at(100))
+        XCTAssertEqual(store.subtitlePrefs(forKey: "s")?.language, "de")
+        XCTAssertEqual(store.subtitlePrefs(forKey: "s")?.fallbackLanguage, "en")
+
+        // A store saved before the setting existed.
+        let old = try JSONDecoder().decode(EffectiveSubtitlePrefs.self, from: Data(#"{"language":"nl","mode":"auto"}"#.utf8))
+        XCTAssertNil(old.fallbackLanguage)
+    }
+
     func testOmittedForcedOverrideKeepsTheSeriesRowValue() throws {
         let seriesRow = SubtitlePrefRequest(subtitleLanguage: "en", subtitleTrackIndex: 3, externalSubtitlePath: "",
                                             subtitleMode: "always", trackSignature: nil, showForcedSubtitles: false)

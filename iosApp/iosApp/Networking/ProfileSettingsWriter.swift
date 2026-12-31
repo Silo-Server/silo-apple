@@ -133,11 +133,14 @@ final class SiloProfileSettingsTransport: ProfileSettingsTransport {
 /// installs rather than hypothetical.
 enum ProfileSettingKeys {
     static let subtitleLanguage: SettingKey = .playbackSubtitleLanguage
+    static let subtitleFallbackLanguage: SettingKey = .playbackSubtitleFallbackLanguage
     static let subtitleMode: SettingKey = .playbackSubtitleMode
     static let showForcedSubtitles: SettingKey = .playbackShowForcedSubtitles
     static let metadataLanguage: SettingKey = .catalogMetadataLanguage
 
     /// The keys a settings screen reads in one batch, in a stable order.
+    /// `subtitleFallbackLanguage` is read on its own: an older server doesn't
+    /// define it, and one unknown key would refuse the whole batch.
     static let all: [SettingKey] = [
         subtitleLanguage,
         subtitleMode,
@@ -153,6 +156,10 @@ enum ProfileSettingKeys {
 /// carried in here, so nothing downstream has to know about it.
 struct ProfilePreferences: Equatable, Sendable {
     var subtitleLanguage: String?
+    var subtitleFallbackLanguage: String? = nil
+    /// Whether the server defines `subtitleFallbackLanguage`. Nil when its
+    /// own read failed, so nothing is known about it.
+    var offersSubtitleFallbackLanguage: Bool? = false
     var subtitleMode: String
     var showForcedSubtitles: Bool
     var metadataLanguage: String?
@@ -233,14 +240,22 @@ final class ProfileSettingsWriter: Sendable {
     /// `profile_series` is not something editing this screen can change.
     func load() async throws -> (preferences: ProfilePreferences, byKey: [SettingKey: EffectiveSettingValue]) {
         let response = try await transport.effectiveValues(keys: ProfileSettingKeys.all)
-        let byKey = response.byKey
+        var byKey = response.byKey
         var preferences = ProfilePreferences.contractDefaults
+        if ProfileSettingKeys.subtitleFallbackLanguage.isServed(atRevision: response.revision) {
+            // Its failure must not cost the settings already read.
+            let fallback = try? await transport.effectiveValues(keys: [ProfileSettingKeys.subtitleFallbackLanguage])
+            byKey.merge(fallback?.byKey ?? [:]) { current, _ in current }
+            preferences.offersSubtitleFallbackLanguage = fallback == nil ? nil : true
+        }
 
         // Each falls back to the contract default only when the server sent no
         // row at all — a server whose contract predates the key. A row with
         // source "default" still carries the typed value, so an explicitly
         // stored false is never confused with an absent one.
         preferences.subtitleLanguage = byKey[ProfileSettingKeys.subtitleLanguage]?
+            .value.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+        preferences.subtitleFallbackLanguage = byKey[ProfileSettingKeys.subtitleFallbackLanguage]?
             .value.stringValue.flatMap { $0.isEmpty ? nil : $0 }
         preferences.subtitleMode = byKey[ProfileSettingKeys.subtitleMode]?.value.stringValue
             ?? ProfilePreferences.contractDefaults.subtitleMode

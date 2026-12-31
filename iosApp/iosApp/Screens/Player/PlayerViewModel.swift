@@ -13403,6 +13403,12 @@ class PlayerViewModel {
                 fontRequest: descriptor.fontBundleUrl.map(makeSubtitleFontRequest)
             )
         }
+        // A download's embedded tracks arrive before its sidecars, so the
+        // fallback language may have won over a preferred track among these.
+        if offlinePlaybackContext != nil, let prefs = prefsForCurrentItem,
+           SubtitleAutoResolver.usableFallbackLanguage(prefs.fallbackLanguage, preferred: prefs.preferredLanguage) != nil {
+            prefsResolvedForCurrentItem = false
+        }
         adoptAetherInventory()
     }
 
@@ -13954,6 +13960,7 @@ class PlayerViewModel {
             )
         let pick = SubtitleAutoResolver.resolve(.init(
             preferredLanguage: prefs.preferredLanguage,
+            fallbackLanguage: prefs.fallbackLanguage,
             additionalPreferredLanguages: prefs.additionalPreferredLanguages,
             mode: prefs.mode,
             showForced: prefs.showForced,
@@ -14072,6 +14079,7 @@ class PlayerViewModel {
         }
         return PrefsSnapshot(
             preferredLanguage: system.preferredLanguages.first,
+            fallbackLanguage: nil,
             additionalPreferredLanguages: Array(system.preferredLanguages.dropFirst()),
             mode: mode,
             showForced: showForced,
@@ -14085,6 +14093,8 @@ class PlayerViewModel {
     private func serverSubtitlePrefsSnapshot(_ watchDetail: WatchDetail) -> PrefsSnapshot {
         PrefsSnapshot(
             preferredLanguage: watchDetail.effectiveSubtitleLanguage,
+            fallbackLanguage: settings.subtitleMatchesSystemAppearance
+                ? nil : watchDetail.effectiveSubtitleFallbackLanguage,
             additionalPreferredLanguages: [],
             mode: SubtitleMode(rawValue: watchDetail.effectiveSubtitleMode ?? ""),
             showForced: watchDetail.showsForcedSubtitles,

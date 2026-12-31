@@ -75,11 +75,15 @@ enum TVSettingsOptions {
         TVSettingsOption(id: $0.wireValue, label: .verbatim($0.label))
     }
 
-    static func subtitleLanguage(_ languages: [PlaybackLanguageOption], language: String) -> [TVSettingsOption] {
+    static func subtitleLanguage(
+        _ languages: [PlaybackLanguageOption],
+        language: String,
+        key: SettingKey = .playbackSubtitleLanguage
+    ) -> [TVSettingsOption] {
         languageOptions(
             languages,
             language: language,
-            key: .playbackSubtitleLanguage,
+            key: key,
             unsetID: PlaybackPrefSentinel.none,
             fallbackUnsetLabel: "None"
         )

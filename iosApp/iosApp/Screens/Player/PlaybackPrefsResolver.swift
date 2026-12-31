@@ -33,6 +33,11 @@ struct SubtitleAutoResolver {
         /// `subtitle_language` cascaded down to this content. `nil`, empty
         /// (a language set back to None) and `und` all mean no language.
         let preferredLanguage: String?
+        /// `subtitle_fallback_language` from the cascade: tried when the file
+        /// has no playable track in `preferredLanguage`, or only forced ones.
+        /// Unlike `additionalPreferredLanguages`, it never competes with a
+        /// full track in the preferred language.
+        let fallbackLanguage: String?
         /// Additional ordered language fallbacks. Used by Apple's caption
         /// profile, which exposes a stack rather than one server value.
         let additionalPreferredLanguages: [String]
@@ -69,6 +74,7 @@ struct SubtitleAutoResolver {
 
         init(
             preferredLanguage: String?,
+            fallbackLanguage: String? = nil,
             additionalPreferredLanguages: [String] = [],
             mode: SubtitleMode?,
             showForced: Bool,
@@ -81,6 +87,7 @@ struct SubtitleAutoResolver {
             sourceContainer: String? = nil
         ) {
             self.preferredLanguage = preferredLanguage
+            self.fallbackLanguage = fallbackLanguage
             self.additionalPreferredLanguages = additionalPreferredLanguages
             self.mode = mode
             self.showForced = showForced
@@ -96,6 +103,7 @@ struct SubtitleAutoResolver {
         func with(availableSubtitles: [PlayerTrack]) -> Inputs {
             Inputs(
                 preferredLanguage: preferredLanguage,
+                fallbackLanguage: fallbackLanguage,
                 additionalPreferredLanguages: additionalPreferredLanguages,
                 mode: mode,
                 showForced: showForced,
@@ -162,6 +170,14 @@ struct SubtitleAutoResolver {
 
         if let signature = inputs.trackSignature,
            let match = savedTrack(signature, in: inputs.availableSubtitles) {
+            // Only the saved track itself keeps signs alone over the fallback,
+            // not a forced track that merely shares its language.
+            if match.isForced,
+               let full = fullFallback(over: orderedLanguages(from: inputs), inputs, mode: mode) {
+                let saved = isSavedTrack(match, signature)
+                    ? match : inputs.availableSubtitles.first { isSavedTrack($0, signature) }
+                return .select(saved ?? full)
+            }
             return .select(match)
         }
 
@@ -205,7 +221,29 @@ struct SubtitleAutoResolver {
             preferAccessibility: inputs.preferAccessibilityTracks,
             sourceContainer: inputs.sourceContainer
         ) {
-            return .select(pick)
+            return .select(fullFallback(over: preferredLanguages, inputs, mode: mode) ?? pick)
+        }
+
+        // Nothing in the preferred language: the viewer's fallback language.
+        // In Auto, audio they already understand needs no full subtitles, so
+        // the file's default track must not start either.
+        if let fallback = usableFallbackLanguage(inputs.fallbackLanguage, preferred: inputs.preferredLanguage) {
+            if mode == .auto, let audio = inputs.currentAudioLanguage, languagesMatch(audio, fallback) {
+                guard inputs.showForced,
+                      let forced = bestLanguageMatch(
+                          audio,
+                          in: inputs.availableSubtitles.filter(\.isForced),
+                          preferForced: true,
+                          preferAccessibility: inputs.preferAccessibilityTracks,
+                          sourceContainer: inputs.sourceContainer
+                      ) else {
+                    return .disable
+                }
+                return .select(forced)
+            }
+            if let pick = bestFallbackMatch(fallback, in: inputs.availableSubtitles, inputs) {
+                return .select(pick)
+            }
         }
 
         // No matching language. `always` could fall back to anything,
@@ -334,6 +372,58 @@ struct SubtitleAutoResolver {
             }
         }
         return best?.track
+    }
+
+    /// Whether `track` is the one `signature` was saved from, by the
+    /// members web's `subtitleTrackMatchesSignature` compares; an empty label
+    /// matches any. A pick can be saved while streaming and read for a
+    /// download, or the other way around, so what a download changes doesn't
+    /// count: names that only restate the codec, language or flags, the source (a prepared
+    /// MP4 has its ASS and PGS tracks as sidecars), and in a prepared MP4 the
+    /// missing title and the `mov_text` that plain text becomes.
+    static func isSavedTrack(_ track: PlayerTrack, _ signature: SubtitleTrackSignature) -> Bool {
+        let saved = PlayerTrack(
+            trackId: 0, kind: .sub, title: signature.label, lang: signature.language, codec: signature.codec,
+            audioChannelCount: nil, bitrate: nil, isDefault: false, isForced: signature.forced,
+            isHearingImpaired: signature.hearingImpaired, isExternal: false, isSelected: false, ffIndex: nil, srcId: nil
+        )
+        func codec(_ track: PlayerTrack) -> String {
+            switch ApplePlaybackV3Capabilities.normalizedSubtitleCodec(PlayerTrack.normalizedText(track.codec) ?? "") {
+            // The formats the server delivers PGS and SSA tracks in.
+            case "sup": "hdmv_pgs_subtitle"
+            case "ssa": "ass"
+            case let other: other
+            }
+        }
+        // An untitled track goes by its language, as a code from the server or
+        // a name from the engine, and a sidecar can go by its file name.
+        func title(_ track: PlayerTrack) -> String? {
+            guard let title = track.meaningfulTitle else { return nil }
+            let fileExtension = (title as NSString).pathExtension.lowercased()
+            if ["srt", "ass", "ssa", "vtt", "sup", "sub"].contains(fileExtension) { return nil }
+            if namesOnlyFormat(title, codec: track.codec, external: signature.source == "external") { return nil }
+            guard let language = track.normalizedLanguageCode else { return title }
+            return languagesMatch(title, language)
+                || title == Locale.current.localizedString(forIdentifier: language) ? nil : title
+        }
+        let codecs: Set = [codec(saved), codec(track)]
+        let converted = codecs.contains("mov_text")
+        guard saved.isForced == track.isForced, saved.isHearingImpaired == track.isHearingImpaired,
+              sameLanguageAndRegion(saved.normalizedLanguageCode, track.normalizedLanguageCode),
+              codecs.count == 1 || (converted && codecs.isSubset(of: ["mov_text", "subrip", "webvtt"]))
+        else { return false }
+        guard saved.normalizedTitle != nil else { return true }
+        guard let savedTitle = title(saved), let trackTitle = title(track) else {
+            return converted || (title(saved) == nil && title(track) == nil)
+        }
+        return savedTitle.caseInsensitiveCompare(trackTitle) == .orderedSame
+    }
+
+    /// The same language, and the same region or script when both name one.
+    private static func sameLanguageAndRegion(_ a: String?, _ b: String?) -> Bool {
+        guard let a, let b else { return a == nil && b == nil }
+        let tags = [a, b].map(PlaybackLanguageOption.languageIdentity)
+        return tags[0] == tags[1] || (languagesMatch(a, b) && !tags.allSatisfy { $0.contains("-") })
     }
 
     /// Whether nothing but its format describes the remembered track. Another
@@ -521,6 +611,75 @@ struct SubtitleAutoResolver {
         if preferForced { return [forced, accessible, plain, nonForced, { _ in true }] }
         if preferAccessibility { return [accessible, plain, nonForced, forced, { _ in true }] }
         return [plain, nonForced, forced, { _ in true }]
+    }
+
+    /// The full fallback-language track that replaces the preferred language's
+    /// when all of those are forced: signs alone don't carry the dialogue.
+    /// Nil in Auto when the audio is already in either language.
+    private static func fullFallback(
+        over preferredLanguages: [String],
+        _ inputs: Inputs,
+        mode: SubtitleMode
+    ) -> PlayerTrack? {
+        guard let fallback = usableFallbackLanguage(inputs.fallbackLanguage, preferred: inputs.preferredLanguage) else { return nil }
+        if mode == .auto, let audio = inputs.currentAudioLanguage,
+           (preferredLanguages + [fallback]).contains(where: { languagesMatch(audio, $0) }) { return nil }
+        let full = inputs.availableSubtitles.filter { !$0.isForced }
+        guard !full.contains(where: { track in
+            track.lang.map { lang in preferredLanguages.contains { languagesMatch(lang, $0) } } == true
+        }) else { return nil }
+        return bestFallbackMatch(fallback, in: full, inputs)
+    }
+
+    /// The best track in the fallback language. A viewer who picked SDH gets it
+    /// here too, first from the pick's own source, as on web and Android.
+    /// Downloads come last: they are unknown until playback starts, so choosing
+    /// one would replace the track that already plays.
+    private static func bestFallbackMatch(
+        _ fallback: String,
+        in tracks: [PlayerTrack],
+        _ inputs: Inputs
+    ) -> PlayerTrack? {
+        func best(in tracks: [PlayerTrack], preferAccessibility: Bool) -> PlayerTrack? {
+            bestLanguageMatch(
+                fallback,
+                in: tracks,
+                preferForced: false,
+                preferAccessibility: preferAccessibility,
+                sourceContainer: inputs.sourceContainer
+            )
+        }
+        let signature = inputs.trackSignature
+        let pickedAccessible = signature.map {
+            $0.hearingImpaired || titleIndicatesHearingImpaired($0.label)
+        } ?? false
+        if let signature, pickedAccessible {
+            let usable = tracks.filter {
+                !$0.isForced && !titleIndicatesCommentary($0.title)
+                    && !needsBurnIn($0, sourceContainer: inputs.sourceContainer)
+            }
+            let known = usable.filter { !$0.isDownloaded }
+            for candidates in [known.filter { sharesSource(signature, $0) }, known, usable] {
+                if let match = best(in: candidates, preferAccessibility: true) { return match }
+            }
+        }
+        return best(in: tracks, preferAccessibility: inputs.preferAccessibilityTracks || pickedAccessible)
+    }
+
+    /// The fallback language when it can change the pick: both languages name
+    /// a real language, and not the same one.
+    static func usableFallbackLanguage(_ fallback: String?, preferred: String?) -> String? {
+        guard let preferred = concreteLanguage(preferred),
+              let fallback = concreteLanguage(fallback),
+              !languagesMatch(preferred, fallback) else { return nil }
+        return fallback
+    }
+
+    static func concreteLanguage(_ language: String?) -> String? {
+        guard let language = language?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !language.isEmpty, language.lowercased() != "und",
+              !PlaybackPrefSentinel.isOriginalLanguage(language) else { return nil }
+        return language
     }
 
     private static func orderedLanguages(from inputs: Inputs) -> [String] {

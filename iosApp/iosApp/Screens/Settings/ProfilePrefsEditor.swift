@@ -34,6 +34,25 @@ final class ProfilePrefsEditor {
 
     /// `PlaybackPrefSentinel.none` or a concrete language code.
     private(set) var subtitleLanguage: String = PlaybackPrefSentinel.none
+    private(set) var subtitleFallbackLanguage: String = PlaybackPrefSentinel.none
+    /// Whether the server defines the fallback language; false until a read
+    /// says so, and the screens hide the control.
+    private(set) var offersSubtitleFallbackLanguage = false
+    /// With subtitles off, no language chooses a track, and without a preferred
+    /// one the fallback does nothing. The screens disable what isn't used; it
+    /// still shows the stored value. The profile's own Off doesn't count until a
+    /// read has said which behavior applies.
+    var usesSubtitleLanguage: Bool {
+        subtitleMode != SubtitleMode.off.rawValue || resolvedSources[ProfileSettingKeys.subtitleMode] == nil
+    }
+    var usesSubtitleFallbackLanguage: Bool {
+        usesSubtitleLanguage && subtitleLanguage != PlaybackPrefSentinel.none
+    }
+    /// Whether every value here was read for the bound profile.
+    @ObservationIgnored private var isLoaded = false
+    @ObservationIgnored private var runningLoad: Task<Void, Never>?
+    /// Counts the profiles opened in this editor, the same one again included.
+    @ObservationIgnored private var bindings = 0
     private(set) var subtitleMode: String = SubtitleMode.auto.rawValue
     /// Stored as "on" / "off" so it can share the picker plumbing on tvOS.
     private(set) var showForcedSubtitles: String = "on"
@@ -44,6 +63,7 @@ final class ProfilePrefsEditor {
     /// Deployment-observed advisory values from the effective settings API.
     /// Picker helpers add the generated floor and exact current value.
     private(set) var subtitleLanguageSuggestions: [String] = []
+    private(set) var subtitleFallbackLanguageSuggestions: [String] = []
     private(set) var metadataLanguageSuggestions: [String] = []
 
     var saveState: PrefSaveState?
@@ -112,15 +132,22 @@ final class ProfilePrefsEditor {
     /// (for example a per-device override set from the web admin) into the
     /// household profile row.
     private var serverValues = ServerValues()
+    /// The keys saved here for the bound profile. ``seed(from:)`` leaves them
+    /// alone, because the profile it gets can be older.
+    @ObservationIgnored private var savedKeys: Set<SettingKey> = []
 
     private struct ServerValues: Equatable {
         var subtitleLanguage: String?
+        /// Nil while unknown. Painting nil keeps the control and the value
+        /// the server last confirmed.
+        var subtitleFallbackLanguage: String?
         var subtitleMode: String?
         var showForcedSubtitles: String?
         var metadataLanguage: String?
 
         func value(for key: SettingKey) -> String? {
             if key == ProfileSettingKeys.subtitleLanguage { return subtitleLanguage }
+            if key == ProfileSettingKeys.subtitleFallbackLanguage { return subtitleFallbackLanguage }
             if key == ProfileSettingKeys.subtitleMode { return subtitleMode }
             if key == ProfileSettingKeys.showForcedSubtitles { return showForcedSubtitles }
             if key == ProfileSettingKeys.metadataLanguage { return metadataLanguage }
@@ -243,9 +270,12 @@ final class ProfilePrefsEditor {
 
     private static let subtitleKeys: [SettingKey] = [
         ProfileSettingKeys.subtitleLanguage,
+        ProfileSettingKeys.subtitleFallbackLanguage,
         ProfileSettingKeys.subtitleMode,
         ProfileSettingKeys.showForcedSubtitles,
     ]
+    /// What `setAlwaysOn` saves together.
+    private static let alwaysOnKeys = [ProfileSettingKeys.subtitleLanguage, ProfileSettingKeys.subtitleMode]
 
     init(
         writer: ProfileSettingsWriter = ProfileSettingsWriter(),
@@ -264,7 +294,17 @@ final class ProfilePrefsEditor {
         if boundProfileId != next || boundOwner != owner {
             metadataError = nil
             resolvedSources = [:]
+            savedKeys = []
             hasEffectiveValues = false
+            // `seed(from:)` can't replace it: the profile doesn't carry it.
+            subtitleFallbackLanguage = PlaybackPrefSentinel.none
+            serverValues.subtitleFallbackLanguage = nil
+            offersSubtitleFallbackLanguage = false
+            isLoaded = false
+            // Its answer is for the other profile. Nothing here waits for it, and
+            // it stays out even if that profile is opened again first.
+            bindings += 1
+            runningLoad = nil
         }
         boundProfileId = next
         boundOwner = owner
@@ -272,36 +312,67 @@ final class ProfilePrefsEditor {
 
     // MARK: - Load
 
-    /// Read the profile preferences from the batched effective endpoint.
+    /// Opening Subtitles on iPhone cancels the overview's `load()`, which
+    /// would leave its controls unread. On iPad and Mac that one keeps running.
+    @MainActor
+    func loadIfNeeded() async {
+        await waitForRunningLoad()
+        if !isLoaded { await load() }
+    }
+
+    /// Two reads at once could finish out of order and show the older answer.
+    @MainActor
+    private func waitForRunningLoad() async {
+        while let running = runningLoad {
+            await running.value
+            if runningLoad == running { runningLoad = nil }
+        }
+    }
+
+    /// Read the profile preferences from the effective endpoint.
     @MainActor
     func load() async {
-        let owner = boundOwner
-        let profileId = boundProfileId
+        await waitForRunningLoad()
+        guard !Task.isCancelled else { return }
+        let binding = bindings
         let generations = editGenerations
         let settlesPair = hasUnconfirmedAlwaysOn
-        do {
-            let (preferences, byKey) = try await writer.load()
-            // Another profile opened meanwhile, with a read of its own.
-            guard boundOwner == owner, boundProfileId == profileId else { return }
-            serverUpgradeRequired = false
-            apply(preferences, editedSince: generations)
-            showHeldValues()
-            resolvedSources = byKey.compactMapValues { $0.source }
-            hasEffectiveValues = true
-            if settlesPair { unconfirmedAlwaysOn = nil }
-            adoptLanguageSuggestions(from: byKey)
-        } catch SettingsAPIError.serverUpgradeRequired where boundOwner == owner && boundProfileId == profileId {
-            serverUpgradeRequired = true
-        } catch {
-            // Offline or transient: leave whatever is on screen rather than
-            // snapping every control back to a default the profile never chose.
+        let read = Task {
+            do {
+                let (preferences, byKey) = try await writer.load()
+                // Another profile opened meanwhile, with a read of its own.
+                guard bindings == binding else { return }
+                serverUpgradeRequired = false
+                adoptSubtitleFallbackOffer(preferences)
+                isLoaded = preferences.offersSubtitleFallbackLanguage != nil
+                apply(preferences, editedSince: generations)
+                showHeldValues()
+                resolvedSources = byKey.compactMapValues { $0.source }
+                hasEffectiveValues = true
+                if settlesPair { unconfirmedAlwaysOn = nil }
+                adoptLanguageSuggestions(from: byKey)
+            } catch SettingsAPIError.serverUpgradeRequired where bindings == binding {
+                serverUpgradeRequired = true
+            } catch {
+                // Offline or transient: leave whatever is on screen rather than
+                // snapping every control back to a default the profile never chose.
+            }
         }
+        runningLoad = read
+        await withTaskCancellationHandler {
+            await read.value
+        } onCancel: {
+            read.cancel()
+        }
+        if runningLoad == read { runningLoad = nil }
     }
 
     @MainActor
     private func apply(_ preferences: ProfilePreferences, editedSince generations: [SettingKey: Int]) {
         paintServerValues(ServerValues(
             subtitleLanguage: preferences.subtitleLanguage ?? PlaybackPrefSentinel.none,
+            subtitleFallbackLanguage: preferences.offersSubtitleFallbackLanguage == true
+                ? preferences.subtitleFallbackLanguage ?? PlaybackPrefSentinel.none : nil,
             subtitleMode: preferences.subtitleMode,
             showForcedSubtitles: preferences.showForcedSubtitles ? "on" : "off",
             metadataLanguage: preferences.metadataLanguage ?? PlaybackPrefSentinel.none
@@ -320,9 +391,9 @@ final class ProfilePrefsEditor {
     private func paintServerValues(_ values: ServerValues, editedSince generations: [SettingKey: Int]? = nil) {
         for key in Self.subtitleKeys + [ProfileSettingKeys.metadataLanguage] {
             if let generations, editGenerations[key] != generations[key] { continue }
-            let value = values.value(for: key)
+            guard let value = values.value(for: key) else { continue }
             recordServerValue(for: key, value: value)
-            guard let value, !hasUnsettledEdit(for: key) else { continue }
+            guard !hasUnsettledEdit(for: key) else { continue }
             setEditorValue(value, for: key)
         }
     }
@@ -369,6 +440,8 @@ final class ProfilePrefsEditor {
     private func setEditorValue(_ value: String, for key: SettingKey) {
         if key == ProfileSettingKeys.subtitleLanguage {
             subtitleLanguage = value
+        } else if key == ProfileSettingKeys.subtitleFallbackLanguage {
+            subtitleFallbackLanguage = value
         } else if key == ProfileSettingKeys.subtitleMode {
             subtitleMode = value
         } else if key == ProfileSettingKeys.showForcedSubtitles {
@@ -392,7 +465,7 @@ final class ProfilePrefsEditor {
         // on its way: sent after it, the old value would undo the pair.
         let sendsPair = isSavingAlwaysOn
         for (identity, value) in heldSubtitleEditorValues
-        where !sendsPair || identity.key == ProfileSettingKeys.showForcedSubtitles {
+        where !sendsPair || !Self.alwaysOnKeys.contains(identity.key) {
             heldSubtitleEditorValues.removeValue(forKey: identity)
             if pendingSubtitleEditorValues[identity] == nil { pendingSubtitleEditorValues[identity] = value }
         }
@@ -448,9 +521,22 @@ final class ProfilePrefsEditor {
     }
 
     @MainActor
+    private func adoptSubtitleFallbackOffer(_ preferences: ProfilePreferences) {
+        if let offered = preferences.offersSubtitleFallbackLanguage { offersSubtitleFallbackLanguage = offered }
+    }
+
+    @MainActor
     private func adoptLanguageSuggestions(from byKey: [SettingKey: EffectiveSettingValue]) {
         subtitleLanguageSuggestions = byKey[ProfileSettingKeys.subtitleLanguage]?.suggestedValues ?? []
+        subtitleFallbackLanguageSuggestions = byKey[ProfileSettingKeys.subtitleFallbackLanguage]?.suggestedValues ?? []
         metadataLanguageSuggestions = byKey[ProfileSettingKeys.metadataLanguage]?.suggestedValues ?? []
+    }
+
+    /// A value the server has just accepted from this editor.
+    @MainActor
+    private func recordSavedValue(for key: SettingKey, value: String?) {
+        savedKeys.insert(key)
+        recordServerValue(for: key, value: value)
     }
 
     /// Record the exact captured value that landed as the server's for one key.
@@ -458,6 +544,8 @@ final class ProfilePrefsEditor {
     private func recordServerValue(for key: SettingKey, value: String?) {
         if key == ProfileSettingKeys.subtitleLanguage {
             serverValues.subtitleLanguage = value
+        } else if key == ProfileSettingKeys.subtitleFallbackLanguage {
+            serverValues.subtitleFallbackLanguage = value
         } else if key == ProfileSettingKeys.subtitleMode {
             serverValues.subtitleMode = value
         } else if key == ProfileSettingKeys.showForcedSubtitles {
@@ -475,6 +563,7 @@ final class ProfilePrefsEditor {
     /// read overwrites this, and is the authority — it is the only source that
     /// accounts for library, series and device overrides. Once one has
     /// answered for this profile, the profile's own values would only hide it.
+    /// A value saved here is newer than the profile, so it stays too.
     /// Like a read, this only paints; it never sends.
     @MainActor
     func seed(from profile: UserProfile?) {
@@ -482,11 +571,20 @@ final class ProfilePrefsEditor {
         let language = profile?.subtitleLanguage ?? ""
         let mode = profile?.subtitleMode ?? ""
         let metadata = profile?.preferredMetadataLanguage ?? ""
+        func unlessSaved(_ value: String, for key: SettingKey) -> String? {
+            savedKeys.contains(key) ? nil : value
+        }
         paintServerValues(ServerValues(
-            subtitleLanguage: language.isEmpty ? PlaybackPrefSentinel.none : language,
-            subtitleMode: mode.isEmpty ? SubtitleMode.auto.rawValue : mode,
-            showForcedSubtitles: (profile?.showForcedSubtitles ?? true) ? "on" : "off",
-            metadataLanguage: metadata.isEmpty ? PlaybackPrefSentinel.none : metadata
+            subtitleLanguage: unlessSaved(
+                language.isEmpty ? PlaybackPrefSentinel.none : language, for: ProfileSettingKeys.subtitleLanguage
+            ),
+            subtitleMode: unlessSaved(mode.isEmpty ? SubtitleMode.auto.rawValue : mode, for: ProfileSettingKeys.subtitleMode),
+            showForcedSubtitles: unlessSaved(
+                (profile?.showForcedSubtitles ?? true) ? "on" : "off", for: ProfileSettingKeys.showForcedSubtitles
+            ),
+            metadataLanguage: unlessSaved(
+                metadata.isEmpty ? PlaybackPrefSentinel.none : metadata, for: ProfileSettingKeys.metadataLanguage
+            )
         ))
         showHeldValues()
     }
@@ -502,6 +600,11 @@ final class ProfilePrefsEditor {
     @MainActor
     func setSubtitleLanguage(_ value: String) async {
         await editSubtitle(ProfileSettingKeys.subtitleLanguage, to: value)
+    }
+
+    @MainActor
+    func setSubtitleFallbackLanguage(_ value: String) async {
+        await editSubtitle(ProfileSettingKeys.subtitleFallbackLanguage, to: value)
     }
 
     @MainActor
@@ -521,7 +624,9 @@ final class ProfilePrefsEditor {
         if !hasEffectiveValues {
             let choices = modeChoices
             let identity = subtitleIdentity(ProfileSettingKeys.subtitleMode)
-            await load()
+            // The read already running answers this too.
+            await waitForRunningLoad()
+            if !hasEffectiveValues { await load() }
             // A mode chosen during the read is newer than this one, and another
             // profile's settings may be open by now.
             guard modeChoices == choices, identity == subtitleIdentity(identity.key) else { return false }
@@ -591,15 +696,19 @@ final class ProfilePrefsEditor {
         // Before the check below: while the pair waits, the language list may still
         // show None, and choosing that cancels the pair.
         if let waiting = pendingAlwaysOn, waiting.profileId == boundProfileId, waiting.owner == boundOwner {
-            if key == ProfileSettingKeys.subtitleMode || value == PlaybackPrefSentinel.none {
+            if key == ProfileSettingKeys.subtitleMode {
                 pendingAlwaysOn = nil
             } else if key == ProfileSettingKeys.subtitleLanguage {
-                pendingAlwaysOn?.language = value
+                if value == PlaybackPrefSentinel.none {
+                    pendingAlwaysOn = nil
+                } else {
+                    pendingAlwaysOn?.language = value
+                }
             }
         }
         // While the pair is being sent, the value shown isn't the one the server
         // will have, so choosing it is an edit to send after the pair.
-        let replacesPair = key != ProfileSettingKeys.showForcedSubtitles
+        let replacesPair = Self.alwaysOnKeys.contains(key)
             && sendingAlwaysOn == subtitleIdentity(ProfileSettingKeys.subtitleMode)
         guard currentEditorValue(for: key) != value || replacesPair else { return }
         setEditorValue(value, for: key)
@@ -687,7 +796,7 @@ final class ProfilePrefsEditor {
                         failures.removeValue(forKey: identity)
                         let stillEditingWrittenProfile = identity == subtitleIdentity(write.key)
                         if stillEditingWrittenProfile {
-                            recordServerValue(for: write.key, value: write.editorValue)
+                            recordSavedValue(for: write.key, value: write.editorValue)
                             // A read already in flight may predate this row.
                             noteEdit(for: write.key)
                         }
@@ -859,7 +968,7 @@ final class ProfilePrefsEditor {
             heldDeviceClears.remove(identity)
             pendingDeviceClears.insert(identity)
             guard identity == subtitleIdentity(identity.key) else { continue }
-            recordServerValue(for: identity.key, value: value)
+            recordSavedValue(for: identity.key, value: value)
             noteEdit(for: identity.key)
             if !hasUnsettledEdit(for: identity.key) { setEditorValue(value, for: identity.key) }
             if identity.key == ProfileSettingKeys.subtitleLanguage {
@@ -905,7 +1014,7 @@ final class ProfilePrefsEditor {
             return (lhs.key.profileId ?? "") < (rhs.key.profileId ?? "")
         }
         let writes = ordered.compactMap { identity, editorValue -> SubtitleWrite? in
-            if identity.key == ProfileSettingKeys.subtitleLanguage {
+            if [ProfileSettingKeys.subtitleLanguage, ProfileSettingKeys.subtitleFallbackLanguage].contains(identity.key) {
                 let language = Self.outboundLanguage(editorValue)
                 return SubtitleWrite(
                     identity: identity,
@@ -944,6 +1053,7 @@ final class ProfilePrefsEditor {
     @MainActor
     private func currentEditorValue(for key: SettingKey) -> String? {
         if key == ProfileSettingKeys.subtitleLanguage { return subtitleLanguage }
+        if key == ProfileSettingKeys.subtitleFallbackLanguage { return subtitleFallbackLanguage }
         if key == ProfileSettingKeys.subtitleMode { return subtitleMode }
         if key == ProfileSettingKeys.showForcedSubtitles { return showForcedSubtitles }
         if key == ProfileSettingKeys.metadataLanguage { return preferredMetadataLanguage }
@@ -974,6 +1084,7 @@ final class ProfilePrefsEditor {
             let (preferences, byKey) = try await writer.load()
             guard boundOwner == owner, boundProfileId == profileId else { return [:] }
 
+            adoptSubtitleFallbackOffer(preferences)
             apply(preferences, editedSince: generations)
             for key in Self.subtitleKeys where editGenerations[key] == generations[key] {
                 resolvedSources[key] = byKey[key]?.source
@@ -1039,7 +1150,7 @@ final class ProfilePrefsEditor {
                 if pendingMetadataWrite == nil { saveState = nil }
                 return
             }
-            recordServerValue(
+            recordSavedValue(
                 for: ProfileSettingKeys.metadataLanguage,
                 value: preferredMetadataLanguage
             )

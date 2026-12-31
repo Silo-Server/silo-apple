@@ -89,6 +89,8 @@ public enum SettingKey: String, CaseIterable, Sendable {
     case playbackSubtitleAppearance = "playback.subtitle_appearance"
     /// Subtitle brightness
     case playbackSubtitleBrightness = "playback.subtitle_brightness"
+    /// Fallback subtitle language
+    case playbackSubtitleFallbackLanguage = "playback.subtitle_fallback_language"
     /// Preferred subtitle language
     case playbackSubtitleLanguage = "playback.subtitle_language"
     /// Subtitles
@@ -200,7 +202,7 @@ public enum SettingKey: String, CaseIterable, Sendable {
 }
 
 public extension SettingKey {
-    static let revision = 39
+    static let revision = 40
 
     /// Keys the server stores. The rest never leave the device.
     static let remote: [SettingKey] = [
@@ -231,6 +233,7 @@ public extension SettingKey {
         .playbackShowMarkerSource,
         .playbackSubtitleAppearance,
         .playbackSubtitleBrightness,
+        .playbackSubtitleFallbackLanguage,
         .playbackSubtitleLanguage,
         .playbackSubtitleMode,
         .playerAudioSyncMs,
@@ -495,6 +498,10 @@ public enum SettingPresentationMetadata {
         .playbackAudioLanguage: SettingPresentation(
             suggestedOptions: "playback_audio_languages",
             unsetLabel: "Original language"
+        ),
+        .playbackSubtitleFallbackLanguage: SettingPresentation(
+            suggestedOptions: "playback_subtitle_languages",
+            unsetLabel: "None"
         ),
         .playbackSubtitleLanguage: SettingPresentation(
             suggestedOptions: "playback_subtitle_languages",

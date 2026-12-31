@@ -163,6 +163,7 @@ struct PhonePlaybackSelection {
     /// preferences will be inherited. Suppress the preview until refreshed.
     let previewsAutoSubtitle: Bool
     let subtitleLanguage: String?
+    let subtitleFallbackLanguage: String?
     let subtitleMode: String?
     let subtitleSignature: SubtitleTrackSignature?
     let showForcedSubtitles: Bool
@@ -244,6 +245,7 @@ struct PhonePlaybackSelection {
             version: currentVersion,
             selectedAudioTrackIndex: selectedAudioTrackIndex,
             preferredLanguage: subtitleLanguage,
+            fallbackLanguage: subtitleFallbackLanguage,
             mode: subtitleMode,
             signature: subtitleSignature,
             showForced: showForcedSubtitles

@@ -360,6 +360,14 @@ final class SettingsViewModel {
         )
     }
 
+    var subtitleFallbackLanguageOptions: [PlaybackLanguageOption] {
+        PlaybackLanguageOption.options(
+            for: .playbackSubtitleFallbackLanguage,
+            currentValue: prefs.subtitleFallbackLanguage,
+            runtimeValues: prefs.subtitleFallbackLanguageSuggestions
+        )
+    }
+
     var metadataLanguageOptions: [PlaybackLanguageOption] {
         PlaybackLanguageOption.options(
             for: .catalogMetadataLanguage,

@@ -1,6 +1,6 @@
 repository=https://github.com/Silo-Server/silo-server
 path=contracts/settings/v1
-manifest_revision=39
+manifest_revision=40
 fixture_version=1
 
 Both files are byte-identical copies of the server's canonical settings
@@ -14,11 +14,12 @@ vendored manifest's revision, and the generated SettingKey.revision stop
 agreeing, which is the whole point of carrying the pair rather than the
 fixture alone.
 
-Server commit: 8050e77854ea9c338970dccb3293591790a44186
-conformance.json blob=89aabdc87b8c7a4ac2d99803a9dae023634a8239
-manifest.json    blob=e44b77e764dd7eabd091063ab8f1e1f2c6dc622e
+Server commit: 98c7625a6e9cc46d96d44c3e81b9793549f1c18c
+conformance.json blob=35bd8e6521d70c5e85a46d5c8d9a656df0a84011
+manifest.json    blob=30b3c8ea51505dd1536783ebd9a3d5597e057a1e
 settingsgen      blob=7713b5c04ed8191910f0e21e1a8d547046d91a01 (cmd/settingsgen -lang swift)
 
+Revision 40 adds playback.subtitle_fallback_language.
 Revision 39 adds tv.timezone, tv.last_channel, tv.on_screen_logos, and
 tv.live_buffer_seconds (profiles and devices, with an administrator's default).
 Revision 38 adds ui.custom_card_overlays, which the Apple apps don't read yet.
@@ -36,4 +37,4 @@ contract rather than by a hand-copied table.
 
 Android vendors the same pair at
 shared/src/commonTest/resources/settings/v1/ in silo-android; the two SOURCE
-notes are meant to stay in step. This copy is revision 39.
+notes are meant to stay in step. This copy is revision 40.

@@ -59,6 +59,7 @@ struct SubtitleSettingsView: View {
             #endif
         }
         .background { SettingsBackdrop() }
+        .task { await viewModel.prefs.loadIfNeeded() }
         .settingsPage(title: .settingsCategorySubtitles)
         .siloNavigationTitleDisplayMode(.inline)
         .siloToolbarColorSchemeDark()
@@ -109,19 +110,6 @@ struct SubtitleSettingsView: View {
             footer: tracksFooter,
             footerColor: tracksFooterColor
         ) {
-            TheatreGlassPickerRow(
-                title: .settingsControlLanguage,
-                subtitle: viewModel.subtitleLanguageNote,
-                value: .verbatim(selectedSubtitleLanguageLabel),
-                options: subtitleLanguageChoices,
-                selection: Binding(
-                    get: { viewModel.prefs.subtitleLanguage },
-                    set: { value in Task { await viewModel.prefs.setSubtitleLanguage(value) } }
-                )
-            )
-
-            TheatreGlassDivider()
-
             TheatreGlassSegmentedRow(
                 title: .settingsControlBehavior,
                 options: subtitleModeOptions,
@@ -137,6 +125,38 @@ struct SubtitleSettingsView: View {
 
             TheatreGlassDivider()
 
+            TheatreGlassPickerRow(
+                title: .settingsControlLanguage,
+                subtitle: viewModel.subtitleLanguageNote,
+                value: selectedLabel(viewModel.prefs.subtitleLanguage, in: subtitleLanguageChoices),
+                options: subtitleLanguageChoices,
+                selection: Binding(
+                    get: { viewModel.prefs.subtitleLanguage },
+                    set: { value in Task { await viewModel.prefs.setSubtitleLanguage(value) } }
+                )
+            )
+            .disabled(!viewModel.prefs.usesSubtitleLanguage)
+            .opacity(rowOpacity(isUsed: viewModel.prefs.usesSubtitleLanguage))
+
+            TheatreGlassDivider()
+
+            if viewModel.prefs.offersSubtitleFallbackLanguage {
+                TheatreGlassPickerRow(
+                    title: .settingsManifestPlaybackSubtitleFallbackLanguageLabel,
+                    subtitle: .settingsManifestPlaybackSubtitleFallbackLanguageDescription,
+                    value: selectedLabel(viewModel.prefs.subtitleFallbackLanguage, in: subtitleFallbackLanguageChoices),
+                    options: subtitleFallbackLanguageChoices,
+                    selection: Binding(
+                        get: { viewModel.prefs.subtitleFallbackLanguage },
+                        set: { value in Task { await viewModel.prefs.setSubtitleFallbackLanguage(value) } }
+                    )
+                )
+                .disabled(!viewModel.prefs.usesSubtitleFallbackLanguage)
+                .opacity(rowOpacity(isUsed: viewModel.prefs.usesSubtitleFallbackLanguage))
+
+                TheatreGlassDivider()
+            }
+
             TheatreGlassToggleRow(
                 title: .settingsControlForced,
                 isOn: Binding(
@@ -145,8 +165,17 @@ struct SubtitleSettingsView: View {
                 )
             )
         }
-        .disabled(viewModel.prefs.serverUpgradeRequired || viewModel.subtitleMatchesSystemAppearance)
-        .opacity((viewModel.prefs.serverUpgradeRequired || viewModel.subtitleMatchesSystemAppearance) ? 0.48 : 1)
+        .disabled(tracksDisabled)
+        .opacity(tracksDisabled ? 0.48 : 1)
+    }
+
+    /// The whole section dims when none of it can be used.
+    private func rowOpacity(isUsed: Bool) -> Double {
+        isUsed || tracksDisabled ? 1 : 0.48
+    }
+
+    private var tracksDisabled: Bool {
+        viewModel.prefs.serverUpgradeRequired || viewModel.subtitleMatchesSystemAppearance
     }
 
     private var tracksFooter: LocalizedStringResource? {
@@ -406,27 +435,25 @@ struct SubtitleSettingsView: View {
     }
 
     private var subtitleLanguageChoices: [SettingsChoice] {
+        languageChoices(.playbackSubtitleLanguage, viewModel.subtitleLanguageOptions)
+    }
+
+    private var subtitleFallbackLanguageChoices: [SettingsChoice] {
+        languageChoices(.playbackSubtitleFallbackLanguage, viewModel.subtitleFallbackLanguageOptions)
+    }
+
+    private func languageChoices(_ key: SettingKey, _ options: [PlaybackLanguageOption]) -> [SettingsChoice] {
         let unsetLabel = SettingPresentationMetadata.unsetLabel(
-            for: .playbackSubtitleLanguage,
+            for: key,
             fallback: "None",
             language: AppLanguage.language(of: locale)
         )
         return [SettingsChoice(id: PlaybackPrefSentinel.none, label: .verbatim(unsetLabel))]
-            + viewModel.subtitleLanguageOptions.map {
-                SettingsChoice(id: $0.code, label: .verbatim($0.label))
-            }
+            + options.map { SettingsChoice(id: $0.code, label: .verbatim($0.label)) }
     }
 
-    private var selectedSubtitleLanguageLabel: String {
-        let current = viewModel.prefs.subtitleLanguage
-        if current == PlaybackPrefSentinel.none {
-            return SettingPresentationMetadata.unsetLabel(
-                for: .playbackSubtitleLanguage,
-                fallback: "None",
-                language: AppLanguage.language(of: locale)
-            )
-        }
-        return viewModel.subtitleLanguageOptions.first { $0.code == current }?.label ?? current
+    private func selectedLabel(_ code: String, in choices: [SettingsChoice]) -> LocalizedStringResource {
+        choices.first { $0.id == code }?.label ?? .verbatim(code)
     }
 
     private var subtitleModeOptions: [TheatreGlassSegmentedOption<SubtitleMode>] {

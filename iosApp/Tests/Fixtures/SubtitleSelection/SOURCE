@@ -1,0 +1,8 @@
+Source: silo-server contracts/playback/subtitle-selection-conformance.json
+Server commit: 98c7625a6e9cc46d96d44c3e81b9793549f1c18c
+
+A byte-identical copy of the subtitle selection cases web, Apple, Android and
+Roku share; do not hand-edit it. SubtitleAutoResolverTests runs every case and
+names the ones Apple still answers differently. Refresh it with git show from
+the server repository, then regenerate the project with cd iosApp && xcodegen
+generate.
