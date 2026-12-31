@@ -2331,6 +2331,20 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         }
     }
 
+    /// Opening Subtitles can start a second read while the overview's still runs.
+    func testAnOlderReadDoesNotReplaceANewerOne() async {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .string("nl"), mode: "off")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        transport.duringNextRead = {
+            transport.effective = Self.subtitleRows(language: .string("nl"), mode: "auto")
+            await editor.load()
+        }
+        await editor.load()
+        XCTAssertEqual(editor.subtitleMode, "auto")
+        XCTAssertTrue(editor.usesSubtitleLanguage)
+    }
+
     /// Reopening while the cleanup runs must not change what a refusal goes back to.
     func testReopeningDuringTheCleanupKeepsTheSavedBehaviorForARefusal() async {
         let transport = FakeProfileSettingsTransport()

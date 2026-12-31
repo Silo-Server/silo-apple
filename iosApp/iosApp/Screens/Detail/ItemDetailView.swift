@@ -786,6 +786,10 @@ private struct ItemDetailPhoneContent: View {
             if viewModel.detail?.isAudiobook == false { DirectConnections.shared.noteDetailOpened() }
             reseedSubtitleOverride()
         }
+        .onChange(of: viewModel.detail?.effectiveSubtitleFallbackLanguage) {
+            // `/watch` can bring a fallback language the cached detail lacked.
+            seedSubtitleOverrideIfNeeded()
+        }
         .onAppear {
             #if DEBUG
             DetailLoadTrace.mark(.pageAppear)
