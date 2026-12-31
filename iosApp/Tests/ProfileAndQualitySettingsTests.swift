@@ -1255,7 +1255,7 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         XCTAssertEqual(editor.subtitleMode, "auto", "closing the list leaves the mode as it was")
         XCTAssertTrue(transport.writes().isEmpty)
 
-        // Without a language every mode gets the note, and keeps its settings.
+        // A profile already without one keeps its settings, whatever the mode.
         for mode in ["off", "auto", "always"] {
             transport.effective = Self.subtitleRows(language: .null, mode: mode)
             await editor.load()
@@ -1269,6 +1269,43 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         XCTAssertFalse(asksWithLanguage)
         XCTAssertEqual(transport.writes().map(\.key), [.playbackSubtitleMode])
         XCTAssertFalse(editor.lacksSubtitleLanguage)
+    }
+
+    /// The note goes with the mode shown, without leaving the page.
+    func testTheLanguageNoteShowsInAutoAndAlwaysOnOnly() async throws {
+        try XCTSkipIf(PlayerSettings.shared.subtitleMatchesSystemAppearance, "System captions hide the note.")
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "always")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        let viewModel = SettingsViewModel(prefs: editor)
+        XCTAssertNil(viewModel.subtitleLanguageNote, "nothing is known yet")
+        await editor.load()
+        XCTAssertNotNil(viewModel.subtitleLanguageNote)
+        await editor.setSubtitleMode("off")
+        XCTAssertNil(viewModel.subtitleLanguageNote)
+        await editor.setSubtitleMode("auto")
+        XCTAssertNotNil(viewModel.subtitleLanguageNote)
+
+        transport.effective = Self.subtitleRows(language: .string("nl"), mode: "auto")
+        await editor.load()
+        XCTAssertNil(viewModel.subtitleLanguageNote)
+    }
+
+    /// Closing the list that Always on opened leaves Off as it was.
+    func testAlwaysOnAsksForALanguageFromOffToo() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "off")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        await editor.load()
+        let asks = await editor.chooseSubtitleMode(.always)
+        XCTAssertTrue(asks)
+        XCTAssertEqual(editor.subtitleMode, "off")
+        XCTAssertTrue(transport.writes().isEmpty)
+
+        transport.effective = Self.subtitleRows(language: .string("nl"), mode: "always")
+        await editor.setAlwaysOn(language: "nl")
+        XCTAssertEqual(transport.alwaysOnLanguages(), ["nl"])
+        XCTAssertEqual(editor.subtitleMode, "always")
     }
 
     /// Settings loads again with a device language over a profile without one.

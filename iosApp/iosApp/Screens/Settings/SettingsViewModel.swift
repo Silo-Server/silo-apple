@@ -344,10 +344,12 @@ final class SettingsViewModel {
         )
     }
 
-    /// Asks for a subtitle language while none applies. Use Device Settings
-    /// picks its own languages.
+    /// Asks for a subtitle language while none applies. Off needs none, and Use
+    /// Device Settings picks its own languages.
     var subtitleLanguageNote: LocalizedStringResource? {
-        prefs.lacksSubtitleLanguage && !subtitleMatchesSystemAppearance ? .settingsSubtitlesChooseLanguageNote : nil
+        guard prefs.lacksSubtitleLanguage, prefs.subtitleMode != SubtitleMode.off.rawValue,
+              !subtitleMatchesSystemAppearance else { return nil }
+        return .settingsSubtitlesChooseLanguageNote
     }
 
     var subtitleLanguageOptions: [PlaybackLanguageOption] {

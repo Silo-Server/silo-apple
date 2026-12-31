@@ -76,8 +76,11 @@ final class TVSubtitleLanguageFocusTests: XCTestCase {
         XCTAssertEqual(prefs.subtitleMode, "off")
         XCTAssertNil(page.request)
 
+        // Off takes the note above the row away and Auto brings it back. The
+        // row moves with it and keeps focus.
         serve(.null, "auto")
         try await pressBehavior(showing: .optionsOff, in: root.view)
+        XCTAssertEqual(page.focus, .subtitleBehavior)
 
         // Choose a language.
         try await pressBehavior(showing: .optionsAuto, in: root.view)
