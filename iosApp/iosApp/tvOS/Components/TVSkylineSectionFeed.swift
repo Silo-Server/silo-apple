@@ -208,7 +208,8 @@ struct TVSkylineSectionFeed: View {
                 marqueeModel.setBackdropDeferred(phase != .idle)
             }
             .modifier(TVMenuEntryScroll(
-                request: lastAppliedRequest, isTopMenuFocused: isTopMenuFocused, heldRow: heldRow, onReady: claimEntryFocus
+                request: lastAppliedRequest, isTopMenuFocused: isTopMenuFocused, holdsRows: true, heldRow: heldRow,
+                onReady: claimEntryFocus
             ))
             .frame(width: proxy.size.width, height: visibleBandHeight, alignment: .topLeading)
             .clipped()
@@ -304,12 +305,16 @@ struct TVSkylineSectionFeed: View {
         marqueeModel.libraryId ?? section.libraryId
     }
 
-    /// Decode the leading cards of the rows below one that came into view,
+    /// Decode the leading cards of the row below one that came into view,
     /// so a Down press reveals painted artwork rather than thumbhashes, and
-    /// draw their badges so mounting the row takes less of a frame.
+    /// draw their badges so mounting the row takes less of a frame. The row
+    /// under the focused one is partly in view, so two are always ready. More
+    /// would push out what is on screen above them.
     private func warmRows(after index: Int) -> [CardArtwork] {
-        let next = sections.dropFirst(index + 1).prefix(ArtworkLookahead.rowsAhead)
-        let titles = ArtworkLookahead.warmRows(next, items: \.items) { section, item in
+        let next = sections.dropFirst(index + 1).prefix(1)
+        let titles = ArtworkLookahead.warmRows(next, items: { section in
+            Array(section.items.prefix(ArtworkLookahead.cardsAhead(in: SectionRow.layout(for: section))))
+        }) { section, item in
             let layout = SectionRow.layout(for: section)
             return MediaRow.cardArtwork(
                 for: item,
@@ -398,7 +403,21 @@ struct TVSkylineSectionFeed: View {
             hasJustEntered: enteredAt.map { Date.now.timeIntervalSince($0) < TVFeedRowChange.entryLimit } == true
         ) {
         case .none: break
-        case .enterAgain: claimEntryFocus(lastAppliedRequest)
+        case .showTop:
+            // The next change is measured from the row that is on top now.
+            focusedRowSectionId = newIds.first
+            heldRow = TVHeldRow(id: nil)
+        case .enterAgain:
+            let top = TVHeldRow(id: nil)
+            heldRow = top
+            claimEntryFocus(lastAppliedRequest)
+            // tvOS 27 can still scroll one row down after focus has landed.
+            // A change that came in since then has its own place to hold.
+            let first = newIds.first
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                guard heldRow == top, focusedRowSectionId == first else { return }
+                heldRow = TVHeldRow(id: nil)
+            }
         case .hold(let row): heldRow = TVHeldRow(id: row)
         }
     }
@@ -577,6 +596,10 @@ struct TVSkylineSectionFeed: View {
 /// What happens to the row with focus when rows come or go around it.
 enum TVFeedRowChange: Equatable {
     case none
+    /// The menu has focus, and a row came in above the first one or the first
+    /// one went. The page stays at its top. Left alone, the scroll view would
+    /// keep the old first row in view and a new one out of it.
+    case showTop
     /// Focus goes to the first card.
     case enterAgain
     /// This row stays at the top of the band.
@@ -592,7 +615,7 @@ enum TVFeedRowChange: Equatable {
         }
         guard let now = new.firstIndex(of: focused) else {
             // The first row is gone, and focus with it. The next one is first.
-            self = before == 0 && !menuHasFocus && !new.isEmpty ? .enterAgain : .none
+            self = before > 0 || new.isEmpty ? .none : menuHasFocus ? .showTop : .enterAgain
             return
         }
         if before == now {
@@ -600,8 +623,7 @@ enum TVFeedRowChange: Equatable {
         } else if before > 0 {
             self = .hold(focused)
         } else if menuHasFocus {
-            // The page is at its top, and shows the new row there.
-            self = .none
+            self = .showTop
         } else {
             self = hasJustEntered ? .enterAgain : .hold(focused)
         }

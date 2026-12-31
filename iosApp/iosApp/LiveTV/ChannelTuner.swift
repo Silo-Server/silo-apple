@@ -13,11 +13,37 @@ struct LiveTVOnAir: Equatable, Sendable {
     let receivedAt: Date
     /// Server time minus this device's clock at that moment.
     let clockOffset: TimeInterval
+    /// The version that plays, once chosen.
+    var playing: Version?
 
-    /// Seconds into the file where the channel is at `now` on this device's
-    /// clock: the tuned position plus the time since the answer arrived.
+    struct Version: Equatable {
+        let fileId: Int
+        /// 0 when unknown.
+        let length: Double
+        /// How much further into it the channel is than into the tuned file.
+        let offset: Double
+    }
+
+    /// Seconds into the playing version where the channel is at `now` on this
+    /// device's clock: the tuned position plus the time since the answer
+    /// arrived.
     func livePosition(at now: Date) -> Double {
+        max(0, scheduledPosition(at: now) + (playing?.offset ?? 0))
+    }
+
+    private func scheduledPosition(at now: Date) -> Double {
         startPositionSeconds + max(0, now.timeIntervalSince(receivedAt))
+    }
+
+    /// `version` plays now. Every version ends with the slot, as the server
+    /// starts them, so one of another length is at another position. A shorter
+    /// one that isn't due yet starts at once, and stays that far ahead.
+    mutating func play(_ version: FileVersion, of versions: [FileVersion], at now: Date) {
+        guard version.fileId != playing?.fileId else { return }
+        let from = playing?.length ?? versions.first { $0.fileId == fileId }?.duration ?? 0
+        let to = version.duration ?? 0
+        let offset = (playing?.offset ?? 0) + (from > 0 && to > 0 ? to - from : 0)
+        playing = Version(fileId: version.fileId, length: to, offset: max(offset, -scheduledPosition(at: now)))
     }
 
     /// When the tuned slot is over, on this device's clock.
@@ -108,9 +134,10 @@ final class ChannelTuner {
     // Schedule events that arrive within this long are answered by one tune.
     static let eventSettle: TimeInterval = 1.5
     // A file that ends this close to the end of its slot is the ordinary case
-    // of a slot as long as its file: the picture holds its last frame until
-    // the next program, instead of a "nothing playing" card for a moment.
-    static let betweenGrace: TimeInterval = 3
+    // of a slot as long as its file, or of a version a little shorter:
+    // the picture holds its last frame until the next program, instead of a
+    // "nothing playing" card for a moment.
+    static let betweenGrace = DetailVersionSelection.slotLengthToleranceSeconds + slotEndSlack
 
     /// The play the tuner last handed to the player.
     private struct Broadcast {

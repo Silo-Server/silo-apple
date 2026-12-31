@@ -170,6 +170,23 @@ final class LiveChannelPlayerTests: XCTestCase {
     }
     #endif
 
+    /// The channel's logo stays off during credits, which offer no skip: that
+    /// would jump ahead of the channel.
+    func testAChannelKnowsItsFilesCreditsAndOffersNoSkip() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let version = try decoder.decode(FileVersion.self, from: Data(
+            #"{"file_id": 42, "credits": {"start": 90, "end": 120}}"#.utf8
+        ))
+        for isChannel in [true, false] {
+            let player = try player(isChannel: isChannel)
+            defer { player.cleanup() }
+            player.adoptReplannedVersion(version)
+            XCTAssertEqual(player.fileMarkers.occurrences.map(\.range), [TimeRange(start: 90, end: 120)])
+            XCTAssertEqual(player.markerTimeline.occurrences.isEmpty, isChannel)
+        }
+    }
+
     // MARK: Support
 
     private func player(isChannel: Bool = true) throws -> PlayerViewModel {
@@ -272,7 +289,7 @@ final class LiveChannelPlayerTests: XCTestCase {
 /// change of picture mode the player asks for: true to one of the stream's,
 /// false back to the TV's own.
 @MainActor
-private final class StandInTV {
+final class StandInTV {
     var requests: [Bool] = []
     private var criteria: AVDisplayCriteria?
     private var originals: [(Method, IMP)] = []

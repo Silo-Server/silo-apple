@@ -50,6 +50,16 @@ extension PlayerTimedPill {
     }
 }
 
+/// Where the viewer was before a long jump, and how long the way back is offered.
+struct TVReturnOffer: PlayerTimedPill, Equatable {
+    let position: Double
+    /// The place is one in this file. Another edition has its own times.
+    let fileId: Int?
+    let total: TimeInterval
+    let deadline: Date?
+    var remaining: TimeInterval { total }
+}
+
 extension IntroSkipPrompt.Pill: PlayerTimedPill {}
 extension BufferingQualityController.Pill: PlayerTimedPill {}
 

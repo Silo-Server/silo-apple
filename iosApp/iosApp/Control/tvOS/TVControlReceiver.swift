@@ -903,7 +903,7 @@ final class TVControlReceiver {
             stopRemotePlayback(preserveTransition: true)
         }
         // A live stream has no registered library model. Its grant still
-        // belongs to the outgoing profile, including while it is docked.
+        // belongs to the outgoing profile.
         let stream = LiveTVStore.shared.stream
         await stream.stopBeforeSwitch {}
         // Also covers a stop an earlier, replaced handoff started.

@@ -15,6 +15,12 @@ struct LiveTVCapabilities: Decodable, Equatable, Sendable {
     /// Whether a heartbeat may carry ``LiveTVStalls``. A server without this
     /// refuses the members, and a refused heartbeat costs the session.
     var liveStallReports: Bool? = nil
+    /// Whether a start may declare HEVC and HDR (``LiveTVHEVC``). A server
+    /// without this refuses the members.
+    var liveHevc: Bool? = nil
+    /// Whether a start may ask for the channel's own stream (``LiveTVDirect``).
+    /// A server without this refuses the member.
+    var liveDirect: Bool? = nil
     /// The administrator's extra buffer for whoever has not chosen one. A
     /// server without this has no such setting.
     var liveBufferDefaultSeconds: Int? = nil
@@ -31,6 +37,8 @@ struct LiveTVChannel: Decodable, Hashable, Identifiable, Sendable {
     let name: String
     var mode: String?
     var logoTone: String?
+    /// The group a live channel's source puts it in. Absent on scheduled channels.
+    var group: String?
     var isLive: Bool { mode == "live" }
     // Mac only has the scheduled library player.
     var supportsPlayback: Bool {
@@ -55,6 +63,10 @@ struct LiveTVChannel: Decodable, Hashable, Identifiable, Sendable {
     /// and never stored. A root-relative path (a server that serves its own
     /// artwork) is resolved against the server while decoding.
     @ArtworkURL var logoUrl: String? = nil
+    /// How to draw ``onScreenLogoUrl`` over a scheduled channel's picture.
+    /// Nil when there is none to draw, or it asks for what this app does not know.
+    var onScreenLogo: LiveTVOnScreenLogo?
+    @ArtworkURL var onScreenLogoUrl: String? = nil
     /// Why nobody can play the channel now, while the server says so. A
     /// reason this app does not know still means it cannot be played.
     var unplayable: String?
@@ -63,7 +75,8 @@ struct LiveTVChannel: Decodable, Hashable, Identifiable, Sendable {
     var matched: LiveTVSearchMatch?
 
     enum CodingKeys: String, CodingKey {
-        case id, number, name, callsign, contentRating, favorite, listed, color, logoUrl, mode, logoTone, unplayable, matched
+        case id, number, name, callsign, contentRating, favorite, listed, color, logoUrl, mode, logoTone, unplayable, matched, group
+        case onScreenLogo, onScreenLogoUrl
     }
 
     init(
@@ -89,12 +102,15 @@ struct LiveTVChannel: Decodable, Hashable, Identifiable, Sendable {
         name = try container.decode(String.self, forKey: .name)
         mode = try container.decodeIfPresent(String.self, forKey: .mode)
         logoTone = try container.decodeIfPresent(String.self, forKey: .logoTone)
+        group = try container.decodeIfPresent(String.self, forKey: .group)
         callsign = try container.decodeIfPresent(String.self, forKey: .callsign)
         contentRating = try container.decodeIfPresent(String.self, forKey: .contentRating)
         favorite = try container.decodeIfPresent(Bool.self, forKey: .favorite) ?? false
         listed = try container.decodeIfPresent(Bool.self, forKey: .listed) ?? true
         color = try container.decodeIfPresent(String.self, forKey: .color)
         _logoUrl = try container.decode(ArtworkURL.self, forKey: .logoUrl)
+        onScreenLogo = try? container.decodeIfPresent(LiveTVOnScreenLogo.self, forKey: .onScreenLogo)
+        _onScreenLogoUrl = try container.decode(ArtworkURL.self, forKey: .onScreenLogoUrl)
         unplayable = try container.decodeIfPresent(String.self, forKey: .unplayable)
         matched = try container.decodeIfPresent(LiveTVSearchMatch.self, forKey: .matched)
     }
@@ -158,6 +174,8 @@ struct LiveTVProgram: Decodable, Hashable, Identifiable, Sendable {
     var isPremiere: Bool? = nil
     var year: Int?
     var categories: [String]?
+    /// What the program is, as the server names it. Read through ``programKind``.
+    var kind: String? = nil
     var description: String?
     @ArtworkURL var imageUrl: String? = nil
     /// The catalog item the slot plays. Carried by a program read, by on-now
@@ -182,6 +200,18 @@ struct LiveTVProgram: Decodable, Hashable, Identifiable, Sendable {
         let mark = mark(at: now)
         return mark == .live ? nil : mark
     }
+}
+
+/// What a program is, for coloring the guide, naming the type and filtering.
+/// A kind this app does not know reads as none.
+enum LiveTVProgramKind: String, CaseIterable, Identifiable, Sendable {
+    case movie, series, sports, news, kids, music, documentary, shopping
+
+    var id: Self { self }
+}
+
+extension LiveTVProgram {
+    var programKind: LiveTVProgramKind? { kind.flatMap(LiveTVProgramKind.init(rawValue:)) }
 }
 
 /// The word beside a program's title.

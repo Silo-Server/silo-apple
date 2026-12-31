@@ -14,7 +14,8 @@ struct WatchPartyInviteView: View {
             #if os(tvOS)
             WatchPartyBackdrop(url: session.selectedItem?.backdropUrl,
                                thumbhash: session.selectedItem?.backdropThumbhash,
-                               hidesStill: session.selectedItem?.hidesBackdrop(with: EpisodeSpoilerPreferences.shared.settings) ?? false)
+                               hidesStill: session.selectedItem?.hidesBackdrop(with: EpisodeSpoilerPreferences.shared.settings) ?? false,
+                               fallbackUrl: session.selectedItem?.standInBackdropUrl)
                 .ignoresSafeArea()
             tvLayout
             #else

@@ -17,8 +17,7 @@ final class SettingsViewModel {
     var activeProfile: UserProfile?
 
     /// Active server URL. Reads through the registry so a server switch
-    /// reflects here without a reload. Used by the account-card subtitle
-    /// to derive a short host label.
+    /// reflects here without a reload.
     var serverUrl: String { ServerRegistry.shared.activeServerUrl }
 
     /// Friendly label for the active server, shown in the Settings
@@ -182,6 +181,24 @@ final class SettingsViewModel {
     var skipRecaps: Bool {
         get { PlayerSettings.shared.autoSkipRecap }
         set { PlayerSettings.shared.setAutoSkipRecap(newValue) }
+    }
+
+    var showsChannelLogos: Bool {
+        get { playerSettings.showsChannelLogos }
+        set { playerSettings.setShowsChannelLogos(newValue) }
+    }
+
+    /// The picker tag: the percentage, 0 for Off.
+    var channelLogoHDRBrightnessTag: String {
+        get { String(playerSettings.channelLogoHDRBrightness) }
+        set {
+            guard let percent = Int(newValue) else { return }
+            playerSettings.channelLogoHDRBrightness = percent
+        }
+    }
+
+    static func channelLogoHDRBrightnessLabel(_ percent: Int) -> LocalizedStringResource {
+        percent == 0 ? .settingsOff : .verbatim(LocaleFormat.percent(percent))
     }
 
     var skipCredits: Bool {
@@ -382,15 +399,15 @@ final class SettingsViewModel {
     }
 
     /// Account card subtitle: the username when the title is not already
-    /// showing it, and the server host.
+    /// showing it, and the server.
     var accountSubtitleLine: String {
-        let host = serverHost
+        let server = accountServerName
         let username = userInfo?.username
-        switch (username, host) {
-        case let (user?, host?) where !user.isEmpty && user != displayName:
-            return "\(user) · \(host)"
-        case let (_, host?):
-            return host
+        switch (username, server) {
+        case let (user?, server?) where !user.isEmpty && user != displayName:
+            return "\(user) · \(server)"
+        case let (_, server?):
+            return server
         case let (user?, _) where !user.isEmpty && user != displayName:
             return user
         default:
@@ -398,8 +415,11 @@ final class SettingsViewModel {
         }
     }
 
-    private var serverHost: String? {
-        guard let url = URL(string: serverUrl), let host = url.host else {
+    /// The server's name, as on the other screens. Without one, its host: the
+    /// full address `serverDisplayName` falls back to is too long for the card.
+    private var accountServerName: String? {
+        if let name = ServerRegistry.shared.activeServer?.fetchedName, !name.isEmpty { return name }
+        guard let host = URL(string: serverUrl)?.host else {
             return serverUrl.isEmpty ? nil : serverUrl
         }
         return host
@@ -952,6 +972,7 @@ final class SettingsViewModel {
         case .cellularQuality: return cellularQualityPresetId ?? Self.customQualityTag
         case .bufferingQualityMode: return bufferingQualityMode.wireValue
         case .liveBuffer: return String(PlayerSettings.shared.liveBufferSeconds)
+        case .channelLogos: return showsChannelLogos ? Self.onTag : Self.offTag
         case .audioLanguage: return audioLanguageChoiceID
         case .introSkipMode: return introSkipMode.wireValue
         case .autoSkipRecap: return skipRecaps ? Self.onTag : Self.offTag
@@ -993,6 +1014,8 @@ final class SettingsViewModel {
         case .liveBuffer:
             guard let seconds = Int(tag) else { return }
             PlayerSettings.shared.setLiveBufferSeconds(seconds)
+        case .channelLogos:
+            showsChannelLogos = tag == Self.onTag
         case .audioLanguage:
             // "Original language" is stored as the contract's sentinel, not
             // as null: a null device row is also "Original language" from

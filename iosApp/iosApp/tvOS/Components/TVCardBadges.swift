@@ -16,30 +16,15 @@ import SwiftUI
 final class TVCardBadges {
     static let shared = TVCardBadges()
 
-    /// Everything a badge layer is drawn from.
+    /// Everything a badge layer is drawn from. Cards with the same badges
+    /// share one image.
     struct Key: Hashable {
-        let data: OverlayData?
-        let played: Bool
-        let episodesLeft: Int?
-        let prefs: CardOverlayPrefs
-        let variant: CardOverlays.Variant
-        let hasProgressBar: Bool
+        let contents: CardBadgeLayers.Contents
         let width: CGFloat
         let height: CGFloat
         let posterSize: CardPosterSize
         let scale: CGFloat
         let locale: Locale
-
-        @MainActor var overlays: CardOverlays {
-            CardOverlays(
-                data: data,
-                played: played,
-                episodesLeft: episodesLeft,
-                prefs: prefs,
-                variant: variant,
-                hasProgressBar: hasProgressBar
-            )
-        }
     }
 
     private final class CacheKey: NSObject {
@@ -68,7 +53,7 @@ final class TVCardBadges {
     /// Draws the layers that aren't ready yet, in order, between frames.
     func prepare(_ keys: [Key]) {
         guard !UIAccessibility.isBoldTextEnabled else { return }
-        for key in keys where !waiting.contains(key) && image(for: key) == nil && !key.overlays.isEmpty {
+        for key in keys where !waiting.contains(key) && image(for: key) == nil && !key.contents.isEmpty {
             waiting.append(key)
         }
         waiting.removeFirst(max(0, waiting.count - Self.waitingLimit))
@@ -96,12 +81,13 @@ final class TVCardBadges {
         let posterSize = UICustomizationPreferences.shared.cardPresentation.posterSize
         prepare(items.map { item in
             Key(
-                data: store.enabled ? OverlayData.from(item) : nil,
-                played: item.userState?.played == true,
-                episodesLeft: layout == .thumbnail ? nil : item.userState?.episodesLeft,
-                prefs: store.prefs,
-                variant: layout == .thumbnail ? .wide : .poster,
-                hasProgressBar: false,
+                contents: CardOverlays(
+                    data: store.enabled ? OverlayData.from(item) : nil,
+                    played: item.userState?.played == true,
+                    episodesLeft: layout == .thumbnail ? nil : item.userState?.episodesLeft,
+                    prefs: store.prefs,
+                    variant: layout == .thumbnail ? .wide : .poster
+                ).contents,
                 width: size.width,
                 height: size.height,
                 posterSize: posterSize,
@@ -118,7 +104,7 @@ final class TVCardBadges {
         guard key.posterSize == UICustomizationPreferences.shared.cardPresentation.posterSize,
               key.locale == AppLanguagePreferences.shared.locale else { return }
         let renderer = ImageRenderer(
-            content: key.overlays.layers
+            content: CardBadgeLayers(contents: key.contents)
                 .frame(width: key.width, height: key.height)
                 .environment(\.locale, key.locale)
         )
@@ -134,7 +120,7 @@ final class TVCardBadges {
 /// They're flattened, so a frame costs the same either way, and the work of
 /// laying them out is already done.
 struct TVCardBadgeLayer: View {
-    let overlays: CardOverlays
+    let contents: CardBadgeLayers.Contents
     let size: CGSize
 
     @Environment(\.locale) private var locale
@@ -142,12 +128,7 @@ struct TVCardBadgeLayer: View {
 
     var body: some View {
         let key = TVCardBadges.Key(
-            data: overlays.data,
-            played: overlays.played,
-            episodesLeft: overlays.episodesLeft,
-            prefs: overlays.prefs,
-            variant: overlays.variant,
-            hasProgressBar: overlays.hasProgressBar,
+            contents: contents,
             width: size.width,
             height: size.height,
             posterSize: UICustomizationPreferences.shared.cardPresentation.posterSize,
@@ -157,7 +138,7 @@ struct TVCardBadgeLayer: View {
         if let image = TVCardBadges.shared.image(for: key) {
             Image(uiImage: image)
         } else {
-            overlays.layers
+            CardBadgeLayers(contents: contents)
                 // As separate layers, each badge's shadow is another offscreen
                 // pass in every frame, for every card on screen.
                 .drawingGroup()

@@ -32,9 +32,11 @@ struct LiveTVFormat: Equatable {
         locale.language.characterDirection == .rightToLeft ? "\u{200F}\(range)" : range
     }
 
-    /// "Up next · 9:00 PM · Title". A line may break after a dot, not before it.
-    func upNext(_ next: LiveTVOnNowCard.UpNext) -> String {
-        AppLanguage.string(.tvOnNowNext(zonedTime(next.start), AppLanguage.isolated(next.title)), locale: locale)
+    /// "Up next · 9:00 PM · Title", with the day when `now` is given and it is
+    /// not today. A line may break after a dot, not before it.
+    func upNext(_ next: LiveTVOnNowCard.UpNext, now: Date? = nil) -> String {
+        let time = now.map { start(of: next, now: $0) } ?? zonedTime(next.start)
+        return AppLanguage.string(.tvOnNowNext(time, AppLanguage.isolated(next.title)), locale: locale)
             .replacingOccurrences(of: " ·", with: "\u{00A0}·")
     }
 
@@ -146,6 +148,7 @@ struct LiveTVFormat: Equatable {
             ? AppLanguage.string(.tvGuideNoListings, locale: locale)
             : AppLanguage.isolated([
                 program.title,
+                program.programKind.map { AppLanguage.string($0.name, locale: locale) },
                 program.mark(onNow: isOnNow).map { AppLanguage.string($0.name, locale: locale) },
                 episodeLine(program),
             ].compactMap { $0 }.joined(separator: ", "))
@@ -177,6 +180,52 @@ extension LiveTVGuideBlock {
     /// of a run of short programs.
     var shownRange: (start: Date, end: Date) {
         shortProgramCount > 0 ? (start, end) : (shownStart, shownEnd)
+    }
+}
+
+extension LiveTVProgramKind {
+    var name: LocalizedStringResource {
+        switch self {
+        case .movie: .webTvKindMovie
+        case .series: .webTvKindSeries
+        case .sports: .webTvKindSports
+        case .news: .webTvKindNews
+        case .kids: .webTvKindKids
+        case .music: .webTvKindMusic
+        case .documentary: .webTvKindDocumentary
+        case .shopping: .webTvKindShopping
+        }
+    }
+}
+
+extension LiveTVGuideColor {
+    var name: LocalizedStringResource {
+        switch self {
+        case .type: .webTvGuideColorByType
+        case .channel: .webTvGuideColorByChannel
+        case .none: .webTvGuideColorByNone
+        }
+    }
+}
+
+/// A kind's color beside its name.
+struct LiveTVKindLabel: View {
+    let kind: LiveTVProgramKind
+
+    #if os(tvOS)
+    private let swatch: CGFloat = 18
+    #else
+    private let swatch: CGFloat = 10
+    #endif
+
+    var body: some View {
+        HStack(spacing: swatch * 0.6) {
+            RoundedRectangle(cornerRadius: swatch * 0.3, style: .continuous)
+                .fill(kind.color.accent)
+                .frame(width: swatch, height: swatch)
+                .accessibilityHidden(true)
+            Text(kind.name)
+        }
     }
 }
 
@@ -258,6 +307,14 @@ extension LiveTVStore {
     /// The guide's format for the language on screen.
     func format(locale: Locale) -> LiveTVFormat {
         LiveTVFormat(zone: displayTimeZone, locale: locale)
+    }
+
+    /// What a channel without a picture waits for: nil when `phase` waits for
+    /// no program, or the schedule here doesn't name the next one.
+    func awaited(on channelId: String, in phase: LiveChannelSession.Phase, locale: Locale) -> LiveTVOnNowCard.UpNext? {
+        guard phase.waitsForNextProgram, let next = nowAndNext(for: channelId).next,
+              let title = next.gridTitle(locale: locale) else { return nil }
+        return .init(start: next.shownRange.start, title: title)
     }
 }
 
@@ -358,6 +415,41 @@ struct LiveTVSearchField: View {
                         .accessibilityHidden(true)
                 }
             }
+    }
+}
+#endif
+
+#if !os(macOS)
+/// What the program is, under its title in the player. The guide on a phone
+/// has no room for New and Live.
+struct LiveTVPlayerFacts: View {
+    let program: LiveTVProgram
+    let now: Date
+
+    /// "Live" alone is the player's word for being at the live point.
+    private var mark: LocalizedStringResource? {
+        guard let mark = program.mark(at: now) else { return nil }
+        return mark == .live ? .tvProgramLiveBroadcast : mark.name
+    }
+
+    var body: some View {
+        if program.programKind != nil || mark != nil {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { facts }
+                VStack(alignment: .leading, spacing: 4) { facts }
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.white.opacity(0.84))
+        }
+    }
+
+    @ViewBuilder private var facts: some View {
+        if let kind = program.programKind { LiveTVKindLabel(kind: kind) }
+        if let mark {
+            Text(mark)
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+        }
     }
 }
 #endif

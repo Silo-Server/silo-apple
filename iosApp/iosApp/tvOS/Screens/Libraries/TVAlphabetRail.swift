@@ -9,10 +9,8 @@ struct TVAlphabetRail: View {
     let availableLetters: [String]?
     let onSelect: (String?) -> Void
 
-    /// Tracks which letter (if any) currently has focus. `nil` means
-    /// focus is outside the rail — in that state the rail collapses to
-    /// a slim edge peek so the grid can breathe. Focus moving into any
-    /// letter flips this non-nil and the rail expands.
+    // Keep the buttons in the focus graph even when the native scroll
+    // index owns this edge. Only their ink disappears.
     @FocusState private var focusedLetter: String?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -27,12 +25,6 @@ struct TVAlphabetRail: View {
     }()
 
     var body: some View {
-        // `GeometryReader` hands the ScrollView's full height down to
-        // the inner VStack, which forces `minHeight` to the container
-        // size so the `alignment: .center` actually has room to push
-        // the letters to the vertical middle. When expanded the
-        // letters overflow this minimum and the ScrollView takes over
-        // naturally; when collapsed everything fits and centers cleanly.
         GeometryReader { proxy in
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 4) {
@@ -56,10 +48,8 @@ struct TVAlphabetRail: View {
                 )
             }
         }
-        .frame(width: isExpanded ? 96 : 18)
+        .frame(width: SiloTheme.safePadding)
         .frame(maxHeight: .infinity)
-        // Reduce Motion snaps the collapse/expand instead of sliding the
-        // rail width (§4.2 acceptance: no drift animations).
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isExpanded)
         .focusSection()
     }
@@ -96,22 +86,10 @@ private struct LetterButton: View {
     var body: some View {
         Button(action: action) {
             label
-                // Monospaced per §6.4 ("mono 15"): SF Mono at the spec size
-                // when expanded, a slim mono peek when collapsed. Mono keeps
-                // every letter the same advance width so the column reads as
-                // an even rail rather than a ragged proportional list.
-                .font(.system(
-                    size: isExpanded ? SiloTheme.Skyline.alphabetRailLetterSize : 10,
-                    weight: .semibold,
-                    design: .monospaced
-                ))
-                .frame(
-                    width: isExpanded ? 38 : 10,
-                    height: isExpanded ? 38 : 10
-                )
-                .opacity(isExpanded ? 1 : 0.35)
+                .font(.system(size: SiloTheme.Skyline.alphabetRailLetterSize, weight: .semibold, design: .monospaced))
+                .frame(width: 52, height: 30)
         }
-        .buttonStyle(LetterButtonStyle(isSelected: isSelected))
+        .buttonStyle(LetterButtonStyle(isSelected: isSelected, isExpanded: isExpanded))
     }
 
     /// "#" and A–Z are the server's `name_prefix` values, shown as is.
@@ -122,9 +100,11 @@ private struct LetterButton: View {
 
 private struct LetterButtonStyle: ButtonStyle {
     let isSelected: Bool
+    let isExpanded: Bool
 
     func makeBody(configuration: Configuration) -> some View {
         LetterButtonBody(configuration: configuration, isSelected: isSelected)
+            .opacity(isExpanded ? 1 : 0)
     }
 }
 

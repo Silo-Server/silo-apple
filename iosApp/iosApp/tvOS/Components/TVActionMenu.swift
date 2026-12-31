@@ -61,6 +61,8 @@ final class TVActionMenuPresenter: NSObject, UIGestureRecognizerDelegate {
     /// True from the moment a menu closes until focus is back on the control
     /// that opened it, so a row can tell that landing from a new arrival.
     private(set) var isReturningFocus = false
+    /// True while a menu has focus for the control that opened it.
+    var holdsFocus: Bool { menu != nil || isReturningFocus }
 
     /// Opens a menu beside the focused control. Returns false, and calls
     /// nothing, when one is already open or the window can't present.
@@ -75,6 +77,38 @@ final class TVActionMenuPresenter: NSObject, UIGestureRecognizerDelegate {
         layoutDirection: LayoutDirection,
         onSelect: @escaping (TVActionPopoverItem) -> Void,
         onFocusReturned: @escaping () -> Void
+    ) -> Bool {
+        open(id: id, items: items, locale: locale, onSelect: onSelect, onFocusReturned: onFocusReturned) { menu in
+            TVActionMenuScreen(
+                menu: menu,
+                layoutDirection: layoutDirection,
+                onSelect: { [weak self] item in self?.close(id, then: { menu.onSelect(item) }) },
+                onClose: { [weak self] in self?.close(id) }
+            )
+        }
+    }
+
+    /// Opens a panel of the caller's own in the same way. It takes focus only
+    /// once `Menu.hasFocus` is true, and is closed with `close`.
+    func presentPanel(
+        id: UUID,
+        locale: Locale,
+        layoutDirection: LayoutDirection,
+        onFocusReturned: @escaping () -> Void,
+        @ViewBuilder panel: (Menu) -> some View
+    ) -> Bool {
+        open(id: id, items: [], locale: locale, onSelect: { _ in }, onFocusReturned: onFocusReturned) { menu in
+            panel(menu).environment(\.layoutDirection, layoutDirection)
+        }
+    }
+
+    private func open(
+        id: UUID,
+        items: [TVActionPopoverItem],
+        locale: Locale,
+        onSelect: @escaping (TVActionPopoverItem) -> Void,
+        onFocusReturned: @escaping () -> Void,
+        @ViewBuilder screen: (Menu) -> some View
     ) -> Bool {
         // The screen under an open menu can go away and take the menu along.
         if let controller, controller.viewIfLoaded?.window == nil {
@@ -91,13 +125,7 @@ final class TVActionMenuPresenter: NSObject, UIGestureRecognizerDelegate {
             id: id, anchor: anchor, items: items, onSelect: onSelect, onFocusReturned: onFocusReturned
         )
         let controller = TVOverlayHostingController(
-            rootView: TVActionMenuScreen(
-                menu: menu,
-                layoutDirection: layoutDirection,
-                onSelect: { [weak self] item in self?.close(id, then: { menu.onSelect(item) }) },
-                onClose: { [weak self] in self?.close(id) }
-            )
-            .environment(\.locale, locale)
+            rootView: screen(menu).environment(\.locale, locale)
         )
         controller.onClosed = { [weak self, weak controller] in
             guard let self, let controller, self.controller === controller, menu.hasFocus else { return }
@@ -127,7 +155,7 @@ final class TVActionMenuPresenter: NSObject, UIGestureRecognizerDelegate {
         let recognizer = UILongPressGestureRecognizer(target: self, action: #selector(selectChanged))
         recognizer.allowedPressTypes = [NSNumber(value: UIPress.PressType.select.rawValue)]
         // Shorter than the menu's own hold, so it is always tracking by then.
-        recognizer.minimumPressDuration = TVCardMenuModifier.holdDuration / 2
+        recognizer.minimumPressDuration = TVCardMenu.holdDuration / 2
         recognizer.cancelsTouchesInView = false
         recognizer.delegate = self
         window.addGestureRecognizer(recognizer)
@@ -337,9 +365,41 @@ extension View {
     }
 }
 
-private struct TVCardMenuModifier: ViewModifier {
+/// The long-press menu of a card, whatever the card is made of.
+@MainActor
+enum TVCardMenu {
     static let holdDuration: TimeInterval = 0.5
 
+    /// Opens beside the focused card. False when a menu is already open.
+    static func present(
+        _ actions: [TVCardMenuAction],
+        id: UUID,
+        locale: Locale,
+        layoutDirection: LayoutDirection,
+        onFocusReturned: @escaping () -> Void
+    ) -> Bool {
+        TVActionMenuPresenter.shared.present(
+            id: id,
+            items: actions.enumerated().map { index, action in
+                TVActionPopoverItem(
+                    id: String(index),
+                    title: action.title,
+                    systemImage: action.systemImage,
+                    isSelected: action.isSelected,
+                    isDestructive: action.isDestructive
+                )
+            },
+            locale: locale,
+            layoutDirection: layoutDirection,
+            onSelect: { item in
+                if let index = Int(item.id) { actions[index].action() }
+            },
+            onFocusReturned: onFocusReturned
+        )
+    }
+}
+
+private struct TVCardMenuModifier: ViewModifier {
     let reportedIsOpen: Binding<Bool>?
     let actions: () -> [TVCardMenuAction]
 
@@ -354,7 +414,7 @@ private struct TVCardMenuModifier: ViewModifier {
             // High priority, so letting go of Select after a hold doesn't
             // also click the button. `onLongPressGesture` never fires on a
             // tvOS button.
-            .highPriorityGesture(LongPressGesture(minimumDuration: Self.holdDuration).onEnded { _ in open() })
+            .highPriorityGesture(LongPressGesture(minimumDuration: TVCardMenu.holdDuration).onEnded { _ in open() })
             .onAppear { TVActionMenuPresenter.shared.watchSelect() }
             .accessibilityAction(named: Text(.detailMoreOptions), open)
             .onDisappear {
@@ -373,23 +433,8 @@ private struct TVCardMenuModifier: ViewModifier {
         guard !actions.isEmpty else { return }
         let id = UUID()
         menuId = id
-        setOpen(TVActionMenuPresenter.shared.present(
-            id: id,
-            items: actions.enumerated().map { index, action in
-                TVActionPopoverItem(
-                    id: String(index),
-                    title: action.title,
-                    systemImage: action.systemImage,
-                    isSelected: action.isSelected,
-                    isDestructive: action.isDestructive
-                )
-            },
-            locale: locale,
-            layoutDirection: layoutDirection,
-            onSelect: { item in
-                if let index = Int(item.id) { actions[index].action() }
-            },
-            onFocusReturned: { setOpen(false) }
+        setOpen(TVCardMenu.present(
+            actions, id: id, locale: locale, layoutDirection: layoutDirection, onFocusReturned: { setOpen(false) }
         ))
     }
 }

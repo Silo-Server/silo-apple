@@ -21,10 +21,22 @@ enum ArtworkLookahead {
     static let rowsAhead = 2
     #endif
 
-    /// Warms the cards after `index` in a row.
-    static func warmCards<Item>(after index: Int, in items: [Item], artwork: (Item) -> CardArtwork?) {
+    /// A screen of Apple TV holds half as many stills as posters, and each
+    /// takes a hero's decode.
+    static func cardsAhead(in layout: MediaRowLayout) -> Int {
+        #if os(tvOS)
+        layout == .thumbnail ? cardsAhead / 2 : cardsAhead
+        #else
+        cardsAhead
+        #endif
+    }
+
+    /// Warms the cards after `index` in a row, up to `limit`.
+    static func warmCards<Item>(
+        after index: Int, in items: [Item], limit: Int = cardsAhead, artwork: (Item) -> CardArtwork?
+    ) {
         guard index + 1 < items.count else { return }
-        let end = min(items.count, index + 1 + cardsAhead)
+        let end = min(items.count, index + 1 + limit)
         PosterImageCache.prefetchArtwork(items[(index + 1)..<end].compactMap(artwork))
     }
 

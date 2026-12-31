@@ -26,7 +26,8 @@ struct WatchPartyCountdownView: View {
                !item.hidesBackdrop(with: EpisodeSpoilerPreferences.shared.settings),
                let image = item.backdropUrl {
                 GeometryReader { frame in
-                    AsyncImageView(url: image, thumbhash: item.backdropThumbhash, contentMode: .fill, placeholderStyle: .clear)
+                    AsyncImageView(url: image, thumbhash: item.backdropThumbhash, contentMode: .fill, placeholderStyle: .clear,
+                                   fallbackUrl: item.standInBackdropUrl)
                         .frame(width: frame.size.width, height: frame.size.height)
                         .clipped()
                 }
