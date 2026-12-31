@@ -231,6 +231,27 @@ final class DetailVersionSelectionTests: XCTestCase {
         ), 2)
     }
 
+    /// The page seeds the track the player restores: a title the server made
+    /// from the codec doesn't stand for another language's track.
+    func testASavedUntitledTrackSeedsTheUntaggedTrack() {
+        let version = decodedVersions("""
+        [
+          {
+            "file_id": 1,
+            "subtitle_tracks": [
+              { "index": 2, "codec": "subrip", "language": "kor", "title": "SUBRIP" },
+              { "index": 3, "codec": "subrip", "title": "SUBRIP" }
+            ]
+          }
+        ]
+        """)[0]
+        XCTAssertEqual(DetailPlaybackFormatting.launchPreferredSubtitleIndex(
+            version: version,
+            signature: SubtitleTrackSignature(source: "embedded", codec: "subrip", label: "SUBRIP"),
+            mode: SubtitleMode.always.rawValue, showForced: true, usesDeviceSettings: false
+        ), 3)
+    }
+
     /// The Auto preview names the track that launch then starts on: the
     /// forced track in the audio language, with the audio language resolved
     /// as the start request resolves it. The audio track here carries no

@@ -298,14 +298,16 @@ enum DetailPlaybackFormatting {
         if SubtitleMode(rawValue: mode ?? "") == .off {
             return showForced ? nil : -1
         }
+        guard let signature else { return nil }
         // The player's resolver never restores a track the server can't
-        // deliver, so the selector doesn't show one either.
-        if let signature,
-           let tracks = version?.subtitleTracks?.filter({ !$0.hasUnsupportedFormat }),
-           let match = bestSignatureMatch(signature, in: tracks) {
-            return match.selectionIndex
-        }
-        return nil
+        // deliver, so the selector doesn't show one either. In its order, so
+        // a tie goes to the same track.
+        let tracks = (version?.subtitleTracks ?? []).filter { !$0.hasUnsupportedFormat }
+        let ordered = tracks.filter { $0.external == true } + tracks.filter { $0.external != true }
+        let candidates = SubtitleTrackCandidates.playerTracks(from: ordered)
+        return SubtitleAutoResolver.savedTrack(signature, in: candidates)
+            .flatMap(candidates.firstIndex(of:))
+            .flatMap { ordered[$0].selectionIndex }
     }
 
     /// The subtitle selection once Auto's file has changed under the page.
@@ -430,56 +432,6 @@ enum DetailPlaybackFormatting {
             mode: mode,
             showForced: showForced
         )
-    }
-
-    /// Mirrors `SubtitleAutoResolver.bestSignatureMatch` scoring, applied
-    /// to the detail payload's `SubtitleTrack` metadata, so the selector
-    /// shows the same track the player would restore on its own.
-    private static func bestSignatureMatch(
-        _ sig: SubtitleTrackSignature,
-        in tracks: [SubtitleTrack]
-    ) -> SubtitleTrack? {
-        var best: (SubtitleTrack, Int)?
-        // Every row is a candidate, external ones included, exactly as the
-        // player's `SubtitleAutoResolver.bestSignatureMatch` scores them.
-        for track in tracks {
-            if let sigLang = sig.language, !sigLang.isEmpty,
-               let lang = track.language, !lang.isEmpty,
-               !SubtitleAutoResolver.languagesMatch(lang, sigLang) {
-                continue
-            }
-            var score = 0
-            var strongSignal = false
-            if let sigLang = sig.language, !sigLang.isEmpty,
-               let lang = track.language,
-               SubtitleAutoResolver.languagesMatch(lang, sigLang) {
-                score += 5
-                strongSignal = true
-            }
-            if sig.forced == (track.forced ?? false) {
-                score += 1
-            }
-            if sig.hearingImpaired == (track.hearingImpaired ?? false) {
-                score += 1
-            }
-            if let sigCodec = sig.codec, let codec = track.codec,
-               sigCodec.caseInsensitiveCompare(codec) == .orderedSame {
-                score += 1
-            }
-            if let sigLabel = sig.label, !sigLabel.isEmpty,
-               let title = track.title ?? track.embeddedTitle,
-               title.localizedCaseInsensitiveContains(sigLabel) {
-                score += 2
-                strongSignal = true
-            }
-            // Forced/HI/codec equality alone is meaningless (`false ==
-            // false` holds for nearly every track); require a language or
-            // label hit so a weak "match" can't override Auto.
-            if strongSignal, score > (best?.1 ?? 0) {
-                best = (track, score)
-            }
-        }
-        return best?.0
     }
 
     /// Preview the track the player's `SubtitleAutoResolver` would auto-select

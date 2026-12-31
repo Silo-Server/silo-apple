@@ -437,7 +437,7 @@ enum TrackSelectionPersistence {
     }
 
     /// Whether an untagged subtitle pick's title finds it on every version:
-    /// the start's resolver (`SubtitleAutoResolver.bestSignatureMatch`)
+    /// the start's resolver (`SubtitleAutoResolver.savedTrack`)
     /// identifies a track without a language only by a title containing the
     /// signature's label, so exactly one track may carry it, and that track
     /// must be untagged.

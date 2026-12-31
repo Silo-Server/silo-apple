@@ -524,6 +524,47 @@ final class SubtitleAutoResolverTests: XCTestCase {
         }
     }
 
+    /// The server titles an untitled track after its codec, so another
+    /// language's track can carry the saved title.
+    func testASavedTrackTitledAfterItsCodecIsNotAnotherLanguagesTrack() {
+        let korean = track(id: 1, lang: "ko", title: "SUBRIP")
+        let untagged = track(id: 2, lang: nil, title: "SUBRIP")
+        // Picked while streaming, and in a downloaded file.
+        for signature in [
+            SubtitleTrackSignature(source: "embedded", codec: "subrip", label: "SUBRIP"),
+            SubtitleTrackSignature(source: "embedded", codec: "srt", label: "Track 2 (srt)"),
+        ] {
+            func resolve(_ tracks: [PlayerTrack]) -> SubtitleAutoSelection {
+                SubtitleAutoResolver.resolve(inputs(
+                    preferredLanguage: nil, mode: .always, showForced: true, tracks: tracks, audioLanguage: "ko",
+                    signature: signature
+                ))
+            }
+            XCTAssertEqual(resolve([korean, untagged]), .select(untagged))
+            XCTAssertEqual(resolve([korean]), .disable)
+            XCTAssertTrue(SubtitleAutoResolver.savedPickApplies(signature, toPlayerTracks: [korean, untagged]))
+            XCTAssertFalse(SubtitleAutoResolver.savedPickApplies(signature, toPlayerTracks: [korean]))
+        }
+    }
+
+    /// A prepared download turns embedded text into MP4 text and carries ASS
+    /// and PGS as sidecar files.
+    func testAnUnnamedSavedTrackIsFoundInAPreparedDownload() {
+        let english = track(id: 1, lang: "en", codec: "mov_text")
+        let text = track(id: 2, lang: nil, codec: "mov_text")
+        let sidecar = track(id: 3, lang: nil, codec: "ass", external: true)
+        func resolve(_ codec: String, _ tracks: [PlayerTrack]) -> SubtitleAutoSelection {
+            SubtitleAutoResolver.resolve(inputs(
+                preferredLanguage: nil, mode: .always, showForced: false, tracks: tracks, audioLanguage: "ko",
+                signature: SubtitleTrackSignature(source: "embedded", codec: codec, label: codec.uppercased())
+            ))
+        }
+        XCTAssertEqual(resolve("subrip", [english, text, sidecar]), .select(text))
+        XCTAssertEqual(resolve("ass", [english, text, sidecar]), .select(sidecar))
+        XCTAssertEqual(resolve("subrip", [text, track(id: 4, lang: nil, codec: "mov_text")]), .disable,
+                       "either could be the saved track")
+    }
+
     // MARK: - Mode off with forced subtitles
 
     func testModeOffWithShowForcedSelectsTheForcedTrackInTheAudioLanguage() {

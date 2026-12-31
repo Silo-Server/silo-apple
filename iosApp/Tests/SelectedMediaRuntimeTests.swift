@@ -162,6 +162,7 @@ final class SelectedMediaRuntimeTests: XCTestCase {
         let json = """
         {
           "content_id":"movie","type":"movie","title":"Once Upon a Time in America","runtime":229,
+          "effective_subtitle_mode":"always",
           "versions":[
             {
               "file_id":1,"duration":13740,"resolution":"1080p","codec_video":"h264","codec_audio":"aac",
