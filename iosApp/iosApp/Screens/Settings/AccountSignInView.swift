@@ -66,6 +66,7 @@ struct AccountSignInView: View {
             if model.isLoading && !model.hasLoaded { ProgressView() }
         }
         .task { await model.load() }
+        .onDisappear { model.leave() }
         .refreshable { await model.load() }
         .sheet(item: $connecting) { item in
             ConnectProviderSheet(item: item, model: model) { connecting = nil }
@@ -230,6 +231,7 @@ private struct ConnectProviderSheet: View {
             }
             .onAppear { focused = isDirectory ? .directoryUsername : .password }
         }
+        .onDisappear { model.leave() }
         #if os(macOS)
         .frame(minWidth: 420, minHeight: isDirectory ? 360 : 260)
         #endif

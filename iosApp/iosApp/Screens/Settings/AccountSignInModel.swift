@@ -52,14 +52,19 @@ final class AccountSignInModel {
 
     private let api: APIv2Client
     private let tokenStore: TokenStore
-    private let link: @Sendable (APIv2AuthProvider, String) async throws -> Void
+    private let link: Link
     private let secondFactor: SecondFactorGuard
+    /// The screen as the running action sees it.
+    @ObservationIgnored private var owner: SecondFactorOwner?
+
+    /// Links a provider through the browser with the local password.
+    typealias Link = @Sendable (APIv2AuthProvider, String, SecondFactorOwner) async throws -> Void
 
     init(
         api: APIv2Client,
         tokenStore: TokenStore,
         secondFactor: SecondFactorGuard = .live,
-        link: @escaping @Sendable (APIv2AuthProvider, String) async throws -> Void
+        link: @escaping Link
     ) {
         self.api = api
         self.tokenStore = tokenStore
@@ -192,13 +197,14 @@ final class AccountSignInModel {
         busyID = provider.id
         clearMessages()
         defer { busyID = nil }
+        let owner = SecondFactorOwner.replacing(&owner)
         do {
             if provider.isCredentials, let directory {
-                try await linkDirectory(provider, password: password, directory: directory)
+                try await linkDirectory(provider, password: password, directory: directory, owner: owner)
             } else if provider.isNetwork {
-                try await linkNetwork(provider, password: password)
+                try await linkNetwork(provider, password: password, owner: owner)
             } else {
-                try await link(provider, password)
+                try await link(provider, password, owner)
             }
             resultMessage = .settingsSignInConnectedTo(SignInOptions.providerName(for: provider))
             await load()
@@ -210,6 +216,8 @@ final class AccountSignInModel {
             return false
         } catch is CancellationError {
             return false
+        } catch SecondFactorError.superseded {
+            return false
         } catch {
             errorMessage = SecondFactorError.message(for: error) ?? (provider.isNetwork
                 ? NetworkSignIn.linkMessage(for: error, provider: provider)
@@ -219,12 +227,12 @@ final class AccountSignInModel {
     }
 
     private func linkDirectory(_ provider: APIv2AuthProvider, password: String,
-                               directory: DirectoryCredentials) async throws {
+                               directory: DirectoryCredentials, owner: SecondFactorOwner) async throws {
         guard let installationId = provider.installationId,
               let account = await tokenStore.refreshAccountIdentity() else {
             throw HTTPError.serverUrlNotConfigured
         }
-        _ = try await afterSecondFactor(account) { [api] in
+        _ = try await secondFactor.run(for: owner, account: account, api: api) { [api] in
             try await api.linkIdentityWithCredentials(
                 installationId: installationId, password: password,
                 username: directory.username.trimmingCharacters(in: .whitespaces),
@@ -232,13 +240,9 @@ final class AccountSignInModel {
         }
     }
 
-    /// Runs `action`, asking for a code first when the server wants a recent one.
-    private func afterSecondFactor<T: Sendable>(_ account: RefreshAccountIdentity,
-                                                _ action: @MainActor () async throws -> T) async throws -> T {
-        try await secondFactor.run(for: SecondFactorGuard.subject(for: account), verify: { [api] in
-            try await api.verifySecondFactor($0, expectedAccount: account)
-        }, action)
-    }
+    /// The screen went away: a code step it asked for closes, and a refusal
+    /// that arrives late asks for none.
+    func leave() { owner?.end() }
 
     func clearMessages() {
         errorMessage = nil
@@ -248,12 +252,13 @@ final class AccountSignInModel {
 
     /// Links the network identity of this device. The server asks the
     /// provider who owns the device that sent the request.
-    private func linkNetwork(_ provider: APIv2AuthProvider, password: String) async throws {
+    private func linkNetwork(_ provider: APIv2AuthProvider, password: String,
+                             owner: SecondFactorOwner) async throws {
         guard let installationId = provider.installationId,
               let account = await tokenStore.refreshAccountIdentity() else {
             throw HTTPError.serverUrlNotConfigured
         }
-        _ = try await afterSecondFactor(account) { [api] in
+        _ = try await secondFactor.run(for: owner, account: account, api: api) { [api] in
             try await api.linkIdentityWithNetwork(installationId: installationId, password: password,
                 expectedAccount: account)
         }
@@ -263,12 +268,14 @@ final class AccountSignInModel {
     /// sign in.
     @discardableResult
     func disconnect(_ identity: APIv2AccountIdentity) async -> Bool {
-        guard !isBusy, let account = await tokenStore.refreshAccountIdentity() else { return false }
+        guard !isBusy else { return false }
+        let owner = SecondFactorOwner.replacing(&owner)
+        guard let account = await tokenStore.refreshAccountIdentity(), !isBusy else { return false }
         busyID = identity.id
         clearMessages()
         defer { busyID = nil }
         do {
-            try await afterSecondFactor(account) { [api] in
+            try await secondFactor.run(for: owner, account: account, api: api) { [api] in
                 try await api.deleteAccountIdentity(id: identity.id, expectedAccount: account)
             }
             resultMessage = identity.providerName.isEmpty
@@ -278,6 +285,8 @@ final class AccountSignInModel {
             return true
         } catch SecondFactorError.canceled {
             note = SecondFactorError.canceled.message
+            return false
+        } catch SecondFactorError.superseded {
             return false
         } catch {
             errorMessage = SecondFactorError.message(for: error) ?? Self.message(for: error, action: .disconnect)
@@ -347,8 +356,8 @@ extension AccountSignInModel {
         AccountSignInModel(
             api: SiloAPI.shared.apiV2Client,
             tokenStore: .shared,
-            link: { provider, password in
-                try await ExternalSignInService.live.link(provider: provider, password: password)
+            link: { provider, password, owner in
+                try await ExternalSignInService.live.link(provider: provider, password: password, owner: owner)
             }
         )
     }

@@ -18,15 +18,29 @@ struct APIv2SecondFactorCapability: Decodable, Sendable {
     let signIn: Bool
 }
 
-/// Whether `login` on one server accepts `second_factor`.
+/// The read of whether `login` on one server accepts `second_factor`, which
+/// the sign-in screen starts and a sign-in joins.
 struct SecondFactorSupport: Sendable {
     let serverURL: String
-    let signIn: Bool
+    /// Nil when the server could not be read.
+    let signIn: Task<Bool?, Never>
+
+    /// The answer, or nil when it takes longer than `seconds` from now.
+    func signIn(within seconds: TimeInterval) async -> Bool? {
+        let (answers, answer) = AsyncStream.makeStream(of: Bool?.self)
+        let reading = Task { answer.yield(await signIn.value) }
+        let waiting = Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            answer.yield(nil)
+        }
+        defer { reading.cancel(); waiting.cancel() }
+        return await answers.first { _ in true } ?? nil
+    }
 }
 
 /// A problem's `second_factor` member. The challenge is a secret, so nothing
 /// that prints or mirrors a problem shows it.
-struct APIv2SecondFactorChallenge: Decodable, Hashable, Sendable,
+struct APIv2SecondFactorChallenge: Hashable, Sendable,
     CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     let challenge: String?
     let methods: [String]?
@@ -34,6 +48,17 @@ struct APIv2SecondFactorChallenge: Decodable, Hashable, Sendable,
     var description: String { "second_factor" }
     var debugDescription: String { description }
     var customMirror: Mirror { Mirror(self, children: []) }
+}
+
+/// A member of another shape reads as empty: it must not hide the problem.
+extension APIv2SecondFactorChallenge: Decodable {
+    private enum CodingKeys: String, CodingKey { case challenge, methods }
+
+    init(from decoder: Decoder) {
+        let members = try? decoder.container(keyedBy: CodingKeys.self)
+        challenge = try? members?.decode(String.self, forKey: .challenge)
+        methods = try? members?.decode([String].self, forKey: .methods)
+    }
 }
 
 /// What a person entered for the second step. Never printed.
@@ -79,8 +104,10 @@ enum SecondFactorError: Error, Equatable {
     case unreachable
     /// The person closed the step without a code.
     case canceled
-    /// What the step was for ended while it was open.
+    /// What the step was for ended before the code was accepted.
     case superseded
+    /// The step could not appear on the screen.
+    case notShown
 
     /// The error a refused answer means, from the server's response.
     static func refusal(status: Int, data: Data, retryAfter: String?) -> Error {

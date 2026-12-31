@@ -421,6 +421,7 @@ targets:
           # The Silo Direct bundle's key store needs a signed, provisioned
           # process on macOS, which this bundle's host app is.
           - "DirectConnections*Tests.swift"
+          - "SecondFactorPresenterTests.swift"
           - "Support/APIv2TestStub.swift"
           - "Support/Polling.swift"
           - "Support/StubURLProtocol.swift"

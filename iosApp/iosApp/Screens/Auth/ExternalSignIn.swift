@@ -362,7 +362,8 @@ final class ExternalSignInService: Sendable {
     /// Links `provider` to the signed-in account: the local password buys a
     /// link ticket, the browser flow runs with it, and the app confirms the
     /// resulting code with its verifier under its own bearer.
-    func link(provider: APIv2AuthProvider, password: String) async throws {
+    /// `owner` is the screen this is for, which a code step closes with.
+    func link(provider: APIv2AuthProvider, password: String, owner screen: SecondFactorOwner? = nil) async throws {
         guard let installationId = provider.installationId else { throw ExternalSignInError.invalidStartURL }
         guard let expectedAccount = await tokenStore.refreshAccountIdentity() else {
             throw HTTPError.serverUrlNotConfigured
@@ -371,14 +372,15 @@ final class ExternalSignInService: Sendable {
         // ticket are spent.
         let (target, serverId) = try await flowPrerequisites(provider: provider, serverURL: expectedAccount.serverURL)
         let api = self.api
-        let ticket = try await secondFactor.run(for: SecondFactorGuard.subject(for: expectedAccount), verify: { try await api.verifySecondFactor($0, expectedAccount: expectedAccount) }) {
+        let owner = if let screen { screen } else { await SecondFactorOwner() }
+        let ticket = try await secondFactor.run(for: owner, account: expectedAccount, api: api) {
             try await api.createIdentityLinkTicket(installationId: installationId, password: password,
                 expectedAccount: expectedAccount)
         }
         let flow = try await runFlow(target: target, serverId: serverId, linkTicket: ticket.ticket, prompt: nil)
         do {
             // The browser part can outlast the step proved for the ticket.
-            try await secondFactor.run(for: SecondFactorGuard.subject(for: expectedAccount), verify: { try await api.verifySecondFactor($0, expectedAccount: expectedAccount) }) {
+            try await secondFactor.run(for: owner, account: expectedAccount, api: api) {
                 try await api.completeIdentityLink(code: flow.code, codeVerifier: flow.verifier,
                     expectedAccount: expectedAccount)
             }

@@ -1187,7 +1187,7 @@ final class ExternalSignInTests: XCTestCase {
         let api = APIv2Client(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens,
             isUpdateRequired: { false })
         let model = AccountSignInModel(api: api, tokenStore: tokens,
-            link: { _, _ in XCTFail("browser link used") })
+            link: { _, _, _ in XCTFail("browser link used") })
         let providers = #"{"items":[{"id":"local","display_name":"Local","mode":"credentials","default":true},"#
             + #"{"id":"plugin:6:ldap","display_name":"Directory","mode":"credentials","default":false,"#
             + #""installation_id":"6"}],"password_login":true}"#
@@ -1214,7 +1214,7 @@ final class ExternalSignInTests: XCTestCase {
         let api = APIv2Client(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens,
             isUpdateRequired: { false })
         let model = AccountSignInModel(api: api, tokenStore: tokens,
-            link: { _, _ in XCTFail("browser link used for a directory") })
+            link: { _, _, _ in XCTFail("browser link used for a directory") })
         let ldap = Self.provider(id: "plugin:6:ldap", name: "Directory", mode: "credentials", installation: "6", startPath: nil)
 
         let missing = await model.connect(ldap, password: "local",

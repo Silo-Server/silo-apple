@@ -375,6 +375,12 @@ struct APIv2Problem: Decodable, Hashable, Sendable {
     /// The second step the server asks for, on `second_factor_required` and
     /// `recent_second_factor_required`.
     var secondFactor: APIv2SecondFactorChallenge? = nil
+    /// Seconds from the answer's `Retry-After`, where the caller reads it.
+    var retryAfter: TimeInterval? = nil
+
+    private enum CodingKeys: String, CodingKey {
+        case type, title, status, detail, instance, errors, reason, secondFactor
+    }
 
     /// The stable problem identifier: the final segment of `type`
     /// (`.../problems/validation_failed` → `validation_failed`).

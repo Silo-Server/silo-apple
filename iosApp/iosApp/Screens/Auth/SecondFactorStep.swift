@@ -8,21 +8,20 @@ import Foundation
 /// arrives after the person left changes nothing.
 @MainActor
 @Observable
-final class SecondFactorStep: Identifiable {
-    enum Purpose { case signIn, confirmAction }
-
+final class SecondFactorStep {
     enum End {
         case passed(SecondFactorMethod)
         case left
         /// The server ended it: the challenge is gone or the account was refused.
         case failed(Error)
+        /// The screen could not show it.
+        case notShown
     }
 
     /// Sends an answer. The closure it gets is asked once the server accepted
     /// the code: false when the person left, else the step can't be left any more.
     typealias Check = @MainActor (SecondFactorAnswer, _ mayFinish: @MainActor () -> Bool) async throws -> Void
 
-    let purpose: Purpose
     /// The account and server an action's code is for, shown as they are.
     let subject: String?
     let methods: [SecondFactorMethod]
@@ -31,6 +30,8 @@ final class SecondFactorStep: Identifiable {
     private(set) var isChecking = false
     private(set) var error: FormError?
 
+    /// Where the action was started, which is where the step appears.
+    @ObservationIgnored weak var place: SecondFactorPlace?
     @ObservationIgnored private let check: Check
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private var task: Task<Void, Never>?
@@ -39,9 +40,8 @@ final class SecondFactorStep: Identifiable {
     @ObservationIgnored private var waiter: CheckedContinuation<End, Never>?
 
     /// `methods` must not be empty.
-    init(purpose: Purpose, subject: String? = nil, methods: [SecondFactorMethod], now: @escaping () -> Date = Date.init,
+    init(subject: String? = nil, methods: [SecondFactorMethod], now: @escaping () -> Date = Date.init,
          check: @escaping Check) {
-        self.purpose = purpose
         self.subject = subject
         self.methods = methods
         self.method = methods.contains(.totp) ? .totp : methods[0]
@@ -156,6 +156,8 @@ final class SecondFactorStep: Identifiable {
 
     // MARK: - Ending
 
+    var isOpen: Bool { end == nil }
+
     /// Back, Cancel, or the screen went away. Too late once the session is
     /// being saved.
     func leave() {
@@ -177,6 +179,29 @@ final class SecondFactorStep: Identifiable {
     private static let totpDigits = 6
 }
 
+/// Who an action is for: the screen, or the launch, that started it. Once that
+/// is gone, the action asks for no code, sends nothing more and closes a step
+/// that is open.
+@MainActor
+final class SecondFactorOwner {
+    private(set) var isGone = false
+    fileprivate let place = SecondFactorPlace.inFront
+    fileprivate var step: SecondFactorStep?
+
+    func end() {
+        isGone = true
+        step?.leave()
+    }
+
+    /// Ends `current` and puts a new owner in its place.
+    static func replacing(_ current: inout SecondFactorOwner?) -> SecondFactorOwner {
+        current?.end()
+        let next = SecondFactorOwner()
+        current = next
+        return next
+    }
+}
+
 /// Runs an action the server may refuse until the second step was proved in
 /// the last minutes: asks for the code, then repeats the action once.
 struct SecondFactorGuard: Sendable {
@@ -184,22 +209,24 @@ struct SecondFactorGuard: Sendable {
     let show: @MainActor @Sendable (SecondFactorStep) async -> SecondFactorStep.End
 
     /// `subject` names the account and server in the step. `gone` returns once
-    /// the action has nothing left to act on, which closes the step.
+    /// the action has nothing left to act on, which ends `owner`.
     ///
-    /// Throws `SecondFactorError.canceled` when the person closed the step and
-    /// `.superseded` when `gone` did; the action was then refused once and not
-    /// sent again.
+    /// Throws `SecondFactorError.canceled` when the person closed the step,
+    /// `.notShown` when it could not appear and `.superseded` when `owner`
+    /// ended; the action was then not sent again.
     @MainActor
-    func run<T: Sendable>(for subject: @autoclosure @MainActor () -> String,
+    func run<T: Sendable>(for owner: SecondFactorOwner, subject: @autoclosure @MainActor () -> String,
                           until gone: (@MainActor () async -> Void)? = nil,
                           verify: @escaping @MainActor (SecondFactorAnswer) async throws -> Void,
                           _ action: @MainActor () async throws -> T) async throws -> T {
+        guard !owner.isGone else { throw SecondFactorError.superseded }
         do {
             return try await action()
         } catch APIv2Error.problem(let problem) where problem.identifier == "recent_second_factor_required" {
+            guard !owner.isGone else { throw SecondFactorError.superseded }
             let methods = SecondFactorMethod.known(in: problem.secondFactor?.methods)
             guard !methods.isEmpty else { throw SecondFactorError.noKnownMethod }
-            let step = SecondFactorStep(purpose: .confirmAction, subject: subject(), methods: methods) { answer, mayFinish in
+            let step = SecondFactorStep(subject: subject(), methods: methods) { answer, mayFinish in
                 do {
                     try await verify(answer)
                 } catch APIv2Error.problem(let problem) where problem.status == 409 {
@@ -208,38 +235,38 @@ struct SecondFactorGuard: Sendable {
                 }
                 guard mayFinish() else { throw CancellationError() }
             }
-            var isGone = false
+            step.place = owner.place
+            owner.step = step
+            defer { owner.step = nil }
             let watching = gone.map { gone in
                 Task {
                     await gone()
-                    guard !Task.isCancelled else { return }
-                    isGone = true
-                    step.leave()
+                    if !Task.isCancelled { owner.end() }
                 }
             }
             let end = await show(step)
             watching?.cancel()
-            guard !isGone else { throw SecondFactorError.superseded }
+            guard !owner.isGone else { throw SecondFactorError.superseded }
+            try Task.checkCancellation()
             switch end {
             case .passed: break
             case .left: throw SecondFactorError.canceled
+            case .notShown: throw SecondFactorError.notShown
             case .failed(let error): throw error
             }
-            try Task.checkCancellation()
             return try await action()
         }
     }
 }
 
 extension SecondFactorGuard {
-    /// This guard, telling `changed` which step is on screen; nil once closed.
+    /// `run` for a request of a saved account.
     @MainActor
-    func reporting(_ changed: @escaping @MainActor (SecondFactorStep?) -> Void) -> SecondFactorGuard {
-        SecondFactorGuard { [show] step in
-            changed(step)
-            defer { changed(nil) }
-            return await show(step)
-        }
+    func run<T: Sendable>(for owner: SecondFactorOwner, account: RefreshAccountIdentity, api: APIv2Client,
+                          _ action: @MainActor () async throws -> T) async throws -> T {
+        try await run(for: owner, subject: Self.subject(for: account), verify: {
+            try await api.verifySecondFactor($0, expectedAccount: account)
+        }, action)
     }
 
     static func subject(account: String?, server: String) -> String {
@@ -266,7 +293,9 @@ extension SecondFactorError {
         case .noKnownMethod: AppLanguage.string(.signInTwoStepNoMethod)
         case .challengeInvalid: AppLanguage.string(.signInTwoStepStartAgain)
         case .canceled: AppLanguage.string(.signInTwoStepFreshCanceled)
-        case .wrongCode, .tooManyTries, .unreachable, .superseded: nil
+        case .notShown: AppLanguage.string(.errorRecentSecondFactorRequired)
+        case .unreachable: AppLanguage.string(.notReadyUnreachable)
+        case .wrongCode, .tooManyTries, .superseded: nil
         }
     }
 
