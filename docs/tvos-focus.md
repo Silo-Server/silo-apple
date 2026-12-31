@@ -395,6 +395,11 @@ one that scrolls in time, and the collection views lie over the part on screen.
 They offer their cells as a plain view would (`TVLiveTVCellList`), which keeps
 them from being taken for the list.
 
+The cells time the long press for their menu themselves, as the card grid's do
+(see "The Card Grid"). While the menu is open the grid keeps its place, and the
+cell stays drawn with focus. A held arrow, a menu and a cover all take focus off
+the cells without a direction. Only the first is one (`isHeld`).
+
 A list of one kind of program changes while the viewer is in it: a channel joins
 when a matching program starts and leaves when it ends. The grid holds the row
 with focus where it is (`hold`), and a row that leaves hands focus to the one

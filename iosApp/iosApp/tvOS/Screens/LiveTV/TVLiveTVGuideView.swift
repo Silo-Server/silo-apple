@@ -1124,22 +1124,10 @@ struct TVLiveTVGuideView: View {
             }
             .buttonStyle(.siloFlat)
             .focused(focus, equals: .card(card.id))
-            .contextMenu {
-                if let block = card.block {
-                    Button {
-                        selection = LiveTVProgramSelection(channel: card.channel, block: block)
-                    } label: {
-                        Label(AppLanguage.string(.tvMenuDetails, locale: locale), systemImage: "info.circle")
-                    }
-                }
-                Button {
-                    Task { await store.setFavorite(channelId: card.channel.id, favorite: !card.channel.favorite) }
-                } label: {
-                    Label(
-                        AppLanguage.string(card.channel.favorite ? .tvMenuRemoveFavorite : .tvMenuAddFavorite, locale: locale),
-                        systemImage: card.channel.favorite ? "star.slash" : "star"
-                    )
-                }
+            .tvCardMenu {
+                TVCardMenuAction.liveTV(channel: card.channel, store: store, locale: locale, details: card.block.map { block in
+                    { selection = LiveTVProgramSelection(channel: card.channel, block: block) }
+                })
             }
             .accessibilityElement(children: .combine)
         }

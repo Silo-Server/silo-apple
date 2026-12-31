@@ -371,6 +371,7 @@ final class TVLiveTVGridController: UIViewController, UICollectionViewDelegate, 
 
     private func configure(_ cell: TVLiveTVGridCell, as target: Target) {
         cell.revision = revision
+        cell.controller = self
         switch target {
         case .channel(let id):
             guard let index = rowIndex[id] else { return }
@@ -630,14 +631,17 @@ final class TVLiveTVGridController: UIViewController, UICollectionViewDelegate, 
     override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
         super.didUpdateFocus(in: context, with: coordinator)
         let isInside = context.nextFocusedItem.map { contains($0) } ?? false
+        // Its menu has focus for the cell, which gets it back.
+        if !isInside, (context.previouslyFocusedItem as? TVLiveTVGridCell)?.isMenuOpen == true { return }
         let cell = context.nextFocusedItem as? TVLiveTVGridCell
         let target = isInside ? cell?.target : nil, moved = target != grid.focus.target
         grid.focus.target = target
         unreadFocus = isInside ? (context.nextFocusedItem as? TVLiveTVUnreadCell).flatMap(unread.indexPath)?.item : nil
         // tvOS takes focus off the cells for a held arrow, without a direction.
+        // So do the details and the player, which cover the page.
         let isOnCell = cell != nil || unreadFocus != nil
         if !isOnCell, context.previouslyFocusedItem is TVLiveTVGridCell || context.previouslyFocusedItem is TVLiveTVUnreadCell {
-            isHeld = context.focusHeading.isEmpty && isEnabled
+            isHeld = context.focusHeading.isEmpty && isEnabled && presentedViewController == nil
             if isHeld { hold.leftGrid(at: vertical.contentOffset.y, time: CACurrentMediaTime()) }
         } else if isOnCell || context.nextFocusedItem != nil {
             isHeld = false
@@ -658,9 +662,7 @@ final class TVLiveTVGridController: UIViewController, UICollectionViewDelegate, 
 
     // MARK: Actions
 
-    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        collectionView.deselectItem(at: indexPath, animated: false)
-        guard let target = target(in: collectionView, at: indexPath) else { return }
+    fileprivate func select(_ target: TVLiveTVGuideGrid.Target) {
         switch target {
         case .channel(let id):
             if let index = rowIndex[id] { grid.watch(rows[index].channel) }
@@ -675,35 +677,59 @@ final class TVLiveTVGridController: UIViewController, UICollectionViewDelegate, 
         }
     }
 
-    func collectionView(
-        _ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath], point: CGPoint
-    ) -> UIContextMenuConfiguration? {
-        let store = grid.store, locale = grid.format.locale
+    /// Opens the menu of a cell beside it. False when there is none to show.
+    fileprivate func openMenu(
+        of target: TVLiveTVGuideGrid.Target, id: UUID, onFocusReturned: @escaping () -> Void
+    ) -> Bool {
         let channel: LiveTVChannel, block: LiveTVGuideBlock?
-        switch indexPaths.first.flatMap({ target(in: collectionView, at: $0) }) {
+        switch target {
         case .channel(let id):
-            guard let index = rowIndex[id] else { return nil }
+            guard let index = rowIndex[id] else { return false }
             channel = rows[index].channel
-            block = grid.onNow[id] == nil ? nil : store.nowAndNext(for: id).now
+            block = grid.onNow[id] == nil ? nil : grid.store.nowAndNext(for: id).now
         case .block(let id):
-            guard let found = self.block(id) else { return nil }
+            guard let found = self.block(id) else { return false }
             (channel, block) = (found.row.channel, found.block)
-        case nil:
-            return nil
         }
-        let details = block.map { block in
-            UIAction(title: AppLanguage.string(.tvMenuDetails, locale: locale),
-                     image: UIImage(systemName: "info.circle")) { [weak self] _ in
-                self?.grid.selection = LiveTVProgramSelection(channel: channel, block: block)
-            }
+        let actions = TVCardMenuAction.liveTV(channel: channel, store: grid.store, locale: grid.format.locale, details: block.map { block in
+            { [weak self] in self?.grid.selection = LiveTVProgramSelection(channel: channel, block: block) }
+        })
+        return TVCardMenu.present(
+            actions, id: id, locale: grid.format.locale, layoutDirection: environment.layoutDirection
+        ) { [weak self] in
+            onFocusReturned()
+            self?.menuClosed()
         }
-        let favorite = UIAction(
+    }
+
+    /// A choice in the menu can lead focus on to another screen.
+    private func menuClosed() {
+        guard grid.focus.controller === self, grid.focus.isInside,
+              UIFocusSystem.focusSystem(for: view)?.focusedItem.map({ contains($0) }) != true else { return }
+        grid.focus.target = nil
+        grid.focus.isInside = false
+        updateEntryGuide()
+        grid.onFocusMove()
+    }
+}
+
+extension TVCardMenuAction {
+    /// The long-press menu of a channel or a program, in the guide and On Now.
+    @MainActor
+    static func liveTV(
+        channel: LiveTVChannel, store: LiveTVStore, locale: Locale, details: (() -> Void)?
+    ) -> [TVCardMenuAction] {
+        let favorite = TVCardMenuAction(
             title: AppLanguage.string(channel.favorite ? .tvMenuRemoveFavorite : .tvMenuAddFavorite, locale: locale),
-            image: UIImage(systemName: channel.favorite ? "star.slash" : "star")
-        ) { _ in
+            systemImage: channel.favorite ? "star.slash" : "star"
+        ) {
             Task { await store.setFavorite(channelId: channel.id, favorite: !channel.favorite) }
         }
-        return UIContextMenuConfiguration(actionProvider: { _ in UIMenu(children: [details, favorite].compactMap { $0 }) })
+        guard let details else { return [favorite] }
+        return [
+            TVCardMenuAction(title: AppLanguage.string(.tvMenuDetails, locale: locale), systemImage: "info.circle", action: details),
+            favorite,
+        ]
     }
 }
 
@@ -937,8 +963,15 @@ private final class TVLiveTVGridCell: UICollectionViewCell {
     /// What the cell last drew, so it is set up again only for a change.
     private var face: Face?
     private var labelWidth: CGFloat?
+    weak var controller: TVLiveTVGridController?
+    /// Opens the menu while Select is held.
+    private var hold: Task<Void, Never>?
+    private var menuID: UUID?
+    /// The cell stays drawn with focus until the menu gives it back.
+    var isMenuOpen: Bool { menuID != nil }
 
     func show(_ face: Face, as target: TVLiveTVGuideGrid.Target) {
+        if self.target != target { letGo() }
         self.target = target
         guard self.face != face else { return }
         self.face = face
@@ -962,11 +995,12 @@ private final class TVLiveTVGridCell: UICollectionViewCell {
     override func updateConfiguration(using state: UICellConfigurationState) {
         backgroundConfiguration = .clear()
         guard let face else { return }
+        let isFocused = state.isFocused || isMenuOpen
         contentConfiguration = UIHostingConfiguration {
             Group {
                 switch face {
-                case .channel(let face): face.focused(state.isFocused)
-                case .program(let face): face.focused(state.isFocused)
+                case .channel(let face): face.focused(isFocused)
+                case .program(let face): face.focused(isFocused)
                 }
             }
             .scaleEffect(state.isHighlighted ? 0.98 : 1)
@@ -977,6 +1011,99 @@ private final class TVLiveTVGridCell: UICollectionViewCell {
 
     /// Nothing in a cell takes focus, so there is nothing to look for in it.
     override var focusItemContainer: UIFocusItemContainer? { nil }
+
+    // MARK: Presses
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        letGo()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { TVActionMenuPresenter.shared.watchSelect() } else { letGo() }
+    }
+
+    override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
+        super.didUpdateFocus(in: context, with: coordinator)
+        if context.nextFocusedItem !== self { release() }
+    }
+
+    /// A collection view gives up on a press held for longer than about 0.4
+    /// seconds, before the menu opens. The cell times it instead.
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        guard presses.contains(where: { $0.type == .select }) else { return super.pressesBegan(presses, with: event) }
+        guard !menuTakesPresses else { return }
+        hold?.cancel()
+        isHighlighted = true
+        hold = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(TVCardMenu.holdDuration))
+            guard !Task.isCancelled else { return }
+            self?.openMenu()
+        }
+    }
+
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        guard presses.contains(where: { $0.type == .select }) else { return super.pressesEnded(presses, with: event) }
+        guard !menuTakesPresses else { return }
+        let isClick = hold != nil
+        release()
+        if isClick { _ = accessibilityActivate() }
+    }
+
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        guard presses.contains(where: { $0.type == .select }) else { return super.pressesCancelled(presses, with: event) }
+        release()
+    }
+
+    /// The cell keeps focus under its menu until Select is let go.
+    private var menuTakesPresses: Bool { isMenuOpen && !TVActionMenuPresenter.shared.isReturningFocus }
+
+    private func release() {
+        hold?.cancel()
+        hold = nil
+        if isHighlighted { isHighlighted = false }
+    }
+
+    /// The cell is about to show something else. Neither a press on it nor its
+    /// menu may reach that.
+    private func letGo() {
+        release()
+        guard let menuID else { return }
+        self.menuID = nil
+        setNeedsUpdateConfiguration()
+        TVActionMenuPresenter.shared.close(menuID)
+    }
+
+    private func openMenu() {
+        hold = nil
+        guard let target, let controller else { return }
+        let id = UUID()
+        guard controller.openMenu(of: target, id: id, onFocusReturned: { [weak self] in
+            guard let self, menuID == id else { return }
+            menuID = nil
+            setNeedsUpdateConfiguration()
+        }) else { return }
+        menuID = id
+        isHighlighted = false
+        setNeedsUpdateConfiguration()
+    }
+
+    override func accessibilityActivate() -> Bool {
+        guard let target, let controller else { return false }
+        controller.select(target)
+        return true
+    }
+
+    override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
+        get {
+            [UIAccessibilityCustomAction(name: AppLanguage.string(.detailMoreOptions)) { [weak self] _ in
+                self?.openMenu()
+                return true
+            }]
+        }
+        set {}
+    }
 
     /// The layout knows the size of every cell. Asking instead measures its text.
     override func preferredLayoutAttributesFitting(
