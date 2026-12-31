@@ -422,20 +422,27 @@ enum OfflineTrackPrefs {
     /// streaming does: the codec and source tell a sidecar SRT from an
     /// embedded ASS track in the same language. Nil for a track with neither
     /// a language nor a title: other episodes could match a different track
-    /// by codec alone.
-    static func subtitleRequest(track: PlayerTrack) -> SubtitlePrefRequest? {
+    /// by codec alone. A sidecar `extractedFromSource` for a prepared download
+    /// is saved as the embedded track it is in every other file, untitled
+    /// under its codec as the server names one.
+    static func subtitleRequest(track: PlayerTrack, extractedFromSource: Bool = false) -> SubtitlePrefRequest? {
         let language = track.normalizedLanguageCode
-        let label = track.normalizedTitle
+        var label = track.normalizedTitle
         guard language != nil || label != nil else { return nil }
+        var codec = track.codec
+        if extractedFromSource {
+            codec = codec.map(ApplePlaybackV3Capabilities.normalizedSubtitleCodec)
+            if SubtitleAutoResolver.namesOnlyFormat(label, codec: codec, external: true) { label = codec?.uppercased() }
+        }
         return SubtitlePrefRequest(
             subtitleLanguage: language ?? "",
             subtitleTrackIndex: -1,
             externalSubtitlePath: "",
             subtitleMode: SubtitleMode.always.rawValue,
             trackSignature: SubtitleTrackSignature(
-                source: track.isExternal ? "external" : "embedded",
+                source: track.isExternal && !extractedFromSource ? "external" : "embedded",
                 language: language,
-                codec: track.codec,
+                codec: codec,
                 label: label,
                 forced: track.isForced,
                 hearingImpaired: track.isHearingImpaired

@@ -10880,7 +10880,10 @@ class PlayerViewModel {
             guard let key = offline.trackPrefKey else { return }
             let request: SubtitlePrefRequest
             if let track {
-                guard let pick = OfflineTrackPrefs.subtitleRequest(track: track) else { return }
+                let sidecar = track.isExternal ? knownExternalSubtitles.first { $0.index == track.srcId } : nil
+                guard let pick = OfflineTrackPrefs.subtitleRequest(
+                    track: track, extractedFromSource: sidecar?.source == "embedded"
+                ) else { return }
                 request = pick
             } else {
                 request = TrackSelectionPersistence.subtitleOffRequest()
