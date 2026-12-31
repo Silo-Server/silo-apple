@@ -370,7 +370,7 @@ struct CompanionPairingCard: View {
                 SecondFactorNote(text: note)
                     .padding(.top, 14)
             }
-            primaryButton(.companionConfirmYes) { Task { await coordinator?.confirmMatch() } }
+            primaryButton(.companionConfirmYes) { Task { await coordinator?.confirmMatch(code: code) } }
                 .padding(.top, 22)
             tertiaryButton(.companionConfirmDoesntMatch) { Task { await coordinator?.declineMatch() } }
                 .padding(.top, 4)

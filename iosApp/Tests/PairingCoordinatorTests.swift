@@ -274,6 +274,7 @@ final class CompanionPairingCoordinatorTests: XCTestCase {
         accounts: (@MainActor (ServerEntry) async -> [CompanionAccountOption])? = nil,
         activeServerId: String? = nil,
         accountName: String? = "laura",
+        beforeAccountName: @escaping @MainActor () async -> Void = {},
         secondFactor: SecondFactorGuard = SecondFactorGuard { _ in .left }
     ) -> CompanionPairingCoordinator {
         let coordinator = CompanionPairingCoordinator(
@@ -289,7 +290,10 @@ final class CompanionPairingCoordinatorTests: XCTestCase {
             availableServers: { servers },
             accessToken: { _ in .token("token") },
             serverEndpoints: { _, _ in endpoints },
-            accountName: { _, _ in accountName },
+            accountName: { _, _ in
+                await beforeAccountName()
+                return accountName
+            },
             accounts: accounts ?? { [.inUse(on: $0)] },
             // Each saved account's own bearer, named for it.
             accountAccessToken: { _, localAccountId in .token("bearer-\(localAccountId)") },
@@ -564,6 +568,43 @@ final class CompanionPairingCoordinatorTests: XCTestCase {
         XCTAssertNil(coordinator.note)
         XCTAssertEqual(api.verified, [SecondFactorAnswer(method: .totp, code: "123456")])
         XCTAssertEqual(api.approvedCodes, ["USER-1"])
+        await coordinator.cancel()
+    }
+
+    /// The TV sends a newer request while the screen still shows the code of
+    /// the one before: pressing "Yes" approves neither. The person compared the
+    /// first code, and the second is not on the screen yet.
+    func testConfirmingAReplacedRequestApprovesNothing() async {
+        let channel = FakePairingChannel()
+        let api = FakePairingAPI()
+        api.lookupBindings = ["B1", "B2"]
+        let gate = StubURLProtocol.Gate()
+        var names = 0
+        let coordinator = makeCoordinator(channel: channel, api: api, servers: [entry("a", name: "Home")],
+            beforeAccountName: {
+                names += 1
+                if names == 2 { await gate.wait() }
+            })
+        func shows(_ expected: String) -> Bool {
+            if case .confirmMatch(_, _, _, _, expected, _, _) = coordinator.state { return true }
+            return false
+        }
+        guard let home = await pushSavedAccounts(channel, coordinator) else { return }
+        channel.deliver(.deviceStarted(serverURL: home.url, userCode: "USER-1", matchCode: "ABCD"))
+        await expectEventually("the first code") { shows("USER-1") }
+        channel.deliver(.deviceStarted(serverURL: home.url, userCode: "USER-2", matchCode: "ABCD"))
+        await expectEventually("the second request was looked up") { names == 2 }
+        XCTAssertTrue(shows("USER-1"))
+        await coordinator.confirmMatch()
+        XCTAssertEqual(api.approvedCodes, [])
+
+        await gate.open()
+        await expectEventually("the second code") { shows("USER-2") }
+        // A press on the first code's screen that arrives only now.
+        await coordinator.confirmMatch(code: "USER-1")
+        XCTAssertEqual(api.approvedCodes, [])
+        await coordinator.confirmMatch(code: "USER-2")
+        XCTAssertEqual(api.approvedCodes, ["USER-2"])
         await coordinator.cancel()
     }
 

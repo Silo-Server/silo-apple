@@ -138,6 +138,21 @@ final class CompanionPairingCoordinator {
         }
     }
 
+    /// One sign-in request of the TV, until a newer one replaces it.
+    private struct TVRequest: Equatable {
+        let number: Int
+        let userCode: String
+    }
+
+    /// The confirm step of one request, so that an answer to it can't count
+    /// for another.
+    private struct Comparison {
+        let request: TVRequest
+        let state: State
+        /// The binding confirming it vouches for.
+        var trust: String? = nil
+    }
+
     enum Timeouts {
         /// Connect + TLS + the TV's `hello`. Generous enough for peer-to-peer
         /// Wi-Fi bring-up, short enough that a vanished TV isn't a trap.
@@ -201,10 +216,11 @@ final class CompanionPairingCoordinator {
     /// The binding of a request the person compared (contract §C.5). Later
     /// requests showing it are approved without another comparison.
     private var trustedBinding: String?
-    /// What the pending comparison trusts once confirmed.
-    private var pendingTrust: String?
+    /// The TV's latest sign-in request. Only this one can be approved.
+    private var request: TVRequest?
+    /// The comparison `state` shows.
+    private var comparison: Comparison?
     private var isFirstPush = true
-    private var pendingUserCode: String?
     private var signedIn: [PairingTarget] = []
     private var failed: [FailedServer] = []
     private var runTask: Task<Void, Never>?
@@ -371,8 +387,11 @@ final class CompanionPairingCoordinator {
 
     private func handleDeviceStarted(userCode: String, channelCode: String) async {
         guard let target = queue.first else { return }
-        // A newer request replaces the one a code is being entered for.
+        // A newer request replaces the one a code is being entered for, and
+        // one whose approval has not started.
         owner?.end()
+        let request = TVRequest(number: (request?.number ?? 0) + 1, userCode: userCode)
+        self.request = request
         let server = target.server
         let approver = await bearer(for: target)
         guard let token = approver.token else {
@@ -400,9 +419,8 @@ final class CompanionPairingCoordinator {
                 await failCurrentAndAdvance(target, code: status == "denied" ? .denied : .expired)
                 return
             }
-            pendingUserCode = userCode
             let shown = ServerIdentity.usable(lookup.userCode) ?? userCode
-            func comparison(account: String?) -> State {
+            func confirmStep(account: String?) -> State {
                 .confirmMatch(
                     tvName: tvName,
                     serverName: server.displayName,
@@ -419,8 +437,8 @@ final class CompanionPairingCoordinator {
                 // already vouched for; the server only mints tokens to it.
                 // Not awaited: the loop must keep hearing the TV while the
                 // person enters a code.
-                let shown = comparison(account: target.username)
-                Task { await approveCurrent(target, comparison: shown) }
+                let vouched = Comparison(request: request, state: confirmStep(account: target.username))
+                Task { await approveCurrent(target, vouched) }
             case .refuse:
                 // Another session's request spliced into this one.
                 Self.logger.error("pairing session binding mismatch; refusing approval")
@@ -432,10 +450,11 @@ final class CompanionPairingCoordinator {
                 // the code the TV shows; the server's spelling of it wins.
                 // A sign-in TV always shows the code: only TVs that show one
                 // advertise their sign-in screen.
-                pendingTrust = trust
                 let account = await accountName(server, token) ?? target.username
                 guard !concluded, queue.first == target else { return }
-                state = comparison(account: account)
+                let next = Comparison(request: request, state: confirmStep(account: account), trust: trust)
+                comparison = next
+                state = next.state
             }
         } catch {
             await failCurrentAndAdvance(target, code: UpdateRequirement(error) == nil ? .authFailed : .updateRequired)
@@ -480,16 +499,17 @@ final class CompanionPairingCoordinator {
         return await accountAccessToken(target.server.id, localAccountId)
     }
 
-    /// User confirmed the displayed match code matches the TV.
-    func confirmMatch() async {
-        guard case .confirmMatch = state, let target = queue.first else { return }
-        let comparison = state
+    /// User confirmed the displayed match code matches the TV. `code` is the
+    /// one on the button's screen: a press that arrives after another code
+    /// took its place, or while a newer request is looked up, confirms nothing.
+    func confirmMatch(code: String? = nil) async {
+        guard case let .confirmMatch(_, _, _, _, shown, _, _) = state, code == nil || code == shown,
+              let target = queue.first, let comparison, comparison.request == request else { return }
         note = nil
         // The person vouched for this request, so its binding (when it has
         // one and none is trusted yet) vouches for the TV's later requests.
-        if trustedBinding == nil { trustedBinding = pendingTrust }
-        pendingTrust = nil
-        await approveCurrent(target, comparison: comparison)
+        if trustedBinding == nil { trustedBinding = comparison.trust }
+        await approveCurrent(target, comparison)
     }
 
     /// User said the codes don't match — abort the whole session. After the
@@ -575,11 +595,12 @@ final class CompanionPairingCoordinator {
         return AppLanguage.string(.companionProgressPosition(base, position, targetCount))
     }
 
-    /// `comparison` is the confirm step a person who closes the code step gets,
+    /// `comparison` names the request to approve, the only one this may send. It
+    /// is also the confirm step a person who closes the code step gets,
     /// so that they can go on or cancel. An account approved without one shows
     /// it only then.
-    private func approveCurrent(_ target: PairingTarget, comparison: State) async {
-        guard !concluded, queue.first == target else { return }
+    private func approveCurrent(_ target: PairingTarget, _ comparison: Comparison) async {
+        guard !concluded, queue.first == target, comparison.request == request else { return }
         let server = target.server
         // Gone once the flow ended, the queue moved on or the TV sent a newer
         // request for this target.
@@ -596,9 +617,9 @@ final class CompanionPairingCoordinator {
         // Armed before the suspending approve call (same reasoning as
         // `pushNext`): the TV reports back once its poll mints tokens, and
         // the window covers the HTTP round-trip plus that report.
-        let api = self.api, userCode = pendingUserCode ?? ""
+        let api = self.api
         var account = target.username
-        if case let .confirmMatch(_, _, _, shown?, _, _, _) = comparison { account = shown }
+        if case let .confirmMatch(_, _, _, shown?, _, _, _) = comparison.state { account = shown }
         do {
             try await secondFactor.run(for: owner, subject: SecondFactorGuard.subject(account: account, server: server.displayName), verify: {
                 // Entering a code can outlast the bearer. The same saved
@@ -606,11 +627,15 @@ final class CompanionPairingCoordinator {
                 if target.localAccountId != nil, let renewed = await self.bearer(for: target).token { token = renewed }
                 try await api.verifySecondFactor(serverURL: server.url, bearer: token, answer: $0)
             }) {
+                guard comparison.request == request else {
+                    owner.end()
+                    throw SecondFactorError.superseded
+                }
                 // Not while the person enters a code.
                 armWatchdog(Timeouts.serverResult, stage: "server_result",
                             AppLanguage.string(.pairingErrorStoppedRespondingFinishing(tvName)))
                 do {
-                    try await api.approve(serverURL: server.url, bearer: token, userCode: userCode)
+                    try await api.approve(serverURL: server.url, bearer: token, userCode: comparison.request.userCode)
                 } catch {
                     // Once the queue moved on, the watchdog is the next target's.
                     if !owner.isGone { disarmWatchdog() }
@@ -620,7 +645,8 @@ final class CompanionPairingCoordinator {
         } catch let error as SecondFactorError where error == .canceled || error == .notShown {
             guard !owner.isGone else { return }
             note = error.message
-            state = comparison
+            self.comparison = comparison
+            state = comparison.state
         } catch {
             // The approval is never re-sent, even when its answer was lost.
             guard !owner.isGone else { return }
