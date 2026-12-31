@@ -800,6 +800,9 @@ final class ProfilePrefsEditor {
                     if let failure {
                         failures[mode] = failure
                         failedAlwaysOn = mode
+                        // It may still have been saved. A newer mode can clear the
+                        // failure, and the language is read again then.
+                        if mode == subtitleIdentity(mode.key) { needsEffectiveRefresh = true }
                         for (identity, value) in owed where pendingSubtitleEditorValues[identity] == nil {
                             pendingSubtitleEditorValues[identity] = value
                             if identity == subtitleIdentity(identity.key) { setEditorValue(value, for: identity.key) }
