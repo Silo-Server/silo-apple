@@ -293,10 +293,15 @@ struct SiloTextFieldStyle: TextFieldStyle {
 
 private struct SiloTextFieldBody<Label: View>: View {
     let configuration: TextField<Label>
-    @Environment(\.isFocused) private var isFocused
+    // `\.isFocused` stays false here: it reports a focused ancestor, and the
+    // field itself takes focus. Only tvOS changes the field's look with focus.
+    @FocusState private var isFocused: Bool
 
     var body: some View {
         configuration
+            #if os(tvOS)
+            .focused($isFocused)
+            #endif
             .font(.siloBody)
             // tvOS renders an unavoidable bright-white focus platter under
             // any focused TextField (`.focusEffectDisabled()` doesn't

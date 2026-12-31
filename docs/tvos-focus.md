@@ -353,15 +353,18 @@ menu, Back and other tabs return to the channel and time the viewer left
 
 Guide and On Now are switched on the page, first in the row of controls.
 Up is no way back to it from deep in a lineup, so Back goes from the list to the
-switch, and from the switch to the top bar. In the guide, what lies between the
-switch and the list is disabled after Back until focus moves on
-(`returnsToList`), so Down returns to the channel the viewer left. Choosing a
-view enters its list there.
+switch, and from the switch to the top bar. Nothing between the switch and the
+guide's list takes focus, so Down returns to the channel the viewer left.
+Choosing Guide or On Now starts it over at the first channel, and the guide at
+now, also when it is already on screen (`LiveTVStore.resetGuide`, `resetOnNow`).
+The list glides there first, and focus follows once it has arrived.
 
 A channel is on only in the full screen player. Back, Close and the player's
 Guide button all end it, and focus goes to the channel that was on last, not to
 the one that opened the player (`returnEntry`). The Guide button always opens
-the guide, at now. Play/Pause on the page opens the focused program's details.
+the guide, at now. Play/Pause on the page tunes the focused channel, also from a
+later program, where Select opens the details. A long press opens the menu with
+the details.
 
 The guide opens on the channel, so Down goes from one channel to the next. A
 viewer who was among the programs returns to the program
@@ -391,6 +394,11 @@ one that scrolls in time, and the collection views lie over the part on screen.
 They offer their cells as a plain view would (`TVLiveTVCellList`), which keeps
 them from being taken for the list.
 
+The cells time the long press for their menu themselves, as the card grid's do
+(see "The Card Grid"). While the menu is open the grid keeps its place, and the
+cell stays drawn with focus. A held arrow, a menu and a cover all take focus off
+the cells without a direction. Only the first is one (`isHeld`).
+
 A list of one kind of program changes while the viewer is in it: a channel joins
 when a matching program starts and leaves when it ends. The grid holds the row
 with focus where it is (`hold`), and a row that leaves hands focus to the one
@@ -403,6 +411,13 @@ to enter the list once it has been read.
 What changes with each step is kept in an observable (`Following`), not in state
 of the page. The page's body would run for every step otherwise.
 
+The list is as long as the whole lineup when the server says how many channels
+there are. A held arrow stops where the list ends, so a list of only the rows
+read stopped it at every page. Rows not read yet are cells of their own
+(`TVLiveTVUnreadCell`) and take focus, which goes on to the channel once it is
+there. The store reads the rows around those on screen (`guideShows`), and past
+a long hold only those, not all on the way.
+
 The guide can begin anywhere in a long lineup. Its rows stand at their place in
 the whole lineup, with empty space above the first one read, so earlier rows
 arrive without moving the focused one. They are asked for when focus is a dozen
@@ -410,7 +425,8 @@ rows below them (`loadEarlierRows`), in the On Now grid too, where a row is
 four cards.
 
 An arrow held through all of them must not end in the controls or the top bar.
-Near the first row read, and only while the rows above are being read,
+The guide's unread rows see to that. In On Now, and with a server that does not
+say how many channels there are, the page does: near the first row read, and only while the rows above are being read,
 everything above the list is disabled (`LiveTVStore.holdsUp`), the view switch
 with it, so Back leads straight to the bar.
 
