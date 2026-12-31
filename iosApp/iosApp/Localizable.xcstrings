@@ -905504,43 +905504,43 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "اختر لغة مفضّلة للترجمة. بدونها، لن تُعرض أي ترجمة."
+            "value" : "اختر لغة الترجمة المفضّلة. بدونها، لا تظهر إلا الترجمة الإجبارية."
           }
         },
         "bg" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Изберете предпочитан език на субтитрите. Без него не се показват субтитри."
+            "value" : "Изберете предпочитан език на субтитрите. Без него могат да се показват само принудителни субтитри."
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tria un idioma preferit per als subtítols. Si no n’hi ha cap, no es mostren subtítols."
+            "value" : "Tria un idioma preferit per als subtítols. Si no n’hi ha cap, només poden aparèixer subtítols forçats."
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vyberte preferovaný jazyk titulků. Bez něj se titulky nezobrazí."
+            "value" : "Vyberte preferovaný jazyk titulků. Bez něj se mohou zobrazit jen vynucené titulky."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vælg et foretrukket undertekstsprog. Uden et vises der ingen undertekster."
+            "value" : "Vælg et foretrukket undertekstsprog. Uden et kan kun tvungne undertekster vises."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wähle eine bevorzugte Untertitelsprache. Ohne sie werden keine Untertitel angezeigt."
+            "value" : "Wähle eine bevorzugte Untertitelsprache. Ohne sie können nur erzwungene Untertitel angezeigt werden."
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Επιλέξτε μια προτιμώμενη γλώσσα υποτίτλων. Χωρίς αυτήν, δεν εμφανίζονται υπότιτλοι."
+            "value" : "Επιλέξτε μια προτιμώμενη γλώσσα υποτίτλων. Χωρίς αυτήν, μπορούν να εμφανιστούν μόνο υποχρεωτικοί υπότιτλοι."
           }
         },
         "en" : {
@@ -905552,187 +905552,187 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Elige un idioma de subtítulos preferido. Si no hay ninguno, no se muestran subtítulos."
+            "value" : "Elige un idioma de subtítulos preferido. Si no hay ninguno, solo pueden aparecer subtítulos forzados."
           }
         },
         "et" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Valige eelistatud subtiitrite keel. Kui keelt pole valitud, subtiitreid ei kuvata."
+            "value" : "Valige eelistatud subtiitrite keel. Kui keelt pole valitud, saab kuvada ainult sunnitud subtiitreid."
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Valitse ensisijainen tekstityskieli. Ilman sitä tekstityksiä ei näytetä."
+            "value" : "Valitse ensisijainen tekstityskieli. Ilman sitä vain pakotetut tekstitykset voivat näkyä."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Choisissez une langue de sous-titres préférée. Sans langue préférée, aucun sous-titre n’est affiché."
+            "value" : "Choisissez une langue de sous-titres préférée. Sans elle, seuls les sous-titres forcés peuvent s’afficher."
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "יש לבחור שפת כתוביות מועדפת. בלי שפה מועדפת, לא מוצגות כתוביות."
+            "value" : "יש לבחור שפת כתוביות מועדפת. בלי שפה כזו, רק כתוביות מאולצות יכולות להופיע."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "सबटाइटल की कोई पसंदीदा भाषा चुनें। भाषा चुने बिना कोई सबटाइटल नहीं दिखेगा।"
+            "value" : "सबटाइटल की कोई पसंदीदा भाषा चुनें। भाषा चुने बिना सिर्फ़ फ़ोर्स्ड सबटाइटल दिख सकते हैं।"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Odaberite željeni jezik titlova. Bez njega se titlovi ne prikazuju."
+            "value" : "Odaberite željeni jezik titlova. Bez njega se mogu prikazati samo prisilni titlovi."
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Válasszon előnyben részesített feliratnyelvet. Enélkül nem jelennek meg feliratok."
+            "value" : "Válasszon előnyben részesített feliratnyelvet. Enélkül csak kényszerített feliratok jelenhetnek meg."
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pilih bahasa subtitel pilihan. Tanpa bahasa pilihan, subtitel tidak ditampilkan."
+            "value" : "Pilih bahasa subtitel pilihan. Tanpa bahasa pilihan, hanya subtitel paksa yang dapat muncul."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Scegli una lingua preferita per i sottotitoli. Se non la scegli, i sottotitoli non vengono mostrati."
+            "value" : "Scegli una lingua preferita dei sottotitoli. Senza, possono apparire solo i sottotitoli forzati."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "優先する字幕の言語を選択してください。選択しない場合、字幕は表示されません。"
+            "value" : "優先する字幕の言語を選択してください。選択しない場合、表示されるのは強制字幕のみです。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "선호하는 자막 언어를 선택하세요. 선택하지 않으면 자막이 표시되지 않아요."
+            "value" : "선호하는 자막 언어를 선택하세요. 선택하지 않으면 강제 자막만 표시될 수 있어요."
           }
         },
         "lt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pasirinkite pageidaujamą subtitrų kalbą. Jei kalba nepasirinkta, subtitrai nerodomi."
+            "value" : "Pasirinkite pageidaujamą subtitrų kalbą. Jei jos nepasirinksite, gali būti rodomi tik priverstiniai subtitrai."
           }
         },
         "lv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Izvēlieties vēlamo subtitru valodu. Ja tā nav izvēlēta, subtitri netiek rādīti."
+            "value" : "Izvēlieties vēlamo subtitru valodu. Ja tā nav izvēlēta, var tikt rādīti tikai piespiedu subtitri."
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pilih bahasa sari kata pilihan. Tanpanya, tiada sari kata dipaparkan."
+            "value" : "Pilih bahasa sari kata pilihan. Tanpanya, hanya sari kata paksa boleh dipaparkan."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Velg et foretrukket undertekstspråk. Uten et språk vises ingen undertekster."
+            "value" : "Velg et foretrukket undertekstspråk. Uten et språk kan bare tvungne undertekster vises."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kies een voorkeurstaal voor ondertitels. Zonder voorkeurstaal worden er geen ondertitels getoond."
+            "value" : "Kies een voorkeurstaal voor ondertitels. Zonder voorkeurstaal kunnen alleen geforceerde ondertitels verschijnen."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wybierz preferowany język napisów. Bez niego napisy nie będą wyświetlane."
+            "value" : "Wybierz preferowany język napisów. Bez niego mogą się wyświetlać tylko napisy wymuszone."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Escolha um idioma de legendas preferido. Sem ele, nenhuma legenda é exibida."
+            "value" : "Escolha um idioma de legendas preferido. Sem ele, só legendas forçadas podem aparecer."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Escolha um idioma preferido para as legendas. Sem um idioma, não são mostradas legendas."
+            "value" : "Escolha um idioma preferido das legendas. Sem idioma, só podem aparecer legendas forçadas."
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Alegeți o limbă preferată pentru subtitrări. Fără una, nu se afișează subtitrări."
+            "value" : "Alegeți o limbă preferată pentru subtitrări. Fără aceasta, pot apărea doar subtitrările forțate."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Выберите предпочитаемый язык субтитров. Если он не выбран, субтитры не показываются."
+            "value" : "Выберите предпочитаемый язык субтитров. Без него могут показываться только принудительные субтитры."
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vyberte preferovaný jazyk titulkov. Bez neho sa titulky nezobrazia."
+            "value" : "Vyberte preferovaný jazyk titulkov. Bez neho sa môžu zobraziť iba vynútené titulky."
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Izberite prednostni jezik podnapisov. Brez njega podnapisi niso prikazani."
+            "value" : "Izberite prednostni jezik podnapisov. Brez njega so lahko prikazani samo prisilni podnapisi."
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Välj ett önskat undertextspråk. Utan ett sådant visas inga undertexter."
+            "value" : "Välj ett önskat undertextspråk. Utan det kan bara tvingade undertexter visas."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "เลือกภาษาคำบรรยายที่ต้องการ หากไม่เลือก จะไม่มีการแสดงคำบรรยาย"
+            "value" : "เลือกภาษาคำบรรยายที่ต้องการ หากไม่เลือก จะแสดงได้เฉพาะคำบรรยายบังคับเท่านั้น"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tercih ettiğiniz bir altyazı dili seçin. Dil seçilmezse altyazı gösterilmez."
+            "value" : "Tercih edilen bir altyazı dili seçin. Dil seçilmezse yalnızca zorunlu altyazılar görünebilir."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Виберіть бажану мову субтитрів. Якщо її не вибрано, субтитри не відображатимуться."
+            "value" : "Виберіть бажану мову субтитрів. Без неї можуть з’являтися лише примусові субтитри."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Chọn ngôn ngữ phụ đề ưu tiên. Nếu không chọn, phụ đề sẽ không hiển thị."
+            "value" : "Chọn ngôn ngữ phụ đề ưu tiên. Nếu không chọn, chỉ phụ đề bắt buộc mới có thể hiển thị."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请选择首选字幕语言。未选择时不显示字幕。"
+            "value" : "请选择首选字幕语言。未选择时，只会显示强制字幕。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "請選擇偏好的字幕語言。若未選擇，將不會顯示字幕。"
+            "value" : "選擇偏好的字幕語言。若未選擇，只會顯示強制字幕。"
           }
         }
       }
