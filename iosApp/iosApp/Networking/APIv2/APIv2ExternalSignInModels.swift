@@ -11,7 +11,7 @@ struct APIv2AuthProvider: Decodable, Hashable, Sendable {
     let `default`: Bool
     /// Absent when the provider ships no icon. May be site-relative.
     var iconUrl: String? = nil
-    /// Absent for the built-in provider.
+    /// Absent for the built-in provider and for the server's own page (`isServerPage`).
     var installationId: String? = nil
     /// The native start (`startNativeOAuthLogin`) as a path below the
     /// server base. The app opens it on the saved base URL; an oauth
@@ -25,6 +25,9 @@ struct APIv2AuthProvider: Decodable, Hashable, Sendable {
     var networkIdentity: APIv2AuthProviderNetworkIdentity? = nil
 
     var isOAuth: Bool { mode == "oauth" }
+    /// The server's own sign-in page for apps that can't ask for a two-step
+    /// code (`silo-browser`). It signs in the accounts the password form does.
+    var isServerPage: Bool { isOAuth && installationId == nil }
     var isCredentials: Bool { mode == "credentials" }
     /// Listed only to a request that came through the provider's own network
     /// (for Tailscale: the saved address is the server's tailnet name and
@@ -147,6 +150,14 @@ typealias APIv2OAuthCompletion = APIv2LoginTokens
 struct SignInOptions: Equatable, Sendable {
     /// Providers an app can sign in with through the system browser.
     let browserProviders: [APIv2AuthProvider]
+    /// The browser providers other than the server's own page, which is no
+    /// choice of its own beside them.
+    var externalProviders: [APIv2AuthProvider] { browserProviders.filter { !$0.isServerPage } }
+    /// The browser provider to use without asking which one.
+    var soleProvider: APIv2AuthProvider? {
+        let providers = externalProviders.isEmpty ? browserProviders : externalProviders
+        return providers.count == 1 ? providers.first : nil
+    }
     /// Whether discovery says a password sign-in can succeed for ordinary
     /// accounts: a provider takes a password (local or directory).
     let acceptsPasswords: Bool

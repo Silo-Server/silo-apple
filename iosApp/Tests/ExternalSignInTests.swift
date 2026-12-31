@@ -124,6 +124,21 @@ final class ExternalSignInTests: XCTestCase {
         XCTAssertTrue(options([Self.provider(startPath: "javascript:alert(1)")], passwordLogin: true)
             .browserProviders.isEmpty)
 
+        // The server's own page for apps without a code step stays in the
+        // list, but beside another provider it is no choice of its own.
+        let ownPage = options([Self.local, .serverPage], passwordLogin: true)
+        XCTAssertEqual(ownPage.soleProvider?.id, "silo-browser")
+        XCTAssertTrue(ownPage.externalProviders.isEmpty)
+        let withOwnPage = options([Self.local, .serverPage, Self.provider()], passwordLogin: true)
+        XCTAssertEqual(withOwnPage.browserProviders.count, 2)
+        XCTAssertEqual(withOwnPage.soleProvider?.id, "plugin:3:oidc")
+        XCTAssertEqual(withOwnPage.externalProviders.count, 1)
+        let several = options([Self.provider(), Self.provider(id: "plugin:4:oidc", installation: "4"), .serverPage],
+                              passwordLogin: true)
+        XCTAssertNil(several.soleProvider)
+        XCTAssertEqual(several.externalProviders.count, 2)
+        XCTAssertNil(options([Self.local], passwordLogin: true).soleProvider)
+
         // Local passwords off but no provider this app can open: no form,
         // and the screen says so (spec: apps hide the password form unless
         // a credentials provider is listed). The TV relies on device sign-in.

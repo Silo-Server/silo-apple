@@ -276,10 +276,10 @@ struct LoginView: View {
         }
     }
 
-    /// With two or more providers the password form waits behind a button,
+    /// With two or more external providers the password form waits behind a button,
     /// so the providers stay the first thing on screen.
     private var foldsPasswordForm: Bool {
-        viewModel.browserProviders.count >= 2 && !expandsPasswordForm
+        (viewModel.signInOptions?.externalProviders.count ?? 0) >= 2 && !expandsPasswordForm
     }
 
     private var loadingSkeleton: some View {
@@ -349,7 +349,7 @@ struct LoginView: View {
     /// browser is signed in with.
     private var differentAccountButton: some View {
         Button(.signInDifferentAccount) {
-            if viewModel.browserProviders.count == 1, let provider = viewModel.browserProviders.first {
+            if let provider = viewModel.signInOptions?.soleProvider {
                 signIn(with: provider, choosingAccount: true)
             } else {
                 choosesProviderForAccountSwitch = true
@@ -440,7 +440,7 @@ struct LoginView: View {
     @ViewBuilder
     private var footnote: some View {
         if let options = viewModel.signInOptions {
-            if options.browserProviders.isEmpty && options.showsPasswordForm && !viewModel.offersPasswordReset {
+            if options.externalProviders.isEmpty && options.showsPasswordForm && !viewModel.offersPasswordReset {
                 footnoteText(.signInForgotPassword)
             } else if !options.browserProviders.isEmpty && !options.showsPasswordForm {
                 footnoteText(.signInErrorPasswordOff)

@@ -511,6 +511,9 @@ final class TVSignInTests: XCTestCase {
         let hint = TVSignInPresentation.phoneHint(options([local, keycloak]))
         XCTAssertEqual(hint, "If you sign in with Keycloak, use your phone instead.")
         XCTAssertNil(TVSignInPresentation.phoneHint(options([local, ldap])))
+        // The server's own page is no provider to name: its accounts have a password.
+        XCTAssertEqual(TVSignInPresentation.phoneHint(options([local, .serverPage, keycloak])), hint)
+        XCTAssertNil(TVSignInPresentation.phoneHint(options([local, .serverPage])))
         XCTAssertNil(TVSignInPresentation.phoneHint(nil))
         XCTAssertNil(TVSignInPresentation.phoneHint(.passwordOnly))
 
