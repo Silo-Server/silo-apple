@@ -50,10 +50,7 @@ final class ProfilePrefsEditor {
     }
     /// Whether every value here was read for the bound profile.
     @ObservationIgnored private var isLoaded = false
-    /// Reads can overlap and finish out of order. The one that started last
-    /// has the newer answer.
-    @ObservationIgnored private var startedReads = 0
-    @ObservationIgnored private var newestAppliedRead = 0
+    @ObservationIgnored private var latestLoad: Task<Void, Never>?
     private(set) var subtitleMode: String = SubtitleMode.auto.rawValue
     /// Stored as "on" / "off" so it can share the picker plumbing on tvOS.
     private(set) var showForcedSubtitles: String = "on"
@@ -309,17 +306,26 @@ final class ProfilePrefsEditor {
 
     // MARK: - Load
 
-    /// Opening Subtitles on iPhone cancels the overview's `load()`, which
-    /// would leave its controls unread.
+    /// Opening Subtitles before the overview's `load()` ends waits for that one.
+    /// Two reads at once could finish out of order and show the older answer.
     @MainActor
     func loadIfNeeded() async {
+        await latestLoad?.value
         if !isLoaded { await load() }
     }
 
-    /// Read the profile preferences from the effective endpoint.
+    /// Read the profile preferences from the effective endpoint. Opening
+    /// Subtitles on iPhone cancels the overview's task, which must not stop
+    /// the read and leave the controls unread.
     @MainActor
     func load() async {
-        let read = startRead()
+        let read = Task { await readPreferences() }
+        latestLoad = read
+        await read.value
+    }
+
+    @MainActor
+    private func readPreferences() async {
         let owner = boundOwner
         let profileId = boundProfileId
         let generations = editGenerations
@@ -327,7 +333,7 @@ final class ProfilePrefsEditor {
         do {
             let (preferences, byKey) = try await writer.load()
             // Another profile opened meanwhile, with a read of its own.
-            guard boundOwner == owner, boundProfileId == profileId, claimNewest(read) else { return }
+            guard boundOwner == owner, boundProfileId == profileId else { return }
             serverUpgradeRequired = false
             adoptSubtitleFallbackOffer(preferences)
             isLoaded = preferences.offersSubtitleFallbackLanguage != nil
@@ -343,20 +349,6 @@ final class ProfilePrefsEditor {
             // Offline or transient: leave whatever is on screen rather than
             // snapping every control back to a default the profile never chose.
         }
-    }
-
-    @MainActor
-    private func startRead() -> Int {
-        startedReads += 1
-        return startedReads
-    }
-
-    /// False when a read that started later has already been shown.
-    @MainActor
-    private func claimNewest(_ read: Int) -> Bool {
-        guard read > newestAppliedRead else { return false }
-        newestAppliedRead = read
-        return true
     }
 
     @MainActor
@@ -1066,7 +1058,6 @@ final class ProfilePrefsEditor {
     @MainActor
     @discardableResult
     private func refreshSubtitleResolutionAfterWrite() async -> [SettingKey: EffectiveSettingValue] {
-        let read = startRead()
         let owner = boundOwner
         let profileId = boundProfileId
         let generations = editGenerations
@@ -1074,7 +1065,6 @@ final class ProfilePrefsEditor {
         do {
             let (preferences, byKey) = try await writer.load()
             guard boundOwner == owner, boundProfileId == profileId else { return [:] }
-            guard claimNewest(read) else { return byKey }
 
             adoptSubtitleFallbackOffer(preferences)
             apply(preferences, editedSince: generations)

@@ -2331,18 +2331,26 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         }
     }
 
-    /// Opening Subtitles can start a second read while the overview's still runs.
-    func testAnOlderReadDoesNotReplaceANewerOne() async {
+    /// Opening Subtitles on iPhone cancels the overview's task while it reads.
+    func testOpeningSubtitlesWaitsForTheReadAlreadyRunning() async {
         let transport = FakeProfileSettingsTransport()
         transport.effective = Self.subtitleRows(language: .string("nl"), mode: "off")
         let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        var overview: Task<Void, Never>?
+        var subtitles: Task<Void, Never>?
         transport.duringNextRead = {
+            overview?.cancel()
+            // An answer that a second read would get, and the first can't.
             transport.effective = Self.subtitleRows(language: .string("nl"), mode: "auto")
-            await editor.load()
+            subtitles = Task { await editor.loadIfNeeded() }
+            for _ in 0..<20 { await Task.yield() }
         }
-        await editor.load()
-        XCTAssertEqual(editor.subtitleMode, "auto")
-        XCTAssertTrue(editor.usesSubtitleLanguage)
+        overview = Task { await editor.load() }
+        await overview?.value
+        await subtitles?.value
+        XCTAssertEqual(transport.effectiveCalls().filter { $0 == ProfileSettingKeys.all }.count, 1)
+        XCTAssertEqual(editor.subtitleMode, "off")
+        XCTAssertFalse(editor.usesSubtitleLanguage)
     }
 
     /// Reopening while the cleanup runs must not change what a refusal goes back to.
