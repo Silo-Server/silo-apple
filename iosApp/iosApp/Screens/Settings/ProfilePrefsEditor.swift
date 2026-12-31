@@ -624,7 +624,9 @@ final class ProfilePrefsEditor {
         if !hasEffectiveValues {
             let choices = modeChoices
             let identity = subtitleIdentity(ProfileSettingKeys.subtitleMode)
-            await load()
+            // The read already running answers this too.
+            await waitForRunningLoad()
+            if !hasEffectiveValues { await load() }
             // A mode chosen during the read is newer than this one, and another
             // profile's settings may be open by now.
             guard modeChoices == choices, identity == subtitleIdentity(identity.key) else { return false }

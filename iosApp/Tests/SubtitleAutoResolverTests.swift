@@ -788,6 +788,50 @@ final class SubtitleAutoResolverTests: XCTestCase {
         }
     }
 
+    /// A viewer who picked SDH keeps it when the fallback language starts,
+    /// with no Dutch track or only a forced one.
+    func testTheFallbackKeepsTheSavedPicksHearingImpairedChoice() {
+        let plain = track(id: 0, lang: "en")
+        let sdh = track(id: 1, lang: "en", hearingImpaired: true)
+        for others in [[], [track(id: 2, lang: "nl", forced: true)]] {
+            for (hearingImpaired, label, expected) in [(true, "Dutch", sdh), (false, "Dutch (SDH)", sdh), (false, "Dutch", plain)] {
+                XCTAssertEqual(SubtitleAutoResolver.resolve(.init(
+                    preferredLanguage: "nl", fallbackLanguage: "en", mode: .auto, showForced: false,
+                    trackSignature: .init(source: "embedded", language: "nl", codec: "subrip", label: label,
+                                          forced: false, hearingImpaired: hearingImpaired),
+                    availableSubtitles: [plain, sdh] + others, currentAudioLanguage: "ko"
+                )), .select(expected), "\(hearingImpaired) \(label) \(others.count)")
+            }
+        }
+
+        func check(_ source: String, _ tracks: [PlayerTrack], starts expected: PlayerTrack, line: UInt = #line) {
+            XCTAssertEqual(SubtitleAutoResolver.resolve(.init(
+                preferredLanguage: "nl", fallbackLanguage: "en", mode: .auto, showForced: false,
+                trackSignature: .init(source: source, language: "nl", codec: "subrip", label: "Dutch",
+                                      forced: false, hearingImpaired: true),
+                availableSubtitles: tracks, currentAudioLanguage: "ko"
+            )), .select(expected), line: line)
+        }
+        let sidecar = track(id: 3, lang: "en", external: true)
+        let sidecarSDH = track(id: 4, lang: "en", hearingImpaired: true, external: true)
+        let downloaded = track(id: 5, lang: "en", external: true, downloaded: true)
+        let downloadedSDH = track(id: 6, lang: "en", hearingImpaired: true, external: true, downloaded: true)
+        // The pick's own source comes first, and another one still offers SDH.
+        check("embedded", [plain, sidecarSDH], starts: plain)
+        check("embedded", [sidecar, sidecarSDH], starts: sidecarSDH)
+        check("external", [plain, sdh], starts: sdh)
+        // Downloads are known only once playback starts, so they don't replace
+        // a track that already plays.
+        check("embedded", [plain, downloadedSDH], starts: plain)
+        check("external", [plain, downloadedSDH], starts: plain)
+        check("embedded", [track(id: 7, lang: "en", forced: true), downloaded, downloadedSDH], starts: downloadedSDH)
+        // Nor is SDH worth a burn-in, unless every track needs one, as PGS does
+        // beside a prepared download.
+        check("embedded", [plain, track(id: 8, lang: "en", hearingImpaired: true, codec: "xsub")], starts: plain)
+        let bitmapSDH = track(id: 10, lang: "en", hearingImpaired: true, codec: "sup", external: true)
+        check("embedded", [track(id: 9, lang: "en", codec: "sup", external: true), bitmapSDH], starts: bitmapSDH)
+    }
+
     /// The cases every client shares (`Fixtures/SubtitleSelection`).
     func testSharedSubtitleSelectionConformanceCases() throws {
         struct Suite: Decodable { let cases: [Case] }

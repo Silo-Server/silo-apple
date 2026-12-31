@@ -241,13 +241,7 @@ struct SubtitleAutoResolver {
                 }
                 return .select(forced)
             }
-            if let pick = bestLanguageMatch(
-                fallback,
-                in: inputs.availableSubtitles,
-                preferForced: false,
-                preferAccessibility: inputs.preferAccessibilityTracks,
-                sourceContainer: inputs.sourceContainer
-            ) {
+            if let pick = bestFallbackMatch(fallback, in: inputs.availableSubtitles, inputs) {
                 return .select(pick)
             }
         }
@@ -384,7 +378,7 @@ struct SubtitleAutoResolver {
     /// members web's `subtitleTrackMatchesSignature` compares; an empty label
     /// matches any. A pick can be saved while streaming and read for a
     /// download, or the other way around, so what a download changes doesn't
-    /// count: names made from the codec or language, the source (a prepared
+    /// count: names that only restate the codec, language or flags, the source (a prepared
     /// MP4 has its ASS and PGS tracks as sidecars), and in a prepared MP4 the
     /// missing title and the `mov_text` that plain text becomes.
     static func isSavedTrack(_ track: PlayerTrack, _ signature: SubtitleTrackSignature) -> Bool {
@@ -634,13 +628,42 @@ struct SubtitleAutoResolver {
         guard !full.contains(where: { track in
             track.lang.map { lang in preferredLanguages.contains { languagesMatch(lang, $0) } } == true
         }) else { return nil }
-        return bestLanguageMatch(
-            fallback,
-            in: full,
-            preferForced: false,
-            preferAccessibility: inputs.preferAccessibilityTracks,
-            sourceContainer: inputs.sourceContainer
-        )
+        return bestFallbackMatch(fallback, in: full, inputs)
+    }
+
+    /// The best track in the fallback language. A viewer who picked SDH gets it
+    /// here too, first from the pick's own source, as on web and Android.
+    /// Downloads come last: they are unknown until playback starts, so choosing
+    /// one would replace the track that already plays.
+    private static func bestFallbackMatch(
+        _ fallback: String,
+        in tracks: [PlayerTrack],
+        _ inputs: Inputs
+    ) -> PlayerTrack? {
+        func best(in tracks: [PlayerTrack], preferAccessibility: Bool) -> PlayerTrack? {
+            bestLanguageMatch(
+                fallback,
+                in: tracks,
+                preferForced: false,
+                preferAccessibility: preferAccessibility,
+                sourceContainer: inputs.sourceContainer
+            )
+        }
+        let signature = inputs.trackSignature
+        let pickedAccessible = signature.map {
+            $0.hearingImpaired || titleIndicatesHearingImpaired($0.label)
+        } ?? false
+        if let signature, pickedAccessible {
+            let usable = tracks.filter {
+                !$0.isForced && !titleIndicatesCommentary($0.title)
+                    && !needsBurnIn($0, sourceContainer: inputs.sourceContainer)
+            }
+            let known = usable.filter { !$0.isDownloaded }
+            for candidates in [known.filter { sharesSource(signature, $0) }, known, usable] {
+                if let match = best(in: candidates, preferAccessibility: true) { return match }
+            }
+        }
+        return best(in: tracks, preferAccessibility: inputs.preferAccessibilityTracks || pickedAccessible)
     }
 
     /// The fallback language when it can change the pick: both languages name

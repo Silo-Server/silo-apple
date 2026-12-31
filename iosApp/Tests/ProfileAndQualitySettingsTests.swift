@@ -2362,6 +2362,23 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         }
     }
 
+    /// Always on needs the language that applies, which the read already
+    /// running is about to bring.
+    func testAlwaysOnUsesTheReadAlreadyRunning() async {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = Self.subtitleRows(language: .null, mode: "auto")
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        var choice: Task<Bool, Never>?
+        transport.duringNextRead = {
+            choice = Task { await editor.chooseSubtitleMode(.always) }
+            for _ in 0..<20 { await Task.yield() }
+        }
+        await editor.load()
+        let asksForALanguage = await choice?.value
+        XCTAssertEqual(asksForALanguage, true)
+        XCTAssertEqual(transport.effectiveCalls().filter { $0 == ProfileSettingKeys.all }.count, 1)
+    }
+
     func testAReadFromBeforeAProfileSwitchStaysOutWhenThatProfileReturns() async {
         let transport = FakeProfileSettingsTransport()
         transport.effective = Self.subtitleRows(language: .string("nl"), mode: "off")
