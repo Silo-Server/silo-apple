@@ -20,11 +20,9 @@ struct AetherSubtitleOverlay: View {
     var brightnessPercent: Int = SubtitleBrightness.maxPercent
     /// Height of player chrome covering the bottom of this view, such as a
     /// control bar that is showing. Text cues placed at the bottom by default
-    /// rise above it; positioned cues, ASS and bitmap subtitles stay where
-    /// they were authored.
+    /// rise above it, and on Apple TV pictures of text do too; positioned cues
+    /// and ASS stay where they were authored.
     var bottomObstruction: CGFloat = 0
-    /// A trailing player menu can occupy part of the raised captions' line.
-    var trailingObstruction: CGFloat = 0
 
     @State private var primary: [SubtitleCue] = []
     @State private var secondary: [SubtitleCue] = []
@@ -46,6 +44,13 @@ struct AetherSubtitleOverlay: View {
         Double(subtitleSyncMs) / 1_000
     }
 
+    /// Two tracks keep apart only in their own slots, so with both on, their
+    /// lines leave the places they were authored at.
+    private var showsTwoTracks: Bool {
+        (assSubtitles.handlesCurrentTrack || !primary.isEmpty || !livePrimaryCues.isEmpty)
+            && (!secondary.isEmpty || !liveSecondaryCues.isEmpty)
+    }
+
     /// Only embedded cues read the engine clock. Without them, its ticks
     /// would rewrite state that nothing reads.
     private var needsEngineClock: Bool {
@@ -57,9 +62,8 @@ struct AetherSubtitleOverlay: View {
         GeometryReader { geometry in
             let videoRect = displayedVideoRect(in: geometry.size)
             // Fill crops the picture to the surface, so the part of it on
-            // screen is the whole surface. Text with no place of its own is
-            // laid out there; measured against the cropped edges it would be
-            // cut off with them.
+            // screen is the whole surface. Text is laid out there; measured
+            // against the cropped edges it would be cut off with them.
             let textRect = engine.videoGravity == .resizeAspectFill
                 ? CGRect(origin: .zero, size: geometry.size)
                 : videoRect
@@ -161,7 +165,8 @@ struct AetherSubtitleOverlay: View {
         // the served stream's clock, which may be rebased by a server remux.
         let renderClock = Self.renderClock(movieTime: sourceTime, engineTime: engineTime,
                                           usesMovieTimeline: usesMovieTimeline, delaySeconds: subtitleDelaySeconds)
-        return cursor.active(at: renderClock)
+        let active = cursor.active(at: renderClock)
+        return showsTwoTracks ? active.map(\.inItsTracksSlot) : active
     }
 
     private func activeLiveCues(
@@ -191,9 +196,9 @@ struct AetherSubtitleOverlay: View {
         }
     }
 
-    /// Bitmap cues and text with an authored position are placed on the
-    /// picture, at `videoRect`. Other text is laid out in `textRect`. Text
-    /// with no placement of its own is drawn as one block, stacked by `stack`.
+    /// Bitmap cues are placed on the picture, at `videoRect`, and text in
+    /// `textRect`. Text with no placement of its own is drawn as one block,
+    /// stacked by `stack`.
     @ViewBuilder
     private func cueLayer(
         _ cues: [SubtitleCue],
@@ -207,21 +212,30 @@ struct AetherSubtitleOverlay: View {
         // Runs on every evaluation, even with nothing showing, so the stack
         // always knows which captions are still on screen.
         let stacked = stack.bottomUp(cues.filter(SubtitleCueStack.stacks))
+        #if os(tvOS)
+        let imageLift = Self.imageLift(
+            cues.compactMap { cue in
+                if case .image(let image) = cue.body { bitmapRect(image, videoRect: videoRect) } else { nil }
+            },
+            above: bottomClearance > 0 ? textRect.maxY - bottomClearance : nil, videoRect: videoRect
+        )
+        #else
+        let imageLift: CGFloat = 0
+        #endif
         ForEach(cues.filter { !SubtitleCueStack.stacks($0) }) { cue in
-            let layoutRect = cue.placement?.position == nil ? textRect : videoRect
             switch cue.body {
             case .image(let subtitleImage):
                 let rect = bitmapRect(subtitleImage, videoRect: videoRect)
                 Image(decorative: subtitleImage.cgImage, scale: 1)
                     .resizable()
                     .frame(width: rect.width, height: rect.height)
-                    .position(x: rect.midX, y: rect.midY)
+                    .position(x: rect.midX, y: rect.midY - (rect.midY > videoRect.midY ? imageLift : 0))
             case .text, .richText:
                 positionedText(
-                    cueText(cue, style: style, videoRect: layoutRect),
+                    cueText(cue, style: style, videoRect: textRect),
                     placement: cue.placement,
                     style: style,
-                    videoRect: layoutRect,
+                    videoRect: textRect,
                     secondary: secondary,
                     bottomClearance: bottomClearance
                 )
@@ -264,14 +278,19 @@ struct AetherSubtitleOverlay: View {
         secondary: Bool,
         bottomClearance: CGFloat
     ) -> some View {
-        let rendered = decoratedText(text, style: style, videoRect: videoRect)
+        let anchor = placement?.position == nil ? .center : alignment(for: placement?.alignment)
+        let rendered = decoratedText(text, style: style, videoRect: videoRect, anchor: anchor.horizontal)
 
         return Group {
             if let position = placement?.position {
+                // The anchor point offers the text no room, and text without
+                // room draws nothing, so the line brings its own width.
                 Color.clear
                     .frame(width: 0, height: 0)
-                    .overlay(alignment: alignment(for: placement?.alignment)) {
+                    .overlay(alignment: anchor) {
                         rendered
+                            .frame(width: videoRect.width * authoredLineWidth(anchor.horizontal, at: position.x))
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .position(
                         x: videoRect.minX + position.x * videoRect.width,
@@ -294,8 +313,6 @@ struct AetherSubtitleOverlay: View {
                         rendered
                             .padding(resolved.insets)
                             .padding(.horizontal, videoRect.width * 0.04)
-                            .padding(.trailing, resolved.alignment.vertical == .bottom
-                                ? max(0, trailingObstruction - videoRect.minX) : 0)
                     }
                     .frame(
                         width: videoRect.width,
@@ -306,7 +323,20 @@ struct AetherSubtitleOverlay: View {
         }
     }
 
-    private func decoratedText(_ text: Text, style: AetherSubtitleRenderStyle, videoRect: CGRect) -> some View {
+    /// The share of the picture's width a line anchored at `x` can use before
+    /// it runs over the side. A line anchored on a side keeps a tenth.
+    private func authoredLineWidth(_ anchor: HorizontalAlignment, at x: CGFloat) -> CGFloat {
+        let room = switch anchor {
+        case .leading: 1 - x
+        case .trailing: x
+        default: 2 * min(x, 1 - x)
+        }
+        return min(0.86, max(0.1, room))
+    }
+
+    private func decoratedText(
+        _ text: Text, style: AetherSubtitleRenderStyle, videoRect: CGRect, anchor: HorizontalAlignment
+    ) -> some View {
         let scale = playfieldScale(for: videoRect)
         let edgeOffset = max(
             0.5,
@@ -322,7 +352,7 @@ struct AetherSubtitleOverlay: View {
         let windowVerticalPadding = style.windowOpacity > 0 ? max(3, 4 * scale) : 0
 
         return text
-            .multilineTextAlignment(.center)
+            .multilineTextAlignment(anchor == .leading ? .leading : anchor == .trailing ? .trailing : .center)
             .shadow(color: outline, radius: 0, x: edgeOffset, y: edgeOffset)
             .shadow(color: outline, radius: 0, x: -edgeOffset, y: edgeOffset)
             .shadow(color: outline, radius: 0, x: edgeOffset, y: -edgeOffset)
@@ -354,7 +384,7 @@ struct AetherSubtitleOverlay: View {
                     .fill(color(style.windowColor, opacity: style.windowOpacity))
                 }
             }
-            .frame(maxWidth: videoRect.width * 0.86)
+            .frame(maxWidth: videoRect.width * 0.86, alignment: Alignment(horizontal: anchor, vertical: .center))
     }
 
     private struct ResolvedPlacement {
@@ -368,6 +398,14 @@ struct AetherSubtitleOverlay: View {
             insets.bottom += lift
             return ResolvedPlacement(alignment: alignment, insets: insets)
         }
+    }
+
+    /// How far pictures of text in the lower half go up to clear `top`, the
+    /// upper edge of what covers them. All of them move alike, so that the
+    /// lines of one caption stay together.
+    static func imageLift(_ rects: [CGRect], above top: CGFloat?, videoRect: CGRect) -> CGFloat {
+        guard let top, let lowest = rects.filter({ $0.midY > videoRect.midY }).map(\.maxY).max() else { return 0 }
+        return max(0, lowest - top)
     }
 
     /// How far bottom placements rise to clear `clearance`: enough to lift
@@ -461,7 +499,7 @@ struct AetherSubtitleOverlay: View {
         case 7: return .topLeading
         case 8: return .top
         case 9: return .topTrailing
-        default: return .center
+        default: return .bottom
         }
     }
 
@@ -631,5 +669,14 @@ extension View {
         } else {
             self
         }
+    }
+}
+
+private extension SubtitleCue {
+    /// The same line without a place of its own, so that it stacks with the
+    /// others in its track's slot.
+    var inItsTracksSlot: SubtitleCue {
+        guard placement != nil else { return self }
+        return SubtitleCue(id: id, startTime: startTime, endTime: endTime, body: body)
     }
 }

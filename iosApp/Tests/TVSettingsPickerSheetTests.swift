@@ -1,0 +1,62 @@
+#if os(tvOS)
+import SwiftUI
+import UIKit
+import XCTest
+@testable import Silo
+
+/// The Settings option sheet is as tall as its options, up to a limit.
+@MainActor
+final class TVSettingsPickerSheetTests: XCTestCase {
+    func testShortListsShowEveryOption() async throws {
+        let plain = (1...4).map { TVSettingsOption(id: "\($0)", label: .verbatim("Option \($0)")) }
+        for count in 2...4 {
+            let list = try await optionList(Array(plain.prefix(count)))
+            XCTAssertLessThanOrEqual(list.content, list.visible + 0.5, "\(count) options are cut off")
+        }
+    }
+
+    func testOptionsWithWrappedDetailShowInFull() async throws {
+        let detail = String(repeating: "Ausführliche Beschreibung der Einstellung. ", count: 3)
+        // The short first row says nothing about the height of the rows after it.
+        let options = (1...3).map {
+            TVSettingsOption(id: "\($0)", label: .verbatim("Option \($0)"), detail: $0 == 1 ? nil : .verbatim(detail))
+        }
+        let list = try await optionList(options)
+        XCTAssertLessThanOrEqual(list.content, list.visible + 0.5)
+    }
+
+    func testLongListsScrollInsideTheScreen() async throws {
+        let options = (1...40).map { TVSettingsOption(id: "\($0)", label: .verbatim("Option \($0)")) }
+        let list = try await optionList(options)
+        XCTAssertGreaterThan(list.content, list.visible)
+        // The sheet stops at 760; its header and padding take over 160 of that.
+        XCTAssertLessThan(list.visible, 600)
+        XCTAssertGreaterThan(list.visible, 400)
+    }
+
+    /// The height of the options and of the part of the sheet that shows them.
+    private func optionList(_ options: [TVSettingsOption]) async throws -> (content: CGFloat, visible: CGFloat) {
+        let previousKeyWindow = TVFocusSystemProbe.keyWindow
+        let window = try makeTestWindow(frame: UIScreen.main.bounds)
+        let root = UIHostingController(rootView: TVSettingsPickerSheet(
+            title: .verbatim("Title"), options: options, selection: .constant("1"), onDismiss: {}
+        ))
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            previousKeyWindow?.makeKeyAndVisible()
+        }
+        root.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(200))
+        root.view.layoutIfNeeded()
+        let list = try XCTUnwrap(scrollView(in: root.view), "The sheet has no list.")
+        let insets = list.adjustedContentInset
+        return (list.contentSize.height + insets.top + insets.bottom, list.bounds.height)
+    }
+
+    private func scrollView(in view: UIView) -> UIScrollView? {
+        (view as? UIScrollView) ?? view.subviews.lazy.compactMap { self.scrollView(in: $0) }.first
+    }
+}
+#endif

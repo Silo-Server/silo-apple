@@ -126,4 +126,10 @@ enum LiveChannelSeek {
     static func isBehindLive(position: Double, tune: LiveTVOnAir, now: Date) -> Bool {
         tune.livePosition(at: now) - position > behindLiveSeconds
     }
+
+    /// Whether a skip forward has somewhere to go. A stream that just started
+    /// is a few seconds late by itself, and one skip back is more than that.
+    static func canSkipForward(position: Double, tune: LiveTVOnAir, now: Date) -> Bool {
+        tune.livePosition(at: now) - position > LiveTVRewind.behindLive
+    }
 }

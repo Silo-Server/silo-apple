@@ -17,8 +17,7 @@ final class SettingsViewModel {
     var activeProfile: UserProfile?
 
     /// Active server URL. Reads through the registry so a server switch
-    /// reflects here without a reload. Used by the account-card subtitle
-    /// to derive a short host label.
+    /// reflects here without a reload.
     var serverUrl: String { ServerRegistry.shared.activeServerUrl }
 
     /// Friendly label for the active server, shown in the Settings
@@ -408,15 +407,15 @@ final class SettingsViewModel {
     }
 
     /// Account card subtitle: the username when the title is not already
-    /// showing it, and the server host.
+    /// showing it, and the server.
     var accountSubtitleLine: String {
-        let host = serverHost
+        let server = accountServerName
         let username = userInfo?.username
-        switch (username, host) {
-        case let (user?, host?) where !user.isEmpty && user != displayName:
-            return "\(user) · \(host)"
-        case let (_, host?):
-            return host
+        switch (username, server) {
+        case let (user?, server?) where !user.isEmpty && user != displayName:
+            return "\(user) · \(server)"
+        case let (_, server?):
+            return server
         case let (user?, _) where !user.isEmpty && user != displayName:
             return user
         default:
@@ -424,8 +423,11 @@ final class SettingsViewModel {
         }
     }
 
-    private var serverHost: String? {
-        guard let url = URL(string: serverUrl), let host = url.host else {
+    /// The server's name, as on the other screens. Without one, its host: the
+    /// full address `serverDisplayName` falls back to is too long for the card.
+    private var accountServerName: String? {
+        if let name = ServerRegistry.shared.activeServer?.fetchedName, !name.isEmpty { return name }
+        guard let host = URL(string: serverUrl)?.host else {
             return serverUrl.isEmpty ? nil : serverUrl
         }
         return host

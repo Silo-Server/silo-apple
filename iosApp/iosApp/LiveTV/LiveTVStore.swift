@@ -396,6 +396,40 @@ final class LiveTVStore {
         }
     }
 
+    /// Opens the player's channel list in the filter in use, or in another, and
+    /// in `search`, on `channelID`. Reads around it when the rows held don't have it, so that a
+    /// list without it afterwards doesn't hold it at all.
+    func openPlayerList(at channelID: String?, filter next: Filter? = nil, search: String = "") {
+        shownView = .onNow
+        let terms = LiveTVListing.terms(search)
+        let changes = listing.search != terms
+            || (next.map { $0 != filter || listing.group != nil || listing.kind != nil } ?? false)
+        listing.search = terms
+        if let next {
+            listing.group = nil
+            listing.kind = nil
+            filter = next
+        }
+        guard usesLiveGuide else {
+            if changes { reloadListing(scopeChanged: true) }
+            return
+        }
+        if changes {
+            reloadListing(scopeChanged: true)
+        } else if let channelID, onNow?.item(for: channelID) == nil {
+            // Also drops the answer of a read that didn't look for it.
+            listingRevision &+= 1
+            clearPageRequests()
+            onNow = nil
+            onNowLoad = .loading
+            opensOnNow = true
+            onNowReloader.requestNow()
+        } else {
+            return resumeTVListing(.onNow, at: channelID)
+        }
+        tvOpensAt = channelID
+    }
+
     #endif
     /// How long a search that is not finished is asked again, and how often.
     static let searchChecking: TimeInterval = 30
@@ -572,7 +606,11 @@ final class LiveTVStore {
 
     // MARK: Internals
 
-    @ObservationIgnored private let service: LiveTVService
+    @ObservationIgnored let service: LiveTVService
+    #if os(tvOS)
+    /// Where the player's channel list opens, when not at the channel playing.
+    @ObservationIgnored var playerListEntry: String?
+    #endif
     @ObservationIgnored private let scheduler: LiveTVScheduler
     @ObservationIgnored private var guideReloader: LiveTVReloader!
     @ObservationIgnored private var lineupReloader: LiveTVReloader!
@@ -1214,13 +1252,13 @@ final class LiveTVStore {
         )
     }
 
-    private func beginRead() -> Int {
+    func beginRead() -> Int {
         readSequence += 1
         activeReads.insert(readSequence)
         return readSequence
     }
 
-    private func endRead(_ sequence: Int) {
+    func endRead(_ sequence: Int) {
         guard activeReads.remove(sequence) != nil, !pendingFavorites.isEmpty else { return }
         // A lineup refresh may finish before an older guide or card read.
         // Keep each star until every read that could predate it has returned.
@@ -1387,10 +1425,12 @@ final class LiveTVStore {
 
     /// A station read is independent of the guide's scroll position, query
     /// and collection. A missing next slot in that answer is authoritative.
-    func currentItem(for channelId: String, at now: Date) -> LiveTVOnNowItem? {
+    /// With `lineup`, only an answer read from that lineup counts: an earlier
+    /// one can hold channels the profile has lost since.
+    func currentItem(for channelId: String, at now: Date, lineup: String? = nil) -> LiveTVOnNowItem? {
         guard refusedChannelId != channelId else { return nil }
-        if let watchedItem, watchedItem.id == channelId { return watchedItem.at(now) }
-        let answers = [lineupOnNow, onNowStale ? nil : onNow].compactMap { $0 }
+        if lineup == nil, let watchedItem, watchedItem.id == channelId { return watchedItem.at(now) }
+        let answers = [lineupOnNow, onNowStale ? nil : onNow].compactMap { $0 }.filter { lineup == nil || $0.lineupRevision == lineup }
         for answer in answers.sorted(by: { $0.serverTime > $1.serverTime }) {
             guard let item = answer.item(for: channelId) else { continue }
             if let program = item.now?.program {
@@ -1560,7 +1600,10 @@ final class LiveTVStore {
             collections = collectionAnswer.items
             // Only lists that were read make their revision the held one.
             lineupRevision = channelAnswer.lineupRevision
-            #if os(iOS) || os(tvOS)
+            #if os(tvOS)
+            // The rows of recent channels are there without live channels too.
+            stream.lineupChanged(to: channelAnswer.lineupRevision)
+            #elseif os(iOS)
             if usesLiveGuide { stream.lineupChanged(to: channelAnswer.lineupRevision) }
             #endif
             askedRevision = nil
@@ -2064,7 +2107,7 @@ final class LiveTVStore {
     /// Puts the viewer's own recent marks over an answer that was asked for
     /// before their writes finished: such an answer may not know them, and
     /// taking it as it is would bounce the star off and on again.
-    private func overlayFavorites(readStarted sequence: Int) {
+    func overlayFavorites(readStarted sequence: Int) {
         for (channelId, pending) in pendingFavorites {
             if let writtenAt = pending.writtenAt, sequence > writtenAt { continue }
             applyFavorite(channelId: channelId, favorite: pending.favorite)
@@ -2072,6 +2115,9 @@ final class LiveTVStore {
     }
 
     private func applyFavorite(channelId: String, favorite: Bool) {
+        #if os(tvOS)
+        stream.rows.mark(channelId, favorite: favorite)
+        #endif
         if let index = channels.firstIndex(where: { $0.id == channelId }), channels[index].favorite != favorite {
             channels[index].favorite = favorite
         }

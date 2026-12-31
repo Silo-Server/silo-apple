@@ -942890,7 +942890,7 @@
         "sl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Uporablja se, kadar naslov nima podnapisov v vašem želenem jeziku."
+            "value" : "Uporablja se, kadar naslov nima podnapisov v vašem prednostnem jeziku."
           }
         },
         "sv" : {
@@ -943022,7 +943022,7 @@
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "वैकल्पिक सबटाइटल की भाषा"
+            "value" : "फ़ॉलबैक सबटाइटल भाषा"
           }
         },
         "hr" : {
@@ -943184,7 +943184,7 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "لا شيء"
+            "value" : "بلا"
           }
         },
         "bg" : {
@@ -943304,7 +943304,7 @@
         "lt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Jokia"
+            "value" : "Nėra"
           }
         },
         "lv" : {
