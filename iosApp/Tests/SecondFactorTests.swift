@@ -10,6 +10,7 @@ final class SecondFactorTests: XCTestCase {
     private var store: TokenStore!
     private var auth: AuthService!
     private var api: APIv2Client!
+    private var suite: UserDefaults!
 
     private let login = "/api/v2/auth/login"
     private let complete = APIv2Client.loginSecondFactorPath
@@ -33,6 +34,7 @@ final class SecondFactorTests: XCTestCase {
         let api = APIv2Client(http: http, tokenStore: store, isUpdateRequired: { false })
         self.store = store
         self.api = api
+        self.suite = suite
         auth = AuthService(launchPreferences: ProfileLaunchPreferences(defaults: defaults), apiV2Client: api,
             httpClient: http, tokenStore: store)
         stub.reply(path: APIv2Client.secondFactorCapabilityPath, 200, #"{"sign_in":true,"methods":["totp"]}"#)
@@ -252,7 +254,49 @@ final class SecondFactorTests: XCTestCase {
         model.leavePasswordSignIn()
         await expectEventually("the sign-in ends") { signedIn != nil }
         XCTAssertEqual(signedIn, true)
+        XCTAssertFalse(model.showsRecoveryCodeUsed, "the form comes back without the note")
         XCTAssertEqual(router.authState, .needsServerSetup)
+        model.acknowledgeRecoveryCode()
+        await signIn.value
+    }
+
+    /// The person left while the session was being saved, too late to stop it:
+    /// the sign-in ends all the same, and the form comes back without the note.
+    func testLeavingWhileTheSessionIsSavedEndsTheSignIn() async throws {
+        stub.reply(path: complete, 200, tokenPair)
+        stub.hold(path: complete)
+        let router = AppRouter()
+        let model = signInModel()
+        var signedIn: Bool?
+        let signIn = Task { signedIn = await model.login(router: router) }
+        let step = try await step(of: model)
+        step.switchMethod()
+        step.enter("abcd-EFGH")
+        step.submit()
+        await stub.waitUntilHeld()
+        // Saving the account writes to its defaults, off the main thread.
+        var wasOpen: Bool?
+        let saving = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: suite,
+                                                            queue: nil) { _ in
+            guard !Thread.isMainThread else { return }
+            DispatchQueue.main.sync {
+                MainActor.assumeIsolated {
+                    guard wasOpen == nil else { return }
+                    router.authState = .needsServerSetup
+                    model.leavePasswordSignIn()
+                    wasOpen = step.isOpen
+                }
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(saving) }
+        stub.release()
+        await expectEventually("the sign-in ends") { signedIn != nil }
+        XCTAssertEqual(wasOpen, true, "too late to leave the step")
+        XCTAssertEqual(signedIn, true)
+        XCTAssertFalse(model.showsRecoveryCodeUsed)
+        XCTAssertEqual(router.authState, .needsServerSetup)
+        let access = await store.getAccessToken()
+        XCTAssertNotEqual(access, "original")
         model.acknowledgeRecoveryCode()
         await signIn.value
     }

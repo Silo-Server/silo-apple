@@ -167,7 +167,7 @@ final class LoginViewModel {
             } catch let pending as PendingSecondFactor {
                 guard !form.isGone else { throw SecondFactorError.superseded }
                 askedForCode = true
-                guard try await passSecondFactor(pending) else { return false }
+                guard try await passSecondFactor(pending, form: form) else { return false }
                 // The app went somewhere else while the recovery code note was up.
                 guard router.authState == route else { return true }
             }
@@ -190,7 +190,7 @@ final class LoginViewModel {
 
     /// Shows the code step and waits for its end. False when the person left
     /// it; throws when the server ended it. The password goes either way.
-    private func passSecondFactor(_ pending: PendingSecondFactor) async throws -> Bool {
+    private func passSecondFactor(_ pending: PendingSecondFactor, form: SecondFactorOwner) async throws -> Bool {
         let step = SecondFactorStep(methods: pending.methods) { [auth] answer, mayFinish in
             try await auth.completeSecondFactor(pending, answer: answer, mayInstall: mayFinish)
         }
@@ -203,6 +203,9 @@ final class LoginViewModel {
         case .failed(let error): throw error
         case .passed(.totp): return true
         case .passed(.recoveryCode):
+            // The person can leave while the session is saved; then nobody
+            // is there to read the note.
+            guard !form.isGone else { return true }
             showsRecoveryCodeUsed = true
             await withCheckedContinuation { recoveryCodeRead = $0 }
             return true
@@ -219,6 +222,7 @@ final class LoginViewModel {
     func leavePasswordSignIn() {
         attempt?.end()
         secondFactor?.leave()
+        showsRecoveryCodeUsed = false
         acknowledgeRecoveryCode()
     }
 
