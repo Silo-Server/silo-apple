@@ -12,7 +12,7 @@ struct TVSubtitleSettingsPane: View {
     var previewStyle: (SubtitleAppearance?) -> Void = { _ in }
 
     @Environment(\.locale) private var locale
-    @State private var isChoosingAlwaysOn = false
+    @State private var languageRequest: UUID?
     @State private var awaitingBehaviorFocus = false
 
     var body: some View {
@@ -40,13 +40,20 @@ struct TVSubtitleSettingsPane: View {
             options: subtitleModeOptions,
             selection: shownMode
         ) { mode in
-            Task { mode == .always ? await chooseAlwaysOn() : await viewModel.prefs.setSubtitleMode(mode.rawValue) }
+            if mode == .always {
+                chooseAlwaysOn()
+            } else {
+                languageRequest = nil
+                awaitingBehaviorFocus = false
+                Task { await viewModel.prefs.setSubtitleMode(mode.rawValue) }
+            }
         }
         .focused(detailFocus, equals: .subtitleBehavior)
         .onChange(of: detailFocus.wrappedValue) { _, target in
+            if target != .subtitleBehavior { languageRequest = nil }
             guard awaitingBehaviorFocus, let target else { return }
             awaitingBehaviorFocus = false
-            if target == .subtitleBehavior { askForLanguage() }
+            if target == .subtitleBehavior { chooseAlwaysOn() }
         }
         .disabled(tracksDisabled)
         .opacity(tracksDisabled ? 0.45 : 1)
@@ -128,20 +135,23 @@ struct TVSubtitleSettingsPane: View {
 
     private var shownMode: SubtitleMode { SubtitleMode(rawValue: viewModel.prefs.subtitleMode) ?? .auto }
 
-    private func chooseAlwaysOn() async {
-        // A second press while the first still reads the language, or while the
-        // chosen one is being saved, is the same.
-        guard !isChoosingAlwaysOn, !viewModel.prefs.isSavingAlwaysOn else { return }
-        isChoosingAlwaysOn = true
-        defer { isChoosingAlwaysOn = false }
-
-        let asks = await viewModel.prefs.chooseSubtitleMode(.always)
-        guard asks, !viewModel.prefs.isSavingAlwaysOn else { return }
-        // Closing the mode card can finish before tvOS restores row focus.
-        // A move to any other row cancels the follow-up.
+    private func chooseAlwaysOn() {
+        guard languageRequest == nil, !viewModel.prefs.isSavingAlwaysOn else { return }
+        // Only wait for focus when the mode card is closing. Once the read
+        // starts, leaving Behavior cancels its prompt, even on a quick return.
         if detailFocus.wrappedValue == nil {
             awaitingBehaviorFocus = true
-        } else if detailFocus.wrappedValue == .subtitleBehavior {
+            return
+        }
+        guard detailFocus.wrappedValue == .subtitleBehavior else { return }
+        let request = UUID()
+        languageRequest = request
+        Task {
+            let asks = await viewModel.prefs.chooseSubtitleMode(.always)
+            guard languageRequest == request else { return }
+            languageRequest = nil
+            guard asks, detailFocus.wrappedValue == .subtitleBehavior,
+                  !viewModel.prefs.isSavingAlwaysOn else { return }
             askForLanguage()
         }
     }

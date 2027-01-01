@@ -11,6 +11,7 @@ final class TVSubtitleLanguageFocusTests: XCTestCase {
     final class Page {
         var request: Request?
         var focus: TVSettingsDetailFocus?
+        var onRail = false
     }
 
     struct Request: Identifiable {
@@ -22,6 +23,7 @@ final class TVSubtitleLanguageFocusTests: XCTestCase {
         let viewModel: SettingsViewModel
         let page: Page
         @FocusState private var focus: TVSettingsDetailFocus?
+        @FocusState private var railFocused: Bool
 
         var body: some View {
             ScrollView {
@@ -32,6 +34,13 @@ final class TVSubtitleLanguageFocusTests: XCTestCase {
                     presentPicker: { page.request = Request(picker: $0) },
                     presentResetConfirmation: {}
                 )
+            }
+            .background {
+                Button("Rail") {}
+                    .focused($railFocused)
+            }
+            .onChange(of: page.onRail) { _, onRail in
+                if onRail { railFocused = true } else { focus = .subtitleBehavior }
             }
             .defaultFocus($focus, .subtitleBehavior)
             .onAppear { focus = .subtitleBehavior }
@@ -114,6 +123,29 @@ final class TVSubtitleLanguageFocusTests: XCTestCase {
         XCTAssertEqual(page.focus, .subtitleBehavior)
     }
 
+    func testLeavingBehaviorCancelsPendingLanguagePrompt() async throws {
+        let (transport, prefs, page, root) = try await openPage(load: false)
+        let gate = ProfileSettingsWriteGate()
+        await gate.block(.null)
+        transport.duringNextRead = { await gate.waitIfBlocked(.null) }
+
+        try await choose(.always, showing: .optionsAuto, in: root)
+        await wait { !transport.effectiveCalls().isEmpty && page.focus == .subtitleBehavior }
+        XCTAssertFalse(transport.effectiveCalls().isEmpty)
+        page.onRail = true
+        await wait { page.focus == nil }
+        XCTAssertNil(page.focus)
+        await gate.release(.null)
+        await wait { prefs.lacksSubtitleLanguage }
+        XCTAssertTrue(prefs.lacksSubtitleLanguage)
+        page.onRail = false
+        await wait { page.focus == .subtitleBehavior || page.request != nil }
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertNil(page.request, "Re-entering Subtitles reopened a cancelled language prompt")
+        XCTAssertEqual(page.focus, .subtitleBehavior)
+        XCTAssertEqual(prefs.subtitleMode, "auto")
+    }
+
     /// Always on waits behind the language that is still being saved. Another
     /// press meanwhile must not turn it into Off or open the list.
     func testPressingAgainWhileAlwaysOnWaitsChangesNothing() async throws {
@@ -150,12 +182,12 @@ final class TVSubtitleLanguageFocusTests: XCTestCase {
     }
 
     /// The settings page in Auto without a language, with focus on Behavior.
-    private func openPage() async throws -> (FakeProfileSettingsTransport, ProfilePrefsEditor, Page, UIViewController) {
+    private func openPage(load: Bool = true) async throws -> (FakeProfileSettingsTransport, ProfilePrefsEditor, Page, UIViewController) {
         try XCTSkipIf(PlayerSettings.shared.subtitleMatchesSystemAppearance, "The row is off under system captions.")
         let transport = FakeProfileSettingsTransport()
         Self.serve(.null, "auto", on: transport)
         let prefs = ProfilePrefsEditor(writer: ProfileSettingsWriter(transport: transport))
-        await prefs.load()
+        if load { await prefs.load() }
 
         let page = Page()
         let previousKeyWindow = TVFocusSystemProbe.keyWindow
