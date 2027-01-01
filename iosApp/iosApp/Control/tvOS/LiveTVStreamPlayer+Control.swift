@@ -82,9 +82,10 @@ extension LiveTVStreamPlayer {
         return controlFailure
     }
 
-    /// The channel's picture, or its card for when nothing is scheduled.
+    /// The channel's picture, or its card for when nothing is scheduled. The
+    /// next program comes by itself after a gap of seconds, so that is no card.
     var showsWhatIsOn: Bool {
-        if case .nothingPlaying = scheduled?.session.phase { return true }
+        if case .nothingPlaying(between: false) = scheduled?.session.phase { return true }
         return phase == .playing
     }
 
