@@ -1058365,6 +1058365,246 @@
         }
       }
     },
+    "signIn.twoStep.approveOnPhone" : {
+      "comment" : "TV apps (Apple TV, Android TV, Roku), the step that asks for a code after the password: line of text below the code field, shown while nearby phones and tablets can see this TV. The person can open the Silo app there and approve the sign-in instead of entering a code.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Or open Silo on your phone or tablet and approve there."
+          }
+        }
+      }
+    },
     "signIn.twoStep.back" : {
       "comment" : "Apps, the step that asks for a code after the password (sign-in, and before a sensitive action such as approving a TV): button that leaves the step and returns to the username and password.",
       "extractionState" : "manual",
