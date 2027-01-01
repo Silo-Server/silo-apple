@@ -3,6 +3,8 @@ import SwiftUI
 
 struct SiloControlTargetPickerView: View {
     let request: SiloControlPlaybackRequest?
+    /// The channel to play, in place of a title.
+    var channel: LiveTVChannel?
     let controller: SiloControlClient
     /// When provided for a play request, called synchronously on tap before
     /// dismissing so the caller can open the remote sheet cleanly once the
@@ -25,7 +27,7 @@ struct SiloControlTargetPickerView: View {
             foundList
                 .siloSheetBackground()
                 .statusColumnSheetWidth()
-                .navigationTitle(Text(request == nil ? .castPickerRemoteControl : .castPickerPlayOnSiloTv))
+                .navigationTitle(Text(plays ? .castPickerPlayOnSiloTv : .castPickerRemoteControl))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
@@ -47,18 +49,22 @@ struct SiloControlTargetPickerView: View {
         .presentationDetents((!activePlaybacks.isEmpty || displayedTargets.count + phones.count > 3) ? [.medium, .large] : [.medium])
     }
 
+    /// It was opened to play something, not to control what plays.
+    private var plays: Bool { request != nil || channel != nil }
+
     /// Play goes to a TV until the viewer lets go of it.
-    private var canDisconnect: Bool { request == nil && controller.remotePlaybackEngaged }
+    private var canDisconnect: Bool { !plays && controller.remotePlaybackEngaged }
 
     private var activePlaybacks: [SiloRemoteDevice] {
-        guard request == nil, SiloRemoteDevices.shared.isAvailable else { return [] }
+        guard !plays, SiloRemoteDevices.shared.isAvailable else { return [] }
         return SiloRemoteDevices.shared.activeSources
     }
 
     /// A phone or tablet only has to have the app open. It asks whoever holds
     /// it.
     private var phones: [SiloRemoteDevice] {
-        request?.fileId == nil ? [] : SiloRemoteDevices.shared.launchTargets
+        if channel != nil { return SiloRemoteDevices.shared.channelTargets }
+        return request?.fileId == nil ? [] : SiloRemoteDevices.shared.launchTargets
     }
 
     /// The phone can't open Silo on a Roku, so when the Roku it last
@@ -105,13 +111,13 @@ struct SiloControlTargetPickerView: View {
                 if !playbacks.isEmpty { Text(.castRemoteChooseTv) }
             }
 
-            if AirPlayRoute.isOffered {
+            if AirPlayRoute.isOffered, channel == nil {
                 Section { airPlayRow }
             }
 
-            if let request, !phones.isEmpty {
+            if plays, !phones.isEmpty {
                 Section {
-                    ForEach(phones) { phoneRow($0, request) }
+                    ForEach(phones) { phoneRow($0) }
                 } header: {
                     Text(.remoteDevicesPhones)
                 }
@@ -135,9 +141,13 @@ struct SiloControlTargetPickerView: View {
         .scrollContentBackground(.hidden)
     }
 
-    private func phoneRow(_ phone: SiloRemoteDevice, _ request: SiloControlPlaybackRequest) -> some View {
+    private func phoneRow(_ phone: SiloRemoteDevice) -> some View {
         Button {
-            SiloRemoteDevices.shared.launch(request, on: phone)
+            if let channel {
+                SiloRemoteDevices.shared.launch(channel, on: phone)
+            } else if let request {
+                SiloRemoteDevices.shared.launch(request, on: phone)
+            }
             dismiss()
         } label: {
             HStack(spacing: 12) {
@@ -205,7 +215,10 @@ struct SiloControlTargetPickerView: View {
 
     private func targetRow(_ target: SiloControlTarget, in targets: [SiloControlTarget]) -> some View {
         Button {
-            if let request {
+            if let channel {
+                controller.startPlay(on: target, channel: channel)
+                dismiss()
+            } else if let request {
                 if let onStartPlay {
                     onStartPlay(target, request)
                     dismiss()
@@ -257,7 +270,7 @@ struct SiloControlTargetPickerView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled((request != nil && target.protocolVersion < 2)
+        .disabled((plays && target.protocolVersion < 2)
                   || (target.transport.isRoku && !target.targetsActiveServer)
                   || (controller.isConnecting && controller.activeTarget?.id == target.id))
         .listRowBackground(Color.siloChromeRestingFill)
@@ -295,14 +308,14 @@ struct SiloControlTargetPickerView: View {
         if target.transport == .sealed, pairingKeys.key(for: target) == nil {
             return Text(.remotePickerScanPairing)
         }
-        if request != nil, target.protocolVersion < 2 { return Text(.castPickerUpdateTv) }
+        if plays, target.protocolVersion < 2 { return Text(.castPickerUpdateTv) }
         if target.isPlaying { return Text(.castPickerPlayingNow).foregroundStyle(Color.siloPrimary) }
         guard let serverName = target.serverName else { return nil }
         return target.targetsActiveServer ? Text(verbatim: serverName) : Text(.castPickerTemporaryServer)
     }
 
     private var displayedTargets: [SiloControlTarget] {
-        guard request == nil else { return browser.found }
+        guard !plays else { return browser.found }
         guard ServerRegistry.shared.activeServer != nil else { return [] }
         return browser.found.filter(\.targetsActiveServer)
     }
@@ -321,7 +334,7 @@ private struct SiloControlActivePlaybackRow: View {
     }
 
     private var title: String? {
-        detail.flatMap { SiloControlPendingLaunch.MetadataSeed.from($0).title }
+        source.channelTitle ?? detail.flatMap { SiloControlPendingLaunch.MetadataSeed.from($0).title }
     }
 
     private var rooms: String {
@@ -378,7 +391,9 @@ private struct SiloControlActivePlaybackRow: View {
     private var thumbnail: some View {
         let slot = artwork.artworkContentId == source.contentId ? (artwork.tilePosterSlot ?? artwork.posterSlot) : nil
         let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-        if let slot, !slot.url.isEmpty {
+        if let channel = source.channel {
+            LiveTVChannelTile(channel: channel, size: 38)
+        } else if let slot, !slot.url.isEmpty {
             AsyncImageView(url: slot.url, contentMode: .fill)
                 .episodeSpoilerBlur(slot.hidesSpoiler(with: spoilers.settings))
                 .frame(width: 34, height: 50)

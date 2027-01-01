@@ -50,8 +50,45 @@ final class SiloRemoteDevices {
     /// The start this screen holds on its first frame for the leader.
     @ObservationIgnored private var cue: Cue?
 
-    init(client: APIv2Client = SiloAPI.shared.apiV2Client) {
+    /// The TV channel on this screen.
+    @ObservationIgnored private(set) lazy var channel = makeChannel()
+    @ObservationIgnored private let makeStore: @MainActor () -> LiveTVStore
+    @ObservationIgnored private let givenStream: LiveTVStreamPlayer?
+    /// The server moves and shares channels too. It must not hear of them before.
+    private(set) var takesChannels = false
+    /// The channel every room of one playback is changing to.
+    private(set) var tuning: Tuning?
+    @ObservationIgnored private var tuningStep: Task<Void, Never>?
+    /// This screen closed its channel for another one that every room gets. It
+    /// then starts without a question.
+    @ObservationIgnored private var awaitsTuneUntil = ContinuousClock.now
+
+    struct Tuning {
+        let id = UUID()
+        let channel: LiveTVChannel
+        /// The screen that changes first, and what it was last seen with.
+        let source: String
+        fileprivate(set) var session: String
+        fileprivate(set) var request: SiloRemoteOperation?
+        /// How long the server may keep refusing it.
+        fileprivate let until = ContinuousClock.now + .seconds(20)
+    }
+
+    init(client: APIv2Client = SiloAPI.shared.apiV2Client, store: @escaping @MainActor () -> LiveTVStore = { .shared },
+         stream: LiveTVStreamPlayer? = nil) {
         self.client = client
+        makeStore = store
+        givenStream = stream
+    }
+
+    private func makeChannel() -> SiloRemoteChannel {
+        let tokens = client.tokenStore
+        let channel = SiloRemoteChannel(store: makeStore(), stream: givenStream) { tokens.ownerSnapshot }
+        channel.onChange = { [weak self] in
+            self?.syncGroup()
+            self?.reportNow()
+        }
+        return channel
     }
 
     private struct Cue {
@@ -168,6 +205,8 @@ final class SiloRemoteDevices {
     /// The next one goes out as soon as that is back.
     @ObservationIgnored private var pollsAgain = false
     @ObservationIgnored private var handlers: [String: Task<Void, Never>] = [:]
+    /// The changes of channel this screen is carrying out for every room.
+    @ObservationIgnored private var changing: Set<String> = []
     @ObservationIgnored private var receipts: [SiloRemoteResponse] = []
     @ObservationIgnored private var withheldFailure: String?
     @ObservationIgnored private var accepted: String?
@@ -253,11 +292,24 @@ final class SiloRemoteDevices {
     var followsAnyone: Bool { leader != nil }
 
     /// A player is open here or about to be.
-    var hasPlayer: Bool { joining != nil || router?.presentedPlayer != nil }
+    var hasPlayer: Bool { joining != nil || router?.presentedPlayer != nil || showsChannel }
+
+    private var showsChannel: Bool {
+        let stream = channel.stream
+        return stream.channel != nil && stream.coverPresented
+    }
 
     /// Whether a TV goes on while its scene is inactive: for its player, or for
     /// what the server still expects after one closed.
-    func staysInactive(_ router: AppRouter) -> Bool { router.presentedPlayer != nil || isAwaited }
+    func staysInactive(_ router: AppRouter) -> Bool {
+        router.presentedPlayer != nil || channel.stream.channel != nil || isAwaited
+    }
+
+    /// The viewing on this screen, once the server lists it. Its rooms can change.
+    var channelSession: String? {
+        guard let local = snapshot?.local, local.channelId != nil, channel.stream.viewing?.id == local.sessionId else { return nil }
+        return local.sessionId
+    }
 
     /// The rooms picker is open.
     var showsPicker: Bool { !panels.isEmpty }
@@ -289,9 +341,10 @@ final class SiloRemoteDevices {
 
     // MARK: Rooms
 
-    /// The roster to show. While a move has nothing playing, the one before.
+    /// The roster to show. While a move or a change of channel has nothing
+    /// playing, the one before.
     var roster: SiloRemoteSnapshot? {
-        guard rooms.isMoving, let snapshot, source(in: snapshot) == nil else { return snapshot }
+        guard rooms.isMoving || tuning != nil, let snapshot, source(in: snapshot) == nil else { return snapshot }
         return lastPlaying ?? snapshot
     }
 
@@ -303,7 +356,12 @@ final class SiloRemoteDevices {
 
     /// The TVs that one tap can play on: those with nothing else on.
     var availableTVs: [SiloRemoteDevice] {
-        snapshot?.devices.filter { $0.isTV && ($0.isIdle || isOurs($0)) } ?? []
+        snapshot?.devices.filter { $0.isTV && ($0.isIdle || isOurs($0)) && canJoin($0) } ?? []
+    }
+
+    /// An app from before channels cannot play one.
+    func canJoin(_ device: SiloRemoteDevice) -> Bool {
+        source?.channelId == nil || device.channels == true || isOurs(device)
     }
 
     /// Whether another room's playback keeps `device` out of this one.
@@ -328,6 +386,11 @@ final class SiloRemoteDevices {
         }
         guard names.count > 2 else { return names.formatted(.list(type: .and).locale(AppLanguage.formattingLocale)) }
         return names[0] + " +" + LocaleFormat.integer(names.count - 1)
+    }
+
+    /// Whether `session` plays in several rooms. A channel is always live then.
+    func isShared(_ session: String?) -> Bool {
+        session != nil && snapshot?.devices.contains { $0.sessionId == session && $0.groupId != nil } == true
     }
 
     /// - Returns: false when the room is the last one on and stays on.
@@ -378,6 +441,8 @@ final class SiloRemoteDevices {
 
     /// Follows the selected playback into `result`.
     private func trackPlayback(_ result: SiloRemoteSnapshot) {
+        // Every room but one stops for a moment, and comes back.
+        guard tuning == nil else { return }
         let source = source(in: result)
         if let source {
             let moves = handover?.sessionId == source.sessionId
@@ -391,7 +456,7 @@ final class SiloRemoteDevices {
     /// Sends what the wanted rooms still need. Whatever is held back or
     /// refused goes out with a later snapshot, or in a second.
     private func sendRooms() {
-        if let api, stopping == nil, let snapshot, let source = source(in: snapshot) {
+        if let api, stopping == nil, tuning == nil, let snapshot, let source = source(in: snapshot) {
             for (id, change) in rooms.next() {
                 let request = SiloRemoteOperation(
                     id: id, action: change.action.rawValue, sourceId: source.id, sessionId: source.sessionId,
@@ -494,6 +559,7 @@ final class SiloRemoteDevices {
         case .declined: AppLanguage.string(.remoteDevicesDeclined(names))
         case .unsupported: AppLanguage.string(.remoteDevicesUnsupported(names))
         case .noStreams: AppLanguage.string(.remoteDevicesLimit)
+        case .noChannel: AppLanguage.string(.tvPlayerChannelGoneTitle)
         case .failed: AppLanguage.string(.remoteDevicesFailed)
         }
     }
@@ -506,6 +572,10 @@ final class SiloRemoteDevices {
     private func report(_ message: String) {
         if panels.isEmpty, router?.presentedPlayer != nil, let player {
             player.showRemoteFailure(message)
+            return
+        }
+        if panels.isEmpty, showsChannel {
+            channel.stream.notice = LiveTVMessage(title: LocalizedStringResource(String.LocalizationValue(message)))
             return
         }
         let failure = SiloRemoteFailure(message: message)
@@ -593,6 +663,7 @@ final class SiloRemoteDevices {
         let isSameProfile = if let profile { await client.tokenStore.isCurrentProfileSelection(profile) } else { false }
         guard left == visit else { return }
         guard isSameProfile else { return end() }
+        sayChannelLeft()
         keepUnreadProblems()
         guard isChangingRooms else { return suspend() }
         background = UIApplication.shared.beginBackgroundTask(withName: "SiloRemoteRooms") { [weak self] in
@@ -604,7 +675,21 @@ final class SiloRemoteDevices {
         }
     }
 
-    private var isChangingRooms: Bool { !rooms.isSettled || stopping != nil || asking != nil }
+    private var isChangingRooms: Bool { !rooms.isSettled || stopping != nil || asking != nil || tuning != nil }
+
+    /// A channel that goes on as sound has left the list with the app, and
+    /// nobody is to wait until the server notices.
+    private func sayChannelLeft() {
+        guard let api, channel.report(for: api.owner) != nil else { return }
+        var request = SiloRemoteSync()
+        request.features = SiloRemoteSync.features(channels: true)
+        request.revision = snapshot?.revision ?? 0
+        let task = UIApplication.shared.beginBackgroundTask(withName: "SiloRemoteChannel")
+        Task { [request] in
+            _ = try? await api.send("sync", request)
+            UIApplication.shared.endBackgroundTask(task)
+        }
+    }
 
     /// Done, or out of time. The rest waits for the app to come back.
     private func suspend() {
@@ -652,13 +737,16 @@ final class SiloRemoteDevices {
                           ["remote_devices_v1", "playback_move_v1", "playback_group_v1"].allSatisfy(capabilities.features.contains)
                     else { return }
                     datesPositions = capabilities.features.contains("remote_sample_time_v1")
+                    takesChannels = capabilities.features.contains("remote_channels_v1")
+                    if takesChannels { channel.observe() }
                     #if os(iOS)
                     canLaunch = capabilities.features.contains("playback_launch_v1")
                     #endif
                     api = service
                 }
                 let isBrisk = ContinuousClock.now < briskUntil || clock.isStale(at: SiloRemoteClock.now)
-                var request = playerOwner?.matches(owner) == true ? report() : SiloRemoteSync()
+                var request = playerOwner?.matches(owner) == true ? report() : channelReport(owner) ?? SiloRemoteSync()
+                request.features = SiloRemoteSync.features(channels: takesChannels)
                 request.revision = snapshot?.revision ?? 0
                 request.waitMs = snapshot == nil || isBrisk ? 0 : transportSource?.groupId == nil ? 10_000 : 5_000
                 let started = ContinuousClock.now
@@ -709,6 +797,10 @@ final class SiloRemoteDevices {
         session?.cancel()
         session = nil
         stopLingering()
+        if let joining, joining.channelId != nil {
+            if channel.isOn(joining.playbackAttemptId) { channel.stream.stop() }
+            self.joining = nil
+        }
         if let presentation, router?.presentedPlayer?.id == presentation {
             let mounted = mountedStart?.attemptId == joining?.playbackAttemptId ? player : nil
             joining = nil
@@ -745,6 +837,8 @@ final class SiloRemoteDevices {
         permissions = []
         canLaunch = false
         #endif
+        takesChannels = false
+        channel.stream.share(nil)
         endRooms()
         underWay.removeAll()
         transport = nil
@@ -770,6 +864,18 @@ final class SiloRemoteDevices {
         return device
     }
 
+    /// This screen as the server lists it with the channel that is on.
+    private var channelSource: SiloRemoteDevice? {
+        guard let device = snapshot?.local, device.channelId != nil, channel.isOn(device.sessionId),
+              client.tokenStore.temporaryOwnerSnapshot == nil else { return nil }
+        return device
+    }
+
+    /// Nothing while the app is off the screen, where no command could be met.
+    private func channelReport(_ owner: CapturedOrdinaryRequestAuth) -> SiloRemoteSync? {
+        takesChannels && lingering == nil ? channel.report(for: owner) : nil
+    }
+
     /// The newest play/pause, or the newest seek, that `device` has been
     /// asked for and its group has not finished.
     private func requested(seek: Bool, from device: SiloRemoteDevice) -> Transport? {
@@ -783,7 +889,7 @@ final class SiloRemoteDevices {
         guard let device = snapshot?.devices.first(where: { $0.id == item.request.sourceId }),
               device.sessionId == item.request.sessionId, item.group == nil || device.groupId == item.group
         else { return false }
-        return device.id != snapshot?.selfId || transportSource != nil
+        return device.id != snapshot?.selfId || transportSource != nil || channelSource != nil
     }
 
     /// The server runs one at a time and lets controls through while screens
@@ -820,6 +926,7 @@ final class SiloRemoteDevices {
     /// Between episodes the player's new session is not in the roster yet.
     /// The server keeps such a screen in the group, so its speed stays put.
     private func syncGroup() {
+        shareChannel()
         if let device = transportSource {
             // Rooms play together at normal speed. One that joins aims for
             // where this screen will be, so that starts now.
@@ -828,6 +935,22 @@ final class SiloRemoteDevices {
             player?.setRemoteGroupActive(device.groupId != nil || awaitsOthers)
         } else if snapshot?.local?.groupId == nil {
             player?.setRemoteGroupActive(false)
+        }
+    }
+
+    /// A channel has no position to keep in step. Play and Pause are all that
+    /// its rooms share.
+    private func shareChannel() {
+        let stream = channel.stream
+        guard channelSource?.groupId != nil else {
+            if stream.isShared { stream.share(nil) }
+            return
+        }
+        guard !stream.isShared else { return }
+        stream.share { [weak self] plays in
+            guard let self, let device = channelSource else { return }
+            enqueue(SiloRemoteOperation(action: plays ? "play" : "pause", sourceId: device.id, sessionId: device.sessionId),
+                    group: device.groupId)
         }
     }
 
@@ -919,6 +1042,7 @@ final class SiloRemoteDevices {
             // It also cancels every screen that is still joining.
             guard stopping == nil else { return }
             clearRooms()
+            dropTuning()
             stopping = request
             stopsUntil = .now + .seconds(90)
             // They still play this, not something else.
@@ -934,6 +1058,19 @@ final class SiloRemoteDevices {
     var launchTargets: [SiloRemoteDevice] {
         guard canLaunch, let snapshot else { return [] }
         return snapshot.devices.filter { $0.isIdle && $0.groupId == nil && !$0.isTV && $0.id != snapshot.selfId }
+    }
+
+    /// Those that take a channel.
+    var channelTargets: [SiloRemoteDevice] { takesChannels ? launchTargets.filter { $0.channels == true } : [] }
+
+    /// Starts `channel` on a phone or tablet, as ``launch(_:on:)`` does a title.
+    func launch(_ channel: LiveTVChannel, on device: SiloRemoteDevice) {
+        guard let api, takesChannels else { return }
+        let request = SiloRemoteOperation(action: "launch", targetIds: [device.id], channelId: channel.id)
+        dismissFailure()
+        owedLaunchFailure = nil
+        asking = (request, device, isTaken: false)
+        submit(request, via: api)
     }
 
     /// Starts `title` on a phone or tablet that has the app open. Whoever
@@ -997,9 +1134,96 @@ final class SiloRemoteDevices {
         // one went on to something else.
         guard isWatched, !hasPlayer, panels.isEmpty, rooms.isSettled,
               let device = result.devices.first(where: { $0.id == launch.device.id }),
-              device.contentId == launch.request.contentId, let session = device.sessionId else { return }
+              device.contentId == launch.request.contentId, device.channelId == launch.request.channelId,
+              let session = device.sessionId else { return }
         openPicker(session)
         #endif
+    }
+
+    // MARK: Changing channel
+
+    /// How long quick steps wait for the next one. Every change is dark for a
+    /// while in every room.
+    private static let tuningSettle = Duration.milliseconds(400)
+
+    /// Changes the channel in every room that plays with `session`.
+    /// - Returns: false when it plays by itself, and its own remote can do that.
+    func tuneRooms(playing session: String?, to channel: LiveTVChannel) -> Bool {
+        guard takesChannels, let snapshot else { return false }
+        let device = session.flatMap { session in snapshot.devices.first { $0.sessionId == session } }
+        // Meanwhile a room has no session, or one the server has yet to hear of.
+        if let tuning, device == nil || device?.id == tuning.source,
+           let source = snapshot.devices.first(where: { $0.id == tuning.source }) {
+            tune(channel, from: source)
+            return true
+        }
+        guard let device, device.channelId != nil, device.groupId != nil else { return false }
+        tune(channel, from: device)
+        return true
+    }
+
+    /// `source` changes first, and the other rooms join it on what it plays then.
+    func tune(_ next: LiveTVChannel, from source: SiloRemoteDevice) {
+        // This screen, if it is one of them: it then changes in place, and the
+        // picker over its player stays. The others stop and start again.
+        let own = snapshot?.participants(source).first { $0.id == snapshot?.selfId }
+        let source = own ?? source
+        guard takesChannels, stopping == nil, let session = tuning?.session ?? source.sessionId else { return }
+        dismissFailure()
+        let change = Tuning(channel: next, source: tuning?.source ?? source.id, session: session)
+        tuning = change
+        tuningStep?.cancel()
+        tuningStep = Task {
+            try? await Task.sleep(for: Self.tuningSettle)
+            if !Task.isCancelled { sendTuning(change.id) }
+        }
+    }
+
+    private func sendTuning(_ id: UUID) {
+        guard let api, var change = tuning, change.id == id else { return }
+        // The session it has in the newest snapshot is the one to name.
+        if let session = snapshot?.devices.first(where: { $0.id == change.source })?.sessionId { change.session = session }
+        let request = SiloRemoteOperation(action: "tune", sourceId: change.source, sessionId: change.session,
+                                          channelId: change.channel.id)
+        change.request = request
+        tuning = change
+        submit(request, via: api)
+    }
+
+    /// The rooms were busy, or the source just got its new session.
+    private func refuseTuning(_ error: Error) {
+        guard let change = tuning else { return }
+        guard Self.isConflict(error), ContinuousClock.now < change.until else {
+            return endTuning(problem: Self.isMissing(error) ? .noChannel : .failed)
+        }
+        tuningStep = Task {
+            try? await Task.sleep(for: .milliseconds(500))
+            if !Task.isCancelled { sendTuning(change.id) }
+        }
+    }
+
+    private func dropTuning() {
+        tuningStep?.cancel()
+        tuning = nil
+    }
+
+    private func endTuning(problem: SiloRemoteRooms.Problem?, names: [String] = []) {
+        dropTuning()
+        if let snapshot { trackPlayback(snapshot) }
+        guard let problem else { return }
+        let message = Self.message(for: problem, names)
+        // Told on the viewer's return, like a launch that failed.
+        if isWatched { report(message) } else { owedLaunchFailure = message }
+    }
+
+    private func finishTuning(_ operation: SiloRemoteSnapshot.Operation) {
+        let names = operation.skipped ?? []
+        guard operation.status == "failed" else {
+            // The rooms that could not come along.
+            return endTuning(problem: names.isEmpty ? nil : .didNotStart, names: names)
+        }
+        let problem = SiloRemoteRooms.Problem(reason: operation.reason)
+        endTuning(problem: operation.reason == "cancelled" ? nil : problem == .didNotStart ? .failed : problem)
     }
 
     private func clearRooms() {
@@ -1014,6 +1238,7 @@ final class SiloRemoteDevices {
 
     private func endRooms() {
         clearRooms()
+        dropTuning()
         stopping = nil
         asking = nil
         owedLaunchFailure = nil
@@ -1051,6 +1276,8 @@ final class SiloRemoteDevices {
                     report(AppLanguage.string(.remoteDevicesFailed))
                 } else if rooms.changes[request.id] != nil {
                     refuseRooms(request, error)
+                } else if tuning?.request?.id == request.id {
+                    refuseTuning(error)
                 } else if let asking, asking.request.id == request.id {
                     self.asking = nil
                     reportLaunchFailure(.didNotStart, on: asking.device)
@@ -1103,11 +1330,15 @@ final class SiloRemoteDevices {
         }
     }
 
-    private static func isConflict(_ error: Error) -> Bool {
+    private static func isConflict(_ error: Error) -> Bool { status(of: error) == 409 }
+
+    private static func isMissing(_ error: Error) -> Bool { status(of: error) == 404 }
+
+    private static func status(of error: Error) -> Int? {
         switch error {
-        case APIv2Error.problem(let problem): problem.status == 409
-        case APIv2Error.httpStatus(let status), APIError.httpError(statusCode: let status): status == 409
-        default: false
+        case APIv2Error.problem(let problem): problem.status
+        case APIv2Error.httpStatus(let status), APIError.httpError(statusCode: let status): status
+        default: nil
         }
     }
 
@@ -1134,6 +1365,8 @@ final class SiloRemoteDevices {
             if failed, operation.reason != "cancelled" { report(AppLanguage.string(.remoteDevicesFailed)) }
         } else if let change = rooms.changes[operation.id] {
             finishRooms(operation, change, in: result)
+        } else if operation.id == tuning?.request?.id {
+            finishTuning(operation)
         } else if let asking, asking.request.id == operation.id {
             finishLaunching(asking, operation, in: result)
         } else if sent.removeValue(forKey: operation.id) != nil, failed {
@@ -1204,6 +1437,12 @@ final class SiloRemoteDevices {
             let opened = player != nil && mountedStart?.attemptId == joining.playbackAttemptId
             let release = cancelLaunch(joining)
             withdrawn = opened ? release : nil
+        }
+        // A newer change of channel or a Stop has replaced it. Nobody waits for
+        // its answer, and what comes now says what to do with the channel.
+        for id in changing where !result.commands.contains(where: { $0.id == id }) {
+            changing.remove(id)
+            handlers.removeValue(forKey: id)?.cancel()
         }
         if let granted = yielded, granted.restoring,
            !result.commands.contains(where: { $0.operationId == granted.operation }) { yielded = nil }
@@ -1581,7 +1820,7 @@ final class SiloRemoteDevices {
 
     private var isFree: Bool {
         lingering == nil && router?.authState == .authenticated && router?.presentedPlayer == nil && player == nil &&
-            audio?.player.hasActiveSession != true && LiveTVStore.shared.stream.channel == nil &&
+            audio?.player.hasActiveSession != true && channel.stream.channel == nil &&
             !WatchPartySession.shared.isEngaged &&
             client.tokenStore.temporaryOwnerSnapshot == nil
     }
@@ -1658,10 +1897,10 @@ final class SiloRemoteDevices {
                 return
             }
             var response = await apply(command, serverMs: serverMs, selection: api.selection, deadline: deadline)
-            if response?.result == "failed", ["start", "restore"].contains(command.action) {
-                response = await failure(of: command)
+            if response?.result == "failed", ["start", "restore"].contains(command.action), await failure(of: command) == nil {
+                response = nil
             }
-            guard epoch == generation else { return }
+            guard epoch == generation, !Task.isCancelled else { return }
             handlers[command.id] = nil
             if let response { deliver(response) }
         }
@@ -1683,6 +1922,9 @@ final class SiloRemoteDevices {
         }
         // Another profile may be here since. Its viewer must not be asked.
         if command.action == "offer", Task.isCancelled { return nil }
+        if let id = command.channelId, command.action != "offer" {
+            return await applyChannel(command, channelId: id, selection: selection, deadline: deadline)
+        }
         switch command.action {
         case "offer":
             guard idle, invite == nil else { return failed }
@@ -1847,6 +2089,125 @@ final class SiloRemoteDevices {
         } catch { return failed }
     }
 
+    // MARK: A channel on this screen
+
+    private func applyChannel(_ command: SiloRemoteCommand, channelId: String, selection: UUID,
+                              deadline: ContinuousClock.Instant) async -> SiloRemoteResponse? {
+        let failed = SiloRemoteResponse(commandId: command.id, result: "failed")
+        if command.action == "start" || command.action == "restore" {
+            return await startChannel(command, channelId: channelId, selection: selection, deadline: deadline)
+        }
+        guard let session = command.sessionId else { return failed }
+        switch command.action {
+        case "tune":
+            guard let next = command.playbackAttemptId, canChangeChannel else { return failed }
+            changing.insert(command.id)
+            // Leaves the server time to hear of it.
+            let (outcome, now) = await channel.change(from: session, to: channelId, as: next, until: deadline - .seconds(5))
+            guard changing.remove(command.id) != nil, outcome != .withdrawn else { return nil }
+            guard case .failed(let reason) = outcome else {
+                return .init(commandId: command.id, result: "started", sessionId: now)
+            }
+            return .init(commandId: command.id, result: "failed", sessionId: now, reason: reason)
+        case "yield", "stop":
+            // Nothing takes over from a screen that plays something else by now.
+            if command.action == "yield", !channel.isOn(session) { return failed }
+            closedAt = .now
+            isAwaited = true
+            guard await channel.stop(session, until: deadline), !Task.isCancelled, api?.selection == selection else { return nil }
+            if command.action == "yield" {
+                yielded = (command.operationId, false)
+                if command.operationAction == "move" { restorableUntil = .now + .seconds(100) }
+            }
+            if command.operationAction == "tune" { awaitsTuneUntil = .now + .seconds(200) }
+            return .init(commandId: command.id, result: "ended", sessionId: session)
+        case "play", "pause":
+            guard channel.isOn(session) else { return failed }
+            channel.stream.apply(plays: command.action == "play")
+            return .init(commandId: command.id, result: "applied", sessionId: session)
+        default:
+            return failed
+        }
+    }
+
+    private var canChangeChannel: Bool {
+        #if os(iOS)
+        // As sound in the background it is no screen that could show another.
+        guard !isInBackground else { return false }
+        #endif
+        return !WatchPartySession.shared.isEngaged && client.tokenStore.temporaryOwnerSnapshot == nil
+    }
+
+    private func startChannel(_ command: SiloRemoteCommand, channelId: String, selection: UUID,
+                              deadline: ContinuousClock.Instant) async -> SiloRemoteResponse? {
+        let failed = SiloRemoteResponse(commandId: command.id, result: "failed")
+        if command.action == "start", accepted != command.operationId {
+            // An added TV hears of it here first, and so does a room that comes
+            // back from a change of channel.
+            let isBack = command.operationAction == "tune" && (acceptsDirectStarts || ContinuousClock.now < awaitsTuneUntil)
+            guard isBack || command.operationAction == "add" && acceptsDirectStarts else { return failed }
+            guard idle, invite == nil, !screen.isCovered(router, false) else {
+                return .init(commandId: command.id, result: "declined")
+            }
+            accepted = command.operationId
+        }
+        guard idle, let session = command.playbackAttemptId, UUID(uuidString: session) != nil,
+              command.action == "start" ? accepted == command.operationId : yielded?.operation == command.operationId
+        else { return failed }
+        accepted = nil
+        yielded?.restoring = true
+        joining = command
+        withdrawn = nil
+        awaitNext(nil)
+        preparePresentation()
+        let isReady = await waitForScreen()
+        guard joining?.id == command.id else { return nil }
+        guard isReady else {
+            joining = nil
+            return failed
+        }
+        // An earlier player here may still have its stream.
+        _ = await releasing?.value
+        guard joining?.id == command.id, await client.tokenStore.isCurrentProfileSelection(selection),
+              joining?.id == command.id else { return nil }
+        // Leave the server time to restore the source before it gives up.
+        let deadline = deadline - .seconds(5)
+        let outcome: SiloRemoteChannel.Outcome = canReceive
+            ? await channel.start(channelId, as: session, until: deadline) { [weak self] in
+                self?.canReceive == true && self?.joining?.id == command.id
+            } : .failed(reason: nil)
+        // Taken back meanwhile. Whoever did that has closed it.
+        guard outcome != .withdrawn, joining?.id == command.id else { return nil }
+        joining = nil
+        guard case .failed(let reason) = outcome else {
+            hurry(for: 3)
+            return .init(commandId: command.id, result: "started", sessionId: session)
+        }
+        guard await channel.stop(session, until: deadline + .seconds(5)) else {
+            withheldFailure = command.id
+            return nil
+        }
+        report(Self.message(for: reason.map { .init(reason: $0) } ?? .failed, []))
+        return .init(commandId: command.id, result: "failed", reason: reason)
+    }
+
+    /// The app left, or the server took the start back. If the server had seen
+    /// it start, a stop for that viewing follows.
+    private func cancelChannel(_ command: SiloRemoteCommand) -> Task<Bool, Never> {
+        joining = nil
+        handlers.removeValue(forKey: command.id)?.cancel()
+        let epoch = generation, channel = channel, limit = longestRelease
+        let release = Task { await channel.stop(command.playbackAttemptId ?? "", until: .now + limit) }
+        handlers[command.id] = Task {
+            let isOver = await release.value
+            guard !Task.isCancelled, generation == epoch else { return }
+            handlers[command.id] = nil
+            guard snapshot?.commands.contains(where: { $0.id == command.id }) == true else { return }
+            if isOver { deliver(.init(commandId: command.id, result: "failed")) } else { withheldFailure = command.id }
+        }
+        return release
+    }
+
     /// Now by the server's clock, for a position that was just read.
     private var stamp: Int64? { datesPositions && clock.isKnown ? Int64((serverNow * 1_000).rounded(.down)) : nil }
 
@@ -1896,6 +2257,7 @@ final class SiloRemoteDevices {
 
     @discardableResult
     private func cancelLaunch(_ command: SiloRemoteCommand) -> Task<Bool, Never> {
+        if command.channelId != nil { return cancelChannel(command) }
         let target = mountedStart?.attemptId == command.playbackAttemptId ? player : nil
         let id = presentation
         let release = failLaunch(command, closing: target)

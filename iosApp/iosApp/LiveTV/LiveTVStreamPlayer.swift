@@ -57,7 +57,7 @@ final class LiveTVStreamPlayer {
     /// Pauses a live channel. A scheduled one has its player's own.
     @ObservationIgnored private lazy var liveSleepTimer: SleepTimer = {
         let timer = SleepTimer()
-        timer.configure { [weak self] in self?.setPaused(true) }
+        timer.configure { [weak self] in self?.pauseHere(true) }
         return timer
     }()
     var sleepTimer: SleepTimer { scheduled?.model.sleepTimer ?? liveSleepTimer }
@@ -248,9 +248,54 @@ final class LiveTVStreamPlayer {
         phase == .playing && !paused && scheduled.map { $0.model.isPlaying || $0.model.isLoading } != false
     }
 
+    /// Nothing rewinds while other rooms play along.
     var canSeek: Bool {
+        if isShared { return false }
         if scheduled != nil { return phase == .playing }
         return liveCanSeek
+    }
+
+    /// Without rewind, Pause is only offered for every room at once.
+    var offersPause: Bool { canSeek || isShared }
+
+    /// Other rooms play the channel too. Each stays at its own live point.
+    private(set) var isShared = false
+    /// Takes Play and Pause for all of them.
+    @ObservationIgnored private var sendToRooms: ((_ plays: Bool) -> Void)?
+    /// This Play or Pause is not for the other rooms, or came from them.
+    @ObservationIgnored private var appliesForRooms = false
+
+    /// Nil once this screen plays by itself.
+    func share(_ send: ((_ plays: Bool) -> Void)?) {
+        sendToRooms = send
+        if isShared != (send != nil) { isShared = send != nil }
+        shareScheduled()
+    }
+
+    private func shareScheduled() {
+        guard let model = scheduled?.model else { return }
+        model.channelPlaysInRooms = isShared
+        model.sendGroupTransport = { [weak self] action, _ in self?.handToRooms(plays: action == "play") ?? false }
+    }
+
+    private func handToRooms(plays: Bool) -> Bool {
+        guard isShared, !appliesForRooms, let sendToRooms else { return false }
+        sendToRooms(plays)
+        return true
+    }
+
+    /// Play or Pause for every room, or a remote's for this screen alone. In
+    /// several rooms Play is at the live point.
+    func apply(plays: Bool) {
+        if plays, isShared { catchUp() } else { pauseHere(!plays) }
+    }
+
+    /// What happens in `body` is for this screen alone.
+    private func onlyHere(_ body: () -> Void) {
+        let outer = appliesForRooms
+        appliesForRooms = true
+        body()
+        appliesForRooms = outer
     }
 
     var behindLive: Bool {
@@ -263,7 +308,8 @@ final class LiveTVStreamPlayer {
     private var lineupRevision: String?
     private var generation = 0
     /// Everything that still closes: players, sessions and unanswered starts.
-    private var operation: Task<Void, Never>?
+    /// Ends with whether the server confirmed what the last of them closed.
+    private var operation: Task<Bool, Never>?
     /// The part of it a new channel waits for, so that one viewer does not
     /// hold two streams. It does not wait for a start nobody wants any more.
     private var closing: Task<Void, Never>?
@@ -413,12 +459,13 @@ final class LiveTVStreamPlayer {
     /// The channel that channel up and down count from.
     var stepOrigin: LiveTVChannel? { live.stepOrigin ?? channel }
 
-    /// `requestID` names a remote's request. The channel opens once `cleanup`,
-    /// the end of what played in another player, is done. False when it is not
-    /// taken now.
+    /// `requestID` names a remote's request, and `viewingID` is the viewing the
+    /// server asked for. The channel opens once `cleanup`, the end of what
+    /// played in another player, is done. False when it is not taken now.
     @discardableResult
     func tune(
-        _ next: LiveTVChannel, store: LiveTVStore? = nil, requestID: String? = nil, after cleanup: Task<Void, Never>? = nil
+        _ next: LiveTVChannel, store: LiveTVStore? = nil, requestID: String? = nil, viewingID: String? = nil,
+        after cleanup: Task<Void, Never>? = nil
     ) -> Bool {
         // A late retry or picker action can arrive as the room takes over.
         guard profileSwitches == 0, !WatchPartySession.shared.isEngaged else { return false }
@@ -432,6 +479,7 @@ final class LiveTVStreamPlayer {
                 viewing?.requestID = requestID
                 goLiveAndPlay()
             }
+            if let viewingID { viewing?.id = viewingID }
             return true
         }
         if let cleanup {
@@ -441,11 +489,10 @@ final class LiveTVStreamPlayer {
                 await cleanup.value
             }
         }
-        begin(next, store: store ?? .shared, requestID: requestID)
+        begin(next, store: store ?? .shared, requestID: requestID, viewingID: viewingID)
         return true
     }
 
-    #if os(tvOS)
     /// Closes the stream of a channel that is still opening, while the next one
     /// is looked up. The player stays up for that, and shows that it tunes.
     func giveUpOpening() {
@@ -454,7 +501,6 @@ final class LiveTVStreamPlayer {
         livePhase = .tuning
         liveStatus = .tuning
     }
-    #endif
 
     /// A remote's launch failed, and nothing may start later by itself: back to
     /// the channel that was on before it, or to none.
@@ -465,10 +511,14 @@ final class LiveTVStreamPlayer {
         notice = LiveTVMessage(title: .tvLiveSwitchFailed(AppLanguage.isolated(failed.displayName)))
     }
 
-    private func view(_ next: LiveTVChannel, requestID: String? = nil, returns: Bool = false) {
+    private func view(_ next: LiveTVChannel, requestID: String? = nil, viewingID: String? = nil, returns: Bool = false) {
         if let viewing { earlierViewings[viewing.channelID] = viewing }
         if !returns { refusedViewing = nil }
-        viewing = (returns ? earlierViewings[next.id] : nil) ?? LiveTVViewing(channelID: next.id, requestID: requestID)
+        // Whoever changes channel here leaves the other rooms.
+        share(nil)
+        viewing = (returns ? earlierViewings[next.id] : nil) ?? LiveTVViewing(
+            id: viewingID ?? UUID().uuidString.lowercased(), channelID: next.id, requestID: requestID
+        )
     }
 
     private func noteRefusedViewing() {
@@ -476,8 +526,10 @@ final class LiveTVStreamPlayer {
     }
 
     /// `returns`: a refused change goes back to `next`.
-    private func begin(_ next: LiveTVChannel, store: LiveTVStore, requestID: String? = nil, returns: Bool = false) {
-        view(next, requestID: requestID, returns: returns)
+    private func begin(
+        _ next: LiveTVChannel, store: LiveTVStore, requestID: String? = nil, viewingID: String? = nil, returns: Bool = false
+    ) {
+        view(next, requestID: requestID, viewingID: viewingID, returns: returns)
         speedTests.playbackStarting(by: self)
         #if os(tvOS)
         // On a phone's login none of the player's settings are this TV's.
@@ -561,6 +613,7 @@ final class LiveTVStreamPlayer {
                 tune(channel, store: store)
             }
             scheduled = Scheduled(model: model, session: session)
+            shareScheduled()
             #if os(tvOS)
             let sleepSeconds = liveSleepTimer.remainingSeconds
             liveSleepTimer.cancel()
@@ -569,7 +622,7 @@ final class LiveTVStreamPlayer {
             #if os(iOS)
             system.show(model, of: self)
             #endif
-            if livePaused { setPaused(true) }
+            if livePaused { pauseHere(true) }
         }
     }
 
@@ -619,7 +672,7 @@ final class LiveTVStreamPlayer {
         isAway = false
         let isQuiet = hasMovedToSpeaker
         begin(channel, store: store ?? .shared)
-        if isQuiet { setPaused(true) }
+        if isQuiet { pauseHere(true) }
     }
 
     /// The small window closed, or never opened. Closing it pauses the
@@ -690,7 +743,7 @@ final class LiveTVStreamPlayer {
     private func outputLost() {
         if !paused || wasJustFoundPaused { outputLostAt = scheduler.now }
         foundPausedAt = nil
-        setPaused(true)
+        pauseHere(true)
     }
 
     func interruptionBegan(lostHeadphones: Bool) {
@@ -702,7 +755,7 @@ final class LiveTVStreamPlayer {
         let isViewersPause = paused && !wasJustFoundPaused && !isRecent(outputLostAt)
             && scheduled?.model.aetherPlaybackController.shouldPlayWhenReady != true
         if isViewersPause { return }
-        if scheduled == nil { setPaused(true) }
+        if scheduled == nil { pauseHere(true) }
         isInterrupted = true
     }
 
@@ -712,7 +765,7 @@ final class LiveTVStreamPlayer {
         if mayResume {
             resume(tries: 3)
         } else if hasMovedToSpeaker {
-            setPaused(true)
+            pauseHere(true)
         }
     }
 
@@ -722,9 +775,9 @@ final class LiveTVStreamPlayer {
         guard hasMovedToSpeaker else {
             // A call also ends the tries for a channel that never had a picture.
             if scheduled == nil, livePhase == .failed { return retry() }
-            return setPaused(false)
+            return pauseHere(false)
         }
-        setPaused(true)
+        pauseHere(true)
         guard tries > 0 else { return }
         outputReturn = scheduler.schedule(after: 1) { [weak self] in
             if self?.paused == true { self?.resume(tries: tries - 1) }
@@ -770,7 +823,7 @@ final class LiveTVStreamPlayer {
         #endif
         if next.isDirect { openDirect(next.url) } else { openPlaylist(next.url) }
         #if os(iOS)
-        if hasMovedToSpeaker { setPaused(true) }
+        if hasMovedToSpeaker { pauseHere(true) }
         #endif
         if let resumed, scheduler.now.timeIntervalSince(resumed.at) < Self.lostInPause {
             sayRestarted(tooLong: resumed.after >= live.session?.pauseLimit ?? .infinity)
@@ -1037,7 +1090,7 @@ final class LiveTVStreamPlayer {
     // MARK: Pause and rewind
 
     func togglePause() {
-        guard phase == .playing || paused else { return }
+        guard phase == .playing || paused, !handToRooms(plays: paused) else { return }
         if let scheduled, phase == .playing { scheduled.model.togglePlayPause(); return }
         setPaused(!paused)
     }
@@ -1048,15 +1101,23 @@ final class LiveTVStreamPlayer {
     /// Pause and Play from a headset or the lock screen, which count also
     /// while the channel opens or is brought back: it then comes up paused.
     func setPaused(_ pauses: Bool) {
+        guard isRunning, pauses == paused || !handToRooms(plays: !pauses) else { return }
+        pauseHere(pauses)
+    }
+
+    /// A call or the sleep timer pauses this screen alone.
+    private func pauseHere(_ pauses: Bool) {
         guard isRunning else { return }
         #if os(iOS)
         outputReturn?.cancel()
         #endif
         if let model = scheduled?.model {
-            if pauses {
-                model.handleNowPlayingPause()
-            } else if model.liveChannelWaitsForPlay {
-                model.handleNowPlayingPlay()
+            onlyHere {
+                if pauses {
+                    model.handleNowPlayingPause()
+                } else if model.liveChannelWaitsForPlay {
+                    model.handleNowPlayingPlay()
+                }
             }
         } else if pauses != livePaused {
             if pauses { hold() } else { play() }
@@ -1124,8 +1185,12 @@ final class LiveTVStreamPlayer {
     }
 
     func goLive() {
-        guard canSeek else { return }
-        if let scheduled { scheduled.model.goToLiveChannelPoint(); return }
+        if canSeek { catchUp() }
+    }
+
+    /// To the live point, also while nothing else may be sought.
+    func catchUp() {
+        if let scheduled { return onlyHere { scheduled.model.goToLiveChannelPoint() } }
         // Going to live says nothing about what a long pause skipped.
         pause = nil
         if livePaused { play() }
@@ -1135,11 +1200,12 @@ final class LiveTVStreamPlayer {
     /// A remote's "Go live": to the live point, and plays, from a pause too.
     /// Play alone does that for a channel with nothing to rewind.
     func goLiveAndPlay() {
-        if canSeek { goLive() } else { setPaused(false) }
+        if canSeek || (isShared && !paused) { catchUp() } else { setPaused(false) }
     }
 
     /// Back or forward through what the channel keeps, never past live.
     func skip(by seconds: Double) {
+        guard !isShared else { return }
         if let scheduled {
             _ = seconds < 0 ? scheduled.model.skipBackward(-seconds) : scheduled.model.skipForward(seconds)
         } else if let rewind {
@@ -1239,7 +1305,8 @@ final class LiveTVStreamPlayer {
         #if os(iOS)
         system.clearLive(self)
         #endif
-        let departing = scheduled
+        let departing = scheduled, librarySession = departing?.model.currentRemoteSessionId
+        let unanswered = live.unansweredStops
         if let departing {
             if phase == .playing, let channel { rememberRecent(channel) }
             departing.session.close()
@@ -1266,13 +1333,15 @@ final class LiveTVStreamPlayer {
         self.closing = closing
         let previous = operation
         let operation = Task {
-            await previous?.value
+            _ = await previous?.value
             await closing.value
             await live.settled()
+            if let departing, let librarySession, await !departing.model.remoteStopConfirmed(sessionId: librarySession) { return false }
+            return live.unansweredStops == unanswered
         }
         self.operation = operation
         retirement = Task {
-            await finished(operation, within: limit)
+            await finished(Task { _ = await operation.value }, within: limit)
             #if os(tvOS)
             pendingRetirements -= 1
             #endif
@@ -1280,18 +1349,20 @@ final class LiveTVStreamPlayer {
     }
 
     /// Returns once `work` is done or the limit is reached. The work goes on.
-    private func finished(_ work: Task<Void, Never>, within limit: TimeInterval) async {
-        await withCheckedContinuation { (next: CheckedContinuation<Void, Never>) in
-            var waiting: CheckedContinuation<Void, Never>? = next
-            let proceed: @MainActor () -> Void = {
-                waiting?.resume()
+    /// - Returns: Whether the work was done by then.
+    @discardableResult
+    private func finished(_ work: Task<Void, Never>, within limit: TimeInterval) async -> Bool {
+        await withCheckedContinuation { (next: CheckedContinuation<Bool, Never>) in
+            var waiting: CheckedContinuation<Bool, Never>? = next
+            let proceed: @MainActor (Bool) -> Void = {
+                waiting?.resume(returning: $0)
                 waiting = nil
             }
-            let timer = scheduler.schedule(after: limit, proceed)
+            let timer = scheduler.schedule(after: limit) { proceed(false) }
             Task {
                 await work.value
                 timer.cancel()
-                proceed()
+                proceed(true)
             }
         }
     }
@@ -1299,8 +1370,23 @@ final class LiveTVStreamPlayer {
     /// Waits until the server has answered for everything this player had open,
     /// also a start that was still on its way. One that gives no answer does not
     /// hold it longer than `limit`.
-    func settled(within limit: TimeInterval) async {
-        if let operation { await finished(operation, within: limit) }
+    /// - Returns: Whether the server has confirmed it. A session that it no
+    ///   longer knows counts.
+    @discardableResult
+    func settled(within limit: TimeInterval) async -> Bool {
+        guard let operation else { return true }
+        guard await finished(Task { _ = await operation.value }, within: limit) else { return false }
+        return await operation.value
+    }
+
+    /// Waits until the server has answered the stop of every channel before the
+    /// one that is on.
+    func earlierEnded(within limit: TimeInterval) async {
+        let closing = closing, live = live
+        await finished(Task {
+            await closing?.value
+            await live.stopped()
+        }, within: limit)
     }
 
     /// `limit`: how long a film or another login waits for the server's answer.
@@ -1313,6 +1399,7 @@ final class LiveTVStreamPlayer {
         if coverPresented { closeCover() }
         #endif
         retire(releaseWithin: limit)
+        share(nil)
         channel = nil
         viewing = nil
         earlierViewings = [:]

@@ -121,7 +121,7 @@ final class LiveTVScrubber {
 
     /// Goes on from the place already picked, or from the picture.
     private func change(from start: Double? = nil, _ edit: (inout LiveTVScrub, LiveTVRewind) -> Void) {
-        guard stream.phase == .playing, let rewind = stream.rewind else { return }
+        guard stream.phase == .playing, canSeek, let rewind = stream.rewind else { return }
         var next = scrub ?? LiveTVScrub(at: start ?? rewind.position)
         edit(&next, rewind)
         guard next != scrub else { return }
@@ -170,7 +170,7 @@ final class LiveTVScrubber {
     func commit() {
         guard let scrub else { return }
         cancel()
-        guard stream.phase == .playing, let rewind = stream.rewind else { return }
+        guard stream.phase == .playing, canSeek, let rewind = stream.rewind else { return }
         let destination = scrub.destination(in: rewind)
         sought = rewind.clamped(destination)
         stream.seek(to: destination)

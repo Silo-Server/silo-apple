@@ -11,12 +11,13 @@ struct SiloRemoteRooms: Equatable {
 
     /// Why a room's check went out again.
     enum Problem: Equatable {
-        case didNotStart, declined, unsupported, noStreams, failed
+        case didNotStart, declined, unsupported, noStreams, noChannel, failed
 
         /// - Parameter reason: What the server says of a room that did not start.
         init(reason: String?) {
             self = reason?.contains("limit") == true ? .noStreams
                 : reason == "version_unsupported" ? .unsupported
+                : reason == "channel_unavailable" ? .noChannel
                 : reason == "declined" ? .declined : .didNotStart
         }
     }

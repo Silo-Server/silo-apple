@@ -2013,7 +2013,7 @@ class PlayerViewModel {
     private var watchPartyInPlaceSeekTask: Task<Void, Never>?
     var isWatchPartyPlayback: Bool { watchPartyAdapter?.context != nil }
     var canRequestPlayPause: Bool { !isWatchPartyPlayback || watchPartyAdapter?.canPlayPause == true }
-    var canRequestSeek: Bool { !isWatchPartyPlayback || watchPartyAdapter?.canSeek == true }
+    var canRequestSeek: Bool { !channelPlaysInRooms && (!isWatchPartyPlayback || watchPartyAdapter?.canSeek == true) }
     private var maximumPlaybackSpeed: Double { Double(aetherPlaybackController.engine.maxSupportedRate) }
 
     var effectivePlaybackSpeed: Double {
@@ -2031,6 +2031,10 @@ class PlayerViewModel {
     /// The channel session driving this player, while it shows a TV channel.
     @ObservationIgnored weak var liveChannelSession: LiveChannelSession?
     @ObservationIgnored private var channelPreload: (program: LiveTVProgram, read: WatchDetailRead)?
+    /// Other rooms play the channel too. Each stays at its own live point, so
+    /// nobody seeks.
+    var channelPlaysInRooms = false
+    @ObservationIgnored private var goesToLiveChannelPoint = false
     /// The program of the channel the player is playing or starting.
     var liveChannelPlay: LiveChannelPlay?
     /// The player shows a TV channel: one scheduled program after another,
@@ -10018,6 +10022,12 @@ class PlayerViewModel {
         // Every seek ends here, whatever asked for it (scrubber, skip, remote,
         // keyboard, Now Playing, a remote session): none passes the point the
         // channel has reached.
+        guard !channelPlaysInRooms || goesToLiveChannelPoint else {
+            isScrubbing = false
+            scrubPreviewProvider.endInteraction()
+            scrubPreviewTime = currentTime
+            return true
+        }
         // One that may land a little off its target must not land past it either.
         let tolerance = liveChannelSeekTarget(target + tolerance) < target + tolerance ? 0 : tolerance
         if deferredDirectPlanAction != nil {
@@ -15835,7 +15845,8 @@ extension PlayerViewModel {
     /// paused where it was then, and Play joins it where it is by now. False
     /// when Play has nothing to catch up with.
     private func joinLiveChannelAfterPause() -> Bool {
-        guard liveChannelCameUpPaused, freshLoadTask == nil, !isReconnecting else { return false }
+        // Several rooms join it together, with their own Play.
+        guard liveChannelCameUpPaused, !channelPlaysInRooms, freshLoadTask == nil, !isReconnecting else { return false }
         goToLiveChannelPoint()
         return true
     }
@@ -15850,6 +15861,8 @@ extension PlayerViewModel {
     /// starts again at the live point, since a seek has nothing to land on.
     func goToLiveChannelPoint() {
         guard let play = liveChannelPlay, let position = liveChannelPosition else { return }
+        goesToLiveChannelPoint = true
+        defer { goesToLiveChannelPoint = false }
         holdLiveChannel(false)
         // A start is already on its way: it plays when it lands, and a
         // second press can seek in it. A reconnect keeps its own answer to

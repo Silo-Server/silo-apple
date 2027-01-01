@@ -14,6 +14,7 @@ struct SiloRemotePicker: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var panel = UUID()
     @State private var artwork = SiloControlArtworkResolver()
+    @State private var channelInfo = SiloControlChannelInfo()
     @State private var tint: Color?
     /// Rows keep their place while the picker is open, whatever turns on.
     @State private var order: [String] = []
@@ -50,7 +51,12 @@ struct SiloRemotePicker: View {
         .sensoryFeedback(.impact(flexibility: .rigid, intensity: 0.6), trigger: refusals)
         .sheet(item: $editing) { SiloRemoteGroupEditor(draft: $0, devices: devices) }
         .task(id: devices.source?.contentId) { await artwork.resolve(contentId: devices.source?.contentId) }
-        .task(id: artwork.tilePosterURL) { await sampleTint() }
+        .onChange(of: channelId, initial: true) { _, id in
+            channelInfo.follow(id)
+            // Channel up and down go through every channel.
+            if id != nil { LiveTVStore.shared.remoteStepsThroughLineup = true }
+        }
+        .task(id: artworkURL) { await sampleTint() }
         .onAppear { devices.panel(panel, isVisible: true, session: preferredSession) }
         .onDisappear { devices.panel(panel, isVisible: false) }
         .onChange(of: devices.snapshot?.devices.map(\.id), initial: true) { arrange() }
@@ -65,19 +71,34 @@ struct SiloRemotePicker: View {
         }
     }
 
+    /// The one the rooms are on, or changing to.
+    private var channelId: String? { devices.tuning?.channel.id ?? devices.source?.channelId }
+
+    private var artworkURL: String? {
+        channelId == nil ? artwork.tilePosterURL ?? artwork.posterURL : channelInfo.picture ?? channelInfo.poster
+    }
+
+    @ViewBuilder private func header(_ source: SiloRemoteDevice, _ style: SiloRemotePickerLayout.Header) -> some View {
+        if source.channelId != nil {
+            SiloRemoteChannelHeader(source: source, devices: devices, info: channelInfo, style: style)
+        } else {
+            SiloRemotePickerHeader(source: source, devices: devices, artwork: artwork, style: style)
+        }
+    }
+
     private func playingContent(_ source: SiloRemoteDevice) -> some View {
         GeometryReader { proxy in
             let fold = ActiveFoldDivision.from(proxy)
             let layout = SiloRemotePickerLayout(size: proxy.size, fold: fold, typeSize: typeSize)
             layout.arrangement {
                 if !layout.headerScrolls {
-                    SiloRemotePickerHeader(source: source, devices: devices, artwork: artwork, style: layout.header)
+                    header(source, layout.header)
                         .frame(width: layout.headerWidth, height: layout.headerHeight)
                 }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         if layout.headerScrolls {
-                            SiloRemotePickerHeader(source: source, devices: devices, artwork: artwork, style: layout.header)
+                            header(source, layout.header)
                                 .padding(.horizontal, -SiloRemotePickerLayout.margin)
                                 .padding(.bottom, 12)
                         }
@@ -161,8 +182,8 @@ struct SiloRemotePicker: View {
     }
 
     private func sampleTint() async {
-        guard let url = (artwork.tilePosterURL ?? artwork.posterURL).flatMap(URL.init(string:)) else {
-            if devices.source == nil { tint = nil }
+        guard let url = artworkURL.flatMap(URL.init(string:)) else {
+            if devices.source == nil || channelId != nil { tint = nil }
             return
         }
         if let sampled = await HeroBackdropPalette.tintColor(for: url), !Task.isCancelled { tint = sampled }
@@ -203,7 +224,7 @@ struct SiloRemotePicker: View {
     }
 
     @ViewBuilder private func rooms(_ layout: SiloRemotePickerLayout, source: SiloRemoteDevice) -> some View {
-        let shown = listed.filter { !devices.playsSomethingElse($0) }
+        let shown = listed.filter { !devices.playsSomethingElse($0) && devices.canJoin($0) }
         let others = listed.filter(devices.playsSomethingElse)
         let tvs = devices.availableTVs
         title(layout)
@@ -353,7 +374,7 @@ struct SiloRemotePicker: View {
     // MARK: Saved groups
 
     private func saved(_ groups: [SiloRemoteSnapshot.Group]) -> some View {
-        let available = Set(listed.filter { !devices.playsSomethingElse($0) }.map(\.id))
+        let available = Set(listed.filter { !devices.playsSomethingElse($0) && devices.canJoin($0) }.map(\.id))
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(groups) { group in

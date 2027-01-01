@@ -114,17 +114,7 @@ struct SiloRemotePickerHeader: View {
     private var isPaused: Bool { devices.isPaused(source) }
 
     private func playPause(diameter: CGFloat) -> some View {
-        Button { devices.perform(isPaused ? "play" : "pause", from: source) } label: {
-            Image(systemName: isPaused ? "play.fill" : "pause.fill")
-                .font(.system(size: diameter * 0.42, weight: .medium))
-                .foregroundStyle(Color.siloBackground)
-                .contentTransition(.symbolEffect(.replace))
-                .frame(width: diameter, height: diameter)
-                .background(Circle().fill(Color.siloOnSurface))
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(isPaused ? LocalizedStringResource.playerControlsPlay : .playerControlsPause))
+        SiloRemotePlayPause(source: source, devices: devices, diameter: diameter)
     }
 
     private func skip(_ direction: SeekDirection) -> some View {
@@ -191,6 +181,158 @@ struct SiloRemotePickerHeader: View {
         }
         .mediaLayoutDirection()
         .onChange(of: source.contentId) { scrubbed = nil }
+    }
+}
+
+private struct SiloRemotePlayPause: View {
+    let source: SiloRemoteDevice
+    let devices: SiloRemoteDevices
+    let diameter: CGFloat
+
+    var body: some View {
+        let isPaused = devices.isPaused(source)
+        Button { devices.perform(isPaused ? "play" : "pause", from: source) } label: {
+            Image(systemName: isPaused ? "play.fill" : "pause.fill")
+                .font(.system(size: diameter * 0.42, weight: .medium))
+                .foregroundStyle(Color.siloBackground)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: diameter, height: diameter)
+                .background(Circle().fill(Color.siloOnSurface))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(isPaused ? LocalizedStringResource.playerControlsPlay : .playerControlsPause))
+    }
+}
+
+/// The header for a TV channel. Every room is at its own live point, so there
+/// is no time line. Channel up and down change all of them.
+struct SiloRemoteChannelHeader: View {
+    let source: SiloRemoteDevice
+    let devices: SiloRemoteDevices
+    let info: SiloControlChannelInfo
+    let style: SiloRemotePickerLayout.Header
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// The channel the rooms are changing to shows at once.
+    private var channel: LiveTVChannel? { devices.tuning?.channel ?? info.item?.channel ?? source.channel }
+    private var isChanging: Bool { devices.tuning != nil }
+
+    private var title: String {
+        let program = isChanging ? nil : info.item?.now?.program.title
+        return program.flatMap { $0.isEmpty ? nil : $0 } ?? channel?.name ?? " "
+    }
+
+    var body: some View {
+        switch style {
+        case .compact:
+            VStack(spacing: 10) {
+                HStack(spacing: 14) {
+                    if !typeSize.isAccessibilitySize { picture(height: 60) }
+                    titles(.leading)
+                    Spacer(minLength: 0)
+                }
+                transport(diameter: 44)
+            }
+            .padding(.horizontal, SiloRemotePickerLayout.margin)
+            .padding(.top, 24)
+            .padding(.bottom, 4)
+        case .regular:
+            VStack(spacing: 18) {
+                HStack(spacing: 16) {
+                    picture(height: 84)
+                    titles(.leading)
+                    Spacer(minLength: 0)
+                }
+                transport(diameter: 62)
+            }
+            .padding(.horizontal, SiloRemotePickerLayout.margin)
+            .padding(.top, 30)
+            .padding(.bottom, 14)
+        case .stage(let height):
+            VStack(spacing: 0) {
+                picture(height: min(height, 180)).shadow(color: .black.opacity(0.4), radius: 20, y: 10)
+                titles(.center).padding(.top, 18)
+                transport(diameter: 62).padding(.top, 18)
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, SiloRemotePickerLayout.margin)
+            .padding(.trailing, 12)
+            .padding(.top, 30)
+            .padding(.bottom, 16)
+            .frame(maxHeight: .infinity, alignment: .top)
+        }
+    }
+
+    /// The program's picture, or the channel's tile.
+    private func picture(height: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: min(14, height * 0.1), style: .continuous)
+        return ZStack {
+            Color.white.opacity(0.06)
+            if !isChanging, let picture = info.picture {
+                AsyncImageView(url: picture, contentMode: .fill)
+            } else if let channel {
+                LiveTVChannelTile(channel: channel, size: height * 0.56)
+            }
+        }
+        .aspectRatio(16.0 / 9.0, contentMode: .fit)
+        .frame(height: height)
+        .clipShape(shape)
+        .overlay { shape.strokeBorder(.white.opacity(0.1), lineWidth: 0.5) }
+        .accessibilityHidden(true)
+    }
+
+    private func titles(_ alignment: HorizontalAlignment) -> some View {
+        VStack(alignment: alignment, spacing: 3) {
+            Text(verbatim: title)
+                .font(style == .compact ? .headline : .title3.weight(.semibold))
+                .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
+            if let channel {
+                Text(verbatim: channel.displayName)
+                    .font(.subheadline)
+                    .foregroundStyle(Color.siloSecondaryText)
+                    .lineLimit(1)
+            }
+            if isChanging {
+                Text(.tvPlayerTuning).font(.footnote).foregroundStyle(Color.siloSecondaryText)
+            } else if !devices.isPaused(source) {
+                HStack(spacing: 5) {
+                    Circle().fill(.red).frame(width: 6, height: 6)
+                    Text(.tvPlayerLive)
+                }
+                .font(.footnote)
+                .foregroundStyle(Color.siloSecondaryText)
+            }
+        }
+        .multilineTextAlignment(alignment == .center ? .center : .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func transport(diameter: CGFloat) -> some View {
+        HStack(spacing: 34) {
+            step(-1, symbol: "chevron.down", label: .tvPlayerChannelDown, id: "rooms.channel-down")
+            SiloRemotePlayPause(source: source, devices: devices, diameter: diameter)
+                .disabled(isChanging)
+                .opacity(isChanging ? 0.4 : 1)
+            step(1, symbol: "chevron.up", label: .tvPlayerChannelUp, id: "rooms.channel-up")
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func step(_ step: Int, symbol: String, label: LocalizedStringResource, id: String) -> some View {
+        let next = channel.flatMap { LiveTVStore.shared.lineupNeighbour(of: $0.id, step: step) }
+        return Button { if let next { devices.tune(next, from: source) } } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 24, weight: .semibold))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(next == nil ? 0.32 : 1)
+        .disabled(next == nil)
+        .accessibilityLabel(Text(label))
+        .accessibilityIdentifier(id)
     }
 }
 
@@ -338,7 +480,7 @@ struct SiloRemoteOtherPlaybackRow: View {
 
     var body: some View {
         SiloRemoteRoomRow(symbol: device.isTV ? "play.tv" : device.symbol, name: name, suffix: suffix,
-                          status: artwork.detail.map { Text(verbatim: $0.title) } ?? Text(.castPickerPlayingNow),
+                          status: (device.channelTitle ?? artwork.detail?.title).map { Text(verbatim: $0) } ?? Text(.castPickerPlayingNow),
                           isOn: false, hasCheck: false, action: action)
             .overlay(alignment: .trailing) {
                 Image(systemName: "chevron.forward")
@@ -452,6 +594,13 @@ struct SiloRemoteGroupEditor: View {
         .preferredColorScheme(.dark)
         .presentationDetents([.medium, .large])
         .onAppear { naming = draft.group == nil }
+    }
+}
+
+extension SiloRemoteDevice {
+    /// Its channel, with the logo if this phone has read it.
+    @MainActor var channel: LiveTVChannel? {
+        channelId.map { LiveTVStore.shared.channel($0) ?? LiveTVChannel(id: $0, number: channelNumber, name: channelName ?? "") }
     }
 }
 

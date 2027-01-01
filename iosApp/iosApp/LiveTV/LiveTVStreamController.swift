@@ -243,6 +243,9 @@ final class LiveTVStreamController {
         set(.idle)
     }
 
+    /// Counts the stops that the server never confirmed.
+    private(set) var unansweredStops = 0
+
     /// Waits until every known session is given up, but for no unanswered start.
     func stopped() async {
         while let id = stops.first { await grants[id]?.value }
@@ -767,6 +770,7 @@ final class LiveTVStreamController {
                     try await made.service.stop(made.session.id)
                 }
             } catch {
+                if !Self.isGone(error) { unansweredStops += 1 }
                 Self.logger.notice("[CMP-TV] stop failed session=\(made.session.id, privacy: .public): \(MediaLogRedactor.sanitize(error), privacy: .public)")
             }
             stops.remove(grant)

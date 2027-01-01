@@ -417,9 +417,10 @@ private struct LiveTVAudioMenu: View {
 private struct LiveTVPlaybackMenu: View {
     let stream: LiveTVStreamPlayer
     let close: () -> Void
-    private enum Field: Hashable { case aspect, sleepTimer, stats }
+    private enum Field: Hashable { case aspect, rooms, sleepTimer, stats }
     @State private var picker: HUDPickerPresentation<Field>?
     @State private var showsStats = false
+    @State private var showsRooms = false
     @FocusState private var focused: Field?
     @Environment(\.locale) private var locale
 
@@ -440,6 +441,12 @@ private struct LiveTVPlaybackMenu: View {
                         }
                     }
                     .focused($focused, equals: .aspect)
+                    if SiloRemoteDevices.shared.channelSession != nil {
+                        HUDSettingRow(label: .remoteDevicesTitle, value: "", systemImage: "tv.and.hifispeaker.fill") {
+                            showsRooms = true
+                        }
+                        .focused($focused, equals: .rooms)
+                    }
                     HUDSleepTimerRow(timer: stream.sleepTimer) {
                         picker = HUDPickerPresentation(
                             returnField: .sleepTimer, title: .playerSleepTimerPickerTitle,
@@ -461,12 +468,17 @@ private struct LiveTVPlaybackMenu: View {
             }
         }
         .defaultFocus($focused, .aspect)
-        .modifier(HUDPaneEntry { if picker == nil, !showsStats { focused = .aspect } })
-        .hiddenBehindPlayerDialog(picker != nil || showsStats)
+        .modifier(HUDPaneEntry { if picker == nil, !showsStats, !showsRooms { focused = .aspect } })
+        .hiddenBehindPlayerDialog(picker != nil || showsStats || showsRooms)
         .onChange(of: stream.direct == nil) { _, isGone in
             // The channel went on from a stream without stats.
             guard isGone, showsStats || focused == .stats else { return }
             showsStats = false
+            DispatchQueue.main.async { focused = .aspect }
+        }
+        .onChange(of: SiloRemoteDevices.shared.channelSession == nil) { _, isGone in
+            guard isGone, showsRooms || focused == .rooms else { return }
+            showsRooms = false
             DispatchQueue.main.async { focused = .aspect }
         }
         .playerMenuPosition()
@@ -479,6 +491,9 @@ private struct LiveTVPlaybackMenu: View {
             .tvPlayerGlassPanel()
             .onExitCommand { showsStats = false }
             .playerMenuPosition()
+        }
+        .tvFocusCover(isPresented: showsRooms) {
+            SiloRemoteTVPicker(preferredSession: stream.viewing?.id) { showsRooms = false }
         }
         .playerDialogCover(item: picker) { shown in
             HUDPickerDialog(presentation: shown, onClose: { picker = nil }, onCommit: close)

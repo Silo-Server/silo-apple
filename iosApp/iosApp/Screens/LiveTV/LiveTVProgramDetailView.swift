@@ -68,6 +68,10 @@ struct LiveTVProgramDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var model = LiveTVProgramDetailModel()
     @Environment(\.dynamicTypeSize) private var typeSize
+    #if os(iOS)
+    @Environment(SiloControlClient.self) private var siloControl
+    @State private var choosesTV = false
+    #endif
 
     /// The channel as the store holds it now, so the star follows a toggle.
     private var channel: LiveTVChannel {
@@ -212,43 +216,37 @@ struct LiveTVProgramDetailView: View {
         .preferredColorScheme(.dark)
     }
 
+    #if os(iOS)
+    /// A TV, or another phone or tablet, in place of this device.
+    private var playOnButton: some View {
+        Button { choosesTV = true } label: {
+            Image(systemName: "appletvremote.gen4.fill")
+                .font(.headline)
+                .frame(width: 44, height: 44)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Color.siloOnSurface)
+        .background(Circle().fill(Color.white.opacity(0.1)))
+        .accessibilityLabel(Text(.castPickerPlayOnSiloTv))
+        .accessibilityIdentifier("channel.play-on")
+        .sheet(isPresented: $choosesTV) {
+            SiloControlTargetPickerView(request: nil, channel: channel, controller: siloControl)
+        }
+    }
+    #endif
+
     private func actions(hasProgram: Bool) -> some View {
         let channel = channel
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
-            : AnyLayout(HStackLayout(spacing: 10))
         return VStack(alignment: .leading, spacing: 10) {
-            layout {
-                Button {
-                    onWatch(channel)
-                } label: {
-                    Label(
-                        AppLanguage.string(.tvMenuWatch, locale: locale),
-                        systemImage: hasProgram ? "play.fill" : "clock"
-                    )
-                    .font(.headline)
-                    .padding(.horizontal, 18)
-                    .frame(minHeight: 44)
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 10) { channelButtons(channel, hasProgram: hasProgram) }
+            } else {
+                // Without its word the star makes room for the other two.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) { channelButtons(channel, hasProgram: hasProgram).lineLimit(1) }
+                    HStack(spacing: 10) { channelButtons(channel, hasProgram: hasProgram, favoriteHasWord: false).lineLimit(1) }
+                    VStack(alignment: .leading, spacing: 10) { channelButtons(channel, hasProgram: hasProgram) }
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(Color.black)
-                .background(Capsule().fill(Color.siloOnSurface))
-
-                Button {
-                    Task { await store.setFavorite(channelId: channel.id, favorite: !channel.favorite) }
-                } label: {
-                    Label(
-                        AppLanguage.string(.tvDetailFavorite, locale: locale),
-                        systemImage: channel.favorite ? "star.fill" : "star"
-                    )
-                    .font(.headline)
-                    .lineLimit(1)
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 44)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text(channel.favorite ? LocalizedStringResource.tvMenuRemoveFavorite : .tvMenuAddFavorite))
-                .foregroundStyle(channel.favorite ? Color.yellow : Color.siloOnSurface)
-                .background(Capsule().fill(Color.white.opacity(0.1)))
             }
             if let contentId = model.contentId {
                 Button {
@@ -262,6 +260,50 @@ struct LiveTVProgramDetailView: View {
                 .frame(minHeight: 44)
             }
         }
+    }
+
+    @ViewBuilder
+    private func channelButtons(_ channel: LiveTVChannel, hasProgram: Bool, favoriteHasWord: Bool = true) -> some View {
+        Button {
+            onWatch(channel)
+        } label: {
+            Label(
+                AppLanguage.string(.tvMenuWatch, locale: locale),
+                systemImage: hasProgram ? "play.fill" : "clock"
+            )
+            .font(.headline)
+            .padding(.horizontal, 18)
+            .frame(minHeight: 44)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Color.black)
+        .background(Capsule().fill(Color.siloOnSurface))
+
+        Button {
+            Task { await store.setFavorite(channelId: channel.id, favorite: !channel.favorite) }
+        } label: {
+            Group {
+                if favoriteHasWord {
+                    Label(
+                        AppLanguage.string(.tvDetailFavorite, locale: locale),
+                        systemImage: channel.favorite ? "star.fill" : "star"
+                    )
+                } else {
+                    Image(systemName: channel.favorite ? "star.fill" : "star")
+                }
+            }
+            .font(.headline)
+            .lineLimit(1)
+            .padding(.horizontal, 16)
+            .frame(minHeight: 44)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(channel.favorite ? LocalizedStringResource.tvMenuRemoveFavorite : .tvMenuAddFavorite))
+        .foregroundStyle(channel.favorite ? Color.yellow : Color.siloOnSurface)
+        .background(Capsule().fill(Color.white.opacity(0.1)))
+        #if os(iOS)
+        playOnButton
+        #endif
     }
 }
 

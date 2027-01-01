@@ -947,6 +947,126 @@ final class PlaybackSessionTransportTests: XCTestCase {
         return devices
     }
 
+    /// A channel goes the same way as a film: an offer, a start, the other
+    /// rooms' Pause, and a stop. The server hears of channels only if it has them.
+    @MainActor func testAChannelStartsIsSharedAndStopsByCommand() async throws {
+        let h = try await makeHarness(), stub = h.stub, clock = LiveTVManualScheduler(), picture = LiveTVPictureStub()
+        let stream = LiveTVFixtures.player(picture, clock: clock), store = LiveTVFixtures.quietStore(clock: clock)
+        addTeardownBlock { @MainActor in stream.reset() }
+        let viewing = "44444444-4444-4444-8444-444444444444"
+        func roster(_ revision: Int, plays: Bool = false, _ command: String = "") -> String {
+            let channel = plays ? #","session_id":"\#(viewing)","channel_id":"ch-5","channel_name":"News","position":0,"paused":false,"group_id":"g""# : ""
+            return """
+            {"self_id":"a","revision":\(revision),"server_ms":100,"groups":[],"operations":[],"commands":[\(command)],"devices":[
+             {"id":"a","name":"This device","platform":"ios","channels":true\(channel)},
+             {"id":"tv","name":"TV","platform":"tvos","channels":true,"session_id":"tv","channel_id":"ch-5","channel_name":"News",
+              "position":0,"paused":false,"leader":true\(plays ? #","group_id":"g""# : "")}]}
+            """
+        }
+        func command(_ action: String, _ rest: String) -> String {
+            #"{"id":"\#(action)","action":"\#(action)","operation_id":"op","operation_action":"move","channel_id":"ch-5"\#(rest)}"#
+        }
+        func say(_ snapshot: String) {
+            for path in [Self.remoteSync, Self.remoteOperations, Self.remoteResponses] { stub.reply(path: path, 200, snapshot) }
+        }
+        let router = AppRouter(), devices = SiloRemoteDevices(client: h.api, store: { store }, stream: stream)
+        router.authState = .authenticated
+        #if os(iOS)
+        devices.sceneIsActive = true
+        #endif
+        devices.screen = SiloRemoteScreen(isCovered: { _, _ in false }, uncover: { _ in })
+        stub.reply(path: Self.capabilities, 200, Self.remoteCapabilities
+            .replacingOccurrences(of: "\"playback_group_v1\"", with: "\"playback_group_v1\",\"remote_channels_v1\""))
+        say(roster(1))
+        let run = Task { await devices.run(router: router, audio: AudioPlaybackStore(), prepare: {}) }
+        addTeardownBlock {
+            run.cancel()
+            await devices.end()
+        }
+        try await waitUntil("first snapshot") { await MainActor.run { devices.snapshot != nil } }
+        XCTAssertTrue(devices.takesChannels)
+
+        say(roster(2, command("offer", "")))
+        #if os(iOS)
+        try await waitUntil("asks its viewer") { await MainActor.run { devices.invite != nil } }
+        devices.answer(try XCTUnwrap(devices.invite), .once)
+        #endif
+        try await waitUntil("ready") { (try? self.remoteResults(h)) == ["ready"] }
+        say(roster(3, command("start", #","playback_attempt_id":"\#(viewing)""#)))
+        try await waitUntil("opens") { await MainActor.run { stream.isOpen } }
+        XCTAssertEqual(stream.viewing?.id, viewing)
+        XCTAssertEqual(try remoteResults(h), ["ready"])
+        picture.show()
+        try await waitUntil("started") { (try? self.remoteResults(h)) == ["ready", "started"] }
+        say(roster(4, plays: true))
+        try await waitUntil("shares it") { await MainActor.run { stream.isShared } }
+        let sync = try body(stub.requests.last { $0.path == Self.remoteSync })
+        XCTAssertEqual(sync["session_id"] as? String, viewing)
+        XCTAssertEqual(sync["channel_id"] as? String, "ch-5")
+        for key in ["content_id", "position", "sampled_at_ms", "subtitles_off"] { XCTAssertNil(sync[key], key) }
+
+        // Pause here is for both rooms.
+        stream.togglePause()
+        try await waitUntil("asks for it") {
+            stub.requests.last { $0.path == Self.remoteOperations }.map { (try? self.body($0)["action"] as? String) == "pause" } == true
+        }
+        XCTAssertFalse(stream.paused)
+        say(roster(5, plays: true, command("pause", #","session_id":"\#(viewing)""#)))
+        try await waitUntil("applied") { (try? self.remoteResults(h).last) == "applied" }
+        XCTAssertTrue(stream.paused)
+        say(roster(6, plays: true, command("stop", #","session_id":"\#(viewing)""#)))
+        try await waitUntil("ended") { (try? self.remoteResults(h).last) == "ended" }
+        XCTAssertNil(stream.channel)
+        let answers = try stub.requests.filter { $0.path == Self.remoteResponses }.map { try body($0) }
+        XCTAssertTrue(answers.dropFirst().allSatisfy { $0["session_id"] as? String == viewing && $0["position"] == nil })
+    }
+
+    /// One press more while the rooms change goes out on its own, for the newest channel.
+    @MainActor func testRoomsChangeToTheLastChannelThatWasPicked() async throws {
+        let h = try await makeHarness(), stub = h.stub
+        func roster(_ revision: Int, operations: String = "") -> String {
+            """
+            {"self_id":"a","revision":\(revision),"server_ms":100,"groups":[],"commands":[],"operations":[\(operations)],"devices":[
+             {"id":"a","name":"This device","platform":"ios","channels":true},
+             {"id":"old","name":"Old","platform":"tvos"},
+             {"id":"tv","name":"TV","platform":"tvos","channels":true,"session_id":"tv","channel_id":"ch-1","position":0,"leader":true,"group_id":"g"},
+             {"id":"bed","name":"Bedroom","platform":"tvos","channels":true,"session_id":"bed","channel_id":"ch-1","position":0,"group_id":"g"}]}
+            """
+        }
+        func tunes() throws -> [[String: Any]] {
+            try stub.requests.filter { $0.path == Self.remoteOperations }.map { try body($0) }.filter { $0["action"] as? String == "tune" }
+        }
+        let devices = try await startRemote(h, roster(1))
+        XCTAssertFalse(devices.tuneRooms(playing: "tv", to: LiveTVChannel(id: "ch-2", name: "Two")), "not with an older server")
+        await devices.end()
+
+        let next = SiloRemoteDevices(client: h.api), router = AppRouter()
+        router.authState = .authenticated
+        #if os(iOS)
+        next.sceneIsActive = true
+        #endif
+        stub.reply(path: Self.capabilities, 200, Self.remoteCapabilities
+            .replacingOccurrences(of: "\"playback_group_v1\"", with: "\"playback_group_v1\",\"remote_channels_v1\""))
+        let run = Task { await next.run(router: router, audio: AudioPlaybackStore(), prepare: {}) }
+        addTeardownBlock {
+            run.cancel()
+            await next.end()
+        }
+        try await waitUntil("first snapshot") { await MainActor.run { next.snapshot != nil } }
+        next.choose(try XCTUnwrap(next.snapshot?.devices.first { $0.id == "tv" }))
+        XCTAssertEqual(next.availableTVs.map(\.id), ["tv", "bed"], "an older app takes no channel")
+        XCTAssertTrue(next.tuneRooms(playing: "bed", to: LiveTVChannel(id: "ch-2", name: "Two")))
+        XCTAssertTrue(next.tuneRooms(playing: nil, to: LiveTVChannel(id: "ch-3", name: "Three")))
+        try await waitUntil("one request") { (try? tunes().count) == 1 }
+        XCTAssertEqual(try tunes().first?["channel_id"] as? String, "ch-3")
+        XCTAssertEqual(next.tuning?.channel.id, "ch-3")
+        let id = try XCTUnwrap(next.tuning?.request?.id)
+        stub.reply(path: Self.remoteSync, 200, roster(2, operations:
+            #"{"id":"\#(id)","action":"tune","status":"failed","reason":"stream_limit_reached"}"#))
+        try await waitUntil("it is over") { await MainActor.run { next.tuning == nil } }
+        XCTAssertEqual(next.failure?.message, AppLanguage.string(.remoteDevicesLimit))
+    }
+
     private func remoteResults(_ h: Harness) throws -> [String] {
         try h.stub.requests.filter { $0.path == Self.remoteResponses }.compactMap { try body($0)["result"] as? String }
     }

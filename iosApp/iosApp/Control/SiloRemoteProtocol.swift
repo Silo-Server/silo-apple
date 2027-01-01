@@ -23,6 +23,13 @@ struct SiloRemoteDevice: Decodable, Identifiable, Equatable, Sendable {
     let paused: Bool?
     let groupId: String?
     let leader: Bool?
+    /// Set while it plays a TV channel. Then `sessionId` is the viewing, and
+    /// there is no title, file or position.
+    var channelId: String?
+    var channelName: String?
+    var channelNumber: String?
+    /// It takes channels. Older apps do not.
+    var channels: Bool?
 
     var isTV: Bool { ["tvos", "android_tv", "roku"].contains(platform) }
     var isIdle: Bool { sessionId == nil && contentId == nil }
@@ -32,7 +39,14 @@ struct SiloRemoteDevice: Decodable, Identifiable, Equatable, Sendable {
     }
 
     func plays(_ command: SiloRemoteCommand) -> Bool {
-        sessionId != nil && contentId == command.contentId && fileId == command.fileId
+        sessionId != nil && contentId == command.contentId && fileId == command.fileId && channelId == command.channelId
+    }
+
+    /// As the guide has it: "5 News".
+    var channelTitle: String? {
+        guard channelId != nil else { return nil }
+        let title = [channelNumber, channelName].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " ")
+        return title.isEmpty ? nil : title
     }
 
     func projected(after elapsed: TimeInterval) -> Double {
@@ -76,7 +90,13 @@ struct SiloRemoteSnapshot: Decodable, Sendable {
         let id: String
         let contentId: String?
         let fileId: String?
+        var channelId: String?
         let destinations: Set<String>
+
+        func isPlayed(by device: SiloRemoteDevice) -> Bool {
+            guard channelId != nil || contentId != nil && fileId != nil else { return false }
+            return device.channelId == channelId && device.contentId == contentId && device.fileId == fileId
+        }
     }
 
     func selection(for device: SiloRemoteDevice, pending: SiloRemoteOperation? = nil) -> Selection {
@@ -89,7 +109,8 @@ struct SiloRemoteSnapshot: Decodable, Sendable {
             let possible = device.groupId == nil ? devices.filter(\.isIdle) : participants(device)
             destinations = Set(possible.map(\.id))
         }
-        return Selection(id: device.id, contentId: device.contentId, fileId: device.fileId, destinations: destinations)
+        return Selection(id: device.id, contentId: device.contentId, fileId: device.fileId, channelId: device.channelId,
+                         destinations: destinations)
     }
 
     func selectedDevice(_ selection: Selection?, preferredSession: String?) -> SiloRemoteDevice? {
@@ -99,8 +120,7 @@ struct SiloRemoteSnapshot: Decodable, Sendable {
         var active = sources
         if let selection {
             // Other screens may play something else in the meantime.
-            guard let content = selection.contentId, let file = selection.fileId else { return nil }
-            active.removeAll { !selection.destinations.contains($0.id) || $0.contentId != content || $0.fileId != file }
+            active.removeAll { !selection.destinations.contains($0.id) || !selection.isPlayed(by: $0) }
         }
         return active.count == 1 ? active.first : nil
     }
@@ -174,6 +194,9 @@ struct SiloRemoteCommand: Decodable, Identifiable, Equatable, Sendable {
     /// in. Not its ID in the roster. An older server does not say.
     var requestedBy: String?
     var requestedByName: String?
+    /// It is about a TV channel. `playbackAttemptId` is then the viewing that
+    /// starts, and `sessionId` the one that is on.
+    var channelId: String?
 
     /// Where this sends every screen, as its position minus the server's clock.
     var line: Double? {
@@ -247,12 +270,23 @@ struct SiloRemoteSync: Encodable, Sendable {
     var audioTrackId: String?
     var subtitleTrackId: String?
     var subtitlesOff: Bool?
+    /// The channel that plays, without a title, position or tracks.
+    var channelId: String?
+    /// The last snapshot this device has. It tells the server which commands
+    /// got here, which settles one whose answer was lost.
     var revision: Int64 = 0
     var waitMs = 0
-    #if os(tvOS)
-    /// An added TV gets its start at once and refuses that if it has to.
-    var features = ["direct_start"]
-    #endif
+    var features: [String]?
+
+    /// What this device can do. A server without `channels` must not hear of them.
+    static func features(channels: Bool) -> [String]? {
+        #if os(tvOS)
+        // An added TV gets its start at once and refuses that if it has to.
+        return ["direct_start"] + (channels ? ["channels"] : [])
+        #else
+        return channels ? ["channels"] : nil
+        #endif
+    }
 }
 
 struct SiloRemoteOperation: Encodable, Identifiable, Sendable {
@@ -264,6 +298,8 @@ struct SiloRemoteOperation: Encodable, Identifiable, Sendable {
     var position: Double?
     var name: String?
     var groupId: String?
+    /// The channel a launch starts, or the one a tune changes every room to.
+    var channelId: String?
     /// What a launch starts. Every other action is about something that plays.
     var contentId: String?
     var fileId: String?
@@ -278,6 +314,8 @@ struct SiloRemoteResponse: Encodable, Sendable {
     var position: Double?
     var sampledAtMs: Int64?
     var sessionId: String?
+    /// Why a channel did not start: `stream_limit_reached` or `channel_unavailable`.
+    var reason: String?
 }
 
 /// Capture the selected profile once and fence every response. Request bodies

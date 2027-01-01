@@ -730,7 +730,7 @@ struct LiveTVStreamView: View {
                         guideButton
                         Spacer(minLength: 0)
                         trackButtons
-                        if stream.canSeek { pauseButton }
+                        if stream.offersPause { pauseButton }
                         windowButton
                         rotateButton
                         closeButton
@@ -764,13 +764,17 @@ struct LiveTVStreamView: View {
     private var sideEdge: HorizontalEdge { statusColumn?.edge ?? rightEdge }
     private var rightEdge: HorizontalEdge { direction == .rightToLeft ? .leading : .trailing }
 
-    /// More, Pause, full screen, Close, and Picture in Picture if the device has it.
-    private var playerIcons: Int { pictureInPicture.isSupported ? 5 : 4 }
+    /// More, Pause, full screen, Close, and Picture in Picture if the device has
+    /// it. Captions and the rooms of a live channel take two places.
+    private var playerIcons: Int {
+        let hasBoth = stream.scheduled == nil && stream.hasCaptions && showRooms != nil
+        return (pictureInPicture.isSupported ? 5 : 4) + (hasBoth ? 1 : 0)
+    }
 
     /// Pause keeps its place in the column, dimmed, while a channel opens or
     /// comes back, so that the buttons around it don't move.
     private var keepsTransport: Bool {
-        stream.canSeek || stream.phase == .tuning || stream.phase == .reconnecting
+        stream.offersPause || stream.phase == .tuning || stream.phase == .reconnecting
     }
 
     /// Whether filter and search fit into the column beside the player's
@@ -874,6 +878,7 @@ struct LiveTVStreamView: View {
                     liveLine.opacity(receding)
                     if let model = stream.scheduled?.model, stream.phase == .playing {
                         MobilePlayerTimeline(viewModel: model, showsRemainingTime: $showsRemainingTime)
+                            .disabled(stream.isShared)
                             // Its targets reach past what it draws. What is
                             // live has no button above the clocks' right end.
                             .padding(.top, -28)
@@ -904,7 +909,7 @@ struct LiveTVStreamView: View {
     private static let chromeMargin: CGFloat = 16
 
     /// A message takes its place.
-    private var showsCenterCluster: Bool { stream.canSeek && stream.status == nil && stream.notice == nil }
+    private var showsCenterCluster: Bool { stream.offersPause && stream.status == nil && stream.notice == nil }
 
     /// What captions rise above while the controls show.
     private var captionObstruction: CGFloat {
@@ -918,7 +923,8 @@ struct LiveTVStreamView: View {
         return MobilePlayerCenterCluster(
             isPlaying: !stream.paused,
             skipIntervals: SeekIntervalPreferences.shared.pair(for: .videoPlayer),
-            canSkipBackward: playing, canSkipForward: playing && stream.behindLive, canPlayPause: playing,
+            canSkipBackward: playing && stream.canSeek, canSkipForward: playing && stream.canSeek && stream.behindLive,
+            canPlayPause: playing,
             skipBackward: { skip(.backward) },
             togglePlayPause: { stream.togglePause() },
             skipForward: { skip(.forward) }
@@ -1002,6 +1008,9 @@ struct LiveTVStreamView: View {
             } else if stream.hasCaptions {
                 captionsButton
             }
+            if let showRooms {
+                pill(.remoteDevicesTitle, systemImage: SiloRemoteRoomsButton.symbol, word: false, action: showRooms)
+            }
         }
         .font(.system(size: 14, weight: .semibold))
         .foregroundStyle(.white)
@@ -1035,12 +1044,32 @@ struct LiveTVStreamView: View {
             Menu {
                 Button { showTracks = true } label: { Label(.playerTracksTitle, systemImage: "captions.bubble") }
                 Button { showSettings = true } label: { Label(.playerSettingsSheetTitle, systemImage: "gearshape") }
+                if let showRooms {
+                    Button(action: showRooms) { Label(.remoteDevicesTitle, systemImage: SiloRemoteRoomsButton.symbol) }
+                }
             } label: {
                 Image(systemName: "ellipsis.circle").frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .accessibilityLabel(Text(.playerSettingsSheetTitle))
-        } else if stream.hasCaptions {
-            captionsButton
+        } else {
+            if stream.hasCaptions { captionsButton }
+            if let showRooms {
+                Button(action: showRooms) {
+                    Image(systemName: SiloRemoteRoomsButton.symbol).frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel(Text(.remoteDevicesTitle))
+                .accessibilityIdentifier("live.rooms")
+            }
+        }
+    }
+
+    /// Nil while the server does not have this channel in its list of devices.
+    private var showRooms: (() -> Void)? {
+        SiloRemoteDevices.shared.channelSession.map { session in
+            {
+                keepControls()
+                SiloRemotePickerPresenter.present(session: session)
+            }
         }
     }
 
@@ -1197,6 +1226,7 @@ struct LiveTVStreamView: View {
             #if os(iOS)
             if let model = stream.scheduled?.model, stream.phase == .playing {
                 MobilePlayerTimeline(viewModel: model, showsRemainingTime: $showsRemainingTime)
+                    .disabled(stream.isShared)
                     // Its targets reach past what it draws. "Go to live"
                     // keeps its own.
                     .padding(.top, -20)
@@ -1240,6 +1270,8 @@ struct LiveTVStreamView: View {
                 LiveTVSkipButton(stream: stream, direction: .backward) { keepControls() }
                 pauseButton
                 LiveTVSkipButton(stream: stream, direction: .forward) { keepControls() }
+            } else if stream.offersPause {
+                pauseButton
             }
             windowButton
             rotateButton

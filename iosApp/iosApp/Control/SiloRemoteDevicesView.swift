@@ -67,7 +67,7 @@ struct SiloRemoteTVPicker: View {
     }
 
     @ViewBuilder private var playing: some View {
-        let listed = order.compactMap { id in devices.roster?.devices.first { $0.id == id } }.filter { !devices.playsSomethingElse($0) }
+        let listed = order.compactMap { id in devices.roster?.devices.first { $0.id == id } }.filter { !devices.playsSomethingElse($0) && devices.canJoin($0) }
         let tvs = devices.availableTVs
         if tvs.count > 1 {
             SiloRemoteTVRow(symbol: "tv.and.hifispeaker.fill", name: Text(.remoteDevicesAll),
