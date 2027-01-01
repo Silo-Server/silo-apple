@@ -319,6 +319,8 @@ struct SiloControlRemoteView: View {
                 .font(.subheadline)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(Color.siloSecondaryText)
+            // Why what the TV was to play did not start.
+            if let error = controller.errorMessage, !error.isEmpty { errorNote(error) }
             if devices.isAvailable, let active = devices.activeSources.first {
                 let label = devices.activeSources.count == 1
                     ? Text(.castPlayingOn(devices.roomNames(for: active)))
@@ -329,6 +331,16 @@ struct SiloControlRemoteView: View {
             }
         }
         .padding(32)
+    }
+
+    private func errorNote(_ message: String) -> some View {
+        Text(message)
+            .font(.subheadline)
+            .foregroundStyle(Color.siloOnSurface)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.siloError.opacity(0.9)))
     }
 
     private var reconnectingView: some View {
@@ -362,13 +374,7 @@ struct SiloControlRemoteView: View {
                 .fill(Color.siloSurfaceElevated)
                 .frame(width: 150, height: 216)
             if let error = controller.errorMessage, !error.isEmpty {
-                Text(error)
-                    .font(.subheadline)
-                    .foregroundStyle(Color.siloOnSurface)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.siloError.opacity(0.9)))
+                errorNote(error)
                 Button {
                     isShowingPicker = true
                 } label: {

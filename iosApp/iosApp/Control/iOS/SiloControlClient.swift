@@ -325,8 +325,7 @@ final class SiloControlClient {
     }
 
     private func reportNoAnswer() {
-        errorMessage = (activeTarget ?? lastTarget).map(Self.unreachableMessage(for:)) ?? AppLanguage.string(.castRemoteErrorLostTv)
-        errorUntil = .now + .seconds(3)
+        show(error: (activeTarget ?? lastTarget).map(Self.unreachableMessage(for:)) ?? AppLanguage.string(.castRemoteErrorLostTv))
         isShowingRemoteControl = true
     }
 
@@ -1294,12 +1293,23 @@ final class SiloControlClient {
         isShowingRemoteControl = false
     }
 
+    /// Goes by itself: a TV that plays nothing sends no state that would clear
+    /// it. Without a connection it stays, as all that there is to say.
+    private func show(error message: String) {
+        let until = ContinuousClock.now + .seconds(3)
+        errorMessage = message
+        errorUntil = until
+        Task { [weak self] in
+            try? await Task.sleep(until: until)
+            if let self, errorUntil == until, errorMessage == message, state != nil { errorMessage = nil }
+        }
+    }
+
     /// The TV took the launch back. The remote says so, or the channel that
     /// plays here again does.
     private func reportCancellation(_ message: String) {
         giveBackChannel(reason: message)
-        errorMessage = message
-        errorUntil = .now + .seconds(3)
+        show(error: message)
     }
 
     private func ensureActiveIdentity(_ scope: AccountScope?, serverId: String, profileId: String) throws {
@@ -1709,8 +1719,7 @@ final class SiloControlClient {
             }
             if let id = command.launchId { clearPendingLaunch(matching: id) }
             if command.action != nil { state?.contextActions = commands.availableActions }
-            errorMessage = AppLanguage.string(.commonTryAgain)
-            errorUntil = .now + .seconds(3)
+            show(error: AppLanguage.string(.commonTryAgain))
         case .state(var inbound):
             if !handshake.tvSupports(SiloControlFeature.contextActions) { inbound.contextActions = nil }
             if handshake.tvSupports(SiloControlFeature.commandReceipt), !commands.accept(revision: inbound.revision) {
@@ -1766,8 +1775,7 @@ final class SiloControlClient {
             if let pending = pendingLaunch, pending.phase != .starting, pending.followsSentLaunch { return }
             if !isAboutCommand || unansweredChannel == nil { clearPendingLaunch() }
             if !isAboutCommand { giveBackChannel(reason: Self.text(of: error)) }
-            errorMessage = Self.text(of: error)
-            errorUntil = .now + .seconds(3)
+            show(error: Self.text(of: error))
             isConnecting = false
         case .close(let reason):
             // The TV ended the session deliberately. An older TV only does

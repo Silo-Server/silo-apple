@@ -327,6 +327,7 @@ final class SiloControlFollowTests: XCTestCase {
         try await waitUntil("the TV went back") { client.pendingLaunch == nil }
         XCTAssertEqual(client.errorMessage, AppLanguage.string(.castRemoteErrorSetupCancelled))
         XCTAssertTrue(client.hasActiveSession)
+        try await waitUntil("it goes, though the TV says nothing more") { client.errorMessage == nil }
     }
 
     /// The TV was ready and is not any more, and the launch is not out yet.
