@@ -69,7 +69,10 @@ final class AppRouter {
             // to Home again under another account or profile, closes them.
             if addProfileRequest != nil { addProfileRequest = nil }
             if isProfileSwitcherPresented { isProfileSwitcherPresented = false }
-            justOpenedAccount = nil
+            if oldValue != .needsProfile || authState != .authenticated || !checkingPickedAccount {
+                justOpenedAccount = nil
+                checkingPickedAccount = false
+            }
             #if os(tvOS)
             // Back reopens the closed profile only from the picker Switch
             // Profile opened. Any later route, including another account's
@@ -163,8 +166,27 @@ final class AppRouter {
     @ObservationIgnored var isSigningOut = false
     /// An account switch is running and routes when it ends (`openAccount`).
     @ObservationIgnored var isOpeningAccount = false
-    /// The account `openAccount` just opened, until its picker is left.
+    /// The account chosen in Change Account, through its picker and any
+    /// initial login check still running when a PIN-less profile opens.
     @ObservationIgnored var justOpenedAccount: AccountSelection?
+    @ObservationIgnored private var checkingPickedAccount = false
+
+    /// A refused refresh clears the login before the expiry notification
+    /// reaches the router. Preserve the sign-in destination across that gap.
+    func beginPickedAccountCheck() -> (@MainActor () -> Void)? {
+        guard let opened = justOpenedAccount, authState == .needsProfile else { return nil }
+        let picker = profileFlowRevision
+        checkingPickedAccount = true
+        return { [weak self] in
+            guard let self, profileFlowRevision == picker, justOpenedAccount == opened else { return }
+            checkingPickedAccount = false
+            if authState == .authenticated,
+               !accountStores.needsSignIn(opened.localAccountId, onServer: opened.serverId) {
+                justOpenedAccount = nil
+            }
+        }
+    }
+
     /// The stores an account switch works on. Tests replace them.
     @ObservationIgnored var accountStores = AccountSessions.Stores.live
     private var accountError: (message: String, origin: AccountAlertScene)?

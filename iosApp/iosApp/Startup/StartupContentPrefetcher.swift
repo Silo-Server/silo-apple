@@ -231,9 +231,10 @@ enum StartupContentPrefetcher {
             try validateProfileScopedGeneration(profileGeneration)
             try validateHomeSectionsGeneration(homeGeneration)
             guard isCurrentOwner else { throw HTTPError.requestIdentityChanged }
-            prefetch.finish()
-            ResponseCache.shared.set(read.response, for: CacheKey.homeSections, fetchedAt: prefetch.writeToken)
-            prefetchHomeArtwork(for: read.response)
+            if prefetch.finish() {
+                ResponseCache.shared.set(read.response, for: CacheKey.homeSections, fetchedAt: prefetch.writeToken)
+                prefetchHomeArtwork(for: read.response)
+            }
             return read.response
         } catch {
             // Emitted before the recovery call: `recoverFromInvalidProfile`
