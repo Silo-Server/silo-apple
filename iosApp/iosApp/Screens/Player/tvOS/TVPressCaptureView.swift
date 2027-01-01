@@ -59,7 +59,8 @@ struct TVPressCaptureView: UIViewRepresentable {
 /// observe the remote press while SwiftUI keeps rendering the focused scrubber.
 struct TVDirectionalPressGestureView: UIViewRepresentable {
     var isActive: Bool
-    var acceptsSwipes = false
+    var onSwipeStep: ((TVPressCaptureView.ArrowDirection) -> Bool)?
+    var onSwipeEnd: (_ cancelled: Bool) -> Void = { _ in }
     var onArrowTap: (TVPressCaptureView.ArrowDirection) -> Void = { _ in }
     var onArrowHoldBegin: (TVPressCaptureView.ArrowDirection) -> Void = { _ in }
     var onArrowHoldEnd: (TVPressCaptureView.ArrowDirection, _ cancelled: Bool) -> Void = { _, _ in }
@@ -75,7 +76,8 @@ struct TVDirectionalPressGestureView: UIViewRepresentable {
     }
 
     private func apply(to view: DirectionalPressGestureUIView) {
-        view.acceptsSwipes = acceptsSwipes
+        view.onSwipeStep = onSwipeStep
+        view.onSwipeEnd = onSwipeEnd
         view.isActive = isActive
         view.onArrowTap = onArrowTap
         view.onArrowHoldBegin = onArrowHoldBegin
@@ -423,11 +425,41 @@ final class PanCaptureUIView: UIView, UIGestureRecognizerDelegate {
     }
 }
 
+/// Converts cumulative Siri Remote translations into discrete adjustments.
+/// Keep the unused distance between samples, including when a fast gesture
+/// crosses several stops before UIKit sends another update.
+struct TVSettingsSwipe {
+    private static let pointsPerStep: CGFloat = 120
+    private enum Axis { case undecided, horizontal, ignored }
+    private var axis = Axis.undecided
+    private var anchor: CGFloat = 0
+
+    mutating func move(to translation: CGPoint, step: (TVPressCaptureView.ArrowDirection) -> Bool) {
+        let x = translation.x
+        if axis == .undecided {
+            guard max(abs(x), abs(translation.y)) >= Self.pointsPerStep else { return }
+            axis = abs(x) > 2 * abs(translation.y) ? .horizontal : .ignored
+        }
+        guard axis == .horizontal else { return }
+        while abs(x - anchor) >= Self.pointsPerStep {
+            let right = x > anchor
+            guard step(right ? .right : .left) else {
+                // Discard overscroll so reversing at either end responds immediately.
+                anchor = x
+                return
+            }
+            anchor += right ? Self.pointsPerStep : -Self.pointsPerStep
+        }
+    }
+}
+
 final class DirectionalPressGestureUIView: UIView, UIGestureRecognizerDelegate {
     var isActive: Bool = false
-    var acceptsSwipes = false {
+    private var swipe = TVSettingsSwipe()
+    var onSwipeEnd: (_ cancelled: Bool) -> Void = { _ in }
+    var onSwipeStep: ((TVPressCaptureView.ArrowDirection) -> Bool)? {
         didSet {
-            guard acceptsSwipes != oldValue else { return }
+            guard (onSwipeStep == nil) != (oldValue == nil) else { return }
             detachRecognizers()
             attachRecognizersIfNeeded()
         }
@@ -461,7 +493,7 @@ final class DirectionalPressGestureUIView: UIView, UIGestureRecognizerDelegate {
         detachRecognizers()
         attachedWindow = window
 
-        if acceptsSwipes {
+        if onSwipeStep != nil {
             let pan = UIPanGestureRecognizer(target: self, action: #selector(handleSwipe(_:)))
             pan.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirect.rawValue)]
             pan.allowedPressTypes = []
@@ -483,7 +515,7 @@ final class DirectionalPressGestureUIView: UIView, UIGestureRecognizerDelegate {
             hold.delegate = self
             hold.name = gestureName(for: direction)
 
-            if acceptsSwipes {
+            if onSwipeStep != nil {
                 tap.allowedTouchTypes = []
                 hold.allowedTouchTypes = []
             }
@@ -504,18 +536,19 @@ final class DirectionalPressGestureUIView: UIView, UIGestureRecognizerDelegate {
         self.attachedWindow = nil
     }
 
-    // Only a deliberate horizontal flick should edit a setting. Vertical
-    // scrolling and the small movement that accompanies a click stay native.
-    static func swipeDirection(_ translation: CGPoint) -> TVPressCaptureView.ArrowDirection? {
-        guard abs(translation.x) >= VerticalSwipeObserverUIView.minimumDistance,
-              abs(translation.x) > 2 * abs(translation.y) else { return nil }
-        return translation.x < 0 ? .left : .right
-    }
-
     @objc private func handleSwipe(_ pan: UIPanGestureRecognizer) {
-        guard isActive, pan.state == .ended, let attachedWindow,
-              let direction = Self.swipeDirection(pan.translation(in: attachedWindow)) else { return }
-        onArrowTap(direction)
+        guard isActive, let attachedWindow, let onSwipeStep else { return }
+        switch pan.state {
+        case .began:
+            swipe = TVSettingsSwipe()
+            fallthrough
+        case .changed, .ended:
+            swipe.move(to: pan.translation(in: attachedWindow), step: onSwipeStep)
+            if pan.state == .ended { onSwipeEnd(false) }
+        case .cancelled, .failed:
+            onSwipeEnd(true)
+        default: break
+        }
     }
 
     @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {

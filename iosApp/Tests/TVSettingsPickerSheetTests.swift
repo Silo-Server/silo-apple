@@ -40,6 +40,43 @@ final class TVSettingsPickerSheetTests: XCTestCase {
         XCTAssertEqual(resolution.stepOptions.neighbor(of: resolution.stepID, increasing: true), "2160p")
     }
 
+    func testFastSwipePreviewsMultipleOptionsAndCommitsOnlyOnRelease() async throws {
+        let previous = TVFocusSystemProbe.keyWindow
+        let window = try makeTestWindow(frame: UIScreen.main.bounds)
+        defer {
+            window.isHidden = true
+            previous?.makeKeyAndVisible()
+        }
+        var writes: [String] = []
+        let request = TVSettingsPickerRequest(
+            title: .settingsSubtitlesFontSize,
+            options: TVSettingsOptions.subtitleSize,
+            selection: Binding(get: { writes.last ?? "small" }, set: { writes.append($0) })
+        )
+        let root = UIHostingController(rootView: TVSettingsChoiceRow(request: request))
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+
+        func input(in view: UIView) -> DirectionalPressGestureUIView? {
+            (view as? DirectionalPressGestureUIView) ?? view.subviews.lazy.compactMap { input(in: $0) }.first
+        }
+        for _ in 0..<100 where input(in: root.view) == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let control = try XCTUnwrap(input(in: root.view))
+        let step = try XCTUnwrap(control.onSwipeStep)
+        var swipe = TVSettingsSwipe()
+        swipe.move(to: CGPoint(x: 380, y: 0), step: step)
+        XCTAssertTrue(writes.isEmpty)
+        control.onSwipeEnd(false)
+        XCTAssertEqual(writes, ["xlarge"])
+
+        swipe = TVSettingsSwipe()
+        swipe.move(to: CGPoint(x: -250, y: 0), step: step)
+        control.onSwipeEnd(true)
+        XCTAssertEqual(writes, ["xlarge"], "Cancellation must discard the list preview")
+    }
+
     func testShortListsShowEveryOption() async throws {
         let plain = (1...4).map { TVSettingsOption(id: "\($0)", label: .verbatim("Option \($0)")) }
         for count in 2...4 {

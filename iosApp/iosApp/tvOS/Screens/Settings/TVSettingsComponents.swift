@@ -604,7 +604,8 @@ private struct TVSettingsAdjustment: ViewModifier {
                 if focused && enabled {
                     TVDirectionalPressGestureView(
                         isActive: true,
-                        acceptsSwipes: true,
+                        onSwipeStep: { held == nil && adjust(increasing($0), true) },
+                        onSwipeEnd: { if held == nil { release?($0) } },
                         onArrowTap: { if held == nil { _ = adjust(increasing($0), false) } },
                         onArrowHoldBegin: { held = $0 },
                         onArrowHoldEnd: { direction, cancelled in
