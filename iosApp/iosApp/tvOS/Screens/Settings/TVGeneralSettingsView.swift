@@ -5,8 +5,7 @@ import SwiftUI
 /// user pairing), Languages (App language, localization-gated Metadata
 /// language), and Features (Audiobooks & Watch Party, default On).
 ///
-/// Every control is a single native focus target so Left returns cleanly to
-/// the selected category in the rail (`docs/tvos-focus.md`). Everyday row
+/// Each control is one native focus target. Back returns to the rail. Row
 /// captions live in the fixed 1-line bottom contextual caption bar.
 struct TVGeneralSettingsPane: View {
     let viewModel: SettingsViewModel
@@ -58,16 +57,15 @@ struct TVGeneralSettingsPane: View {
     private var startupSection: some View {
         TVSettingsSectionHeader(.settingsSectionStartup)
 
-        TVSettingsPickerRow(
-            title: .settingsControlProfileSelection,
-            value: launchPreferences.behavior.title
-        ) {
-            presentPicker(TVSettingsPickerRequest(
+        TVSettingsChoiceRow(
+            request: TVSettingsPickerRequest(
                 title: .settingsControlProfileSelection,
                 options: TVSettingsOptions.profileLaunch,
                 selection: $launchPreferences.behaviorID
-            ))
-        }
+            ),
+            value: launchPreferences.behavior.title,
+            presentPicker: presentPicker
+        )
         .focused(detailFocus, equals: .generalProfileLaunch)
 
         TVSettingsPickerRow(
@@ -95,20 +93,19 @@ struct TVGeneralSettingsPane: View {
         TVSettingsSectionHeader(.settingsSectionLanguages)
 
         if showsAppLanguage {
-            TVSettingsPickerRow(
-                title: .settingsControlAppLanguage,
-                value: appLanguage.selectedLabel
-            ) {
-                guard !appLanguage.isBusy else { return }
-                presentPicker(TVSettingsPickerRequest(
+            TVSettingsChoiceRow(
+                request: TVSettingsPickerRequest(
                     title: .settingsControlAppLanguage,
                     options: appLanguage.options.map { TVSettingsOption(id: $0.id, label: $0.label) },
                     selection: Binding(
                         get: { appLanguage.currentChoice?.tag ?? "" },
                         set: { id in Task { await appLanguage.select(id.isEmpty ? nil : id) } }
                     )
-                ))
-            }
+                ),
+                value: appLanguage.selectedLabel,
+                busy: appLanguage.isBusy,
+                presentPicker: presentPicker
+            )
             .focused(detailFocus, equals: .generalAppLanguage)
             .disabledWhileBusy(appLanguage.isBusy)
 
@@ -122,19 +119,17 @@ struct TVGeneralSettingsPane: View {
                 viewModel.metadataLanguageOptions,
                 language: AppLanguage.language(of: locale)
             )
-            TVSettingsPickerRow(
-                title: .settingsControlMetadataLanguage,
-                value: TVSettingsOptions.label(for: viewModel.prefs.preferredMetadataLanguage, in: options)
-            ) {
-                presentPicker(TVSettingsPickerRequest(
+            TVSettingsChoiceRow(
+                request: TVSettingsPickerRequest(
                     title: .settingsControlMetadataLanguage,
                     options: options,
                     selection: Binding(
                         get: { viewModel.prefs.preferredMetadataLanguage },
                         set: { value in Task { await viewModel.prefs.setPreferredMetadataLanguage(value) } }
                     )
-                ))
-            }
+                ),
+                presentPicker: presentPicker
+            )
             .focused(detailFocus, equals: .generalMetadataLanguage)
             if let message = viewModel.prefs.metadataError {
                 TVSettingsWarningFooter(message)

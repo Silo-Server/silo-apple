@@ -9,7 +9,7 @@ import TVServices
 /// owner. Each pane is a `.focusSection()`; vertical movement stays in-pane
 /// and Left/Right bridges panes natively. Both panes give their entry target
 /// user-initiated default priority: Right enters the top enabled detail row
-/// and Left returns to the selected category. Every modal is a
+/// and Back returns to the selected category. Every modal is a
 /// `tvFocusCover`, so its focus graph is separate and closing it returns to
 /// the row that opened it.
 struct TVSettingsView: View {
@@ -25,8 +25,6 @@ struct TVSettingsView: View {
     @State private var preferredRailFocus: RailItem = .category(.general)
     @State private var preferredDetailFocus: TVSettingsDetailFocus = .generalProfileLaunch
     @State private var hasEntered = false
-    /// When Select last opened a pane.
-    @State private var paneOpenedAt: ContinuousClock.Instant?
     @FocusState private var railFocus: RailItem?
     @FocusState private var detailFocus: TVSettingsDetailFocus?
     @Environment(\.resetFocus) private var resetFocus
@@ -250,14 +248,25 @@ struct TVSettingsView: View {
     }
     #endif
 
-    // A native move to the rail would consume Left before the slider sees it.
+    // A native move to the rail would consume Left before the control sees it.
     // Back restores rail focus, and vertical moves stay native.
-    private var adjustingPercentage: Bool {
+    private var adjustingValue: Bool {
         guard preferredFocusOwner == .detail else { return false }
         switch detailFocus {
-        case .subtitleTextOpacity, .subtitleBackgroundOpacity,
+        case .supportDiagnosticsDestination, .supportDiagnosticsConsent,
+             .generalProfileLaunch, .generalAppLanguage, .generalMetadataLanguage,
+             .appearancePosterSize, .appearanceThemeMusic,
+             .playbackMaxBitrate, .playbackBufferingQualityMode, .playbackLiveBuffer,
+             .channelLogoHDRBrightness, .playbackAudioLanguage, .playbackNextEpisode,
+             .playbackIntroSkipMode, .playbackStillWatching, .playbackVideoSkipBack,
+             .playbackVideoSkipForward, .playbackAudiobookSkipBack, .playbackAudiobookSkipForward,
+             .subtitleBehavior, .subtitleLanguage, .subtitleFallbackLanguage, .subtitleFontSize,
+             .subtitleFontFamily, .subtitleFontColor, .subtitleBackgroundStyle, .subtitleBackgroundColor,
+             .subtitleOutlineColor, .subtitlePosition, .subtitleTextOpacity, .subtitleBackgroundOpacity,
              .subtitleBrightnessSdr, .subtitleBrightnessHdr, .subtitleBrightnessDolbyVision:
             return true
+        case .top:
+            return selectedCategory == .playback
         default:
             return false
         }
@@ -266,7 +275,7 @@ struct TVSettingsView: View {
     private var settingsContent: some View {
         HStack(alignment: .top, spacing: 48) {
             rail
-                .disabled(adjustingPercentage)
+                .disabled(adjustingValue)
                 .padding(.vertical, 20)
                 .frame(width: 472)
                 .defaultFocus(
@@ -406,18 +415,11 @@ struct TVSettingsView: View {
     // MARK: - Focus & Modal Transitions
 
     private func enterDetailPane(for category: TVSettingsCategory) {
-        paneOpenedAt = .now
         selectedCategory = category
         preferredFocusOwner = .detail
         let initialFocus = initialDetailFocus(for: category)
         preferredDetailFocus = initialFocus
         detailFocus = initialFocus
-    }
-
-    /// Whether a press is the second of a quick double press that opened the
-    /// pane. It lands on the first row, which must not act on it.
-    private func isRepeatedOpeningPress() -> Bool {
-        paneOpenedAt.map { $0.duration(to: .now) < .milliseconds(600) } ?? false
     }
 
     /// Always returns an enabled focusable row for every category.
@@ -510,8 +512,7 @@ struct TVSettingsView: View {
                             previewRange: $subtitlePreviewRange,
                             detailFocus: $detailFocus,
                             presentPicker: presentPicker,
-                            presentResetConfirmation: { modal = .subtitleReset },
-                            isRepeatedOpeningPress: isRepeatedOpeningPress
+                            presentResetConfirmation: { modal = .subtitleReset }
                         )
                     }
                     .equatable()

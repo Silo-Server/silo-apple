@@ -3,6 +3,16 @@ import SwiftUI
 
 struct TVDiagnosticsConsentScreen: View {
     @Bindable var model: DiagnosticsViewModel
+    let suggestion: DiagnosticsConsentChoice?
+
+    private var initialFocus: Action {
+        switch suggestion {
+        case .ask: .ask
+        case .always where model.allowsAlwaysSend: .always
+        case .never: .never
+        default: .cancel
+        }
+    }
 
     @Environment(\.dismiss) private var dismiss
     @State private var proposedMode: DiagnosticsConsentChoice?
@@ -61,8 +71,8 @@ struct TVDiagnosticsConsentScreen: View {
             }
         }
         .focusSection()
-        .defaultFocus($focusedAction, .cancel, priority: .userInitiated)
-        .onAppear { focusedAction = .cancel }
+        .defaultFocus($focusedAction, initialFocus, priority: .userInitiated)
+        .onAppear { focusedAction = initialFocus }
         .onExitCommand(perform: dismiss.callAsFunction)
     }
 

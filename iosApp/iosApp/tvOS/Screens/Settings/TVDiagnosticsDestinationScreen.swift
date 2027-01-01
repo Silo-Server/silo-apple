@@ -3,6 +3,7 @@ import SwiftUI
 
 struct TVDiagnosticsDestinationScreen: View {
     @Bindable var model: DiagnosticsViewModel
+    let suggestion: DiagnosticsDestinationChoice?
 
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focusedDestination: DiagnosticsDestinationChoice?
@@ -36,8 +37,8 @@ struct TVDiagnosticsDestinationScreen: View {
             .frame(maxWidth: 950, alignment: .leading)
         }
         .focusSection()
-        .defaultFocus($focusedDestination, model.selectedDestination, priority: .userInitiated)
-        .onAppear { focusedDestination = model.selectedDestination }
+        .defaultFocus($focusedDestination, suggestion ?? model.selectedDestination, priority: .userInitiated)
+        .onAppear { focusedDestination = suggestion ?? model.selectedDestination }
         .onExitCommand(perform: dismiss.callAsFunction)
     }
 

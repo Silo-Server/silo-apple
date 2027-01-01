@@ -7,6 +7,16 @@ import XCTest
 /// The Settings option sheet is as tall as its options, up to a limit.
 @MainActor
 final class TVSettingsPickerSheetTests: XCTestCase {
+    func testSteppingUsesCardOrderAndKeepsEmptyAndCustomValuesReachable() {
+        let options = ["", "en", "pt-BR"].map { TVSettingsOption(id: $0, label: .verbatim($0)) }
+        XCTAssertNil(options.neighbor(of: "", increasing: false))
+        XCTAssertEqual(options.neighbor(of: "en", increasing: false), "")
+        XCTAssertEqual(options.neighbor(of: "pt-br", increasing: false), "en")
+        XCTAssertNil(options.neighbor(of: "pt-BR", increasing: true))
+        XCTAssertEqual(options.neighbor(of: "unknown", increasing: true), "")
+        XCTAssertEqual(options.neighbor(of: "unknown", increasing: false), "pt-BR")
+    }
+
     func testShortListsShowEveryOption() async throws {
         let plain = (1...4).map { TVSettingsOption(id: "\($0)", label: .verbatim("Option \($0)")) }
         for count in 2...4 {

@@ -9,16 +9,10 @@ struct TVSubtitleSettingsPane: View {
     let detailFocus: FocusState<TVSettingsDetailFocus?>.Binding
     let presentPicker: (TVSettingsPickerRequest) -> Void
     let presentResetConfirmation: () -> Void
-    /// Behavior comes first and changes on a press, so it ignores this one.
-    var isRepeatedOpeningPress: () -> Bool = { false }
 
     @Environment(\.locale) private var locale
-    /// The last press for Always on didn't lead to it: the viewer closed the
-    /// language list, or the language couldn't be read or saved. The row steps
-    /// through its choices, so when Always on still can't be set, its next press
-    /// goes on to Off, which would otherwise be out of reach.
-    @State private var declinedAlwaysOn = false
     @State private var isChoosingAlwaysOn = false
+    @State private var awaitingBehaviorFocus = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -40,15 +34,19 @@ struct TVSubtitleSettingsPane: View {
     private var tracksSection: some View {
         TVSettingsSectionHeader(.settingsSubtitlesTvHeaderProfile)
 
-        TVSettingsSegmentedCycleRow(
+        TVSettingsSegmentedRow(
             title: .settingsControlBehavior,
             options: subtitleModeOptions,
             selection: shownMode
         ) { mode in
-            guard !isRepeatedOpeningPress() else { return }
             Task { mode == .always ? await chooseAlwaysOn() : await viewModel.prefs.setSubtitleMode(mode.rawValue) }
         }
         .focused(detailFocus, equals: .subtitleBehavior)
+        .onChange(of: detailFocus.wrappedValue) { _, target in
+            guard awaitingBehaviorFocus, let target else { return }
+            awaitingBehaviorFocus = false
+            if target == .subtitleBehavior { askForLanguage() }
+        }
         .disabled(tracksDisabled)
         .opacity(tracksDisabled ? 0.45 : 1)
 
@@ -136,23 +134,22 @@ struct TVSubtitleSettingsPane: View {
         isChoosingAlwaysOn = true
         defer { isChoosingAlwaysOn = false }
 
-        let declined = declinedAlwaysOn
-        declinedAlwaysOn = false
         let asks = await viewModel.prefs.chooseSubtitleMode(.always)
-        // The viewer may have moved on while the language was read.
-        guard shownMode == .auto, !viewModel.prefs.isSavingAlwaysOn,
-              detailFocus.wrappedValue == .subtitleBehavior else { return }
-        guard !declined else {
-            await viewModel.prefs.setSubtitleMode(SubtitleMode.off.rawValue)
-            return
+        guard asks, !viewModel.prefs.isSavingAlwaysOn else { return }
+        // Closing the mode card can finish before tvOS restores row focus.
+        // A move to any other row cancels the follow-up.
+        if detailFocus.wrappedValue == nil {
+            awaitingBehaviorFocus = true
+        } else if detailFocus.wrappedValue == .subtitleBehavior {
+            askForLanguage()
         }
-        declinedAlwaysOn = true
-        guard asks else { return }
+    }
+
+    private func askForLanguage() {
         presentPicker(TVSettingsPickerRequest(
             title: .settingsSubtitlesChooseLanguageTitle,
             options: viewModel.subtitleLanguageOptions.map { .init(id: $0.code, label: .verbatim($0.label)) },
             selection: Binding(get: { "" }, set: { code in
-                declinedAlwaysOn = false
                 Task { await viewModel.prefs.setAlwaysOn(language: code) }
             })
         ))
@@ -200,17 +197,8 @@ struct TVSubtitleSettingsPane: View {
             TVSettingsSwatchRow(
                 title: .settingsSubtitlesFontColor,
                 colors: SubtitleAppearance.fontColors,
-                selectedHex: viewModel.subtitleAppearance.fontColor
-            ) {
-                presentPicker(TVSettingsPickerRequest(
-                    title: .settingsSubtitlesFontColor,
-                    options: TVSettingsOptions.colorOptions(
-                        SubtitleAppearance.fontColors,
-                        including: viewModel.subtitleAppearance.fontColor
-                    ),
-                    selection: appearanceStringBinding(\.fontColor)
-                ))
-            }
+                selectedHex: appearanceStringBinding(\.fontColor)
+            )
             .focused(detailFocus, equals: .subtitleFontColor)
 
             if viewModel.offersSubtitleTextOpacity {
@@ -243,17 +231,8 @@ struct TVSubtitleSettingsPane: View {
                 TVSettingsSwatchRow(
                     title: .settingsSubtitlesBackgroundColor,
                     colors: SubtitleAppearance.backgroundColors,
-                    selectedHex: viewModel.subtitleAppearance.backgroundColor
-                ) {
-                    presentPicker(TVSettingsPickerRequest(
-                        title: .settingsSubtitlesBackgroundColor,
-                        options: TVSettingsOptions.colorOptions(
-                            SubtitleAppearance.backgroundColors,
-                            including: viewModel.subtitleAppearance.backgroundColor
-                        ),
-                        selection: backgroundColorBinding
-                    ))
-                }
+                    selectedHex: backgroundColorBinding
+                )
                 .focused(detailFocus, equals: .subtitleBackgroundColor)
             }
 
@@ -263,7 +242,7 @@ struct TVSubtitleSettingsPane: View {
             ) {
                 var next = viewModel.subtitleAppearance
                 next.hasOutline.toggle()
-                Task { await viewModel.setSubtitleAppearance(next) }
+                PlayerSettings.shared.stageSubtitleAppearance(next)
             }
             .focused(detailFocus, equals: .subtitleTextOutline)
 
@@ -271,21 +250,12 @@ struct TVSubtitleSettingsPane: View {
                 TVSettingsSwatchRow(
                     title: .settingsSubtitlesOutlineColor,
                     colors: SubtitleAppearance.outlineColors,
-                    selectedHex: viewModel.subtitleAppearance.textOutlineColor
-                ) {
-                    presentPicker(TVSettingsPickerRequest(
-                        title: .settingsSubtitlesOutlineColor,
-                        options: TVSettingsOptions.colorOptions(
-                            SubtitleAppearance.outlineColors,
-                            including: viewModel.subtitleAppearance.textOutlineColor
-                        ),
-                        selection: appearanceStringBinding(\.textOutlineColor)
-                    ))
-                }
+                    selectedHex: appearanceStringBinding(\.textOutlineColor)
+                )
                 .focused(detailFocus, equals: .subtitleOutlineColor)
             }
 
-            TVSettingsSegmentedCycleRow(
+            TVSettingsSegmentedRow(
                 title: .settingsSubtitlesPosition,
                 options: SubtitlePositionPreset.allCases.map {
                     TVSegmentedOption(id: $0, label: $0.labelResource)
@@ -294,7 +264,7 @@ struct TVSubtitleSettingsPane: View {
             ) { position in
                 var next = viewModel.subtitleAppearance
                 next.position = position
-                Task { await viewModel.setSubtitleAppearance(next) }
+                PlayerSettings.shared.stageSubtitleAppearance(next)
             }
             .focused(detailFocus, equals: .subtitlePosition)
         }
@@ -367,17 +337,15 @@ struct TVSubtitleSettingsPane: View {
         selection: Binding<String>,
         options: @escaping () -> [TVSettingsOption]
     ) -> some View {
-        TVSettingsPickerRow(
-            title: title,
-            value: TVSettingsOptions.label(for: selection.wrappedValue, in: options())
-        ) {
-            presentPicker(TVSettingsPickerRequest(
+        TVSettingsChoiceRow(
+            request: TVSettingsPickerRequest(
                 title: title,
                 options: options(),
                 selection: selection,
                 subtitlePreviewAppearance: focus == .subtitleFontFamily ? viewModel.subtitleAppearance : nil
-            ))
-        }
+            ),
+            presentPicker: presentPicker
+        )
         .focused(detailFocus, equals: focus)
     }
 
@@ -391,7 +359,7 @@ struct TVSubtitleSettingsPane: View {
                 if style == .box && next.backgroundOpacity == 0 {
                     next.backgroundOpacity = SubtitleAppearance.default.backgroundOpacity
                 }
-                Task { await viewModel.setSubtitleAppearance(next) }
+                PlayerSettings.shared.stageSubtitleAppearance(next)
             }
         )
     }
@@ -417,7 +385,7 @@ struct TVSubtitleSettingsPane: View {
                 if next.backgroundOpacity == 0 {
                     next.backgroundOpacity = SubtitleAppearance.default.backgroundOpacity
                 }
-                Task { await viewModel.setSubtitleAppearance(next) }
+                PlayerSettings.shared.stageSubtitleAppearance(next)
             }
         )
     }
@@ -428,7 +396,7 @@ struct TVSubtitleSettingsPane: View {
             set: { value in
                 var next = viewModel.subtitleAppearance
                 next[keyPath: keyPath] = value
-                Task { await viewModel.setSubtitleAppearance(next) }
+                PlayerSettings.shared.stageSubtitleAppearance(next)
             }
         )
     }
@@ -442,7 +410,7 @@ struct TVSubtitleSettingsPane: View {
                 guard let value = Value(rawValue: rawValue) else { return }
                 var next = viewModel.subtitleAppearance
                 next[keyPath: keyPath] = value
-                Task { await viewModel.setSubtitleAppearance(next) }
+                PlayerSettings.shared.stageSubtitleAppearance(next)
             }
         )
     }
