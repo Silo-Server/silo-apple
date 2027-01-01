@@ -317,7 +317,10 @@ struct LiveTVStreamView: View {
                     store: store, channelID: channel.id, presented: $drawer, isHeld: isDrawerHeld, opener: listOpener,
                     select: select
                 ))
-                .onExitCommand { if drawer { drawer = false } else { stream.stop() } }
+                .onExitCommand {
+                    TVControlReceiver.shared.cancelHandoff()
+                    if drawer { drawer = false } else { stream.stop() }
+                }
             } else {
                 fullScreen()
                     .onExitCommand(perform: back)
@@ -504,6 +507,7 @@ struct LiveTVStreamView: View {
 
     /// Back closes one layer the viewer opened at a time, as in the library player.
     private func back() {
+        TVControlReceiver.shared.cancelHandoff()
         scrubber.settle()
         if drawer {
             drawer = false

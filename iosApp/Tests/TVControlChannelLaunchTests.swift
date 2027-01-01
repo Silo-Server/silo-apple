@@ -100,18 +100,23 @@ final class TVControlChannelLaunchTests: XCTestCase {
         return phone
     }
 
-    private func offer(_ phone: Phone, _ id: String, profile: String = "ada", resumeToken: String? = nil) {
+    private func offer(_ phone: Phone, _ id: String, profile: String = "ada", resumeToken: String? = nil, replacing: String? = nil) {
         phone.session.enqueue(.handoffOffer(SiloControlHandoffOffer(
             requestId: id, serverId: serverId, serverURL: serverURL, serverName: nil, profileId: profile, profileName: nil,
-            resumeToken: resumeToken)))
+            resumeToken: resumeToken, replaceConfirmed: replacing == nil ? nil : true, replacingContentId: replacing)))
+    }
+
+    /// Offers to lend `profile` to the TV, up to the phone's approval.
+    private func ask(_ profile: String, _ id: String, from phone: Phone, replacing: String? = nil) async throws {
+        offer(phone, id, profile: profile, replacing: replacing)
+        try await waitUntil("asks for \(profile)") {
+            phone.received.contains { if case .handoffChallenge(let ask) = $0 { ask.requestId == id } else { false } }
+        }
     }
 
     /// Lends `profile` to the TV. The server approves it at once.
     private func lend(_ profile: String, _ id: String, from phone: Phone) async throws {
-        offer(phone, id, profile: profile)
-        try await waitUntil("asks for \(profile)") {
-            phone.received.contains { if case .handoffChallenge(let ask) = $0 { ask.requestId == id } else { false } }
-        }
+        try await ask(profile, id, from: phone)
         phone.session.enqueue(.handoffApproved(SiloControlHandoffApproved(requestId: id)))
         try await waitUntil("lent") { phone.readies.contains(id) }
     }
@@ -420,15 +425,15 @@ final class TVControlChannelLaunchTests: XCTestCase {
         var finding: CheckedContinuation<Void, Never>?
         install(find: { id in if id == "slow" { await withCheckedContinuation { finding = $0 } } })
         let phone = try await self.phone("phone")
-        XCTAssertFalse(receiver.isOpeningChannel, "Back is the shell's")
+        XCTAssertFalse(receiver.isStarting, "Back is the shell's")
         for channel in ["slow", "one"] {
             let sofar = phone.cancels.count
             try await launch(channel, from: phone)
             try await waitUntil("on its way") { channel == "slow" ? finding != nil : self.stream.viewing?.channelID == channel }
             XCTAssertNotNil(receiver.standbyState?.preparing)
-            XCTAssertTrue(receiver.isOpeningChannel)
-            receiver.cancelOpeningChannel()
-            XCTAssertFalse(receiver.isOpeningChannel)
+            XCTAssertTrue(receiver.isStarting)
+            receiver.cancelStart()
+            XCTAssertFalse(receiver.isStarting)
             try await waitUntil("says so") { phone.cancels.count == sofar + 1 }
             XCTAssertEqual(phone.cancels.last?.requestId, "offer-\(channel)")
             XCTAssertEqual(phone.cancels.last?.reason, SiloControlHandoffCancelReason.controllerCancelled)
@@ -443,6 +448,56 @@ final class TVControlChannelLaunchTests: XCTestCase {
         }
         XCTAssertEqual(phone.errors, [])
         try await play("two", from: phone)
+    }
+
+    /// For a title as for a channel, which the TV cannot tell apart yet: while
+    /// the phone approves, while what plays is stopped, and once the login is lent.
+    func testBackEndsAHandoffAndNothingOfItOpens() async throws {
+        approveHandoffs(to: "bruno")
+        var stopping: CheckedContinuation<Void, Never>?
+        install(stop: { _ in await withCheckedContinuation { stopping = $0 } })
+        let router = AppRouter()
+        receiver.router = router
+        let phone = try await self.phone("phone")
+        func back(_ offer: String) async throws {
+            XCTAssertTrue(receiver.isStarting)
+            receiver.cancelStart()
+            XCTAssertFalse(receiver.isStarting)
+            XCTAssertNil(try XCTUnwrap(receiver.standbyState).preparing)
+            try await waitUntil("says so") { phone.cancels.last?.requestId == offer }
+            XCTAssertEqual(phone.cancels.last?.reason, SiloControlHandoffCancelReason.controllerCancelled)
+        }
+
+        try await ask("bruno", "approving", from: phone)
+        XCTAssertNotNil(receiver.standbyState?.preparing)
+        try await back("approving")
+        phone.session.enqueue(.handoffApproved(SiloControlHandoffApproved(requestId: "approving")))
+
+        try await play("one", from: phone)
+        try await ask("bruno", "stopping", from: phone, replacing: "one")
+        phone.session.enqueue(.handoffApproved(SiloControlHandoffApproved(requestId: "stopping")))
+        try await waitUntil("stops what plays") { stopping != nil }
+        stream.coverDismissed()
+        try await back("stopping")
+        stopping?.resume()
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertNil(identity)
+        XCTAssertEqual(phone.readies, ["offer-one"])
+
+        try await lend("bruno", "lent", from: phone)
+        try await back("lent")
+        phone.session.enqueue(.launch(SiloControlLaunchRequest(serverId: serverId, playback: SiloControlPlaybackRequest(
+            contentId: "film", fileId: nil, audioTrackIndex: nil, subtitleTrackIndex: nil, startFromBeginning: true, resumePosition: nil))))
+        phone.session.enqueue(.launchChannel(.init(serverId: serverId, channelId: "two", requestId: "launch-two")))
+        try await waitUntil("refuses both") { phone.errors == ["handoff_required", "handoff_required"] }
+        try await waitUntil("given back") { identity == nil }
+        XCTAssertNil(router.presentedPlayer)
+        XCTAssertNil(stream.channel)
+        XCTAssertEqual(phone.cancels.map(\.requestId), ["approving", "stopping", "lent"])
+
+        try await lend("bruno", "again", from: phone)
+        receiver.cancelStart()
+        try await waitUntil("given back") { identity == nil }
     }
 
     /// Without a borrowed login nothing else would tell the two apart.
