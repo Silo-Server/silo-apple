@@ -34,16 +34,6 @@ struct RequestSearchSectionView: View {
             #if os(tvOS)
             .focusSection()
             #endif
-            .onChange(of: RequestsEventBus.shared.lastUpdate) { _, update in
-                if let update {
-                    viewModel.applyRequestUpdate(update)
-                }
-            }
-            .onChange(of: RequestsEventBus.shared.lastTitleState) { _, update in
-                if let update {
-                    viewModel.applyTitleState(update)
-                }
-            }
         }
     }
 

@@ -55,7 +55,9 @@ enum RequestErrorCopy {
     }
 
     private static func humanize(_ token: String) -> String {
-        token
+        // An admin's `last_error` is a sentence, which can name a server.
+        if token.contains(where: \.isWhitespace) { return token.prefix(1).uppercased() + token.dropFirst() }
+        return token
             .split(whereSeparator: { $0 == "_" || $0 == "-" })
             .map { $0.prefix(1).uppercased() + $0.dropFirst() }
             .joined(separator: " ")

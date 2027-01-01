@@ -37,8 +37,13 @@ final class RequestsEventBus {
     /// `lastUpdate`: the record no longer exists, so lists drop it.
     private(set) var lastRemoval: MediaRequest?
 
-    func publish(_ request: MediaRequest) {
-        RequestDetailCache.shared.storeOwnRecord(request)
+    func publish(_ request: MediaRequest, cache: RequestDetailCache? = nil) {
+        // A prefetch or open page can still be reading the cancelled request.
+        if request.outcome == .cancelled {
+            let key = RequestDetailCache.Key(mediaType: request.mediaType, tmdbId: request.tmdbId)
+            titleLookups = titleLookups.filter { $0.value != key }
+        }
+        (cache ?? .shared).storeOwnRecord(request)
         lastUpdate = request
         recordChanges.send((request, false))
     }

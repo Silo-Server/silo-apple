@@ -236,6 +236,11 @@ final class FixMatchViewModel {
                 request: request, auth: access.auth
             )
             guard access.isCurrent else { return nil }
+            // No provider had anything for these IDs, so the old match stands.
+            guard response.updated else {
+                errorMessage = AppLanguage.string(.curationRefreshFailed)
+                return nil
+            }
             MetadataCurationCache.invalidate(target, replacedBy: response.contentId, libraryId: selectedLibraryId)
             return response.contentId
         } catch {

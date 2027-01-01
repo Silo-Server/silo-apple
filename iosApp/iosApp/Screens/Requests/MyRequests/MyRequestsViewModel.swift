@@ -113,6 +113,8 @@ final class MyRequestsViewModel {
         defer { release(token) }
         do {
             let updated = try await api.cancelRequest(id: request.id)
+            // Before the read, which can fail, like `removed(_:)`.
+            buckets = MyRequestsBucket.bucket(buckets.flatMap(\.requests).map { $0.id == updated.id ? updated : $0 })
             RequestsEventBus.shared.publish(updated)
             if refresh == nil { await load() }
         } catch where RequestMutationFailure.isUncertain(error) {
