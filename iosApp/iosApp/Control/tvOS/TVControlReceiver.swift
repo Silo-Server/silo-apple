@@ -154,6 +154,13 @@ final class TVControlReceiver {
     /// handoff, so a replacement handoff still waits for it.
     private var playerCleanupTask: Task<Void, Never>?
     private var readyTimeoutTask: Task<Void, Never>?
+    /// A login is lent, and the launch that it is for is still to come.
+    private struct AwaitedLaunch {
+        let controllerId: UUID
+        let offerId: String
+        let generation: UUID
+    }
+    private var awaitedLaunch: AwaitedLaunch?
     private static let heartbeatInterval: Duration = .seconds(3)
     private static let maxMissedHeartbeats = 3      // ~9–12s of silence ⇒ dead
     private static let authGracePeriod: Duration = .seconds(5)
@@ -444,8 +451,7 @@ final class TVControlReceiver {
            ) {
             pendingPlayerHandoffGeneration = generation
         }
-        readyTimeoutTask?.cancel()
-        readyTimeoutTask = nil
+        disarmReadyTimeout()
         playerViewModel?.onSiloControlStateChange = nil
         playerViewModel = viewModel
         playerContentId = contentId
@@ -568,8 +574,7 @@ final class TVControlReceiver {
     private func channelDidChange(from before: ChannelFacts) {
         let isOn = channelFacts.viewing != nil
         if isOn, before.viewing == nil {
-            readyTimeoutTask?.cancel()
-            readyTimeoutTask = nil
+            disarmReadyTimeout()
             channelGeneration = RemotePlaybackIdentityManager.shared.activeIdentity?.generationID
             setPlaybackAdvertised(true)
         }
@@ -622,8 +627,7 @@ final class TVControlReceiver {
         // From here on the channel holds it, also while it is looked up. A
         // change of channel comes with a handoff too, which set the time limit.
         if let generation = owner.generation { channelGeneration = generation }
-        readyTimeoutTask?.cancel()
-        readyTimeoutTask = nil
+        disarmReadyTimeout()
         channelLaunch = ChannelLaunch(
             controllerId: controller.id, deviceId: controller.deviceId, requestId: launch.requestId,
             offerId: controller.lastOfferId, before: before
@@ -774,14 +778,44 @@ final class TVControlReceiver {
         closeUnfinished(launch)
     }
 
-    /// Whether Back has a launch to end.
-    var isOpeningChannel: Bool { channelLaunch != nil }
+    /// Whether Back has something to end that a phone is starting.
+    var isStarting: Bool { channelLaunch != nil || pendingHandoff != nil || awaitedLaunch != nil }
 
-    /// Back on the TV. The phone stays connected.
-    func cancelOpeningChannel() {
-        guard isOpeningChannel else { return }
+    /// Back on the TV. The phone stays connected, and nothing that it has sent
+    /// opens any more.
+    func cancelStart() {
+        cancelOpeningChannel()
+        cancelHandoff()
+    }
+
+    private func cancelOpeningChannel() {
+        guard channelLaunch != nil else { return }
         clearRemoteTransition()
         cancelChannelLaunch()
+    }
+
+    /// Ends a handoff on its way, for a title or a channel, up to the launch
+    /// that it is for. A login lent by then goes back.
+    /// - Returns: Whether there was one.
+    @discardableResult
+    func cancelHandoff() -> Bool {
+        let pending = pendingHandoff, awaited = awaitedLaunch
+        guard pending != nil || awaited != nil else { return false }
+        cancelPendingHandoff()
+        if let pending { sendHandoffCancelled(pending.requestId, to: pending.controllerId) }
+        guard let awaited else { return true }
+        disarmReadyTimeout()
+        // At once: the launch can be on its way.
+        controllers[awaited.controllerId]?.readyGeneration = nil
+        sendHandoffCancelled(awaited.offerId, to: awaited.controllerId)
+        Task { await endUnusedIdentity(awaited.generation) }
+        return true
+    }
+
+    private func sendHandoffCancelled(_ offerId: String, to controllerId: UUID) {
+        guard let controller = controllers[controllerId] else { return }
+        sendHandoffCancel(offerId, reason: SiloControlHandoffCancelReason.controllerCancelled,
+                          message: "It was cancelled on the TV.", to: controller) // i18n-ignore: sent to the phone, English (D44)
     }
 
     /// Goes back to the channel before `launch`, unless the viewer has gone
@@ -1149,11 +1183,10 @@ final class TVControlReceiver {
                     if showedHandoffTransition { self.clearRemoteTransition() }
                     // The controller left or was superseded after approval.
                     // A fresh identity nobody can launch under is handed back;
-                    // a reused one may still be playing.
+                    // a reused one may still be playing. This task can be
+                    // cancelled by now, and would not get that far.
                     if !ready.reused, let generation {
-                        await manager.end(expectedGenerationID: generation)
-                        self.refreshAdvertisement()
-                        self.reconcileAuthorization()
+                        Task { await self.endUnusedIdentity(generation) }
                     }
                     return
                 }
@@ -1275,6 +1308,7 @@ final class TVControlReceiver {
         reply.resumeToken = resumeToken
         controller.session.enqueue(.handoffReady(reply))
         armReadyTimeout(generation: generation, controllerId: controller.id)
+        awaitedLaunch = AwaitedLaunch(controllerId: controller.id, offerId: ready.requestId, generation: generation)
     }
 
     /// Stops what is playing, waits for its server session to close, then ends
@@ -1366,11 +1400,12 @@ final class TVControlReceiver {
     /// controller that asked for it is still connected: a phone that leaves
     /// after `handoff_ready` must not leave its profile on the TV.
     private func armReadyTimeout(generation: UUID, controllerId: UUID) {
-        readyTimeoutTask?.cancel()
+        disarmReadyTimeout()
         readyTimeoutTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: Self.readyTimeout)
             guard let self, !Task.isCancelled else { return }
             self.readyTimeoutTask = nil
+            self.awaitedLaunch = nil
             guard RemotePlaybackIdentityManager.shared.activeIdentity?.generationID == generation,
                   !self.isTitleOnScreen, self.channelLaunch == nil else { return }
             guard await RemotePlaybackIdentityManager.shared.end(expectedGenerationID: generation) else { return }
@@ -1386,6 +1421,12 @@ final class TVControlReceiver {
                 self.closeController(controllerId, reason: SiloControlCloseReason.launchTimeout)
             }
         }
+    }
+
+    private func disarmReadyTimeout() {
+        readyTimeoutTask?.cancel()
+        readyTimeoutTask = nil
+        awaitedLaunch = nil
     }
 
     private func cancelPendingHandoff() {
@@ -1465,6 +1506,7 @@ final class TVControlReceiver {
     private func handleLaunch(_ launch: SiloControlLaunchRequest, from controller: Controller) {
         guard launchNamesEffectiveServer(launch.serverId, from: controller) else { return }
         guard channelLaunch == nil else { return sendLaunchPending(to: controller) }
+        awaitedLaunch = nil
         let playback = launch.playback
         let generation = RemotePlaybackIdentityManager.shared.activeIdentity?.generationID
         let ownServer = ServerRegistry.shared.activeServer
@@ -1512,8 +1554,7 @@ final class TVControlReceiver {
                playerIsChannel: player.isLiveChannelPlayback,
                launchUsesOwnIdentity: launchUsesOwnIdentity
            ) {
-            readyTimeoutTask?.cancel()
-            readyTimeoutTask = nil
+            disarmReadyTimeout()
             playerContentId = playback.contentId
             player.replaceSiloControlPlayback(playback, titleHint: resolvedTitle)
             DiagnosticsCoordinator.recordBreadcrumb(
