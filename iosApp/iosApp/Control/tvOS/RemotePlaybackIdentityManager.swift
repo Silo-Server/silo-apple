@@ -240,24 +240,32 @@ final class RemotePlaybackIdentityManager {
               let expiresAt = poll.sessionExpiresAt else {
             throw HandoffError.invalidResponse
         }
-        try await beforeActivation()
-        try Task.checkCancellation()
-        guard await activate(TemporaryAuthScope(
-            serverId: offer.serverId,
-            serverURL: normalizedURL,
-            accessToken: tokens.accessToken,
-            refreshToken: tokens.refreshToken,
-            profileId: offer.profileId,
-            profileToken: poll.profileToken,
-            controllerDeviceId: controllerDeviceId,
-            expiresAt: expiresAt
-        ),
-            serverName: offer.serverName,
-            serverIdentity: offer.serverIdentity,
-            profileName: offer.profileName,
-            controllerDeviceName: controllerDeviceName
-        ) else {
-            throw CancellationError()
+        do {
+            try await beforeActivation()
+            try Task.checkCancellation()
+            let scope = TemporaryAuthScope(
+                serverId: offer.serverId,
+                serverURL: normalizedURL,
+                accessToken: tokens.accessToken,
+                refreshToken: tokens.refreshToken,
+                profileId: offer.profileId,
+                profileToken: poll.profileToken,
+                controllerDeviceId: controllerDeviceId,
+                expiresAt: expiresAt
+            )
+            guard await activate(
+                scope,
+                serverName: offer.serverName,
+                serverIdentity: offer.serverIdentity,
+                profileName: offer.profileName,
+                controllerDeviceName: controllerDeviceName
+            ) else {
+                throw CancellationError()
+            }
+        } catch {
+            // Nobody will use the login that the phone just approved.
+            Task { await HTTPClient.shared.revokeSession(accessToken: tokens.accessToken, serverURL: normalizedURL) }
+            throw error
         }
         return SiloControlHandoffReady(
             requestId: offer.requestId,

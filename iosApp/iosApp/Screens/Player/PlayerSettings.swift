@@ -361,14 +361,9 @@ final class PlayerSettings {
     private(set) var maxBitrateKbps: Int? {
         didSet {
             guard !isLoadingCache else { return }
-            let key = Self.cacheKey(Keys.maxBitrateKbps)
             // Removed rather than stored as a sentinel, so "uncapped" is the
             // absence of a value locally exactly as it is on the wire.
-            if let maxBitrateKbps {
-                defaults.set(maxBitrateKbps, forKey: key)
-            } else {
-                defaults.removeObject(forKey: key)
-            }
+            keep(maxBitrateKbps, forKey: Self.cacheKey(Keys.maxBitrateKbps))
         }
     }
 
@@ -457,7 +452,7 @@ final class PlayerSettings {
             guard !isLoadingCache else { return }
             // Unlike the main cap, an absent value is the contract default
             // (10000 kbps), so uncapped is stored as 0.
-            defaults.set(cellularMaxBitrateKbps ?? 0, forKey: Self.cacheKey(Keys.cellularMaxBitrateKbps))
+            keep(cellularMaxBitrateKbps ?? 0, forKey: Self.cacheKey(Keys.cellularMaxBitrateKbps))
         }
     }
 
@@ -753,7 +748,7 @@ final class PlayerSettings {
     /// shows the same answer the last refresh did.
     private(set) var deviceOverriddenKeys: Set<SettingKey> {
         didSet {
-            defaults.set(
+            keep(
                 deviceOverriddenKeys.map(\.rawValue).sorted(),
                 forKey: Self.cacheKey(Keys.deviceOverriddenKeys)
             )
@@ -772,19 +767,37 @@ final class PlayerSettings {
     @ObservationIgnored private var isLoadingCache = false
 
     // Defer encoding subtitle appearance and brightness until a write is needed.
-    /// Another profile watches a channel here, on the login of its phone. What
-    /// it sets holds until the channel closes, and is kept for nobody.
-    @ObservationIgnored private var isBorrowed = false
+    private func cache(_ value: @autoclosure () -> Any, for key: String) {
+        guard !isLoadingCache else { return }
+        keep(value(), forKey: Self.cacheKey(key))
+    }
 
+    // MARK: A borrowed login
+
+    /// Takes the place of ``ownFlusher`` while another profile watches a
+    /// channel here, on the login of its phone. What that profile sets holds
+    /// until the channel closes, and is kept and sent for nobody.
+    @ObservationIgnored private var borrowedFlusher: PlayerSettingsFlusher?
+    private var isBorrowed: Bool { borrowedFlusher != nil }
+
+    @MainActor
     func setBorrowed(_ borrowed: Bool) {
         guard borrowed != isBorrowed else { return }
-        isBorrowed = borrowed
+        borrowedFlusher = borrowed ? ownFlusher.forBorrowedLogin() : nil
+        // What was read for one login says nothing about the other's.
+        invalidateRemoteSettings()
+        manifestRevisionScopeID = nil
+        knownManifestRevision = flusher.knownManifestRevision
+        showsChannelLogos = false
         if !borrowed { applyCachedSettingsForCurrentScope() }
     }
 
-    private func cache(_ value: @autoclosure () -> Any, for key: String) {
-        guard !isLoadingCache, !isBorrowed else { return }
-        defaults.set(value(), forKey: Self.cacheKey(key))
+    /// The only way this object writes to `defaults`; nil removes the value.
+    /// What it owes the server goes through ``flusher``. Both leave this
+    /// device's own settings alone while a login is borrowed.
+    private func keep(_ value: Any?, forKey key: String) {
+        guard !isBorrowed else { return }
+        defaults.set(value, forKey: key)
     }
 
     /// Monotonic counter bumped on every local subtitle-brightness write or
@@ -794,7 +807,8 @@ final class PlayerSettings {
 
     /// Debounced writer for the canonical settings API. Owns the queue, the
     /// retry schedule and the held changes; see PlayerSettingsFlusher.swift.
-    private let flusher: PlayerSettingsFlusher
+    private let ownFlusher: PlayerSettingsFlusher
+    private var flusher: PlayerSettingsFlusher { borrowedFlusher ?? ownFlusher }
 
     /// The active settings scope, as ``currentScopeIdentifier`` reports it.
     /// Injectable so tests can change scope while a read is in flight.
@@ -819,7 +833,7 @@ final class PlayerSettings {
         scopeIdentifier: @escaping () -> String? = { PlayerSettings.currentScopeIdentifier }
     ) {
         self.defaults = defaults
-        self.flusher = flusher
+        ownFlusher = flusher
         self.scopeIdentifier = scopeIdentifier
         // No `register(defaults:)`: every read below supplies its own
         // fallback, and a registered value is indistinguishable from a stored
@@ -1103,7 +1117,7 @@ final class PlayerSettings {
                 subtitleBrightnessReadSucceeded: brightnessReadFresh
             )
 
-            if let scopeID, !isMigrationComplete(for: scopeID) {
+            if let scopeID, !isBorrowed, !isMigrationComplete(for: scopeID) {
                 let imported = await importLegacySettingsIfNeeded(
                     scopeID: scopeID,
                     legacySnapshot: legacySnapshot,
@@ -1681,7 +1695,7 @@ final class PlayerSettings {
     @MainActor
     private func clearLeftoverDeviceSubtitleOffsetIfNeeded(scopeID: String) async -> Bool {
         let doneKey = Self.leftoverSubtitleOffsetClearKey(for: scopeID)
-        guard !defaults.bool(forKey: doneKey),
+        guard !isBorrowed, !defaults.bool(forKey: doneKey),
               (scopeIdentifier() ?? "") == scopeID,
               manifestRevisionScopeID == scopeID,
               let knownManifestRevision,
@@ -1698,7 +1712,7 @@ final class PlayerSettings {
         guard !flusher.unsettledKeys.contains(.subtitleSyncMs) else {
             return false
         }
-        defaults.set(true, forKey: doneKey)
+        keep(true, forKey: doneKey)
         guard !subtitleUsesDeviceOverride,
               deviceOverriddenKeys.contains(.subtitleSyncMs) else {
             return false
@@ -1813,7 +1827,6 @@ final class PlayerSettings {
 
     /// Queue this device's own value for `key`.
     private func enqueueDeviceValue(_ key: SettingKey, value: SettingJSONValue) {
-        guard !isBorrowed else { return }
         deviceOverriddenKeys.insert(key)
         flusher.enqueue(key, value: value)
     }
@@ -1826,7 +1839,6 @@ final class PlayerSettings {
     /// offline launch, a reinstall) cannot see a device value already on the
     /// server. The flusher treats "no device value" as success.
     private func enqueueProfileValue(_ key: SettingKey, value: SettingJSONValue) {
-        guard !isBorrowed else { return }
         deviceOverriddenKeys.remove(key)
         // An unfinished one-time import must not later bring back this
         // device's older cached value as a device value over this edit.
@@ -1838,7 +1850,6 @@ final class PlayerSettings {
 
     /// Queue clearing this device's own value for `key`, so it inherits again.
     private func enqueueDeviceClear(_ key: SettingKey) {
-        guard !isBorrowed else { return }
         deviceOverriddenKeys.remove(key)
         flusher.enqueueDelete(key)
     }
@@ -2778,8 +2789,8 @@ final class PlayerSettings {
     }
 
     private func markMigrationComplete(for scopeID: String) {
-        defaults.set(true, forKey: Self.migrationKey(for: scopeID))
-        defaults.removeObject(forKey: Self.retiredMigrationKey(for: scopeID))
+        keep(true, forKey: Self.migrationKey(for: scopeID))
+        keep(nil, forKey: Self.retiredMigrationKey(for: scopeID))
     }
 
     private static func retiredMigrationKey(for scopeID: String) -> String {
@@ -2797,7 +2808,7 @@ final class PlayerSettings {
     func retireMigration(of keys: [SettingKey], for scopeID: String) {
         guard !isMigrationComplete(for: scopeID) else { return }
         let retired = retiredMigrationKeys(for: scopeID).union(keys)
-        defaults.set(retired.map(\.rawValue).sorted(), forKey: Self.retiredMigrationKey(for: scopeID))
+        keep(retired.map(\.rawValue).sorted(), forKey: Self.retiredMigrationKey(for: scopeID))
     }
 
     /// Migrates a legacy `seekCacheEnabled == false` onto `BufferAheadMode.minimal`
@@ -2806,7 +2817,7 @@ final class PlayerSettings {
         let key = Self.cacheKey(Keys.bufferAhead)
         guard defaults.string(forKey: key) == nil, !seekCacheEnabled else { return }
         bufferAhead = .minimal
-        defaults.set(BufferAheadMode.minimal.rawValue, forKey: key)
+        keep(BufferAheadMode.minimal.rawValue, forKey: key)
     }
 
     /// Store the canonical Playback-only reset state in one explicit cache
@@ -2821,7 +2832,7 @@ final class PlayerSettings {
         let newer = Self.cachedOverriddenKeys(defaults, scopeID: scopeID)
         func reset(_ setting: SettingKey, _ cache: String, to value: Any? = nil) {
             guard !newer.contains(setting) else { return }
-            defaults.set(value, forKey: key(cache))
+            keep(value, forKey: key(cache))
         }
         reset(.preferredQuality, Keys.preferredQuality, to: "auto")
         reset(.maxBitrateKbps, Keys.maxBitrateKbps)

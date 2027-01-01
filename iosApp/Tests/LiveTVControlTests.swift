@@ -57,6 +57,7 @@ extension LiveTVFixtures {
     @MainActor
     static func quietStore(
         clock: LiveTVManualScheduler, missing: Set<String> = [], stream: LiveTVStreamPlayer? = nil,
+        onAir: LiveTVTune? = nil,
         find: @escaping @MainActor @Sendable (String) async -> Void = { _ in }
     ) -> LiveTVStore {
         var service = LiveTVService.live
@@ -71,8 +72,9 @@ extension LiveTVFixtures {
             if missing.contains($0) { throw problem("not_found", status: 404) }
             return liveChannel($0)
         }
-        let nothing = unavailable(retryAfter: 60, scheduler: clock)
-        service.tune = { _ in nothing }
+        let answer = onAir ?? unavailable(retryAfter: 60, scheduler: clock)
+        service.tune = { _ in answer }
+        guard let stream else { return LiveTVStore(service: service, scheduler: clock) }
         return LiveTVStore(service: service, scheduler: clock, stream: stream)
     }
 }
@@ -222,27 +224,6 @@ final class LiveTVControlTests: XCTestCase {
         }
     }
 
-    /// A source that does not answer would be tried for ten minutes. A launch
-    /// from a phone ends with the first refusal, and the channel before plays on.
-    func testAFailedLaunchGoesBackToTheChannelBeforeIt() async throws {
-        let stream = player(Picture(), silent: ["two"]), store = store
-        defer { stream.reset() }
-        let one = live("one", name: "One")
-        stream.tune(one, store: store)
-        try await waitUntil { stream.isOpen }
-        let first = try XCTUnwrap(stream.viewing)
-        stream.tune(live("two", name: "Two"), store: store, requestID: "request")
-        XCTAssertNil(stream.launchFailure)
-        clock.advance(by: LiveTVStreamController.settle)
-        try await waitUntil { stream.launchFailure != nil }
-        XCTAssertEqual(stream.launchFailure?.code, "channel_unavailable")
-        stream.leaveFailedLaunch(for: one)
-        XCTAssertEqual(stream.viewing, first)
-        clock.advance(by: LiveTVStreamController.settle)
-        try await waitUntil { stream.isOpen }
-        XCTAssertEqual(stream.channel?.id, "one")
-    }
-
     /// The remote's launch succeeded: the channel is on, with nothing to show yet.
     func testAScheduledChannelWithNothingOnIsNotAFailure() async throws {
         let store = store, stream = player(Picture())
@@ -260,6 +241,24 @@ final class LiveTVControlTests: XCTestCase {
         XCTAssertEqual(state.title, "Movies")
         XCTAssertEqual(state.channel?.kind, "scheduled")
         XCTAssertEqual(state.channel?.requestId, "request")
+    }
+
+    /// The file ended before its slot. The card stays for minutes, and is what
+    /// is on. Seconds before the next program it is not.
+    func testAGapCountsAsWhatIsOnOnlyWhenItLasts() async throws {
+        for (gap, isOn) in [(20.0, false), (600, true)] {
+            let program = LiveTVFixtures.onAir("program", fileId: "1", slotEnd: clock.now.addingTimeInterval(gap), scheduler: clock)
+            let store = LiveTVFixtures.quietStore(clock: clock, onAir: program), stream = player(Picture())
+            defer { stream.reset(); store.reset() }
+            stream.tune(LiveTVChannel(id: "one", number: "1", name: "Movies"), store: store, requestID: "request")
+            try await waitUntil { stream.scheduled?.session.play != nil }
+            let session = try XCTUnwrap(stream.scheduled?.session)
+            session.playerEnded(playKey: try XCTUnwrap(session.play?.playKey))
+            XCTAssertEqual(session.phase, .nothingPlaying(between: true))
+            stream.coverAppeared()
+            XCTAssertEqual(stream.hasComeUp, isOn)
+            XCTAssertEqual(stream.controlState(store: store)?.isLoading, !isOn)
+        }
     }
     #endif
 }

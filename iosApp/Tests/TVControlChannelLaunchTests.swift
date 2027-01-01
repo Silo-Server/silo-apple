@@ -14,7 +14,6 @@ final class TVControlChannelLaunchTests: XCTestCase {
     private var serverId: String { ServerRegistry.serverId(for: ServerRegistry.normalize(url: serverURL)) }
     private var stream: LiveTVStreamPlayer { receiver.channels.stream }
     private var listener: NWListener!
-    private var router: AppRouter!
 
     override func setUp() async throws {
         let registry = ServerRegistry.shared, prior = registry.activeServerId, serverId = serverId
@@ -30,11 +29,17 @@ final class TVControlChannelLaunchTests: XCTestCase {
         }())
         listener.newConnectionHandler = { connection in Task { @MainActor in await TVControlReceiver.shared.accept(connection) } }
         let listener = listener!
-        await withCheckedContinuation { (ready: CheckedContinuation<Void, Never>) in
+        try await withCheckedThrowingContinuation { (ready: CheckedContinuation<Void, Error>) in
             listener.stateUpdateHandler = { state in
-                guard case .ready = state else { return }
+                let result: Result<Void, Error>
+                switch state {
+                case .ready: result = .success(())
+                case .failed(let error), .waiting(let error): result = .failure(error)
+                case .cancelled: result = .failure(CancellationError())
+                default: return
+                }
                 listener.stateUpdateHandler = nil
-                ready.resume()
+                ready.resume(with: result)
             }
             listener.start(queue: .main)
         }
@@ -42,15 +47,17 @@ final class TVControlChannelLaunchTests: XCTestCase {
             receiver.stop()
             receiver.channels.reset()
             receiver.channels = .shared
+            receiver.router = nil
             listener.cancel()
             if let prior, registry.entry(with: prior) != nil { _ = await registry.switchTo(serverId: prior) }
             _ = await registry.remove(serverId: serverId)
         }
     }
 
-    private func install(full: Set<String> = [], missing: Set<String> = [],
-                         find: @escaping @MainActor @Sendable (String) async -> Void = { _ in }) {
-        let player = LiveTVFixtures.player(picture, clock: clock, full: full)
+    private func install(full: Set<String> = [], missing: Set<String> = [], silent: Set<String> = [],
+                         find: @escaping @MainActor @Sendable (String) async -> Void = { _ in },
+                         stop: @escaping @MainActor @Sendable (String) async -> Void = { _ in }) {
+        let player = LiveTVFixtures.player(picture, clock: clock, full: full, silent: silent, stop: stop)
         receiver.channels = LiveTVFixtures.quietStore(clock: clock, missing: missing, stream: player, find: find)
         receiver.followChannel()
     }
@@ -91,9 +98,19 @@ final class TVControlChannelLaunchTests: XCTestCase {
         return phone
     }
 
-    private func offer(_ phone: Phone, _ id: String) {
+    private func offer(_ phone: Phone, _ id: String, profile: String = "ada") {
         phone.session.enqueue(.handoffOffer(SiloControlHandoffOffer(
-            requestId: id, serverId: serverId, serverURL: serverURL, serverName: nil, profileId: "ada", profileName: nil)))
+            requestId: id, serverId: serverId, serverURL: serverURL, serverName: nil, profileId: profile, profileName: nil)))
+    }
+
+    /// Lends `profile` to the TV. The server approves it at once.
+    private func lend(_ profile: String, _ id: String, from phone: Phone) async throws {
+        offer(phone, id, profile: profile)
+        try await waitUntil("asks for \(profile)") {
+            phone.received.contains { if case .handoffChallenge(let ask) = $0 { ask.requestId == id } else { false } }
+        }
+        phone.session.enqueue(.handoffApproved(SiloControlHandoffApproved(requestId: id)))
+        try await waitUntil("lent") { phone.readies.contains(id) }
     }
 
     private func launch(_ channel: String, from phone: Phone) async throws {
@@ -131,7 +148,7 @@ final class TVControlChannelLaunchTests: XCTestCase {
     }
 
     func testARefusedLaunchSaysWhyAndGoesBack() async throws {
-        install(full: ["full"], missing: ["gone"])
+        install(full: ["full"], missing: ["gone"], silent: ["silent"])
         let phone = try await self.phone("phone")
         try await play("one", from: phone)
         let first = try XCTUnwrap(stream.viewing)
@@ -144,6 +161,13 @@ final class TVControlChannelLaunchTests: XCTestCase {
         try await waitUntil("tries") { self.stream.viewing?.channelID == "full" }
         clock.advance(by: LiveTVStreamController.settle)
         try await waitUntil("says so") { phone.errors == ["channel_unavailable", "stream_limit"] }
+        try await waitUntil("goes back") { self.stream.viewing == first }
+
+        // The player itself would try this one for ten minutes.
+        try await launch("silent", from: phone)
+        try await waitUntil("tries") { self.stream.viewing?.channelID == "silent" }
+        clock.advance(by: LiveTVStreamController.settle)
+        try await waitUntil("says so") { phone.errors == ["channel_unavailable", "stream_limit", "channel_unavailable"] }
         try await waitUntil("goes back") { self.stream.viewing == first }
         XCTAssertEqual(phone.cancels.count, 0)
     }
@@ -160,13 +184,147 @@ final class TVControlChannelLaunchTests: XCTestCase {
         try await waitUntil("the second opens") { self.stream.viewing?.channelID == "two" }
         try await launch("gone", from: phone)
         try await waitUntil("looks for the third") { finding["gone"] != nil }
+        XCTAssertEqual(stream.viewing, first, "The second is no longer the channel")
+        XCTAssertEqual(stream.channel?.id, "one")
+        XCTAssertEqual(stream.controlState(store: receiver.channels)?.isLoading, true)
         clock.advance(by: LiveTVStreamController.settle)
         try await Task.sleep(for: .milliseconds(200))
-        XCTAssertFalse(stream.isOpen, "The second never comes up")
+        XCTAssertFalse(stream.isOpen, "Neither opens meanwhile")
         finding["gone"]?.resume()
         try await waitUntil("says so") { phone.errors == ["channel_unavailable"] }
         try await waitUntil("back at the first") { self.stream.viewing == first }
         XCTAssertEqual(phone.cancels.count, 0, "Nothing is said of the second")
+    }
+
+    /// Whatever was given up, a new launch of it opens it.
+    func testAChannelThatWasGivenUpCanBeLaunchedAgain() async throws {
+        var finding: CheckedContinuation<Void, Never>?
+        install(find: { id in if id == "slow" { await withCheckedContinuation { finding = $0 } } })
+        let phone = try await self.phone("phone")
+        try await play("one", from: phone)
+        for again in ["two", "one"] {
+            try await launch("two", from: phone)
+            try await waitUntil("the second opens") { self.stream.viewing?.channelID == "two" }
+            try await launch("slow", from: phone)
+            try await waitUntil("looks for the third") { finding != nil }
+            offer(phone, "offer-again-\(again)")
+            try await waitUntil("ready") { phone.readies.contains("offer-again-\(again)") }
+            phone.session.enqueue(.launchChannel(.init(serverId: serverId, channelId: again, requestId: "again-\(again)")))
+            try await waitUntil("\(again) is asked for") { self.stream.viewing?.requestID == "again-\(again)" }
+            finding?.resume()
+            finding = nil
+            clock.advance(by: LiveTVStreamController.settle)
+            try await waitUntil("\(again) opens") { self.stream.isOpen && self.stream.channel?.id == again }
+            picture.show()
+            stream.coverAppeared()
+            try await waitUntil("\(again) plays") { phone.started.contains("again-\(again)") }
+        }
+        XCTAssertEqual(phone.errors, [])
+    }
+
+    /// The phone leaves while its next channel is looked up, in place of one
+    /// that was given up. The viewer has picked another one since.
+    func testWhatTheViewerPicksMeanwhileStays() async throws {
+        var finding: CheckedContinuation<Void, Never>?
+        install(find: { id in if id == "slow" { await withCheckedContinuation { finding = $0 } } })
+        let phone = try await self.phone("phone")
+        try await play("one", from: phone)
+        try await launch("two", from: phone)
+        try await waitUntil("the second opens") { self.stream.viewing?.channelID == "two" }
+        try await launch("slow", from: phone)
+        try await waitUntil("looks for the third") { finding != nil }
+        stream.tune(LiveTVFixtures.liveChannel("mine"), store: receiver.channels)
+        let mine = try XCTUnwrap(stream.viewing)
+        await phone.session.close()
+        try await Task.sleep(for: .milliseconds(300))
+        finding?.resume()
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(stream.viewing, mine)
+    }
+
+    /// The player of the channel before is still on its way out.
+    func testACoverThatLeavesDoesNotCountForTheNextChannel() async throws {
+        install()
+        let phone = try await self.phone("phone")
+        try await play("one", from: phone)
+        stream.stop()
+        try await launch("two", from: phone)
+        try await waitUntil("opens") { self.stream.isOpen && self.stream.channel?.id == "two" }
+        picture.show()
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertFalse(phone.started.contains("launch-two"))
+        stream.coverDismissed()
+        stream.coverAppeared()
+        try await waitUntil("plays") { phone.started.contains("launch-two") }
+    }
+
+    /// The film is presented at once and starts when the channel's stop is
+    /// answered. Past two seconds it would start beside the channel's stream.
+    func testAFilmWaitsForTheChannelsStop() async throws {
+        var stopping: CheckedContinuation<Void, Never>?
+        install(stop: { _ in await withCheckedContinuation { stopping = $0 } })
+        let router = AppRouter()
+        receiver.router = router
+        let phone = try await self.phone("phone")
+        try await play("one", from: phone)
+        phone.session.enqueue(.launch(SiloControlLaunchRequest(serverId: serverId, playback: SiloControlPlaybackRequest(
+            contentId: "film", fileId: nil, audioTrackIndex: nil, subtitleTrackIndex: nil, startFromBeginning: true, resumePosition: nil))))
+        try await waitUntil("asks the server to stop") { stopping != nil }
+        XCTAssertEqual(router.presentedPlayer?.contentId, "film")
+        stream.coverDismissed()
+        for _ in 0..<5 {
+            clock.advance(by: 1)
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(stream.blocksLibraryPlayer)
+        stopping?.resume()
+        try await waitUntil("the film's turn") { !self.stream.blocksLibraryPlayer }
+        router.presentedPlayer = nil
+    }
+
+    /// Another profile of the same phone would take the launch, and what plays
+    /// with it.
+    func testAnOfferForAnotherProfileWaitsUntilTheChannelIsUp() async throws {
+        install()
+        let phone = try await self.phone("phone")
+        try await launch("one", from: phone)
+        try await waitUntil("opens") { self.stream.isOpen }
+        offer(phone, "offer-bruno", profile: "bruno")
+        try await waitUntil("refused") { phone.cancels.map(\.reason) == ["launch_pending"] }
+        picture.show()
+        stream.coverAppeared()
+        try await waitUntil("plays") { phone.started.contains("launch-one") }
+    }
+
+    /// A login lent for a launch that never opened a channel ends with it.
+    func testABorrowedLoginEndsWithALaunchThatOpenedNothing() async throws {
+        HandoffServer.profile = "bruno"
+        URLProtocol.registerClass(HandoffServer.self)
+        defer { URLProtocol.unregisterClass(HandoffServer.self) }
+        let identities = RemotePlaybackIdentityManager.shared
+        for ending in ["the phone leaves", "the viewer picks a channel"] {
+            var finding: CheckedContinuation<Void, Never>?
+            install(find: { _ in await withCheckedContinuation { finding = $0 } })
+            let phone = try await self.phone("phone")
+            try await lend("bruno", "lend", from: phone)
+            XCTAssertEqual(identities.activeIdentity?.profileId, "bruno")
+            phone.session.enqueue(.launchChannel(.init(serverId: serverId, channelId: "one", requestId: "launch-one")))
+            try await waitUntil("looks") { finding != nil }
+            if ending == "the phone leaves" {
+                await phone.session.close()
+            } else {
+                stream.tune(LiveTVFixtures.liveChannel("mine"), store: receiver.channels)
+                finding?.resume()
+                finding = nil
+                try await waitUntil("says so") { phone.cancels.map(\.requestId) == ["lend"] }
+                XCTAssertNotNil(identities.activeIdentity, "The viewer's channel plays under it")
+                stream.stop()
+            }
+            try await waitUntil("given back: \(ending)") { identities.activeIdentity == nil }
+            XCTAssertNil(stream.channel)
+            finding?.resume()
+            await phone.session.close()
+        }
     }
 
     func testNobodyElseDisplacesAChannelThatOpens() async throws {
@@ -234,6 +392,102 @@ final class TVControlChannelLaunchTests: XCTestCase {
         settings.setBorrowed(false)
         XCTAssertEqual(settings.videoGravity, .fit)
         XCTAssertEqual(settings.subtitleSyncMs, 0)
+    }
+
+    /// Whichever way it is changed, this TV's own stored settings and its queue
+    /// for the server are as they were.
+    func testABorrowedLoginLeavesTheTVsOwnSettingsAndQueueAlone() async throws {
+        let suite = "Borrowed.\(UUID().uuidString)", defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let server = SettingsServer()
+        let flusher = PlayerSettingsFlusher(transport: server, debounce: .seconds(30))
+        let settings = PlayerSettings(defaults: defaults, flusher: flusher, scopeIdentifier: { "tv" })
+        settings.setSubtitleSyncMs(250)
+        settings.setQualityResolution("720p")
+        settings.setMaxBitrateKbps(4000)
+        let stored = defaults.persistentDomain(forName: suite).map(NSDictionary.init), owed = flusher.unsettledKeys
+        XCTAssertFalse(owed.isEmpty)
+
+        settings.setBorrowed(true)
+        await settings.setUnifiedSubtitleDeviceOverrideEnabled(true)
+        await settings.setUnifiedSubtitleDeviceOverrideEnabled(false)
+        settings.setSubtitleSyncMs(900)
+        settings.setQualityResolution("1080p")
+        settings.setMaxBitrateKbps(nil)
+        await settings.resetPlaybackDeviceOverrides()
+        await settings.useProfileSetting(.audioLanguage)
+        await settings.resetSubtitleStyle()
+        await settings.retryHeldDeviceSettingChanges()
+        await settings.discardHeldDeviceSettingChanges()
+        await settings.refreshFromServer()
+        XCTAssertEqual(settings.subtitleSyncMs, 900, "It holds for the channel")
+        XCTAssertEqual(defaults.persistentDomain(forName: suite).map(NSDictionary.init), stored)
+        XCTAssertEqual(flusher.unsettledKeys, owed)
+        XCTAssertEqual(server.writes, 0)
+
+        settings.setBorrowed(false)
+        XCTAssertEqual(settings.subtitleSyncMs, 250)
+        XCTAssertEqual(settings.preferredQualityResolution, "720p")
+        XCTAssertEqual(settings.maxBitrateKbps, 4000)
+    }
+
+    /// Nothing is looked up for a login that is gone by then.
+    func testALookupIsNotSentUnderAnotherLogin() async {
+        var asked: [String] = []
+        install(find: { asked.append($0) })
+        let gone = await receiver.channels.channelToPlay("one") { false }
+        XCTAssertNil(gone)
+        XCTAssertEqual(asked, [])
+        let found = await receiver.channels.channelToPlay("one") { true }
+        XCTAssertEqual(found?.id, "one")
+    }
+}
+
+/// Stores nothing, and counts what it is asked to store.
+private final class SettingsServer: PlayerSettingsTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var writes: Int { lock.withLock { count } }
+
+    func effectiveValues(keys: [SettingKey]) async throws -> EffectiveSettingValuesResponse {
+        EffectiveSettingValuesResponse(settings: [], revision: 32)
+    }
+    func putValue(key: SettingKey, scope: PlayerSettingWriteScope, value: SettingJSONValue, profileId: String?) async throws {
+        lock.withLock { count += 1 }
+    }
+    func deleteValue(key: SettingKey, scope: PlayerSettingWriteScope, profileId: String?) async throws {
+        lock.withLock { count += 1 }
+    }
+}
+
+/// The server's side of lending a profile to a TV, approved at the first poll.
+private final class HandoffServer: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var profile = ""
+
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.path.hasPrefix("/api/v2/auth/device") == true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        let later = "2099-01-02T03:19:05.678Z"
+        var status = 200
+        let body: String
+        switch request.url?.lastPathComponent {
+        case "capability":
+            body = #"{"revision":"r","state":"available","remote_playback_handoff":true,"protocol_versions":[2]}"#
+        case "start":
+            status = 201
+            body = APIv2FixtureTestSupport.text(named: "start_device_login_ok", bundleClass: HandoffServer.self, setting: [
+                "client_purpose": "remote_playback", "temporary": true, "expires_at": later])
+        default:
+            body = APIv2FixtureTestSupport.text(named: "poll_device_login_ok", bundleClass: HandoffServer.self, setting: [
+                "profile_id": Self.profile, "profile_token": "proof", "temporary": true, "session_expires_at": later])
+        }
+        let answer = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil,
+                                     headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: answer, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
     }
 }
 #endif
