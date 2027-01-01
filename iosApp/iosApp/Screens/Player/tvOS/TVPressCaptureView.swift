@@ -59,8 +59,11 @@ struct TVPressCaptureView: UIViewRepresentable {
 /// observe the remote press while SwiftUI keeps rendering the focused scrubber.
 struct TVDirectionalPressGestureView: UIViewRepresentable {
     var isActive: Bool
+    var onSwipeStep: ((TVPressCaptureView.ArrowDirection) -> Bool)?
+    var onSwipeEnd: (_ cancelled: Bool) -> Void = { _ in }
     var onArrowTap: (TVPressCaptureView.ArrowDirection) -> Void = { _ in }
     var onArrowHoldBegin: (TVPressCaptureView.ArrowDirection) -> Void = { _ in }
+    var onArrowHoldEnd: (TVPressCaptureView.ArrowDirection, _ cancelled: Bool) -> Void = { _, _ in }
 
     func makeUIView(context: Context) -> DirectionalPressGestureUIView {
         let view = DirectionalPressGestureUIView()
@@ -73,9 +76,12 @@ struct TVDirectionalPressGestureView: UIViewRepresentable {
     }
 
     private func apply(to view: DirectionalPressGestureUIView) {
+        view.onSwipeStep = onSwipeStep
+        view.onSwipeEnd = onSwipeEnd
         view.isActive = isActive
         view.onArrowTap = onArrowTap
         view.onArrowHoldBegin = onArrowHoldBegin
+        view.onArrowHoldEnd = onArrowHoldEnd
     }
 }
 
@@ -419,10 +425,48 @@ final class PanCaptureUIView: UIView, UIGestureRecognizerDelegate {
     }
 }
 
+/// Converts cumulative Siri Remote translations into discrete adjustments.
+/// Keep the unused distance between samples, including when a fast gesture
+/// crosses several stops before UIKit sends another update.
+struct TVSettingsSwipe {
+    private static let pointsPerStep: CGFloat = 120
+    private enum Axis { case undecided, horizontal, ignored }
+    private var axis = Axis.undecided
+    private var anchor: CGFloat = 0
+
+    mutating func move(to translation: CGPoint, step: (TVPressCaptureView.ArrowDirection) -> Bool) {
+        let x = translation.x
+        if axis == .undecided {
+            guard max(abs(x), abs(translation.y)) >= Self.pointsPerStep else { return }
+            axis = abs(x) > 2 * abs(translation.y) ? .horizontal : .ignored
+        }
+        guard axis == .horizontal else { return }
+        while abs(x - anchor) >= Self.pointsPerStep {
+            let right = x > anchor
+            guard step(right ? .right : .left) else {
+                // Discard overscroll so reversing at either end responds immediately.
+                anchor = x
+                return
+            }
+            anchor += right ? Self.pointsPerStep : -Self.pointsPerStep
+        }
+    }
+}
+
 final class DirectionalPressGestureUIView: UIView, UIGestureRecognizerDelegate {
     var isActive: Bool = false
+    private var swipe = TVSettingsSwipe()
+    var onSwipeEnd: (_ cancelled: Bool) -> Void = { _ in }
+    var onSwipeStep: ((TVPressCaptureView.ArrowDirection) -> Bool)? {
+        didSet {
+            guard (onSwipeStep == nil) != (oldValue == nil) else { return }
+            detachRecognizers()
+            attachRecognizersIfNeeded()
+        }
+    }
     var onArrowTap: (TVPressCaptureView.ArrowDirection) -> Void = { _ in }
     var onArrowHoldBegin: (TVPressCaptureView.ArrowDirection) -> Void = { _ in }
+    var onArrowHoldEnd: (TVPressCaptureView.ArrowDirection, _ cancelled: Bool) -> Void = { _, _ in }
 
     private static let holdThreshold: TimeInterval = 0.3
 
@@ -449,6 +493,16 @@ final class DirectionalPressGestureUIView: UIView, UIGestureRecognizerDelegate {
         detachRecognizers()
         attachedWindow = window
 
+        if onSwipeStep != nil {
+            let pan = UIPanGestureRecognizer(target: self, action: #selector(handleSwipe(_:)))
+            pan.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirect.rawValue)]
+            pan.allowedPressTypes = []
+            pan.cancelsTouchesInView = false
+            pan.delegate = self
+            window.addGestureRecognizer(pan)
+            recognizers.append(pan)
+        }
+
         for direction in [TVPressCaptureView.ArrowDirection.left, .right] {
             let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
             tap.allowedPressTypes = [NSNumber(value: pressType(for: direction).rawValue)]
@@ -461,6 +515,10 @@ final class DirectionalPressGestureUIView: UIView, UIGestureRecognizerDelegate {
             hold.delegate = self
             hold.name = gestureName(for: direction)
 
+            if onSwipeStep != nil {
+                tap.allowedTouchTypes = []
+                hold.allowedTouchTypes = []
+            }
             tap.require(toFail: hold)
             window.addGestureRecognizer(tap)
             window.addGestureRecognizer(hold)
@@ -478,14 +536,33 @@ final class DirectionalPressGestureUIView: UIView, UIGestureRecognizerDelegate {
         self.attachedWindow = nil
     }
 
+    @objc private func handleSwipe(_ pan: UIPanGestureRecognizer) {
+        guard isActive, let attachedWindow, let onSwipeStep else { return }
+        switch pan.state {
+        case .began:
+            swipe = TVSettingsSwipe()
+            fallthrough
+        case .changed, .ended:
+            swipe.move(to: pan.translation(in: attachedWindow), step: onSwipeStep)
+            if pan.state == .ended { onSwipeEnd(false) }
+        case .cancelled, .failed:
+            onSwipeEnd(true)
+        default: break
+        }
+    }
+
     @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
         guard isActive, recognizer.state == .ended, let direction = direction(for: recognizer) else { return }
         onArrowTap(direction)
     }
 
     @objc private func handleHold(_ recognizer: UILongPressGestureRecognizer) {
-        guard isActive, recognizer.state == .began, let direction = direction(for: recognizer) else { return }
-        onArrowHoldBegin(direction)
+        guard isActive, let direction = direction(for: recognizer) else { return }
+        switch recognizer.state {
+        case .began: onArrowHoldBegin(direction)
+        case .ended, .cancelled: onArrowHoldEnd(direction, recognizer.state == .cancelled)
+        default: break
+        }
     }
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {

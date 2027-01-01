@@ -224,18 +224,33 @@ outage at the root escalates to the top menu (`tvFocusRepairAction`).
 ## Settings Pane Navigation
 
 Settings uses two native focus sections. Right from a category enters its
-first available detail control. Left from any detail row returns to that
-same category, including after scrolling or dismissing a picker. Up/Down
-continues through the controls in the current pane. Every picker and
-confirmation is a `tvFocusCover`.
+first available detail control, and Up/Down moves through controls in the
+current pane. On focused choice rows, Left and Right taps, holds, and
+deliberate horizontal swipes adjust the value directly. Disable the rail only
+while adjusting a choice row so horizontal input stays in the row. Toggles,
+action rows, and Select-only pickers (`App Language`, `Send Reports To`, and
+`Crash Reports`, keeping existing default focus) keep Left exit back to the
+selected category, including after scrolling or dismissing a modal.
 
-Give both pane entry targets `defaultFocus` with `.userInitiated` priority.
-Do not downgrade the rail's selected-category target while the detail pane
-owns focus: doing so lets Left choose a different category by geometry.
-The outer focus scope still chooses the active pane for entry. Remember the
-rail's current control separately from the selected category, so Left from the
-details restores the category even after focus was on Sign Out. Back returns to the category, then exits Settings
-to Home. Back from a page opened in Settings returns to the row that opened it.
+Select opens the full list card on choice rows, including other language rows
+and short segmented lists, except percentages and color swatches, which adjust
+live with no picker. For resolution, maximum bitrate, live buffer, and audio
+language, horizontal stepping starts from the displayed value, and
+`Use Profile Setting` stays on the Select card only. During a hold, subtitle
+font size, font family, position, and background style preview live locally
+and save on release. Consent and destination rows require separate explicit
+review through Select rather than directional preselection. Settings pickers
+and confirmations typically use `tvFocusCover`, while diagnostics uses
+`fullScreenCover`.
+
+Give both pane entry targets `defaultFocus` with `.userInitiated` priority,
+and let the outer focus scope keep the active pane as preferred owner for
+entry. Do not downgrade the rail's selected-category target while the detail
+pane owns focus, or Left can pick a different category by geometry. Remember
+the rail's current control separately from the selected category so returning
+from details restores the category even after focus was on Sign Out. Back from
+a detail row restores the selected category, then exits Settings to Home. Back
+from a page opened in Settings returns to the row that opened it.
 
 ## Top Menu Ownership
 

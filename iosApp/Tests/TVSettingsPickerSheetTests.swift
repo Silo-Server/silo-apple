@@ -7,6 +7,76 @@ import XCTest
 /// The Settings option sheet is as tall as its options, up to a limit.
 @MainActor
 final class TVSettingsPickerSheetTests: XCTestCase {
+    func testSteppingUsesCardOrderAndKeepsEmptyAndCustomValuesReachable() {
+        let options = ["", "en", "pt-BR"].map { TVSettingsOption(id: $0, label: .verbatim($0)) }
+        XCTAssertNil(options.neighbor(of: "", increasing: false))
+        XCTAssertEqual(options.neighbor(of: "en", increasing: false), "")
+        XCTAssertEqual(options.neighbor(of: "pt-br", increasing: false), "en")
+        XCTAssertNil(options.neighbor(of: "pt-BR", increasing: true))
+        XCTAssertEqual(options.neighbor(of: "unknown", increasing: true), "")
+        XCTAssertEqual(options.neighbor(of: "unknown", increasing: false), "pt-BR")
+    }
+
+    func testInheritedPlaybackStepsFromDisplayedValueAndKeepsInheritanceInCard() {
+        let profile = TVSettingsOptions.useProfileSetting
+        let bitrate = TVSettingsPickerRequest(
+            title: .settingsControlBitrate,
+            options: [profile] + TVSettingsOptions.maxBitrate([40_000, 20_000, 15_000]),
+            selection: .constant(profile.id),
+            effectiveID: "20000"
+        )
+        XCTAssertEqual(bitrate.stepOptions.neighbor(of: bitrate.stepID, increasing: true), "15000")
+        XCTAssertEqual(bitrate.stepOptions.neighbor(of: bitrate.stepID, increasing: false), "40000")
+        XCTAssertEqual(bitrate.options.first?.id, bitrate.selection.wrappedValue)
+        XCTAssertNil(bitrate.stepOptions.neighbor(of: SettingsViewModel.noBitrateLimitTag, increasing: false))
+
+        let resolution = TVSettingsPickerRequest(
+            title: .settingsControlResolution,
+            options: [profile] + TVSettingsOptions.resolution,
+            selection: .constant(profile.id),
+            effectiveID: SiloQualityPresets.resolutionAuto
+        )
+        XCTAssertNil(resolution.stepOptions.neighbor(of: resolution.stepID, increasing: false))
+        XCTAssertEqual(resolution.stepOptions.neighbor(of: resolution.stepID, increasing: true), "2160p")
+    }
+
+    func testFastSwipePreviewsMultipleOptionsAndCommitsOnlyOnRelease() async throws {
+        let previous = TVFocusSystemProbe.keyWindow
+        let window = try makeTestWindow(frame: UIScreen.main.bounds)
+        defer {
+            window.isHidden = true
+            previous?.makeKeyAndVisible()
+        }
+        var writes: [String] = []
+        let request = TVSettingsPickerRequest(
+            title: .settingsSubtitlesFontSize,
+            options: TVSettingsOptions.subtitleSize,
+            selection: Binding(get: { writes.last ?? "small" }, set: { writes.append($0) })
+        )
+        let root = UIHostingController(rootView: TVSettingsChoiceRow(request: request))
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+
+        func input(in view: UIView) -> DirectionalPressGestureUIView? {
+            (view as? DirectionalPressGestureUIView) ?? view.subviews.lazy.compactMap { input(in: $0) }.first
+        }
+        for _ in 0..<100 where input(in: root.view) == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let control = try XCTUnwrap(input(in: root.view))
+        let step = try XCTUnwrap(control.onSwipeStep)
+        var swipe = TVSettingsSwipe()
+        swipe.move(to: CGPoint(x: 380, y: 0), step: step)
+        XCTAssertTrue(writes.isEmpty)
+        control.onSwipeEnd(false)
+        XCTAssertEqual(writes, ["xlarge"])
+
+        swipe = TVSettingsSwipe()
+        swipe.move(to: CGPoint(x: -250, y: 0), step: step)
+        control.onSwipeEnd(true)
+        XCTAssertEqual(writes, ["xlarge"], "Cancellation must discard the list preview")
+    }
+
     func testShortListsShowEveryOption() async throws {
         let plain = (1...4).map { TVSettingsOption(id: "\($0)", label: .verbatim("Option \($0)")) }
         for count in 2...4 {

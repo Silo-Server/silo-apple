@@ -56,6 +56,49 @@ final class TVPlayerPressTests: XCTestCase {
         XCTAssertFalse(presses.press(at: 11.1))
     }
 
+    func testSettingsSwipeFollowsDistanceWithoutCountingTheLiftTwice() {
+        var swipe = TVSettingsSwipe()
+        var steps: [TVPressCaptureView.ArrowDirection] = []
+        func move(_ x: CGFloat) {
+            swipe.move(to: CGPoint(x: x, y: 20)) { steps.append($0); return true }
+        }
+        move(45)
+        XCTAssertTrue(steps.isEmpty)
+        move(150)
+        XCTAssertEqual(steps, [.right])
+        move(265)
+        move(610)
+        move(610)
+        XCTAssertEqual(steps, Array(repeating: .right, count: 5))
+        move(340)
+        XCTAssertEqual(steps.suffix(2), [.left, .left])
+        XCTAssertEqual(steps.count, 7)
+    }
+
+    func testSettingsSwipeDiscardsOverscrollAndLocksOutVerticalAndDiagonalStarts() {
+        var swipe = TVSettingsSwipe()
+        var index = 1
+        swipe.move(to: CGPoint(x: -820, y: 0)) { _ in
+            guard index > 0 else { return false }
+            index -= 1
+            return true
+        }
+        XCTAssertEqual(index, 0)
+        swipe.move(to: CGPoint(x: -690, y: 0)) { direction in
+            XCTAssertEqual(direction, .right)
+            index += 1
+            return true
+        }
+        XCTAssertEqual(index, 1)
+
+        for start in [CGPoint(x: 500, y: 300), CGPoint(x: 50, y: 600)] {
+            var scroll = TVSettingsSwipe()
+            for sample in [start, CGPoint(x: 800, y: 100)] {
+                scroll.move(to: sample) { _ in XCTFail("A scroll edited a setting"); return false }
+            }
+        }
+    }
+
     func testOnlyALongVerticalFlickOpensTheControls() {
         XCTAssertTrue(VerticalSwipeObserverUIView.isVertical(CGPoint(x: 60, y: -500)))
         XCTAssertFalse(VerticalSwipeObserverUIView.isVertical(CGPoint(x: 0, y: 40)), "A click moves the finger too")

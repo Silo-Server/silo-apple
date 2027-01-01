@@ -93,7 +93,7 @@ struct TVAppearanceSettingsPane: View {
     private var cardsSection: some View {
         TVSettingsSectionHeader(.settingsSectionCards)
 
-        TVSettingsSegmentedCycleRow(
+        TVSettingsSegmentedRow(
             title: .settingsCardsPosterSize,
             options: CardPosterSize.allCases.map {
                 TVSegmentedOption(id: $0, label: $0.title)
@@ -155,7 +155,7 @@ struct TVAppearanceSettingsPane: View {
         }
 
         if themeMusic.isOffered {
-            TVSettingsSegmentedCycleRow(
+            TVSettingsSegmentedRow(
                 title: .settingsThemeMusicTitle,
                 options: ThemeMusicMode.allCases.map {
                     TVSegmentedOption(id: $0, label: $0.label)

@@ -16,7 +16,7 @@ struct TVSettingsOption: Identifiable, Hashable {
     }
 }
 
-/// Option item for a single-button inline segmented cycle row on tvOS.
+/// Compact inline label and optional full name for a segmented choice.
 struct TVSegmentedOption<ID: Hashable>: Identifiable {
     let id: ID
     let label: LocalizedStringResource
@@ -134,37 +134,8 @@ enum TVSettingsOptions {
         return options
     }
 
-    static let fontColor: [TVSettingsOption] =
-        SubtitleAppearance.fontColors.map { .init(id: $0.hex, label: .verbatim($0.label)) }
-
-    static let outlineColor: [TVSettingsOption] =
-        SubtitleAppearance.outlineColors.map { .init(id: $0.hex, label: .verbatim($0.label)) }
-
     static let backgroundStyle: [TVSettingsOption] =
         SubtitleBackgroundStylePreset.selectableCases.map { .init(id: $0.rawValue, label: $0.labelResource) }
-
-    /// 5-point steps from `from`, plus the current value when another client
-    /// stored one between them (see ``SubtitleAppearance/opacityPickerValues(current:lowest:step:)``).
-    private static func opacityOptions(current: Int, from: Int) -> [TVSettingsOption] {
-        SubtitleAppearance.opacityPickerValues(current: current, lowest: from, step: 5)
-            .map { .init(id: String($0), label: .verbatim(LocaleFormat.percent($0))) }
-    }
-
-    static func backgroundOpacity(current: Int) -> [TVSettingsOption] {
-        opacityOptions(current: current, from: 0)
-    }
-
-    static func textOpacity(current: Int) -> [TVSettingsOption] {
-        opacityOptions(current: current, from: 5)
-    }
-
-    static func brightness(current: Int) -> [TVSettingsOption] {
-        SubtitleBrightness.pickerValues(current: current, step: 5)
-            .map { .init(id: String($0), label: .verbatim(LocaleFormat.percent($0))) }
-    }
-
-    static let backgroundColor: [TVSettingsOption] =
-        SubtitleAppearance.backgroundColors.map { .init(id: $0.hex, label: .verbatim($0.label)) }
 
     static let position: [TVSettingsOption] =
         SubtitlePositionPreset.allCases.map { .init(id: $0.rawValue, label: $0.labelResource) }
@@ -248,29 +219,33 @@ struct TVSettingsPaneRowStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         TVSettingsPaneRowBody(
-            configuration: configuration,
+            label: configuration.label,
+            isPressed: configuration.isPressed,
             isDestructive: isDestructive,
             isSelected: isSelected
         )
     }
 }
 
-private struct TVSettingsPaneRowBody: View {
-    let configuration: ButtonStyleConfiguration
-    let isDestructive: Bool
-    let isSelected: Bool
-    @Environment(\.isFocused) private var isFocused
+private struct TVSettingsPaneRowBody<Label: View>: View {
+    let label: Label
+    var isPressed = false
+    var isDestructive = false
+    var isSelected = false
+    var controlFocused: Bool?
+    @Environment(\.isFocused) private var buttonFocused
+    private var isFocused: Bool { controlFocused ?? buttonFocused }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        configuration.label
+        label
             .padding(.horizontal, 24)
             .padding(.vertical, 16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .foregroundColor(foreground)
             .background(shape.fill(backgroundFill))
             .overlay(shape.strokeBorder(borderColor, lineWidth: 1))
-            .scaleEffect(configuration.isPressed ? 0.985 : (isFocused ? 1.012 : 1))
+            .scaleEffect(isPressed ? 0.985 : (isFocused ? 1.012 : 1))
             .shadow(
                 color: isFocused ? Color.black.opacity(0.55) : .clear,
                 radius: 22,
@@ -437,101 +412,168 @@ struct TVSettingsToggleRow: View {
     }
 }
 
-/// Single-button inline segmented pill row for 2–4 discrete options on tvOS.
-///
-/// Keeping the entire row as ONE native focusable `Button` obeys
-/// `docs/tvos-focus.md`: Left from any detail row ALWAYS returns cleanly to
-/// the selected category in the rail without horizontal focus traps, while
-/// Select cycles immediately through the visible pills.
-struct TVSettingsSegmentedCycleRow<ID: Hashable>: View {
+/// The same ordered list drives direct changes and the Select card. A hold
+/// previews the choices locally so it sends just one preference on release.
+struct TVSettingsChoiceRow: View {
+    let request: TVSettingsPickerRequest
+    var value: LocalizedStringResource? = nil
+    var isCustom = false
+    var segments: [TVSegmentedOption<String>] = []
+    var onPreview: ((String?) -> Void)? = nil
+    var presentPicker: ((TVSettingsPickerRequest) -> Void)? = nil
+
+    @FocusState private var focused: Bool
+    @State private var preview: String?
+    @State private var showingCard = false
+    @State private var pendingChoice: String?
+
+    private var current: String { preview ?? request.stepID }
+
+    private var label: LocalizedStringResource {
+        if preview == nil, let value { return value }
+        return TVSettingsOptions.label(for: current, in: request.options)
+    }
+
+    var body: some View {
+        Button(action: openCard) {
+            HStack(spacing: 12) {
+                Text(request.title)
+                    .font(.system(size: 25, weight: .medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                if isCustom { TVSettingsCustomBadge() }
+                Spacer(minLength: 8)
+                TVSettingsArrows(focused: focused, atStart: atStart, atEnd: atEnd) {
+                    if segments.isEmpty {
+                        Text(label)
+                            .font(.system(size: 23))
+                            .opacity(focused ? 1 : 0.68)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    } else {
+                        TVSettingsSegments(options: segments, selection: current, isFocused: focused)
+                    }
+                }
+            }
+        }
+        .buttonStyle(TVSettingsPaneRowStyle())
+        .focused($focused)
+        .modifier(TVSettingsAdjustment(focused: focused, adjust: step, release: commitPreview))
+        .onChange(of: focused) { _, active in if !active { preview = nil } }
+        .onChange(of: preview) { _, id in onPreview?(id) }
+        .onDisappear { if preview != nil { onPreview?(nil) } }
+        .accessibilityIdentifier(request.title.key)
+        .accessibilityLabel(Text(request.title))
+        .accessibilityValue(Text(label))
+        .tvFocusCover(isPresented: showingCard, onDismiss: commitCard) {
+            TVSettingsPickerSheet(
+                title: request.title,
+                options: request.options,
+                selection: Binding(get: { request.selection.wrappedValue }, set: { pendingChoice = $0 }),
+                onDismiss: { showingCard = false }
+            )
+        }
+    }
+
+    private func openCard() {
+        guard preview == nil else { return }
+        if let presentPicker {
+            presentPicker(request)
+        } else {
+            showingCard = true
+        }
+    }
+
+    private var atStart: Bool { request.stepOptions.first?.id.caseInsensitiveCompare(current) == .orderedSame }
+    private var atEnd: Bool { request.stepOptions.last?.id.caseInsensitiveCompare(current) == .orderedSame }
+
+    private func step(increasing: Bool, repeating: Bool) -> Bool {
+        guard let next = request.stepOptions.neighbor(of: current, increasing: increasing) else { return false }
+        if repeating {
+            preview = next
+        } else {
+            request.selection.wrappedValue = next
+        }
+        return true
+    }
+
+    private func commitPreview(cancelled: Bool) {
+        defer { preview = nil }
+        guard !cancelled, let preview, focused, request.stepOptions.contains(where: { $0.id == preview }) else { return }
+        request.selection.wrappedValue = preview
+    }
+
+    // The chosen setting may itself require a follow-up (Always needs a language).
+    private func commitCard() {
+        guard let pendingChoice else { return }
+        self.pendingChoice = nil
+        request.selection.wrappedValue = pendingChoice
+    }
+}
+
+struct TVSettingsSegmentedRow<ID: RawRepresentable & Hashable>: View where ID.RawValue == String {
     let title: LocalizedStringResource
     var isCustom: Bool = false
     let options: [TVSegmentedOption<ID>]
     let selection: ID
+    var onPreview: ((String?) -> Void)? = nil
     let onSelect: (ID) -> Void
 
     var body: some View {
-        Button(action: cycleToNext) {
-            TVSettingsSegmentedCycleRowContent(
+        TVSettingsChoiceRow(
+            request: TVSettingsPickerRequest(
                 title: title,
-                isCustom: isCustom,
-                options: options,
-                selection: selection
-            )
-        }
-        .buttonStyle(TVSettingsPaneRowStyle())
-        .accessibilityIdentifier(title.key)
-        .accessibilityLabel(Text(title))
-        .accessibilityValue(Text(selectedAccessibilityLabel))
-    }
-
-    private var selectedAccessibilityLabel: LocalizedStringResource {
-        let match = options.first(where: { $0.id == selection })
-        return match?.accessibilityLabel ?? match?.label ?? .verbatim("")
-    }
-
-    private func cycleToNext() {
-        guard !options.isEmpty else { return }
-        if let index = options.firstIndex(where: { $0.id == selection }) {
-            let nextIndex = (index + 1) % options.count
-            onSelect(options[nextIndex].id)
-        } else {
-            onSelect(options[0].id)
-        }
+                options: options.map { .init(id: $0.id.rawValue, label: $0.accessibilityLabel ?? $0.label) },
+                selection: Binding(
+                    get: { selection.rawValue },
+                    set: { id in
+                        guard let option = options.first(where: { $0.id.rawValue == id }), option.id != selection else { return }
+                        onSelect(option.id)
+                    }
+                )
+            ),
+            isCustom: isCustom,
+            segments: options.map { TVSegmentedOption(id: $0.id.rawValue, label: $0.label) },
+            onPreview: onPreview
+        )
     }
 }
 
-private struct TVSettingsSegmentedCycleRowContent<ID: Hashable>: View {
-    let title: LocalizedStringResource
-    let isCustom: Bool
-    let options: [TVSegmentedOption<ID>]
-    let selection: ID
-    @Environment(\.isFocused) private var isFocused
+private struct TVSettingsSegments: View {
+    let options: [TVSegmentedOption<String>]
+    let selection: String
+    let isFocused: Bool
 
     var body: some View {
-        HStack(spacing: 16) {
-            HStack(spacing: 12) {
-                Text(title)
-                    .font(.system(size: 25, weight: .medium))
+        HStack(spacing: 4) {
+            ForEach(options) { option in
+                let isSelected = option.id == selection
+                Text(option.label)
+                    .font(.system(size: 19, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(pillForeground(isSelected: isSelected))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                if isCustom {
-                    TVSettingsCustomBadge()
-                }
-            }
-
-            Spacer(minLength: 14)
-
-            HStack(spacing: 4) {
-                ForEach(options) { option in
-                    let isSelected = option.id == selection
-                    Text(option.label)
-                        .font(.system(size: 19, weight: isSelected ? .semibold : .medium))
-                        .foregroundStyle(pillForeground(isSelected: isSelected))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 7)
-                        .background {
-                            if isSelected {
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(pillBackground)
-                            }
+                    .minimumScaleFactor(0.75)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background {
+                        if isSelected {
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(pillBackground)
                         }
-                }
+                    }
             }
-            .padding(4)
-            .background(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(isFocused ? Color.black.opacity(0.11) : Color.black.opacity(0.36))
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .strokeBorder(
-                        isFocused ? Color.black.opacity(0.08) : Color.white.opacity(0.08),
-                        lineWidth: 1
-                    )
-            }
+        }
+        .padding(4)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(isFocused ? Color.black.opacity(0.11) : Color.black.opacity(0.36))
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(
+                    isFocused ? Color.black.opacity(0.08) : Color.white.opacity(0.08),
+                    lineWidth: 1
+                )
         }
     }
 
@@ -547,113 +589,194 @@ private struct TVSettingsSegmentedCycleRowContent<ID: Hashable>: View {
     }
 }
 
-/// Single-button row displaying inline color swatches for subtitle text, box,
-/// and outline colors. Activating it opens the focus-isolated color picker.
+/// Mounted only on the focused row. Native focus owns vertical travel and Back.
+private struct TVSettingsAdjustment: ViewModifier {
+    let focused: Bool
+    let adjust: (_ increasing: Bool, _ repeating: Bool) -> Bool
+    var release: ((_ cancelled: Bool) -> Void)? = nil
+    @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.isEnabled) private var enabled
+    @State private var held: TVPressCaptureView.ArrowDirection?
+
+    func body(content: Content) -> some View {
+        let row = content
+            .background {
+                if focused && enabled {
+                    TVDirectionalPressGestureView(
+                        isActive: true,
+                        onSwipeStep: { held == nil && adjust(increasing($0), true) },
+                        onSwipeEnd: { if held == nil { release?($0) } },
+                        onArrowTap: { if held == nil { _ = adjust(increasing($0), false) } },
+                        onArrowHoldBegin: { held = $0 },
+                        onArrowHoldEnd: { direction, cancelled in
+                            guard held == direction else { return }
+                            held = nil
+                            release?(cancelled)
+                        }
+                    )
+                    .task(id: held) {
+                        guard let held else { return }
+                        while !Task.isCancelled, adjust(increasing(held), true) {
+                            try? await Task.sleep(for: .milliseconds(120))
+                        }
+                    }
+                    .onDisappear { held = nil }
+                }
+            }
+        // A choice button already exposes its full list to VoiceOver. The
+        // adjustable trait would replace its default activation.
+        if release != nil {
+            row
+        } else {
+            row.accessibilityAdjustableAction { direction in
+                guard enabled else { return }
+                switch direction {
+                case .increment: _ = adjust(true, false)
+                case .decrement: _ = adjust(false, false)
+                @unknown default: break
+                }
+            }
+        }
+    }
+
+    private func increasing(_ direction: TVPressCaptureView.ArrowDirection) -> Bool {
+        (direction == .right) == (layoutDirection == .leftToRight)
+    }
+}
+
+private struct TVSettingsArrows<Content: View>: View {
+    let focused: Bool
+    let atStart: Bool
+    let atEnd: Bool
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        HStack(spacing: 12) {
+            arrow("chevron.backward", dimmed: atStart)
+            content()
+            arrow("chevron.forward", dimmed: atEnd)
+        }
+    }
+
+    private func arrow(_ name: String, dimmed: Bool) -> some View {
+        Image(systemName: name)
+            .font(.system(size: 17, weight: .semibold))
+            .opacity(focused ? (dimmed ? 0.2 : 1) : 0)
+            .accessibilityHidden(true)
+    }
+}
+
 struct TVSettingsSwatchRow: View {
     let title: LocalizedStringResource
     let colors: [(hex: String, label: String)]
-    let selectedHex: String
-    let action: () -> Void
+    @Binding var selectedHex: String
+    @FocusState private var focused: Bool
+    // Keep a synced custom color reachable while trying the presets.
+    @State private var customHex: String?
 
-    var body: some View {
-        Button(action: action) {
-            TVSettingsSwatchRowContent(
-                title: title,
-                colors: colors,
-                selectedHex: selectedHex
-            )
-        }
-        .buttonStyle(TVSettingsPaneRowStyle())
-        .accessibilityIdentifier(title.key)
-        .accessibilityValue(Text(verbatim: selectedColorLabel))
-    }
+    private var normalizedHex: String { selectedHex.lowercased() }
 
-    private var selectedColorLabel: String {
-        colors.first(where: { $0.hex.caseInsensitiveCompare(selectedHex) == .orderedSame })?.label
-            ?? selectedHex.uppercased()
-    }
-}
-
-private struct TVSettingsSwatchRowContent: View {
-    let title: LocalizedStringResource
-    let colors: [(hex: String, label: String)]
-    let selectedHex: String
-    @Environment(\.isFocused) private var isFocused
-
-    private var displayedColors: [(hex: String, label: String)] {
-        let normalized = selectedHex.lowercased()
-        if colors.contains(where: { $0.hex.caseInsensitiveCompare(normalized) == .orderedSame }) {
-            return colors
-        }
-        return [(normalized, normalized.uppercased())] + colors
+    private var choices: [TVSettingsOption] {
+        TVSettingsOptions.colorOptions(colors, including: customHex ?? normalizedHex)
     }
 
     var body: some View {
-        HStack(spacing: 14) {
+        TVSettingsPaneRowBody(label: swatches, controlFocused: focused)
+            .focusable()
+            .focused($focused)
+            .focusEffectDisabled()
+            .accessibilityElement()
+            .accessibilityIdentifier(title.key)
+            .accessibilityLabel(Text(title))
+            .accessibilityValue(Text(TVSettingsOptions.label(for: selectedHex, in: choices)))
+            .modifier(TVSettingsAdjustment(focused: focused, adjust: { increasing, _ in
+                guard let next = choices.neighbor(of: selectedHex, increasing: increasing) else { return false }
+                selectedHex = next
+                return true
+            }))
+            .onChange(of: focused) { _, active in
+                customHex = active && !colors.contains(where: { $0.hex == normalizedHex }) ? normalizedHex : nil
+            }
+    }
+
+    private var swatches: some View {
+        HStack(spacing: 12) {
             Text(title)
                 .font(.system(size: 25, weight: .medium))
                 .lineLimit(1)
-
-            Spacer(minLength: 14)
-
-            HStack(spacing: 9) {
-                ForEach(displayedColors, id: \.hex) { color in
-                    let isSelected = color.hex.caseInsensitiveCompare(selectedHex) == .orderedSame
-                    Circle()
-                        .fill(Color(hex: color.hex))
-                        .frame(width: 22, height: 22)
-                        .overlay {
-                            Circle()
-                                .strokeBorder(
-                                    isSelected
-                                        ? (isFocused ? Color.siloSettingsCanvas : Color.white)
-                                        : (isFocused ? Color.black.opacity(0.28) : Color.white.opacity(0.26)),
-                                    lineWidth: isSelected ? 2.5 : 1.25
-                                )
-                        }
-                        .scaleEffect(isSelected ? 1.15 : 1)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 8)
+            TVSettingsArrows(focused: focused, atStart: choices.first?.id == normalizedHex, atEnd: choices.last?.id == normalizedHex) {
+                HStack(spacing: 9) {
+                    ForEach(choices) { color in
+                        let selected = color.id == normalizedHex
+                        Circle()
+                            .fill(Color(hex: color.id))
+                            .frame(width: 22, height: 22)
+                            .overlay {
+                                Circle().strokeBorder(focused ? Color.black.opacity(0.28) : Color.white.opacity(0.26))
+                            }
+                            .overlay {
+                                if selected {
+                                    Circle().stroke(focused ? Color.siloSettingsCanvas : Color.white, lineWidth: 3)
+                                        .padding(-3)
+                                }
+                            }
+                    }
                 }
             }
-
-            Image(systemName: "chevron.forward")
-                .font(.system(size: 17, weight: .semibold))
-                .opacity(0.5)
         }
     }
 }
 
-/// Single-button stepped percentage row displaying a 10-segment visual meter
-/// and tabular percentage value. Activating it opens the picker sheet with
-/// off-list values preserved losslessly.
-struct TVSettingsMeterRow: View {
+/// An adjustable focus target with no Select action.
+struct TVSettingsPercentRow: View {
     let title: LocalizedStringResource
-    let value: Int
     let range: ClosedRange<Int>
-    let action: () -> Void
+    @Binding var value: Int
+    @FocusState private var focused: Bool
+    var stops: [Int]? = nil
+    var zeroIsOff = false
+
+    private var valueLabel: LocalizedStringResource {
+        zeroIsOff && value == 0 ? .settingsOff : .verbatim(LocaleFormat.percent(value))
+    }
 
     var body: some View {
-        Button(action: action) {
-            TVSettingsMeterRowContent(title: title, value: value, range: range)
-        }
-        .buttonStyle(TVSettingsPaneRowStyle())
+        TVSettingsPaneRowBody(
+            label: TVSettingsPercentLabel(title: title, value: value, range: range, isFocused: focused, valueLabel: valueLabel),
+            controlFocused: focused
+        )
+        .focusable()
+        .focused($focused)
+        .focusEffectDisabled()
+        .accessibilityElement()
         .accessibilityIdentifier(title.key)
-        .accessibilityValue(Text(verbatim: LocaleFormat.percent(value)))
+        .accessibilityLabel(Text(title))
+        .accessibilityValue(Text(valueLabel))
+        .modifier(TVSettingsAdjustment(focused: focused, adjust: { increasing, _ in
+            guard let next = Self.neighbor(of: value, in: range, increasing: increasing, stops: stops) else { return false }
+            value = next
+            return true
+        }))
+    }
+
+    // A synced value can fall between stops. Move to the next stop
+    // in the requested direction, leaving the original untouched on focus.
+    static func neighbor(of value: Int, in range: ClosedRange<Int>, increasing: Bool, stops: [Int]? = nil) -> Int? {
+        let stops = stops ?? SubtitleAppearance.opacityPickerValues(
+            current: value, lowest: range.lowerBound, step: 5
+        )
+        return increasing ? stops.first { $0 > value } : stops.last { $0 < value }
     }
 }
 
-private struct TVSettingsMeterRowContent: View {
+private struct TVSettingsPercentLabel: View {
     let title: LocalizedStringResource
     let value: Int
     let range: ClosedRange<Int>
-    @Environment(\.isFocused) private var isFocused
-
-    private var filledSegments: Int {
-        guard range.upperBound > range.lowerBound else { return 10 }
-        let clamped = max(range.lowerBound, min(range.upperBound, value))
-        if clamped == 0 { return 0 }
-        let fraction = Double(clamped - range.lowerBound) / Double(range.upperBound - range.lowerBound)
-        return max(1, min(10, Int((fraction * 10).rounded())))
-    }
+    let isFocused: Bool
+    let valueLabel: LocalizedStringResource
 
     var body: some View {
         HStack(spacing: 12) {
@@ -664,30 +787,27 @@ private struct TVSettingsMeterRowContent: View {
 
             Spacer(minLength: 10)
 
-            HStack(spacing: 3) {
-                ForEach(0..<10, id: \.self) { index in
-                    Capsule(style: .continuous)
-                        .fill(segmentFill(filled: index < filledSegments))
-                        .frame(width: 10, height: 7)
+            TVSettingsArrows(focused: isFocused, atStart: value <= range.lowerBound, atEnd: value >= range.upperBound) {
+                GeometryReader { geometry in
+                    let fraction = CGFloat(value - range.lowerBound) / CGFloat(range.upperBound - range.lowerBound)
+                    let position = geometry.size.width * min(1, max(0, fraction))
+                    ZStack(alignment: .leading) {
+                        Capsule().opacity(0.2)
+                        Capsule().frame(width: position)
+                        Circle()
+                            .frame(width: isFocused ? 20 : 14, height: isFocused ? 20 : 14)
+                            .position(x: position, y: geometry.size.height / 2)
+                    }
+                    .animation(.easeOut(duration: 0.12), value: value)
                 }
+                .frame(minWidth: 90, idealWidth: 180, maxWidth: 180, maxHeight: 7)
             }
 
-            Text(verbatim: LocaleFormat.percent(value))
+            Text(valueLabel)
                 .font(.system(size: 22, weight: .semibold))
                 .monospacedDigit()
                 .frame(minWidth: 64, alignment: .trailing)
-
-            Image(systemName: "chevron.forward")
-                .font(.system(size: 17, weight: .semibold))
-                .opacity(0.5)
         }
-    }
-
-    private func segmentFill(filled: Bool) -> Color {
-        if filled {
-            return isFocused ? Color.siloSettingsCanvas : Color.white.opacity(0.86)
-        }
-        return isFocused ? Color.black.opacity(0.16) : Color.white.opacity(0.14)
     }
 }
 

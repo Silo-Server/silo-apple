@@ -52,10 +52,16 @@ struct TVPlaybackSettingsPane: View {
                 .focused(detailFocus, equals: .channelLogos)
 
                 if viewModel.showsChannelLogos {
-                    TVSettingsPickerRow(
+                    TVSettingsPercentRow(
                         title: .settingsPlaybackVirtualChannelsLogoHdrBrightness,
-                        value: SettingsViewModel.channelLogoHDRBrightnessLabel(viewModel.playerSettings.channelLogoHDRBrightness)
-                    ) { showPicker(.channelLogoHDRBrightness) }
+                        range: 0...100,
+                        value: Binding(
+                            get: { viewModel.playerSettings.channelLogoHDRBrightness },
+                            set: { viewModel.playerSettings.channelLogoHDRBrightness = $0 }
+                        ),
+                        stops: PlayerSettings.channelLogoHDRBrightnessChoices,
+                        zeroIsOff: true
+                    )
                     .focused(detailFocus, equals: .channelLogoHDRBrightness)
                 }
             }
@@ -79,22 +85,24 @@ struct TVPlaybackSettingsPane: View {
     private var videoQualitySection: some View {
         TVSettingsSectionHeader(.settingsPlaybackVideoQualitySection)
 
-        TVSettingsPickerRow(
-            title: .settingsControlResolution,
+        TVSettingsChoiceRow(
+            request: pickerRequest(for: .resolution),
             value: viewModel.qualityResolutionLabel,
-            isCustom: !viewModel.usesProfileSetting(.resolution)
-        ) { showPicker(.resolution) }
+            isCustom: !viewModel.usesProfileSetting(.resolution),
+            presentPicker: presentPicker
+        )
         .focused(detailFocus, equals: .top)
 
-        TVSettingsPickerRow(
-            title: .settingsControlBitrate,
+        TVSettingsChoiceRow(
+            request: pickerRequest(for: .maxBitrate),
             value: viewModel.maxBitrateLabel,
-            isCustom: !viewModel.usesProfileSetting(.maxBitrate)
-        ) { showPicker(.maxBitrate) }
+            isCustom: !viewModel.usesProfileSetting(.maxBitrate),
+            presentPicker: presentPicker
+        )
         .focused(detailFocus, equals: .playbackMaxBitrate)
 
         if viewModel.showsBufferingQualityMode {
-            TVSettingsSegmentedCycleRow(
+            TVSettingsSegmentedRow(
                 title: SettingsViewModel.bufferingQualityTitle,
                 isCustom: !viewModel.usesProfileSetting(.bufferingQualityMode),
                 options: bufferingModeOptions,
@@ -106,11 +114,12 @@ struct TVPlaybackSettingsPane: View {
         }
 
         if viewModel.showsLiveBuffer {
-            TVSettingsPickerRow(
-                title: .settingsLiveBufferTitle,
+            TVSettingsChoiceRow(
+                request: pickerRequest(for: .liveBuffer),
                 value: viewModel.liveBufferLabel,
-                isCustom: !viewModel.usesProfileSetting(.liveBuffer)
-            ) { showPicker(.liveBuffer) }
+                isCustom: !viewModel.usesProfileSetting(.liveBuffer),
+                presentPicker: presentPicker
+            )
             .focused(detailFocus, equals: .playbackLiveBuffer)
         }
 
@@ -208,17 +217,18 @@ struct TVPlaybackSettingsPane: View {
     private var audioAndEpisodesSection: some View {
         TVSettingsSectionHeader(.settingsPlaybackAudioEpisodesSection)
 
-        TVSettingsPickerRow(
-            title: .settingsControlAudioLanguage,
+        TVSettingsChoiceRow(
+            request: pickerRequest(for: .audioLanguage),
             value: TVSettingsOptions.label(
                 for: viewModel.audioLanguageChoiceID,
                 in: TVSettingsOptions.audioLanguage(viewModel.audioLanguageOptions, language: AppLanguage.language(of: locale))
             ),
-            isCustom: !viewModel.usesProfileSetting(.audioLanguage)
-        ) { showPicker(.audioLanguage) }
+            isCustom: !viewModel.usesProfileSetting(.audioLanguage),
+            presentPicker: presentPicker
+        )
         .focused(detailFocus, equals: .playbackAudioLanguage)
 
-        TVSettingsSegmentedCycleRow(
+        TVSettingsSegmentedRow(
             title: .settingsPlaybackNextEpisode,
             isCustom: viewModel.hasNextEpisodeDeviceOverride,
             options: viewModel.availableNextEpisodeModes.map {
@@ -230,7 +240,7 @@ struct TVPlaybackSettingsPane: View {
         }
         .focused(detailFocus, equals: .playbackNextEpisode)
 
-        TVSettingsSegmentedCycleRow(
+        TVSettingsSegmentedRow(
             title: .settingsControlIntros,
             isCustom: !viewModel.usesProfileSetting(.introSkipMode),
             options: introSkipOptions,
@@ -258,10 +268,11 @@ struct TVPlaybackSettingsPane: View {
         }
         .focused(detailFocus, equals: .playbackSkipCredits)
 
-        TVSettingsPickerRow(
-            title: .settingsManifestPlayerPassoutThresholdLabel,
-            value: SettingsViewModel.stillWatchingLabel(viewModel.stillWatchingThreshold)
-        ) { showPicker(.stillWatching) }
+        TVSettingsChoiceRow(
+            request: pickerRequest(for: .stillWatching),
+            value: SettingsViewModel.stillWatchingLabel(viewModel.stillWatchingThreshold),
+            presentPicker: presentPicker
+        )
         .focused(detailFocus, equals: .playbackStillWatching)
     }
 
@@ -272,26 +283,26 @@ struct TVPlaybackSettingsPane: View {
         TVSettingsSectionHeader(.settingsSectionVideo)
 
         ForEach(SeekDirection.allCases, id: \.self) { direction in
-            TVSettingsPickerRow(
-                title: direction == .backward ? .settingsControlSkipBack : .settingsControlSkipForward,
+            TVSettingsChoiceRow(
+                request: pickerRequest(for: .skipInterval(.video, direction)),
                 value: .verbatim(SeekIntervalLabel.choiceLabel(
                     seekIntervals.seconds(direction, for: .videoPlayer)
-                ))
-            ) { showPicker(.skipInterval(.video, direction)) }
+                )),
+                presentPicker: presentPicker
+            )
             .focused(detailFocus, equals: Self.focus(.video, direction))
             .disabled(!seekIntervals.allowsEditing)
         }
 
         if navPrefs.showAudiobooks {
             ForEach(SeekDirection.allCases, id: \.self) { direction in
-                TVSettingsPickerRow(
-                    title: direction == .backward
-                        ? .settingsSkipIntervalsPickerAudiobookBackApple
-                        : .settingsSkipIntervalsPickerAudiobookForwardApple,
+                TVSettingsChoiceRow(
+                    request: pickerRequest(for: .skipInterval(.audiobook, direction)),
                     value: .verbatim(SeekIntervalLabel.choiceLabel(
                         seekIntervals.seconds(direction, for: .audiobook)
-                    ))
-                ) { showPicker(.skipInterval(.audiobook, direction)) }
+                    )),
+                    presentPicker: presentPicker
+                )
                 .focused(detailFocus, equals: Self.focus(.audiobook, direction))
                 .disabled(!seekIntervals.allowsEditing)
             }
@@ -409,8 +420,11 @@ struct TVPlaybackSettingsPane: View {
         }
     }
 
-    private func showPicker(_ kind: PickerKind) {
-        presentPicker(pickerRequest(for: kind))
+    private var effectiveLiveBuffer: Int {
+        if viewModel.usesProfileSetting(.liveBuffer), !viewModel.playerSettings.liveBufferFollowsProfile {
+            return LiveTVFeatureStore.shared.bufferDefaultSeconds ?? 0
+        }
+        return viewModel.playerSettings.liveBufferSeconds
     }
 
     private func pickerRequest(for kind: PickerKind) -> TVSettingsPickerRequest {
@@ -419,31 +433,26 @@ struct TVPlaybackSettingsPane: View {
             TVSettingsPickerRequest(
                 title: .settingsControlResolution,
                 options: [TVSettingsOptions.useProfileSetting] + TVSettingsOptions.resolution,
-                selection: selection(.resolution)
+                selection: selection(.resolution),
+                effectiveID: viewModel.playerSettings.preferredQualityResolution
             )
         case .maxBitrate:
             TVSettingsPickerRequest(
                 title: .settingsControlBitrate,
                 options: [TVSettingsOptions.useProfileSetting]
                     + TVSettingsOptions.maxBitrate(viewModel.maxBitrateChoicesKbps),
-                selection: selection(.maxBitrate)
+                selection: selection(.maxBitrate),
+                effectiveID: viewModel.playerSettings.maxBitrateKbps.map(String.init) ?? SettingsViewModel.noBitrateLimitTag
             )
         case .liveBuffer:
             TVSettingsPickerRequest(
                 title: .settingsLiveBufferTitle,
                 options: [TVSettingsOption(id: SettingsViewModel.useProfileSettingTag, label: viewModel.liveBufferInheritedLabel)]
-                    + viewModel.liveBufferChoices.map {
+                    + Set(viewModel.liveBufferChoices + [effectiveLiveBuffer]).sorted().map {
                         TVSettingsOption(id: String($0), label: SettingsViewModel.liveBufferLabel($0))
                     },
-                selection: selection(.liveBuffer)
-            )
-        case .channelLogoHDRBrightness:
-            TVSettingsPickerRequest(
-                title: .settingsPlaybackVirtualChannelsLogoHdrBrightness,
-                options: PlayerSettings.channelLogoHDRBrightnessChoices.map {
-                    TVSettingsOption(id: String($0), label: SettingsViewModel.channelLogoHDRBrightnessLabel($0))
-                },
-                selection: $viewModel.channelLogoHDRBrightnessTag
+                selection: selection(.liveBuffer),
+                effectiveID: String(effectiveLiveBuffer)
             )
         case .audioLanguage:
             TVSettingsPickerRequest(
@@ -452,7 +461,8 @@ struct TVPlaybackSettingsPane: View {
                     viewModel.audioLanguageOptions,
                     language: AppLanguage.language(of: locale)
                 ),
-                selection: selection(.audioLanguage)
+                selection: selection(.audioLanguage),
+                effectiveID: viewModel.audioLanguageChoiceID
             )
         case .stillWatching:
             TVSettingsPickerRequest(
@@ -489,7 +499,6 @@ struct TVPlaybackSettingsPane: View {
         case resolution
         case maxBitrate
         case liveBuffer
-        case channelLogoHDRBrightness
         case audioLanguage
         case stillWatching
         case skipInterval(SeekMedia, SeekDirection)
@@ -592,23 +601,17 @@ struct TVPlaybackAdvancedOverlay: View {
                             .focused($focusedRow, equals: .trueHDAtmos)
                         }
 
-                        Button(action: cycleBufferAhead) {
-                            HStack(spacing: 16) {
-                                Text(.settingsPlaybackBufferAhead)
-                                    .font(.system(size: 25, weight: .medium))
-                                Spacer(minLength: 16)
-                                Text(verbatim: viewModel.bufferAhead.label)
-                                    .font(.system(size: 23, weight: .semibold))
-                                    .opacity(0.82)
-                                Image(systemName: "arrow.triangle.2.circlepath")
-                                    .font(.system(size: 17, weight: .semibold))
-                                    .opacity(0.55)
-                            }
-                        }
-                        .buttonStyle(TVSettingsPaneRowStyle())
+                        TVSettingsChoiceRow(request: TVSettingsPickerRequest(
+                            title: .settingsPlaybackBufferAhead,
+                            options: TVSettingsOptions.bufferAhead,
+                            selection: Binding(
+                                get: { viewModel.bufferAhead.rawValue },
+                                set: { if let mode = BufferAheadMode(rawValue: $0) { viewModel.bufferAhead = mode } }
+                            )
+                        ))
                         .focused($focusedRow, equals: .bufferAhead)
 
-                        TVSettingsSegmentedCycleRow(
+                        TVSettingsSegmentedRow(
                             title: .settingsPlaybackDeinterlacing,
                             options: DeinterlacePreference.allCases.map {
                                 TVSegmentedOption(id: $0, label: .verbatim($0.label))
@@ -619,7 +622,7 @@ struct TVPlaybackAdvancedOverlay: View {
                         }
                         .focused($focusedRow, equals: .deinterlacing)
 
-                        TVSettingsSegmentedCycleRow(
+                        TVSettingsSegmentedRow(
                             title: .settingsPlaybackDeinterlacingFieldRate,
                             options: DeinterlaceFieldRatePreference.allCases.map {
                                 TVSegmentedOption(id: $0, label: .verbatim($0.label))
@@ -675,15 +678,6 @@ struct TVPlaybackAdvancedOverlay: View {
             }
         }
         .onExitCommand(perform: dismiss)
-    }
-
-    private func cycleBufferAhead() {
-        let all = BufferAheadMode.allCases
-        if let index = all.firstIndex(of: viewModel.bufferAhead) {
-            viewModel.bufferAhead = all[(index + 1) % all.count]
-        } else {
-            viewModel.bufferAhead = .automatic
-        }
     }
 
     /// Describes the focused row. Empty for a row without a description.

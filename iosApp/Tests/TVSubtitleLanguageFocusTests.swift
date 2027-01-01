@@ -3,7 +3,7 @@ import SwiftUI
 import XCTest
 @testable import Silo
 
-/// Always on without a language opens the language list from the Behavior row.
+/// Choosing Always without a language opens the language list after the mode card closes.
 /// Closing the list, with or without a choice, must return focus to that row.
 @MainActor
 final class TVSubtitleLanguageFocusTests: XCTestCase {
@@ -11,6 +11,7 @@ final class TVSubtitleLanguageFocusTests: XCTestCase {
     final class Page {
         var request: Request?
         var focus: TVSettingsDetailFocus?
+        var onRail = false
     }
 
     struct Request: Identifiable {
@@ -22,15 +23,26 @@ final class TVSubtitleLanguageFocusTests: XCTestCase {
         let viewModel: SettingsViewModel
         let page: Page
         @FocusState private var focus: TVSettingsDetailFocus?
+        @FocusState private var railFocused: Bool
 
         var body: some View {
-            TVSubtitleSettingsPane(
-                viewModel: viewModel,
-                previewRange: .constant(.sdr),
-                detailFocus: $focus,
-                presentPicker: { page.request = Request(picker: $0) },
-                presentResetConfirmation: {}
-            )
+            ScrollView {
+                TVSubtitleSettingsPane(
+                    viewModel: viewModel,
+                    previewRange: .constant(.sdr),
+                    detailFocus: $focus,
+                    presentPicker: { page.request = Request(picker: $0) },
+                    presentResetConfirmation: {}
+                )
+            }
+            .background {
+                Button("Rail") {}
+                    .focused($railFocused)
+            }
+            .onChange(of: page.onRail) { _, onRail in
+                if onRail { railFocused = true } else { focus = .subtitleBehavior }
+            }
+            .defaultFocus($focus, .subtitleBehavior)
             .onAppear { focus = .subtitleBehavior }
             .onChange(of: focus, initial: true) { _, value in page.focus = value }
             .tvFocusCover(item: page.request) { request in
@@ -60,7 +72,7 @@ final class TVSubtitleLanguageFocusTests: XCTestCase {
         func serve(_ language: SettingJSONValue, _ mode: String) { Self.serve(language, mode, on: transport) }
 
         // Close the list without a choice.
-        try await pressBehavior(showing: .optionsAuto, in: root.view)
+        try await choose(.always, showing: .optionsAuto, in: root)
         await wait { root.presentedViewController != nil && page.focus == nil }
         XCTAssertNotNil(root.presentedViewController, "The list never opened.")
         XCTAssertNil(page.focus)
@@ -69,9 +81,9 @@ final class TVSubtitleLanguageFocusTests: XCTestCase {
         XCTAssertEqual(page.focus, .subtitleBehavior)
         XCTAssertEqual(prefs.subtitleMode, "auto")
 
-        // The next press goes on to Off instead of asking again.
+        // Canceling Always still leaves Off directly selectable.
         serve(.null, "off")
-        try await pressBehavior(showing: .optionsAuto, in: root.view)
+        try await choose(.off, showing: .optionsAuto, in: root)
         await wait { prefs.subtitleMode == "off" }
         XCTAssertEqual(prefs.subtitleMode, "off")
         XCTAssertNil(page.request)
@@ -83,14 +95,14 @@ final class TVSubtitleLanguageFocusTests: XCTestCase {
         XCTAssertNil(viewModel.subtitleLanguageNote)
         XCTAssertEqual(page.focus, .subtitleBehavior)
         serve(.null, "auto")
-        try await pressBehavior(showing: .optionsOff, in: root.view)
+        try await choose(.auto, showing: .optionsOff, in: root)
         await wait { prefs.subtitleMode == "auto" }
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertNotNil(viewModel.subtitleLanguageNote)
         XCTAssertEqual(page.focus, .subtitleBehavior)
 
         // Choose a language.
-        try await pressBehavior(showing: .optionsAuto, in: root.view)
+        try await choose(.always, showing: .optionsAuto, in: root)
         await wait { root.presentedViewController != nil }
         let picker = try XCTUnwrap(page.request?.picker, "The list never opened again.")
         XCTAssertFalse(picker.options.contains { $0.id == PlaybackPrefSentinel.none })
@@ -111,6 +123,29 @@ final class TVSubtitleLanguageFocusTests: XCTestCase {
         XCTAssertEqual(page.focus, .subtitleBehavior)
     }
 
+    func testLeavingBehaviorCancelsPendingLanguagePrompt() async throws {
+        let (transport, prefs, page, root) = try await openPage(load: false)
+        let gate = ProfileSettingsWriteGate()
+        await gate.block(.null)
+        transport.duringNextRead = { await gate.waitIfBlocked(.null) }
+
+        try await choose(.always, showing: .optionsAuto, in: root)
+        await wait { !transport.effectiveCalls().isEmpty && page.focus == .subtitleBehavior }
+        XCTAssertFalse(transport.effectiveCalls().isEmpty)
+        page.onRail = true
+        await wait { page.focus == nil }
+        XCTAssertNil(page.focus)
+        await gate.release(.null)
+        await wait { prefs.lacksSubtitleLanguage }
+        XCTAssertTrue(prefs.lacksSubtitleLanguage)
+        page.onRail = false
+        await wait { page.focus == .subtitleBehavior || page.request != nil }
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertNil(page.request, "Re-entering Subtitles reopened a cancelled language prompt")
+        XCTAssertEqual(page.focus, .subtitleBehavior)
+        XCTAssertEqual(prefs.subtitleMode, "auto")
+    }
+
     /// Always on waits behind the language that is still being saved. Another
     /// press meanwhile must not turn it into Off or open the list.
     func testPressingAgainWhileAlwaysOnWaitsChangesNothing() async throws {
@@ -120,7 +155,7 @@ final class TVSubtitleLanguageFocusTests: XCTestCase {
         await transport.writeGate.waitUntilEntered(.string("nl"))
 
         for _ in 0..<2 {
-            try await pressBehavior(showing: .optionsAuto, in: root.view)
+            try await choose(.always, showing: .optionsAuto, in: root)
             try await Task.sleep(for: .milliseconds(200))
         }
         XCTAssertTrue(prefs.isSavingAlwaysOn)
@@ -147,12 +182,12 @@ final class TVSubtitleLanguageFocusTests: XCTestCase {
     }
 
     /// The settings page in Auto without a language, with focus on Behavior.
-    private func openPage() async throws -> (FakeProfileSettingsTransport, ProfilePrefsEditor, Page, UIViewController) {
+    private func openPage(load: Bool = true) async throws -> (FakeProfileSettingsTransport, ProfilePrefsEditor, Page, UIViewController) {
         try XCTSkipIf(PlayerSettings.shared.subtitleMatchesSystemAppearance, "The row is off under system captions.")
         let transport = FakeProfileSettingsTransport()
         Self.serve(.null, "auto", on: transport)
         let prefs = ProfilePrefsEditor(writer: ProfileSettingsWriter(transport: transport))
-        await prefs.load()
+        if load { await prefs.load() }
 
         let page = Page()
         let previousKeyWindow = TVFocusSystemProbe.keyWindow
@@ -170,18 +205,35 @@ final class TVSubtitleLanguageFocusTests: XCTestCase {
         return (transport, prefs, page, root)
     }
 
-    /// Presses the row once it shows `mode`. It acts on the mode it shows, which
-    /// follows the editor's by a frame or more.
-    private func pressBehavior(showing mode: LocalizedStringResource, in view: UIView) async throws {
+    private func choose(_ choice: SubtitleMode, showing mode: LocalizedStringResource, in root: UIViewController) async throws {
         let locale = Locale(identifier: "en")
         let title = AppLanguage.string(.settingsControlBehavior, locale: locale)
         let value = AppLanguage.string(mode, locale: locale)
         func row() -> NSObject? {
-            Self.elements(in: view).first { $0.accessibilityLabel == title && $0.accessibilityValue == value }
+            Self.elements(in: root.view).first {
+                $0.isAccessibilityElement && $0.accessibilityTraits.contains(.button)
+                    && $0.accessibilityLabel == title && $0.accessibilityValue == value
+            }
         }
         await wait { row() != nil }
         let found = try XCTUnwrap(row(), "Behavior doesn't show \(value).")
         XCTAssertTrue(found.accessibilityActivate(), "The Behavior row can't be pressed.")
+        let optionLabel: LocalizedStringResource = switch choice {
+        case .off: .optionsOff
+        case .auto: .optionsAuto
+        case .always: .diagnosticsCrashReportsAlways
+        }
+        let name = AppLanguage.string(optionLabel, locale: locale)
+        func option() -> NSObject? {
+            guard let sheet = root.presentedViewController else { return nil }
+            return Self.elements(in: sheet.view).first {
+                $0.isAccessibilityElement && $0.accessibilityTraits.contains(.button) && $0.accessibilityLabel == name
+            }
+        }
+        await wait { option() != nil }
+        let item = try XCTUnwrap(option(), "The mode card did not show the requested choice.")
+        XCTAssertTrue(item.accessibilityActivate())
+        await wait { option() == nil }
     }
 
     /// VoiceOver's elements and the ones UI tests read.

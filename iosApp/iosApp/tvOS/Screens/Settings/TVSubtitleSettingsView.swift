@@ -9,16 +9,11 @@ struct TVSubtitleSettingsPane: View {
     let detailFocus: FocusState<TVSettingsDetailFocus?>.Binding
     let presentPicker: (TVSettingsPickerRequest) -> Void
     let presentResetConfirmation: () -> Void
-    /// Behavior comes first and changes on a press, so it ignores this one.
-    var isRepeatedOpeningPress: () -> Bool = { false }
+    var previewStyle: (SubtitleAppearance?) -> Void = { _ in }
 
     @Environment(\.locale) private var locale
-    /// The last press for Always on didn't lead to it: the viewer closed the
-    /// language list, or the language couldn't be read or saved. The row steps
-    /// through its choices, so when Always on still can't be set, its next press
-    /// goes on to Off, which would otherwise be out of reach.
-    @State private var declinedAlwaysOn = false
-    @State private var isChoosingAlwaysOn = false
+    @State private var languageRequest: UUID?
+    @State private var awaitingBehaviorFocus = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -40,15 +35,26 @@ struct TVSubtitleSettingsPane: View {
     private var tracksSection: some View {
         TVSettingsSectionHeader(.settingsSubtitlesTvHeaderProfile)
 
-        TVSettingsSegmentedCycleRow(
+        TVSettingsSegmentedRow(
             title: .settingsControlBehavior,
             options: subtitleModeOptions,
             selection: shownMode
         ) { mode in
-            guard !isRepeatedOpeningPress() else { return }
-            Task { mode == .always ? await chooseAlwaysOn() : await viewModel.prefs.setSubtitleMode(mode.rawValue) }
+            if mode == .always {
+                chooseAlwaysOn()
+            } else {
+                languageRequest = nil
+                awaitingBehaviorFocus = false
+                Task { await viewModel.prefs.setSubtitleMode(mode.rawValue) }
+            }
         }
         .focused(detailFocus, equals: .subtitleBehavior)
+        .onChange(of: detailFocus.wrappedValue) { _, target in
+            if target != .subtitleBehavior { languageRequest = nil }
+            guard awaitingBehaviorFocus, let target else { return }
+            awaitingBehaviorFocus = false
+            if target == .subtitleBehavior { chooseAlwaysOn() }
+        }
         .disabled(tracksDisabled)
         .opacity(tracksDisabled ? 0.45 : 1)
 
@@ -129,30 +135,32 @@ struct TVSubtitleSettingsPane: View {
 
     private var shownMode: SubtitleMode { SubtitleMode(rawValue: viewModel.prefs.subtitleMode) ?? .auto }
 
-    private func chooseAlwaysOn() async {
-        // A second press while the first still reads the language, or while the
-        // chosen one is being saved, is the same.
-        guard !isChoosingAlwaysOn, !viewModel.prefs.isSavingAlwaysOn else { return }
-        isChoosingAlwaysOn = true
-        defer { isChoosingAlwaysOn = false }
-
-        let declined = declinedAlwaysOn
-        declinedAlwaysOn = false
-        let asks = await viewModel.prefs.chooseSubtitleMode(.always)
-        // The viewer may have moved on while the language was read.
-        guard shownMode == .auto, !viewModel.prefs.isSavingAlwaysOn,
-              detailFocus.wrappedValue == .subtitleBehavior else { return }
-        guard !declined else {
-            await viewModel.prefs.setSubtitleMode(SubtitleMode.off.rawValue)
+    private func chooseAlwaysOn() {
+        guard languageRequest == nil, !viewModel.prefs.isSavingAlwaysOn else { return }
+        // Only wait for focus when the mode card is closing. Once the read
+        // starts, leaving Behavior cancels its prompt, even on a quick return.
+        if detailFocus.wrappedValue == nil {
+            awaitingBehaviorFocus = true
             return
         }
-        declinedAlwaysOn = true
-        guard asks else { return }
+        guard detailFocus.wrappedValue == .subtitleBehavior else { return }
+        let request = UUID()
+        languageRequest = request
+        Task {
+            let asks = await viewModel.prefs.chooseSubtitleMode(.always)
+            guard languageRequest == request else { return }
+            languageRequest = nil
+            guard asks, detailFocus.wrappedValue == .subtitleBehavior,
+                  !viewModel.prefs.isSavingAlwaysOn else { return }
+            askForLanguage()
+        }
+    }
+
+    private func askForLanguage() {
         presentPicker(TVSettingsPickerRequest(
             title: .settingsSubtitlesChooseLanguageTitle,
             options: viewModel.subtitleLanguageOptions.map { .init(id: $0.code, label: .verbatim($0.label)) },
             selection: Binding(get: { "" }, set: { code in
-                declinedAlwaysOn = false
                 Task { await viewModel.prefs.setAlwaysOn(language: code) }
             })
         ))
@@ -200,31 +208,16 @@ struct TVSubtitleSettingsPane: View {
             TVSettingsSwatchRow(
                 title: .settingsSubtitlesFontColor,
                 colors: SubtitleAppearance.fontColors,
-                selectedHex: viewModel.subtitleAppearance.fontColor
-            ) {
-                presentPicker(TVSettingsPickerRequest(
-                    title: .settingsSubtitlesFontColor,
-                    options: TVSettingsOptions.colorOptions(
-                        SubtitleAppearance.fontColors,
-                        including: viewModel.subtitleAppearance.fontColor
-                    ),
-                    selection: appearanceStringBinding(\.fontColor)
-                ))
-            }
+                selectedHex: appearanceStringBinding(\.fontColor)
+            )
             .focused(detailFocus, equals: .subtitleFontColor)
 
             if viewModel.offersSubtitleTextOpacity {
-                TVSettingsMeterRow(
+                TVSettingsPercentRow(
                     title: .settingsSubtitlesTextOpacity,
-                    value: viewModel.subtitleAppearance.textOpacity,
-                    range: 1...100
-                ) {
-                    presentPicker(TVSettingsPickerRequest(
-                        title: .settingsSubtitlesTextOpacity,
-                        options: TVSettingsOptions.textOpacity(current: viewModel.subtitleAppearance.textOpacity),
-                        selection: textOpacityBinding
-                    ))
-                }
+                    range: 5...100,
+                    value: opacityBinding(\.textOpacity)
+                )
                 .focused(detailFocus, equals: .subtitleTextOpacity)
             }
 
@@ -239,33 +232,18 @@ struct TVSubtitleSettingsPane: View {
             }
 
             if viewModel.subtitleAppearance.backgroundStyle == .box {
-                TVSettingsMeterRow(
+                TVSettingsPercentRow(
                     title: .settingsSubtitlesBackgroundOpacity,
-                    value: viewModel.subtitleAppearance.backgroundOpacity,
-                    range: 0...100
-                ) {
-                    presentPicker(TVSettingsPickerRequest(
-                        title: .settingsSubtitlesBackgroundOpacity,
-                        options: TVSettingsOptions.backgroundOpacity(current: viewModel.subtitleAppearance.backgroundOpacity),
-                        selection: backgroundOpacityBinding
-                    ))
-                }
+                    range: 0...100,
+                    value: opacityBinding(\.backgroundOpacity)
+                )
                 .focused(detailFocus, equals: .subtitleBackgroundOpacity)
 
                 TVSettingsSwatchRow(
                     title: .settingsSubtitlesBackgroundColor,
                     colors: SubtitleAppearance.backgroundColors,
-                    selectedHex: viewModel.subtitleAppearance.backgroundColor
-                ) {
-                    presentPicker(TVSettingsPickerRequest(
-                        title: .settingsSubtitlesBackgroundColor,
-                        options: TVSettingsOptions.colorOptions(
-                            SubtitleAppearance.backgroundColors,
-                            including: viewModel.subtitleAppearance.backgroundColor
-                        ),
-                        selection: backgroundColorBinding
-                    ))
-                }
+                    selectedHex: backgroundColorBinding
+                )
                 .focused(detailFocus, equals: .subtitleBackgroundColor)
             }
 
@@ -275,7 +253,7 @@ struct TVSubtitleSettingsPane: View {
             ) {
                 var next = viewModel.subtitleAppearance
                 next.hasOutline.toggle()
-                Task { await viewModel.setSubtitleAppearance(next) }
+                PlayerSettings.shared.stageSubtitleAppearance(next)
             }
             .focused(detailFocus, equals: .subtitleTextOutline)
 
@@ -283,30 +261,22 @@ struct TVSubtitleSettingsPane: View {
                 TVSettingsSwatchRow(
                     title: .settingsSubtitlesOutlineColor,
                     colors: SubtitleAppearance.outlineColors,
-                    selectedHex: viewModel.subtitleAppearance.textOutlineColor
-                ) {
-                    presentPicker(TVSettingsPickerRequest(
-                        title: .settingsSubtitlesOutlineColor,
-                        options: TVSettingsOptions.colorOptions(
-                            SubtitleAppearance.outlineColors,
-                            including: viewModel.subtitleAppearance.textOutlineColor
-                        ),
-                        selection: appearanceStringBinding(\.textOutlineColor)
-                    ))
-                }
+                    selectedHex: appearanceStringBinding(\.textOutlineColor)
+                )
                 .focused(detailFocus, equals: .subtitleOutlineColor)
             }
 
-            TVSettingsSegmentedCycleRow(
+            TVSettingsSegmentedRow(
                 title: .settingsSubtitlesPosition,
                 options: SubtitlePositionPreset.allCases.map {
                     TVSegmentedOption(id: $0, label: $0.labelResource)
                 },
-                selection: viewModel.subtitleAppearance.position
+                selection: viewModel.subtitleAppearance.position,
+                onPreview: { preview(.subtitlePosition, id: $0) }
             ) { position in
                 var next = viewModel.subtitleAppearance
                 next.position = position
-                Task { await viewModel.setSubtitleAppearance(next) }
+                PlayerSettings.shared.stageSubtitleAppearance(next)
             }
             .focused(detailFocus, equals: .subtitlePosition)
         }
@@ -328,18 +298,11 @@ struct TVSubtitleSettingsPane: View {
         range: SubtitleDynamicRange,
         focus: TVSettingsDetailFocus
     ) -> some View {
-        TVSettingsMeterRow(
+        TVSettingsPercentRow(
             title: title,
-            value: viewModel.subtitleBrightness[range],
-            range: SubtitleBrightness.minPercent...SubtitleBrightness.maxPercent
-        ) {
-            previewRange = range
-            presentPicker(TVSettingsPickerRequest(
-                title: title,
-                options: TVSettingsOptions.brightness(current: viewModel.subtitleBrightness[range]),
-                selection: brightnessBinding(for: range)
-            ))
-        }
+            range: SubtitleBrightness.minPercent...SubtitleBrightness.maxPercent,
+            value: brightnessBinding(for: range)
+        )
         .focused(detailFocus, equals: focus)
     }
 
@@ -386,18 +349,42 @@ struct TVSubtitleSettingsPane: View {
         selection: Binding<String>,
         options: @escaping () -> [TVSettingsOption]
     ) -> some View {
-        TVSettingsPickerRow(
-            title: title,
-            value: TVSettingsOptions.label(for: selection.wrappedValue, in: options())
-        ) {
-            presentPicker(TVSettingsPickerRequest(
+        TVSettingsChoiceRow(
+            request: TVSettingsPickerRequest(
                 title: title,
                 options: options(),
                 selection: selection,
                 subtitlePreviewAppearance: focus == .subtitleFontFamily ? viewModel.subtitleAppearance : nil
-            ))
-        }
+            ),
+            onPreview: { preview(focus, id: $0) },
+            presentPicker: presentPicker
+        )
         .focused(detailFocus, equals: focus)
+    }
+
+    // A held choice updates only the docked sample. Release commits once.
+    private func preview(_ focus: TVSettingsDetailFocus, id: String?) {
+        guard let id else { previewStyle(nil); return }
+        var style = viewModel.subtitleAppearance
+        switch focus {
+        case .subtitleFontSize:
+            guard let size = SubtitleFontSizePreset(rawValue: id) else { return }
+            style.fontSize = size
+        case .subtitleFontFamily:
+            guard let family = SubtitleFontFamilyPreset(rawValue: id) else { return }
+            style.fontFamily = family
+        case .subtitleBackgroundStyle:
+            guard let background = SubtitleBackgroundStylePreset(rawValue: id) else { return }
+            style.backgroundStyle = background
+            if background == .box && style.backgroundOpacity == 0 {
+                style.backgroundOpacity = SubtitleAppearance.default.backgroundOpacity
+            }
+        case .subtitlePosition:
+            guard let position = SubtitlePositionPreset(rawValue: id) else { return }
+            style.position = position
+        default: return
+        }
+        previewStyle(style)
     }
 
     private var backgroundStyleBinding: Binding<String> {
@@ -410,34 +397,18 @@ struct TVSubtitleSettingsPane: View {
                 if style == .box && next.backgroundOpacity == 0 {
                     next.backgroundOpacity = SubtitleAppearance.default.backgroundOpacity
                 }
-                Task { await viewModel.setSubtitleAppearance(next) }
+                PlayerSettings.shared.stageSubtitleAppearance(next)
             }
         )
     }
 
-    private var textOpacityBinding: Binding<String> {
+    private func opacityBinding(_ keyPath: WritableKeyPath<SubtitleAppearance, Int>) -> Binding<Int> {
         Binding(
-            get: { String(viewModel.subtitleAppearance.textOpacity) },
-            set: { value in
-                guard let opacity = Int(value) else { return }
+            get: { viewModel.subtitleAppearance[keyPath: keyPath] },
+            set: { opacity in
                 var next = viewModel.subtitleAppearance
-                next.textOpacity = opacity
-                Task { await viewModel.setSubtitleAppearance(next) }
-            }
-        )
-    }
-
-    private var backgroundOpacityBinding: Binding<String> {
-        Binding(
-            get: { String(viewModel.subtitleAppearance.backgroundOpacity) },
-            set: { value in
-                guard let opacity = Int(value) else { return }
-                var next = viewModel.subtitleAppearance
-                next.backgroundOpacity = opacity
-                if opacity > 0 {
-                    next.backgroundStyle = .box
-                }
-                Task { await viewModel.setSubtitleAppearance(next) }
+                next[keyPath: keyPath] = opacity
+                PlayerSettings.shared.stageSubtitleAppearance(next)
             }
         )
     }
@@ -452,7 +423,7 @@ struct TVSubtitleSettingsPane: View {
                 if next.backgroundOpacity == 0 {
                     next.backgroundOpacity = SubtitleAppearance.default.backgroundOpacity
                 }
-                Task { await viewModel.setSubtitleAppearance(next) }
+                PlayerSettings.shared.stageSubtitleAppearance(next)
             }
         )
     }
@@ -463,7 +434,7 @@ struct TVSubtitleSettingsPane: View {
             set: { value in
                 var next = viewModel.subtitleAppearance
                 next[keyPath: keyPath] = value
-                Task { await viewModel.setSubtitleAppearance(next) }
+                PlayerSettings.shared.stageSubtitleAppearance(next)
             }
         )
     }
@@ -477,18 +448,19 @@ struct TVSubtitleSettingsPane: View {
                 guard let value = Value(rawValue: rawValue) else { return }
                 var next = viewModel.subtitleAppearance
                 next[keyPath: keyPath] = value
-                Task { await viewModel.setSubtitleAppearance(next) }
+                PlayerSettings.shared.stageSubtitleAppearance(next)
             }
         )
     }
 
-    private func brightnessBinding(for range: SubtitleDynamicRange) -> Binding<String> {
+    private func brightnessBinding(for range: SubtitleDynamicRange) -> Binding<Int> {
         Binding(
-            get: { String(viewModel.subtitleBrightness[range]) },
-            set: { rawValue in
-                guard let percent = Int(rawValue) else { return }
+            get: { viewModel.subtitleBrightness[range] },
+            set: { percent in
                 previewRange = range
-                viewModel.updateSubtitleBrightness { $0[range] = percent }
+                var next = viewModel.subtitleBrightness
+                next[range] = percent
+                PlayerSettings.shared.stageSubtitleBrightness(next)
             }
         )
     }
