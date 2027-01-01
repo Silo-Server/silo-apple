@@ -186,6 +186,10 @@ private final class LiveTVFocusPlace {
 #endif
 
 struct LiveTVStreamView: View {
+    #if os(iOS)
+    /// A pick goes where every other one goes, which can be a connected TV.
+    @Environment(AppRouter.self) private var router
+    #endif
     let store: LiveTVStore
     @Environment(\.locale) private var locale
     #if os(tvOS)
@@ -1477,7 +1481,11 @@ struct LiveTVStreamView: View {
         takesFocus = voiceOver
         menu = nil
         #endif
+        #if os(iOS)
+        router.watchChannel(channel, in: store)
+        #else
         stream.tune(channel, store: store)
+        #endif
         drawer = false
         revealControls()
     }

@@ -3,6 +3,37 @@ import XCTest
 @testable import Silo
 
 final class SiloControlTests: XCTestCase {
+    /// The channel can be one that the next profile does not see.
+    @MainActor func testWhatIsKnownOfAChannelGoesWithItsProfile() async throws {
+        var profile = "ada", asked: [String] = []
+        let info = SiloControlChannelInfo(read: { id in
+            asked.append("\(profile) \(id)")
+            guard profile == "ada" else { throw LiveTVFixtures.problem("not_found", status: 404) }
+            return LiveTVOnNowPage(items: [LiveTVOnNowItem(channel: LiveTVChannel(id: id, name: "News"))],
+                                   lineupRevision: "1", serverTime: Date(), timezone: "UTC")
+        }, scope: { ("server", profile) })
+        info.follow("ch-5")
+        for _ in 0..<200 where info.item == nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(info.item?.id, "ch-5")
+        profile = "pip"
+        XCTAssertNil(info.item, "gone at once")
+        info.follow("ch-5")
+        for _ in 0..<200 where asked.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(asked, ["ada ch-5", "pip ch-5"])
+        XCTAssertNil(info.item)
+    }
+
+    /// A TV that cannot say where live is does not claim to be there.
+    func testLiveIsOnlyWhatTheTVSaysIsLive() {
+        func channel(_ live: Double?) -> SiloControlChannelState {
+            SiloControlChannelState(id: "one", kind: SiloControlChannelState.Kind.live, canPause: true, seekStart: 0, livePosition: live, requestId: nil)
+        }
+        XCTAssertTrue(channel(100).isLive(at: 98, isPlaying: true))
+        XCTAssertFalse(channel(100).isLive(at: 98, isPlaying: false))
+        XCTAssertFalse(channel(100).isLive(at: 60, isPlaying: true))
+        XCTAssertFalse(channel(nil).isLive(at: 60, isPlaying: true))
+    }
+
     func testGenericAppleTVUsesBonjourNameAndTracksRenames() throws {
         let type = SiloControlProtocol.serviceType
         func target(_ instance: String) throws -> SiloControlTarget {

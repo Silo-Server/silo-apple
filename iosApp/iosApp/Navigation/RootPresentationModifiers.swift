@@ -21,13 +21,11 @@ struct RemotePlaybackRoutingModifier: ViewModifier {
                     await siloControl.launchOnEngagedTV(request, replaceConsent: replaceConsent)
                 }
                 router.remoteChannels = AppRouter.RemoteChannels(
-                    isOffered: { [siloControl] in siloControl.takesChannels },
+                    isEngaged: { [siloControl] in siloControl.remotePlaybackEngaged && siloControl.takesChannels != false },
+                    isSupported: { [siloControl] in await siloControl.channelSupport() },
                     isOnChannel: { [siloControl] in siloControl.state?.channel != nil },
                     play: { [siloControl] channel, consent in
-                        let isTaken = await siloControl.launchOnEngagedTV(.channel(channel), replaceConsent: consent)
-                        // One that played here goes to the TV.
-                        if isTaken { LiveTVStore.shared.stream.stop() }
-                        return isTaken
+                        await siloControl.launchOnEngagedTV(.channel(channel), replaceConsent: consent)
                     }
                 )
                 router.reportEngagedTVLeft = { [siloControl] in siloControl.reportEngagedTVLeft() }

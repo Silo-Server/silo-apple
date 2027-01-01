@@ -462,7 +462,7 @@ struct RemoteNowPlayingContent: View {
     /// The channel on the TV. Nil while another is on its way.
     private var channel: SiloControlChannelState? { pendingLaunch == nil ? state?.channel : nil }
     private var isOnChannel: Bool { channel != nil || pendingLaunch?.channel != nil }
-    private var canSeek: Bool { channel.map { $0.seekStart != nil && $0.livePosition != nil } ?? true }
+    private var canSeek: Bool { channel?.canSeek ?? true }
 
     private var duration: Double {
         state?.duration ?? 0
@@ -1227,7 +1227,7 @@ struct RemoteNowPlayingContent: View {
 }
 
 /// A channel's time line: from the earliest moment it still has to live, which
-/// moves on. Without one it only says whether the TV is live.
+/// moves on. Without one there is only the way to live.
 private struct RemoteChannelTimeline: View {
     let channel: SiloControlChannelState
     let clock: RemotePlaybackClock
@@ -1239,8 +1239,8 @@ private struct RemoteChannelTimeline: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 0.25, paused: !clock.isPlaying())) { context in
             let position = channel.clamped(preview ?? clock.displayTime(asOf: context.date))
-            let behind = max(0, (channel.livePosition ?? position) - position)
-            let isLive = clock.isPlaying(asOf: context.date) && behind <= channel.liveTolerance
+            let behind = channel.behind(at: position)
+            let isLive = channel.isLive(at: position, isPlaying: clock.isPlaying(asOf: context.date))
             VStack(spacing: 8) {
                 if let start = channel.seekStart, let live = channel.livePosition {
                     Slider(
@@ -1251,10 +1251,10 @@ private struct RemoteChannelTimeline: View {
                     )
                     .tint(Color.siloOnSurface)
                     .accessibilityLabel(Text(.playerProgressPosition))
-                    .accessibilityValue(isLive ? Text(.tvPlayerLive) : Text(.tvLiveAtPosition(spoken(behind))))
+                    .accessibilityValue(isLive ? Text(.tvPlayerLive) : Text(.tvLiveAtPosition(spoken(behind ?? 0))))
                 }
                 HStack {
-                    if !isLive, channel.seekStart != nil {
+                    if !isLive, channel.seekStart != nil, let behind {
                         Text(verbatim: "-" + PlayerTimeFormatter.formatHMS(behind)).monospacedDigit()
                     }
                     Spacer()
@@ -1299,10 +1299,20 @@ extension SiloControlPlaybackState {
 }
 
 extension SiloControlChannelState {
+    var canSeek: Bool { seekStart != nil && livePosition != nil }
+
     /// How far behind live still counts as live. A scheduled channel's file
     /// starts some seconds late by itself.
     var liveTolerance: Double {
         kind == Kind.scheduled ? LiveChannelSeek.behindLiveSeconds : LiveTVRewind.behindLive
+    }
+
+    /// Nil while the TV does not say where live is.
+    func behind(at position: Double) -> Double? { livePosition.map { max(0, $0 - position) } }
+
+    /// Not known is not live. "Go to live" is offered then, and always works.
+    func isLive(at position: Double, isPlaying: Bool) -> Bool {
+        isPlaying && behind(at: position).map { $0 <= liveTolerance } == true
     }
 
     func clamped(_ seconds: Double) -> Double {

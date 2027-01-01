@@ -117,6 +117,9 @@ final class SiloControlHandshake {
         changes.notify()
     }
 
+    /// The TV's hello is here, and with it what the TV can do.
+    var hasHello: Bool { receivedHello }
+
     /// Whether the TV's hello listed `feature`. False until the hello arrives.
     func tvSupports(_ feature: String) -> Bool {
         tvFeatures.contains(feature)

@@ -165,16 +165,22 @@ final class RemotePlaybackRoutingTests: XCTestCase {
     func testAChannelGoesToATVThatPlaysChannels() async {
         let router = AppRouter(), store = LiveTVStore.shared
         defer { store.stream.reset() }
-        var isOffered = true, isOnChannel = false
+        var isEngaged = true, isOnChannel = false, takes = true, support: Bool? = true, left = 0
         var sent: [(id: String, consent: SiloControlReplaceConsent?)] = []
-        router.remoteChannels = .init(isOffered: { isOffered }, isOnChannel: { isOnChannel }, play: { channel, consent in
-            sent.append((channel.id, consent))
-            return true
-        })
+        router.remoteChannels = .init(
+            isEngaged: { isEngaged }, isSupported: { support }, isOnChannel: { isOnChannel },
+            play: { channel, consent in
+                guard takes else { return false }
+                sent.append((channel.id, consent))
+                return true
+            }
+        )
+        router.reportEngagedTVLeft = { left += 1 }
         router.remotePlaybackInterceptor = { _, _ in true }
         router.remotePlaybackCurrentTitle = { (title: "Oak Street", contentId: "oak", targetName: "Living Room") }
 
         router.watchChannel(LiveTVChannel(id: "one", name: "One"), in: store)
+        await expectEventually("asks") { router.pendingReplaceRemotePlayback != nil }
         XCTAssertEqual(router.pendingReplaceRemotePlayback?.currentTitle, "Oak Street")
         XCTAssertTrue(sent.isEmpty)
         router.confirmReplaceRemotePlayback()
@@ -190,12 +196,29 @@ final class RemotePlaybackRoutingTests: XCTestCase {
         router.presentPlayer(contentId: "maple")
         XCTAssertEqual(router.pendingReplaceRemotePlayback?.currentContentId, "one")
 
-        // An older TV, or none.
-        isOffered = false
         router.pendingReplaceRemotePlayback = nil
+
+        // The TV is gone by the time the channel goes there. Nobody asked for
+        // it on this phone.
+        takes = false
         router.watchChannel(LiveTVChannel(id: "three", name: "Three"), in: store)
-        XCTAssertEqual(store.stream.channel?.id, "three")
+        await expectEventually("says so") { left == 1 }
+        support = nil
+        await expectEventually("decided") { !router.isRoutingRemotePlayback }
+        router.watchChannel(LiveTVChannel(id: "three", name: "Three"), in: store)
+        await expectEventually("decided") { !router.isRoutingRemotePlayback }
+        XCTAssertNil(store.stream.channel)
+
+        // An older TV says what it can do a moment after it connects.
+        support = false
+        router.watchChannel(LiveTVChannel(id: "three", name: "Three"), in: store)
+        XCTAssertNil(store.stream.channel)
+        await expectEventually("plays here") { store.stream.channel?.id == "three" }
+        isEngaged = false
+        router.watchChannel(LiveTVChannel(id: "four", name: "Four"), in: store)
+        XCTAssertEqual(store.stream.channel?.id, "four")
         XCTAssertEqual(sent.count, 2)
+        XCTAssertEqual(left, 1)
     }
 
     func testIdleTVDoesNotAsk() async {
