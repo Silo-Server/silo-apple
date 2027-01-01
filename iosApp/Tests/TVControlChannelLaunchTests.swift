@@ -82,6 +82,8 @@ final class TVControlChannelLaunchTests: XCTestCase {
         var errors: [String] { received.compactMap { if case .error(let error) = $0 { error.code } else { nil } } }
         var cancels: [SiloControlHandoffCancel] { received.compactMap { if case .handoffCancel(let cancel) = $0 { cancel } else { nil } } }
         var readies: [String] { received.compactMap { if case .handoffReady(let ready) = $0 { ready.requestId } else { nil } } }
+        /// What lets it go on with a login it lent, on a new connection.
+        var resumeToken: String? { received.reversed().lazy.compactMap { if case .handoffReady(let ready) = $0 { ready.resumeToken } else { nil } }.first }
         /// The launches that a state has reported as playing.
         var started: [String] {
             received.compactMap {
@@ -98,9 +100,10 @@ final class TVControlChannelLaunchTests: XCTestCase {
         return phone
     }
 
-    private func offer(_ phone: Phone, _ id: String, profile: String = "ada") {
+    private func offer(_ phone: Phone, _ id: String, profile: String = "ada", resumeToken: String? = nil) {
         phone.session.enqueue(.handoffOffer(SiloControlHandoffOffer(
-            requestId: id, serverId: serverId, serverURL: serverURL, serverName: nil, profileId: profile, profileName: nil)))
+            requestId: id, serverId: serverId, serverURL: serverURL, serverName: nil, profileId: profile, profileName: nil,
+            resumeToken: resumeToken)))
     }
 
     /// Lends `profile` to the TV. The server approves it at once.
@@ -117,6 +120,15 @@ final class TVControlChannelLaunchTests: XCTestCase {
         offer(phone, "offer-\(channel)")
         try await waitUntil("ready for \(channel)") { phone.readies.contains("offer-\(channel)") }
         phone.session.enqueue(.launchChannel(SiloControlChannelLaunch(serverId: serverId, channelId: channel, requestId: "launch-\(channel)")))
+    }
+
+    private var identity: RemotePlaybackIdentityManager.ActiveIdentity? { RemotePlaybackIdentityManager.shared.activeIdentity }
+
+    /// The server approves every handoff to `profile`.
+    private func approveHandoffs(to profile: String) {
+        HandoffServer.profile = profile
+        URLProtocol.registerClass(HandoffServer.self)
+        addTeardownBlock { URLProtocol.unregisterClass(HandoffServer.self) }
     }
 
     private func waitUntil(_ what: String, _ ready: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
@@ -298,29 +310,32 @@ final class TVControlChannelLaunchTests: XCTestCase {
 
     /// A login lent for a launch that never opened a channel ends with it.
     func testABorrowedLoginEndsWithALaunchThatOpenedNothing() async throws {
-        HandoffServer.profile = "bruno"
-        URLProtocol.registerClass(HandoffServer.self)
-        defer { URLProtocol.unregisterClass(HandoffServer.self) }
-        let identities = RemotePlaybackIdentityManager.shared
-        for ending in ["the phone leaves", "the viewer picks a channel"] {
+        approveHandoffs(to: "bruno")
+        for ending in ["the receiver stops", "the phone left and the channel is gone", "the viewer picks a channel"] {
             var finding: CheckedContinuation<Void, Never>?
-            install(find: { _ in await withCheckedContinuation { finding = $0 } })
+            install(missing: ["gone"], find: { _ in await withCheckedContinuation { finding = $0 } })
             let phone = try await self.phone("phone")
             try await lend("bruno", "lend", from: phone)
-            XCTAssertEqual(identities.activeIdentity?.profileId, "bruno")
-            phone.session.enqueue(.launchChannel(.init(serverId: serverId, channelId: "one", requestId: "launch-one")))
+            XCTAssertEqual(identity?.profileId, "bruno")
+            phone.session.enqueue(.launchChannel(.init(serverId: serverId, channelId: "gone", requestId: "launch-gone")))
             try await waitUntil("looks") { finding != nil }
-            if ending == "the phone leaves" {
-                await phone.session.close()
-            } else {
+            if ending == "the receiver stops" {
+                receiver.stop()
+            } else if ending == "the viewer picks a channel" {
                 stream.tune(LiveTVFixtures.liveChannel("mine"), store: receiver.channels)
                 finding?.resume()
                 finding = nil
                 try await waitUntil("says so") { phone.cancels.map(\.requestId) == ["lend"] }
-                XCTAssertNotNil(identities.activeIdentity, "The viewer's channel plays under it")
+                XCTAssertNotNil(identity, "The viewer's channel plays under it")
                 stream.stop()
+            } else {
+                await phone.session.close()
+                try await Task.sleep(for: .milliseconds(300))
+                XCTAssertNotNil(identity, "It goes on without the phone")
+                finding?.resume()
+                finding = nil
             }
-            try await waitUntil("given back: \(ending)") { identities.activeIdentity == nil }
+            try await waitUntil("given back: \(ending)") { identity == nil }
             XCTAssertNil(stream.channel)
             finding?.resume()
             await phone.session.close()
@@ -343,26 +358,91 @@ final class TVControlChannelLaunchTests: XCTestCase {
         try await waitUntil("plays") { phone.started.contains("launch-one") }
     }
 
-    /// Both while it is looked up, and while it opens.
-    func testALaunchEndsWithItsPhoneAndWhatPlayedGoesOn() async throws {
+    /// From `launch_channel` on it belongs to the TV, like a title: while it is
+    /// looked up and while it opens. The phone goes on with it when it is back.
+    func testALaunchGoesOnWithoutItsPhone() async throws {
+        approveHandoffs(to: "bruno")
         var finding: CheckedContinuation<Void, Never>?
         install(find: { id in if id == "slow" { await withCheckedContinuation { finding = $0 } } })
         let phone = try await self.phone("phone")
-        try await play("one", from: phone)
-        let first = try XCTUnwrap(stream.viewing)
-        try await launch("slow", from: phone)
+        try await lend("bruno", "lend", from: phone)
+        let lent = try XCTUnwrap(identity)
+        phone.session.enqueue(.launchChannel(.init(serverId: serverId, channelId: "slow", requestId: "launch-slow")))
         try await waitUntil("looks") { finding != nil }
         await phone.session.close()
         try await Task.sleep(for: .milliseconds(300))
+        XCTAssertNotNil(receiver.standbyState?.preparing, "The TV still says what it opens")
         finding?.resume()
-        try await Task.sleep(for: .milliseconds(300))
-        XCTAssertEqual(stream.viewing, first)
+        finding = nil
+        try await waitUntil("opens") { self.stream.isOpen }
 
-        let again = try await self.phone("phone")
-        try await launch("two", from: again)
-        try await waitUntil("opens") { self.stream.viewing?.channelID == "two" }
+        let again = try await self.phone("phone"), other = try await self.phone("other")
+        XCTAssertEqual(stream.channel?.id, "slow")
+        offer(other, "offer-other", profile: "bruno")
+        try await waitUntil("refused") { other.cancels.map(\.reason) == ["launch_pending"] }
+        offer(again, "offer-two", profile: "bruno", resumeToken: phone.resumeToken)
+        try await waitUntil("ready") { again.readies == ["offer-two"] }
+        again.session.enqueue(.launchChannel(.init(serverId: serverId, channelId: "two", requestId: "launch-two")))
+        try await waitUntil("replaced") { self.stream.viewing?.requestID == "launch-two" }
         await again.session.close()
+        clock.advance(by: LiveTVStreamController.settle)
+        try await waitUntil("opens") { self.stream.isOpen && self.stream.channel?.id == "two" }
+        picture.show()
+        stream.coverAppeared()
+
+        let last = try await self.phone("phone")
+        try await waitUntil("learns what came of it") { last.started.contains("launch-two") }
+        XCTAssertEqual(again.errors + again.cancels.map(\.reason) + last.errors, [])
+        XCTAssertEqual(identity, lent)
+        stream.stop()
+        try await waitUntil("given back") { identity == nil }
+    }
+
+    /// Nobody is there to be told, and what played before is on again.
+    func testALaunchWithoutItsPhoneGoesBackWhenItFails() async throws {
+        install(silent: ["silent"])
+        let phone = try await self.phone("phone")
+        try await play("one", from: phone)
+        let first = try XCTUnwrap(stream.viewing)
+        try await launch("silent", from: phone)
+        try await waitUntil("tries") { self.stream.viewing?.channelID == "silent" }
+        await phone.session.close()
+        let again = try await self.phone("phone")
+        XCTAssertEqual(stream.channel?.id, "silent")
+        clock.advance(by: LiveTVStreamController.settle)
         try await waitUntil("back at the first") { self.stream.viewing == first }
+        XCTAssertEqual(again.errors, [])
+        XCTAssertEqual(again.cancels.count, 0)
+    }
+
+    /// From "Ready for…", while the channel is looked up and while it opens.
+    func testBackEndsALaunchAndKeepsThePhone() async throws {
+        var finding: CheckedContinuation<Void, Never>?
+        install(find: { id in if id == "slow" { await withCheckedContinuation { finding = $0 } } })
+        let phone = try await self.phone("phone")
+        XCTAssertFalse(receiver.isOpeningChannel, "Back is the shell's")
+        for channel in ["slow", "one"] {
+            let sofar = phone.cancels.count
+            try await launch(channel, from: phone)
+            try await waitUntil("on its way") { channel == "slow" ? finding != nil : self.stream.viewing?.channelID == channel }
+            XCTAssertNotNil(receiver.standbyState?.preparing)
+            XCTAssertTrue(receiver.isOpeningChannel)
+            receiver.cancelOpeningChannel()
+            XCTAssertFalse(receiver.isOpeningChannel)
+            try await waitUntil("says so") { phone.cancels.count == sofar + 1 }
+            XCTAssertEqual(phone.cancels.last?.requestId, "offer-\(channel)")
+            XCTAssertEqual(phone.cancels.last?.reason, SiloControlHandoffCancelReason.controllerCancelled)
+            finding?.resume()
+            finding = nil
+            clock.advance(by: LiveTVStreamController.settle)
+            try await Task.sleep(for: .milliseconds(200))
+            XCTAssertNil(stream.channel, "Nothing starts later")
+            let ready = try XCTUnwrap(receiver.standbyState)
+            XCTAssertNil(ready.preparing)
+            XCTAssertEqual(ready.controllerName, "phone")
+        }
+        XCTAssertEqual(phone.errors, [])
+        try await play("two", from: phone)
     }
 
     /// Without a borrowed login nothing else would tell the two apart.
