@@ -20,15 +20,27 @@ struct RemotePlaybackRoutingModifier: ViewModifier {
                 router.remotePlaybackInterceptor = { [siloControl] request, replaceConsent in
                     await siloControl.launchOnEngagedTV(request, replaceConsent: replaceConsent)
                 }
+                router.remoteChannels = AppRouter.RemoteChannels(
+                    isOffered: { [siloControl] in siloControl.takesChannels },
+                    isOnChannel: { [siloControl] in siloControl.state?.channel != nil },
+                    play: { [siloControl] channel, consent in
+                        let isTaken = await siloControl.launchOnEngagedTV(.channel(channel), replaceConsent: consent)
+                        // One that played here goes to the TV.
+                        if isTaken { LiveTVStore.shared.stream.stop() }
+                        return isTaken
+                    }
+                )
                 router.reportEngagedTVLeft = { [siloControl] in siloControl.reportEngagedTVLeft() }
                 router.isRemotePlaybackEngaged = { [siloControl] in siloControl.remotePlaybackEngaged }
                 router.remotePlaybackCurrentTitle = { [siloControl] in
                     guard siloControl.remotePlaybackEngaged,
-                          let state = siloControl.state,
-                          let contentId = state.contentId, !contentId.isEmpty else { return nil }
+                          let state = siloControl.state, !state.isIdle else { return nil }
                     return (
-                        title: state.title,
-                        contentId: contentId,
+                        // A channel by its name: its program can be the title
+                        // the viewer just picked.
+                        title: state.channel == nil ? state.title : state.subtitle ?? state.title,
+                        // What the TV names when it asks for consent.
+                        contentId: state.channel?.id ?? state.contentId,
                         targetName: siloControl.engagedTargetName
                             ?? AppLanguage.string(.shellRemotePlaybackFallbackTarget)
                     )

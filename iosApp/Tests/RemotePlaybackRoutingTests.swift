@@ -160,6 +160,44 @@ final class RemotePlaybackRoutingTests: XCTestCase {
         XCTAssertEqual(consents, [nil])
     }
 
+    /// A title and a channel replace each other only when the user agrees. From
+    /// one channel to another nobody is asked.
+    func testAChannelGoesToATVThatPlaysChannels() async {
+        let router = AppRouter(), store = LiveTVStore.shared
+        defer { store.stream.reset() }
+        var isOffered = true, isOnChannel = false
+        var sent: [(id: String, consent: SiloControlReplaceConsent?)] = []
+        router.remoteChannels = .init(isOffered: { isOffered }, isOnChannel: { isOnChannel }, play: { channel, consent in
+            sent.append((channel.id, consent))
+            return true
+        })
+        router.remotePlaybackInterceptor = { _, _ in true }
+        router.remotePlaybackCurrentTitle = { (title: "Oak Street", contentId: "oak", targetName: "Living Room") }
+
+        router.watchChannel(LiveTVChannel(id: "one", name: "One"), in: store)
+        XCTAssertEqual(router.pendingReplaceRemotePlayback?.currentTitle, "Oak Street")
+        XCTAssertTrue(sent.isEmpty)
+        router.confirmReplaceRemotePlayback()
+        await expectEventually("sent after confirmation") { sent.count == 1 }
+        XCTAssertEqual(sent.last?.consent, SiloControlReplaceConsent(contentId: "oak"))
+
+        isOnChannel = true
+        router.remotePlaybackCurrentTitle = { (title: "News", contentId: "one", targetName: "Living Room") }
+        router.watchChannel(LiveTVChannel(id: "two", name: "Two"), in: store)
+        XCTAssertNil(router.pendingReplaceRemotePlayback)
+        await expectEventually("sent without a prompt") { sent.last?.id == "two" }
+        XCTAssertNil(store.stream.channel, "Nothing plays here")
+        router.presentPlayer(contentId: "maple")
+        XCTAssertEqual(router.pendingReplaceRemotePlayback?.currentContentId, "one")
+
+        // An older TV, or none.
+        isOffered = false
+        router.pendingReplaceRemotePlayback = nil
+        router.watchChannel(LiveTVChannel(id: "three", name: "Three"), in: store)
+        XCTAssertEqual(store.stream.channel?.id, "three")
+        XCTAssertEqual(sent.count, 2)
+    }
+
     func testIdleTVDoesNotAsk() async {
         let router = AppRouter()
         var sent: [String] = []

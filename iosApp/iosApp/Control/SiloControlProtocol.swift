@@ -51,7 +51,7 @@ enum SiloControlFeature {
     static let liveTV = "live_tv_v1"
 
     static let receiverFeatures = [multiController, closeReason, resumeToken, replaceConfirmation, presence, handoffApproved, contextActions, commandReceipt, liveTV]
-    static let phoneFeatures = [closeReason, resumeToken, replaceConfirmation, handoffApproved, contextActions, commandReceipt]
+    static let phoneFeatures = [closeReason, resumeToken, replaceConfirmation, handoffApproved, contextActions, commandReceipt, liveTV]
 }
 
 /// Why a peer closed the session. Sent only to peers that list
@@ -350,6 +350,9 @@ struct SiloControlPlaybackState: Codable, Equatable, Sendable {
     /// Present for as long as a channel is on, also while it loads, between
     /// two programs and during an error.
     var channel: SiloControlChannelState? = nil
+
+    /// Nothing is on. A channel can be on without a library item.
+    var isIdle: Bool { channel == nil && (contentId ?? "").isEmpty }
 
     func allowsSpeedChanges(receiverSupportsSpeed: Bool) -> Bool {
         receiverSupportsSpeed && contentId != nil && supportsPlaybackSpeed != false

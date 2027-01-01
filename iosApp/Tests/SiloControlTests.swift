@@ -312,7 +312,7 @@ final class SiloControlPhoneMultiControllerTests: XCTestCase {
 
     func testReplacePromptNamesWhoIsWatchingWhat() {
         let pending = SiloControlPendingReplace(
-            request: Self.request,
+            play: .title(Self.request),
             nowPlaying: SiloControlNowPlayingSummary(
                 contentId: "e1", title: "Pilot", subtitle: "Severance · S1E1",
                 profileName: "Alex", controllerName: nil
@@ -325,7 +325,7 @@ final class SiloControlPhoneMultiControllerTests: XCTestCase {
 
     func testReplacePromptFallsBackToTheTVsWording() {
         let pending = SiloControlPendingReplace(
-            request: Self.request, nowPlaying: nil, tvName: "Living Room",
+            play: .title(Self.request), nowPlaying: nil, tvName: "Living Room",
             fallbackMessage: "Someone is watching a title on this TV."
         )
         XCTAssertEqual(pending.message, "Someone is watching a title on this TV.")

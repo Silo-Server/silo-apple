@@ -723,7 +723,7 @@ final class AppRouter {
     /// so the root view asks before the request goes to the TV.
     struct ReplaceRemotePlaybackChoice: Identifiable, Equatable {
         let id = UUID()
-        let request: SiloControlPlaybackRequest
+        let play: SiloControlPlay
         let currentTitle: String
         let currentContentId: String?
         let targetName: String
@@ -738,7 +738,41 @@ final class AppRouter {
     func confirmReplaceRemotePlayback() {
         guard let choice = pendingReplaceRemotePlayback else { return }
         pendingReplaceRemotePlayback = nil
-        sendToChosenTV(choice.request, SiloControlReplaceConsent(contentId: choice.currentContentId))
+        let consent = SiloControlReplaceConsent(contentId: choice.currentContentId)
+        switch choice.play {
+        case .title(let request): sendToChosenTV(request, consent)
+        case .channel(let channel):
+            Task { if await remoteChannels?.play(channel, consent) != true { reportEngagedTVLeft?() } }
+        }
+    }
+
+    /// Live TV on the engaged TV. Installed by the root view with the interceptor.
+    struct RemoteChannels {
+        /// A TV is engaged, and it plays channels.
+        let isOffered: () -> Bool
+        /// It is on one. A change of channel replaces nothing that asks.
+        let isOnChannel: () -> Bool
+        /// As `remotePlaybackInterceptor`.
+        let play: (_ channel: LiveTVChannel, _ replaceConsent: SiloControlReplaceConsent?) async -> Bool
+    }
+    var remoteChannels: RemoteChannels?
+
+    /// True when the engaged TV takes `channel`, or the user is asked first.
+    private func sendsToTV(_ channel: LiveTVChannel, in store: LiveTVStore) -> Bool {
+        guard let remoteChannels, remoteChannels.isOffered() else { return false }
+        guard !isRoutingRemotePlayback else { return true }
+        if !remoteChannels.isOnChannel(), let now = remotePlaybackCurrentTitle?() {
+            pendingReplaceRemotePlayback = ReplaceRemotePlaybackChoice(
+                play: .channel(channel), currentTitle: now.title, currentContentId: now.contentId, targetName: now.targetName
+            )
+            return true
+        }
+        isRoutingRemotePlayback = true
+        Task {
+            defer { isRoutingRemotePlayback = false }
+            if await !remoteChannels.play(channel, nil) { store.stream.tune(channel, store: store) }
+        }
+        return true
     }
 
     /// The TV can leave while the user is asked. They chose it, so the play
@@ -902,7 +936,7 @@ final class AppRouter {
             if let now = remotePlaybackCurrentTitle?(),
                now.contentId != contentId {
                 pendingReplaceRemotePlayback = ReplaceRemotePlaybackChoice(
-                    request: request,
+                    play: .title(request),
                     currentTitle: now.title,
                     currentContentId: now.contentId,
                     targetName: now.targetName
@@ -929,6 +963,9 @@ final class AppRouter {
         if needsPartyDeparture({ router in
             router.watchChannel(channel, in: store)
         }) { return }
+        #if os(iOS)
+        if sendsToTV(channel, in: store) { return }
+        #endif
         #if os(iOS) || os(tvOS)
         // Keep a single player when the viewer switches between
         // a scheduled library channel and a live stream.

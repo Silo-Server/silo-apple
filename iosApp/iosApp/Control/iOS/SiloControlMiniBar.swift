@@ -29,11 +29,22 @@ struct SiloControlMiniBar: View {
         guard !controller.isReconnecting else { return false }
         if controller.pendingLaunch != nil { return true }
         guard let state = controller.state, controller.hasRemotePlayback else { return false }
-        return state.isLoading && !state.isPlaying && state.duration <= 0
+        return state.isStarting
     }
 
     private var displayedContentId: String? {
-        controller.pendingLaunch?.contentId ?? controller.state?.contentId
+        if let pending = controller.pendingLaunch { return pending.contentId }
+        return controller.state.flatMap { $0.channel == nil ? $0.contentId : nil }
+    }
+
+    /// The channel on the TV, as far as this phone's profile can see it.
+    private var displayedChannel: LiveTVChannel? {
+        controller.pendingLaunch.map(\.channel) ?? controller.channelInfo.item?.channel
+    }
+
+    private var channelTileSize: CGFloat {
+        if isInline { return 28 }
+        return style == .accessory ? 36 : 44
     }
 
     private var displayedTilePosterSlot: SiloControlArtworkSlot? {
@@ -57,7 +68,11 @@ struct SiloControlMiniBar: View {
     var body: some View {
         Button { controller.showRemoteControl() } label: {
             HStack(spacing: 12) {
-                NowPlayingPosterThumb(slot: displayedTilePosterSlot, style: style)
+                if let displayedChannel {
+                    LiveTVChannelTile(channel: displayedChannel, size: channelTileSize)
+                } else {
+                    NowPlayingPosterThumb(slot: displayedTilePosterSlot, style: style)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Group {
                         if controller.isReconnecting {
@@ -118,7 +133,7 @@ struct SiloControlMiniBar: View {
                         trackColor: Color.siloPrimary.opacity(0.22)
                     )
                     .frame(width: 32, height: 32)
-                } else if isPlayingTitle {
+                } else if isPlayingTitle, controller.state?.channel?.canPause != false {
                     Button {
                         controller.togglePlayPauseOptimistic()
                     } label: {

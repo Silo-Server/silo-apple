@@ -262,6 +262,48 @@ final class SiloControlFollowTests: XCTestCase {
         client.disconnect()
     }
 
+    /// The launch on its way ends with the state that repeats its request,
+    /// not with one of the channel before it.
+    func testAChannelIsLaunchedAndMatchedByItsRequest() async throws {
+        let client = SiloControlClient()
+        defer { client.disconnect() }
+        let tv = try await FakeTV.start("tv", serverId: serverId, signIn: .isSignedIn) { tv, session in
+            session.enqueue(tv.state(nil))
+        }
+        let connected = await client.connect(to: tv.target)
+        XCTAssertTrue(connected)
+        try await waitUntil("idle") { client.state != nil }
+        XCTAssertTrue(client.takesChannels)
+        XCTAssertFalse(client.hasRemotePlayback)
+
+        await client.launchOnEngagedTV(.channel(LiveTVChannel(id: "ch-5", number: "5", name: "News")))
+        try await waitUntil("the launch") { tv.channelLaunches.count == 1 }
+        let launch = try XCTUnwrap(tv.channelLaunches.first)
+        XCTAssertEqual(launch.channelId, "ch-5")
+        XCTAssertEqual(tv.offers.last?.title, "5 News")
+        XCTAssertEqual(client.pendingLaunch?.title, "News")
+
+        tv.send(tv.channelState("before", requestId: nil))
+        tv.send(tv.channelState("ch-5", requestId: launch.requestId, isLoading: true))
+        try await waitUntil("it loads") { client.pendingLaunch?.hasSeenTargetLoading == true }
+        tv.send(tv.channelState("ch-5", requestId: launch.requestId))
+        try await waitUntil("it plays") { client.pendingLaunch == nil }
+        XCTAssertNil(client.state?.contentId)
+        XCTAssertTrue(client.hasRemotePlayback, "A channel without a library item is not idle")
+
+        await client.launchOnEngagedTV(.channel(LiveTVChannel(id: "ch-6", name: "Full")))
+        XCTAssertNotNil(client.pendingLaunch)
+        tv.send(.error(SiloControlErrorMessage(code: "stream_limit", message: "English")))
+        try await waitUntil("it is refused") { client.pendingLaunch == nil }
+        XCTAssertEqual(client.errorMessage, AppLanguage.string(.tvLiveRefusedLimitTitle))
+
+        await client.launchOnEngagedTV(.channel(LiveTVChannel(id: "ch-7", name: "Back")))
+        XCTAssertNotNil(client.pendingLaunch)
+        tv.send(.handoffCancel(SiloControlHandoffCancel(
+            requestId: try XCTUnwrap(tv.offers.last?.requestId), reason: "launch_timeout", message: nil)))
+        try await waitUntil("the TV went back") { client.pendingLaunch == nil }
+    }
+
     private let request = SiloControlPlaybackRequest(
         contentId: "title", fileId: nil, audioTrackIndex: nil, subtitleTrackIndex: nil,
         startFromBeginning: true, resumePosition: nil)
@@ -341,6 +383,23 @@ private final class FakeTV {
         received.compactMap { if case .handoffOffer(let offer) = $0 { offer } else { nil } }
     }
 
+    var channelLaunches: [SiloControlChannelLaunch] {
+        received.compactMap { if case .launchChannel(let launch) = $0 { launch } else { nil } }
+    }
+
+    func send(_ message: SiloControlMessage) {
+        for session in sessions { session.enqueue(message) }
+    }
+
+    func channelState(_ id: String, requestId: String?, isLoading: Bool = false) -> SiloControlMessage {
+        guard case .state(var state) = state("viewing-\(id)") else { preconditionFailure() }
+        state.contentId = nil
+        state.isPlaying = !isLoading
+        state.isLoading = isLoading
+        state.channel = SiloControlChannelState(id: id, kind: SiloControlChannelState.Kind.live, canPause: true, requestId: requestId)
+        return .state(state)
+    }
+
     private init(id: String, serverId: String, listener: NWListener, port: NWEndpoint.Port, signIn: SignIn?,
                  answer: @escaping Answer) {
         self.id = id
@@ -411,7 +470,7 @@ private final class FakeTV {
                 role: .tv, deviceName: id, deviceId: id, serverId: target.serverId, serverName: nil,
                 supportedVersions: SiloControlProtocol.supportedVersions,
                 features: [SiloControlFeature.multiController, SiloControlFeature.presence, SiloControlFeature.handoffApproved,
-                           SiloControlFeature.resumeToken])))
+                           SiloControlFeature.resumeToken, SiloControlFeature.liveTV])))
             do {
                 for try await message in inbound {
                     received.append(message)

@@ -119,14 +119,21 @@ struct SiloControlRemoteView: View {
     private func showRooms() { SiloRemotePickerPresenter.present(session: controller.state?.sessionId) }
     @State private var volumeButtons = RemoteHardwareVolumeInterceptor()
 
+    /// The library title whose artwork shows. A channel has its own, by channel.
     private var displayedContentId: String? {
-        controller.pendingLaunch?.contentId ?? controller.state?.contentId
+        if let pending = controller.pendingLaunch { return pending.contentId }
+        return controller.state.flatMap { $0.channel == nil ? $0.contentId : nil }
+    }
+
+    private var isOnChannel: Bool {
+        if let pending = controller.pendingLaunch { return pending.channel != nil }
+        return controller.state?.channel != nil
     }
 
     private var isTransitioningPlayback: Bool {
         if controller.pendingLaunch != nil { return true }
         guard let state = controller.state else { return false }
-        return state.isLoading && !state.isPlaying && state.duration <= 0
+        return state.isStarting
     }
 
     private var artworkMatchesDisplayedContent: Bool {
@@ -135,7 +142,8 @@ struct SiloControlRemoteView: View {
     }
 
     private var remoteArtworkSelection: SiloControlRemoteArtworkSelection {
-        SiloControlRemoteArtworkSelection.resolve(
+        if isOnChannel { return controller.channelInfo.artwork }
+        return SiloControlRemoteArtworkSelection.resolve(
             pending: controller.pendingLaunch,
             resolvedPoster: artwork.posterSlot,
             resolvedBackdrop: artwork.backdropSlot,
@@ -277,6 +285,9 @@ struct SiloControlRemoteView: View {
                 posterURL: foregroundPosterSlot?.url,
                 hidesPosterSpoiler: foregroundPosterSlot?.hidesSpoiler(with: spoilers.settings) == true,
                 posterAspectRatio: foregroundPosterAspectRatio,
+                channelTile: isOnChannel ? controller.pendingLaunch?.channel ?? controller.channelInfo.item?.channel : nil,
+                onPreviousChannel: controller.neighbour(-1) == nil ? nil : { controller.stepChannel(-1) },
+                onNextChannel: controller.neighbour(1) == nil ? nil : { controller.stepChannel(1) },
                 errorMessage: controller.errorMessage,
                 onCommand: { controller.send($0) },
                 onTogglePlayPause: { controller.togglePlayPauseOptimistic() },
@@ -408,6 +419,11 @@ struct RemoteNowPlayingContent: View {
     let posterURL: String?
     var hidesPosterSpoiler: Bool = false
     var posterAspectRatio: CGFloat = 2.0 / 3.0
+    /// Stands for a channel's program without a picture.
+    var channelTile: LiveTVChannel? = nil
+    /// Nil where this phone's lineup has no such channel.
+    var onPreviousChannel: (() -> Void)? = nil
+    var onNextChannel: (() -> Void)? = nil
     var errorMessage: String? = nil
     let onCommand: (SiloControlCommand) -> Void
     let onTogglePlayPause: () -> Void
@@ -435,12 +451,18 @@ struct RemoteNowPlayingContent: View {
     private var isTransitioning: Bool {
         if pendingLaunch != nil { return true }
         guard let state else { return true }
-        return state.isLoading && !state.isPlaying && state.duration <= 0
+        return state.isStarting
     }
 
+    /// The channel stays when its program changes.
     private var activeContentId: String? {
-        pendingLaunch?.contentId ?? state?.contentId
+        pendingLaunch?.channel?.id ?? pendingLaunch?.contentId ?? state?.channel?.id ?? state?.contentId
     }
+
+    /// The channel on the TV. Nil while another is on its way.
+    private var channel: SiloControlChannelState? { pendingLaunch == nil ? state?.channel : nil }
+    private var isOnChannel: Bool { channel != nil || pendingLaunch?.channel != nil }
+    private var canSeek: Bool { channel.map { $0.seekStart != nil && $0.livePosition != nil } ?? true }
 
     private var duration: Double {
         state?.duration ?? 0
@@ -634,7 +656,9 @@ struct RemoteNowPlayingContent: View {
                     AsyncImageView(url: posterURL, contentMode: .fill)
                         .episodeSpoilerBlur(hidesPosterSpoiler)
                 } else {
-                    if isTransitioning {
+                    if let channelTile {
+                        Color.siloSurfaceElevated.overlay { LiveTVChannelTile(channel: channelTile, size: 88) }
+                    } else if isTransitioning {
                         LinearGradient(colors: [Color.indigo.opacity(0.18), Color.siloPrimary.opacity(0.18), Color.siloSurface],
                                        startPoint: .topLeading, endPoint: .bottomTrailing)
                             .overlay {
@@ -897,6 +921,12 @@ struct RemoteNowPlayingContent: View {
                 }
                 .padding(.vertical, 12)
                 .transition(.opacity)
+            } else if let channel {
+                RemoteChannelTimeline(
+                    channel: channel, clock: clock, preview: $scrubPreview, onCommit: commitScrub,
+                    onGoLive: { onCommand(.goLive) }
+                )
+                .transition(.opacity)
             } else {
                 // Ticks only while playing; a paused clock's time doesn't move.
                 TimelineView(.animation(minimumInterval: 0.25, paused: !clock.isPlaying())) { ctx in
@@ -965,12 +995,13 @@ struct RemoteNowPlayingContent: View {
     /// build on the requested target.
     private func skip(_ direction: SeekDirection) {
         let seconds = Double(skipIntervals[direction])
-        onSeek(RelativeSeek.target(
+        let target = RelativeSeek.target(
             current: clock.displayTime(),
             pending: nil,
             delta: direction == .backward ? -seconds : seconds,
             duration: duration
-        ))
+        )
+        onSeek(channel.map { $0.clamped(target) } ?? target)
     }
 
     private var transport: some View { transportContent.mediaLayoutDirection() }
@@ -983,6 +1014,9 @@ struct RemoteNowPlayingContent: View {
                     .font(.system(size: 24, weight: .regular))
                     .hidden()
             }
+            if isOnChannel {
+                channelButton("chevron.down", label: .tvPlayerChannelDown, id: "remote.channel-down", action: onPreviousChannel)
+            }
 
             Button {
                 skip(.backward)
@@ -990,8 +1024,8 @@ struct RemoteNowPlayingContent: View {
                 Image(systemName: SeekIntervalLabel.symbolName(.backward, seconds: skipIntervals.backward))
                     .font(.system(size: 30, weight: .regular))
             }
-            .opacity(isTransitioning ? 0.32 : 1.0)
-            .disabled(isTransitioning)
+            .opacity(isTransitioning || !canSeek ? 0.32 : 1.0)
+            .disabled(isTransitioning || !canSeek)
             .accessibilityLabel(SeekIntervalLabel.accessibilityLabel(.backward, seconds: skipIntervals.backward))
 
             Button {
@@ -1020,8 +1054,8 @@ struct RemoteNowPlayingContent: View {
                 .frame(width: 74, height: 74)
             }
             .buttonStyle(RemoteCenterTransportButtonStyle())
-            .opacity(isTransitioning ? 0.42 : 1)
-            .disabled(isTransitioning)
+            .opacity(isTransitioning || channel?.canPause == false ? 0.42 : 1)
+            .disabled(isTransitioning || channel?.canPause == false)
             .accessibilityLabel(
                 isLoadingOrBuffering
                     ? Text(.commonLoading)
@@ -1034,9 +1068,13 @@ struct RemoteNowPlayingContent: View {
                 Image(systemName: SeekIntervalLabel.symbolName(.forward, seconds: skipIntervals.forward))
                     .font(.system(size: 30, weight: .regular))
             }
-            .opacity(isTransitioning ? 0.32 : 1.0)
-            .disabled(isTransitioning)
+            .opacity(isTransitioning || !canSeek ? 0.32 : 1.0)
+            .disabled(isTransitioning || !canSeek)
             .accessibilityLabel(SeekIntervalLabel.accessibilityLabel(.forward, seconds: skipIntervals.forward))
+
+            if isOnChannel {
+                channelButton("chevron.up", label: .tvPlayerChannelUp, id: "remote.channel-up", action: onNextChannel)
+            }
 
             if hasNext {
                 Button { onPlayNext() } label: {
@@ -1047,6 +1085,22 @@ struct RemoteNowPlayingContent: View {
         }
         .foregroundStyle(Color.siloOnSurface)
         .buttonStyle(.plain)
+    }
+
+    /// Works while a channel is on its way too, to go past it.
+    private func channelButton(
+        _ symbol: String, label: LocalizedStringResource, id: String, action: (() -> Void)?
+    ) -> some View {
+        Button { action?() } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 24, weight: .semibold))
+                .frame(width: 36, height: 44)
+                .contentShape(Rectangle())
+        }
+        .opacity(action == nil ? 0.32 : 1)
+        .disabled(action == nil)
+        .accessibilityLabel(Text(label))
+        .accessibilityIdentifier(id)
     }
 
     @ViewBuilder
@@ -1169,6 +1223,91 @@ struct RemoteNowPlayingContent: View {
             .padding(.vertical, 10)
             .padding(.horizontal, 14)
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.siloError.opacity(0.9)))
+    }
+}
+
+/// A channel's time line: from the earliest moment it still has to live, which
+/// moves on. Without one it only says whether the TV is live.
+private struct RemoteChannelTimeline: View {
+    let channel: SiloControlChannelState
+    let clock: RemotePlaybackClock
+    @Binding var preview: Double?
+    let onCommit: () -> Void
+    let onGoLive: () -> Void
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 0.25, paused: !clock.isPlaying())) { context in
+            let position = channel.clamped(preview ?? clock.displayTime(asOf: context.date))
+            let behind = max(0, (channel.livePosition ?? position) - position)
+            let isLive = clock.isPlaying(asOf: context.date) && behind <= channel.liveTolerance
+            VStack(spacing: 8) {
+                if let start = channel.seekStart, let live = channel.livePosition {
+                    Slider(
+                        // Little of a channel that just began makes seconds look long.
+                        value: Binding(get: { preview == nil && isLive ? live : position }, set: { preview = $0 }),
+                        in: start...max(live, start + 1),
+                        onEditingChanged: { if !$0 { onCommit() } }
+                    )
+                    .tint(Color.siloOnSurface)
+                    .accessibilityLabel(Text(.playerProgressPosition))
+                    .accessibilityValue(isLive ? Text(.tvPlayerLive) : Text(.tvLiveAtPosition(spoken(behind))))
+                }
+                HStack {
+                    if !isLive, channel.seekStart != nil {
+                        Text(verbatim: "-" + PlayerTimeFormatter.formatHMS(behind)).monospacedDigit()
+                    }
+                    Spacer()
+                    if isLive {
+                        HStack(spacing: 5) {
+                            Circle().fill(.red).frame(width: 7, height: 7)
+                            Text(.tvPlayerLive).fontWeight(.semibold)
+                        }
+                        .accessibilityElement(children: .combine)
+                    } else {
+                        Button(action: onGoLive) {
+                            Text(.tvPlayerGoLive)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(Color.siloOnSurface)
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 32)
+                                .background(Capsule().fill(Color.siloChromeRestingFill))
+                                .contentShape(Rectangle().inset(by: -6))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("remote.go-live")
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(Color.siloSecondaryText)
+                // The line stays where it is when the button comes.
+                .frame(height: 32)
+            }
+        }
+    }
+
+    private func spoken(_ seconds: Double) -> String {
+        Duration.seconds(seconds.rounded()).formatted(
+            .units(allowed: [.hours, .minutes, .seconds], width: .wide).locale(locale)
+        )
+    }
+}
+
+extension SiloControlPlaybackState {
+    /// The first picture is still to come.
+    var isStarting: Bool { isLoading && !isPlaying && duration <= 0 }
+}
+
+extension SiloControlChannelState {
+    /// How far behind live still counts as live. A scheduled channel's file
+    /// starts some seconds late by itself.
+    var liveTolerance: Double {
+        kind == Kind.scheduled ? LiveChannelSeek.behindLiveSeconds : LiveTVRewind.behindLive
+    }
+
+    func clamped(_ seconds: Double) -> Double {
+        guard let seekStart, let livePosition else { return seconds }
+        return min(max(seconds, seekStart), max(seekStart, livePosition))
     }
 }
 

@@ -908,6 +908,24 @@ final class LiveTVStore {
         return nil
     }
 
+    #if os(iOS)
+    /// The remote for a TV that is on a channel has channel up and down.
+    @ObservationIgnored var remoteStepsThroughLineup = false {
+        didSet {
+            if remoteStepsThroughLineup, !oldValue, !lineupIsComplete { lineupReloader.requestNow() }
+        }
+    }
+
+    /// As ``neighbour(of:step:)``, whatever the lists on this phone are
+    /// narrowed to. Nil also for a channel this profile does not have.
+    func lineupNeighbour(of channelId: String, step: Int) -> LiveTVChannel? {
+        let includeLive = usesLiveGuide
+        let list = channels.filter { $0.listed && (!$0.isLive || includeLive) }
+        guard lineupIsComplete, list.count > 1, let index = list.firstIndex(where: { $0.id == channelId }) else { return nil }
+        return list[(index + step + list.count) % list.count]
+    }
+    #endif
+
     #if os(tvOS)
     /// How long a channel that is starting has the network to itself.
     static let completeLineupDelay: TimeInterval = 5
@@ -1645,8 +1663,8 @@ final class LiveTVStore {
         #if os(tvOS)
         wantsCompleteLineup
         #elseif os(iOS)
-        // No control of the phone's player steps through the lineup.
-        false
+        // No control of the phone's own player steps through the lineup.
+        remoteStepsThroughLineup
         #else
         !scheduleObservers.isEmpty
         #endif
