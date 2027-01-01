@@ -794,6 +794,9 @@ class PlayerViewModel {
         return await sessionBridge.lastConfirmedStop == sessionId
     }
 
+    /// What the server has open for the channel that this player shows.
+    var channelSessions: LiveTVOpenSessions { get async { await sessionBridge.channelSessions } }
+
     var currentRemoteSessionId: String? {
         guard lastLoadRequest == nil || currentWatchDetail?.contentId == lastLoadRequest?.contentId else { return nil }
         return activePlaybackSessionId
@@ -2033,7 +2036,9 @@ class PlayerViewModel {
     @ObservationIgnored private var channelPreload: (program: LiveTVProgram, read: WatchDetailRead)?
     /// Other rooms play the channel too. Each stays at its own live point, so
     /// nobody seeks.
-    var channelPlaysInRooms = false
+    var channelPlaysInRooms = false {
+        didSet { if channelPlaysInRooms != oldValue { pushNowPlayingSnapshot() } }
+    }
     @ObservationIgnored private var goesToLiveChannelPoint = false
     /// The program of the channel the player is playing or starting.
     var liveChannelPlay: LiveChannelPlay?
@@ -7397,7 +7402,8 @@ class PlayerViewModel {
             hasActiveLoad: { [weak self] in
                 guard let self else { return false }
                 return self.isLiveChannelPlayback || self.aetherPlaybackController.hasActiveLoad
-            }
+            },
+            canSkip: { [weak self] in self?.channelPlaysInRooms != true }
         )
         #if os(iOS) || os(tvOS)
         nowPlaying.attach(

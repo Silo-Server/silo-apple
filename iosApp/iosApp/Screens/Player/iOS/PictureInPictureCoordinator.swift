@@ -129,12 +129,7 @@ final class PictureInPictureCoordinator {
             if let onStartFailure {
                 self.onStartFailure = onStartFailure
             }
-            // One engine shows one live channel after another, each with its own rewind.
-            let isLinear = Self.playsLinearly(owner)
-            if playsLinearly != isLinear {
-                playsLinearly = isLinear
-                controller?.requiresLinearPlayback = isLinear
-            }
+            updateSkips(for: owner)
             adoptCurrentEngineSource()
             refreshExternalPlaybackState()
             return
@@ -245,8 +240,18 @@ final class PictureInPictureCoordinator {
         refreshExternalPlaybackState()
     }
 
+    /// One player shows one live channel after another, each with its own
+    /// rewind, and has none while other rooms play along.
+    private func updateSkips(for owner: AnyObject) {
+        let isLinear = Self.playsLinearly(owner)
+        guard playsLinearly != isLinear else { return }
+        playsLinearly = isLinear
+        controller?.requiresLinearPlayback = isLinear
+    }
+
     private static func playsLinearly(_ owner: AnyObject) -> Bool {
-        (owner as? PlayerViewModel)?.isLiveChannelPlayback == true || (owner as? LiveTVStreamPlayer)?.keepsRewind == false
+        if let stream = owner as? LiveTVStreamPlayer { return !stream.keepsRewind || stream.isShared }
+        return (owner as? PlayerViewModel)?.isLiveChannelPlayback == true
     }
 
     /// Bind a player that Aether does not run: a live channel's own
@@ -257,7 +262,7 @@ final class PictureInPictureCoordinator {
         onEngagementEnded: @escaping () -> Void,
         onRestoreUserInterface: @escaping (@escaping (Bool) -> Void) -> Void
     ) {
-        guard lifecycleOwner !== owner else { return }
+        guard lifecycleOwner !== owner else { return updateSkips(for: owner) }
         tearDownBoundSession(continuingOwner: owner)
         lifecycleOwner = owner
         playsLinearly = false
@@ -846,6 +851,8 @@ final class PictureInPictureCoordinator {
     }
 
     fileprivate func softwareSkip(by seconds: Double) {
+        // The window can still show its buttons for a moment.
+        guard lifecycleOwner.map(Self.playsLinearly) != true else { return }
         softwareSource?.skip(by: seconds)
     }
 

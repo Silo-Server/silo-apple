@@ -273,8 +273,11 @@ final class LiveTVStreamPlayer {
     /// Nil once this screen plays by itself.
     func share(_ send: ((_ plays: Bool) -> Void)?) {
         sendToRooms = send
-        if isShared != (send != nil) { isShared = send != nil }
+        guard isShared != (send != nil) else { return shareScheduled() }
+        isShared = send != nil
         shareScheduled()
+        // The system's controls lose their skips, or have them again.
+        refresh()
     }
 
     private func shareScheduled() {
@@ -313,8 +316,7 @@ final class LiveTVStreamPlayer {
     private var lineupRevision: String?
     private var generation = 0
     /// Everything that still closes: players, sessions and unanswered starts.
-    /// Ends with whether the server confirmed what the last of them closed.
-    private var operation: Task<Bool, Never>?
+    private var operation: Task<Void, Never>?
     /// The part of it a new channel waits for, so that one viewer does not
     /// hold two streams. It does not wait for a start nobody wants any more.
     private var closing: Task<Void, Never>?
@@ -534,13 +536,67 @@ final class LiveTVStreamPlayer {
     }
 
     private func view(_ next: LiveTVChannel, requestID: String? = nil, viewingID: String? = nil, returns: Bool = false) {
-        if let viewing { earlierViewings[viewing.channelID] = viewing }
+        if let viewing {
+            earlierViewings[viewing.channelID] = viewing
+            noteEnd(of: viewing.id)
+        }
         if !returns { refusedViewing = nil }
         // Whoever changes channel here leaves the other rooms.
         share(nil)
         viewing = (returns ? earlierViewings[next.id] : nil) ?? LiveTVViewing(
             id: viewingID ?? UUID().uuidString.lowercased(), channelID: next.id, requestID: requestID
         )
+    }
+
+    // MARK: What the server has open
+
+    /// What a viewing had open when it ended here. Each is done once the
+    /// server has confirmed the end of that.
+    @ObservationIgnored private var endings: [String: (id: UUID, work: Task<Void, Never>)] = [:]
+
+    /// The channel stays on without a stream: it waits for the next one, for
+    /// the app to come back, or for the viewer to try it again.
+    var hasGivenUpStream: Bool {
+        #if os(iOS)
+        if isAway { return true }
+        #endif
+        return isHolding || controlFailure != nil
+    }
+
+    /// Called before anything of `viewing` closes, and for one that failed.
+    func noteEnd(of viewing: String) {
+        let live = live, moment = live.openSessions, model = scheduled?.model, id = UUID()
+        let library = model.map { model in Task { await model.channelSessions } }
+        endings[viewing] = (id, Task { [weak self] in
+            func wait(until isOver: () async -> Bool) async {
+                while await !isOver() { try? await Task.sleep(for: .milliseconds(100)) }
+            }
+            await wait { live.openSessions.hasEnded(since: moment) }
+            if let model, let moment = await library?.value {
+                // The same player goes on with the next scheduled channel.
+                await wait {
+                    if self?.scheduled?.model !== model { return true }
+                    return await model.channelSessions.hasEnded(since: moment)
+                }
+                if self?.scheduled?.model !== model {
+                    await model.waitForCleanupCompletion()
+                    await wait { await model.channelSessions.isEmpty }
+                }
+            }
+            if self?.endings[viewing]?.id == id { self?.endings[viewing] = nil }
+        })
+    }
+
+    /// Waits until the server has confirmed the end of everything that
+    /// `viewing` had open, or that any earlier one had.
+    /// - Returns: Whether it has.
+    func hasEnded(_ viewing: String? = nil, before deadline: ContinuousClock.Instant? = nil) async -> Bool {
+        let awaited = Set(endings.filter { viewing == nil || $0.key == viewing }.map(\.value.id))
+        while endings.values.contains(where: { awaited.contains($0.id) }) {
+            guard !Task.isCancelled, deadline.map({ .now < $0 }) ?? true else { return false }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return true
     }
 
     private func noteRefusedViewing() {
@@ -809,6 +865,7 @@ final class LiveTVStreamPlayer {
 
     private func giveBack() {
         isAway = true
+        if let viewing { noteEnd(of: viewing.id) }
         retire()
         notePlayback(false)
     }
@@ -1213,7 +1270,12 @@ final class LiveTVStreamPlayer {
 
     /// To the live point, also while nothing else may be sought.
     func catchUp() {
-        if let scheduled { return onlyHere { scheduled.model.goToLiveChannelPoint() } }
+        if let model = scheduled?.model {
+            // Between two programs there is no point to go to, and the next one
+            // must not come up paused.
+            guard model.liveChannelPlay != nil else { return model.holdLiveChannel(false) }
+            return onlyHere { model.goToLiveChannelPoint() }
+        }
         // Going to live says nothing about what a long pause skipped.
         pause = nil
         if livePaused { play() }
@@ -1328,8 +1390,7 @@ final class LiveTVStreamPlayer {
         #if os(iOS)
         system.clearLive(self)
         #endif
-        let departing = scheduled, librarySession = departing?.model.currentRemoteSessionId
-        let unanswered = live.unansweredStops
+        let departing = scheduled
         if let departing {
             if phase == .playing, let channel { rememberRecent(channel) }
             departing.session.close()
@@ -1356,15 +1417,13 @@ final class LiveTVStreamPlayer {
         self.closing = closing
         let previous = operation
         let operation = Task {
-            _ = await previous?.value
+            await previous?.value
             await closing.value
             await live.settled()
-            if let departing, let librarySession, await !departing.model.remoteStopConfirmed(sessionId: librarySession) { return false }
-            return live.unansweredStops == unanswered
         }
         self.operation = operation
         retirement = Task {
-            await finished(Task { _ = await operation.value }, within: limit)
+            await finished(operation, within: limit)
             #if os(tvOS)
             pendingRetirements -= 1
             #endif
@@ -1372,20 +1431,18 @@ final class LiveTVStreamPlayer {
     }
 
     /// Returns once `work` is done or the limit is reached. The work goes on.
-    /// - Returns: Whether the work was done by then.
-    @discardableResult
-    private func finished(_ work: Task<Void, Never>, within limit: TimeInterval) async -> Bool {
-        await withCheckedContinuation { (next: CheckedContinuation<Bool, Never>) in
-            var waiting: CheckedContinuation<Bool, Never>? = next
-            let proceed: @MainActor (Bool) -> Void = {
-                waiting?.resume(returning: $0)
+    private func finished(_ work: Task<Void, Never>, within limit: TimeInterval) async {
+        await withCheckedContinuation { (next: CheckedContinuation<Void, Never>) in
+            var waiting: CheckedContinuation<Void, Never>? = next
+            let proceed: @MainActor () -> Void = {
+                waiting?.resume()
                 waiting = nil
             }
-            let timer = scheduler.schedule(after: limit) { proceed(false) }
+            let timer = scheduler.schedule(after: limit, proceed)
             Task {
                 await work.value
                 timer.cancel()
-                proceed(true)
+                proceed()
             }
         }
     }
@@ -1393,23 +1450,8 @@ final class LiveTVStreamPlayer {
     /// Waits until the server has answered for everything this player had open,
     /// also a start that was still on its way. One that gives no answer does not
     /// hold it longer than `limit`.
-    /// - Returns: Whether the server has confirmed it. A session that it no
-    ///   longer knows counts.
-    @discardableResult
-    func settled(within limit: TimeInterval) async -> Bool {
-        guard let operation else { return true }
-        guard await finished(Task { _ = await operation.value }, within: limit) else { return false }
-        return await operation.value
-    }
-
-    /// Waits until the server has answered the stop of every channel before the
-    /// one that is on.
-    func earlierEnded(within limit: TimeInterval) async {
-        let closing = closing, live = live
-        await finished(Task {
-            await closing?.value
-            await live.stopped()
-        }, within: limit)
+    func settled(within limit: TimeInterval) async {
+        if let operation { await finished(operation, within: limit) }
     }
 
     /// `limit`: how long a film or another login waits for the server's answer.
@@ -1421,6 +1463,7 @@ final class LiveTVStreamPlayer {
         sleepTimer.cancel()
         if coverPresented { closeCover() }
         #endif
+        if let viewing { noteEnd(of: viewing.id) }
         retire(releaseWithin: limit)
         share(nil)
         channel = nil

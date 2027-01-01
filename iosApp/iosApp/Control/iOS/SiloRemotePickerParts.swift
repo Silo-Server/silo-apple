@@ -216,8 +216,8 @@ struct SiloRemoteChannelHeader: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     /// The channel the rooms are changing to shows at once.
-    private var channel: LiveTVChannel? { devices.tuning?.channel ?? info.item?.channel ?? source.channel }
-    private var isChanging: Bool { devices.tuning != nil }
+    private var channel: LiveTVChannel? { devices.selectedTuning?.channel ?? info.item?.channel ?? source.channel }
+    private var isChanging: Bool { devices.selectedTuning != nil }
 
     private var title: String {
         let program = isChanging ? nil : info.item?.now?.program.title

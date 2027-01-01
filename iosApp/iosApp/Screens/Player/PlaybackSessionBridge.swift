@@ -791,6 +791,33 @@ actor PlaybackSessionBridge {
         if remoteAllocation?.sessionId == session { finishRemoteAllocation(confirmed: confirmed) }
     }
 
+    /// What the server has open for a TV channel. Empty for a title.
+    private(set) var channelSessions = LiveTVOpenSessions()
+    private var playsChannel = false
+
+    private func answer(_ start: UUID, with session: String?) { channelSessions.answer(start, with: session) }
+
+    /// The server did not confirm the stop. Nothing waits for these.
+    private func stopChannelSessionAgain(_ session: String, authority: PlaybackV2SessionAuthority?, after error: Error,
+                                         api: APIv2Client) {
+        guard channelSessions.contains(session) else { return }
+        if Self.isPlaybackSessionMissing(error) || Self.serverEndReason(error) != nil { return channelSessions.end(session) }
+        Task {
+            for wait in LiveTVOpenSessions.stopsAgain {
+                try? await Task.sleep(for: .seconds(wait))
+                guard let authority else { continue }
+                do {
+                    try await authority.stop(session, finalSample: nil, api: api)
+                    return channelSessions.end(session)
+                } catch where Self.isPlaybackSessionMissing(error) || Self.serverEndReason(error) != nil {
+                    return channelSessions.end(session)
+                } catch {}
+            }
+            try? await Task.sleep(for: .seconds(LiveTVOpenSessions.lapse))
+            channelSessions.end(session)
+        }
+    }
+
     // A cancelled channel POST can still hold the account's only stream.
     // Track cleanup on this player's bridge, leaving other players independent.
     private var channelCleanup: Task<Void, Never>?
@@ -813,13 +840,20 @@ actor PlaybackSessionBridge {
                        api: APIv2Client = SiloAPI.shared.apiV2Client) async throws -> PlaybackV2SessionAuthority.Start {
         try Task.checkCancellation()
         if remote { remoteAllocation = RemoteAllocation() }
+        let channelStart = request.origin == "tv" ? UUID() : nil
+        if let channelStart {
+            playsChannel = true
+            channelSessions.begin(channelStart)
+        }
         let shield = PlaybackCancellationShield { [self] in
             var retried = false
             do {
                 let started = try await authority.send(request, api: api) { retried = true }
+                if let channelStart { await answer(channelStart, with: Self.allocatedSessionId(in: started.decision)) }
                 if remote { await resolveRemoteStart(started.decision) }
                 return started
             } catch {
+                if let channelStart { await answer(channelStart, with: nil) }
                 if remote { await resolveRemoteStartError(error, retried: retried) }
                 throw error
             }
@@ -852,8 +886,10 @@ actor PlaybackSessionBridge {
         }
         do {
             try await authority.stop(abandonedSessionId, finalSample: nil, api: api)
+            channelSessions.end(abandonedSessionId)
             resolveRemoteStop(abandonedSessionId, confirmed: true)
         } catch {
+            stopChannelSessionAgain(abandonedSessionId, authority: authority, after: error, api: api)
             resolveRemoteStop(abandonedSessionId, confirmed: false)
             logger.error(
                 "abandoned-session stop failed for \(abandonedSessionId, privacy: .public) (\(reason, privacy: .public)); server-side session may linger until idle timeout: \(MediaLogRedactor.sanitize(error), privacy: .public)"
@@ -2393,6 +2429,7 @@ actor PlaybackSessionBridge {
                 retiring: allocatedSessionId.map { (sessionId: $0, reason: "incompatible_replan_response") }
             )
         case .playable(let serverPlan, let nextSessionId):
+            if playsChannel { channelSessions.add(nextSessionId) }
             if let fixedFileId = active.fixedMediaFileId, serverPlan.effectiveMediaFileId != fixedFileId {
                 let failure = Self.fixedSourceFailure()
                 throw await failReplan(
@@ -2991,8 +3028,10 @@ actor PlaybackSessionBridge {
             guard let stoppingAuthority else { throw HTTPError.requestIdentityChanged }
             try await stoppingAuthority.stop(sid, finalSample: finalSample)
             lastConfirmedStop = sid
+            channelSessions.end(sid)
             resolveRemoteStop(sid, confirmed: true)
         } catch {
+            stopChannelSessionAgain(sid, authority: stoppingAuthority, after: error, api: SiloAPI.shared.apiV2Client)
             resolveRemoteStop(sid, confirmed: false)
             // Best-effort delete; the server times out idle sessions on its
             // own, but a missed delete extends the grace period. Log so

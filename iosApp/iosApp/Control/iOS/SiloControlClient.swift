@@ -70,6 +70,8 @@ final class SiloControlClient {
     /// The channel the TV is on, or on its way to, as this phone's server has it.
     let channelInfo = SiloControlChannelInfo()
     private var channelStep: Task<Void, Never>?
+    /// The ``pendingLaunch`` that the server arranges for every room.
+    @ObservationIgnored private var roomsLaunch: UUID?
     /// The `launch_channel` the TV has and has not answered. A newer step can
     /// take over ``pendingLaunch`` before that.
     private struct UnansweredChannel {
@@ -1410,14 +1412,16 @@ final class SiloControlClient {
     /// Rooms that play together change channel together. The server arranges
     /// that, and the remote shows the channel until it has.
     private func tuneRooms(to next: LiveTVChannel) -> Bool {
-        let devices = SiloRemoteDevices.shared
-        guard devices.tuneRooms(playing: state?.sessionId, to: next) else { return false }
+        let devices = SiloRemoteDevices.shared, continues = roomsLaunch != nil && roomsLaunch == pendingLaunch?.id
+        guard devices.tuneRooms(playing: state?.sessionId, to: next, continues: continues) else { return false }
         let launchId = beginPendingLaunch(
             contentId: nil, channel: next, isSwitching: true, replacingContentId: state?.contentId, phase: .starting
         )
+        roomsLaunch = launchId
+        let change = devices.tuning?.id
         channelStep?.cancel()
         channelStep = Task { [weak self] in
-            while !Task.isCancelled, devices.tuning != nil { try? await Task.sleep(for: .milliseconds(100)) }
+            while !Task.isCancelled, devices.tuning?.id == change { try? await Task.sleep(for: .milliseconds(100)) }
             if !Task.isCancelled { self?.clearPendingLaunch(matching: launchId) }
         }
         return true

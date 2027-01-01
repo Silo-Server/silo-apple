@@ -55,6 +55,8 @@ final class LiveTVStreamController {
         let since: Date
         let forms: LiveTVForms
         var session: LiveTVStreamSession
+        /// The session it takes the place of. That one ends when this is ready.
+        let replaces: String?
         var stalls = LiveTVStalls()
     }
 
@@ -148,6 +150,8 @@ final class LiveTVStreamController {
     /// a session, which the same attempt sent again answers. Never that of an
     /// earlier pick: two answers for one session would stop it as a leftover.
     private var unanswered: (pick: Int, replacing: String?, attempt: String, forms: LiveTVForms)?
+    /// What the server has open for this player, as far as it is known.
+    private(set) var openSessions = LiveTVOpenSessions()
     /// Starts without an answer yet, and stops on their way.
     private var grants: [UUID: Task<Void, Never>] = [:]
     private var stops: Set<UUID> = []
@@ -242,9 +246,6 @@ final class LiveTVStreamController {
         load = nil
         set(.idle)
     }
-
-    /// Counts the stops that the server never confirmed.
-    private(set) var unansweredStops = 0
 
     /// Waits until every known session is given up, but for no unanswered start.
     func stopped() async {
@@ -406,8 +407,10 @@ final class LiveTVStreamController {
         }
         let asked = pick
         let id = UUID()
+        openSessions.begin(id)
         grants[id] = Task {
             await start(channel, asked: asked, grant: id)
+            openSessions.answer(id, with: nil)
             grants[id] = nil
         }
     }
@@ -437,7 +440,9 @@ final class LiveTVStreamController {
             }
             hasLastResort = forms != service.forms(true)
             let session = try await service.start(channel.id, replacing, attempt, forms)
-            let made = Held(channel: channel, service: service, since: scheduler.now, forms: forms, session: session)
+            openSessions.answer(grant, with: session.state == "ended" ? nil : session.id)
+            let made = Held(channel: channel, service: service, since: scheduler.now, forms: forms, session: session,
+                            replaces: replacing)
             guard asked == pick else {
                 if session.state == "ended" { return }
                 let isReady = session.state == "ready"
@@ -455,7 +460,11 @@ final class LiveTVStreamController {
             overtaken.filter { $0.session.id != replacing }.forEach(stop)
             // The server gives up an unfinished start at once, but one that was
             // ready only when the new one is. Until then it still has to be stopped.
-            overtaken.removeAll { $0.session.id != replacing || $0.session.state != "ready" }
+            overtaken.removeAll {
+                guard $0.session.id != replacing || $0.session.state != "ready" else { return false }
+                if $0.session.id == replacing { openSessions.end($0.session.id) }
+                return true
+            }
             opening = made
             follow(session)
         } catch {
@@ -491,6 +500,7 @@ final class LiveTVStreamController {
         case "ended":
             guard let made = opening else { return ended(session.endReason) }
             opening = nil
+            openSessions.end(made.session.id)
             if let refusal = session.refusal {
                 refused(LiveTVTrouble(refusal: refusal.type, code: refusal.code), wait: refusal.retryAfterSeconds)
             } else if session.endReason == "replaced", isOwnDoing(made.session.id) {
@@ -502,6 +512,7 @@ final class LiveTVStreamController {
             // The server has ended the session this one replaces.
             if var ready = opening {
                 opening = nil
+                if let replaces = ready.replaces { openSessions.end(replaces) }
                 overtaken = []
                 ready.session = session
                 hold(ready)
@@ -653,6 +664,7 @@ final class LiveTVStreamController {
                 guard Self.isGone(error) else { return tryLater(.unreachable) }
                 if opening == nil { return ended(nil) }
                 opening = nil
+                openSessions.end(id)
                 refused(.notAnswering)
             }
         }
@@ -706,6 +718,7 @@ final class LiveTVStreamController {
     private func ended(_ reason: String?) {
         guard let gone = held else { return }
         drop()
+        openSessions.end(gone.session.id)
         // The channel before, or one whose own start is still to come.
         guard gone.channel.id == channel?.id, !isSettling else { return }
         if let reason, let trouble = LiveTVTrouble(endReason: reason) {
@@ -769,12 +782,29 @@ final class LiveTVStreamController {
                     // An older server of a cluster does not know `release`.
                     try await made.service.stop(made.session.id)
                 }
+                openSessions.end(made.session.id)
             } catch {
-                if !Self.isGone(error) { unansweredStops += 1 }
+                if Self.isGone(error) { openSessions.end(made.session.id) } else { stopAgain(made) }
                 Self.logger.notice("[CMP-TV] stop failed session=\(made.session.id, privacy: .public): \(MediaLogRedactor.sanitize(error), privacy: .public)")
             }
             stops.remove(grant)
             grants[grant] = nil
+        }
+    }
+
+    /// The server did not confirm the stop. Nothing waits for these.
+    private func stopAgain(_ made: Held, tries: Int = 0) {
+        let waits = LiveTVOpenSessions.stopsAgain, isLast = tries == waits.count
+        _ = scheduler.schedule(after: isLast ? LiveTVOpenSessions.lapse : waits[tries]) { [self] in
+            guard !isLast else { return openSessions.end(made.session.id) }
+            Task {
+                do {
+                    try await made.service.stop(made.session.id)
+                    openSessions.end(made.session.id)
+                } catch {
+                    if Self.isGone(error) { openSessions.end(made.session.id) } else { stopAgain(made, tries: tries + 1) }
+                }
+            }
         }
     }
 

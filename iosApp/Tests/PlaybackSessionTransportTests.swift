@@ -996,6 +996,11 @@ final class PlaybackSessionTransportTests: XCTestCase {
         try await waitUntil("opens") { await MainActor.run { stream.isOpen } }
         XCTAssertEqual(stream.viewing?.id, viewing)
         XCTAssertEqual(try remoteResults(h), ["ready"])
+        #if os(iOS)
+        stream.coverPresented = true
+        #else
+        stream.coverAppeared()
+        #endif
         picture.show()
         try await waitUntil("started") { (try? self.remoteResults(h)) == ["ready", "started"] }
         say(roster(4, plays: true))
@@ -1030,7 +1035,9 @@ final class PlaybackSessionTransportTests: XCTestCase {
              {"id":"a","name":"This device","platform":"ios","channels":true},
              {"id":"old","name":"Old","platform":"tvos"},
              {"id":"tv","name":"TV","platform":"tvos","channels":true,"session_id":"tv","channel_id":"ch-1","position":0,"leader":true,"group_id":"g"},
-             {"id":"bed","name":"Bedroom","platform":"tvos","channels":true,"session_id":"bed","channel_id":"ch-1","position":0,"group_id":"g"}]}
+             {"id":"bed","name":"Bedroom","platform":"tvos","channels":true,"session_id":"bed","channel_id":"ch-1","position":0,"group_id":"g"},
+             {"id":"den","name":"Den","platform":"tvos","channels":true,"session_id":"den","channel_id":"ch-7","position":0,"leader":true,"group_id":"h"},
+             {"id":"attic","name":"Attic","platform":"tvos","channels":true,"session_id":"attic","channel_id":"ch-7","position":0,"group_id":"h"}]}
             """
         }
         func tunes() throws -> [[String: Any]] {
@@ -1056,7 +1063,8 @@ final class PlaybackSessionTransportTests: XCTestCase {
         next.choose(try XCTUnwrap(next.snapshot?.devices.first { $0.id == "tv" }))
         XCTAssertEqual(next.availableTVs.map(\.id), ["tv", "bed"], "an older app takes no channel")
         XCTAssertTrue(next.tuneRooms(playing: "bed", to: LiveTVChannel(id: "ch-2", name: "Two")))
-        XCTAssertTrue(next.tuneRooms(playing: nil, to: LiveTVChannel(id: "ch-3", name: "Three")))
+        XCTAssertFalse(next.tuneRooms(playing: nil, to: LiveTVChannel(id: "ch-9", name: "Nine")), "another TV, with nothing on")
+        XCTAssertTrue(next.tuneRooms(playing: nil, to: LiveTVChannel(id: "ch-3", name: "Three"), continues: true))
         try await waitUntil("one request") { (try? tunes().count) == 1 }
         XCTAssertEqual(try tunes().first?["channel_id"] as? String, "ch-3")
         XCTAssertEqual(next.tuning?.channel.id, "ch-3")
@@ -1065,6 +1073,15 @@ final class PlaybackSessionTransportTests: XCTestCase {
             #"{"id":"\#(id)","action":"tune","status":"failed","reason":"stream_limit_reached"}"#))
         try await waitUntil("it is over") { await MainActor.run { next.tuning == nil } }
         XCTAssertEqual(next.failure?.message, AppLanguage.string(.remoteDevicesLimit))
+
+        // Two playbacks change one after the other, each to its own channel.
+        XCTAssertTrue(next.tuneRooms(playing: "tv", to: LiveTVChannel(id: "ch-4", name: "Four")))
+        next.choose(try XCTUnwrap(next.snapshot?.devices.first { $0.id == "den" }))
+        XCTAssertNil(next.selectedTuning)
+        XCTAssertTrue(next.tuneRooms(playing: "den", to: LiveTVChannel(id: "ch-8", name: "Eight")))
+        XCTAssertEqual(next.selectedTuning?.channel.id, "ch-8")
+        try await waitUntil("both") { (try? tunes().count) == 3 }
+        XCTAssertEqual(try tunes().suffix(2).map { "\($0["source_id"] ?? "") \($0["channel_id"] ?? "")" }, ["tv ch-4", "den ch-8"])
     }
 
     private func remoteResults(_ h: Harness) throws -> [String] {

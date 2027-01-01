@@ -72,7 +72,7 @@ struct SiloRemotePicker: View {
     }
 
     /// The one the rooms are on, or changing to.
-    private var channelId: String? { devices.tuning?.channel.id ?? devices.source?.channelId }
+    private var channelId: String? { devices.selectedTuning?.channel.id ?? devices.source?.channelId }
 
     private var artworkURL: String? {
         channelId == nil ? artwork.tilePosterURL ?? artwork.posterURL : channelInfo.picture ?? channelInfo.poster

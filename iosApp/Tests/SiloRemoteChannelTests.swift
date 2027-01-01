@@ -18,10 +18,11 @@ final class SiloRemoteChannelTests: XCTestCase {
 
     private func screen(
         full: Set<String> = [], missing: Set<String> = [],
-        stop: @escaping @MainActor @Sendable (String) async -> Void = { _ in }
+        find: @escaping @MainActor @Sendable (String) async -> Void = { _ in },
+        stop: @escaping @MainActor @Sendable (String) async throws -> Void = { _ in }
     ) -> SiloRemoteChannel {
         let channel = SiloRemoteChannel(
-            store: LiveTVFixtures.quietStore(clock: clock, missing: missing),
+            store: LiveTVFixtures.quietStore(clock: clock, missing: missing, find: find),
             stream: LiveTVFixtures.player(picture, clock: clock, full: full, stop: stop), owner: { nil }
         )
         channel.observe()
@@ -29,12 +30,22 @@ final class SiloRemoteChannelTests: XCTestCase {
         return channel
     }
 
+    /// The picture of what opens, in a player that is on the screen.
+    private func show(on screen: SiloRemoteChannel) {
+        #if os(iOS)
+        screen.stream.coverPresented = true
+        #else
+        screen.stream.coverAppeared()
+        #endif
+        picture.show()
+    }
+
     /// Starts `id` as the server's `session`, up to its first picture.
     private func play(_ id: String, as session: String, on screen: SiloRemoteChannel) async throws {
         let start = Task { await screen.start(id, as: session, until: soon) }
         try await waitUntil { screen.stream.isOpen }
         XCTAssertNil(screen.reported, "Nothing is reported before its picture")
-        picture.show()
+        show(on: screen)
         let outcome = await start.value
         XCTAssertEqual(outcome, .started)
         try await waitUntil { screen.reported == .init(session: session, channel: id) }
@@ -54,6 +65,135 @@ final class SiloRemoteChannelTests: XCTestCase {
         let isOver = await stop.value
         XCTAssertTrue(isOver)
         XCTAssertNil(screen.reported)
+    }
+
+    /// The server still counts the stream of a stop that did not get there.
+    func testAFailedStopIsNotAnEnd() async throws {
+        var stops = 0
+        let screen = screen(stop: { _ in
+            stops += 1
+            if stops == 1 { throw URLError(.timedOut) }
+        })
+        try await play("one", as: "first", on: screen)
+        screen.stream.stop()
+        try await waitUntil { stops == 1 }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(screen.reported?.session, "first")
+        clock.advance(by: LiveTVOpenSessions.stopsAgain[0])
+        try await waitUntil { screen.reported == nil }
+        XCTAssertEqual(stops, 2)
+    }
+
+    /// Nor is the next channel reported while the one before is not over.
+    func testAViewersChangeEndsTheChannelBefore() async throws {
+        let screen = screen()
+        try await play("one", as: "first", on: screen)
+        screen.stream.tune(LiveTVFixtures.liveChannel("two"))
+        let second = try XCTUnwrap(screen.stream.viewing?.id)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(screen.reported?.session, "first", "It ends when the next one starts")
+        clock.advance(by: LiveTVStreamController.settle)
+        try await waitUntil { screen.stream.isOpen }
+        picture.show()
+        try await waitUntil { screen.reported?.session == second }
+    }
+
+    /// An administrator stopped it. The card stays, and the viewing does not.
+    func testAViewingThatFailedIsNoLongerReported() async throws {
+        let screen = screen()
+        try await play("one", as: "first", on: screen)
+        picture.motion = .waiting
+        picture.onChange()
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(screen.reported?.session, "first", "A stall is no end")
+        screen.stream.ended(id: "one", reason: "stopped_by_admin")
+        try await waitUntil { screen.stream.controlFailure != nil }
+        XCTAssertNotNil(screen.stream.channel)
+        try await waitUntil { screen.reported == nil }
+    }
+
+    /// The player cannot come up over the page that is open.
+    func testAStartOnlyCountsOnTheScreen() async throws {
+        let screen = screen()
+        let start = Task { await screen.start("one", as: "first", until: .now + .seconds(1)) }
+        try await waitUntil { screen.stream.isOpen }
+        picture.show()
+        let outcome = await start.value
+        XCTAssertEqual(outcome, .failed(reason: nil))
+        XCTAssertNil(screen.reported)
+    }
+
+    /// The server has taken the start back while the channel was looked up.
+    func testAStartIsNotCarriedOutOnceNobodyWantsIt() async throws {
+        var finding: CheckedContinuation<Void, Never>?, isWanted = true
+        let screen = screen(find: { _ in await withCheckedContinuation { finding = $0 } })
+        let start = Task { await screen.start("one", as: "first", until: soon) { isWanted } }
+        try await waitUntil { finding != nil }
+        isWanted = false
+        finding?.resume()
+        let outcome = await start.value
+        XCTAssertEqual(outcome, .failed(reason: nil))
+        XCTAssertNil(screen.stream.channel)
+    }
+
+    /// The app left while every room changed, and nothing opens later.
+    func testAChangeThatIsNotWantedAnyMoreOpensNothing() async throws {
+        let screen = screen()
+        try await play("one", as: "first", on: screen)
+        var isWanted = false
+        let refused = await screen.change(from: "first", to: "two", as: "second", until: soon) { isWanted }
+        XCTAssertEqual(refused.outcome, .failed(reason: nil))
+        XCTAssertEqual(refused.session, "first", "It plays on in the small window")
+        XCTAssertTrue(screen.isOn("first"))
+
+        isWanted = true
+        let change = Task { await screen.change(from: "first", to: "two", as: "second", until: soon) { isWanted } }
+        try await waitUntil { screen.isOn("second") }
+        isWanted = false
+        let (outcome, session) = await change.value
+        XCTAssertEqual(outcome, .failed(reason: nil))
+        XCTAssertNil(session)
+        XCTAssertNil(screen.stream.channel)
+    }
+
+    /// What the viewer has picked since is not what the server means.
+    func testALateStopLeavesTheViewersOwnPickAlone() async throws {
+        let screen = screen()
+        try await play("one", as: "first", on: screen)
+        let change = Task { await screen.change(from: "first", to: "two", as: "second", until: soon) }
+        try await waitUntil { screen.isOn("second") }
+        clock.advance(by: LiveTVStreamController.settle)
+        try await waitUntil { screen.stream.isOpen }
+        picture.show()
+        let outcome = await change.value.outcome
+        XCTAssertEqual(outcome, .started)
+        screen.stream.tune(LiveTVFixtures.liveChannel("mine"))
+        _ = await screen.stop("first", until: .now + .milliseconds(200))
+        XCTAssertEqual(screen.stream.channel?.id, "mine")
+    }
+
+    /// A pause here is told at once, and not with the next poll.
+    func testAPauseHereIsToldAtOnce() async throws {
+        let screen = screen()
+        try await play("one", as: "first", on: screen)
+        var told = 0
+        screen.onChange = { told += 1 }
+        screen.stream.setPaused(true)
+        try await waitUntil { told == 1 }
+        screen.stream.setPaused(false)
+        try await waitUntil { told == 2 }
+    }
+
+    /// Play after a pause, before the next program.
+    func testPlayForEveryRoomEndsAPauseInAGap() async throws {
+        let screen = screen(), stream = screen.stream
+        stream.tune(LiveTVChannel(id: "movies", number: "1", name: "Movies"), store: LiveTVFixtures.quietStore(clock: clock))
+        try await waitUntil { stream.scheduled?.session.phase == .nothingPlaying(between: false) }
+        stream.share { _ in }
+        stream.apply(plays: false)
+        XCTAssertEqual(stream.scheduled?.model.liveChannelWaitsForPlay, true)
+        stream.apply(plays: true)
+        XCTAssertEqual(stream.scheduled?.model.liveChannelWaitsForPlay, false)
     }
 
     func testAStartThatCannotPlaySaysWhy() async throws {
@@ -153,6 +293,10 @@ final class SiloRemoteChannelTests: XCTestCase {
         picture.show(at: 1780, live: 1850)
         clock.advance(by: 1)
         try await waitUntil { self.picture.sought.count > sought }
+
+        // Where that does not help, it stops trying.
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertLessThanOrEqual(picture.sought.count, sought + 3)
 
         // Whoever changes channel here is on their own again.
         stream.tune(LiveTVFixtures.liveChannel("two"))

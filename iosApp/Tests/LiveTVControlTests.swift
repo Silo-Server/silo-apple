@@ -32,7 +32,7 @@ extension LiveTVFixtures {
     @MainActor
     static func player(
         _ picture: LiveTVPictureStub, clock: LiveTVManualScheduler, full: Set<String> = [], silent: Set<String> = [],
-        stop: @escaping @MainActor @Sendable (String) async -> Void = { _ in }
+        stop: @escaping @MainActor @Sendable (String) async throws -> Void = { _ in }
     ) -> LiveTVStreamPlayer {
         func session(_ id: String) -> LiveTVStreamSession {
             LiveTVStreamSession(id: id, channelId: id, state: "ready", heartbeatIntervalSeconds: 15, timeshiftWindowSeconds: 1800,
@@ -42,7 +42,7 @@ extension LiveTVFixtures {
             if silent.contains(channel) { throw URLError(.timedOut) }
             if full.contains(channel) { throw problem("tv_stream_limit_reached", status: 409) }
             return session(channel)
-        }, read: { session($0) }, heartbeat: { id, _ in session(id) }, stop: { await stop($0) },
+        }, read: { session($0) }, heartbeat: { id, _ in session(id) }, stop: { try await stop($0) },
            forms: { _ in LiveTVForms(direct: LiveTVDirect(videoCodecs: ["h264"])) })
         return LiveTVStreamPlayer(scheduler: clock, connect: { service }, makeDirect: { picture })
     }
