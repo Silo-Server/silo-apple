@@ -51,6 +51,8 @@ struct TVControlStandbyView: View {
         .onAppear {
             isDisconnectFocused = true
         }
+        // Waiting for a phone, Back is the shell's.
+        .onExitCommand(perform: receiver.isOpeningChannel ? { receiver.cancelOpeningChannel() } : nil)
         .preferredColorScheme(.dark)
     }
 

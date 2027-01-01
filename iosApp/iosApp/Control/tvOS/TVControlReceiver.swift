@@ -167,18 +167,24 @@ final class TVControlReceiver {
     private var pendingPlayerHandoffGeneration: UUID?
 
     /// A `launch_channel` from its arrival until the channel plays or cannot.
+    /// It belongs to the TV, like a title: its phone can leave meanwhile.
     private struct ChannelLaunch {
+        /// The connection that is told what comes of it.
         let controllerId: UUID
+        let deviceId: String?
         let requestId: String
         /// The handoff offer before it, which a cancel answers.
         let offerId: String?
         /// The channel a failure goes back to. Nil where none played.
         let before: LiveTVChannel?
-        /// Who approved it. Anyone else's channel it is not.
-        let owner: ChannelOwner
         /// Finds the channel. What plays is left alone until it is found.
         var search: Task<Void, Never>?
         var limit: Task<Void, Never>?
+
+        /// Also on a new connection, which the same phone opens after a lost link.
+        @MainActor func isFrom(_ controller: Controller) -> Bool {
+            controllerId == controller.id || (deviceId != nil && deviceId == controller.deviceId)
+        }
     }
     private var channelLaunch: ChannelLaunch?
     /// The login and profile this TV plays under.
@@ -374,13 +380,15 @@ final class TVControlReceiver {
             closeController(id, reason: nil, sendClose: false)
         }
         clearRemoteTransition()
+        // What played before goes on.
+        if let launch = takeChannelLaunch() { closeUnfinished(launch) }
     }
 
-    /// The TV's own Disconnect (standby screen button or Menu). Closes every
+    /// The TV's own Disconnect (standby screen button). Closes every
     /// controller that put the standby screen up; passive ones (integrations,
     /// silent auto-resume) never did and stay connected.
     func disconnectRemoteControl() {
-        cancelChannelLaunch()
+        cancelOpeningChannel()
         for controller in controllers.values where !controller.passive {
             closeController(controller.id, reason: SiloControlCloseReason.tvDisconnected)
         }
@@ -600,7 +608,7 @@ final class TVControlReceiver {
             return
         }
         let earlier = channelLaunch
-        guard earlier == nil || earlier?.controllerId == controller.id else { return sendLaunchPending(to: controller) }
+        guard earlier?.isFrom(controller) ?? true else { return sendLaunchPending(to: controller) }
         let before = channelToGoBackTo()
         // A newer pick of the same phone takes the place of its own, which hears
         // nothing more. One that is open already must not come up any more.
@@ -617,7 +625,8 @@ final class TVControlReceiver {
         readyTimeoutTask?.cancel()
         readyTimeoutTask = nil
         channelLaunch = ChannelLaunch(
-            controllerId: controller.id, requestId: launch.requestId, offerId: controller.lastOfferId, before: before, owner: owner
+            controllerId: controller.id, deviceId: controller.deviceId, requestId: launch.requestId,
+            offerId: controller.lastOfferId, before: before
         )
         if !isChannelOn {
             setRemoteTransition(
@@ -631,12 +640,11 @@ final class TVControlReceiver {
         let viewing = stream.viewing?.id, title = playerViewModel
         channelLaunch?.search = Task { [weak self, channels] in
             let channel = await channels.channelToPlay(launch.channelId) { owner == .current }
-            guard !Task.isCancelled, let self, let current = channelLaunch, current.requestId == launch.requestId else { return }
+            guard !Task.isCancelled, let self, channelLaunch?.requestId == launch.requestId else { return }
             channelLaunch?.search = nil
             // The TV's viewer can have picked another profile meanwhile, also
             // one of the TV's own, which nobody approved this for.
-            guard current.owner == .current, let controller = controllers[current.controllerId],
-                  launchRefusal(for: controller) == nil else {
+            guard owner == .current else {
                 return dropChannelLaunch(message: "The TV changed its profile.") // i18n-ignore: sent to the phone, English (D44)
             }
             // The viewer stopped or changed what was on meanwhile.
@@ -719,6 +727,8 @@ final class TVControlReceiver {
         failChannelLaunch(launch, code: code, message: message)
         if stream.isHolding { stream.leaveFailedLaunch(for: launch.before) }
         guard !isChannelOn, let generation = channelGeneration else { return }
+        // Nobody is there to try again.
+        guard controllers[launch.controllerId] != nil else { return releaseChannelIdentity() }
         channelGeneration = nil
         // The phone can try again. What plays meanwhile keeps the identity.
         if playerHandoffGeneration != generation {
@@ -764,11 +774,14 @@ final class TVControlReceiver {
         closeUnfinished(launch)
     }
 
-    /// Its phone is gone. What played before goes on.
-    private func abandonChannelLaunch(of controllerId: UUID) {
-        guard channelLaunch?.controllerId == controllerId, let launch = takeChannelLaunch() else { return }
+    /// Whether Back has a launch to end.
+    var isOpeningChannel: Bool { channelLaunch != nil }
+
+    /// Back on the TV. The phone stays connected.
+    func cancelOpeningChannel() {
+        guard isOpeningChannel else { return }
         clearRemoteTransition()
-        closeUnfinished(launch)
+        cancelChannelLaunch()
     }
 
     /// Goes back to the channel before `launch`, unless the viewer has gone
@@ -922,19 +935,14 @@ final class TVControlReceiver {
         }
     }
 
-    /// Tells `controller` why when it may not start anything now.
+    /// Whether `controller` may start anything under what the TV plays as now.
+    /// It hears why not.
     private func mayLaunch(_ controller: Controller) -> Bool {
-        guard let refusal = launchRefusal(for: controller) else { return true }
-        sendError(code: refusal.code, message: refusal.message, to: controller)
-        return false
-    }
-
-    /// Why `controller` may not start anything under what the TV plays as now.
-    private func launchRefusal(for controller: Controller) -> (code: String, message: String)? {
         guard controller.isAuthorized else {
-            return ("unauthorized", "Connect with a matching Silo account first.") // i18n-ignore: sent to the phone, English (D44)
+            sendError(code: "unauthorized", message: "Connect with a matching Silo account first.", to: controller) // i18n-ignore: sent to the phone, English (D44)
+            return false
         }
-        guard (controller.negotiatedVersion ?? 0) >= 2 else { return nil }
+        guard (controller.negotiatedVersion ?? 0) >= 2 else { return true }
         let ownServer = ServerRegistry.shared.activeServer
         guard SiloControlReceiverPolicy.canLaunch(
             readyGeneration: controller.readyGeneration,
@@ -944,9 +952,10 @@ final class TVControlReceiver {
             currentOwnServerIdentity: ownServer?.verifiedServerId,
             currentOwnProfileId: ServerRegistry.shared.activeProfileId
         ) else {
-            return ("handoff_required", "Prepare the phone profile before playing.") // i18n-ignore: sent to the phone, English (D44)
+            sendError(code: "handoff_required", message: "Prepare the phone profile before playing.", to: controller) // i18n-ignore: sent to the phone, English (D44)
+            return false
         }
-        return nil
+        return true
     }
 
     private func handleHello(_ hello: SiloControlHello, from controller: Controller) {
@@ -1030,7 +1039,7 @@ final class TVControlReceiver {
         )
         // Before it has any effect. Another profile would end the channel that
         // opens, also its own phone's.
-        if let channelLaunch, channelLaunch.controllerId != controller.id
+        if let channelLaunch, !channelLaunch.isFrom(controller)
             || !(allowReuse || isForOwnIdentity(offer, from: controller)) {
             return sendLaunchPending(to: controller, answering: offer.requestId)
         }
@@ -1635,7 +1644,6 @@ final class TVControlReceiver {
     private func closeController(_ id: UUID, reason: String?, sendClose: Bool = true) {
         guard let controller = controllers.removeValue(forKey: id) else { return }
         controller.isAuthorized = false
-        abandonChannelLaunch(of: id)
         controller.heartbeatTask?.cancel(); controller.heartbeatTask = nil
         controller.authWatchdogTask?.cancel(); controller.authWatchdogTask = nil
         if pendingHandoff?.controllerId == id {
