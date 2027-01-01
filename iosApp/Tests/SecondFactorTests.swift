@@ -570,6 +570,19 @@ final class SecondFactorTests: XCTestCase {
         XCTAssertFalse(signedIn)
         XCTAssertNil(model.secondFactor)
         XCTAssertEqual(count(complete), 0)
+        // The password sign-in ends after the screen is gone: that must not
+        // ask for a new code or poll again, nor may the app coming back.
+        XCTAssertFalse(phone.isPolling)
+        // A poll sent just before leaving may still be on its way.
+        try await Task.sleep(for: .milliseconds(200))
+        let polls = count(poll)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(count(poll), polls)
+        XCTAssertEqual(count("/api/v2/auth/device/start"), 1)
+        phone.setActive(false)
+        phone.setActive(true)
+        XCTAssertFalse(phone.isPolling)
+        XCTAssertNil(phone.session)
     }
 
     // MARK: - Leaving and pressing twice
