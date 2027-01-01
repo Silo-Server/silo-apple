@@ -94,7 +94,7 @@ final class SiloControlClient {
     @ObservationIgnored var resumeChannelHere: (SiloControlStoppedChannel, _ notice: LiveTVMessage) -> Void = { stopped, notice in
         let stream = LiveTVStore.shared.stream
         guard stream.channel == nil, stream.tune(stopped.channel, store: .shared) else { return }
-        // In the small player: the remote may be open, with the reason.
+        // The small player has room for one line, which says why.
         stream.expanded = false
         if stopped.isPaused { stream.setPaused(true) }
         stream.notice = notice
@@ -1282,7 +1282,10 @@ final class SiloControlClient {
         guard let (stopped, channel) = stoppedHere else { return }
         stoppedHere = nil
         guard stopped.scope == .current, !playsSomethingHere() else { return }
-        resumeChannelHere(stopped, LiveTVMessage(title: .tvLiveSwitchFailed(AppLanguage.isolated(channel.displayName)), reason: reason))
+        let title = reason.map { LocalizedStringResource(String.LocalizationValue($0)) }
+        resumeChannelHere(stopped, LiveTVMessage(title: title ?? .tvLiveSwitchFailed(AppLanguage.isolated(channel.displayName))))
+        // It opened for a channel that the TV does not play.
+        isShowingRemoteControl = false
     }
 
     private func ensureActiveIdentity(_ scope: AccountScope?, serverId: String, profileId: String) throws {
