@@ -220,7 +220,7 @@ final class LiveTVControlTests: XCTestCase {
         for command in [SiloControlCommand.play, .pause, .playPause, .goLive] {
             XCTAssertThrowsError(try stream.applyControl(command), "There is nothing that it would do")
         }
-        stream.leaveFailedLaunch(for: nil)
+        stream.leaveLaunch(for: nil, hasFailed: true)
         XCTAssertNil(stream.channel)
         for trouble in [LiveTVTrouble.gone, .noAccess, .unsupported, .limit(.conversionOff)] {
             XCTAssertEqual(LiveTVStreamPlayer.ControlFailure(trouble).code, "channel_unavailable")

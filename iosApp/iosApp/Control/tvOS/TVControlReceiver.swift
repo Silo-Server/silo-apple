@@ -154,17 +154,21 @@ final class TVControlReceiver {
     /// handoff, so a replacement handoff still waits for it.
     private var playerCleanupTask: Task<Void, Never>?
     private var readyTimeoutTask: Task<Void, Never>?
-    /// A login is lent, and the launch that it is for is still to come.
+    /// The phone heard that it can play, and its launch is still to come.
     private struct AwaitedLaunch {
         let controllerId: UUID
         let offerId: String
-        let generation: UUID
+        /// The login that was lent for it. Nil under the TV's own profile.
+        let generation: UUID?
     }
     private var awaitedLaunch: AwaitedLaunch?
     private static let heartbeatInterval: Duration = .seconds(3)
     private static let maxMissedHeartbeats = 3      // ~9–12s of silence ⇒ dead
     private static let authGracePeriod: Duration = .seconds(5)
     private static let readyTimeout: Duration = .seconds(60)
+    /// How long a launch under the TV's own profile is awaited. The phone may
+    /// wait for the stop of its own channel first. Internal for tests.
+    @ObservationIgnored var ownLaunchLimit: Duration = .seconds(30)
     private static let transitionTimeout: Duration = .seconds(25)
     private static let handoffPostReadyTransitionTimeout: Duration = .seconds(10)
     private static let maxOfferTitleLength = 140
@@ -729,7 +733,7 @@ final class TVControlReceiver {
         guard let launch = takeChannelLaunch() else { return }
         clearRemoteTransition()
         failChannelLaunch(launch, code: code, message: message)
-        if stream.isHolding { stream.leaveFailedLaunch(for: launch.before) }
+        if stream.isHolding { stream.leaveLaunch(for: launch.before, hasFailed: true) }
         guard !isChannelOn, let generation = channelGeneration else { return }
         // Nobody is there to try again.
         guard controllers[launch.controllerId] != nil else { return releaseChannelIdentity() }
@@ -781,11 +785,15 @@ final class TVControlReceiver {
     /// Whether Back has something to end that a phone is starting.
     var isStarting: Bool { channelLaunch != nil || pendingHandoff != nil || awaitedLaunch != nil }
 
-    /// Back on the TV. The phone stays connected, and nothing that it has sent
-    /// opens any more.
-    func cancelStart() {
+    /// Back on the TV, for whoever has it. It ends only what a phone starts,
+    /// also when the TV does not show that: what is on stays, a channel that
+    /// was replaced comes back, and the phone stays connected.
+    /// - Returns: Whether there was something. Otherwise the press is the caller's.
+    func cancelStart() -> Bool {
+        guard isStarting else { return false }
         cancelOpeningChannel()
         cancelHandoff()
+        return true
     }
 
     private func cancelOpeningChannel() {
@@ -796,20 +804,18 @@ final class TVControlReceiver {
 
     /// Ends a handoff on its way, for a title or a channel, up to the launch
     /// that it is for. A login lent by then goes back.
-    /// - Returns: Whether there was one.
-    @discardableResult
-    func cancelHandoff() -> Bool {
+    private func cancelHandoff() {
         let pending = pendingHandoff, awaited = awaitedLaunch
-        guard pending != nil || awaited != nil else { return false }
+        guard pending != nil || awaited != nil else { return }
         cancelPendingHandoff()
         if let pending { sendHandoffCancelled(pending.requestId, to: pending.controllerId) }
-        guard let awaited else { return true }
+        guard let awaited else { return }
         disarmReadyTimeout()
         // At once: the launch can be on its way.
         controllers[awaited.controllerId]?.readyGeneration = nil
+        controllers[awaited.controllerId]?.ownIdentityApproval = nil
         sendHandoffCancelled(awaited.offerId, to: awaited.controllerId)
-        Task { await endUnusedIdentity(awaited.generation) }
-        return true
+        if let generation = awaited.generation { Task { await endUnusedIdentity(generation) } }
     }
 
     private func sendHandoffCancelled(_ offerId: String, to controllerId: UUID) {
@@ -820,8 +826,8 @@ final class TVControlReceiver {
 
     /// Goes back to the channel before `launch`, unless the viewer has gone
     /// elsewhere, and gives back a login that nothing plays under.
-    private func closeUnfinished(_ launch: ChannelLaunch) {
-        if opens(launch) || stream.isHolding { stream.leaveFailedLaunch(for: launch.before) }
+    private func closeUnfinished(_ launch: ChannelLaunch, hasFailed: Bool = false) {
+        if opens(launch) || stream.isHolding { stream.leaveLaunch(for: launch.before, hasFailed: hasFailed) }
         if !isChannelOn { releaseChannelIdentity() }
     }
 
@@ -830,7 +836,7 @@ final class TVControlReceiver {
         guard let launch = takeChannelLaunch() else { return }
         clearRemoteTransition()
         failChannelLaunch(launch, code: failure.code, message: failure.message)
-        closeUnfinished(launch)
+        closeUnfinished(launch, hasFailed: true)
     }
 
     // MARK: - Connections
@@ -1272,6 +1278,13 @@ final class TVControlReceiver {
             sessionExpiresAt: expiresAt,
             reused: true
         )))
+        disarmReadyTimeout()
+        awaitedLaunch = AwaitedLaunch(controllerId: controller.id, offerId: offer.requestId, generation: nil)
+        readyTimeoutTask = Task { [weak self, ownLaunchLimit] in
+            try? await Task.sleep(for: ownLaunchLimit)
+            guard !Task.isCancelled else { return }
+            self?.disarmReadyTimeout()
+        }
     }
 
     private func completeHandoff(
@@ -1689,6 +1702,10 @@ final class TVControlReceiver {
         controller.authWatchdogTask?.cancel(); controller.authWatchdogTask = nil
         if pendingHandoff?.controllerId == id {
             cancelPendingHandoff()
+        }
+        // A lent login waits for its time limit.
+        if let awaitedLaunch, awaitedLaunch.controllerId == id, awaitedLaunch.generation == nil {
+            disarmReadyTimeout()
         }
         // Reuse from here on needs the resume token.
         if issuedIdentity?.connectionId == id {

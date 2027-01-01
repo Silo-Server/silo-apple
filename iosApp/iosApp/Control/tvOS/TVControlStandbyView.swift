@@ -52,7 +52,7 @@ struct TVControlStandbyView: View {
             isDisconnectFocused = true
         }
         // Waiting for a phone, Back is the shell's.
-        .onExitCommand(perform: receiver.isStarting ? { receiver.cancelStart() } : nil)
+        .onExitCommand(perform: receiver.isStarting ? { _ = receiver.cancelStart() } : nil)
         .preferredColorScheme(.dark)
     }
 

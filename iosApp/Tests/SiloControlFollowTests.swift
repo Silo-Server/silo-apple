@@ -325,6 +325,7 @@ final class SiloControlFollowTests: XCTestCase {
         XCTAssertNotNil(client.pendingLaunch, "That is about another one")
         tv.send(.handoffCancel(SiloControlHandoffCancel(requestId: offer, reason: "controller_cancelled", message: nil)))
         try await waitUntil("the TV went back") { client.pendingLaunch == nil }
+        XCTAssertEqual(client.errorMessage, AppLanguage.string(.castRemoteErrorSetupCancelled))
         XCTAssertTrue(client.hasActiveSession)
     }
 
@@ -340,17 +341,22 @@ final class SiloControlFollowTests: XCTestCase {
             await withCheckedContinuation { stopping = $0 }
             return SiloControlStoppedChannel(channel: LiveTVChannel(id: "here", name: "Here"), isPaused: false, scope: .current)
         }
-        client.resumeChannelHere = { stopped, _ in back.append(stopped.channel.id) }
+        var notice: LiveTVMessage?
+        client.resumeChannelHere = { stopped, message in
+            back.append(stopped.channel.id)
+            notice = message
+        }
         let launch = Task { await client.launchOnEngagedTV(.channel(LiveTVChannel(id: "next", name: "Next"))) }
         try await waitUntil("the TV is ready") { stopping != nil }
         let offer = try XCTUnwrap(tv.offers.last?.requestId)
-        tv.send(.handoffCancel(SiloControlHandoffCancel(requestId: offer, reason: "controller_cancelled", message: "Back")))
+        tv.send(.handoffCancel(SiloControlHandoffCancel(requestId: offer, reason: "controller_cancelled", message: "English")))
         try await Task.sleep(for: .milliseconds(200))
         stopping?.resume()
         await launch.value
         XCTAssertNil(client.pendingLaunch)
         XCTAssertFalse(client.isConnecting)
-        XCTAssertEqual(client.errorMessage, "Back")
+        XCTAssertEqual(client.errorMessage, AppLanguage.string(.castRemoteErrorSetupCancelled))
+        XCTAssertEqual(notice.map { AppLanguage.string($0.title) }, client.errorMessage)
         XCTAssertEqual(back, ["here"])
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertEqual(tv.channelLaunches.count, 0)

@@ -40,10 +40,12 @@ enum SiloControlHandoffError: LocalizedError, Equatable {
 }
 
 extension SiloControlHandoffCancel {
-    /// What the TV says of it, or that it was cancelled.
+    /// What the TV says of it, in English. Of a Back on the TV, which is no
+    /// error, the viewer reads in their own language.
     var displayMessage: String {
         let provided = message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return provided.isEmpty ? AppLanguage.string(.castRemoteErrorSetupCancelled) : provided
+        let isBack = reason == SiloControlHandoffCancelReason.controllerCancelled
+        return isBack || provided.isEmpty ? AppLanguage.string(.castRemoteErrorSetupCancelled) : provided
     }
 }
 

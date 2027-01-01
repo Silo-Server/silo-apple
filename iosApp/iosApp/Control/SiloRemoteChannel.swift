@@ -192,7 +192,7 @@ final class SiloRemoteChannel {
         // It never left the channel, which can play on in the small window.
         if let before = this.before, isOn(before.session), stream.hasComeUp { return (outcome, before.session) }
         if let before = this.before, isOn(next) || isOn(before.session), isWanted() {
-            if isOn(next) || stream.isHolding { stream.leaveFailedLaunch(for: before.channel) }
+            if isOn(next) || stream.isHolding { stream.leaveLaunch(for: before.channel, hasFailed: true) }
             let back = await opened(before.session, until: deadline, while: isWanted)
             if back == .withdrawn { return (.withdrawn, nil) }
             if back == .started { return (outcome, before.session) }
