@@ -13,6 +13,9 @@ enum TVDetailLayout {
     /// first rail below the 690pt hero bottoms out just above the safe area.
     static let heroTopInset: CGFloat = 116
     static let heroContentWidth: CGFloat = 1_080
+    /// The 76pt action button, its 2pt top padding, and room below for its
+    /// focus scale and shadow.
+    static let heroActionFootprint: CGFloat = 98
     static let bodySectionSpacing: CGFloat = 64
     static let sectionHeaderSpacing: CGFloat = 14
     static let pageBottomPadding: CGFloat = 140
@@ -132,6 +135,9 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
     /// coupled, which is the default behavior for every other detail page.
     var backdropHeight: CGFloat? = nil
     var heroHeight: CGFloat = TVDetailLayout.heroHeight
+    /// Makes `heroHeight` a minimum that tall text can lengthen, so the
+    /// actions are never clipped. Needs actions one button tall.
+    var growsToFitText = false
     /// Space above the title block. Series trims it at the Large card size so
     /// its taller episode rail stays on the first screen.
     var topInset: CGFloat = TVDetailLayout.heroTopInset
@@ -170,6 +176,16 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
     /// nothing to show.
     @ViewBuilder let belowSynopsis: () -> BelowSynopsis
     @ObservedObject private var advisoryAgePreference = AdvisoryAgePreferenceStore.shared
+    /// Set only when `growsToFitText`.
+    @State private var textHeight: CGFloat = 0
+
+    /// The text's height follows its content and fixed width, never this
+    /// value, so growing cannot feed back into the measurement. The action
+    /// row is left out: it animates on every focus move.
+    private var fittedHeight: CGFloat {
+        guard growsToFitText else { return heroHeight }
+        return max(heroHeight, topInset + textHeight + actionSpacing + TVDetailLayout.heroActionFootprint)
+    }
 
     @ViewBuilder
     var body: some View {
@@ -193,7 +209,7 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
     private var heroComposition: some View {
         Color.clear
             .frame(maxWidth: .infinity)
-            .frame(height: heroHeight)
+            .frame(height: fittedHeight)
             .overlay(alignment: .topLeading) {
                 ZStack(alignment: .topLeading) {
                     backdrop
@@ -231,7 +247,7 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: actionSpacing) {
-            reservedEditorialColumn
+            measuredEditorialColumn
 
             // Give the action cluster the full hero width with leading
             // content (instead of `HStack { actions(); Spacer() }`) so the
@@ -262,9 +278,20 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
         .padding(.horizontal, TVDetailLayout.horizontalInset)
         .frame(
             maxWidth: .infinity,
-            maxHeight: heroHeight,
+            maxHeight: fittedHeight,
             alignment: .topLeading
         )
+    }
+
+    @ViewBuilder
+    private var measuredEditorialColumn: some View {
+        if growsToFitText {
+            reservedEditorialColumn
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { textHeight = $0 }
+        } else {
+            reservedEditorialColumn
+        }
     }
 
     @ViewBuilder
@@ -514,6 +541,7 @@ private struct TVHeroFacts: View, Equatable {
         Text(value)
             .font(.system(size: 18, weight: .bold))
             .foregroundColor(.white)
+            .lineLimit(1)
             .padding(.horizontal, 10)
             .padding(.vertical, 4)
             .overlay(
