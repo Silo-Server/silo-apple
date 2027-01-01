@@ -24,7 +24,8 @@ extension LiveTVStreamPlayer {
         state.title = title ?? channel.name
         state.subtitle = channel.displayName
         state.isPlaying = isPlaying
-        state.isLoading = failure == nil && isOpening
+        // Behind a dialog or a film that still closes, nobody sees it yet.
+        state.isLoading = failure == nil && (isOpening || !coverPresented)
         state.isBuffering = failure == nil && phase == .reconnecting && !isOpening
         state.error = failure?.message
         state.hasNextEpisode = false
@@ -54,7 +55,7 @@ extension LiveTVStreamPlayer {
         state.channel = SiloControlChannelState(
             id: channel.id,
             kind: channel.isLive ? SiloControlChannelState.Kind.live : SiloControlChannelState.Kind.scheduled,
-            canPause: true,
+            canPause: failure == nil,
             seekStart: range?.lowerBound,
             livePosition: range?.upperBound,
             requestId: viewing.requestID
@@ -122,6 +123,10 @@ extension LiveTVStreamPlayer {
     }
 
     func applyControl(_ command: SiloControlCommand) throws {
+        // It has stopped for good. Only the viewer, or another launch, goes on.
+        if controlFailure != nil, [.play, .pause, .playPause, .goLive].contains(command.name) {
+            throw SiloControlPlayerError.channelControlUnavailable
+        }
         switch command.name {
         case .play: setPaused(false)
         case .pause: setPaused(true)
@@ -169,6 +174,17 @@ extension LiveTVStreamPlayer.ControlFailure {
             code = SiloControlChannelError.unavailable
         }
         message = LiveTVStreamPlayer.english(LiveTVMessage.stopped(trouble).title)
+    }
+}
+
+extension LiveTVStore {
+    /// The channel a phone names, if this TV can play it.
+    func channelToPlay(_ id: String) async -> LiveTVChannel? {
+        let features = LiveTVFeatureStore.shared
+        if !features.isResolved { await features.refresh() }
+        guard !features.isKnownUnavailable, let channel = await findChannel(id),
+              !channel.isUnplayable, !channel.isLive || usesLiveGuide else { return nil }
+        return channel
     }
 }
 
