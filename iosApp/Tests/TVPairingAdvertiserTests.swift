@@ -9,12 +9,19 @@ final class TVPairingAdvertiserTests: XCTestCase {
     func testAdvertisedFollowsTheListenerNotTheIntent() async throws {
         let advertiser = TVPairingAdvertiser()
         var wanted = true
+        var onceStarted: Bool?
         let advertising = Task {
-            await advertiser.advertise(state: .login, serverIdentity: "srv-home", while: { wanted }) { _, _ in }
+            await advertiser.advertise(state: .login, serverIdentity: "srv-home", while: {
+                // Runs once `advertise` has started the listener and waits,
+                // ahead of anything the listener reports.
+                if onceStarted == nil { Task { onceStarted = advertiser.isAdvertised } }
+                return wanted
+            }) { _, _ in }
         }
         defer { advertising.cancel() }
         XCTAssertFalse(advertiser.isAdvertised)
         await expectEventually("Bonjour registered the TV") { advertiser.isAdvertised }
+        XCTAssertEqual(onceStarted, false, "starting the listener is not enough")
         wanted = false
         await expectEventually("the TV is gone") { !advertiser.isAdvertised }
     }

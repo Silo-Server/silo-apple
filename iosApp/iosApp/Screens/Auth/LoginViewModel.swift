@@ -244,6 +244,13 @@ final class LoginViewModel {
         acknowledgeRecoveryCode()
     }
 
+    /// The TV's sign-in screen went away for good, however that happened:
+    /// nothing typed on it stays behind.
+    func leaveSignInScreen() {
+        leavePasswordSignIn()
+        password = ""
+    }
+
     /// Signs this device's owner in through a network provider ("Continue
     /// as …"), then routes on like a password sign-in, unless the app left
     /// the sign-in screen meanwhile ("Change server"). Returns whether it

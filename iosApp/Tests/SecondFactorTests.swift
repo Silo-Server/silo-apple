@@ -458,6 +458,8 @@ final class SecondFactorTests: XCTestCase {
         XCTAssertNotNil(offered)
 
         stub.reply(path: poll, 200, deviceFixture("poll_device_login_ok"))
+        await expectEventually("the step closes") { !step.isOpen }
+        step.leave()
         let signedIn = await signIn.value
         XCTAssertFalse(signedIn, "the phone signed in, not the password")
         XCTAssertEqual(phone.status, .approved(account: "laura"))
@@ -545,6 +547,28 @@ final class SecondFactorTests: XCTestCase {
         let polls = count(poll)
         await expectEventually("polling goes on") { self.count(self.poll) > polls + 1 }
         XCTAssertEqual(phone.status, .waiting)
+        XCTAssertEqual(count(complete), 0)
+    }
+
+    /// The app leaves the sign-in screen while a password is typed or its code
+    /// step is open: both are cleared, and nothing is sent.
+    func testLeavingTheTVsSignInScreenClearsWhatWasTyped() async throws {
+        let typed = signInModel()
+        typed.leaveSignInScreen()
+        XCTAssertEqual(typed.password, "")
+
+        let model = signInModel()
+        let (phone, signIn) = try await signInOnTV(model)
+        let step = try await step(of: model)
+        step.enter("123456")
+        // As the screen does when it goes away.
+        model.leaveSignInScreen()
+        phone.stop()
+        XCTAssertEqual(step.code, "")
+        XCTAssertEqual(model.password, "")
+        let signedIn = await signIn.value
+        XCTAssertFalse(signedIn)
+        XCTAssertNil(model.secondFactor)
         XCTAssertEqual(count(complete), 0)
     }
 
