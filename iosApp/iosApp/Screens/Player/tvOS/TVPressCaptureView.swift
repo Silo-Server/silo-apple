@@ -61,6 +61,7 @@ struct TVDirectionalPressGestureView: UIViewRepresentable {
     var isActive: Bool
     var onArrowTap: (TVPressCaptureView.ArrowDirection) -> Void = { _ in }
     var onArrowHoldBegin: (TVPressCaptureView.ArrowDirection) -> Void = { _ in }
+    var onArrowHoldEnd: (TVPressCaptureView.ArrowDirection) -> Void = { _ in }
 
     func makeUIView(context: Context) -> DirectionalPressGestureUIView {
         let view = DirectionalPressGestureUIView()
@@ -76,6 +77,7 @@ struct TVDirectionalPressGestureView: UIViewRepresentable {
         view.isActive = isActive
         view.onArrowTap = onArrowTap
         view.onArrowHoldBegin = onArrowHoldBegin
+        view.onArrowHoldEnd = onArrowHoldEnd
     }
 }
 
@@ -423,6 +425,7 @@ final class DirectionalPressGestureUIView: UIView, UIGestureRecognizerDelegate {
     var isActive: Bool = false
     var onArrowTap: (TVPressCaptureView.ArrowDirection) -> Void = { _ in }
     var onArrowHoldBegin: (TVPressCaptureView.ArrowDirection) -> Void = { _ in }
+    var onArrowHoldEnd: (TVPressCaptureView.ArrowDirection) -> Void = { _ in }
 
     private static let holdThreshold: TimeInterval = 0.3
 
@@ -484,8 +487,12 @@ final class DirectionalPressGestureUIView: UIView, UIGestureRecognizerDelegate {
     }
 
     @objc private func handleHold(_ recognizer: UILongPressGestureRecognizer) {
-        guard isActive, recognizer.state == .began, let direction = direction(for: recognizer) else { return }
-        onArrowHoldBegin(direction)
+        guard isActive, let direction = direction(for: recognizer) else { return }
+        switch recognizer.state {
+        case .began: onArrowHoldBegin(direction)
+        case .ended, .cancelled: onArrowHoldEnd(direction)
+        default: break
+        }
     }
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {

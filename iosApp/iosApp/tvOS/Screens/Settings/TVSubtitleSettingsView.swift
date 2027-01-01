@@ -217,8 +217,7 @@ struct TVSubtitleSettingsPane: View {
                 TVSettingsPercentRow(
                     title: .settingsSubtitlesTextOpacity,
                     range: 5...100,
-                    value: opacityBinding(\.textOpacity),
-                    presentPicker: presentPicker
+                    value: opacityBinding(\.textOpacity)
                 )
                 .focused(detailFocus, equals: .subtitleTextOpacity)
             }
@@ -237,8 +236,7 @@ struct TVSubtitleSettingsPane: View {
                 TVSettingsPercentRow(
                     title: .settingsSubtitlesBackgroundOpacity,
                     range: 0...100,
-                    value: opacityBinding(\.backgroundOpacity),
-                    presentPicker: presentPicker
+                    value: opacityBinding(\.backgroundOpacity)
                 )
                 .focused(detailFocus, equals: .subtitleBackgroundOpacity)
 
@@ -321,8 +319,7 @@ struct TVSubtitleSettingsPane: View {
         TVSettingsPercentRow(
             title: title,
             range: SubtitleBrightness.minPercent...SubtitleBrightness.maxPercent,
-            value: brightnessBinding(for: range),
-            presentPicker: presentPicker
+            value: brightnessBinding(for: range)
         )
         .focused(detailFocus, equals: focus)
     }

@@ -228,29 +228,31 @@ struct TVSettingsPaneRowStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         TVSettingsPaneRowBody(
-            configuration: configuration,
+            label: configuration.label,
+            isPressed: configuration.isPressed,
             isDestructive: isDestructive,
             isSelected: isSelected
         )
     }
 }
 
-private struct TVSettingsPaneRowBody: View {
-    let configuration: ButtonStyleConfiguration
-    let isDestructive: Bool
-    let isSelected: Bool
+private struct TVSettingsPaneRowBody<Label: View>: View {
+    let label: Label
+    var isPressed = false
+    var isDestructive = false
+    var isSelected = false
     @Environment(\.isFocused) private var isFocused
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        configuration.label
+        label
             .padding(.horizontal, 24)
             .padding(.vertical, 16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .foregroundColor(foreground)
             .background(shape.fill(backgroundFill))
             .overlay(shape.strokeBorder(borderColor, lineWidth: 1))
-            .scaleEffect(configuration.isPressed ? 0.985 : (isFocused ? 1.012 : 1))
+            .scaleEffect(isPressed ? 0.985 : (isFocused ? 1.012 : 1))
             .shadow(
                 color: isFocused ? Color.black.opacity(0.55) : .clear,
                 radius: 22,
@@ -602,37 +604,40 @@ private struct TVSettingsSwatchRowContent: View {
     }
 }
 
-/// One focus target. Select still opens the full list of percentages.
+/// An adjustable focus target with no Select action.
 struct TVSettingsPercentRow: View {
     let title: LocalizedStringResource
     let range: ClosedRange<Int>
     @Binding var value: Int
-    let presentPicker: (TVSettingsPickerRequest) -> Void
+    @FocusState private var focused: Bool
+    @State private var held: TVPressCaptureView.ArrowDirection?
     @Environment(\.layoutDirection) private var layoutDirection
 
     var body: some View {
-        Button {
-            let options = SubtitleAppearance.opacityPickerValues(current: value, lowest: range.lowerBound, step: 5)
-            presentPicker(TVSettingsPickerRequest(
-                title: title,
-                options: options.map { .init(id: String($0), label: .verbatim(LocaleFormat.percent($0))) },
-                selection: Binding(
-                    get: { String(value) },
-                    set: { if let percent = Int($0) { value = percent } }
+        TVSettingsPaneRowBody(
+            label: TVSettingsPercentLabel(title: title, value: value, range: range)
+        )
+        .focusable()
+        .focused($focused)
+        .focusEffectDisabled()
+        .background {
+            if focused {
+                TVDirectionalPressGestureView(
+                    isActive: true,
+                    onArrowTap: { _ = step($0) },
+                    onArrowHoldBegin: { held = $0 },
+                    onArrowHoldEnd: { if held == $0 { held = nil } }
                 )
-            ))
-        } label: {
-            TVSettingsPercentLabel(title: title, value: value, range: range)
-        }
-        .buttonStyle(TVSettingsPaneRowStyle())
-        .onMoveCommand { direction in
-            switch direction {
-            case .left, .right:
-                adjust(increasing: (direction == .right) == (layoutDirection == .leftToRight))
-            default:
-                break
+                .task(id: held) {
+                    guard let held else { return }
+                    while !Task.isCancelled, step(held) {
+                        try? await Task.sleep(for: .milliseconds(120))
+                    }
+                }
+                .onDisappear { held = nil }
             }
         }
+        .accessibilityElement()
         .accessibilityIdentifier(title.key)
         .accessibilityLabel(Text(title))
         .accessibilityValue(Text(verbatim: LocaleFormat.percent(value)))
@@ -645,13 +650,18 @@ struct TVSettingsPercentRow: View {
         }
     }
 
-    private func adjust(increasing: Bool) {
-        if let next = Self.neighbor(of: value, in: range, increasing: increasing) {
-            value = next
-        }
+    private func step(_ direction: TVPressCaptureView.ArrowDirection) -> Bool {
+        adjust(increasing: (direction == .right) == (layoutDirection == .leftToRight))
     }
 
-    // A synced value can fall between stops. Move to the next picker value
+    @discardableResult
+    private func adjust(increasing: Bool) -> Bool {
+        guard let next = Self.neighbor(of: value, in: range, increasing: increasing) else { return false }
+        value = next
+        return true
+    }
+
+    // A synced value can fall between stops. Move to the next stop
     // in the requested direction, leaving the original untouched on focus.
     static func neighbor(of value: Int, in range: ClosedRange<Int>, increasing: Bool) -> Int? {
         let stops = SubtitleAppearance.opacityPickerValues(
