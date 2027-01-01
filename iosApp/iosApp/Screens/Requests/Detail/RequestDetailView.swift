@@ -272,11 +272,13 @@ struct RequestDetailView: View {
                         starringText: creditText(detail),
                         playbackSummary: TVPlaybackSelectionSummary(version: nil, audio: nil, subtitles: nil),
                         showsPlaybackSummary: false,
+                        reservesPlaybackSummary: false,
                         // The status strip adds ~120pt above the actions;
                         // grow the hero, not the backdrop, so the actions
                         // stay inside its clip.
                         backdropHeight: TVDetailLayout.heroHeight,
                         heroHeight: showsStatusStrip ? TVDetailLayout.heroHeight + 120 : TVDetailLayout.heroHeight,
+                        growsToFitText: true,
                         actions: { tvActions },
                         belowSynopsis: { tvStatusStrip }
                     )
@@ -316,6 +318,8 @@ struct RequestDetailView: View {
                 Text(message)
                     .font(.siloCaption)
                     .foregroundColor(.siloSecondaryText)
+                    // Keeps the row no taller than its button.
+                    .lineLimit(2)
             }
         }
         .focusSection()
@@ -362,6 +366,7 @@ struct RequestDetailView: View {
                 .font(.system(size: 13, weight: .bold))
                 .tracking(1.1)
                 .foregroundStyle(Color.white.opacity(0.42))
+                .lineLimit(1)
             HStack(spacing: 10) {
                 if let tint {
                     Circle().fill(tint.color).frame(width: 11, height: 11)
@@ -697,6 +702,8 @@ struct RequestStepTrackWithLabels: View {
                     Text(step.title)
                         .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(color(for: step))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
