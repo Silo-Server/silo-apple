@@ -277,7 +277,9 @@ struct SiloRemoteChannelHeader: View {
             }
         }
         .aspectRatio(16.0 / 9.0, contentMode: .fit)
-        .frame(height: height)
+        // Lower where the column is narrow.
+        .frame(maxWidth: height * 16 / 9)
+        .layoutPriority(1)
         .clipShape(shape)
         .overlay { shape.strokeBorder(.white.opacity(0.1), lineWidth: 0.5) }
         .accessibilityHidden(true)
