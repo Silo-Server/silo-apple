@@ -426,14 +426,10 @@ struct TVMainTabView: View {
         }
         // A phone's Play on TV can arrive under the startup splash; the
         // player waits for it to lift instead of covering it.
-        .fullScreenCover(item: Binding(
-            get: { () -> AppRouter.PlayerCover? in
-                guard !isStartupSplashVisible, !LiveTVStore.shared.stream.blocksLibraryPlayer else { return nil }
-                return router.presentedPlayer.map(AppRouter.PlayerCover.init)
-            },
-            set: { router.presentedPlayer = $0?.presentation }
-        ), onDismiss: { isLibraryPlayerUp = false }) { cover in
-            let payload = cover.presentation
+        .modifier(TVLibraryPlayerPresentation(
+            router: router, waits: isStartupSplashVisible || LiveTVStore.shared.stream.blocksLibraryPlayer,
+            givesWay: LiveTVStore.shared.stream.viewing?.requestID != nil, isUp: $isLibraryPlayerUp
+        ) { payload in
             PlayerView(
                 contentId: payload.contentId,
                 libraryId: payload.libraryId,
@@ -455,12 +451,11 @@ struct TVMainTabView: View {
                     router.replaceCurrent(with: .itemDetail(contentId: returnToContentId, libraryId: payload.libraryId))
                 }
             )
-            .id(payload.id)
-            .onAppear { isLibraryPlayerUp = true }
-        }
+        })
         .modifier(LiveTVStreamPresentation(
             store: .shared,
-            waits: isStartupSplashVisible || isLibraryPlayerUp || audioStore.isShowingFullPlayer
+            waits: isStartupSplashVisible || isLibraryPlayerUp || audioStore.isShowingFullPlayer,
+            givesWay: router.presentedPlayer?.isPhoneLaunch == true
         ))
         // Outside the presentation modifiers so presented covers (audio
         // player) inherit the router — ErrorView requires it and traps

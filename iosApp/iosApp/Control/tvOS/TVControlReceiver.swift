@@ -783,7 +783,17 @@ final class TVControlReceiver {
     }
 
     /// Whether Back has something to end that a phone is starting.
-    var isStarting: Bool { channelLaunch != nil || pendingHandoff != nil || awaitedLaunch != nil }
+    var isStarting: Bool { channelLaunch != nil || pendingHandoff != nil || awaitedLaunch != nil || isOpeningTitle }
+
+    /// A title that a phone launched, whose player has yet to come up: what was
+    /// on before may still be closing.
+    private var isTitleWaiting: Bool { router?.presentedPlayer?.isPhoneLaunch == true && playerViewModel == nil }
+
+    /// The same, until its first picture.
+    private var isOpeningTitle: Bool {
+        guard let title = router?.presentedPlayer, title.isPhoneLaunch else { return false }
+        return isTitleWaiting || remoteTransition?.contentId == title.contentId
+    }
 
     /// Back on the TV, for whoever has it. It ends only what a phone starts,
     /// also when the TV does not show that: what is on stays, a channel that
@@ -793,7 +803,18 @@ final class TVControlReceiver {
         guard isStarting else { return false }
         cancelOpeningChannel()
         cancelHandoff()
+        cancelOpeningTitle()
         return true
+    }
+
+    private func cancelOpeningTitle() {
+        guard isOpeningTitle else { return }
+        let controller = remoteTransition?.controllerId.flatMap { controllers[$0] }
+        let generation = pendingPlayerHandoffGeneration
+        pendingPlayerHandoffGeneration = nil
+        stopRemotePlayback()
+        if let controller, let offer = controller.lastOfferId { sendHandoffCancelled(offer, to: controller.id) }
+        if let generation { Task { await endUnusedIdentity(generation) } }
     }
 
     private func cancelOpeningChannel() {
@@ -1594,13 +1615,15 @@ final class TVControlReceiver {
             startFromBeginning: playback.startFromBeginning,
             resumePosition: playback.resumePosition,
             posterURL: cachedDetail?.posterUrl,
-            backdropURL: cachedDetail?.backdropUrl
+            backdropURL: cachedDetail?.backdropUrl,
+            isPhoneLaunch: true
         )
         // Queue the new presentation before stopping either channel mode.
         // The root waits for both grant retirement and cover dismissal.
         if router?.presentedPlayer != nil {
             // The account may have no stream to spare for both.
             stream.stop(releaseWithin: RemotePlaybackIdentityManager.channelStopLimit)
+            refreshStandbyState()
         }
         broadcastSnapshot(.placeholder(contentId: playback.contentId, title: resolvedTitle ?? "Loading", isLoading: true)) // i18n-ignore: sent to the phone, English (D44)
     }
@@ -1816,7 +1839,8 @@ final class TVControlReceiver {
     private func refreshStandbyState() {
         // A channel's cover can still wait for the one before it to close.
         let isOpeningChannel = isChannelOn && remoteTransition != nil && !stream.isOnScreen
-        guard !isTitleOnScreen || isOpeningChannel else {
+        let isWaitingForPlayer = remoteTransition != nil && isTitleWaiting
+        guard !isTitleOnScreen || isOpeningChannel || isWaitingForPlayer else {
             standbyState = nil
             return
         }

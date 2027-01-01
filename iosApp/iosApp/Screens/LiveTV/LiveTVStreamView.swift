@@ -81,14 +81,21 @@ struct LiveTVStreamPresentation: ViewModifier {
     let store: LiveTVStore
     /// Another cover still stands where the player goes.
     let waits: Bool
+    /// The title of a phone's launch takes its place.
+    var givesWay = false
+    /// Whether the player is up, as the last change had it.
+    @State private var shown = false
     @Environment(\.scenePhase) private var scenePhase
 
     func body(content: Content) -> some View {
         let stream = store.stream
         content
             .fullScreenCover(isPresented: Binding(
-                get: { stream.expanded && !waits },
-                set: { stream.expanded = $0 }
+                get: { shown },
+                set: {
+                    shown = $0
+                    stream.expanded = $0
+                }
             ), onDismiss: {
                 stream.coverDismissed()
                 store.tvPlayerClosings &+= 1
@@ -96,10 +103,8 @@ struct LiveTVStreamPresentation: ViewModifier {
                 LiveTVStreamView(store: store)
                     .onAppear { stream.coverAppeared() }
             }
-            // While a cover rises, tvOS drops every press of the remote. Back
-            // has to end a phone's launch at any moment.
-            .transaction(value: stream.expanded && !waits) {
-                if stream.viewing?.requestID != nil { $0.disablesAnimations = true }
+            .onChange(of: stream.expanded && !waits, initial: true) { _, isUp in
+                withTransaction(.forCover(atOnce: givesWay || stream.viewing?.requestID != nil)) { shown = isUp }
             }
             .onChange(of: LiveTVFeatureStore.shared.supportsLive) { _, enabled in
                 if !enabled && stream.channel?.isLive == true { stream.reset() }

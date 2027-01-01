@@ -43,9 +43,9 @@ extension SiloControlHandoffCancel {
     /// What the TV says of it, in English. Of a Back on the TV, which is no
     /// error, the viewer reads in their own language.
     var displayMessage: String {
+        if reason == SiloControlHandoffCancelReason.controllerCancelled { return AppLanguage.string(.castRemoteErrorCancelledOnTv) }
         let provided = message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let isBack = reason == SiloControlHandoffCancelReason.controllerCancelled
-        return isBack || provided.isEmpty ? AppLanguage.string(.castRemoteErrorSetupCancelled) : provided
+        return provided.isEmpty ? AppLanguage.string(.castRemoteErrorSetupCancelled) : provided
     }
 }
 

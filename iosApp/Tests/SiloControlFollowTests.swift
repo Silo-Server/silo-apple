@@ -325,9 +325,21 @@ final class SiloControlFollowTests: XCTestCase {
         XCTAssertNotNil(client.pendingLaunch, "That is about another one")
         tv.send(.handoffCancel(SiloControlHandoffCancel(requestId: offer, reason: "controller_cancelled", message: nil)))
         try await waitUntil("the TV went back") { client.pendingLaunch == nil }
-        XCTAssertEqual(client.errorMessage, AppLanguage.string(.castRemoteErrorSetupCancelled))
+        XCTAssertEqual(client.errorMessage, AppLanguage.string(.castRemoteErrorCancelledOnTv))
+        XCTAssertTrue(client.isCancelledOnTV)
         XCTAssertTrue(client.hasActiveSession)
+        // The launch had crossed it, and its answer says nothing new.
+        tv.send(.error(SiloControlErrorMessage(code: "handoff_required", message: "Prepare the phone profile before playing.")))
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(client.errorMessage, AppLanguage.string(.castRemoteErrorCancelledOnTv))
         try await waitUntil("it goes, though the TV says nothing more") { client.errorMessage == nil }
+
+        // Of a launch that the TV only refuses, the phone says why.
+        await client.launchOnEngagedTV(.title(SiloControlPlaybackRequest(
+            contentId: "next", fileId: nil, audioTrackIndex: nil, subtitleTrackIndex: nil, startFromBeginning: true, resumePosition: nil)))
+        tv.send(.error(SiloControlErrorMessage(code: "handoff_required", message: "Prepare the phone profile before playing.")))
+        try await waitUntil("says why") { client.errorMessage != nil }
+        XCTAssertNil(client.pendingLaunch)
     }
 
     /// The TV was ready and is not any more, and the launch is not out yet.
@@ -356,7 +368,7 @@ final class SiloControlFollowTests: XCTestCase {
         await launch.value
         XCTAssertNil(client.pendingLaunch)
         XCTAssertFalse(client.isConnecting)
-        XCTAssertEqual(client.errorMessage, AppLanguage.string(.castRemoteErrorSetupCancelled))
+        XCTAssertEqual(client.errorMessage, AppLanguage.string(.castRemoteErrorCancelledOnTv))
         XCTAssertEqual(notice.map { AppLanguage.string($0.title) }, client.errorMessage)
         XCTAssertEqual(back, ["here"])
         try await Task.sleep(for: .milliseconds(200))
