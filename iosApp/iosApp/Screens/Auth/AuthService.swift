@@ -335,10 +335,65 @@ final class AuthService: @unchecked Sendable {
     /// names the account it authenticates, so the session is installed with
     /// that verified account id. A v1-only server is refused before the
     /// request leaves the device (`APIv2Error.serverUpdateRequired`).
-    func login(username: String, password: String) async throws {
+    ///
+    /// Throws `PendingSecondFactor` when the password was right and the
+    /// account uses two-step sign-in; `completeSecondFactor` goes on from it.
+    ///
+    /// `support` is the read the sign-in screen started. Without one for this
+    /// server it starts now. A sign-in waits a second for either, then goes on
+    /// as it did before two-step sign-in. Once `form` is gone, it does not send
+    /// the password again.
+    func login(username: String, password: String, support: SecondFactorSupport? = nil,
+               form: SecondFactorOwner? = nil) async throws {
         try await signIn { [apiV2Client] expectedAccount in
-            try await apiV2Client.login(username: username, password: password, expectedAccount: expectedAccount)
+            let url = expectedAccount.serverURL
+            let read = if let support, support.serverURL == url { support } else {
+                apiV2Client.secondFactorSupport(serverURL: url)
+            }
+            let known = await read.signIn(within: APIv2Client.submitCapabilityWait)
+            func send(asksSecondFactor: Bool) async throws -> APIv2LoginTokens {
+                try await apiV2Client.login(username: username, password: password,
+                    asksSecondFactor: asksSecondFactor, expectedAccount: expectedAccount)
+            }
+            do {
+                do {
+                    return try await send(asksSecondFactor: known == true)
+                } catch APIv2Error.problem(let problem) where known == nil && problem.identifier == "local_login_disabled" {
+                    // A server refuses an app that can't take the code in the
+                    // same words. Find out which it is before saying so.
+                    let takesCode = await apiV2Client.acceptsSecondFactor(serverURL: url)
+                    guard await form?.isGone != true else { throw SecondFactorError.superseded }
+                    switch takesCode {
+                    case true?: return try await send(asksSecondFactor: true)
+                    case false?: throw APIv2Error.problem(problem)
+                    case nil: throw SecondFactorError.unreachable
+                    }
+                }
+            } catch APIv2Error.problem(let problem) where problem.identifier == "second_factor_required" {
+                guard let challenge = problem.secondFactor?.challenge, !challenge.isEmpty else {
+                    throw APIv2Error.problem(problem)
+                }
+                let methods = SecondFactorMethod.known(in: problem.secondFactor?.methods)
+                guard !methods.isEmpty else { throw SecondFactorError.noKnownMethod }
+                throw PendingSecondFactor(challenge: challenge, methods: methods, expectedAccount: expectedAccount)
+            }
         }
+    }
+
+    /// Starts to read what the active server says about two-step sign-in.
+    func secondFactorSupport() async -> SecondFactorSupport? {
+        await tokenStore.refreshAccountIdentity().map { apiV2Client.secondFactorSupport(serverURL: $0.serverURL) }
+    }
+
+    /// Answers the second step of a password sign-in and installs the session
+    /// as `login` does. `mayInstall` is asked once the server accepted the
+    /// code: false when the person left meanwhile, and then nothing is
+    /// installed.
+    func completeSecondFactor(_ pending: PendingSecondFactor, answer: SecondFactorAnswer,
+                              mayInstall: @MainActor () -> Bool) async throws {
+        let tokens = try await apiV2Client.completeLoginSecondFactor(pending, answer: answer)
+        guard await mayInstall() else { throw CancellationError() }
+        try await install(tokens, expectedAccount: pending.expectedAccount)
     }
 
     /// Network identity sign-in (`signInWithNetworkIdentity`) through
@@ -363,7 +418,10 @@ final class AuthService: @unchecked Sendable {
         guard let expectedAccount = await tokenStore.refreshAccountIdentity() else {
             throw HTTPError.serverUrlNotConfigured
         }
-        let tokens = try await request(expectedAccount)
+        try await install(try await request(expectedAccount), expectedAccount: expectedAccount)
+    }
+
+    private func install(_ tokens: APIv2LoginTokens, expectedAccount: RefreshAccountIdentity) async throws {
         try await installSession(
             accessToken: tokens.accessToken,
             refreshToken: tokens.refreshToken,

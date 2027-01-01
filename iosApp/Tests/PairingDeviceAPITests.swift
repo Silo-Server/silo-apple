@@ -48,6 +48,24 @@ final class PairingDeviceAPITests: XCTestCase {
         XCTAssertEqual(try json(requests[1])["device_code"] as? String, "dev-1")
     }
 
+    /// What the app's own session does with a code when the server answers
+    /// with a redirect onto plain HTTP: it goes nowhere else.
+    func testACodeDoesNotFollowARedirectToPlainHTTP() async throws {
+        let plain = try XCTUnwrap(URL(string: "http://pair.example/elsewhere"))
+        stub.route({ $0.url == plain }) { _ in .status(200) }
+        stub.route(StubURLProtocol.any) { _ in .init(status: 307, redirect: plain) }
+        let configuration = URLSessionConfiguration.ephemeral
+        // The stub never finishes a redirect the session refuses.
+        configuration.timeoutIntervalForRequest = 3
+        stub.install(into: configuration)
+        let session = URLSession(configuration: configuration, delegate: PairingDeviceAPI().session.delegate, delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+
+        try? await PairingDeviceAPI(session: session).verifySecondFactor(
+            serverURL: server, bearer: "acc", answer: SecondFactorAnswer(method: .totp, code: "123456"))
+        XCTAssertEqual(stub.requests.map { $0.url?.scheme }, ["https"])
+    }
+
     func testStartRequiresCreated() async {
         stub.route(StubURLProtocol.any) { _ in .json(Self.start, status: 200) }
         do {
@@ -121,6 +139,31 @@ final class PairingDeviceAPITests: XCTestCase {
         XCTAssertEqual(requests[0].query, ["code": "ABCD-1234"])
         XCTAssertEqual(requests.map { $0.header("authorization") }, ["Bearer chosen", "Bearer chosen"])
         XCTAssertEqual(try json(requests[1]) as NSDictionary, ["code": "ABCD-1234"])
+
+        try await api().approve(serverURL: server, bearer: "chosen", userCode: "ABCD-1234", nearby: true)
+        XCTAssertEqual(try json(XCTUnwrap(stub.requests.last)) as NSDictionary, ["code": "ABCD-1234", "nearby": true])
+    }
+
+    /// A typed code, a QR code and a link go through the approval card. It
+    /// never says the TV is nearby, whatever the server takes.
+    func testTheApprovalCardNeverSaysTheTVIsNearby() async throws {
+        stub.route(StubURLProtocol.method("POST", path: "/api/v2/auth/device/approve")) { _ in
+            .json(#"{"status":"approved"}"#)
+        }
+        try await LiveTVApprovalAPI(devices: api()).approve(serverURL: server, bearer: "chosen", code: "48217730")
+        XCTAssertEqual(try json(XCTUnwrap(stub.requests.last)) as NSDictionary, ["code": "48217730"])
+    }
+
+    func testNearbyApprovalNeedsAnAvailableServerThatSaysSo() throws {
+        func supports(_ state: String, _ member: String) throws -> Bool {
+            try HTTPClient.makeJSONDecoder().decode(APIv2DeviceCapability.self, from: Data(
+                #"{"revision":"r","state":"\#(state)","remote_playback_handoff":false,"protocol_versions":[2]\#(member)}"#.utf8
+            )).supportsNearbyApproval
+        }
+        XCTAssertTrue(try supports("available", #","nearby_approval":true"#))
+        XCTAssertFalse(try supports("available", #","nearby_approval":false"#))
+        XCTAssertFalse(try supports("available", ""))
+        XCTAssertFalse(try supports("disabled", #","nearby_approval":true"#))
     }
 
     /// The TV withdraws an abandoned request with its device code alone,

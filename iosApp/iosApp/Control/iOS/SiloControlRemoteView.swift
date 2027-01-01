@@ -278,6 +278,7 @@ struct SiloControlRemoteView: View {
                 hidesPosterSpoiler: foregroundPosterSlot?.hidesSpoiler(with: spoilers.settings) == true,
                 posterAspectRatio: foregroundPosterAspectRatio,
                 errorMessage: controller.errorMessage,
+                errorIsNote: controller.errorIsNote,
                 onCommand: { controller.send($0) },
                 onTogglePlayPause: { controller.togglePlayPauseOptimistic() },
                 skipIntervals: controller.skipIntervals,
@@ -307,6 +308,7 @@ struct SiloControlRemoteView: View {
                 .font(.subheadline)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(Color.siloSecondaryText)
+            if let error = controller.errorMessage, !error.isEmpty { messageBubble(error) }
             if devices.isAvailable, let active = devices.activeSources.first {
                 let label = devices.activeSources.count == 1
                     ? Text(.castPlayingOn(devices.roomNames(for: active)))
@@ -344,19 +346,24 @@ struct SiloControlRemoteView: View {
         .padding(32)
     }
 
+    private func messageBubble(_ message: String) -> some View {
+        Text(message)
+            .font(.subheadline)
+            .foregroundStyle(Color.siloOnSurface)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(controller.errorIsNote ? Color.siloSurfaceElevated : Color.siloError.opacity(0.9)))
+    }
+
     private var connectingView: some View {
         VStack(spacing: 18) {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(Color.siloSurfaceElevated)
                 .frame(width: 150, height: 216)
             if let error = controller.errorMessage, !error.isEmpty {
-                Text(error)
-                    .font(.subheadline)
-                    .foregroundStyle(Color.siloOnSurface)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.siloError.opacity(0.9)))
+                messageBubble(error)
                 Button {
                     isShowingPicker = true
                 } label: {
@@ -409,6 +416,7 @@ struct RemoteNowPlayingContent: View {
     var hidesPosterSpoiler: Bool = false
     var posterAspectRatio: CGFloat = 2.0 / 3.0
     var errorMessage: String? = nil
+    var errorIsNote = false
     let onCommand: (SiloControlCommand) -> Void
     let onTogglePlayPause: () -> Void
     /// The profile's video intervals, or 10/30 on servers without them.
@@ -1168,7 +1176,8 @@ struct RemoteNowPlayingContent: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 10)
             .padding(.horizontal, 14)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.siloError.opacity(0.9)))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(errorIsNote && message == errorMessage ? Color.siloSurfaceElevated : Color.siloError.opacity(0.9)))
     }
 }
 

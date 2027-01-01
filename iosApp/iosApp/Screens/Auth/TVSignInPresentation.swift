@@ -109,11 +109,11 @@ enum TVSignInPresentation {
     }
 
     /// The line under the TV's password form on a server whose discovery
-    /// lists an OAuth provider: those accounts have no Silo password. Nil
-    /// when it lists none. One provider is named; several read as single
+    /// lists an external OAuth provider: those accounts have no Silo password.
+    /// Nil when it lists none. One provider is named; several read as single
     /// sign-on.
     static func phoneHint(_ options: SignInOptions?) -> String? {
-        guard let providers = options?.oauthProviders, let first = providers.first else { return nil }
+        guard let providers = options?.oauthProviders.filter({ !$0.isServerPage }), let first = providers.first else { return nil }
         guard providers.count == 1 else { return AppLanguage.string(.signInPhoneHintSso) }
         return AppLanguage.string(.tvSignInFormProviderHint(SignInOptions.providerName(for: first)))
     }

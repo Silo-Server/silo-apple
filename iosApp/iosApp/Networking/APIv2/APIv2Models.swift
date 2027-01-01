@@ -372,11 +372,26 @@ struct APIv2Problem: Decodable, Hashable, Sendable {
     /// Set by some problems to say which of several causes it was, such as
     /// `playback_session_ended`.
     var reason: String? = nil
+    /// The second step the server asks for, on `second_factor_required` and
+    /// `recent_second_factor_required`.
+    var secondFactor: APIv2SecondFactorChallenge? = nil
+    /// Seconds from the answer's `Retry-After`, where the caller reads it.
+    var retryAfter: TimeInterval? = nil
+
+    private enum CodingKeys: String, CodingKey {
+        case type, title, status, detail, instance, errors, reason, secondFactor
+    }
 
     /// The stable problem identifier: the final segment of `type`
     /// (`.../problems/validation_failed` → `validation_failed`).
     var identifier: String {
         type.split(separator: "/").last.map(String.init) ?? type
+    }
+
+    /// Whether the server refused the request because it doesn't know the
+    /// member at `location` (`body.nearby`).
+    func refusesUnknownField(_ location: String) -> Bool {
+        status == 422 && errors?.contains { $0.location == location && $0.code == "unknown_field" } == true
     }
 
     /// The server's `text` for this problem in the language on screen (D33).

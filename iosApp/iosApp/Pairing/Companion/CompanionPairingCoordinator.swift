@@ -138,6 +138,21 @@ final class CompanionPairingCoordinator {
         }
     }
 
+    /// One sign-in request of the TV, until a newer one replaces it.
+    private struct TVRequest: Equatable {
+        let number: Int
+        let userCode: String
+    }
+
+    /// The confirm step of one request, so that an answer to it can't count
+    /// for another.
+    private struct Comparison {
+        let request: TVRequest
+        let state: State
+        /// The binding confirming it vouches for.
+        var trust: String? = nil
+    }
+
     enum Timeouts {
         /// Connect + TLS + the TV's `hello`. Generous enough for peer-to-peer
         /// Wi-Fi bring-up, short enough that a vanished TV isn't a trap.
@@ -157,8 +172,14 @@ final class CompanionPairingCoordinator {
     }
 
     private(set) var state: State = .connecting
+    /// A neutral note on the comparison, after the person closed the code step.
+    private(set) var note: String?
 
     private let api: any PairingDeviceAuthorizing
+    private let secondFactor: SecondFactorGuard
+    /// The target being approved, as its code step sees it: gone with the
+    /// flow, or once the queue moves on.
+    @ObservationIgnored private var owner: SecondFactorOwner?
     private let channel: any PairingChannel
     private let stream: AsyncThrowingStream<PairingMessage, Error>
     /// "iPhone" or "iPad" — pairing copy names the device the user is holding.
@@ -188,15 +209,21 @@ final class CompanionPairingCoordinator {
     /// What the TV takes from one session (TXT `acct`, `lim`).
     let chooser: CompanionAccountChooser
     private var sections: [CompanionServerSection] = []
-    private var queue: [PairingTarget] = []
+    private var queue: [PairingTarget] = [] {
+        didSet { if queue.first != oldValue.first { owner?.end() } }
+    }
     private var targetCount = 0
     /// The binding of a request the person compared (contract §C.5). Later
     /// requests showing it are approved without another comparison.
     private var trustedBinding: String?
-    /// What the pending comparison trusts once confirmed.
-    private var pendingTrust: String?
+    /// The TV's latest sign-in request. Only this one can be approved.
+    private var request: TVRequest?
+    /// The comparison `state` shows.
+    private var comparison: Comparison?
     private var isFirstPush = true
-    private var pendingUserCode: String?
+    /// Whether each server takes `nearby` on an approval, by server id. Read
+    /// when the server is pushed, so that the person's tap doesn't wait for it.
+    @ObservationIgnored private var nearbyReads: [String: Task<Bool?, Never>] = [:]
     private var signedIn: [PairingTarget] = []
     private var failed: [FailedServer] = []
     private var runTask: Task<Void, Never>?
@@ -204,7 +231,9 @@ final class CompanionPairingCoordinator {
     /// Set once the flow reaches a deliberate end (summary, error, or a
     /// user-initiated cancel), so a trailing stream close can't repaint the
     /// terminal state and late messages are ignored.
-    private var concluded = false
+    private var concluded = false {
+        didSet { owner?.end() }
+    }
     private static let logger = Logger(subsystem: "org.siloserver.silo", category: "pairing.companion")
 
     init(
@@ -217,6 +246,7 @@ final class CompanionPairingCoordinator {
         acceptsSeveralAccounts: Bool = false,
         accountLimit: Int? = nil,
         api: any PairingDeviceAuthorizing = PairingDeviceAPI(),
+        secondFactor: SecondFactorGuard = .live,
         deviceModel: String? = nil,
         availableServers: @escaping @MainActor () async -> [ServerEntry] = { ServerRegistry.shared.sortedEntries },
         // Renewed first when it has expired or is about to: an approval is
@@ -241,6 +271,7 @@ final class CompanionPairingCoordinator {
         self.chooser = CompanionAccountChooser(isRoku: isRoku, acceptsSeveralAccounts: acceptsSeveralAccounts, limit: accountLimit)
         self.activeServerId = activeServerId
         self.api = api
+        self.secondFactor = secondFactor
         self.deviceModel = deviceModel ?? UIDevice.current.model
         self.availableServers = availableServers
         self.accessToken = accessToken
@@ -359,6 +390,11 @@ final class CompanionPairingCoordinator {
 
     private func handleDeviceStarted(userCode: String, channelCode: String) async {
         guard let target = queue.first else { return }
+        // A newer request replaces the one a code is being entered for, and
+        // one whose approval has not started.
+        owner?.end()
+        let request = TVRequest(number: (request?.number ?? 0) + 1, userCode: userCode)
+        self.request = request
         let server = target.server
         let approver = await bearer(for: target)
         guard let token = approver.token else {
@@ -386,12 +422,26 @@ final class CompanionPairingCoordinator {
                 await failCurrentAndAdvance(target, code: status == "denied" ? .denied : .expired)
                 return
             }
-            pendingUserCode = userCode
+            let shown = ServerIdentity.usable(lookup.userCode) ?? userCode
+            func confirmStep(account: String?) -> State {
+                .confirmMatch(
+                    tvName: tvName,
+                    serverName: server.displayName,
+                    serverHost: TVSignInPresentation.host(of: server.url),
+                    accountName: account,
+                    code: shown,
+                    matchWords: isSignIn || isRoku ? nil : serverCode,
+                    step: stepLabel
+                )
+            }
             switch PairingApprovalDecision.decide(trusted: trustedBinding, lookupBinding: lookup.binding) {
             case .approve:
                 // Started by the TV holding the session secret the person
                 // already vouched for; the server only mints tokens to it.
-                await approveCurrent(target)
+                // Not awaited: the loop must keep hearing the TV while the
+                // person enters a code.
+                let vouched = Comparison(request: request, state: confirmStep(account: target.username))
+                Task { await approveCurrent(target, vouched) }
             case .refuse:
                 // Another session's request spliced into this one.
                 Self.logger.error("pairing session binding mismatch; refusing approval")
@@ -403,19 +453,11 @@ final class CompanionPairingCoordinator {
                 // the code the TV shows; the server's spelling of it wins.
                 // A sign-in TV always shows the code: only TVs that show one
                 // advertise their sign-in screen.
-                pendingTrust = trust
-                let shown = ServerIdentity.usable(lookup.userCode) ?? userCode
                 let account = await accountName(server, token) ?? target.username
                 guard !concluded, queue.first == target else { return }
-                state = .confirmMatch(
-                    tvName: tvName,
-                    serverName: server.displayName,
-                    serverHost: TVSignInPresentation.host(of: server.url),
-                    accountName: account,
-                    code: shown,
-                    matchWords: isSignIn || isRoku ? nil : serverCode,
-                    step: stepLabel
-                )
+                let next = Comparison(request: request, state: confirmStep(account: account), trust: trust)
+                comparison = next
+                state = next.state
             }
         } catch {
             await failCurrentAndAdvance(target, code: UpdateRequirement(error) == nil ? .authFailed : .updateRequired)
@@ -460,14 +502,17 @@ final class CompanionPairingCoordinator {
         return await accountAccessToken(target.server.id, localAccountId)
     }
 
-    /// User confirmed the displayed match code matches the TV.
-    func confirmMatch() async {
-        guard case .confirmMatch = state, let target = queue.first else { return }
+    /// User confirmed the displayed match code matches the TV. `code` is the
+    /// one on the button's screen: a press that arrives after another code
+    /// took its place, or while a newer request is looked up, confirms nothing.
+    func confirmMatch(code: String? = nil) async {
+        guard case let .confirmMatch(_, _, _, _, shown, _, _) = state, code == nil || code == shown,
+              let target = queue.first, let comparison, comparison.request == request else { return }
+        note = nil
         // The person vouched for this request, so its binding (when it has
         // one and none is trusted yet) vouches for the TV's later requests.
-        if trustedBinding == nil { trustedBinding = pendingTrust }
-        pendingTrust = nil
-        await approveCurrent(target)
+        if trustedBinding == nil { trustedBinding = comparison.trust }
+        await approveCurrent(target, comparison)
     }
 
     /// User said the codes don't match — abort the whole session. After the
@@ -501,6 +546,7 @@ final class CompanionPairingCoordinator {
             return
         }
         let server = target.server
+        readNearbyApproval(of: server)
         let firstPush = isFirstPush
         isFirstPush = false
         if firstPush {
@@ -545,6 +591,17 @@ final class CompanionPairingCoordinator {
         }
     }
 
+    /// Starts to read whether `server` takes `nearby`. A failed read is
+    /// forgotten, so the next account there reads again.
+    private func readNearbyApproval(of server: ServerEntry) {
+        guard nearbyReads[server.id] == nil else { return }
+        nearbyReads[server.id] = Task { [weak self, api] in
+            let answer = try? await api.capability(serverURL: server.url).supportsNearbyApproval
+            if answer == nil { self?.nearbyReads[server.id] = nil }
+            return answer
+        }
+    }
+
     /// "Signing in sam on Home… (2 of 4)".
     private func progressText(for target: PairingTarget) -> String {
         let base = AppLanguage.string(target.username.map { LocalizedStringResource.companionProgressSigningInAccount($0, target.server.displayName) }
@@ -553,27 +610,79 @@ final class CompanionPairingCoordinator {
         return AppLanguage.string(.companionProgressPosition(base, position, targetCount))
     }
 
-    private func approveCurrent(_ target: PairingTarget) async {
+    /// `comparison` names the request to approve, the only one this may send. It
+    /// is also the confirm step a person who closes the code step gets,
+    /// so that they can go on or cancel. An account approved without one shows
+    /// it only then.
+    private func approveCurrent(_ target: PairingTarget, _ comparison: Comparison) async {
+        guard !concluded, queue.first == target, comparison.request == request else { return }
         let server = target.server
+        // Gone once the flow ended, the queue moved on or the TV sent a newer
+        // request for this target.
+        let owner = SecondFactorOwner.replacing(&owner)
         state = .working(progress: progressText(for: target))
         let approver = await bearer(for: target)
-        guard !concluded, queue.first == target else { return }
-        guard let token = approver.token else {
+        guard !owner.isGone else { return }
+        guard var token = approver.token else {
             // This target fails; the rest still go (contract §C.6). The TV
             // drops the waiting request when the next push arrives.
             await failCurrentAndAdvance(target, message: bearerFailureMessage(approver, server: server))
             return
         }
+        // An unknown answer counts as no: the server then asks for a code
+        // where it always did.
+        var nearby = await nearbyReads[server.id]?.value(within: APIv2Client.submitCapabilityWait) == true
+        guard !owner.isGone else { return }
         // Armed before the suspending approve call (same reasoning as
         // `pushNext`): the TV reports back once its poll mints tokens, and
         // the window covers the HTTP round-trip plus that report.
-        armWatchdog(Timeouts.serverResult, stage: "server_result", AppLanguage.string(.pairingErrorStoppedRespondingFinishing(tvName)))
+        let api = self.api
+        var account = target.username
+        if case let .confirmMatch(_, _, _, shown?, _, _, _) = comparison.state { account = shown }
         do {
-            try await api.approve(serverURL: server.url, bearer: token, userCode: pendingUserCode ?? "")
+            try await secondFactor.run(for: owner, subject: SecondFactorGuard.subject(account: account, server: server.displayName), verify: {
+                // Entering a code can outlast the bearer. The same saved
+                // account's next one then answers and repeats.
+                if target.localAccountId != nil, let renewed = await self.bearer(for: target).token { token = renewed }
+                try await api.verifySecondFactor(serverURL: server.url, bearer: token, answer: $0)
+            }) {
+                guard comparison.request == request else {
+                    owner.end()
+                    throw SecondFactorError.superseded
+                }
+                // Not while the person enters a code.
+                armWatchdog(Timeouts.serverResult, stage: "server_result",
+                            AppLanguage.string(.pairingErrorStoppedRespondingFinishing(tvName)))
+                do {
+                    do {
+                        try await api.approve(serverURL: server.url, bearer: token,
+                                              userCode: comparison.request.userCode, nearby: nearby)
+                    } catch APIv2Error.problem(let problem) where nearby && problem.refusesUnknownField("body.nearby") {
+                        // An older node of a server being updated. It
+                        // approved nothing. Repeated only while the TV still
+                        // waits for this request, and without the member from
+                        // here on.
+                        nearby = false
+                        nearbyReads[server.id] = Task { false }
+                        guard !owner.isGone else { throw SecondFactorError.superseded }
+                        try await api.approve(serverURL: server.url, bearer: token,
+                                              userCode: comparison.request.userCode, nearby: false)
+                    }
+                } catch {
+                    // Once the queue moved on, the watchdog is the next target's.
+                    if !owner.isGone { disarmWatchdog() }
+                    throw error
+                }
+            }
+        } catch let error as SecondFactorError where error == .canceled || error == .notShown {
+            guard !owner.isGone else { return }
+            note = error.message
+            self.comparison = comparison
+            state = comparison.state
         } catch {
-            // The approval is never re-sent, even when its answer was lost.
-            disarmWatchdog()
-            guard !concluded, queue.first == target else { return }
+            // An approval that may have been taken is never re-sent, even
+            // when its answer was lost.
+            guard !owner.isGone else { return }
             guard Self.isDefiniteRefusal(error) else {
                 // The server may have approved it after all, and the TV's
                 // late result could then be credited to the next target
@@ -615,7 +724,8 @@ final class CompanionPairingCoordinator {
     /// collected by the TV, whose result could then be credited to the next
     /// target.
     nonisolated static func isDefiniteRefusal(_ error: Error) -> Bool {
-        if UpdateRequirement(error) != nil { return true }
+        // The approval was refused before the code step, and not sent again.
+        if UpdateRequirement(error) != nil || error is SecondFactorError { return true }
         let refusals: Set<Int> = [401, 403, 404, 410]
         switch error {
         case APIv2Error.problem(let problem):
@@ -637,6 +747,7 @@ final class CompanionPairingCoordinator {
     /// request was already approved or declined, and a 410 means it expired.
     private func approveFailureMessage(for error: Error, server: ServerEntry) -> String {
         if let requirement = UpdateRequirement(error) { return requirement.message }
+        if let message = SecondFactorError.message(for: error) { return message }
         switch error {
         case APIv2Error.problem(let problem) where problem.identifier == "provider_unavailable":
             return ExternalSignInError.reasonText("provider_unavailable")

@@ -45,8 +45,19 @@ final class SiloControlClient {
     /// the target item (or reports an error / cancels). Keeps the remote and
     /// mini-bar responsive while connect, profile handoff, and initial stream
     /// loading are in flight.
-    private(set) var pendingLaunch: SiloControlPendingLaunch?
-    var errorMessage: String?
+    private(set) var pendingLaunch: SiloControlPendingLaunch? {
+        didSet { if pendingLaunch?.id != oldValue?.id { launchOwner?.end() } }
+    }
+    /// The launch as its code step sees it: gone once that launch ended.
+    @ObservationIgnored private var launchOwner: SecondFactorOwner?
+    /// Asks for the code; tests answer it.
+    @ObservationIgnored var secondFactor = SecondFactorGuard.live
+    /// The connection went before a launch was sent. Said once the phone is
+    /// connected again.
+    @ObservationIgnored private var lostLaunch = false
+    var errorMessage: String? { didSet { errorIsNote = false } }
+    /// `errorMessage` says what the person chose, not that something failed.
+    private(set) var errorIsNote = false
     var isShowingRemoteControl = false
     /// A launch waiting for the user to agree to replace another profile's
     /// title on the TV.
@@ -184,6 +195,8 @@ final class SiloControlClient {
     /// How long a launch waits for each of the TV's handoff replies. Identity
     /// probing on the TV can precede its challenge.
     private static let handoffReplyWait: Duration = .seconds(30)
+    /// The TV's request has expired on the server by then.
+    private static let codeStepLimit: Duration = .seconds(900)
     private static let persistedTargetKey = "silocontrol.lastTarget"
     /// Reconnect reason for a dropped connection. Stays English: it is
     /// logged and compared; the remote shows `castRemoteErrorLostTv`.
@@ -299,6 +312,7 @@ final class SiloControlClient {
             cancelAutoResumeProbe()
             isAutoResuming = false
             sessionIsAutoResumed = false
+            lostLaunch = false
         case .reconnect:
             break
         case .autoResume:
@@ -714,6 +728,14 @@ final class SiloControlClient {
                 request: request, nowPlaying: nowPlaying,
                 tvName: activeTarget?.name, fallbackMessage: message
             )
+        } catch where error is SecondFactorError || SecondFactorError.message(for: error) != nil {
+            // The TV was told no; the session stays for another try.
+            guard self.connectionId == connectionId, pendingLaunch?.id == launchId else { return }
+            isConnecting = false
+            clearPendingLaunch(matching: launchId)
+            errorMessage = SecondFactorError.message(for: error)
+            errorIsNote = error as? SecondFactorError == .canceled
+            errorUntil = .now + .seconds(3)
         } catch SiloControlHandoffError.cancelled(let message)
                     where handshake.tvSupports(SiloControlFeature.multiController) {
             // A TV that keeps several controllers keeps this one too when it
@@ -856,8 +878,24 @@ final class SiloControlClient {
             }
 
             try requirePendingLaunch()
-            try await api.decideDeviceLogin(code: challenge.userCode, approveHandoff: true, identity: identity,
-                expectedAccount: auth.account, expectedAuth: auth)
+            do {
+                let owner = SecondFactorOwner.replacing(&launchOwner)
+                try await secondFactor.run(for: owner, subject: SecondFactorGuard.subject(for: auth.account), until: {
+                    await handshake.offerEnds(requestId, within: Self.codeStepLimit)
+                }, verify: {
+                    try await api.verifySecondFactor($0, expectedAccount: auth.account)
+                }) {
+                    try requirePendingLaunch()
+                    try handshake.requireOpenOffer(requestId)
+                    try await api.decideDeviceLogin(code: challenge.userCode, approveHandoff: true, identity: identity,
+                        expectedAccount: auth.account, expectedAuth: auth)
+                }
+            } catch SecondFactorError.superseded {
+                // Say what the TV said, if it did.
+                try requirePendingLaunch()
+                try handshake.requireOpenOffer(requestId)
+                throw SiloControlHandoffError.timedOut
+            }
 
             try requirePendingLaunch()
             // Tell the TV immediately over LAN so it polls for tokens right
@@ -875,9 +913,12 @@ final class SiloControlClient {
             return ready
         } catch {
             // Best effort: a deny that fails (or is refused because the owner
-            // changed) leaves the request to expire on the server.
-            try? await api.decideDeviceLogin(code: challenge.userCode, approveHandoff: false, identity: identity,
-                expectedAccount: auth.account, expectedAuth: auth)
+            // changed) leaves the request to expire on the server. It names
+            // this request only, and Play doesn't wait for it.
+            Task {
+                try? await api.decideDeviceLogin(code: challenge.userCode, approveHandoff: false, identity: identity,
+                    expectedAccount: auth.account, expectedAuth: auth)
+            }
             throw error
         }
     }
@@ -1560,6 +1601,11 @@ final class SiloControlClient {
                 if await self.connect(to: target, origin: .reconnect), self.session != nil {
                     self.isReconnecting = false
                     self.reconnectTask = nil
+                    if self.lostLaunch {
+                        self.errorMessage = AppLanguage.string(.castRemoteErrorLostTv)
+                        self.errorUntil = .now + .seconds(3)
+                    }
+                    self.lostLaunch = false
                     return
                 }
                 if Task.isCancelled { return }
@@ -1613,6 +1659,12 @@ final class SiloControlClient {
     /// Returns the closing work so `connect` can await the goodbye.
     @discardableResult
     private func tearDown(_ scope: TeardownScope, goodbye: Bool = false) -> Task<Void, Never>? {
+        // A launch that was not sent goes with its connection.
+        if launchInFlight, pendingLaunch != nil {
+            clearPendingLaunch()
+            isConnecting = false
+            lostLaunch = scope == .connection
+        }
         let session = self.session
         let read = readTask
         // Invalidate the connection id first so anything the still-running
@@ -1672,6 +1724,7 @@ final class SiloControlClient {
         reconnectTask?.cancel(); reconnectTask = nil
         cancelAutoResumeProbe()
         clearPendingLaunch()
+        lostLaunch = false
         isReconnecting = false
         isAutoResuming = false
         sessionIsAutoResumed = false

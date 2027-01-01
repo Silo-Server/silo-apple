@@ -124,6 +124,21 @@ final class ExternalSignInTests: XCTestCase {
         XCTAssertTrue(options([Self.provider(startPath: "javascript:alert(1)")], passwordLogin: true)
             .browserProviders.isEmpty)
 
+        // The server's own page for apps without a code step stays in the
+        // list, but beside another provider it is no choice of its own.
+        let ownPage = options([Self.local, .serverPage], passwordLogin: true)
+        XCTAssertEqual(ownPage.soleProvider?.id, "silo-browser")
+        XCTAssertTrue(ownPage.externalProviders.isEmpty)
+        let withOwnPage = options([Self.local, .serverPage, Self.provider()], passwordLogin: true)
+        XCTAssertEqual(withOwnPage.browserProviders.count, 2)
+        XCTAssertEqual(withOwnPage.soleProvider?.id, "plugin:3:oidc")
+        XCTAssertEqual(withOwnPage.externalProviders.count, 1)
+        let several = options([Self.provider(), Self.provider(id: "plugin:4:oidc", installation: "4"), .serverPage],
+                              passwordLogin: true)
+        XCTAssertNil(several.soleProvider)
+        XCTAssertEqual(several.externalProviders.count, 2)
+        XCTAssertNil(options([Self.local], passwordLogin: true).soleProvider)
+
         // Local passwords off but no provider this app can open: no form,
         // and the screen says so (spec: apps hide the password form unless
         // a credentials provider is listed). The TV relies on device sign-in.
@@ -405,7 +420,7 @@ final class ExternalSignInTests: XCTestCase {
 
         await model.login(router: AppRouter())
 
-        XCTAssertEqual(try body(stub.requests.first), ["username": "laura@example.com", "password": " pass "])
+        XCTAssertEqual(try body(stub.requests.last), ["username": "laura@example.com", "password": " pass "])
     }
 
     // MARK: The handshake end to end
@@ -455,7 +470,8 @@ final class ExternalSignInTests: XCTestCase {
     /// A service over an isolated token store whose saved server is at
     /// `savedURL`. Installs are recorded, not made.
     private func makeService(
-        runner: FakeRunner, serverId: String? = serverId, signedIn: Bool = false, savedURL: String = origin
+        runner: FakeRunner, serverId: String? = serverId, signedIn: Bool = false, savedURL: String = origin,
+        secondFactor: SecondFactorGuard = .live
     ) async throws -> (ExternalSignInService, Installed, TokenStore) {
         let name = "ExternalSignInTests.\(UUID().uuidString)"
         let suite = try XCTUnwrap(UserDefaults(suiteName: name))
@@ -475,7 +491,8 @@ final class ExternalSignInTests: XCTestCase {
         let installed = Installed()
         let service = ExternalSignInService(api: api, tokenStore: tokens, runner: runner,
             verifiedServerId: { serverId },
-            installSession: { completion, _ in installed.add(completion) })
+            installSession: { completion, _ in installed.add(completion) },
+            secondFactor: secondFactor)
         return (service, installed, tokens)
     }
 
@@ -953,6 +970,47 @@ final class ExternalSignInTests: XCTestCase {
         XCTAssertTrue(installed.sessions.isEmpty, "linking opens no session")
     }
 
+    /// The screen closed while the ticket was asked for, after a code or
+    /// without one: no browser opens over what is there now.
+    @MainActor
+    func testLinkOpensNoBrowserOnceItsScreenIsGone() async throws {
+        for needsCode in [true, false] {
+            stub.reset()
+            let runner = FakeRunner { FakeRunner.echo($0, ["code": "link-code", "link": "1", "server": Self.serverId]) }
+            let (service, _, _) = try await makeService(runner: runner, signedIn: true, secondFactor: SecondFactorGuard { step in
+                step.enter("123456")
+                step.submit()
+                return await step.result()
+            })
+            if needsCode {
+                stub.sequence(path: APIv2Client.identityLinkTicketPath, [.json(403,
+                    #"{"type":"problems/recent_second_factor_required","title":"t","status":403,"detail":"","second_factor":{"methods":["totp"]}}"#)])
+                stub.reply(path: APIv2Client.verifySecondFactorPath, 200, #"{"verified_until":"2099-01-01T00:00:00Z"}"#)
+            }
+            let gate = StubURLProtocol.Gate()
+            let ticket = Support.text(named: "create_account_identity_link_ticket_ok", bundleClass: Self.self)
+            stub.reply(path: APIv2Client.identityLinkTicketPath, .made {
+                await gate.wait()
+                return .json(ticket)
+            })
+            let owner = SecondFactorOwner()
+            let linking = Task { try await service.link(provider: Self.provider(), password: "local-pass", owner: owner) }
+            await expectEventually("the ticket is asked for") {
+                self.stub.requestedPaths.filter { $0 == APIv2Client.identityLinkTicketPath }.count == (needsCode ? 2 : 1)
+            }
+            owner.end()
+            await gate.open()
+            do {
+                try await linking.value
+                XCTFail("the screen is gone")
+            } catch SecondFactorError.superseded {
+            } catch {
+                XCTFail("\(error)")
+            }
+            XCTAssertEqual(runner.startURLs, [], "needsCode: \(needsCode)")
+        }
+    }
+
     /// A link code confirms a link for the account that bought the ticket.
     /// When the active server, its address, or the signed-in account changes
     /// while the sheet is open, nothing is confirmed and no session opens.
@@ -1187,7 +1245,7 @@ final class ExternalSignInTests: XCTestCase {
         let api = APIv2Client(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens,
             isUpdateRequired: { false })
         let model = AccountSignInModel(api: api, tokenStore: tokens,
-            link: { _, _ in XCTFail("browser link used") })
+            link: { _, _, _ in XCTFail("browser link used") })
         let providers = #"{"items":[{"id":"local","display_name":"Local","mode":"credentials","default":true},"#
             + #"{"id":"plugin:6:ldap","display_name":"Directory","mode":"credentials","default":false,"#
             + #""installation_id":"6"}],"password_login":true}"#
@@ -1214,7 +1272,7 @@ final class ExternalSignInTests: XCTestCase {
         let api = APIv2Client(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens,
             isUpdateRequired: { false })
         let model = AccountSignInModel(api: api, tokenStore: tokens,
-            link: { _, _ in XCTFail("browser link used for a directory") })
+            link: { _, _, _ in XCTFail("browser link used for a directory") })
         let ldap = Self.provider(id: "plugin:6:ldap", name: "Directory", mode: "credentials", installation: "6", startPath: nil)
 
         let missing = await model.connect(ldap, password: "local",

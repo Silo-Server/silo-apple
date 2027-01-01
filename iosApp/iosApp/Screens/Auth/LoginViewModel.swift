@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 @MainActor
 @Observable
@@ -20,6 +21,25 @@ final class LoginViewModel {
     /// Why the last network sign-in ("Continue as …") failed, shown under its
     /// button rather than in the password form.
     var networkSignInError: FormError?
+
+    /// Read ahead beside the sign-in options, which never wait for it. Nil
+    /// after a failed read, so that a sign-in tries again.
+    @ObservationIgnored private var secondFactorSupport: SecondFactorSupport?
+    /// Speaks to a VoiceOver user; tests listen in.
+    @ObservationIgnored var announce: (String) -> Void = { message in
+        var announcement = AttributedString(message)
+        // The form comes back at the same time and moves the focus.
+        announcement.accessibilitySpeechAnnouncementPriority = .high
+        AccessibilityNotification.Announcement(announcement).post()
+    }
+    /// The code step after the password, while it is on screen.
+    private(set) var secondFactor: SecondFactorStep?
+    /// The session is open and a recovery code was used for it: the screen
+    /// says so once, then `acknowledgeRecoveryCode` goes on.
+    private(set) var showsRecoveryCodeUsed = false
+    /// The password form as the running sign-in sees it.
+    @ObservationIgnored private var attempt: SecondFactorOwner?
+    @ObservationIgnored private var recoveryCodeRead: CheckedContinuation<Void, Never>?
 
     private let auth: AuthService
 
@@ -85,6 +105,7 @@ final class LoginViewModel {
         let read = discoveryReads
         if showsLoading { discovery = .loading }
         async let resetAvailable = readPasswordReset()
+        Task { await readSecondFactorSupport() }
         let options = await auth.signInOptions()
         let offersReset = await resetAvailable
         // A slower, older read never replaces a newer one.
@@ -102,6 +123,12 @@ final class LoginViewModel {
         }
     }
 
+    private func readSecondFactorSupport() async {
+        guard let support = await auth.secondFactorSupport() else { return }
+        secondFactorSupport = support
+        if await support.signIn.value == nil, secondFactorSupport?.signIn == support.signIn { secondFactorSupport = nil }
+    }
+
     /// The TV has no "Forgot password?", so it skips the capability read.
     private func readPasswordReset() async -> Bool? {
         #if os(tvOS)
@@ -112,9 +139,14 @@ final class LoginViewModel {
     }
 
     /// Authenticate with username or email and password. Returns whether the
-    /// sign-in succeeded (and routed on).
+    /// sign-in succeeded (and routed on). For an account with two-step
+    /// sign-in it returns once the code step (`secondFactor`) ended.
+    ///
+    /// `phone` is the TV's device sign-in, which the caller suspended. It goes
+    /// on while the code step waits for the person, and an approval there ends
+    /// the step. The caller finishes it, as for any password sign-in.
     @discardableResult
-    func login(router: AppRouter) async -> Bool {
+    func login(router: AppRouter, phone: QRLoginViewModel? = nil) async -> Bool {
         let identifier = username.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !identifier.isEmpty else {
             error = FormError(AppLanguage.string(.signInForgotErrorLoginRequired), field: .username)
@@ -129,18 +161,94 @@ final class LoginViewModel {
         error = nil
         networkSignInError = nil
         defer { isLoading = false }
+        let route = router.authState
+        let form = SecondFactorOwner.replacing(&attempt)
+        var askedForCode = false
 
         do {
-            try await auth.login(username: identifier, password: password)
+            do {
+                try await auth.login(username: identifier, password: password, support: secondFactorSupport, form: form)
+            } catch let pending as PendingSecondFactor {
+                guard !form.isGone else { throw SecondFactorError.superseded }
+                askedForCode = true
+                guard try await passSecondFactor(pending, form: form, phone: phone) else { return false }
+                // The app went somewhere else while the recovery code note was up.
+                guard router.authState == route else { return true }
+            }
             StartupContentPrefetcher.prefetchProfiles()
             router.skipsSingleProfilePicker = true
             router.showProfileSelection()
             return true
+        } catch SecondFactorError.superseded {
+            password = ""
+            return false
         } catch let loginError {
-            self.error = FormError(Self.message(for: loginError, browserProviders: browserProviders,
-                phoneHint: phoneHint, offersPhoneRoute: offersPhoneRoute))
+            let message = Self.message(for: loginError, browserProviders: browserProviders,
+                phoneHint: phoneHint, offersPhoneRoute: offersPhoneRoute)
+            self.error = FormError(message)
+            // The code step just closed, and with it the reason for the form.
+            if askedForCode { announce(message) }
             return false
         }
+    }
+
+    /// Shows the code step and waits for its end. False when the person left
+    /// it or `phone` signed in; throws when the server ended it. The password
+    /// goes either way.
+    private func passSecondFactor(_ pending: PendingSecondFactor, form: SecondFactorOwner,
+                                  phone: QRLoginViewModel?) async throws -> Bool {
+        let step = SecondFactorStep(methods: pending.methods) { [auth] answer, mayFinish in
+            // Only one of the two may sign in: an approval that won closed the step.
+            guard await phone?.suspendForPasswordSignIn() != false else { throw SecondFactorError.superseded }
+            try Task.checkCancellation()
+            do {
+                try await auth.completeSecondFactor(pending, answer: answer, mayInstall: mayFinish)
+            } catch {
+                // After the person left, the hold may belong to the next sign-in.
+                if !Task.isCancelled { phone?.finishPasswordSignIn(succeeded: false) }
+                throw error
+            }
+        }
+        secondFactor = step
+        phone?.onApproved = { [weak step] in step?.leave() }
+        phone?.finishPasswordSignIn(succeeded: false)
+        let end = await step.result()
+        phone?.onApproved = nil
+        secondFactor = nil
+        password = ""
+        switch end {
+        case .left, .notShown: return false
+        case .failed(let error): throw error
+        case .passed(.totp): return true
+        case .passed(.recoveryCode):
+            // The person can leave while the session is saved; then nobody
+            // is there to read the note.
+            guard !form.isGone else { return true }
+            showsRecoveryCodeUsed = true
+            await withCheckedContinuation { recoveryCodeRead = $0 }
+            return true
+        }
+    }
+
+    func acknowledgeRecoveryCode() {
+        recoveryCodeRead?.resume()
+        recoveryCodeRead = nil
+    }
+
+    /// The password form went away: the sign-in asks for no code, does not send
+    /// the password again and waits for nobody.
+    func leavePasswordSignIn() {
+        attempt?.end()
+        secondFactor?.leave()
+        showsRecoveryCodeUsed = false
+        acknowledgeRecoveryCode()
+    }
+
+    /// The TV's sign-in screen went away for good, however that happened:
+    /// nothing typed on it stays behind.
+    func leaveSignInScreen() {
+        leavePasswordSignIn()
+        password = ""
     }
 
     /// Signs this device's owner in through a network provider ("Continue
@@ -195,7 +303,7 @@ final class LoginViewModel {
     }
 
     /// Starts the browser sign-in by itself when "Not you? Switch account"
-    /// sent the person here and the server lists exactly one provider.
+    /// sent the person here and the server leaves no choice of provider.
     ///
     /// SwiftUI can build a login screen and drop it while the app routes
     /// here after the sign-out; that screen's task is already cancelled, so
@@ -204,7 +312,7 @@ final class LoginViewModel {
     func startRequestedSignIn(router: AppRouter) async {
         guard !Task.isCancelled, signInOptions != nil, let serverId = ServerRegistry.shared.activeServerId,
               SelectAccountPrompt.shared.consumeAutoStart(serverId: serverId),
-              browserProviders.count == 1, let provider = browserProviders.first else { return }
+              let provider = signInOptions?.soleProvider else { return }
         await signIn(with: provider, router: router)
         if Task.isCancelled {
             SelectAccountPrompt.shared.restoreAutoStart(serverId: serverId)
@@ -247,6 +355,7 @@ final class LoginViewModel {
     nonisolated static func message(for error: Error, browserProviders: [APIv2AuthProvider] = [],
                                     phoneHint: String? = nil, offersPhoneRoute: Bool = true) -> String {
         if let requirement = UpdateRequirement(error) { return requirement.message }
+        if let text = SecondFactorError.message(for: error) { return text }
         let status: Int
         switch error {
         case APIv2Error.problem(let problem):

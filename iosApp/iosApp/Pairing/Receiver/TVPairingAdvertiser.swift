@@ -1,6 +1,7 @@
 #if os(tvOS)
 import Foundation
 import Network
+import Observation
 import OSLog
 
 /// Advertises `_silopair._tcp` on the LAN and hands the first inbound
@@ -12,7 +13,13 @@ import OSLog
 /// the system reclaims or fails must come back on its own — otherwise the TV
 /// shows "Looking for a phone or tablet…" while advertising nothing.
 @MainActor
+@Observable
 final class TVPairingAdvertiser {
+    /// Whether nearby phones can find this TV: the listener accepts
+    /// connections and Bonjour has registered its service.
+    private(set) var isAdvertised = false
+    @ObservationIgnored private var isListening = false
+    @ObservationIgnored private var registered: Set<NWEndpoint> = []
     private var listener: NWListener?
     private var busy = false
     private let selfHeal = BonjourSelfHeal()
@@ -113,6 +120,8 @@ final class TVPairingAdvertiser {
             listener.stateUpdateHandler = { [weak self] state in
                 MainActor.assumeIsolated {
                     guard let self, self.selfHeal.isCurrent(gen) else { return }
+                    self.isListening = state == .ready
+                    self.updateAdvertised()
                     switch state {
                     case .failed(let error):
                         Self.logger.error("listener failed: \(String(describing: error), privacy: .public)")
@@ -127,6 +136,17 @@ final class TVPairingAdvertiser {
                     }
                 }
             }
+            listener.serviceRegistrationUpdateHandler = { [weak self] change in
+                MainActor.assumeIsolated {
+                    guard let self, self.selfHeal.isCurrent(gen) else { return }
+                    switch change {
+                    case .add(let endpoint): self.registered.insert(endpoint)
+                    case .remove(let endpoint): self.registered.remove(endpoint)
+                    @unknown default: break
+                    }
+                    self.updateAdvertised()
+                }
+            }
             listener.start(queue: .main)
             self.listener = listener
         } catch {
@@ -135,8 +155,20 @@ final class TVPairingAdvertiser {
         }
     }
 
+    private func updateAdvertised() {
+        let advertised = isListening && !registered.isEmpty
+        if isAdvertised != advertised { isAdvertised = advertised }
+    }
+
+    private func clearAdvertised() {
+        isListening = false
+        registered = []
+        updateAdvertised()
+    }
+
     private func scheduleListenerRestart() {
         listener = nil
+        clearAdvertised()
         selfHeal.scheduleRestart { [weak self] in
             guard let self, self.listener == nil, self.onConnection != nil else { return }
             self.startListener()
@@ -150,6 +182,7 @@ final class TVPairingAdvertiser {
         selfHeal.deactivate()
         listener?.cancel()
         listener = nil
+        clearAdvertised()
         busy = false
         onConnection = nil
     }

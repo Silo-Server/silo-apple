@@ -16,11 +16,16 @@ final class LoopbackHTTPListener: @unchecked Sendable {
     /// time for this long; then the connection closes under it.
     private let cut: (declaredLength: Int, after: TimeInterval)?
     private let headers: [String: String]
+    /// Another answer for request lines that contain a text.
+    private let exceptions: [String: (status: Int, body: Data)]
+    /// Request lines that contain this text get no answer.
+    private let silence: String?
     private var connections: [NWConnection] = []
     private var lines: [String] = []
     private var startContinuation: CheckedContinuation<Int, Error>?
 
-    init(status: Int, body: Data = Data(), headers: [String: String] = [:]) throws {
+    init(status: Int, body: Data = Data(), headers: [String: String] = [:],
+         except exceptions: [String: (status: Int, body: Data)] = [:], silentFor silence: String? = nil) throws {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         listener = try NWListener(using: parameters)
@@ -28,6 +33,8 @@ final class LoopbackHTTPListener: @unchecked Sendable {
         self.body = body
         cut = nil
         self.headers = headers
+        self.exceptions = exceptions
+        self.silence = silence
     }
 
     /// Answers `200` and promises `declaredLength` bytes, sends `piece`
@@ -41,6 +48,8 @@ final class LoopbackHTTPListener: @unchecked Sendable {
         body = piece
         cut = (declaredLength, seconds)
         self.headers = headers
+        exceptions = [:]
+        silence = nil
     }
 
     /// Starts listening and returns the port.
@@ -92,12 +101,15 @@ final class LoopbackHTTPListener: @unchecked Sendable {
             if let data { accumulated.append(data) }
             if let headerEnd = accumulated.range(of: Data("\r\n\r\n".utf8)) {
                 let header = String(decoding: accumulated[..<headerEnd.lowerBound], as: UTF8.self)
-                self.lines.append(header.components(separatedBy: "\r\n").first ?? "")
-                let length = self.cut?.declaredLength ?? self.body.count
+                let line = header.components(separatedBy: "\r\n").first ?? ""
+                self.lines.append(line)
+                if let silence = self.silence, line.contains(silence) { return }
+                let (status, body) = self.exceptions.first { line.contains($0.key) }?.value ?? (self.status, self.body)
+                let length = self.cut?.declaredLength ?? body.count
                 let extra = self.headers.map { "\($0.key): \($0.value)\r\n" }.joined()
-                let head = "HTTP/1.1 \(self.status) Status\r\nContent-Length: \(length)\r\n\(extra)Connection: close\r\n\r\n"
+                let head = "HTTP/1.1 \(status) Status\r\nContent-Length: \(length)\r\n\(extra)Connection: close\r\n\r\n"
                 guard let cut = self.cut else {
-                    connection.send(content: Data(head.utf8) + self.body, completion: .contentProcessed { _ in connection.cancel() })
+                    connection.send(content: Data(head.utf8) + body, completion: .contentProcessed { _ in connection.cancel() })
                     return
                 }
                 connection.send(content: Data(head.utf8), completion: .contentProcessed { _ in })

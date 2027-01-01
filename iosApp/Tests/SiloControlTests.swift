@@ -460,6 +460,30 @@ final class SiloControlPhoneMultiControllerTests: XCTestCase {
         }
     }
 
+    /// What the code step of an approval waits on: it must hear of a TV that
+    /// withdrew, a later offer and a lost connection, and nothing may be
+    /// approved after the first and last.
+    @MainActor func testOfferEndsWhenNothingIsLeftToApprove() async throws {
+        let endings: [(SiloControlHandshake) -> Void] = [
+            { $0.receive(.handoffCancel(SiloControlHandoffCancel(requestId: "r1", reason: "superseded", message: "Sam"))) },
+            { $0.close() },
+            { $0.beginHandoff(requestId: "r2") },
+        ]
+        for end in endings {
+            let handshake = SiloControlHandshake()
+            handshake.beginHandoff(requestId: "r1")
+            XCTAssertNoThrow(try handshake.requireOpenOffer("r1"))
+            var ended = false
+            let waiting = Task { await handshake.offerEnds("r1", within: .seconds(600)); ended = true }
+            await Task.yield()
+            XCTAssertFalse(ended)
+            end(handshake)
+            await expectEventually("offer ends") { ended }
+            waiting.cancel()
+            XCTAssertThrowsError(try handshake.requireOpenOffer("r1"))
+        }
+    }
+
     private static let request = SiloControlPlaybackRequest(
         contentId: "c2", fileId: nil, audioTrackIndex: nil, subtitleTrackIndex: nil,
         startFromBeginning: false, resumePosition: nil

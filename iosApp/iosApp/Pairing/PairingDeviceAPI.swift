@@ -11,7 +11,13 @@ protocol PairingDeviceAuthorizing: Sendable {
     /// with (`PairingSessionBinding.secret`); nil sends none.
     func poll(serverURL: String, deviceCode: String, bindingSecret: String?) async throws -> APIv2DevicePoll
     func lookup(serverURL: String, bearer: String, userCode: String) async throws -> DeviceLookupResponse
-    func approve(serverURL: String, bearer: String, userCode: String) async throws
+    /// `nearby` says this app found the device on the local network and the
+    /// person confirmed it there. Only companion pairing may say so, and only
+    /// to a server whose capability has `nearby_approval`.
+    func approve(serverURL: String, bearer: String, userCode: String, nearby: Bool) async throws
+    /// Proves the second step for the bearer's session, which an account with
+    /// two-step sign-in needs before `approve`.
+    func verifySecondFactor(serverURL: String, bearer: String, answer: SecondFactorAnswer) async throws
     /// Withdraw a request the TV abandoned (`cancelDeviceLogin`). Callers
     /// go through `withdraw(serverURL:deviceCode:capability:)`.
     func cancel(serverURL: String, deviceCode: String) async throws
@@ -27,6 +33,11 @@ extension PairingDeviceAuthorizing {
 
     func poll(serverURL: String, deviceCode: String) async throws -> APIv2DevicePoll {
         try await poll(serverURL: serverURL, deviceCode: deviceCode, bindingSecret: nil)
+    }
+
+    /// An approval of a typed, scanned or linked code.
+    func approve(serverURL: String, bearer: String, userCode: String) async throws {
+        try await approve(serverURL: serverURL, bearer: bearer, userCode: userCode, nearby: false)
     }
 
     /// The one withdraw policy for a device request a TV abandoned: send
@@ -55,9 +66,15 @@ extension PairingDeviceAuthorizing {
 struct PairingDeviceAPI: PairingDeviceAuthorizing {
     enum APIError: Error { case badURL }
 
-    private let session: URLSession
+    /// One session for every caller. It keeps bearers, codes and tokens off a
+    /// redirect from HTTPS to plain HTTP.
+    static let guardedSession = URLSession(
+        configuration: .default, delegate: InsecureRedirectRefusingDelegate.shared, delegateQueue: nil
+    )
 
-    init(session: URLSession = .shared) {
+    let session: URLSession
+
+    init(session: URLSession = Self.guardedSession) {
         self.session = session
     }
 
@@ -130,12 +147,31 @@ struct PairingDeviceAPI: PairingDeviceAuthorizing {
     /// `POST /api/v2/auth/device/approve`. Sent once with the chosen server's
     /// bearer and never replayed: this path has no refresh, and an answer lost
     /// in transit is reported as a failure rather than approved again.
-    func approve(serverURL: String, bearer: String, userCode: String) async throws {
+    func approve(serverURL: String, bearer: String, userCode: String, nearby: Bool) async throws {
+        var body: [String: Any] = ["code": userCode]
+        if nearby { body["nearby"] = true }
         let value: APIv2DeviceDecision = try await post(
             serverURL, "/api/v2/auth/device/approve", bearer: bearer, expectedStatus: 200,
-            body: JSONSerialization.data(withJSONObject: ["code": userCode])
+            body: JSONSerialization.data(withJSONObject: body)
         )
         guard value.status == "approved" else { throw APIv2Error.incompleteAuthResponse }
+    }
+
+    /// `POST /api/v2/account/second-factor/verify` (`non_retryable`), sent
+    /// once: a code works once.
+    func verifySecondFactor(serverURL: String, bearer: String, answer: SecondFactorAnswer) async throws {
+        let request = try postRequest(serverURL, APIv2Client.verifySecondFactorPath, bearer: bearer, body: answer.body())
+        let data: Data, response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch is URLError {
+            throw SecondFactorError.unreachable
+        }
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        guard http.statusCode == 200 else {
+            throw SecondFactorError.refusal(status: http.statusCode, data: data,
+                retryAfter: http.value(forHTTPHeaderField: "Retry-After"))
+        }
     }
 
     /// `POST /api/v2/auth/device/deny` ("Not now" on the approval card).
@@ -174,13 +210,17 @@ struct PairingDeviceAPI: PairingDeviceAuthorizing {
         expectedStatus: Int,
         body: Data
     ) async throws -> R {
+        try await send(postRequest(serverURL, path, bearer: bearer, body: body), expectedStatus: expectedStatus)
+    }
+
+    private func postRequest(_ serverURL: String, _ path: String, bearer: String?, body: Data) throws -> URLRequest {
         guard let url = URL(string: serverURL.appending(path)) else { throw APIError.badURL }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = body
         applyHeaders(&request, bearer: bearer)
-        return try await send(request, expectedStatus: expectedStatus)
+        return request
     }
 
     private func applyHeaders(
@@ -197,7 +237,8 @@ struct PairingDeviceAPI: PairingDeviceAuthorizing {
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         let decoder = HTTPClient.makeJSONDecoder()
         guard (200..<300).contains(http.statusCode) else {
-            if let problem = try? decoder.decode(APIv2Problem.self, from: data) {
+            if var problem = try? decoder.decode(APIv2Problem.self, from: data) {
+                problem.retryAfter = http.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
                 throw APIv2Error.problem(problem)
             }
             // Every path here is `/api/v2`, so Go's plain 404 can only come

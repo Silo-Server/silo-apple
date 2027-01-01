@@ -82,8 +82,13 @@ class QRLoginViewModel: NearbySignInCodeSource {
     }
 
     private(set) var status: Status = .gettingCode {
-        didSet { resolveNearbyWaiters() }
+        didSet {
+            resolveNearbyWaiters()
+            if isApproved { onApproved?() }
+        }
     }
+    /// Called once an approval has signed this TV in.
+    @ObservationIgnored var onApproved: (() -> Void)?
     /// The request whose code is on screen, nil while there is none.
     private(set) var session: DeviceLoginStartResponse? {
         didSet { resolveNearbyWaiters() }
@@ -107,6 +112,9 @@ class QRLoginViewModel: NearbySignInCodeSource {
     private var napTask: Task<Void, Never>?
     private var isActive = true
     private var passwordHold = false
+    /// `stop()` ended the attempt: only `begin()` or `retry()` starts another,
+    /// not a password sign-in that finishes late or the app coming back.
+    private var isStopped = false
     /// `retry()` is waiting for the request in flight before starting over.
     private var restartHold = false
     /// Bumped by every `retry()` and `stop()`: a `retry()` that wakes to a
@@ -161,6 +169,7 @@ class QRLoginViewModel: NearbySignInCodeSource {
     func begin(deviceName: String, devicePlatform: String) async {
         self.deviceName = deviceName
         self.devicePlatform = devicePlatform
+        isStopped = false
         guard loopTask == nil, !status.isTerminal else { return }
         renewalWindowStart = now()
         startLoop()
@@ -189,6 +198,7 @@ class QRLoginViewModel: NearbySignInCodeSource {
             guard intentGeneration == generation else { return }
         }
         restartHold = false
+        isStopped = false
         // Never undo a sign-in, however it finished.
         if isApproved { return }
         stopLoop()
@@ -211,6 +221,7 @@ class QRLoginViewModel: NearbySignInCodeSource {
     /// the code disappears, so it doesn't read as expired.
     func stop() {
         intentGeneration += 1
+        isStopped = true
         restartHold = false
         failNearbyWaiters(.authFailed)
         stopLoop()
@@ -228,7 +239,7 @@ class QRLoginViewModel: NearbySignInCodeSource {
             napTask?.cancel()
             return
         }
-        guard !status.isTerminal, !passwordHold, !deviceName.isEmpty else { return }
+        guard !isStopped, !status.isTerminal, !passwordHold, !deviceName.isEmpty else { return }
         // Coming back is someone at the TV again: codes may renew for
         // another window. A loop still finishing its last request carries on.
         renewalWindowStart = now()
@@ -250,7 +261,9 @@ class QRLoginViewModel: NearbySignInCodeSource {
 
     // MARK: - Password single-flight
 
-    /// Call before sending a password or network identity sign-in. Stops
+    /// Call before sending a password, the code after it or a network
+    /// identity sign-in. While the person only enters that code, polling goes
+    /// on, so that a phone can still approve. Stops
     /// polling, letting a poll already in flight finish. Returns false when
     /// the phone approval won (the session is installed; the caller must not
     /// sign in again).
@@ -262,14 +275,14 @@ class QRLoginViewModel: NearbySignInCodeSource {
         return true
     }
 
-    /// The password or network identity sign-in finished. On success the
+    /// The password, code or network identity sign-in finished. On success the
     /// pending code is withdrawn; on failure polling resumes (renewing an
-    /// expired code).
+    /// expired code), unless `stop()` came first.
     func finishPasswordSignIn(succeeded: Bool) {
         passwordHold = false
         if succeeded {
             stop()
-        } else if !status.isTerminal, isActive, !deviceName.isEmpty, loopTask == nil {
+        } else if !isStopped, !status.isTerminal, isActive, !deviceName.isEmpty, loopTask == nil {
             startLoop()
         }
     }
@@ -280,7 +293,7 @@ class QRLoginViewModel: NearbySignInCodeSource {
     /// when a code is still being fetched. A phone reaching a paused,
     /// declined or unfinished screen means someone is at the TV, so it gets
     /// a new code, as "Show a new code" would. Nil when none is available,
-    /// and always nil during a password sign-in, which a device approval
+    /// and always nil while a password or its code is checked, which a device approval
     /// must not race.
     func codeForNearbyApproval() async -> DeviceLoginStartResponse? {
         let deadline = now().addingTimeInterval(timing.nearbyCodeWait)

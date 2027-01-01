@@ -395,7 +395,7 @@ final class NetworkSignInTests: XCTestCase {
     @MainActor
     func testAccountPageConnectsTheNetworkProviderWithThePasswordAlone() async throws {
         let (api, _, tokens) = try await makeSignedInStack()
-        let model = AccountSignInModel(api: api, tokenStore: tokens, link: { _, _ in XCTFail("browser link used") })
+        let model = AccountSignInModel(api: api, tokenStore: tokens, link: { _, _, _ in XCTFail("browser link used") })
         let providers = try Support.mutatedBody(named: "list_auth_providers_ok", bundleClass: Self.self) { object in
             object["items"] = [["id": "local", "display_name": "Silo account", "mode": "credentials", "default": true],
                                Self.networkItem]

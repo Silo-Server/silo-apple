@@ -511,6 +511,9 @@ final class TVSignInTests: XCTestCase {
         let hint = TVSignInPresentation.phoneHint(options([local, keycloak]))
         XCTAssertEqual(hint, "If you sign in with Keycloak, use your phone instead.")
         XCTAssertNil(TVSignInPresentation.phoneHint(options([local, ldap])))
+        // The server's own page is no provider to name: its accounts have a password.
+        XCTAssertEqual(TVSignInPresentation.phoneHint(options([local, .serverPage, keycloak])), hint)
+        XCTAssertNil(TVSignInPresentation.phoneHint(options([local, .serverPage])))
         XCTAssertNil(TVSignInPresentation.phoneHint(nil))
         XCTAssertNil(TVSignInPresentation.phoneHint(.passwordOnly))
 
@@ -550,6 +553,313 @@ final class TVSignInTests: XCTestCase {
     }
     #endif
 
+    /// The server wants a recent code before it signs a TV in. Entering one
+    /// approves the same request once more; closing the step keeps the card,
+    /// with nothing sent and no error.
+    @MainActor
+    func testApprovalAsksForACodeAndRepeatsOnce() async throws {
+        let api = FakeTVApprovalAPI()
+        api.approveError = APIv2Error.recentSecondFactorRequired
+        api.lookups = [Self.waiting]
+        var enters = false
+        let model = TVApprovalModel(server: Self.home, code: "48217730", api: api, secondFactor: SecondFactorGuard { step in
+            if enters { step.enter("123456"); step.submit() } else { step.leave() }
+            return await step.result()
+        }, watchInterval: .seconds(60))
+        await model.lookUp()
+        await model.approve()
+        guard case .review = model.phase else { return XCTFail("\(model.phase)") }
+        XCTAssertEqual(model.note, "Nothing was changed, because no code was entered.")
+        XCTAssertEqual(api.approved.count, 1)
+        XCTAssertTrue(api.verified.isEmpty)
+
+        enters = true
+        await model.approve()
+        guard case .approved = model.phase else { return XCTFail("\(model.phase)") }
+        XCTAssertNil(model.note)
+        XCTAssertEqual(api.verified, [SecondFactorAnswer(method: .totp, code: "123456")])
+        XCTAssertEqual(api.approved.count, 3)
+        model.stop()
+    }
+
+    private static let waiting = DeviceLookupResponse(matchCode: "w", deviceName: "TV", devicePlatform: "tvos", status: "pending")
+
+    /// Approve, then Cancel before the server answered: no code is asked over
+    /// whatever is on screen now, and nothing is approved.
+    @MainActor
+    func testClosingTheCardBeforeTheAnswerAsksForNoCode() async throws {
+        let api = FakeTVApprovalAPI(), gate = StubURLProtocol.Gate()
+        api.approveError = APIv2Error.recentSecondFactorRequired
+        api.lookups = [Self.waiting]
+        api.approveGate = gate
+        var steps = 0
+        let model = TVApprovalModel(server: Self.home, code: "48217730", api: api, secondFactor: SecondFactorGuard { step in
+            steps += 1
+            step.enter("123456")
+            step.submit()
+            return await step.result()
+        }, watchInterval: .seconds(60))
+        await model.lookUp()
+        let approving = Task { await model.approve() }
+        await expectEventually("the approval is sent") { api.approved.count == 1 }
+        model.stop()
+        await gate.open()
+        await approving.value
+        XCTAssertEqual(steps, 0)
+        XCTAssertTrue(api.verified.isEmpty)
+        XCTAssertEqual(api.approved.count, 1)
+    }
+
+    /// The TV gave up a moment ago, and the card has not asked since: a
+    /// recovery code, which works once, is not spent on it.
+    @MainActor
+    func testNoRecoveryCodeIsSpentOnATVThatStoppedWaiting() async throws {
+        for stopped in [true, false] {
+            let api = FakeTVApprovalAPI()
+            api.approveError = APIv2Error.recentSecondFactorRequired(["recovery_code"])
+            api.lookups = [Self.waiting]
+            let model = TVApprovalModel(server: Self.home, code: "48217730", localAccountId: "7", api: api,
+                                        secondFactor: SecondFactorGuard { step in
+                if stopped {
+                    api.lookups = [DeviceLookupResponse(matchCode: "w", deviceName: "TV", devicePlatform: "tvos",
+                                                        status: "canceled")]
+                }
+                step.enter("abcd-EFGH")
+                step.submit()
+                return await step.result()
+            }, watchInterval: .seconds(60))
+            await model.lookUp()
+            await model.approve()
+            XCTAssertEqual(api.verified.count, stopped ? 0 : 1)
+            XCTAssertEqual(api.approved.count, stopped ? 1 : 2)
+            if stopped { XCTAssertEqual(model.phase, .canceled) }
+            model.stop()
+        }
+    }
+
+    /// The card closed while the bearer was renewed for the code: the code
+    /// stays unsent.
+    @MainActor
+    func testClosingTheCardWhileTheBearerIsRenewedSendsNoCode() async throws {
+        let api = FakeTVApprovalAPI(), gate = StubURLProtocol.Gate()
+        api.approveError = APIv2Error.recentSecondFactorRequired
+        api.lookups = [Self.waiting]
+        let model = TVApprovalModel(server: Self.home, code: "48217730", localAccountId: "7", api: api,
+                                    secondFactor: SecondFactorGuard { step in
+            api.bearerGate = gate
+            step.enter("123456")
+            step.submit()
+            return await step.result()
+        }, watchInterval: .seconds(60))
+        await model.lookUp()
+        let before = api.bearerRequests.count
+        let approving = Task { await model.approve() }
+        await expectEventually("the bearer is renewed") { api.bearerRequests.count == before + 2 }
+        model.stop()
+        api.bearerGate = nil
+        await gate.open()
+        await approving.value
+        // The answer to the code would come after the card is gone.
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(api.verified.isEmpty)
+        XCTAssertEqual(api.approved.count, 1)
+    }
+
+    /// The bearer ran out while the code was entered: the card asks about its
+    /// request with the next one, and the step stays.
+    @MainActor
+    func testTheCodeStepOutlastsTheBearer() async throws {
+        let api = FakeTVApprovalAPI()
+        api.approveError = APIv2Error.recentSecondFactorRequired
+        api.lookups = [Self.waiting]
+        var step: SecondFactorStep?
+        let model = TVApprovalModel(server: Self.home, code: "48217730", localAccountId: "7", api: api,
+                                    secondFactor: SecondFactorGuard {
+            step = $0
+            api.bearerValue = .token("renewed")
+            api.expiredBearer = "token"
+            return await $0.result()
+        }, watchInterval: .milliseconds(10))
+        await model.lookUp()
+        let before = api.lookedUpCodes.count
+        let approving = Task { await model.approve() }
+        await expectEventually("the card asks") { api.lookedUpCodes.count >= before + 3 }
+        XCTAssertEqual(step?.isOpen, true)
+        step?.enter("123456")
+        step?.submit()
+        await approving.value
+        guard case .approved = model.phase else { return XCTFail("\(model.phase)") }
+        model.stop()
+    }
+
+    /// The bearer ran out while the code was entered, and then the answer to
+    /// the approval got lost: the card finds out with the renewed one.
+    @MainActor
+    func testALostAnswerAfterTheCodeIsFollowedWithTheRenewedBearer() async throws {
+        let api = FakeTVApprovalAPI()
+        api.approveError = APIv2Error.recentSecondFactorRequired
+        api.approveErrorAfterCode = URLError(.networkConnectionLost)
+        api.lookups = [Self.waiting]
+        let model = TVApprovalModel(server: Self.home, code: "48217730", localAccountId: "7", api: api,
+                                    secondFactor: SecondFactorGuard { step in
+            api.bearerValue = .token("renewed")
+            api.expiredBearer = "token"
+            api.lookups = [DeviceLookupResponse(matchCode: "w", deviceName: "TV", devicePlatform: "tvos", status: "consumed")]
+            step.enter("123456")
+            step.submit()
+            return await step.result()
+        }, watchInterval: .milliseconds(200), watchLimit: 5)
+        await model.lookUp()
+        await model.approve()
+        guard case .unconfirmed = model.phase else { return XCTFail("\(model.phase)") }
+        await expectEventually("the TV is signed in") {
+            if case .approved(_, tvSignedIn: true) = model.phase { return true }
+            return false
+        }
+        XCTAssertEqual(api.approved.count, 2, "an approval is never sent again by itself")
+        model.stop()
+    }
+
+    /// Only the server knows how long the TV waits: it adds time while someone
+    /// looks at the request.
+    @MainActor
+    func testTheCodeStepStaysAsLongAsTheTVWaits() async throws {
+        let api = FakeTVApprovalAPI()
+        api.approveError = APIv2Error.recentSecondFactorRequired
+        api.lookups = [Self.waiting]
+        var step: SecondFactorStep?
+        let model = TVApprovalModel(server: Self.home, code: "48217730", api: api, secondFactor: SecondFactorGuard {
+            step = $0
+            return await $0.result()
+        }, watchInterval: .milliseconds(10))
+        await model.lookUp()
+        let approving = Task { await model.approve() }
+        await expectEventually("code step") { step != nil }
+        // 15 minutes at the live pace are 300 intervals.
+        try await Task.sleep(for: .seconds(3))
+        XCTAssertEqual(step?.isOpen, true)
+        api.lookups = [DeviceLookupResponse(matchCode: "w", deviceName: "TV", devicePlatform: "tvos", status: "expired")]
+        await approving.value
+        XCTAssertEqual(model.phase, .expired)
+    }
+
+    /// No request waits longer than 30 minutes, so the step closes then even
+    /// when the server can't be asked.
+    @MainActor
+    func testTheCodeStepClosesAfterALongOutage() async throws {
+        let api = FakeTVApprovalAPI()
+        api.approveError = APIv2Error.recentSecondFactorRequired
+        api.lookups = [Self.waiting]
+        var step: SecondFactorStep?
+        let model = TVApprovalModel(server: Self.home, code: "48217730", api: api, secondFactor: SecondFactorGuard {
+            step = $0
+            return await $0.result()
+        }, watchInterval: .milliseconds(1))
+        await model.lookUp()
+        api.lookupError = URLError(.cannotConnectToHost)
+        var ended = false
+        let approving = Task { await model.approve(); ended = true }
+        await expectEventually("code step") { step != nil }
+        // 30 minutes at the live pace are 600 intervals.
+        await expectEventually("the step closes") { ended }
+        guard case .failed = model.phase else { return XCTFail("\(model.phase)") }
+        XCTAssertEqual(api.approved.count, 1)
+        await approving.value
+    }
+
+    /// The card asks whether the TV still waits while a code is entered: not
+    /// after the server refused to say, and not sooner than it allows.
+    @MainActor
+    func testTheCodeStepAsksAboutItsRequestWithinLimits() async throws {
+        func refusal(_ status: Int, retryAfter: TimeInterval? = nil) -> APIv2Error {
+            .problem(APIv2Problem(type: "problems/p", title: "t", status: status, detail: "", instance: nil, errors: nil,
+                retryAfter: retryAfter))
+        }
+        for (error, closes) in [(refusal(401), true), (refusal(403), true), (refusal(429, retryAfter: 60), false)] {
+            let api = FakeTVApprovalAPI()
+            api.approveError = APIv2Error.recentSecondFactorRequired
+            api.lookups = [Self.waiting]
+            var step: SecondFactorStep?
+            let model = TVApprovalModel(server: Self.home, code: "48217730", api: api, secondFactor: SecondFactorGuard {
+                step = $0
+                return await $0.result()
+            }, watchInterval: .milliseconds(1))
+            await model.lookUp()
+            let before = api.lookedUpCodes.count
+            api.lookupError = error
+            var ended = false
+            let approving = Task { await model.approve(); ended = true }
+            await expectEventually("code step") { step != nil }
+            if closes {
+                await expectEventually("the step closes after \(error)") { ended }
+            } else {
+                try await Task.sleep(for: .milliseconds(200))
+                XCTAssertFalse(ended)
+            }
+            // Closed, one more says what became of the request.
+            XCTAssertLessThanOrEqual(api.lookedUpCodes.count - before, closes ? 2 : 1)
+            model.stop()
+            step?.leave()
+            await approving.value
+        }
+    }
+
+    /// The code names the account even when the server doesn't say it now, and
+    /// goes out with a bearer that is still good after a long wait.
+    @MainActor
+    func testTheCodeStepKeepsItsAccount() async throws {
+        let api = FakeTVApprovalAPI()
+        api.approveError = APIv2Error.recentSecondFactorRequired
+        api.lookups = [Self.waiting]
+        api.accountNameValue = nil
+        var subject: String?
+        let model = TVApprovalModel(server: Self.home, code: "48217730", localAccountId: "7", api: api,
+                                    secondFactor: SecondFactorGuard { step in
+            subject = step.subject
+            api.bearerValue = .token("renewed")
+            step.enter("123456")
+            step.submit()
+            return await step.result()
+        }, watchInterval: .seconds(60))
+        await model.lookUp()
+        await model.approve()
+        XCTAssertEqual(subject, "saved 7 · Home")
+        XCTAssertEqual(api.usedBearers, ["token", "renewed", "renewed"])
+        model.stop()
+    }
+
+    /// The TV gave up while the phone asks for the code, or the card closed:
+    /// the step closes too, and nothing is approved.
+    @MainActor
+    func testCodeStepClosesWithItsRequest() async throws {
+        for closesCard in [false, true] {
+            let api = FakeTVApprovalAPI()
+            api.approveError = APIv2Error.recentSecondFactorRequired
+            api.lookups = [DeviceLookupResponse(matchCode: "w", deviceName: "TV", devicePlatform: "tvos", status: "pending")]
+            var step: SecondFactorStep?
+            let model = TVApprovalModel(server: Self.home, code: "48217730", api: api, secondFactor: SecondFactorGuard {
+                step = $0
+                return await $0.result()
+            }, watchInterval: closesCard ? .seconds(60) : .milliseconds(20))
+            await model.lookUp()
+            let approving = Task { await model.approve() }
+            await expectEventually("code step") { step != nil }
+            XCTAssertEqual(step?.subject, "laura · Home")
+            if closesCard {
+                model.stop()
+            } else {
+                api.lookups = [DeviceLookupResponse(matchCode: "w", deviceName: "TV", devicePlatform: "tvos", status: "canceled")]
+            }
+            await approving.value
+            if !closesCard {
+                guard case .canceled = model.phase else { return XCTFail("\(model.phase)") }
+                XCTAssertNil(model.note)
+            }
+            XCTAssertEqual(api.approved.count, 1)
+            XCTAssertTrue(api.verified.isEmpty)
+        }
+    }
+
     private static let home = ServerEntry(id: "home", url: "https://home.example", fetchedName: "Home", lastUsedAt: Date(), verifiedServerId: "srv-home")
 }
 
@@ -559,34 +869,59 @@ private final class FakeTVApprovalAPI: TVApprovalAPI, @unchecked Sendable {
     var lookupError: Error?
     var denyError: Error?
     var approveError: Error?
+    /// What `approveError` becomes after a right code.
+    var approveErrorAfterCode: Error?
     var accountNameValue: String? = "laura"
     var accountSwitchValue = TVApprovalAccountSwitch.signOut
     private(set) var choiceQueries: [String] = []
     private(set) var bearerRequests: [String] = []
     private(set) var lookedUpCodes: [String] = []
     private(set) var approved: [String] = []
+    /// The bearers codes were checked with, then the ones approvals used.
+    private(set) var usedBearers: [String] = []
+    /// Parks each approval until opened.
+    var approveGate: StubURLProtocol.Gate?
+    /// Parks each bearer until opened.
+    var bearerGate: StubURLProtocol.Gate?
+    /// The server takes this bearer no longer.
+    var expiredBearer: String?
     private(set) var denied: [String] = []
 
     func bearer(serverId: String) async -> ApproverBearer {
         bearerRequests.append(serverId)
+        if let bearerGate { await bearerGate.wait() }
         return bearerValue
     }
 
     func lookup(serverURL: String, bearer: String, code: String) async throws -> DeviceLookupResponse {
         lookedUpCodes.append(code)
         if let lookupError { throw lookupError }
+        if bearer == expiredBearer {
+            throw APIv2Error.problem(APIv2Problem(type: "problems/invalid_token", title: "t", status: 401, detail: "",
+                                                  instance: nil, errors: nil))
+        }
         return lookups.count > 1 ? lookups.removeFirst() : lookups[0]
     }
 
     func approve(serverURL: String, bearer: String, code: String) async throws {
         approved.append(code)
+        usedBearers.append(bearer)
+        if let approveGate { await approveGate.wait() }
         if let approveError { throw approveError }
+    }
+    /// A right code clears `approveError`, as a proved step does on the server.
+    private(set) var verified: [SecondFactorAnswer] = []
+    func verifySecondFactor(serverURL: String, bearer: String, answer: SecondFactorAnswer) async throws {
+        verified.append(answer)
+        usedBearers.append(bearer)
+        approveError = approveErrorAfterCode
     }
     func deny(serverURL: String, bearer: String, code: String) async throws {
         if let denyError { throw denyError }
         denied.append(code)
     }
     func accountName(serverURL: String, bearer: String) async -> String? { accountNameValue }
+    func savedAccountName(serverId: String, localAccountId: String) -> String? { "saved \(localAccountId)" }
     func accountSwitch(serverURL: String) async -> TVApprovalAccountSwitch {
         choiceQueries.append(serverURL)
         return accountSwitchValue

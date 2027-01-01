@@ -49,6 +49,8 @@ struct AccountSignInView: View {
                         .foregroundStyle(Color.red)
                         .accessibilityIdentifier("accountSignIn.error")
                 }
+            } else if let note = model.note, connecting == nil {
+                Section { SecondFactorNote(text: note) }
             } else if let message = model.resultMessage {
                 Section {
                     Label(message, systemImage: "checkmark.circle.fill")
@@ -64,6 +66,7 @@ struct AccountSignInView: View {
             if model.isLoading && !model.hasLoaded { ProgressView() }
         }
         .task { await model.load() }
+        .onDisappear { model.leave() }
         .refreshable { await model.load() }
         .sheet(item: $connecting) { item in
             ConnectProviderSheet(item: item, model: model) { connecting = nil }
@@ -127,8 +130,7 @@ struct AccountSignInView: View {
 
     private func connectRow(_ item: AccountSignInModel.Connectable) -> some View {
         Button {
-            model.errorMessage = nil
-            model.resultMessage = nil
+            model.clearMessages()
             connecting = item
         } label: {
             HStack(spacing: 12) {
@@ -207,6 +209,8 @@ private struct ConnectProviderSheet: View {
                     Section {
                         Text(verbatim: message).foregroundStyle(Color.red)
                     }
+                } else if let note = model.note {
+                    Section { SecondFactorNote(text: note) }
                 }
             }
             .navigationTitle(Text(.settingsSignInConnect(item.name)))
@@ -227,6 +231,7 @@ private struct ConnectProviderSheet: View {
             }
             .onAppear { focused = isDirectory ? .directoryUsername : .password }
         }
+        .onDisappear { model.leave() }
         #if os(macOS)
         .frame(minWidth: 420, minHeight: isDirectory ? 360 : 260)
         #endif
