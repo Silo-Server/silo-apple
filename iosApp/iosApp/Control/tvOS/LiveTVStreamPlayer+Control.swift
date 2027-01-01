@@ -101,7 +101,9 @@ extension LiveTVStreamPlayer {
         case .tuning: return true
         // One that is opened again has no picture of its own yet either.
         case .reconnecting: return scheduled.map { $0.session.phase == .unreachable } ?? !loadPlayed
-        case .idle, .playing, .failed: return false
+        // So it is for a pause before the first picture.
+        case .playing: return scheduled == nil && !loadShown
+        case .idle, .failed: return false
         }
     }
 
