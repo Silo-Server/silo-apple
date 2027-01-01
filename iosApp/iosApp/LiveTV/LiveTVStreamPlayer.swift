@@ -114,6 +114,9 @@ final class LiveTVStreamPlayer {
     /// What a live channel can be rewound through; nil for one with no
     /// rewind. It moves every second, so only a time line reads it.
     private(set) var rewind: LiveTVRewind?
+    /// Where the picture is has been read since the last seek of a live channel.
+    var isMeasured: Bool { scheduled != nil || measured }
+    @ObservationIgnored private var measured = true
     private var liveCanSeek = false
     private var liveBehindLive = false
     #if os(tvOS)
@@ -571,7 +574,9 @@ final class LiveTVStreamPlayer {
             func wait(until isOver: () async -> Bool) async {
                 while await !isOver() { try? await Task.sleep(for: .milliseconds(100)) }
             }
-            await wait { live.openSessions.hasEnded(since: moment) }
+            // Back on its channel before the next one was ready, a new viewing
+            // takes over the session that never ended.
+            await wait { live.openSessions.hasEnded(since: moment, but: self?.viewing?.id == viewing ? nil : live.session?.id) }
             if let model, let moment = await library?.value {
                 // The same player goes on with the next scheduled channel.
                 await wait {
@@ -1305,6 +1310,7 @@ final class LiveTVStreamPlayer {
         isMoved = true
         next.position = next.clamped(seconds)
         set(next)
+        measured = false
         if livePaused { pause?.rewind = next; pause?.placed = scheduler.now }
         let atLive = next.position >= next.live
         if let direct {
@@ -1360,6 +1366,7 @@ final class LiveTVStreamPlayer {
 
     private func set(_ next: LiveTVRewind?) {
         rewind = next
+        measured = true
         if liveCanSeek != (next != nil) { liveCanSeek = next != nil }
         let behind = next?.isBehind == true
         if liveBehindLive != behind { liveBehindLive = behind }

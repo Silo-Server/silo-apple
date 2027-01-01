@@ -512,7 +512,6 @@ final class LiveTVStreamController {
             // The server has ended the session this one replaces.
             if var ready = opening {
                 opening = nil
-                if let replaces = ready.replaces { openSessions.end(replaces) }
                 overtaken = []
                 ready.session = session
                 hold(ready)
@@ -670,8 +669,10 @@ final class LiveTVStreamController {
         }
     }
 
+    /// `next` is ready, which ends the session that it replaces.
     private func hold(_ next: Held) {
         drop()
+        if let replaces = next.replaces { openSessions.end(replaces) }
         held = next
         released = nil
         sessionHadPicture = false

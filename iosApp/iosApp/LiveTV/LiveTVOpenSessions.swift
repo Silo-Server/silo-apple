@@ -36,9 +36,11 @@ struct LiveTVOpenSessions: Equatable, Sendable {
 
     func contains(_ session: String) -> Bool { sessions.contains(session) }
 
-    /// Whether everything that was open at `moment` has ended since.
-    func hasEnded(since moment: Self) -> Bool {
-        starts.isDisjoint(with: moment.starts) && sessions.isDisjoint(with: moment.sessions)
-            && moment.starts.allSatisfy { answers[$0] == nil }
+    /// Whether everything that was open at `moment` has ended since, but for
+    /// the session that `another` viewing of the same channel goes on with.
+    func hasEnded(since moment: Self, but another: String? = nil) -> Bool {
+        let open = sessions.subtracting([another].compactMap(\.self))
+        return starts.isDisjoint(with: moment.starts) && open.isDisjoint(with: moment.sessions)
+            && moment.starts.allSatisfy { start in answers[start].map { !open.contains($0) } ?? true }
     }
 }

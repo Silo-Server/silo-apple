@@ -763,27 +763,26 @@ actor PlaybackSessionBridge {
     private func resolveRemoteStart(_ response: PlaybackV3DecisionResponse) {
         if let session = Self.allocatedSessionId(in: response) {
             remoteAllocation?.sessionId = session
-        } else if response.terminal?.reason == "replacement_required" {
-            // A replay of this start, refused after the device switched to
-            // Direct only. The session it first allocated lives on.
-            finishRemoteAllocation(confirmed: false)
         } else {
-            finishRemoteAllocation(confirmed: true)
+            finishRemoteAllocation(confirmed: Self.allocatedNothing(response))
         }
     }
 
-    private func resolveRemoteStartError(_ error: Error, retried: Bool) {
+    /// For an answer without a session.
+    private static func allocatedNothing(_ response: PlaybackV3DecisionResponse) -> Bool {
+        // A replay of this start, refused after the device switched to
+        // Direct only. The session it first allocated lives on.
+        response.terminal?.reason != "replacement_required"
+    }
+
+    private static func allocatedNothing(_ error: Error, retried: Bool) -> Bool {
         // A refusal of the retry cannot prove the first POST allocated nothing.
-        guard !retried else { return finishRemoteAllocation(confirmed: false) }
+        guard !retried else { return false }
         switch error {
-        case APIv2Error.problem(let problem):
-            finishRemoteAllocation(confirmed: (400..<500).contains(problem.status))
-        case APIv2Error.httpStatus(let status):
-            finishRemoteAllocation(confirmed: (400..<500).contains(status))
-        case APIv2Error.serverUpdateRequired, APIv2Error.jellyfinCompatEndpoint:
-            finishRemoteAllocation(confirmed: true)
-        default:
-            finishRemoteAllocation(confirmed: false)
+        case APIv2Error.problem(let problem): return (400..<500).contains(problem.status)
+        case APIv2Error.httpStatus(let status): return (400..<500).contains(status)
+        case APIv2Error.serverUpdateRequired, APIv2Error.jellyfinCompatEndpoint: return true
+        default: return false
         }
     }
 
@@ -795,7 +794,15 @@ actor PlaybackSessionBridge {
     private(set) var channelSessions = LiveTVOpenSessions()
     private var playsChannel = false
 
-    private func answer(_ start: UUID, with session: String?) { channelSessions.answer(start, with: session) }
+    /// A start that may have allocated a session nobody can name counts until
+    /// the server must have given that up.
+    private func answer(_ start: UUID, with session: String?, isCertain: Bool) {
+        guard session == nil, !isCertain else { return channelSessions.answer(start, with: session) }
+        Task {
+            try? await Task.sleep(for: .seconds(LiveTVOpenSessions.lapse))
+            channelSessions.answer(start, with: nil)
+        }
+    }
 
     /// The server did not confirm the stop. Nothing waits for these.
     private func stopChannelSessionAgain(_ session: String, authority: PlaybackV2SessionAuthority?, after error: Error,
@@ -849,12 +856,16 @@ actor PlaybackSessionBridge {
             var retried = false
             do {
                 let started = try await authority.send(request, api: api) { retried = true }
-                if let channelStart { await answer(channelStart, with: Self.allocatedSessionId(in: started.decision)) }
+                if let channelStart {
+                    await answer(channelStart, with: Self.allocatedSessionId(in: started.decision),
+                                 isCertain: Self.allocatedNothing(started.decision))
+                }
                 if remote { await resolveRemoteStart(started.decision) }
                 return started
             } catch {
-                if let channelStart { await answer(channelStart, with: nil) }
-                if remote { await resolveRemoteStartError(error, retried: retried) }
+                let isCertain = Self.allocatedNothing(error, retried: retried)
+                if let channelStart { await answer(channelStart, with: nil, isCertain: isCertain) }
+                if remote { await finishRemoteAllocation(confirmed: isCertain) }
                 throw error
             }
         } reclaim: { [self] abandoned in

@@ -19,11 +19,12 @@ final class SiloRemoteChannelTests: XCTestCase {
     private func screen(
         full: Set<String> = [], missing: Set<String> = [],
         find: @escaping @MainActor @Sendable (String) async -> Void = { _ in },
+        start: @escaping @MainActor @Sendable (String) async -> Void = { _ in },
         stop: @escaping @MainActor @Sendable (String) async throws -> Void = { _ in }
     ) -> SiloRemoteChannel {
         let channel = SiloRemoteChannel(
             store: LiveTVFixtures.quietStore(clock: clock, missing: missing, find: find),
-            stream: LiveTVFixtures.player(picture, clock: clock, full: full, stop: stop), owner: { nil }
+            stream: LiveTVFixtures.player(picture, clock: clock, full: full, start: start, stop: stop), owner: { nil }
         )
         channel.observe()
         addTeardownBlock { @MainActor in channel.stream.reset() }
@@ -96,6 +97,65 @@ final class SiloRemoteChannelTests: XCTestCase {
         try await waitUntil { screen.stream.isOpen }
         picture.show()
         try await waitUntil { screen.reported?.session == second }
+    }
+
+    /// There and back before the next channel was ready. The session never
+    /// ended, and the viewing that goes on with it is reported.
+    func testBackAtOnceTheNewViewingTakesOverTheSession() async throws {
+        let screen = screen(), stream = screen.stream
+        try await play("one", as: "first", on: screen)
+        stream.tune(LiveTVFixtures.liveChannel("two"))
+        stream.tune(LiveTVFixtures.liveChannel("one"))
+        let back = try XCTUnwrap(stream.viewing?.id)
+        XCTAssertNotEqual(back, "first")
+        clock.advance(by: LiveTVStreamController.settle)
+        try await waitUntil { stream.isOpen }
+        picture.show()
+        try await waitUntil { screen.reported?.session == back }
+        let isOver = await screen.stop(back, until: .now + .seconds(2))
+        XCTAssertTrue(isOver)
+    }
+
+    /// The channel passed by is ready only when the one after it was picked.
+    /// That ended the first one all the same.
+    func testALateStartEndsTheChannelItReplaced() async throws {
+        var answer: CheckedContinuation<Void, Never>?
+        let screen = screen(start: { id in if id == "two" { await withCheckedContinuation { answer = $0 } } }), stream = screen.stream
+        try await play("one", as: "first", on: screen)
+        stream.tune(LiveTVFixtures.liveChannel("two"))
+        clock.advance(by: LiveTVStreamController.settle)
+        try await waitUntil { answer != nil }
+        stream.tune(LiveTVFixtures.liveChannel("three"))
+        let third = try XCTUnwrap(stream.viewing?.id)
+        answer?.resume()
+        try await Task.sleep(for: .milliseconds(100))
+        clock.advance(by: LiveTVStreamController.settle)
+        try await waitUntil { stream.isOpen && stream.channel?.id == "three" }
+        picture.show()
+        try await waitUntil { screen.reported?.session == third }
+        let isOver = await screen.stop(third, until: .now + .seconds(2))
+        XCTAssertTrue(isOver)
+    }
+
+    /// The rooms are not kept from a channel that is on by a stop that the
+    /// server does not confirm. What happens here meanwhile still counts.
+    func testAStartIsAnsweredWithoutTheOldChannelsEnd() async throws {
+        for staysWanted in [true, false] {
+            let screen = screen(stop: { if $0 == "one" { throw URLError(.timedOut) } })
+            screen.longestEnd = .milliseconds(400)
+            try await play("one", as: "first", on: screen)
+            screen.stream.stop()
+            var isWanted = true
+            let start = Task { await screen.start("two", as: "second", until: soon) { isWanted } }
+            try await waitUntil { screen.stream.isOpen }
+            show(on: screen)
+            try await Task.sleep(for: .milliseconds(150))
+            XCTAssertEqual(screen.reported?.session, "first")
+            isWanted = staysWanted
+            let outcome = await start.value
+            XCTAssertEqual(outcome, staysWanted ? .started : .failed(reason: nil))
+            if staysWanted { XCTAssertEqual(screen.reported?.session, "second") }
+        }
     }
 
     /// An administrator stopped it. The card stays, and the viewing does not.
@@ -295,7 +355,10 @@ final class SiloRemoteChannelTests: XCTestCase {
         try await waitUntil { self.picture.sought.count > sought }
 
         // Where that does not help, it stops trying.
-        try await Task.sleep(for: .milliseconds(600))
+        for _ in 0..<12 {
+            clock.advance(by: 1)
+            try await Task.sleep(for: .milliseconds(60))
+        }
         XCTAssertLessThanOrEqual(picture.sought.count, sought + 3)
 
         // Whoever changes channel here is on their own again.

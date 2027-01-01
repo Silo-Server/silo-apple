@@ -57,7 +57,8 @@ final class SiloRemoteChannel {
     /// When it does not help, more of it only breaks the sound.
     private static let mostCatchUps = 3
     /// How long a command waits for the end of the channel before.
-    private static let longestEnd = Duration.seconds(10)
+    /// Internal for tests.
+    var longestEnd = Duration.seconds(10)
 
     init(store: LiveTVStore, stream: LiveTVStreamPlayer? = nil, owner: @escaping () -> CredentialOwnerSnapshot?) {
         self.store = store
@@ -135,16 +136,17 @@ final class SiloRemoteChannel {
     /// only stalled.
     private func stayLive() {
         guard stream.isShared, stream.phase == .playing, !stream.paused else { return }
+        let hadTime = catchUps.last.duration(to: .now) >= catchUpInterval
         guard stream.behindLive else {
-            catchUps.count = 0
+            // Going there says so at once. Only where it is some time later counts.
+            if hadTime { catchUps.count = 0 }
             return
         }
-        guard catchUps.count < Self.mostCatchUps,
-              catchUps.count == 0 || catchUps.last.duration(to: .now) >= catchUpInterval else { return }
+        guard catchUps.count < Self.mostCatchUps, catchUps.count == 0 || hadTime else { return }
         catchUps = (catchUps.count + 1, .now)
         stream.catchUp()
         Task { [weak self, catchUpInterval] in
-            try? await Task.sleep(for: catchUpInterval)
+            repeat { try? await Task.sleep(for: catchUpInterval) } while self?.stream.isMeasured == false
             self?.stayLive()
         }
     }
@@ -221,32 +223,45 @@ final class SiloRemoteChannel {
         let outcome = await opened(session, until: deadline, while: isWanted)
         guard outcome == .started, let before, before != session else { return outcome }
         // The answer tells the server that the channel before is over, which
-        // it is as soon as this one is ready. Only a stop that failed takes longer.
-        _ = await stream.hasEnded(before, before: .now + Self.longestEnd)
+        // it is as soon as this one is ready. Only a stop that failed takes
+        // longer, and that does not keep the rooms from the channel that is on.
+        _ = await stream.hasEnded(before, before: min(.now + longestEnd, deadline))
         guard !Task.isCancelled else { return .withdrawn }
-        guard let viewing = stream.viewing, viewing.id == session else { return .failed(reason: nil) }
+        guard isStillWanted(), let viewing = stream.viewing, viewing.id == session else { return .failed(reason: nil) }
+        if let failure = stream.launchFailure { return .failed(reason: Self.reason(failure)) }
+        guard stream.hasComeUp else { return .failed(reason: nil) }
         ending?.cancel()
         ending = nil
         report(viewing)
         return .started
     }
 
+    private static func reason(_ failure: LiveTVStreamPlayer.ControlFailure) -> String {
+        failure.code == SiloControlChannelError.streamLimit ? "stream_limit_reached" : "channel_unavailable"
+    }
+
     private func opened(_ session: String, until deadline: ContinuousClock.Instant, while isWanted: () -> Bool) async -> Outcome {
-        func reason(_ failure: LiveTVStreamPlayer.ControlFailure) -> Outcome {
-            .failed(reason: failure.code == SiloControlChannelError.streamLimit ? "stream_limit_reached" : "channel_unavailable")
-        }
         while !Task.isCancelled {
             guard isOn(session) else {
                 // The player went back by itself, or the viewer elsewhere.
                 guard let refused = stream.refusedViewing, refused.viewing.id == session else { return .failed(reason: nil) }
-                return reason(.init(refused.trouble))
+                return .failed(reason: Self.reason(.init(refused.trouble)))
             }
             if stream.hasComeUp { return .started }
-            if let failure = stream.launchFailure { return reason(failure) }
+            if let failure = stream.launchFailure { return .failed(reason: Self.reason(failure)) }
             guard ContinuousClock.now < deadline, isWanted() else { return .failed(reason: nil) }
             try? await Task.sleep(for: Self.look)
         }
         return .withdrawn
+    }
+
+    /// The profile or the app has left, and nobody carries the change on. What
+    /// it was opening must not come back by itself. The channel before it stays
+    /// if it still plays.
+    func abandonChange() {
+        defer { change = nil }
+        guard let change, !stream.hasComeUp, isOn(change.opening) || stream.isHolding else { return }
+        stream.stop()
     }
 
     /// Closes `session`, also one that is still opening, or that a change of

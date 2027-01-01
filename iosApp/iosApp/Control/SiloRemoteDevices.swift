@@ -59,7 +59,13 @@ final class SiloRemoteDevices {
     /// The channel every room of one playback is changing to.
     private(set) var tuning: Tuning?
     /// The same, if that is the playback the picker is about.
-    var selectedTuning: Tuning? { tuning.flatMap { $0.rooms.contains(selection?.id ?? "") ? $0 : nil } }
+    var selectedTuning: Tuning? {
+        guard let tuning, let selection else { return nil }
+        guard let device = snapshot?.devices.first(where: { $0.id == selection.id }) else {
+            return tuning.rooms.contains(selection.id) ? tuning : nil
+        }
+        return tuning.concerns(device) ? tuning : nil
+    }
     @ObservationIgnored private var tuningStep: Task<Void, Never>?
     /// This screen closed its channel for another one that every room gets. It
     /// then starts without a question.
@@ -68,14 +74,27 @@ final class SiloRemoteDevices {
     struct Tuning {
         let id = UUID()
         let channel: LiveTVChannel
-        /// The rooms it is for. What another playback does is not about it.
+        /// The rooms it is for.
         let rooms: Set<String>
-        /// The screen that changes first, and what it was last seen with.
+        /// What they played, and what they play of it since. Another viewing in
+        /// one of them has nothing to do with it.
+        fileprivate(set) var viewings: Set<String>
+        /// The channels that were asked for, one after the other.
+        let channels: Set<String>
+        /// The screen that changes first, and the viewing it was last seen with.
         let source: String
         fileprivate(set) var session: String
         fileprivate(set) var request: SiloRemoteOperation?
         /// How long the server may keep refusing it.
         fileprivate let until = ContinuousClock.now + .seconds(20)
+
+        /// A room that changes has nothing on for a while, and then a new
+        /// viewing of one of the channels.
+        func concerns(_ device: SiloRemoteDevice) -> Bool {
+            guard rooms.contains(device.id) else { return false }
+            guard let session = device.sessionId else { return device.contentId == nil }
+            return viewings.contains(session) || device.channelId.map(channels.contains) == true
+        }
     }
 
     init(client: APIv2Client = SiloAPI.shared.apiV2Client, store: @escaping @MainActor () -> LiveTVStore = { .shared },
@@ -805,6 +824,8 @@ final class SiloRemoteDevices {
             if channel.isOn(joining.playbackAttemptId) { channel.stream.stop() }
             self.joining = nil
         }
+        if !changing.isEmpty { channel.abandonChange() }
+        changing.removeAll()
         if let presentation, router?.presentedPlayer?.id == presentation {
             let mounted = mountedStart?.attemptId == joining?.playbackAttemptId ? player : nil
             joining = nil
@@ -1157,7 +1178,7 @@ final class SiloRemoteDevices {
         guard takesChannels, let snapshot else { return false }
         let device = session.flatMap { session in snapshot.devices.first { $0.sessionId == session } }
         // Meanwhile a room has no session, or one the server has yet to hear of.
-        if let tuning, device.map({ tuning.rooms.contains($0.id) }) ?? continues,
+        if let tuning, device.map(tuning.concerns) ?? continues,
            let source = snapshot.devices.first(where: { $0.id == tuning.source }) {
             tune(channel, from: source)
             return true
@@ -1173,13 +1194,17 @@ final class SiloRemoteDevices {
         // picker over its player stays. The others stop and start again.
         let own = snapshot?.participants(source).first { $0.id == snapshot?.selfId }
         let source = own ?? source
-        let rooms = Set(snapshot?.participants(source).map(\.id) ?? [source.id])
-        let earlier = tuning.flatMap { $0.rooms.isDisjoint(with: rooms) ? nil : $0 }
+        let rooms = snapshot?.participants(source) ?? [source]
+        let earlier = tuning.flatMap { $0.concerns(source) ? $0 : nil }
         guard takesChannels, stopping == nil, let session = earlier?.session ?? source.sessionId else { return }
         dismissFailure()
         // Another playback's change goes its own way.
         if let tuning, earlier == nil, tuning.request == nil { sendTuning(tuning.id) }
-        let change = Tuning(channel: next, rooms: rooms.union(earlier?.rooms ?? []), source: earlier?.source ?? source.id, session: session)
+        let change = Tuning(
+            channel: next, rooms: Set(rooms.map(\.id)).union(earlier?.rooms ?? []),
+            viewings: Set(rooms.compactMap(\.sessionId)).union(earlier?.viewings ?? []),
+            channels: (earlier?.channels ?? []).union([next.id]), source: earlier?.source ?? source.id, session: session
+        )
         tuning = change
         // The picker goes on with that screen. Any other room can have gone to
         // something else by the time it is done.
@@ -1195,13 +1220,22 @@ final class SiloRemoteDevices {
 
     private func sendTuning(_ id: UUID) {
         guard let api, var change = tuning, change.id == id else { return }
-        // The session it has in the newest snapshot is the one to name.
-        if let session = snapshot?.devices.first(where: { $0.id == change.source })?.sessionId { change.session = session }
         let request = SiloRemoteOperation(action: "tune", sourceId: change.source, sessionId: change.session,
                                           channelId: change.channel.id)
         change.request = request
         tuning = change
         submit(request, via: api)
+    }
+
+    /// The source gets a new viewing with each channel, and that is the one to
+    /// name next. Once it plays something else, nothing is left to change.
+    private func followTuning(_ result: SiloRemoteSnapshot) {
+        guard var change = tuning, let source = result.devices.first(where: { $0.id == change.source }) else { return }
+        guard change.concerns(source) else { return dropTuning() }
+        guard let session = source.sessionId else { return }
+        change.viewings.insert(session)
+        change.session = session
+        tuning = change
     }
 
     /// The rooms were busy, or the source just got its new session.
@@ -1436,6 +1470,7 @@ final class SiloRemoteDevices {
         anchor = .now - .seconds(transit)
         snapshot = result
         for operation in result.operations { rooms.taken(operation.id) }
+        followTuning(result)
         trackPlayback(result)
         for operation in result.operations { finish(operation, in: result) }
         forgetOperations(missingFrom: result)
@@ -1850,10 +1885,15 @@ final class SiloRemoteDevices {
         while !sceneIsActive, !isInBackground, isFree, joining == nil, invite == nil, ContinuousClock.now < limit {
             try? await Task.sleep(for: .milliseconds(100))
             // Taken back, or replaced by a newer one.
-            guard !Task.isCancelled, snapshot?.commands.contains(where: { $0.id == command.id }) == true else { return false }
+            guard isWaiting(command, before: deadline) else { return false }
         }
         #endif
-        return true
+        return isWaiting(command, before: deadline)
+    }
+
+    /// The server still wants an answer to `command`.
+    private func isWaiting(_ command: SiloRemoteCommand, before deadline: ContinuousClock.Instant) -> Bool {
+        !Task.isCancelled && ContinuousClock.now < deadline && snapshot?.commands.contains { $0.id == command.id } == true
     }
 
     /// A room turned off and on again gets its next start while the player it
@@ -1930,6 +1970,8 @@ final class SiloRemoteDevices {
                 screens = Set(snapshot.participants(source).map(\.id))
             }
             await waitForClosedPlayer()
+            // The server can have taken it back meanwhile.
+            guard isWaiting(command, before: deadline) else { return nil }
         }
         if ["offer", "restore"].contains(command.action) {
             guard await waitForViewer(command, before: deadline) else { return nil }
