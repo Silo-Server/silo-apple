@@ -34,14 +34,16 @@ struct TrackPrefsStore: Codable, Equatable, Sendable {
 
     /// The subtitle preference downloaded playback starts with: a series row
     /// (pending or observed) over the last cascade seen. An empty member of
-    /// the row means no preference at that level, as on the server.
+    /// the row means no preference at that level, as on the server. With no
+    /// cascade seen, the forced-subtitle setting isn't known, so it's off.
     func subtitlePrefs(forKey key: String) -> EffectiveSubtitlePrefs? {
         let inherited = effectiveSubtitle[key]
         guard case .some(.some(let row)) = subtitle.current(key) else { return inherited }
         return EffectiveSubtitlePrefs(
             language: row.subtitleLanguage.isEmpty ? inherited?.language : row.subtitleLanguage,
+            fallbackLanguage: inherited?.fallbackLanguage,
             mode: row.subtitleMode.isEmpty ? inherited?.mode : row.subtitleMode,
-            showForced: row.showForcedSubtitles ?? inherited?.showForced,
+            showForced: row.showForcedSubtitles ?? (inherited == nil ? false : inherited?.showForced),
             signature: row.trackSignature
         )
     }
@@ -99,6 +101,8 @@ struct TrackPrefsStore: Codable, Equatable, Sendable {
 
 struct EffectiveSubtitlePrefs: Codable, Equatable, Sendable {
     var language: String?
+    /// Absent from stores written before the setting existed.
+    var fallbackLanguage: String? = nil
     var mode: String?
     var showForced: Bool?
     var signature: SubtitleTrackSignature?
@@ -106,7 +110,8 @@ struct EffectiveSubtitlePrefs: Codable, Equatable, Sendable {
 
 extension EffectiveSubtitlePrefs {
     init(_ detail: WatchDetail) {
-        self.init(language: detail.effectiveSubtitleLanguage, mode: detail.effectiveSubtitleMode,
+        self.init(language: detail.effectiveSubtitleLanguage,
+                  fallbackLanguage: detail.effectiveSubtitleFallbackLanguage, mode: detail.effectiveSubtitleMode,
                   showForced: detail.effectiveShowForcedSubtitles, signature: detail.effectiveSubtitleTrackSignature)
     }
 }
@@ -421,21 +426,28 @@ enum OfflineTrackPrefs {
     /// index is the source's, so it sends -1 and the track's signature, as
     /// streaming does: the codec and source tell a sidecar SRT from an
     /// embedded ASS track in the same language. Nil for a track with neither
-    /// a language nor a title: the series row would turn on whichever track
-    /// ranks first.
-    static func subtitleRequest(track: PlayerTrack) -> SubtitlePrefRequest? {
+    /// a language nor a title: other episodes could match a different track
+    /// by codec alone. A sidecar `extractedFromSource` for a prepared download
+    /// is saved as the embedded track it is in every other file, untitled
+    /// under its codec as the server names one.
+    static func subtitleRequest(track: PlayerTrack, extractedFromSource: Bool = false) -> SubtitlePrefRequest? {
         let language = track.normalizedLanguageCode
-        let label = track.normalizedTitle
+        var label = track.normalizedTitle
         guard language != nil || label != nil else { return nil }
+        var codec = track.codec
+        if extractedFromSource {
+            codec = codec.map(ApplePlaybackV3Capabilities.normalizedSubtitleCodec)
+            if SubtitleAutoResolver.namesOnlyFormat(label, codec: codec, external: true) { label = codec?.uppercased() }
+        }
         return SubtitlePrefRequest(
             subtitleLanguage: language ?? "",
             subtitleTrackIndex: -1,
             externalSubtitlePath: "",
             subtitleMode: SubtitleMode.always.rawValue,
             trackSignature: SubtitleTrackSignature(
-                source: track.isExternal ? "external" : "embedded",
+                source: track.isExternal && !extractedFromSource ? "external" : "embedded",
                 language: language,
-                codec: track.codec,
+                codec: codec,
                 label: label,
                 forced: track.isForced,
                 hearingImpaired: track.isHearingImpaired

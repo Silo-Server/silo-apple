@@ -2,9 +2,9 @@
 //  metadata language — through the canonical settings API at `scope=profile`.
 //
 //  Writes go to the canonical rows so a value authored here reads back
-//  identically on web and Android. (The onboarding tour still writes its
-//  choices through `PATCH /api/v2/profiles/{id}`, which the server mirrors
-//  into these rows.)
+//  identically on web and Android. (The onboarding tour, and Always on saved
+//  together with a subtitle language, go through `PATCH /api/v2/profiles/{id}`,
+//  which the server mirrors into these rows.)
 //
 //  Reads go through the same batched effective endpoint every other surface
 //  uses, so a value overridden at a library, series or device scope is reported
@@ -30,6 +30,8 @@ protocol ProfileSettingsTransport: AnyObject, Sendable {
         profileId: String?,
         requestIdentity: HTTPRequestIdentity?
     ) async throws
+    /// Stores the subtitle language and the Always on mode together, or neither.
+    func putAlwaysOnSubtitles(language: String, profileId: String?, requestIdentity: HTTPRequestIdentity?) async throws
     func deleteDeviceValue(
         key: SettingKey,
         profileId: String?,
@@ -45,6 +47,10 @@ extension ProfileSettingsTransport {
         requestIdentity: HTTPRequestIdentity?
     ) async throws {
         try await putValue(key: key, value: value, profileId: profileId)
+    }
+
+    func putAlwaysOnSubtitles(language: String, profileId: String?, requestIdentity: HTTPRequestIdentity?) async throws {
+        throw SettingsAPIError.serverUpgradeRequired
     }
 
     func deleteDeviceValue(
@@ -88,6 +94,19 @@ final class SiloProfileSettingsTransport: ProfileSettingsTransport {
         )
     }
 
+    /// Through the profile, whose update is one transaction on every server;
+    /// the settings batch is too new to rely on.
+    func putAlwaysOnSubtitles(language: String, profileId: String?, requestIdentity: HTTPRequestIdentity?) async throws {
+        // The sign-in checked here is the one the request is sent with, so a
+        // switch in between can't redirect it to a profile with the same id.
+        guard let requestIdentity, let profileId, let auth = await api.captureOrdinaryRequestAuth(),
+              APIv2Client.requestIdentity(auth, profile: profileId) == requestIdentity else {
+            throw SettingsAPIError.ownerChanged
+        }
+        let body = UpdateProfileBody(subtitleLanguage: language, subtitleMode: SubtitleMode.always.rawValue)
+        _ = try await api.apiV2Client.updateProfile(id: profileId, patch: body.asAPIv2Patch, auth: auth)
+    }
+
     func deleteDeviceValue(
         key: SettingKey,
         profileId: String?,
@@ -114,11 +133,14 @@ final class SiloProfileSettingsTransport: ProfileSettingsTransport {
 /// installs rather than hypothetical.
 enum ProfileSettingKeys {
     static let subtitleLanguage: SettingKey = .playbackSubtitleLanguage
+    static let subtitleFallbackLanguage: SettingKey = .playbackSubtitleFallbackLanguage
     static let subtitleMode: SettingKey = .playbackSubtitleMode
     static let showForcedSubtitles: SettingKey = .playbackShowForcedSubtitles
     static let metadataLanguage: SettingKey = .catalogMetadataLanguage
 
     /// The keys a settings screen reads in one batch, in a stable order.
+    /// `subtitleFallbackLanguage` is read on its own: an older server doesn't
+    /// define it, and one unknown key would refuse the whole batch.
     static let all: [SettingKey] = [
         subtitleLanguage,
         subtitleMode,
@@ -134,6 +156,10 @@ enum ProfileSettingKeys {
 /// carried in here, so nothing downstream has to know about it.
 struct ProfilePreferences: Equatable, Sendable {
     var subtitleLanguage: String?
+    var subtitleFallbackLanguage: String? = nil
+    /// Whether the server defines `subtitleFallbackLanguage`. Nil when its
+    /// own read failed, so nothing is known about it.
+    var offersSubtitleFallbackLanguage: Bool? = false
     var subtitleMode: String
     var showForcedSubtitles: Bool
     var metadataLanguage: String?
@@ -214,14 +240,22 @@ final class ProfileSettingsWriter: Sendable {
     /// `profile_series` is not something editing this screen can change.
     func load() async throws -> (preferences: ProfilePreferences, byKey: [SettingKey: EffectiveSettingValue]) {
         let response = try await transport.effectiveValues(keys: ProfileSettingKeys.all)
-        let byKey = response.byKey
+        var byKey = response.byKey
         var preferences = ProfilePreferences.contractDefaults
+        if ProfileSettingKeys.subtitleFallbackLanguage.isServed(atRevision: response.revision) {
+            // Its failure must not cost the settings already read.
+            let fallback = try? await transport.effectiveValues(keys: [ProfileSettingKeys.subtitleFallbackLanguage])
+            byKey.merge(fallback?.byKey ?? [:]) { current, _ in current }
+            preferences.offersSubtitleFallbackLanguage = fallback == nil ? nil : true
+        }
 
         // Each falls back to the contract default only when the server sent no
         // row at all — a server whose contract predates the key. A row with
         // source "default" still carries the typed value, so an explicitly
         // stored false is never confused with an absent one.
         preferences.subtitleLanguage = byKey[ProfileSettingKeys.subtitleLanguage]?
+            .value.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+        preferences.subtitleFallbackLanguage = byKey[ProfileSettingKeys.subtitleFallbackLanguage]?
             .value.stringValue.flatMap { $0.isEmpty ? nil : $0 }
         preferences.subtitleMode = byKey[ProfileSettingKeys.subtitleMode]?.value.stringValue
             ?? ProfilePreferences.contractDefaults.subtitleMode
@@ -299,6 +333,22 @@ final class ProfileSettingsWriter: Sendable {
                 throw failure
             }
             guard await isLatest() else { throw Superseded() }
+        }
+    }
+
+    /// Stores `language` and Always on together. Sent once: the caller changes
+    /// nothing on a failure, so there is no value to hold for a retry.
+    func writeAlwaysOnSubtitles(
+        language: String,
+        profileId: String?,
+        requestIdentity: HTTPRequestIdentity?
+    ) async throws {
+        do {
+            try await transport.putAlwaysOnSubtitles(
+                language: language, profileId: profileId, requestIdentity: requestIdentity
+            )
+        } catch {
+            throw SettingsAPIError.from(error, key: ProfileSettingKeys.subtitleMode.rawValue, scope: .profile)
         }
     }
 

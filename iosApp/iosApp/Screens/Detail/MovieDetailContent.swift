@@ -368,6 +368,7 @@ struct MovieDetailContent<BelowOverview: View>: View {
             selectedSubtitleTrackIndex: selectedSubtitleTrackIndex,
             previewsAutoSubtitle: !subtitleOverrideCleared && detail.hasWatchDetailSubtitlePolicy == true,
             subtitleLanguage: detail.effectiveSubtitleLanguage,
+            subtitleFallbackLanguage: detail.effectiveSubtitleFallbackLanguage,
             subtitleMode: detail.effectiveSubtitleMode,
             subtitleSignature: detail.effectiveSubtitleTrackSignature,
             showForcedSubtitles: detail.showsForcedSubtitles,

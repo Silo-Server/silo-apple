@@ -59,6 +59,7 @@ final class LibraryScopedVersionsTests: XCTestCase {
         XCTAssertEqual(enriched.airTimezone, detail.airTimezone)
         XCTAssertEqual(enriched.folderPaths, detail.folderPaths)
         XCTAssertEqual(enriched.lockedFields, detail.lockedFields)
+        XCTAssertEqual(enriched.effectiveSubtitleFallbackLanguage, "en")
     }
 
     private func version(_ fileId: Int, name: String) throws -> FileVersion {
@@ -73,7 +74,7 @@ final class LibraryScopedVersionsTests: XCTestCase {
 
     private func watch(versions: [FileVersion]) throws -> WatchDetail {
         var watch = try WatchDetail(v2: HTTPClient.makeJSONDecoder().decode(APIv2CatalogRead.WatchDetail.self, from: Data(
-            #"{"content_id":"movie:scoped","type":"movie","title":"Scoped","subtitles":[],"versions":[]}"#.utf8)))
+            #"{"content_id":"movie:scoped","type":"movie","title":"Scoped","subtitles":[],"versions":[],"effective_subtitle_fallback_language":"en"}"#.utf8)))
         watch.versions = versions
         return watch
     }

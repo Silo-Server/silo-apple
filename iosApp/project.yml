@@ -378,6 +378,8 @@ targets:
         buildPhase: none
       - path: Tests/Fixtures/PlaybackV3/SOURCE
         buildPhase: none
+      - path: Tests/Fixtures/SubtitleSelection/SOURCE
+        buildPhase: none
       - path: Tests/Fixtures/BufferingQuality/SOURCE
         buildPhase: none
       - path: Tests/Fixtures/APIv2/SOURCE
@@ -485,6 +487,8 @@ targets:
       - path: Tests/Fixtures/SettingsContract/SOURCE
         buildPhase: none
       - path: Tests/Fixtures/PlaybackV3/SOURCE
+        buildPhase: none
+      - path: Tests/Fixtures/SubtitleSelection/SOURCE
         buildPhase: none
       - path: Tests/Fixtures/BufferingQuality/SOURCE
         buildPhase: none

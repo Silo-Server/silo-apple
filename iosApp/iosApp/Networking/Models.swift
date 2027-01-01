@@ -836,6 +836,7 @@ struct ItemDetail: Codable {
     /// "user picked a track" marker for selector seeding. The language comes
     /// only from the watch detail, which also sets the flag.
     var effectiveSubtitleLanguage: String? = nil
+    var effectiveSubtitleFallbackLanguage: String? = nil
     /// Optional so payloads cached or written without it still decode.
     var hasWatchDetailSubtitlePolicy: Bool? = nil
     let effectiveSubtitleMode: String?
@@ -1645,6 +1646,9 @@ struct WatchDetail {
     /// in a pick the server has not stored yet
     /// (`TrackSelectionPersistence.Settlement`).
     var effectiveSubtitleLanguage: String?
+    /// Tried when the file has nothing in `effectiveSubtitleLanguage`, or
+    /// only forced tracks. Nil from servers that predate it.
+    var effectiveSubtitleFallbackLanguage: String? = nil
     var effectiveSubtitleMode: String?
     let effectiveShowForcedSubtitles: Bool?
     var effectiveSubtitleTrackSignature: SubtitleTrackSignature?

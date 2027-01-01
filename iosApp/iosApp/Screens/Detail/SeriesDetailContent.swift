@@ -549,6 +549,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
             selectedSubtitleTrackIndex: selectedNextUpSubtitleTrackIndex,
             previewsAutoSubtitle: nextUpWatchDetail != nil && !nextUpSubtitleOverrideCleared,
             subtitleLanguage: nextUpWatchDetail?.effectiveSubtitleLanguage,
+            subtitleFallbackLanguage: nextUpWatchDetail?.effectiveSubtitleFallbackLanguage,
             subtitleMode: nextUpWatchDetail?.effectiveSubtitleMode,
             subtitleSignature: nextUpWatchDetail?.effectiveSubtitleTrackSignature,
             showForcedSubtitles: nextUpWatchDetail?.showsForcedSubtitles ?? true,

@@ -6167,7 +6167,9 @@ class PlayerViewModel {
         streamLocalRoute = nil
         streamOwner = nil
         abandonedLoadPlayIntent = nil
-        let preferredSubtitles = subtitleOrderingLanguage.map { [$0] } ?? []
+        // The engine picks a track in this language itself, so `und` must not
+        // reach it as one.
+        let preferredSubtitles = TrackSelectionPersistence.taggedLanguage(subtitleOrderingLanguage).map { [$0] } ?? []
         let preferredAudio = AetherInitialAudioPreference.languages(
             for: prepared, profileLanguage: settings.audioLanguage
         )
@@ -11183,7 +11185,10 @@ class PlayerViewModel {
             guard let key = offline.trackPrefKey else { return }
             let request: SubtitlePrefRequest
             if let track {
-                guard let pick = OfflineTrackPrefs.subtitleRequest(track: track) else { return }
+                let sidecar = track.isExternal ? knownExternalSubtitles.first { $0.index == track.srcId } : nil
+                guard let pick = OfflineTrackPrefs.subtitleRequest(
+                    track: track, extractedFromSource: sidecar?.source == "embedded"
+                ) else { return }
                 request = pick
             } else {
                 request = TrackSelectionPersistence.subtitleOffRequest()
@@ -13398,6 +13403,12 @@ class PlayerViewModel {
                 fontRequest: descriptor.fontBundleUrl.map(makeSubtitleFontRequest)
             )
         }
+        // A download's embedded tracks arrive before its sidecars, so the
+        // fallback language may have won over a preferred track among these.
+        if offlinePlaybackContext != nil, let prefs = prefsForCurrentItem,
+           SubtitleAutoResolver.usableFallbackLanguage(prefs.fallbackLanguage, preferred: prefs.preferredLanguage) != nil {
+            prefsResolvedForCurrentItem = false
+        }
         adoptAetherInventory()
     }
 
@@ -13949,6 +13960,7 @@ class PlayerViewModel {
             )
         let pick = SubtitleAutoResolver.resolve(.init(
             preferredLanguage: prefs.preferredLanguage,
+            fallbackLanguage: prefs.fallbackLanguage,
             additionalPreferredLanguages: prefs.additionalPreferredLanguages,
             mode: prefs.mode,
             showForced: prefs.showForced,
@@ -14067,6 +14079,7 @@ class PlayerViewModel {
         }
         return PrefsSnapshot(
             preferredLanguage: system.preferredLanguages.first,
+            fallbackLanguage: nil,
             additionalPreferredLanguages: Array(system.preferredLanguages.dropFirst()),
             mode: mode,
             showForced: showForced,
@@ -14080,6 +14093,8 @@ class PlayerViewModel {
     private func serverSubtitlePrefsSnapshot(_ watchDetail: WatchDetail) -> PrefsSnapshot {
         PrefsSnapshot(
             preferredLanguage: watchDetail.effectiveSubtitleLanguage,
+            fallbackLanguage: settings.subtitleMatchesSystemAppearance
+                ? nil : watchDetail.effectiveSubtitleFallbackLanguage,
             additionalPreferredLanguages: [],
             mode: SubtitleMode(rawValue: watchDetail.effectiveSubtitleMode ?? ""),
             showForced: watchDetail.showsForcedSubtitles,
@@ -14091,7 +14106,7 @@ class PlayerViewModel {
     }
 
     /// Apply a resolver verdict. `noChange` is the "leave the player
-    /// alone" case (no preference points anywhere); `disable` and
+    /// alone" case (no track in the preferred language); `disable` and
     /// `select` actually mutate state.
     private func applyAutoSubtitle(_ pick: SubtitleAutoSelection) {
         if pick != .noChange {

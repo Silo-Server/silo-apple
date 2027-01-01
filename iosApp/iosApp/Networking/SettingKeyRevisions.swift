@@ -81,6 +81,8 @@ extension SettingKey {
             return 38
         case .tvLiveBufferSeconds:
             return Self.liveBufferRevision
+        case .playbackSubtitleFallbackLanguage:
+            return 40
         case .catalogMetadataLanguage, .downloadsDefaultQuality, .downloadsKeepWatched,
              .downloadsWifiOnly, .navShowAudiobooks, .playbackAudioLanguage,
              .playbackAutoPlayNext, .playbackAutoPlayNextPreview, .playbackAutoSkipCredits,

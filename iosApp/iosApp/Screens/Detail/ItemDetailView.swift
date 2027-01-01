@@ -676,7 +676,7 @@ private struct ItemDetailPhoneContent: View {
             if let error = pageError {
                 ErrorView(state: error, onRetry: { Task { await viewModel.loadDetail(contentId: contentId) } })
             } else if let detail = viewModel.detail {
-                content(for: detail)
+                reseedingContent(for: detail)
                     #if os(iOS)
                     .environment(\.detailUsesDuoLandscapeCanvas, isDuoLandscapeCanvas)
                     .environment(\.detailDuoRemoteControl, isDuoLandscapeCanvas ? remoteControl : nil)
@@ -1075,6 +1075,14 @@ private struct ItemDetailPhoneContent: View {
             isWatched: viewModel.isWatched,
             controller: ratingController
         )
+    }
+
+    private func reseedingContent(for detail: ItemDetail) -> some View {
+        content(for: detail)
+            .onChange(of: detail.effectiveSubtitleFallbackLanguage) {
+                // `/watch` can bring a fallback language the cached detail lacked.
+                seedSubtitleOverrideIfNeeded()
+            }
     }
 
     @ViewBuilder

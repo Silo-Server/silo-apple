@@ -9,8 +9,16 @@ struct TVSubtitleSettingsPane: View {
     let detailFocus: FocusState<TVSettingsDetailFocus?>.Binding
     let presentPicker: (TVSettingsPickerRequest) -> Void
     let presentResetConfirmation: () -> Void
+    /// Behavior comes first and changes on a press, so it ignores this one.
+    var isRepeatedOpeningPress: () -> Bool = { false }
 
     @Environment(\.locale) private var locale
+    /// The last press for Always on didn't lead to it: the viewer closed the
+    /// language list, or the language couldn't be read or saved. The row steps
+    /// through its choices, so when Always on still can't be set, its next press
+    /// goes on to Off, which would otherwise be out of reach.
+    @State private var declinedAlwaysOn = false
+    @State private var isChoosingAlwaysOn = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -32,9 +40,21 @@ struct TVSubtitleSettingsPane: View {
     private var tracksSection: some View {
         TVSettingsSectionHeader(.settingsSubtitlesTvHeaderProfile)
 
+        TVSettingsSegmentedCycleRow(
+            title: .settingsControlBehavior,
+            options: subtitleModeOptions,
+            selection: shownMode
+        ) { mode in
+            guard !isRepeatedOpeningPress() else { return }
+            Task { mode == .always ? await chooseAlwaysOn() : await viewModel.prefs.setSubtitleMode(mode.rawValue) }
+        }
+        .focused(detailFocus, equals: .subtitleBehavior)
+        .disabled(tracksDisabled)
+        .opacity(tracksDisabled ? 0.45 : 1)
+
         pickerRow(
             .settingsControlLanguage,
-            focus: .top,
+            focus: .subtitleLanguage,
             selection: Binding(
                 get: { viewModel.prefs.subtitleLanguage },
                 set: { value in Task { await viewModel.prefs.setSubtitleLanguage(value) } }
@@ -42,19 +62,33 @@ struct TVSubtitleSettingsPane: View {
         ) {
             TVSettingsOptions.subtitleLanguage(viewModel.subtitleLanguageOptions, language: AppLanguage.language(of: locale))
         }
-        .disabled(tracksDisabled)
-        .opacity(tracksDisabled ? 0.45 : 1)
+        .accessibilityHint(viewModel.subtitleLanguageNote.map { Text($0) } ?? Text(verbatim: ""))
+        .disabled(languageDisabled)
+        .opacity(languageDisabled ? 0.45 : 1)
 
-        TVSettingsSegmentedCycleRow(
-            title: .settingsControlBehavior,
-            options: subtitleModeOptions,
-            selection: SubtitleMode(rawValue: viewModel.prefs.subtitleMode) ?? .auto
-        ) { mode in
-            Task { await viewModel.prefs.setSubtitleMode(mode.rawValue) }
+        if let note = viewModel.subtitleLanguageNote {
+            // The row reads it.
+            TVSettingsFooter(note).accessibilityHidden(true)
         }
-        .focused(detailFocus, equals: .subtitleBehavior)
-        .disabled(tracksDisabled)
-        .opacity(tracksDisabled ? 0.45 : 1)
+
+        if viewModel.prefs.offersSubtitleFallbackLanguage {
+            pickerRow(
+                .settingsManifestPlaybackSubtitleFallbackLanguageLabel,
+                focus: .subtitleFallbackLanguage,
+                selection: Binding(
+                    get: { viewModel.prefs.subtitleFallbackLanguage },
+                    set: { value in Task { await viewModel.prefs.setSubtitleFallbackLanguage(value) } }
+                )
+            ) {
+                TVSettingsOptions.subtitleLanguage(
+                    viewModel.subtitleFallbackLanguageOptions,
+                    language: AppLanguage.language(of: locale),
+                    key: .playbackSubtitleFallbackLanguage
+                )
+            }
+            .disabled(fallbackLanguageDisabled)
+            .opacity(fallbackLanguageDisabled ? 0.45 : 1)
+        }
 
         TVSettingsToggleRow(
             title: .settingsControlForced,
@@ -91,6 +125,45 @@ struct TVSubtitleSettingsPane: View {
                 discard: { await viewModel.prefs.discardHeldChanges() }
             )
         }
+    }
+
+    private var shownMode: SubtitleMode { SubtitleMode(rawValue: viewModel.prefs.subtitleMode) ?? .auto }
+
+    private func chooseAlwaysOn() async {
+        // A second press while the first still reads the language, or while the
+        // chosen one is being saved, is the same.
+        guard !isChoosingAlwaysOn, !viewModel.prefs.isSavingAlwaysOn else { return }
+        isChoosingAlwaysOn = true
+        defer { isChoosingAlwaysOn = false }
+
+        let declined = declinedAlwaysOn
+        declinedAlwaysOn = false
+        let asks = await viewModel.prefs.chooseSubtitleMode(.always)
+        // The viewer may have moved on while the language was read.
+        guard shownMode == .auto, !viewModel.prefs.isSavingAlwaysOn,
+              detailFocus.wrappedValue == .subtitleBehavior else { return }
+        guard !declined else {
+            await viewModel.prefs.setSubtitleMode(SubtitleMode.off.rawValue)
+            return
+        }
+        declinedAlwaysOn = true
+        guard asks else { return }
+        presentPicker(TVSettingsPickerRequest(
+            title: .settingsSubtitlesChooseLanguageTitle,
+            options: viewModel.subtitleLanguageOptions.map { .init(id: $0.code, label: .verbatim($0.label)) },
+            selection: Binding(get: { "" }, set: { code in
+                declinedAlwaysOn = false
+                Task { await viewModel.prefs.setAlwaysOn(language: code) }
+            })
+        ))
+    }
+
+    private var languageDisabled: Bool {
+        tracksDisabled || !viewModel.prefs.usesSubtitleLanguage
+    }
+
+    private var fallbackLanguageDisabled: Bool {
+        tracksDisabled || !viewModel.prefs.usesSubtitleFallbackLanguage
     }
 
     private var tracksDisabled: Bool {

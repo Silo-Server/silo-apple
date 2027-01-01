@@ -430,6 +430,15 @@ final class CatalogV2Tests: XCTestCase {
         XCTAssertEqual(detail.userData?.lastFileId, 41)
     }
 
+    func testReadProjectionPreservesTheFallbackSubtitleLanguage() throws {
+        // The title page seeds a saved subtitle before the watch detail lands.
+        var body = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(detailJSON.utf8)) as? [String: Any])
+        body["effective_subtitle_fallback_language"] = "en"
+        let wire = try HTTPClient.makeJSONDecoder().decode(
+            APIv2CatalogRead.CatalogItemDetail.self, from: JSONSerialization.data(withJSONObject: body))
+        XCTAssertEqual(try ItemDetail(catalog: wire).effectiveSubtitleFallbackLanguage, "en")
+    }
+
     func testReadProjectionPreservesPlaybackVariantsAndStringFileIDs() throws {
         var body = try XCTUnwrap(
             JSONSerialization.jsonObject(with: Data(playableDetail().utf8)) as? [String: Any]

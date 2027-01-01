@@ -767,7 +767,6 @@ struct TheatreGlassPickerRow: View {
     }
 }
 
-#if !os(macOS)
 struct TheatreGlassChoiceList: View {
     let title: LocalizedStringResource
     let options: [SettingsChoice]
@@ -812,7 +811,6 @@ struct TheatreGlassChoiceList: View {
         .siloToolbarColorSchemeDark()
     }
 }
-#endif
 
 // MARK: - Pinned Live Subtitle Preview Card
 

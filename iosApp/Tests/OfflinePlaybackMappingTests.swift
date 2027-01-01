@@ -226,7 +226,7 @@ final class OfflinePlaybackMappingTests: XCTestCase {
             manifest: try manifest(audioTracksJSON: tracks, selectedAudioTrackIndex: 0),
             mediaURL: URL(fileURLWithPath: "/tmp/media.mkv"),
             subtitleURLs: [],
-            subtitlePrefs: EffectiveSubtitlePrefs(language: "en", mode: "always", showForced: false, signature: signature),
+            subtitlePrefs: EffectiveSubtitlePrefs(language: "en", fallbackLanguage: "fr", mode: "always", showForced: false, signature: signature),
             audioPref: AudioPrefRequest(audioTrackIndex: 1, audioLanguage: "ja", trackSignature: nil),
             resumePosition: nil
         )
@@ -235,9 +235,24 @@ final class OfflinePlaybackMappingTests: XCTestCase {
         // The player's subtitle resolver reads these as it does a streamed
         // item's `effective_subtitle_*`.
         XCTAssertEqual(playback.watchDetail.effectiveSubtitleLanguage, "en")
+        XCTAssertEqual(playback.watchDetail.effectiveSubtitleFallbackLanguage, "fr")
         XCTAssertEqual(playback.watchDetail.effectiveSubtitleMode, "always")
         XCTAssertEqual(playback.watchDetail.effectiveShowForcedSubtitles, false)
         XCTAssertEqual(playback.watchDetail.effectiveSubtitleTrackSignature, signature)
+    }
+
+    /// A title never streamed on this device has no known subtitle settings,
+    /// so nothing starts, not even a forced track.
+    func testDownloadWithoutKnownSubtitleSettingsStartsNoSubtitles() throws {
+        let detail = prepared(try manifest()).watchDetail
+        let forced = PlayerTrack(trackId: 1, kind: .sub, title: nil, lang: "ko", codec: "srt", audioChannelCount: nil,
+                                 bitrate: nil, isDefault: true, isForced: true, isHearingImpaired: false,
+                                 isExternal: false, isSelected: false, ffIndex: 1, srcId: nil)
+        XCTAssertEqual(SubtitleAutoResolver.resolve(.init(
+            preferredLanguage: detail.effectiveSubtitleLanguage,
+            mode: SubtitleMode(rawValue: detail.effectiveSubtitleMode ?? ""), showForced: detail.showsForcedSubtitles,
+            trackSignature: detail.effectiveSubtitleTrackSignature, availableSubtitles: [forced], currentAudioLanguage: "ko"
+        )), .disable)
     }
 
     func testDownloadWithoutAnAudioListStartsFromTheSeriesLanguage() throws {

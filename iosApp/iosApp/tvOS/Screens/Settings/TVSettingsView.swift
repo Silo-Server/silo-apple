@@ -19,12 +19,14 @@ struct TVSettingsView: View {
     @State private var selectedCategory: TVSettingsCategory = .general
     @State private var subtitlePreviewRange: SubtitleDynamicRange = .sdr
     @State private var modal: Modal?
-    /// Set when closing a modal removes the row that opened it.
+    /// Set when the row that opened a modal is gone or disabled as it closes.
     @State private var focusAfterModal: TVSettingsDetailFocus?
     @State private var preferredFocusOwner: FocusOwner = .rail
     @State private var preferredRailFocus: RailItem = .category(.general)
     @State private var preferredDetailFocus: TVSettingsDetailFocus = .generalProfileLaunch
     @State private var hasEntered = false
+    /// When Select last opened a pane.
+    @State private var paneOpenedAt: ContinuousClock.Instant?
     @FocusState private var railFocus: RailItem?
     @FocusState private var detailFocus: TVSettingsDetailFocus?
     @Environment(\.resetFocus) private var resetFocus
@@ -86,6 +88,8 @@ struct TVSettingsView: View {
                 syncSubtitlePreviewRange(for: focus)
             }
         }
+        .onChange(of: viewModel.prefs.usesSubtitleLanguage) { leaveDisabledSubtitleRow() }
+        .onChange(of: viewModel.prefs.usesSubtitleFallbackLanguage) { leaveDisabledSubtitleRow() }
         .onChange(of: WatchPartySession.shared.isEngaged) { _, engaged in
             // The party ended while the question was open.
             if !engaged, case .leaveWatchParty = modal { closeModal() }
@@ -177,6 +181,25 @@ struct TVSettingsView: View {
         focusAfterModal = .playbackAdvanced
         closeModal()
         Task { await viewModel.resetPlaybackDeviceSettings() }
+    }
+
+    /// A refused choice can disable the language or fallback row again while it
+    /// has focus or its list is open.
+    private func leaveDisabledSubtitleRow() {
+        let prefs = viewModel.prefs
+        let isDisabled = switch preferredDetailFocus {
+        case .subtitleLanguage: !prefs.usesSubtitleLanguage
+        case .subtitleFallbackLanguage: !prefs.usesSubtitleFallbackLanguage
+        default: false
+        }
+        guard isDisabled else { return }
+        let target: TVSettingsDetailFocus = prefs.usesSubtitleLanguage ? .subtitleLanguage : .subtitleBehavior
+        preferredDetailFocus = target
+        if modal != nil {
+            focusAfterModal = target
+        } else if preferredFocusOwner == .detail {
+            detailFocus = target
+        }
     }
 
     private func syncSubtitlePreviewRange(for focus: TVSettingsDetailFocus) {
@@ -369,11 +392,18 @@ struct TVSettingsView: View {
     // MARK: - Focus & Modal Transitions
 
     private func enterDetailPane(for category: TVSettingsCategory) {
+        paneOpenedAt = .now
         selectedCategory = category
         preferredFocusOwner = .detail
         let initialFocus = initialDetailFocus(for: category)
         preferredDetailFocus = initialFocus
         detailFocus = initialFocus
+    }
+
+    /// Whether a press is the second of a quick double press that opened the
+    /// pane. It lands on the first row, which must not act on it.
+    private func isRepeatedOpeningPress() -> Bool {
+        paneOpenedAt.map { $0.duration(to: .now) < .milliseconds(600) } ?? false
     }
 
     /// Always returns an enabled focusable row for every category.
@@ -389,7 +419,7 @@ struct TVSettingsView: View {
             if viewModel.prefs.serverUpgradeRequired || viewModel.subtitleMatchesSystemAppearance {
                 return .subtitleUseDeviceSettings
             }
-            return .top
+            return .subtitleBehavior
         case .supportAbout:
             if diagnosticsModel.shouldShowSettings {
                 if diagnosticsModel.canManageDiagnostics {
@@ -466,7 +496,8 @@ struct TVSettingsView: View {
                             previewRange: $subtitlePreviewRange,
                             detailFocus: $detailFocus,
                             presentPicker: presentPicker,
-                            presentResetConfirmation: { modal = .subtitleReset }
+                            presentResetConfirmation: { modal = .subtitleReset },
+                            isRepeatedOpeningPress: isRepeatedOpeningPress
                         )
                     }
                     .equatable()
@@ -621,8 +652,6 @@ struct TVSettingsView: View {
             switch selectedCategory {
             case .playback:
                 return AppLanguage.string(.settingsPlaybackVideoQualityCaption, locale: locale)
-            case .subtitles:
-                return AppLanguage.string(.settingsSubtitlesLanguageFooter, locale: locale)
             case .accountServer:
                 return AppLanguage.string(.settingsCategoryAccountServerSubtitle, locale: locale)
             default:
@@ -694,7 +723,9 @@ struct TVSettingsView: View {
             return AppLanguage.string(.settingsPlaybackAdvancedSubtitle, locale: locale)
         case .playbackResetForDevice:
             return AppLanguage.string(.settingsPlaybackResetForDeviceCaption, locale: locale)
-        case .subtitleBehavior, .subtitleForced:
+        case .subtitleFallbackLanguage:
+            return AppLanguage.string(.settingsManifestPlaybackSubtitleFallbackLanguageDescription, locale: locale)
+        case .subtitleBehavior, .subtitleLanguage, .subtitleForced:
             return AppLanguage.string(.settingsSubtitlesLanguageFooter, locale: locale)
         case .subtitleUseDeviceSettings:
             return AppLanguage.string(.settingsSubtitlesFollowsSystemAppearanceAppleTv, locale: locale)
@@ -774,6 +805,8 @@ enum TVSettingsDetailFocus: Hashable {
     case playbackAdvanced
     case playbackResetForDevice
     case subtitleBehavior
+    case subtitleLanguage
+    case subtitleFallbackLanguage
     case subtitleForced
     case subtitleUseDeviceSettings
     case subtitleFontSize
