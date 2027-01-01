@@ -9,6 +9,7 @@ struct TVSubtitleSettingsPane: View {
     let detailFocus: FocusState<TVSettingsDetailFocus?>.Binding
     let presentPicker: (TVSettingsPickerRequest) -> Void
     let presentResetConfirmation: () -> Void
+    var previewStyle: (SubtitleAppearance?) -> Void = { _ in }
 
     @Environment(\.locale) private var locale
     @State private var isChoosingAlwaysOn = false
@@ -260,7 +261,8 @@ struct TVSubtitleSettingsPane: View {
                 options: SubtitlePositionPreset.allCases.map {
                     TVSegmentedOption(id: $0, label: $0.labelResource)
                 },
-                selection: viewModel.subtitleAppearance.position
+                selection: viewModel.subtitleAppearance.position,
+                onPreview: { preview(.subtitlePosition, id: $0) }
             ) { position in
                 var next = viewModel.subtitleAppearance
                 next.position = position
@@ -344,9 +346,35 @@ struct TVSubtitleSettingsPane: View {
                 selection: selection,
                 subtitlePreviewAppearance: focus == .subtitleFontFamily ? viewModel.subtitleAppearance : nil
             ),
+            onPreview: { preview(focus, id: $0) },
             presentPicker: presentPicker
         )
         .focused(detailFocus, equals: focus)
+    }
+
+    // A held choice updates only the docked sample. Release commits once.
+    private func preview(_ focus: TVSettingsDetailFocus, id: String?) {
+        guard let id else { previewStyle(nil); return }
+        var style = viewModel.subtitleAppearance
+        switch focus {
+        case .subtitleFontSize:
+            guard let size = SubtitleFontSizePreset(rawValue: id) else { return }
+            style.fontSize = size
+        case .subtitleFontFamily:
+            guard let family = SubtitleFontFamilyPreset(rawValue: id) else { return }
+            style.fontFamily = family
+        case .subtitleBackgroundStyle:
+            guard let background = SubtitleBackgroundStylePreset(rawValue: id) else { return }
+            style.backgroundStyle = background
+            if background == .box && style.backgroundOpacity == 0 {
+                style.backgroundOpacity = SubtitleAppearance.default.backgroundOpacity
+            }
+        case .subtitlePosition:
+            guard let position = SubtitlePositionPreset(rawValue: id) else { return }
+            style.position = position
+        default: return
+        }
+        previewStyle(style)
     }
 
     private var backgroundStyleBinding: Binding<String> {

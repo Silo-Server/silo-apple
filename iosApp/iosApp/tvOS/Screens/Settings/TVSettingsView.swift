@@ -17,6 +17,7 @@ struct TVSettingsView: View {
     @State private var diagnosticsModel = DiagnosticsViewModel()
     @State private var launchPreferences = ProfileLaunchPreferences.shared
     @State private var selectedCategory: TVSettingsCategory = .general
+    @State private var heldSubtitleStyle: SubtitleAppearance?
     @State private var subtitlePreviewRange: SubtitleDynamicRange = .sdr
     @State private var modal: Modal?
     /// Set when the row that opened a modal is gone or disabled as it closes.
@@ -253,8 +254,7 @@ struct TVSettingsView: View {
     private var adjustingValue: Bool {
         guard preferredFocusOwner == .detail else { return false }
         switch detailFocus {
-        case .supportDiagnosticsDestination, .supportDiagnosticsConsent,
-             .generalProfileLaunch, .generalAppLanguage, .generalMetadataLanguage,
+        case .generalProfileLaunch, .generalMetadataLanguage,
              .appearancePosterSize, .appearanceThemeMusic,
              .playbackMaxBitrate, .playbackBufferingQualityMode, .playbackLiveBuffer,
              .channelLogoHDRBrightness, .playbackAudioLanguage, .playbackNextEpisode,
@@ -512,7 +512,8 @@ struct TVSettingsView: View {
                             previewRange: $subtitlePreviewRange,
                             detailFocus: $detailFocus,
                             presentPicker: presentPicker,
-                            presentResetConfirmation: { modal = .subtitleReset }
+                            presentResetConfirmation: { modal = .subtitleReset },
+                            previewStyle: { heldSubtitleStyle = $0 }
                         )
                     }
                     .equatable()
@@ -524,7 +525,7 @@ struct TVSettingsView: View {
                 .frame(maxWidth: .infinity, alignment: .topLeading)
 
                 TVDockedSubtitlePreviewCard(
-                    appearance: viewModel.effectiveSubtitleAppearance,
+                    appearance: heldSubtitleStyle ?? viewModel.effectiveSubtitleAppearance,
                     offersBrightness: viewModel.offersSubtitleBrightness,
                     brightnessPercent: viewModel.effectiveSubtitleBrightness(for: subtitlePreviewRange),
                     previewRange: subtitlePreviewRange,

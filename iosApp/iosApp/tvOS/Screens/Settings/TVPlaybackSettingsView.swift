@@ -420,29 +420,39 @@ struct TVPlaybackSettingsPane: View {
         }
     }
 
+    private var effectiveLiveBuffer: Int {
+        if viewModel.usesProfileSetting(.liveBuffer), !viewModel.playerSettings.liveBufferFollowsProfile {
+            return LiveTVFeatureStore.shared.bufferDefaultSeconds ?? 0
+        }
+        return viewModel.playerSettings.liveBufferSeconds
+    }
+
     private func pickerRequest(for kind: PickerKind) -> TVSettingsPickerRequest {
         switch kind {
         case .resolution:
             TVSettingsPickerRequest(
                 title: .settingsControlResolution,
                 options: [TVSettingsOptions.useProfileSetting] + TVSettingsOptions.resolution,
-                selection: selection(.resolution)
+                selection: selection(.resolution),
+                effectiveID: viewModel.playerSettings.preferredQualityResolution
             )
         case .maxBitrate:
             TVSettingsPickerRequest(
                 title: .settingsControlBitrate,
                 options: [TVSettingsOptions.useProfileSetting]
                     + TVSettingsOptions.maxBitrate(viewModel.maxBitrateChoicesKbps),
-                selection: selection(.maxBitrate)
+                selection: selection(.maxBitrate),
+                effectiveID: viewModel.playerSettings.maxBitrateKbps.map(String.init) ?? SettingsViewModel.noBitrateLimitTag
             )
         case .liveBuffer:
             TVSettingsPickerRequest(
                 title: .settingsLiveBufferTitle,
                 options: [TVSettingsOption(id: SettingsViewModel.useProfileSettingTag, label: viewModel.liveBufferInheritedLabel)]
-                    + viewModel.liveBufferChoices.map {
+                    + Set(viewModel.liveBufferChoices + [effectiveLiveBuffer]).sorted().map {
                         TVSettingsOption(id: String($0), label: SettingsViewModel.liveBufferLabel($0))
                     },
-                selection: selection(.liveBuffer)
+                selection: selection(.liveBuffer),
+                effectiveID: String(effectiveLiveBuffer)
             )
         case .audioLanguage:
             TVSettingsPickerRequest(
@@ -451,7 +461,8 @@ struct TVPlaybackSettingsPane: View {
                     viewModel.audioLanguageOptions,
                     language: AppLanguage.language(of: locale)
                 ),
-                selection: selection(.audioLanguage)
+                selection: selection(.audioLanguage),
+                effectiveID: viewModel.audioLanguageChoiceID
             )
         case .stillWatching:
             TVSettingsPickerRequest(

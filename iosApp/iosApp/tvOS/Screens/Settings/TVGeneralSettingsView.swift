@@ -93,19 +93,20 @@ struct TVGeneralSettingsPane: View {
         TVSettingsSectionHeader(.settingsSectionLanguages)
 
         if showsAppLanguage {
-            TVSettingsChoiceRow(
-                request: TVSettingsPickerRequest(
+            TVSettingsPickerRow(
+                title: .settingsControlAppLanguage,
+                value: appLanguage.selectedLabel
+            ) {
+                guard !appLanguage.isBusy else { return }
+                presentPicker(TVSettingsPickerRequest(
                     title: .settingsControlAppLanguage,
                     options: appLanguage.options.map { TVSettingsOption(id: $0.id, label: $0.label) },
                     selection: Binding(
                         get: { appLanguage.currentChoice?.tag ?? "" },
                         set: { id in Task { await appLanguage.select(id.isEmpty ? nil : id) } }
                     )
-                ),
-                value: appLanguage.selectedLabel,
-                busy: appLanguage.isBusy,
-                presentPicker: presentPicker
-            )
+                ))
+            }
             .focused(detailFocus, equals: .generalAppLanguage)
             .disabledWhileBusy(appLanguage.isBusy)
 

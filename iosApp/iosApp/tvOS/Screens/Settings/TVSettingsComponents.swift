@@ -419,7 +419,7 @@ struct TVSettingsChoiceRow: View {
     var value: LocalizedStringResource? = nil
     var isCustom = false
     var segments: [TVSegmentedOption<String>] = []
-    var busy = false
+    var onPreview: ((String?) -> Void)? = nil
     var presentPicker: ((TVSettingsPickerRequest) -> Void)? = nil
 
     @FocusState private var focused: Bool
@@ -427,7 +427,7 @@ struct TVSettingsChoiceRow: View {
     @State private var showingCard = false
     @State private var pendingChoice: String?
 
-    private var current: String { preview ?? request.selection.wrappedValue }
+    private var current: String { preview ?? request.stepID }
 
     private var label: LocalizedStringResource {
         if preview == nil, let value { return value }
@@ -458,8 +458,10 @@ struct TVSettingsChoiceRow: View {
         }
         .buttonStyle(TVSettingsPaneRowStyle())
         .focused($focused)
-        .modifier(TVSettingsAdjustment(focused: focused && !busy, adjust: step, release: commitPreview))
+        .modifier(TVSettingsAdjustment(focused: focused, adjust: step, release: commitPreview))
         .onChange(of: focused) { _, active in if !active { preview = nil } }
+        .onChange(of: preview) { _, id in onPreview?(id) }
+        .onDisappear { if preview != nil { onPreview?(nil) } }
         .accessibilityIdentifier(request.title.key)
         .accessibilityLabel(Text(request.title))
         .accessibilityValue(Text(label))
@@ -474,7 +476,7 @@ struct TVSettingsChoiceRow: View {
     }
 
     private func openCard() {
-        guard !busy, preview == nil else { return }
+        guard preview == nil else { return }
         if let presentPicker {
             presentPicker(request)
         } else {
@@ -482,11 +484,11 @@ struct TVSettingsChoiceRow: View {
         }
     }
 
-    private var atStart: Bool { request.options.first?.id.caseInsensitiveCompare(current) == .orderedSame }
-    private var atEnd: Bool { request.options.last?.id.caseInsensitiveCompare(current) == .orderedSame }
+    private var atStart: Bool { request.stepOptions.first?.id.caseInsensitiveCompare(current) == .orderedSame }
+    private var atEnd: Bool { request.stepOptions.last?.id.caseInsensitiveCompare(current) == .orderedSame }
 
     private func step(increasing: Bool, repeating: Bool) -> Bool {
-        guard !busy, let next = request.options.neighbor(of: current, increasing: increasing) else { return false }
+        guard let next = request.stepOptions.neighbor(of: current, increasing: increasing) else { return false }
         if repeating {
             preview = next
         } else {
@@ -497,7 +499,7 @@ struct TVSettingsChoiceRow: View {
 
     private func commitPreview(cancelled: Bool) {
         defer { preview = nil }
-        guard !cancelled, let preview, !busy, focused, request.options.contains(where: { $0.id == preview }) else { return }
+        guard !cancelled, let preview, focused, request.stepOptions.contains(where: { $0.id == preview }) else { return }
         request.selection.wrappedValue = preview
     }
 
@@ -514,6 +516,7 @@ struct TVSettingsSegmentedRow<ID: RawRepresentable & Hashable>: View where ID.Ra
     var isCustom: Bool = false
     let options: [TVSegmentedOption<ID>]
     let selection: ID
+    var onPreview: ((String?) -> Void)? = nil
     let onSelect: (ID) -> Void
 
     var body: some View {
@@ -530,7 +533,8 @@ struct TVSettingsSegmentedRow<ID: RawRepresentable & Hashable>: View where ID.Ra
                 )
             ),
             isCustom: isCustom,
-            segments: options.map { TVSegmentedOption(id: $0.id.rawValue, label: $0.label) }
+            segments: options.map { TVSegmentedOption(id: $0.id.rawValue, label: $0.label) },
+            onPreview: onPreview
         )
     }
 }
@@ -669,8 +673,10 @@ struct TVSettingsSwatchRow: View {
     // Keep a synced custom color reachable while trying the presets.
     @State private var customHex: String?
 
+    private var normalizedHex: String { selectedHex.lowercased() }
+
     private var choices: [TVSettingsOption] {
-        TVSettingsOptions.colorOptions(colors, including: customHex ?? selectedHex)
+        TVSettingsOptions.colorOptions(colors, including: customHex ?? normalizedHex)
     }
 
     var body: some View {
@@ -688,7 +694,7 @@ struct TVSettingsSwatchRow: View {
                 return true
             }))
             .onChange(of: focused) { _, active in
-                customHex = active && !colors.contains(where: { $0.hex == selectedHex }) ? selectedHex : nil
+                customHex = active && !colors.contains(where: { $0.hex == normalizedHex }) ? normalizedHex : nil
             }
     }
 
@@ -699,10 +705,10 @@ struct TVSettingsSwatchRow: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
             Spacer(minLength: 8)
-            TVSettingsArrows(focused: focused, atStart: choices.first?.id == selectedHex, atEnd: choices.last?.id == selectedHex) {
+            TVSettingsArrows(focused: focused, atStart: choices.first?.id == normalizedHex, atEnd: choices.last?.id == normalizedHex) {
                 HStack(spacing: 9) {
                     ForEach(choices) { color in
-                        let selected = color.id == selectedHex
+                        let selected = color.id == normalizedHex
                         Circle()
                             .fill(Color(hex: color.id))
                             .frame(width: 22, height: 22)

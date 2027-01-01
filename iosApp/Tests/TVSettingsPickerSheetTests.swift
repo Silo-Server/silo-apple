@@ -17,6 +17,29 @@ final class TVSettingsPickerSheetTests: XCTestCase {
         XCTAssertEqual(options.neighbor(of: "unknown", increasing: false), "pt-BR")
     }
 
+    func testInheritedPlaybackStepsFromDisplayedValueAndKeepsInheritanceInCard() {
+        let profile = TVSettingsOptions.useProfileSetting
+        let bitrate = TVSettingsPickerRequest(
+            title: .settingsControlBitrate,
+            options: [profile] + TVSettingsOptions.maxBitrate([40_000, 20_000, 15_000]),
+            selection: .constant(profile.id),
+            effectiveID: "20000"
+        )
+        XCTAssertEqual(bitrate.stepOptions.neighbor(of: bitrate.stepID, increasing: true), "15000")
+        XCTAssertEqual(bitrate.stepOptions.neighbor(of: bitrate.stepID, increasing: false), "40000")
+        XCTAssertEqual(bitrate.options.first?.id, bitrate.selection.wrappedValue)
+        XCTAssertNil(bitrate.stepOptions.neighbor(of: SettingsViewModel.noBitrateLimitTag, increasing: false))
+
+        let resolution = TVSettingsPickerRequest(
+            title: .settingsControlResolution,
+            options: [profile] + TVSettingsOptions.resolution,
+            selection: .constant(profile.id),
+            effectiveID: SiloQualityPresets.resolutionAuto
+        )
+        XCTAssertNil(resolution.stepOptions.neighbor(of: resolution.stepID, increasing: false))
+        XCTAssertEqual(resolution.stepOptions.neighbor(of: resolution.stepID, increasing: true), "2160p")
+    }
+
     func testShortListsShowEveryOption() async throws {
         let plain = (1...4).map { TVSettingsOption(id: "\($0)", label: .verbatim("Option \($0)")) }
         for count in 2...4 {

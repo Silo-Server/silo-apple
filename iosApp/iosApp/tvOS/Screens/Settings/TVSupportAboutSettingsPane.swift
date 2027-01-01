@@ -10,14 +10,8 @@ struct TVSupportAboutSettingsPane: View {
     let presentAcknowledgements: () -> Void
     let presentSourceCode: () -> Void
 
-    private enum DiagnosticsPicker: Hashable, Identifiable {
-        case destination(DiagnosticsDestinationChoice?)
-        case consent(DiagnosticsConsentChoice?)
-
-        var id: Self { self }
-    }
-
-    @State private var picker: DiagnosticsPicker?
+    @State private var showConsentPicker = false
+    @State private var showDestinationPicker = false
     @State private var selectedReport: PendingReport?
     @Environment(\.locale) private var locale
 
@@ -29,13 +23,11 @@ struct TVSupportAboutSettingsPane: View {
 
             aboutSection
         }
-        .fullScreenCover(item: $picker) { choice in
-            switch choice {
-            case .destination(let suggestion):
-                TVDiagnosticsDestinationScreen(model: diagnosticsModel, suggestion: suggestion)
-            case .consent(let suggestion):
-                TVDiagnosticsConsentScreen(model: diagnosticsModel, suggestion: suggestion)
-            }
+        .fullScreenCover(isPresented: $showConsentPicker) {
+            TVDiagnosticsConsentScreen(model: diagnosticsModel)
+        }
+        .fullScreenCover(isPresented: $showDestinationPicker) {
+            TVDiagnosticsDestinationScreen(model: diagnosticsModel)
         }
         .fullScreenCover(item: $selectedReport) { report in
             TVDiagnosticsPendingReportScreen(report: report, model: diagnosticsModel)
@@ -53,18 +45,12 @@ struct TVSupportAboutSettingsPane: View {
         }
 
         if diagnosticsModel.canManageDiagnostics {
-            // Moving horizontally can suggest a destination, never authorize it.
-            TVSettingsChoiceRow(
-                request: TVSettingsPickerRequest(
-                    title: .diagnosticsRowSendReportsTo,
-                    options: DiagnosticsDestinationChoice.allCases.map { .init(id: $0.rawValue, label: $0.title) },
-                    selection: Binding(
-                        get: { diagnosticsModel.selectedDestination.rawValue },
-                        set: { picker = .destination(DiagnosticsDestinationChoice(rawValue: $0)) }
-                    )
-                ),
-                presentPicker: { _ in picker = .destination(nil) }
-            )
+            TVSettingsPickerRow(
+                title: .diagnosticsRowSendReportsTo,
+                value: diagnosticsModel.selectedDestination.title
+            ) {
+                showDestinationPicker = true
+            }
             .focused(detailFocus, equals: .supportDiagnosticsDestination)
 
             TVSettingsToggleRow(
@@ -75,20 +61,12 @@ struct TVSupportAboutSettingsPane: View {
             }
             .focused(detailFocus, equals: .supportDiagnosticsDebugLogging)
 
-            TVSettingsChoiceRow(
-                request: TVSettingsPickerRequest(
-                    title: .diagnosticsRowCrashReports,
-                    options: DiagnosticsConsentChoice.allCases
-                        .filter { $0 != .always || diagnosticsModel.allowsAlwaysSend }
-                        .map { .init(id: $0.rawValue, label: modeTitle($0)) },
-                    selection: Binding(
-                        get: { diagnosticsModel.consentMode.rawValue },
-                        set: { picker = .consent(DiagnosticsConsentChoice(rawValue: $0)) }
-                    )
-                ),
-                value: modeTitle(diagnosticsModel.consentMode),
-                presentPicker: { _ in picker = .consent(nil) }
-            )
+            TVSettingsPickerRow(
+                title: .diagnosticsRowCrashReports,
+                value: modeTitle
+            ) {
+                showConsentPicker = true
+            }
             .focused(detailFocus, equals: .supportDiagnosticsConsent)
             .disabled(!diagnosticsModel.canChangeConsent)
         }
@@ -173,8 +151,8 @@ struct TVSupportAboutSettingsPane: View {
         }
     }
 
-    private func modeTitle(_ mode: DiagnosticsConsentChoice) -> LocalizedStringResource {
-        switch mode {
+    private var modeTitle: LocalizedStringResource {
+        switch diagnosticsModel.consentMode {
         case .ask: return .diagnosticsCrashReportsAsk
         case .always: return .diagnosticsCrashReportsAlways
         case .never: return .diagnosticsCrashReportsNever
