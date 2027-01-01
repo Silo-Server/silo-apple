@@ -6,6 +6,7 @@ import XCTest
 final class LiveTVPictureStub: LiveTVDirectPicture {
     var onChange: () -> Void = {}
     var motion = LiveTVMotion.waiting
+    var hasPicture = false
     var isPlaying: Bool { motion == .moving }
     let wasNotReached = false
     var timeline: (position: Double, seekable: ClosedRange<Double>)?
@@ -222,6 +223,24 @@ final class LiveTVControlTests: XCTestCase {
         for trouble in [LiveTVTrouble.gone, .noAccess, .unsupported, .limit(.conversionOff)] {
             XCTAssertEqual(LiveTVStreamPlayer.ControlFailure(trouble).code, "channel_unavailable")
         }
+    }
+
+    /// Paused before its first picture, there is nothing to see yet.
+    func testAPauseWhileItOpensIsNoPicture() async throws {
+        let picture = Picture(), stream = player(picture), store = store
+        defer { stream.reset() }
+        stream.tune(live("one", name: "One"), store: store, requestID: "request")
+        stream.coverAppeared()
+        try await waitUntil { stream.isOpen }
+        stream.setPaused(true)
+        picture.onChange()
+        XCTAssertTrue(stream.paused)
+        XCTAssertFalse(stream.hasComeUp)
+        XCTAssertEqual(stream.controlState(store: store)?.isLoading, true)
+        picture.hasPicture = true
+        picture.onChange()
+        XCTAssertTrue(stream.hasComeUp, "It stands on its first picture")
+        XCTAssertEqual(stream.controlState(store: store)?.isLoading, false)
     }
 
     /// The remote's launch succeeded: the channel is on, with nothing to show yet.

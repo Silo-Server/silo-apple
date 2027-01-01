@@ -279,7 +279,9 @@ final class LiveTVStreamPlayer {
     private var followsStore = false
     private var load: LiveTVStreamController.Load?
     /// This load has shown a picture.
-    private(set) var loadPlayed = false
+    private(set) var loadPlayed = false { didSet { loadShown = loadPlayed } }
+    /// The same, or it came up paused on its first picture.
+    private(set) var loadShown = false
     /// Since when it waits for more. A stall of a moment is left to the player.
     private var stalledSince: Date?
     private static let stallGrace: TimeInterval = 2
@@ -942,6 +944,7 @@ final class LiveTVStreamPlayer {
     /// Reads what the player is doing and tells the session.
     private func look() {
         guard let motion else { return }
+        if motion == .paused, !loadShown, direct?.hasPicture ?? videoLayer.isReadyForDisplay { loadShown = true }
         measureRewind()
         // Play in the Picture in Picture window reaches only the player, and
         // does nothing there once the stream has closed. For a moment after a

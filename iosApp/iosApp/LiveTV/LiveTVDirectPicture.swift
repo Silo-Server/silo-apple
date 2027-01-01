@@ -20,6 +20,8 @@ enum LiveTVMotion {
 protocol LiveTVDirectPicture: AnyObject {
     var onChange: () -> Void { get set }
     var motion: LiveTVMotion { get }
+    /// Its first picture is there, also while it is paused.
+    var hasPicture: Bool { get }
     /// Also when Play came from the small window.
     var isPlaying: Bool { get }
     /// It failed because the server or the network gave nothing, which says
@@ -133,6 +135,8 @@ final class LiveTVEnginePicture: LiveTVDirectPicture {
     private var isHeardOnly: Bool {
         UIApplication.shared.applicationState == .background && isLoaded && engine.currentTime > startTime + 0.2
     }
+
+    var hasPicture: Bool { isLoaded && engine.hasFirstFrameReadyForDisplay }
 
     var isPlaying: Bool { engine.state == .playing }
 
