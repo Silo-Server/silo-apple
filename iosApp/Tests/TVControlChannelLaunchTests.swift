@@ -1,5 +1,6 @@
 #if os(tvOS)
 import Network
+import SwiftUI
 import XCTest
 @testable import Silo
 
@@ -432,7 +433,7 @@ final class TVControlChannelLaunchTests: XCTestCase {
             try await waitUntil("on its way") { channel == "slow" ? finding != nil : self.stream.viewing?.channelID == channel }
             XCTAssertNotNil(receiver.standbyState?.preparing)
             XCTAssertTrue(receiver.isStarting)
-            receiver.cancelStart()
+            XCTAssertTrue(receiver.cancelStart())
             XCTAssertFalse(receiver.isStarting)
             try await waitUntil("says so") { phone.cancels.count == sofar + 1 }
             XCTAssertEqual(phone.cancels.last?.requestId, "offer-\(channel)")
@@ -450,6 +451,125 @@ final class TVControlChannelLaunchTests: XCTestCase {
         try await play("two", from: phone)
     }
 
+    private final class BackPress: UIPress {
+        var now = UIPress.Phase.began
+        override var type: UIPress.PressType { .menu }
+        override var phase: UIPress.Phase { now }
+    }
+
+    /// The shell's player in a window, which takes the presses of the remote.
+    private func showPlayer() throws -> UIWindow {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let others = scene.windows
+        for other in others { other.isUserInteractionEnabled = false }
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: Color.black
+            .modifier(LiveTVStreamPresentation(store: receiver.channels, waits: false)).environment(AppRouter()))
+        window.makeKeyAndVisible()
+        addTeardownBlock { @MainActor in
+            window.rootViewController?.dismiss(animated: false)
+            window.isHidden = true
+            window.rootViewController = nil
+            window.windowScene = nil
+            for other in others { other.isUserInteractionEnabled = true }
+        }
+        return window
+    }
+
+    /// Back on the remote, for the player that is up in `window`.
+    private func pressBack(in window: UIWindow) async throws {
+        try await waitUntil("has focus") { UIFocusSystem.focusSystem(for: window)?.focusedItem != nil }
+        let player = try XCTUnwrap(window.rootViewController?.presentedViewController?.view)
+        let press = BackPress(), event = UIPressesEvent()
+        for recognizer in player.gestureRecognizers ?? [] where recognizer.allowedPressTypes.contains(UIPress.PressType.menu.rawValue as NSNumber) {
+            press.now = .began
+            recognizer.pressesBegan([press], with: event)
+            press.now = .ended
+            recognizer.pressesEnded([press], with: event)
+        }
+    }
+
+    /// The press is for what the phone starts, and the next one for the player.
+    func testBackInThePlayerEndsOnlyWhatThePhoneStarts() async throws {
+        approveHandoffs(to: "bruno")
+        var finding: CheckedContinuation<Void, Never>?
+        install(find: { id in if id == "slow" { await withCheckedContinuation { finding = $0 } } })
+        let window = try showPlayer()
+        let phone = try await self.phone("phone")
+        try await play("one", from: phone)
+        let first = try XCTUnwrap(stream.viewing)
+        for start in ["two", "slow", "a handoff"] {
+            let sofar = phone.cancels.count
+            switch start {
+            case "a handoff":
+                try await ask("bruno", "lend", from: phone, replacing: "one")
+            case "slow":
+                try await launch(start, from: phone)
+                try await waitUntil("looks") { finding != nil }
+            default:
+                try await launch(start, from: phone)
+                try await waitUntil("opens") { self.stream.viewing?.channelID == start }
+            }
+            try await pressBack(in: window)
+            try await waitUntil("says so for \(start)") { phone.cancels.count == sofar + 1 }
+            XCTAssertEqual(phone.cancels.last?.reason, SiloControlHandoffCancelReason.controllerCancelled)
+            finding?.resume()
+            finding = nil
+            XCTAssertEqual(stream.viewing, first, start)
+            XCTAssertNil(stream.notice, "The viewer knows")
+            clock.advance(by: LiveTVStreamController.settle)
+            try await waitUntil("plays on") { self.stream.isOpen }
+            picture.show()
+            try await waitUntil("is on") { self.stream.hasComeUp }
+            XCTAssertEqual(stream.viewing, first, start)
+        }
+        XCTAssertEqual(phone.errors, [])
+        try await pressBack(in: window)
+        try await waitUntil("closes") { self.stream.channel == nil }
+    }
+
+    /// tvOS drops every press of the remote while a cover rises.
+    func testThePlayerOfALaunchDoesNotRise() async throws {
+        install()
+        let window = try showPlayer()
+        let phone = try await self.phone("phone")
+        try await launch("one", from: phone)
+        try await waitUntil("comes up") { window.rootViewController?.presentedViewController != nil }
+        XCTAssertFalse(try XCTUnwrap(window.rootViewController?.presentedViewController).isBeingPresented)
+        XCTAssertTrue(receiver.isStarting)
+        try await pressBack(in: window)
+        try await waitUntil("says so") { phone.cancels.map(\.requestId) == ["offer-one"] }
+        XCTAssertNil(stream.channel)
+    }
+
+    /// Under the TV's own profile the phone hears at once that it can play, and
+    /// may have to stop its own channel before it does.
+    func testBackEndsALaunchThatIsStillToCome() async throws {
+        install()
+        let phone = try await self.phone("phone")
+        offer(phone, "offer")
+        try await waitUntil("ready") { phone.readies == ["offer"] }
+        XCTAssertTrue(receiver.cancelStart())
+        phone.session.enqueue(.launchChannel(.init(serverId: serverId, channelId: "one", requestId: "launch")))
+        try await waitUntil("refused") { phone.errors == ["handoff_required"] }
+        XCTAssertEqual(phone.cancels.map(\.requestId), ["offer"])
+        XCTAssertNil(stream.channel)
+        XCTAssertFalse(receiver.cancelStart(), "Back is the shell's again")
+
+        // One that never comes does not keep Back, nor does a phone that left.
+        receiver.ownLaunchLimit = .milliseconds(200)
+        defer { receiver.ownLaunchLimit = .seconds(30) }
+        offer(phone, "never")
+        try await waitUntil("ready") { phone.readies.contains("never") }
+        try await waitUntil("given up") { !self.receiver.isStarting }
+        receiver.ownLaunchLimit = .seconds(30)
+        offer(phone, "gone")
+        try await waitUntil("ready") { phone.readies.contains("gone") }
+        XCTAssertTrue(receiver.isStarting)
+        await phone.session.close()
+        try await waitUntil("left") { !self.receiver.isStarting }
+    }
+
     /// For a title as for a channel, which the TV cannot tell apart yet: while
     /// the phone approves, while what plays is stopped, and once the login is lent.
     func testBackEndsAHandoffAndNothingOfItOpens() async throws {
@@ -461,7 +581,7 @@ final class TVControlChannelLaunchTests: XCTestCase {
         let phone = try await self.phone("phone")
         func back(_ offer: String) async throws {
             XCTAssertTrue(receiver.isStarting)
-            receiver.cancelStart()
+            XCTAssertTrue(receiver.cancelStart())
             XCTAssertFalse(receiver.isStarting)
             XCTAssertNil(try XCTUnwrap(receiver.standbyState).preparing)
             try await waitUntil("says so") { phone.cancels.last?.requestId == offer }
@@ -496,7 +616,7 @@ final class TVControlChannelLaunchTests: XCTestCase {
         XCTAssertEqual(phone.cancels.map(\.requestId), ["approving", "stopping", "lent"])
 
         try await lend("bruno", "again", from: phone)
-        receiver.cancelStart()
+        XCTAssertTrue(receiver.cancelStart())
         try await waitUntil("given back") { identity == nil }
     }
 

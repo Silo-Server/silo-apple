@@ -474,14 +474,15 @@ final class LiveTVStreamPlayer {
     }
     #endif
 
-    /// A remote's launch failed, and nothing may start later by itself: back to
-    /// the channel that was on before it, or to none.
-    func leaveFailedLaunch(for before: LiveTVChannel?) {
+    /// A remote's launch failed, or the viewer took it back, and nothing may
+    /// start later by itself: back to the channel that was on before it, or to
+    /// none.
+    func leaveLaunch(for before: LiveTVChannel?, hasFailed: Bool) {
         guard let failed = channel else { return }
         guard let before else { return stop() }
         let hasOpened = !isHolding
         begin(before, store: store ?? .shared, returns: true)
-        guard hasOpened else { return }
+        guard hasOpened, hasFailed else { return }
         notice = LiveTVMessage(title: .tvLiveSwitchFailed(AppLanguage.isolated(failed.displayName)))
     }
 

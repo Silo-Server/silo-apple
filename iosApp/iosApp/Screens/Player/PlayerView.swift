@@ -517,9 +517,7 @@ struct PlayerView: View {
         // `onExitCommand` handles the common case where focus is inside
         // it; this fallback keeps the user from getting stuck.
         .onExitCommand {
-            // While a phone's handoff covers the picture, Back ends only that.
-            let coversPicture = activeRemoteTransition != nil
-            if controlReceiver.cancelHandoff(), coversPicture { return }
+            if controlReceiver.cancelStart() { return }
             if showsChannelList {
                 showsChannelList = false
             } else if let countdown = partyCountdown, WatchPartySession.shared.room?.selfCanManageRoom == true,
