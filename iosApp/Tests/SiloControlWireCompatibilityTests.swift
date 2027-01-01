@@ -160,6 +160,7 @@ final class SiloControlWireCompatibilityTests: XCTestCase {
             .playPause,
             .stop,
             .playNext,
+            .goLive,
             .seek(seconds: 42.5),
             .selectAudioTrack(7),
             .selectSubtitleTrack(nil),
@@ -254,6 +255,48 @@ final class SiloControlWireCompatibilityTests: XCTestCase {
             XCTAssertEqual(launch.playback.fileId, 42)
             XCTAssertEqual(launch.playback.pinsVersion, row.pins)
         }
+    }
+
+    // MARK: - Channels (`live_tv_v1`)
+
+    // The same JSON examples are tested by silo-android and silo-roku.
+    func testLaunchChannelMatchesTheContract() throws {
+        let example = #"{"type":"launch_channel","v":2,"launchChannel":{"serverId":"srv-1","channelId":"ch-5","requestId":"6f1c1c0e-7a55-4a6e-9d0e-0b6f3a1f2c11"}}"#
+        let message = try JSONDecoder().decode(SiloControlMessage.self, from: Data(example.utf8))
+        XCTAssertEqual(message, .launchChannel(SiloControlChannelLaunch(
+            serverId: "srv-1", channelId: "ch-5", requestId: "6f1c1c0e-7a55-4a6e-9d0e-0b6f3a1f2c11"
+        )))
+        try assertEncodes(message, as: example)
+        try assertEncodes(.control(.goLive), as: #"{"type":"control","v":2,"control":{"name":"go_live"}}"#)
+        try assertEncodes(.error(SiloControlErrorMessage(code: SiloControlChannelError.streamLimit, message: "Full")),
+                          as: #"{"type":"error","v":2,"error":{"code":"stream_limit","message":"Full"}}"#)
+    }
+
+    func testChannelStateMatchesTheContract() throws {
+        let example = #"{"id":"ch-5","kind":"live","canPause":true,"seekStart":12.0,"livePosition":1812.0,"requestId":"6f1c1c0e-7a55-4a6e-9d0e-0b6f3a1f2c11"}"#
+        let message = try JSONDecoder().decode(
+            SiloControlMessage.self, from: Data(Self.stateJSON(extraKeys: "\"channel\":\(example),").utf8)
+        )
+        guard case .state(let state) = message else { return XCTFail("Expected a state message") }
+        let channel = SiloControlChannelState(
+            id: "ch-5", kind: SiloControlChannelState.Kind.live, canPause: true, seekStart: 12, livePosition: 1812,
+            requestId: "6f1c1c0e-7a55-4a6e-9d0e-0b6f3a1f2c11"
+        )
+        XCTAssertEqual(state.channel, channel)
+
+        // What the channel cannot do, and a title without one, leave no key behind.
+        let sent = try JSONSerialization.jsonObject(with: JSONEncoder().encode(
+            SiloControlChannelState(id: "ch-5", kind: SiloControlChannelState.Kind.scheduled, canPause: true)
+        )) as? [String: Any]
+        XCTAssertEqual(Set(try XCTUnwrap(sent).keys), ["id", "kind", "canPause"])
+        let title = try JSONSerialization.jsonObject(with: JSONEncoder().encode(SiloControlPlaybackState.compatFixture()))
+        XCTAssertNil(try XCTUnwrap(title as? [String: Any])["channel"])
+    }
+
+    private func assertEncodes(_ message: SiloControlMessage, as example: String, line: UInt = #line) throws {
+        let sent = try JSONSerialization.jsonObject(with: JSONEncoder().encode(message)) as? NSDictionary
+        let expected = try JSONSerialization.jsonObject(with: Data(example.utf8)) as? NSDictionary
+        XCTAssertEqual(sent, expected, line: line)
     }
 
     // MARK: - Fixtures

@@ -25,6 +25,12 @@ struct LiveChannelPlay: Equatable {
         return true
     }
 
+    /// The account plays, or converts, as many streams as it may.
+    static func isStreamLimit(_ error: Error) -> Bool {
+        guard let failure = error as? PlaybackV3TerminalFailure else { return false }
+        return ["stream_limit_reached", "transcode_limit_reached"].contains(failure.reason)
+    }
+
     /// Whether a stream that reported its end at `position` stopped short of
     /// its file's end: a lost source, not the program finishing. An unknown
     /// duration leaves the end as it was reported.

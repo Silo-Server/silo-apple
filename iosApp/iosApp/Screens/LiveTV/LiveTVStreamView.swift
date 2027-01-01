@@ -75,16 +75,22 @@ private struct LiveTVDirectVideo: View {
 }
 
 #if os(tvOS)
+/// The full screen player of a channel, over whatever page is open: a phone can
+/// start one from anywhere.
 struct LiveTVStreamPresentation: ViewModifier {
     let store: LiveTVStore
-    let onReturn: () -> Void
+    /// Another cover still stands where the player goes.
+    let waits: Bool
 
     func body(content: Content) -> some View {
-        @Bindable var stream = store.stream
+        let stream = store.stream
         content
-            .fullScreenCover(isPresented: $stream.expanded, onDismiss: {
+            .fullScreenCover(isPresented: Binding(
+                get: { stream.expanded && !waits },
+                set: { stream.expanded = $0 }
+            ), onDismiss: {
                 stream.coverDismissed()
-                onReturn()
+                store.tvPlayerClosings &+= 1
             }) {
                 LiveTVStreamView(store: store)
                     .onAppear { stream.coverAppeared() }

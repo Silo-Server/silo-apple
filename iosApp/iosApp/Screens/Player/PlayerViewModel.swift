@@ -8597,7 +8597,8 @@ class PlayerViewModel {
             finalizeTerminalPlaybackError(
                 diagnosticMessage,
                 displayMessage: message,
-                retryable: LiveChannelPlay.isTransientStartFailure(error)
+                retryable: LiveChannelPlay.isTransientStartFailure(error),
+                isStreamLimit: LiveChannelPlay.isStreamLimit(error)
             )
             return
         }
@@ -8743,7 +8744,8 @@ class PlayerViewModel {
         displayMessage: String? = nil,
         retryable: Bool = true,
         // The failure is a Direct-only device with no direct connection.
-        offersAutomatic: Bool = false
+        offersAutomatic: Bool = false,
+        isStreamLimit: Bool = false
     ) {
         #if os(iOS) || os(tvOS)
         // Terminal outcome #1 of 2 (the other is `handleEndOfFile`). Every
@@ -8796,7 +8798,8 @@ class PlayerViewModel {
             // The words of a missing scheduled file are for the logs.
             let hidesReason = retryable || message == PlaybackSessionBridge.channelSourceFailure().message
             liveChannelSession?.playerFailed(
-                playKey: play.playKey, transient: retryable, reason: hidesReason ? nil : displayMessage
+                playKey: play.playKey, transient: retryable, reason: hidesReason ? nil : displayMessage,
+                isStreamLimit: isStreamLimit
             )
             return
         }
@@ -14391,7 +14394,7 @@ class PlayerViewModel {
 
 }
 
-private enum SiloControlPlayerError: LocalizedError {
+enum SiloControlPlayerError: LocalizedError {
     case watchPartyControlUnavailable
     case remoteGroupSpeedUnavailable
     case missingSeekPosition
@@ -14404,6 +14407,7 @@ private enum SiloControlPlayerError: LocalizedError {
     case invalidVideoGravity
     case invalidSubtitlePosition
     case qualitySwitchInProgress
+    case channelControlUnavailable
 
     var errorDescription: String? {
         switch self {
@@ -14431,6 +14435,8 @@ private enum SiloControlPlayerError: LocalizedError {
             return "Invalid subtitle position."
         case .qualitySwitchInProgress:
             return "A quality change is already in progress."
+        case .channelControlUnavailable:
+            return "A channel does not allow this playback action." // i18n-ignore: v2 LAN reply
         }
     }
 }
@@ -14601,6 +14607,9 @@ extension PlayerViewModel {
             default: throw SiloControlPlayerError.missingValue
             }
             remoteActionRoster.take(id)
+        case .goLive:
+            // A channel takes its commands through `LiveTVStreamPlayer`.
+            throw SiloControlPlayerError.channelControlUnavailable
         }
     }
 

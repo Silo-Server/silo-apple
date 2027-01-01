@@ -5,6 +5,16 @@ import Foundation
 import UIKit
 #endif
 
+/// One channel on one screen. It stays the same from one program of a
+/// scheduled channel to the next, and every change of channel makes another. A
+/// remote's commands name it, so a late one never reaches the next channel.
+struct LiveTVViewing: Equatable {
+    var id = UUID().uuidString.lowercased()
+    let channelID: String
+    /// The remote's request that opened it.
+    var requestID: String?
+}
+
 /// One player for the channel drawer, the full screen picture and, on iPhone
 /// and iPad, the small one.
 /// Only an explicit selection starts a session. Focus never calls the tuner.
@@ -24,6 +34,12 @@ final class LiveTVStreamPlayer {
     private let audioHold = AudioHold()
     private var livePhase = Phase.idle
     private(set) var channel: LiveTVChannel?
+    /// Set for as long as ``channel`` is.
+    private(set) var viewing: LiveTVViewing?
+    /// Those before it, by channel. A refused change goes back to one of them.
+    @ObservationIgnored private var earlierViewings: [String: LiveTVViewing] = [:]
+    /// The last change that was refused, and why.
+    private(set) var refusedViewing: (viewing: LiveTVViewing, trouble: LiveTVTrouble)?
     private(set) var recent: [LiveTVChannel] = []
     /// The channel before this one. A live channel is in ``recent`` as soon as it plays.
     var previousChannel: LiveTVChannel? {
@@ -49,6 +65,23 @@ final class LiveTVStreamPlayer {
     /// A timer the viewer set goes on over a change between the two players.
     private func keepSleepTimer(_ seconds: Int) {
         if seconds > 0 { sleepTimer.start(seconds: seconds) }
+    }
+
+    /// What a phone set for a live channel. A scheduled one has its player's own.
+    private(set) var remoteVolume = 1.0 { didSet { applyVolume() } }
+    private(set) var remoteMuted = false { didSet { applyVolume() } }
+
+    func setRemoteVolume(_ volume: Double) {
+        remoteVolume = min(max(volume, 0), 1)
+        if remoteVolume > 0 { remoteMuted = false }
+    }
+
+    func setRemoteMuted(_ muted: Bool) { remoteMuted = muted }
+
+    private func applyVolume() {
+        let gain = remoteMuted ? 0 : Float(remoteVolume)
+        player.volume = gain
+        direct?.setVolume(gain)
     }
 
     func applyVideoGravity() {
@@ -312,7 +345,8 @@ final class LiveTVStreamPlayer {
         live.onRefusedChange = { [weak self] in self?.notice = $0 }
         live.onReturnToScheduled = { [weak self] in
             guard let self else { return }
-            begin($0, store: store ?? .shared)
+            noteRefusedViewing()
+            begin($0, store: store ?? .shared, returns: true)
         }
         #if os(iOS)
         // Sound goes on when the phone is locked or shows another app.
@@ -379,17 +413,46 @@ final class LiveTVStreamPlayer {
     /// The channel that channel up and down count from.
     var stepOrigin: LiveTVChannel? { live.stepOrigin ?? channel }
 
-    func tune(_ next: LiveTVChannel, store: LiveTVStore? = nil) {
+    /// `requestID` names a remote's request. The channel opens once `cleanup`,
+    /// the end of what played in another player, is done. False when it is not
+    /// taken now.
+    @discardableResult
+    func tune(
+        _ next: LiveTVChannel, store: LiveTVStore? = nil, requestID: String? = nil, after cleanup: Task<Void, Never>? = nil
+    ) -> Bool {
         // A late retry or picker action can arrive as the room takes over.
-        guard profileSwitches == 0, !WatchPartySession.shared.isEngaged else { return }
+        guard profileSwitches == 0, !WatchPartySession.shared.isEngaged else { return false }
         #if os(iOS)
         expanded = true
         #endif
-        if channel?.id == next.id, channel?.isLive == next.isLive, phase != .failed { return }
-        begin(next, store: store ?? .shared)
+        if channel?.id == next.id, channel?.isLive == next.isLive, phase != .failed {
+            if let requestID { viewing?.requestID = requestID }
+            return true
+        }
+        if let cleanup {
+            let earlier = closing
+            closing = Task {
+                await earlier?.value
+                await cleanup.value
+            }
+        }
+        begin(next, store: store ?? .shared, requestID: requestID)
+        return true
     }
 
-    private func begin(_ next: LiveTVChannel, store: LiveTVStore) {
+    private func view(_ next: LiveTVChannel, requestID: String? = nil, returns: Bool = false) {
+        if let viewing { earlierViewings[viewing.channelID] = viewing }
+        if !returns { refusedViewing = nil }
+        viewing = (returns ? earlierViewings[next.id] : nil) ?? LiveTVViewing(channelID: next.id, requestID: requestID)
+    }
+
+    private func noteRefusedViewing() {
+        if let viewing, let trouble = live.refusal { refusedViewing = (viewing, trouble) }
+    }
+
+    /// `returns`: a refused change goes back to `next`.
+    private func begin(_ next: LiveTVChannel, store: LiveTVStore, requestID: String? = nil, returns: Bool = false) {
+        view(next, requestID: requestID, returns: returns)
         speedTests.playbackStarting(by: self)
         connectionUse = .loading
         notice = nil
@@ -495,7 +558,13 @@ final class LiveTVStreamPlayer {
 
     /// The session moved on: open its address, or say what it waits for.
     private func liveChanged() {
-        if live.state != .idle { channel = live.channel }
+        if live.state != .idle {
+            if let back = live.channel, back.id != viewing?.channelID {
+                noteRefusedViewing()
+                view(back, returns: true)
+            }
+            channel = live.channel
+        }
         hasCaptions = direct?.hasCaptions ?? (live.session?.inventory?.captions.isEmpty == false)
         if case .ready(let next) = live.state, next != load { open(next) }
         refresh()
@@ -706,6 +775,7 @@ final class LiveTVStreamPlayer {
         direct = picture
         #if os(tvOS)
         applyVideoGravity()
+        applyVolume()
         #endif
         picture.onChange = { [weak self, weak picture] in
             guard let self, let picture, direct === picture else { return }
@@ -1033,6 +1103,12 @@ final class LiveTVStreamPlayer {
         seek(to: .infinity)
     }
 
+    /// A remote's "Go live": to the live point, and plays, from a pause too.
+    /// Play alone does that for a channel with nothing to rewind.
+    func goLiveAndPlay() {
+        if canSeek { goLive() } else { setPaused(false) }
+    }
+
     /// Back or forward through what the channel keeps, never past live.
     func skip(by seconds: Double) {
         if let scheduled {
@@ -1191,6 +1267,13 @@ final class LiveTVStreamPlayer {
         }
     }
 
+    /// Waits until the server has answered for everything this player had open,
+    /// also a start that was still on its way. One that gives no answer does not
+    /// hold it longer than `limit`.
+    func settled(within limit: TimeInterval) async {
+        if let operation { await finished(operation, within: limit) }
+    }
+
     func stop() {
         guard channel != nil else { return }
         #if os(tvOS)
@@ -1201,6 +1284,12 @@ final class LiveTVStreamPlayer {
         #endif
         retire()
         channel = nil
+        viewing = nil
+        earlierViewings = [:]
+        #if os(tvOS)
+        remoteVolume = 1
+        remoteMuted = false
+        #endif
         if followsStore {
             followsStore = false
             store?.deactivate()

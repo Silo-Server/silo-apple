@@ -83,8 +83,7 @@ enum LiveTVRealtime {
         var retrySeconds = 1
         while !Task.isCancelled {
             guard let owner = await tokens.captureOrdinaryRequestAuth(),
-                  let profileID = owner.profileId, !profileID.isEmpty,
-                  owner.credentialOwner != .temporary else {
+                  let profileID = owner.profileId, !profileID.isEmpty else {
                 // No profile yet (a switch is under way): look again shortly
                 // instead of giving up for as long as the screen stays up.
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }

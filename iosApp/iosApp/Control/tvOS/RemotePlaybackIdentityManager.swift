@@ -504,15 +504,16 @@ final class RemotePlaybackIdentityManager {
         return activated
     }
 
-    /// Re-probes subtitle-provider availability and the shown rating sources
-    /// after a temporary-identity transition settles.
+    /// Re-probes Live TV, subtitle-provider availability and the shown rating
+    /// sources after a temporary-identity transition settles.
     /// `clearCachesForTemporaryIdentityChange(temporaryIdentityActive:)` resets
     /// `SubtitleProvidersStore` to its fail-open `true` and empties
-    /// `RatingSourcesStore`, and an identity swap fires no other probe (same
+    /// `RatingSourcesStore`, turns Live TV off until it is asked for, and an identity swap fires no other probe (same
     /// reason as `refreshFeaturesAfterServerSwitch()`). Call only once the scope
     /// is installed or restored and the transition lease is released; earlier,
     /// the outgoing identity answers. Fire-and-forget.
     private func refreshProbesAfterIdentityChange() {
+        Task { await LiveTVFeatureStore.shared.refresh() }
         Task { await SubtitleProvidersStore.shared.refresh() }
         Task { await RatingSourcesStore.shared.refresh() }
     }

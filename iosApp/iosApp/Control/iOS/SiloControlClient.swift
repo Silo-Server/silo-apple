@@ -1495,7 +1495,7 @@ final class SiloControlClient {
         case .unsupported(let type):
             // A newer TV sent a message type this build predates.
             Self.logger.info("control: ignoring unsupported message type \(type, privacy: .public)")
-        case .launch, .control, .unsupportedControl, .handoffOffer, .handoffApproved, .presence:
+        case .launch, .launchChannel, .control, .unsupportedControl, .handoffOffer, .handoffApproved, .presence:
             break
         }
     }

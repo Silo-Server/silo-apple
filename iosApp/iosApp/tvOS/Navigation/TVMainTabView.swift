@@ -306,6 +306,8 @@ struct TVMainTabView: View {
     /// Card-pushed detail routes return to their exact Skyline owner instead
     /// of relying on NavigationStack's best-effort focus restoration.
     @State private var detailReturnFocusRequest = 0
+    /// The library player's cover is on screen, or still closing.
+    @State private var isLibraryPlayerUp = false
     @Namespace private var tabContentNamespace
     /// Root scope for the bar and the page. The page is its preferred
     /// default, so focus repairs (a focused card removed by a refresh) go back
@@ -430,7 +432,7 @@ struct TVMainTabView: View {
                 return router.presentedPlayer.map(AppRouter.PlayerCover.init)
             },
             set: { router.presentedPlayer = $0?.presentation }
-        )) { cover in
+        ), onDismiss: { isLibraryPlayerUp = false }) { cover in
             let payload = cover.presentation
             PlayerView(
                 contentId: payload.contentId,
@@ -454,6 +456,15 @@ struct TVMainTabView: View {
                 }
             )
             .id(payload.id)
+            .onAppear { isLibraryPlayerUp = true }
+        }
+        .modifier(LiveTVStreamPresentation(
+            store: .shared,
+            waits: isStartupSplashVisible || isLibraryPlayerUp || audioStore.isShowingFullPlayer
+        ))
+        // A phone can start a channel over an audiobook.
+        .onChange(of: LiveTVStore.shared.stream.expanded) { _, opens in
+            if opens, audioStore.isShowingFullPlayer { Task { await audioStore.close() } }
         }
         // Outside the presentation modifiers so presented covers (audio
         // player) inherit the router — ErrorView requires it and traps
@@ -541,6 +552,13 @@ struct TVMainTabView: View {
                 if wasOpen && !open && isLiveTVRoot {
                     suppressTopMenuFocusForContentHandoff()
                 }
+            }
+            // The player's Guide button, for a channel opened from another page. A
+            // phone's profile on loan goes with its player, and its guide too.
+            .onChange(of: LiveTVStore.shared.fullGuideRequests) { _, _ in
+                guard !isLiveTVRoot || !router.path.isEmpty, visibleRoots.contains(.liveTV),
+                      RemotePlaybackIdentityManager.shared.activeIdentity == nil else { return }
+                selectRoot(.liveTV)
             }
             .onChange(of: shellPlace, initial: true) { previous, place in
                 if previous.root == .liveTV && place.root != .liveTV {
@@ -962,7 +980,7 @@ struct TVMainTabView: View {
     }
 
     private var liveTVCoverOpen: Bool {
-        isLiveTVRoot && (LiveTVStore.shared.stream.expanded || LiveTVStore.shared.tvPanel == .search)
+        LiveTVStore.shared.stream.expanded || (isLiveTVRoot && LiveTVStore.shared.tvPanel == .search)
     }
 
     private func profilePanel(isActive: Bool) -> some View {

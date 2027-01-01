@@ -102,6 +102,8 @@ final class LiveChannelSession {
     @ObservationIgnored private var awaitsPlay = false
     @ObservationIgnored private var startFailures = 0
     @ObservationIgnored private var failure: (playKey: String, transient: Bool)?
+    /// The program on now did not start because no stream is free.
+    private(set) var failedForStreamLimit = false
     /// No start before this: the wait a failed start left behind. It holds
     /// across programs until a start is made.
     @ObservationIgnored private var startNotBefore: Date?
@@ -160,6 +162,7 @@ final class LiveChannelSession {
         channel = dependencies.channel(next)
         startFailures = 0
         failure = nil
+        failedForStreamLimit = false
         startNotBefore = nil
         clearRetry()
         clearDwell()
@@ -258,12 +261,13 @@ final class LiveChannelSession {
     }
 
     /// The play named `playKey` did not start, or stopped with an error.
-    func playerFailed(playKey: String, transient: Bool, reason: String? = nil) {
+    func playerFailed(playKey: String, transient: Bool, reason: String? = nil, isStreamLimit: Bool = false) {
         guard let play, play.playKey == playKey else { return }
         let delay = Self.startRetry[min(startFailures, Self.startRetry.count - 1)]
         startFailures += 1
         startNotBefore = dependencies.scheduler.now.addingTimeInterval(delay)
         failure = (playKey, transient)
+        failedForStreamLimit = isStreamLimit
         phase = .startFailed(transient: transient, reason: reason)
         Self.logger.info("[CMP-TV] start-failed play=\(playKey, privacy: .public) transient=\(transient)")
         clearRetry()
@@ -351,6 +355,7 @@ final class LiveChannelSession {
 
     private func begin(_ play: LiveChannelPlay) {
         failure = nil
+        failedForStreamLimit = false
         startNotBefore = nil
         awaitsPlay = false
         phase = .playing

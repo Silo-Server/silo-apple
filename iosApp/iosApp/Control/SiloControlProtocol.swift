@@ -46,7 +46,11 @@ enum SiloControlFeature {
     static let contextActions = "context_actions_v1"
     static let commandReceipt = "command_receipt_v1"
 
-    static let receiverFeatures = [multiController, closeReason, resumeToken, replaceConfirmation, presence, handoffApproved, contextActions, commandReceipt]
+    /// The peer can play or show Live TV channels: `launch_channel`,
+    /// `state.channel` and `go_live`.
+    static let liveTV = "live_tv_v1"
+
+    static let receiverFeatures = [multiController, closeReason, resumeToken, replaceConfirmation, presence, handoffApproved, contextActions, commandReceipt, liveTV]
     static let phoneFeatures = [closeReason, resumeToken, replaceConfirmation, handoffApproved, contextActions, commandReceipt]
 }
 
@@ -119,6 +123,15 @@ struct SiloControlPlaybackRequest: Codable, Equatable, Sendable {
 struct SiloControlLaunchRequest: Codable, Equatable, Sendable {
     let serverId: String
     let playback: SiloControlPlaybackRequest
+}
+
+/// Plays a channel on the TV. Sent only to a TV that lists
+/// `SiloControlFeature.liveTV`.
+struct SiloControlChannelLaunch: Codable, Equatable, Sendable {
+    let serverId: String
+    let channelId: String
+    /// Comes back in `SiloControlChannelState.requestId` once the channel is on.
+    let requestId: String
 }
 
 struct SiloControlHandoffOffer: Codable, Equatable, Sendable {
@@ -259,27 +272,50 @@ struct SiloControlCommandReceipt: Codable, Equatable, Sendable {
     var code: String?
 }
 
+/// The channel a TV is on. Sent only to a phone that lists
+/// `SiloControlFeature.liveTV`.
+struct SiloControlChannelState: Codable, Equatable, Sendable {
+    enum Kind {
+        /// A virtual channel, which plays library files.
+        static let scheduled = "scheduled"
+        /// A channel of a playlist or a tuner.
+        static let live = "live"
+    }
+
+    let id: String
+    let kind: String
+    let canPause: Bool
+    /// Seconds on the time line of `currentTime`. Both are absent while the
+    /// channel cannot seek.
+    var seekStart: Double?
+    var livePosition: Double?
+    /// The `launch_channel` that opened this viewing. Absent when the viewer
+    /// tuned on the TV.
+    var requestId: String?
+}
+
 struct SiloControlPlaybackState: Codable, Equatable, Sendable {
-    let contentId: String?
-    let sessionId: String?
-    let title: String
-    let subtitle: String?
-    let isPlaying: Bool
-    let isLoading: Bool
-    let isBuffering: Bool
-    let currentTime: Double
-    let duration: Double
-    let audioTracks: [SiloControlTrack]
-    let subtitleTracks: [SiloControlTrack]
-    let selectedAudioTrackId: Int64?
-    let selectedSubtitleTrackId: Int64?
+    var contentId: String?
+    /// A channel's is its viewing ID, which outlives a program.
+    var sessionId: String?
+    var title: String
+    var subtitle: String?
+    var isPlaying: Bool
+    var isLoading: Bool
+    var isBuffering: Bool
+    var currentTime: Double
+    var duration: Double
+    var audioTracks: [SiloControlTrack]
+    var subtitleTracks: [SiloControlTrack]
+    var selectedAudioTrackId: Int64?
+    var selectedSubtitleTrackId: Int64?
     let qualityOptions: [SiloControlOption]
     let activeQualityId: String
     let isQualitySwitching: Bool
     let playbackSpeed: Double
     let videoGravity: String
     let hdrEnabled: Bool
-    let supportsVideoGravity: Bool
+    var supportsVideoGravity: Bool
     /// v2 wire compatibility; keep until `SiloControlProtocol.version` bumps.
     /// Older v2 peers (Android `SiloCastPlaybackState`, earlier Apple builds)
     /// decode this as a required Bool, so omitting it fails the whole state
@@ -297,9 +333,9 @@ struct SiloControlPlaybackState: Codable, Equatable, Sendable {
     // TV state acknowledgements.
     var volume: Double
     var isMuted: Bool
-    let hasNextEpisode: Bool
-    let nextEpisodeTitle: String?
-    let error: String?
+    var hasNextEpisode: Bool
+    var nextEpisodeTitle: String?
+    var error: String?
     /// Absolute, signed poster URL for the playing title (the series poster
     /// for an episode), so an integration can fetch artwork without its own
     /// Silo sign-in. The TV re-signs it before it expires. Omitted when
@@ -309,6 +345,9 @@ struct SiloControlPlaybackState: Codable, Equatable, Sendable {
     var overview: String? = nil
     var contextActions: [SiloControlContextAction]? = nil
     var revision: Int64? = nil
+    /// Present for as long as a channel is on, also while it loads, between
+    /// two programs and during an error.
+    var channel: SiloControlChannelState? = nil
 
     func allowsSpeedChanges(receiverSupportsSpeed: Bool) -> Bool {
         receiverSupportsSpeed && contentId != nil && supportsPlaybackSpeed != false
@@ -341,6 +380,7 @@ struct SiloControlCommand: Codable, Equatable, Sendable {
         case setMuted = "set_muted"
         case playNext = "play_next"
         case contextAction = "context_action"
+        case goLive = "go_live"
     }
 
     let name: Name
@@ -443,6 +483,7 @@ struct SiloControlCommand: Codable, Equatable, Sendable {
     }
 
     static let playNext = SiloControlCommand(name: .playNext)
+    static let goLive = SiloControlCommand(name: .goLive)
 
     static func setVolume(_ volume: Double) -> SiloControlCommand {
         SiloControlCommand(name: .setVolume, volume: volume)
@@ -451,6 +492,14 @@ struct SiloControlCommand: Codable, Equatable, Sendable {
     static func setMuted(_ muted: Bool) -> SiloControlCommand {
         SiloControlCommand(name: .setMuted, enabled: muted)
     }
+}
+
+/// Codes of `SiloControlErrorMessage` for a `launch_channel`.
+enum SiloControlChannelError {
+    /// Unknown or hidden for the profile, cannot be played, or Live TV is off.
+    static let unavailable = "channel_unavailable"
+    /// No stream is free, whatever the limit.
+    static let streamLimit = "stream_limit"
 }
 
 struct SiloControlErrorMessage: Codable, Equatable, Sendable {
@@ -466,6 +515,7 @@ enum SiloControlMessage: Equatable, Sendable {
     case handoffCancel(SiloControlHandoffCancel)
     case handoffApproved(SiloControlHandoffApproved)
     case launch(SiloControlLaunchRequest)
+    case launchChannel(SiloControlChannelLaunch)
     case control(SiloControlCommand)
     case commandReceipt(SiloControlCommandReceipt)
     /// A well-formed `control` frame naming a command this build doesn't
@@ -495,7 +545,7 @@ private struct SiloControlClosePayload: Codable {
 extension SiloControlMessage: Codable {
     private enum CodingKeys: String, CodingKey {
         case type, v
-        case hello, launch, control, state, error, close, presence, commandReceipt
+        case hello, launch, launchChannel, control, state, error, close, presence, commandReceipt
         case handoffOffer, handoffChallenge, handoffReady, handoffCancel, handoffApproved
     }
 
@@ -507,6 +557,7 @@ extension SiloControlMessage: Codable {
         case handoffCancel = "handoff_cancel"
         case handoffApproved = "handoff_approved"
         case launch
+        case launchChannel = "launch_channel"
         case control
         case commandReceipt = "command_receipt"
         case state
@@ -542,6 +593,9 @@ extension SiloControlMessage: Codable {
         case .launch(let launch):
             try c.encode(Kind.launch, forKey: .type)
             try c.encode(launch, forKey: .launch)
+        case .launchChannel(let launch):
+            try c.encode(Kind.launchChannel, forKey: .type)
+            try c.encode(launch, forKey: .launchChannel)
         case .commandReceipt(let receipt):
             try c.encode(Kind.commandReceipt, forKey: .type)
             try c.encode(receipt, forKey: .commandReceipt)
@@ -607,6 +661,8 @@ extension SiloControlMessage: Codable {
             self = .handoffApproved(try c.decode(SiloControlHandoffApproved.self, forKey: .handoffApproved))
         case .launch:
             self = .launch(try c.decode(SiloControlLaunchRequest.self, forKey: .launch))
+        case .launchChannel:
+            self = .launchChannel(try c.decode(SiloControlChannelLaunch.self, forKey: .launchChannel))
         case .commandReceipt:
             self = .commandReceipt(try c.decode(SiloControlCommandReceipt.self, forKey: .commandReceipt))
         case .control:

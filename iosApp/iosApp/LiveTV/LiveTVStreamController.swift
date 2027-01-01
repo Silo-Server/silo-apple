@@ -138,6 +138,8 @@ final class LiveTVStreamController {
     /// Sessions that a start of this player named as the one to replace.
     private var named: Set<String> = []
     private var refusedChange: (channel: LiveTVChannel, at: Date)?
+    /// Why the last change was refused.
+    private(set) var refusal: LiveTVTrouble?
     /// The last channel with a picture, to go back to if the change is refused.
     private var previous: LiveTVChannel?
     /// What must finish before the next start: another player giving up its stream.
@@ -547,6 +549,7 @@ final class LiveTVStreamController {
         if trouble == .unreachable || (trouble.passes && previous == nil) { return tryLater(trouble, wait: wait) }
         // Nor is another channel opened for a viewer who paused.
         guard !isPaused, let back = previous, let asked = channel else { return finish(trouble) }
+        refusal = trouble
         let message = LiveTVMessage.refusedChange(to: asked, for: trouble)
         guard back.isLive else {
             leave()

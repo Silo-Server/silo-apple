@@ -53,6 +53,8 @@ struct LiveTVService {
             )
         },
         writeLastChannel: {
+            // A phone's profile on loan may not write it.
+            guard TokenStore.shared.temporaryOwnerSnapshot == nil else { return }
             try await SiloAPI.shared.putValue(key: .tvLastChannel, scope: .profileDevice, value: .string($0))
         },
         refreshCapability: {
@@ -244,6 +246,8 @@ final class LiveTVStore {
 
     #if os(tvOS)
     private(set) var tvGuideView = LiveTVGuideViewChoice.remembered()
+    /// Counts the times the player closed, for the guide to take focus back.
+    var tvPlayerClosings = 0
     var tvPanel: TVLiveTVPanel?
     /// Where the viewer was in the listings, also while they are elsewhere.
     @ObservationIgnored var tvPlace: TVLiveTVListingEntry?
@@ -2211,6 +2215,8 @@ final class LiveTVStore {
     /// flips back if the server refuses. Writes go out one after the other,
     /// so two quick presses on one star end where the second left it.
     func setFavorite(channelId: String, favorite: Bool) async {
+        // The server refuses the marks of a phone's profile on loan.
+        guard TokenStore.shared.temporaryOwnerSnapshot == nil else { return }
         let mark = PendingFavorite(favorite: favorite)
         pendingFavorites[channelId] = mark
         applyFavorite(channelId: channelId, favorite: favorite)
