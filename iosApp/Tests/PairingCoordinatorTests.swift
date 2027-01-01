@@ -119,16 +119,30 @@ private final class FakePairingAPI: PairingDeviceAuthorizing, @unchecked Sendabl
     }
 
     func capability(serverURL: String) async throws -> APIv2DeviceCapability {
-        APIv2DeviceCapability(revision: "r", state: "available", remotePlaybackHandoff: false, protocolVersions: [2],
-            allowed: nil, cancel: supportsCancel, openedSignal: true, sessionBinding: supportsBinding)
+        capabilityReads.append(serverURL)
+        if let capabilityGate { await capabilityGate.wait() }
+        if !capabilityErrors.isEmpty, let error = capabilityErrors.removeFirst() { throw error }
+        return APIv2DeviceCapability(revision: "r", state: "available", remotePlaybackHandoff: false, protocolVersions: [2],
+            allowed: nil, cancel: supportsCancel, openedSignal: true, sessionBinding: supportsBinding,
+            nearbyApproval: nearbyApproval[serverURL])
     }
+
+    /// What each server's capability says about `nearby_approval`.
+    var nearbyApproval: [String: Bool] = [:]
+    var capabilityErrors: [Error?] = []
+    /// Parks each capability read until opened.
+    var capabilityGate: StubURLProtocol.Gate?
+    private(set) var capabilityReads: [String] = []
+    /// Whether each approval, refused ones included, said `nearby`.
+    private(set) var nearbyClaims: [Bool] = []
 
     private(set) var approveAttempts = 0
     /// Per-approval outcomes, in order; `approveError` after.
     var approveErrors: [Error?] = []
 
-    func approve(serverURL: String, bearer: String, userCode: String) async throws {
+    func approve(serverURL: String, bearer: String, userCode: String, nearby: Bool) async throws {
         approveAttempts += 1
+        nearbyClaims.append(nearby)
         if !approveErrors.isEmpty, let error = approveErrors.removeFirst() { throw error }
         if let approveError { throw approveError }
         approvedCodes.append(userCode)
@@ -537,6 +551,104 @@ final class CompanionPairingCoordinatorTests: XCTestCase {
         }
         XCTAssertEqual(api.approveAttempts, 1)
         XCTAssertEqual(channel.lastSent, .cancel(reason: "approve_failed"))
+    }
+
+    // MARK: Nearby approval
+
+    private func compareAndApprove(_ channel: FakePairingChannel, _ coordinator: CompanionPairingCoordinator) async {
+        guard let server = await pushSavedAccounts(channel, coordinator) else { return }
+        channel.deliver(.deviceStarted(serverURL: server.url, userCode: "USER-1", matchCode: "ABCD"))
+        await expectEventually("confirm prompt") {
+            if case .confirmMatch = coordinator.state { return true }
+            return false
+        }
+        await coordinator.confirmMatch()
+    }
+
+    /// Only a server that says it takes the member gets it. One that says no,
+    /// predates it or can't be read gets the approval it always got.
+    func testOnlyAServerThatTakesItIsToldTheTVIsNearby() async {
+        let home = entry("a", name: "Home")
+        for (answer, error, expected) in [(true, nil, true), (false, nil, false), (nil, nil, false),
+                                          (true, URLError(.timedOut), false)] as [(Bool?, Error?, Bool)] {
+            let channel = FakePairingChannel()
+            let api = FakePairingAPI()
+            api.nearbyApproval[home.url] = answer
+            api.capabilityErrors = [error]
+            let coordinator = makeCoordinator(channel: channel, api: api, servers: [home])
+            await compareAndApprove(channel, coordinator)
+            XCTAssertEqual(api.nearbyClaims, [expected])
+            XCTAssertEqual(api.approvedCodes, ["USER-1"])
+            await coordinator.cancel()
+        }
+    }
+
+    /// A capability that doesn't answer holds the tap up for a second at most.
+    func testAHungCapabilityDoesNotHoldTheApprovalUp() async {
+        let home = entry("a", name: "Home")
+        let channel = FakePairingChannel()
+        let api = FakePairingAPI()
+        api.nearbyApproval[home.url] = true
+        let gate = StubURLProtocol.Gate()
+        api.capabilityGate = gate
+        let coordinator = makeCoordinator(channel: channel, api: api, servers: [home])
+        await compareAndApprove(channel, coordinator)
+        XCTAssertEqual(api.nearbyClaims, [false])
+        XCTAssertEqual(api.approvedCodes, ["USER-1"])
+        await gate.open()
+        await coordinator.cancel()
+    }
+
+    /// The server still wants a code: the step asks for it, and the approval
+    /// goes out once more.
+    func testANearbyApprovalThatNeedsACodeAsksForIt() async {
+        let home = entry("a", name: "Home")
+        let channel = FakePairingChannel()
+        let api = FakePairingAPI()
+        api.nearbyApproval[home.url] = true
+        api.approveError = APIv2Error.recentSecondFactorRequired
+        let coordinator = makeCoordinator(channel: channel, api: api, servers: [home], secondFactor: SecondFactorGuard { step in
+            step.enter("123456")
+            step.submit()
+            return await step.result()
+        })
+        await compareAndApprove(channel, coordinator)
+        XCTAssertEqual(api.verified.count, 1)
+        XCTAssertEqual(api.nearbyClaims, [true, true])
+        XCTAssertEqual(api.approvedCodes, ["USER-1"])
+        await coordinator.cancel()
+    }
+
+    /// An older node of a server being updated refuses the member: the approval
+    /// goes out once without it, and what that answers counts as always. Any
+    /// other refused member is a failure, never sent again.
+    func testAnOlderNodeGetsTheApprovalWithoutTheMember() async {
+        func refusal(of location: String, _ code: String = "unknown_field") -> APIv2Error {
+            .problem(APIv2Problem(type: "problems/validation_failed", title: "t", status: 422, detail: "", instance: nil,
+                errors: [APIv2ProblemError(location: location, code: code, detail: "")]))
+        }
+        let home = entry("a", name: "Home")
+        for (errors, claims, codes) in [
+            ([refusal(of: "body.nearby")], [true, false], 0),
+            ([refusal(of: "body.nearby"), .recentSecondFactorRequired], [true, false, false], 1),
+            ([refusal(of: "body.code")], [true], 0),
+            ([refusal(of: "body.nearby", "invalid")], [true], 0),
+        ] as [([APIv2Error], [Bool], Int)] {
+            let channel = FakePairingChannel()
+            let api = FakePairingAPI()
+            api.nearbyApproval[home.url] = true
+            api.approveErrors = errors.map { $0 }
+            let coordinator = makeCoordinator(channel: channel, api: api, servers: [home], secondFactor: SecondFactorGuard { step in
+                step.enter("123456")
+                step.submit()
+                return await step.result()
+            })
+            await compareAndApprove(channel, coordinator)
+            XCTAssertEqual(api.nearbyClaims, claims)
+            XCTAssertEqual(api.verified.count, codes)
+            XCTAssertEqual(api.approvedCodes, claims.count > 1 ? ["USER-1"] : [])
+            await coordinator.cancel()
+        }
     }
 
     /// Closing the code step brings the comparison back with a neutral note,
@@ -1837,6 +1949,38 @@ final class CompanionMultiAccountTests: XCTestCase {
             return false
         }
         XCTAssertEqual(channel.lastSent, .done)
+    }
+
+    /// Every account says `nearby` for its own server only, compared or not. A
+    /// server whose capability could not be read is read again for its next account.
+    func testEachServerDecidesAboutNearbyForItself() async {
+        let channel = FakePairingChannel()
+        let api = FakePairingAPI()
+        api.lookupBindings = ["B1", "B1", "B1"]
+        api.nearbyApproval = [home.url: true]
+        api.capabilityErrors = [URLError(.timedOut)]
+        let coordinator = makeCoordinator(channel: channel, api: api, servers: [home, cabin], accounts: [
+            "a": [option(home, "alex", "alex", inUse: true), option(home, "sam", "sam")],
+            "b": [option(cabin, "alex-b", "alex", inUse: true)],
+        ])
+        await openChooser(channel, coordinator)
+        await coordinator.pushSelected([CompanionAccountChoice(serverId: "a", localAccountId: "alex"),
+                                        CompanionAccountChoice(serverId: "a", localAccountId: "sam"),
+                                        CompanionAccountChoice(serverId: "b", localAccountId: "alex-b")])
+        let servers = [home, home, cabin]
+        for (index, server) in servers.enumerated() {
+            await waitForPush(index + 1, channel)
+            channel.deliver(.deviceStarted(serverURL: server.url, userCode: "USER-\(index + 1)", matchCode: "ABCD"))
+            if index == 0 {
+                await waitForConfirm(coordinator)
+                await coordinator.confirmMatch()
+            }
+            await expectEventually("approval \(index + 1)") { api.approvedCodes.count == index + 1 }
+            channel.deliver(.serverResult(serverURL: server.url, status: .signedIn, error: nil))
+        }
+        XCTAssertEqual(api.nearbyClaims, [false, true, false])
+        XCTAssertEqual(api.capabilityReads, servers.map(\.url))
+        await coordinator.cancel()
     }
 
     /// The TV goes on, fails or gives up while a code is entered for a request

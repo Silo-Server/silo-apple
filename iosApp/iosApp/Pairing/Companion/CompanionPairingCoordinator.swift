@@ -221,6 +221,9 @@ final class CompanionPairingCoordinator {
     /// The comparison `state` shows.
     private var comparison: Comparison?
     private var isFirstPush = true
+    /// Whether each server takes `nearby` on an approval, by server id. Read
+    /// when the server is pushed, so that the person's tap doesn't wait for it.
+    @ObservationIgnored private var nearbyReads: [String: Task<Bool?, Never>] = [:]
     private var signedIn: [PairingTarget] = []
     private var failed: [FailedServer] = []
     private var runTask: Task<Void, Never>?
@@ -543,6 +546,7 @@ final class CompanionPairingCoordinator {
             return
         }
         let server = target.server
+        readNearbyApproval(of: server)
         let firstPush = isFirstPush
         isFirstPush = false
         if firstPush {
@@ -587,6 +591,17 @@ final class CompanionPairingCoordinator {
         }
     }
 
+    /// Starts to read whether `server` takes `nearby`. A failed read is
+    /// forgotten, so the next account there reads again.
+    private func readNearbyApproval(of server: ServerEntry) {
+        guard nearbyReads[server.id] == nil else { return }
+        nearbyReads[server.id] = Task { [weak self, api] in
+            let answer = try? await api.capability(serverURL: server.url).supportsNearbyApproval
+            if answer == nil { self?.nearbyReads[server.id] = nil }
+            return answer
+        }
+    }
+
     /// "Signing in sam on Home… (2 of 4)".
     private func progressText(for target: PairingTarget) -> String {
         let base = AppLanguage.string(target.username.map { LocalizedStringResource.companionProgressSigningInAccount($0, target.server.displayName) }
@@ -614,6 +629,10 @@ final class CompanionPairingCoordinator {
             await failCurrentAndAdvance(target, message: bearerFailureMessage(approver, server: server))
             return
         }
+        // An unknown answer counts as no: the server then asks for a code
+        // where it always did.
+        var nearby = await nearbyReads[server.id]?.value(within: APIv2Client.submitCapabilityWait) == true
+        guard !owner.isGone else { return }
         // Armed before the suspending approve call (same reasoning as
         // `pushNext`): the TV reports back once its poll mints tokens, and
         // the window covers the HTTP round-trip plus that report.
@@ -635,7 +654,18 @@ final class CompanionPairingCoordinator {
                 armWatchdog(Timeouts.serverResult, stage: "server_result",
                             AppLanguage.string(.pairingErrorStoppedRespondingFinishing(tvName)))
                 do {
-                    try await api.approve(serverURL: server.url, bearer: token, userCode: comparison.request.userCode)
+                    do {
+                        try await api.approve(serverURL: server.url, bearer: token,
+                                              userCode: comparison.request.userCode, nearby: nearby)
+                    } catch APIv2Error.problem(let problem) where nearby && problem.refusesUnknownField("body.nearby") {
+                        // An older node of a server being updated. It
+                        // approved nothing.
+                        nearby = false
+                        nearbyReads[server.id] = Task { false }
+                        guard !owner.isGone else { throw SecondFactorError.superseded }
+                        try await api.approve(serverURL: server.url, bearer: token,
+                                              userCode: comparison.request.userCode, nearby: false)
+                    }
                 } catch {
                     // Once the queue moved on, the watchdog is the next target's.
                     if !owner.isGone { disarmWatchdog() }
@@ -648,7 +678,8 @@ final class CompanionPairingCoordinator {
             self.comparison = comparison
             state = comparison.state
         } catch {
-            // The approval is never re-sent, even when its answer was lost.
+            // An approval that may have been taken is never re-sent, even
+            // when its answer was lost.
             guard !owner.isGone else { return }
             guard Self.isDefiniteRefusal(error) else {
                 // The server may have approved it after all, and the TV's

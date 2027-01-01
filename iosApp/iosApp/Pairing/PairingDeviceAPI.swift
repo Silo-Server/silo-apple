@@ -11,7 +11,10 @@ protocol PairingDeviceAuthorizing: Sendable {
     /// with (`PairingSessionBinding.secret`); nil sends none.
     func poll(serverURL: String, deviceCode: String, bindingSecret: String?) async throws -> APIv2DevicePoll
     func lookup(serverURL: String, bearer: String, userCode: String) async throws -> DeviceLookupResponse
-    func approve(serverURL: String, bearer: String, userCode: String) async throws
+    /// `nearby` says this app found the device on the local network and the
+    /// person confirmed it there. Only companion pairing may say so, and only
+    /// to a server whose capability has `nearby_approval`.
+    func approve(serverURL: String, bearer: String, userCode: String, nearby: Bool) async throws
     /// Proves the second step for the bearer's session, which an account with
     /// two-step sign-in needs before `approve`.
     func verifySecondFactor(serverURL: String, bearer: String, answer: SecondFactorAnswer) async throws
@@ -30,6 +33,11 @@ extension PairingDeviceAuthorizing {
 
     func poll(serverURL: String, deviceCode: String) async throws -> APIv2DevicePoll {
         try await poll(serverURL: serverURL, deviceCode: deviceCode, bindingSecret: nil)
+    }
+
+    /// An approval of a typed, scanned or linked code.
+    func approve(serverURL: String, bearer: String, userCode: String) async throws {
+        try await approve(serverURL: serverURL, bearer: bearer, userCode: userCode, nearby: false)
     }
 
     /// The one withdraw policy for a device request a TV abandoned: send
@@ -139,10 +147,12 @@ struct PairingDeviceAPI: PairingDeviceAuthorizing {
     /// `POST /api/v2/auth/device/approve`. Sent once with the chosen server's
     /// bearer and never replayed: this path has no refresh, and an answer lost
     /// in transit is reported as a failure rather than approved again.
-    func approve(serverURL: String, bearer: String, userCode: String) async throws {
+    func approve(serverURL: String, bearer: String, userCode: String, nearby: Bool) async throws {
+        var body: [String: Any] = ["code": userCode]
+        if nearby { body["nearby"] = true }
         let value: APIv2DeviceDecision = try await post(
             serverURL, "/api/v2/auth/device/approve", bearer: bearer, expectedStatus: 200,
-            body: JSONSerialization.data(withJSONObject: ["code": userCode])
+            body: JSONSerialization.data(withJSONObject: body)
         )
         guard value.status == "approved" else { throw APIv2Error.incompleteAuthResponse }
     }

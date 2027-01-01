@@ -388,6 +388,12 @@ struct APIv2Problem: Decodable, Hashable, Sendable {
         type.split(separator: "/").last.map(String.init) ?? type
     }
 
+    /// Whether the server refused the request because it doesn't know the
+    /// member at `location` (`body.nearby`).
+    func refusesUnknownField(_ location: String) -> Bool {
+        status == 422 && errors?.contains { $0.location == location && $0.code == "unknown_field" } == true
+    }
+
     /// The server's `text` for this problem in the language on screen (D33).
     /// English shows `text` as sent. Another language shows `field`'s
     /// `error.field.<code>` (the first field error unless the caller shows

@@ -26,11 +26,17 @@ struct SecondFactorSupport: Sendable {
     let signIn: Task<Bool?, Never>
 
     /// The answer, or nil when it takes longer than `seconds` from now.
-    func signIn(within seconds: TimeInterval) async -> Bool? {
+    func signIn(within seconds: TimeInterval) async -> Bool? { await signIn.value(within: seconds) }
+}
+
+/// A capability read that was started ahead of its use.
+extension Task where Success == Bool?, Failure == Never {
+    /// The answer, or nil when it takes longer than `seconds` from now.
+    func value(within seconds: TimeInterval) async -> Bool? {
         let (answers, answer) = AsyncStream.makeStream(of: Bool?.self)
-        let reading = Task { answer.yield(await signIn.value) }
-        let waiting = Task {
-            try? await Task.sleep(for: .seconds(seconds))
+        let reading = Task<Void, Never> { answer.yield(await value) }
+        let waiting = Task<Void, Never> {
+            try? await Task<Never, Never>.sleep(for: .seconds(seconds))
             answer.yield(nil)
         }
         defer { reading.cancel(); waiting.cancel() }
