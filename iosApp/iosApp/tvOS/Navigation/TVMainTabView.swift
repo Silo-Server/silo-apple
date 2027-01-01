@@ -336,6 +336,11 @@ struct TVMainTabView: View {
         TVShellPlace(root: selectedRoot, personalRoot: personalRoot, pillSelections: pillSelections)
     }
 
+    /// The startup splash and the audiobook player stay above it.
+    private var showsStandby: Bool {
+        controlReceiver.standbyState != nil && !isStartupSplashVisible && !audioStore.isShowingFullPlayer
+    }
+
     private var presentedShell: some View {
         ZStack(alignment: .top) {
             NavigationStack(path: $router.path) {
@@ -377,18 +382,16 @@ struct TVMainTabView: View {
                     onEnterContent: enterContentFromBar,
                     onProfilePressed: openProfilePanelImmediately,
                     onContentFocusHandoff: recordFocusLeftTopMenu,
+                    isCovered: showsStandby,
                     onReturnFromPanel: handleFocusReturnedFromPanel,
                     onExit: personalRoot != nil
                         ? returnFromPersonalRootInMenu
                         : (selectedRoot == .home ? nil : returnToHomeInMenu)
                 )
             }
-
-            if let standbyState = controlReceiver.standbyState {
-                TVControlStandbyView(receiver: controlReceiver, state: standbyState)
-                    .transition(reduceMotion ? .identity : .opacity)
-                    .zIndex(20)
-            }
+        }
+        .tvAppCover(isPresented: showsStandby) {
+            if let state = controlReceiver.standbyState { TVControlStandbyView(receiver: controlReceiver, state: state) }
         }
         .focusScope(shellFocusNamespace)
         // The anchored cascade / profile panel renders here (not as a ZStack
@@ -1276,6 +1279,8 @@ struct TVMainTabView: View {
             panelFocusReportedGeneration = panelFocusEntryGeneration
             return
         }
+        // The standby screen took it, and gives it back.
+        guard !showsStandby else { return }
 
         let hadPanelFocus = panelHasFocus
         panelHasFocus = false
