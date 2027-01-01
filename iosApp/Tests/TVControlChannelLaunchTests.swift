@@ -478,8 +478,12 @@ final class TVControlChannelLaunchTests: XCTestCase {
 
     /// Back on the remote, for the player that is up in `window`.
     private func pressBack(in window: UIWindow) async throws {
-        try await waitUntil("has focus") { UIFocusSystem.focusSystem(for: window)?.focusedItem != nil }
         let player = try XCTUnwrap(window.rootViewController?.presentedViewController?.view)
+        try await waitUntil("the player has focus") {
+            var place: UIFocusEnvironment? = UIFocusSystem.focusSystem(for: window)?.focusedItem
+            while let next = place, next !== player { place = next.parentFocusEnvironment }
+            return place != nil
+        }
         let press = BackPress(), event = UIPressesEvent()
         for recognizer in player.gestureRecognizers ?? [] where recognizer.allowedPressTypes.contains(UIPress.PressType.menu.rawValue as NSNumber) {
             press.now = .began
