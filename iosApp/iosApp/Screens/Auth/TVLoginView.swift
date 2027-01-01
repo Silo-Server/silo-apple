@@ -76,6 +76,9 @@ struct TVLoginView: View {
         return true
     }
 
+    /// Whether nearby phones can see this TV now and sign it in.
+    private var isVisibleToPhones: Bool { advertiser?.isAdvertised == true && qrVM.offersNearbySignIn }
+
     private var showsPasswordScreen: Bool { showPasswordForm || qrVM.status == .noDeviceSignIn }
 
     var body: some View {
@@ -84,7 +87,7 @@ struct TVLoginView: View {
                 TVPairingReceiverView(coordinator: receiver, advance: goToProfiles)
                     .transition(.opacity)
             } else if let step = loginVM.secondFactor {
-                TVSecondFactorView(step: step)
+                TVSecondFactorView(step: step, canApproveOnPhone: isVisibleToPhones)
                     .transition(.opacity)
             } else if loginVM.showsRecoveryCodeUsed {
                 TVRecoveryCodeUsedView { loginVM.acknowledgeRecoveryCode() }
@@ -619,16 +622,21 @@ struct TVLoginView: View {
 
     /// Password sign-in and a phone approval complete once: polling pauses
     /// (a poll already in flight finishes first) and the password is only
-    /// sent when the approval hasn't won. Success withdraws the code.
+    /// sent when the approval hasn't won. Success withdraws the code. Polling
+    /// goes on while the code step after the password waits for the person.
     private func submitPassword() {
         guard !loginVM.isLoading, !isSubmittingPassword, !isSubmittingNetwork else { return }
         isSubmittingPassword = true
         Task {
             defer { isSubmittingPassword = false }
             guard await qrVM.suspendForPasswordSignIn() else { return }
-            let succeeded = await loginVM.login(router: router)
+            let succeeded = await loginVM.login(router: router, phone: qrVM)
             qrVM.finishPasswordSignIn(succeeded: succeeded)
-            if !succeeded {
+            if case .approved = qrVM.status {
+                // A phone signed in during the code step: say so until the
+                // screen moves on, not show an empty password form.
+                showPasswordForm = false
+            } else if !succeeded {
                 // Leaving the code step is not a failure.
                 if loginVM.error != nil { passwordFailures += 1 }
                 focusedField = loginVM.error?.field == .username ? .username : .password

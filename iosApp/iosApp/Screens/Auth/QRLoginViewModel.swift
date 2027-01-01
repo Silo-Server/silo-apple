@@ -82,8 +82,13 @@ class QRLoginViewModel: NearbySignInCodeSource {
     }
 
     private(set) var status: Status = .gettingCode {
-        didSet { resolveNearbyWaiters() }
+        didSet {
+            resolveNearbyWaiters()
+            if isApproved { onApproved?() }
+        }
     }
+    /// Called once an approval has signed this TV in.
+    @ObservationIgnored var onApproved: (() -> Void)?
     /// The request whose code is on screen, nil while there is none.
     private(set) var session: DeviceLoginStartResponse? {
         didSet { resolveNearbyWaiters() }
@@ -250,7 +255,9 @@ class QRLoginViewModel: NearbySignInCodeSource {
 
     // MARK: - Password single-flight
 
-    /// Call before sending a password or network identity sign-in. Stops
+    /// Call before sending a password, the code after it or a network
+    /// identity sign-in. While the person only enters that code, polling goes
+    /// on, so that a phone can still approve. Stops
     /// polling, letting a poll already in flight finish. Returns false when
     /// the phone approval won (the session is installed; the caller must not
     /// sign in again).
@@ -262,7 +269,7 @@ class QRLoginViewModel: NearbySignInCodeSource {
         return true
     }
 
-    /// The password or network identity sign-in finished. On success the
+    /// The password, code or network identity sign-in finished. On success the
     /// pending code is withdrawn; on failure polling resumes (renewing an
     /// expired code).
     func finishPasswordSignIn(succeeded: Bool) {
@@ -280,7 +287,7 @@ class QRLoginViewModel: NearbySignInCodeSource {
     /// when a code is still being fetched. A phone reaching a paused,
     /// declined or unfinished screen means someone is at the TV, so it gets
     /// a new code, as "Show a new code" would. Nil when none is available,
-    /// and always nil during a password sign-in, which a device approval
+    /// and always nil while a password or its code is checked, which a device approval
     /// must not race.
     func codeForNearbyApproval() async -> DeviceLoginStartResponse? {
         let deadline = now().addingTimeInterval(timing.nearbyCodeWait)

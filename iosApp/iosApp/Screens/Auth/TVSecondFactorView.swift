@@ -7,12 +7,21 @@ import UIKit
 /// nearby iPhone can type it. Menu goes back to the password.
 struct TVSecondFactorView: View {
     let step: SecondFactorStep
-    @State private var text = ""
+    /// Whether a nearby phone can sign this TV in instead.
+    let canApproveOnPhone: Bool
+    @State private var text: String
     @State private var wrongCodes = 0
     @State private var focusAfterKeyboard: Field?
     @FocusState private var focused: Field?
 
     private enum Field: Hashable { case code, submit, alternative, back }
+
+    init(step: SecondFactorStep, canApproveOnPhone: Bool) {
+        self.step = step
+        self.canApproveOnPhone = canApproveOnPhone
+        // The step comes back after a phone that connected gave up.
+        _text = State(initialValue: step.code)
+    }
 
     var body: some View {
         MarqueeTVScreen {
@@ -31,6 +40,8 @@ struct TVSecondFactorView: View {
             )
             // A new field per method, so the keyboard changes with it.
             .id(step.method)
+            // VoiceOver reads what has focus, and the line below never has it.
+            .accessibilityHint(canApproveOnPhone ? Text(.signInTwoStepApproveOnPhone) : Text(verbatim: ""))
             .submitLabel(.done)
             .onSubmit { focusAfterKeyboard = .submit }
             .frame(width: 760)
@@ -43,6 +54,15 @@ struct TVSecondFactorView: View {
                     .frame(width: 760, alignment: .leading)
                     .padding(.top, 16)
                     .transition(.opacity)
+            }
+
+            if canApproveOnPhone {
+                Text(.signInTwoStepApproveOnPhone)
+                    .font(.system(size: 22))
+                    .foregroundStyle(Color.siloOnSurface.opacity(0.4))
+                    .frame(width: 760, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 16)
             }
 
             // One row when it fits, else one button per line, as on the code

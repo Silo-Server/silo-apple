@@ -141,8 +141,12 @@ final class LoginViewModel {
     /// Authenticate with username or email and password. Returns whether the
     /// sign-in succeeded (and routed on). For an account with two-step
     /// sign-in it returns once the code step (`secondFactor`) ended.
+    ///
+    /// `phone` is the TV's device sign-in, which the caller suspended. It goes
+    /// on while the code step waits for the person, and an approval there ends
+    /// the step. The caller finishes it, as for any password sign-in.
     @discardableResult
-    func login(router: AppRouter) async -> Bool {
+    func login(router: AppRouter, phone: QRLoginViewModel? = nil) async -> Bool {
         let identifier = username.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !identifier.isEmpty else {
             error = FormError(AppLanguage.string(.signInForgotErrorLoginRequired), field: .username)
@@ -167,7 +171,7 @@ final class LoginViewModel {
             } catch let pending as PendingSecondFactor {
                 guard !form.isGone else { throw SecondFactorError.superseded }
                 askedForCode = true
-                guard try await passSecondFactor(pending, form: form) else { return false }
+                guard try await passSecondFactor(pending, form: form, phone: phone) else { return false }
                 // The app went somewhere else while the recovery code note was up.
                 guard router.authState == route else { return true }
             }
@@ -189,13 +193,27 @@ final class LoginViewModel {
     }
 
     /// Shows the code step and waits for its end. False when the person left
-    /// it; throws when the server ended it. The password goes either way.
-    private func passSecondFactor(_ pending: PendingSecondFactor, form: SecondFactorOwner) async throws -> Bool {
+    /// it or `phone` signed in; throws when the server ended it. The password
+    /// goes either way.
+    private func passSecondFactor(_ pending: PendingSecondFactor, form: SecondFactorOwner,
+                                  phone: QRLoginViewModel?) async throws -> Bool {
         let step = SecondFactorStep(methods: pending.methods) { [auth] answer, mayFinish in
-            try await auth.completeSecondFactor(pending, answer: answer, mayInstall: mayFinish)
+            // Only one of the two may sign in: an approval that won closed the step.
+            guard await phone?.suspendForPasswordSignIn() != false else { throw SecondFactorError.superseded }
+            try Task.checkCancellation()
+            do {
+                try await auth.completeSecondFactor(pending, answer: answer, mayInstall: mayFinish)
+            } catch {
+                // After the person left, the hold may belong to the next sign-in.
+                if !Task.isCancelled { phone?.finishPasswordSignIn(succeeded: false) }
+                throw error
+            }
         }
         secondFactor = step
+        phone?.onApproved = { [weak step] in step?.leave() }
+        phone?.finishPasswordSignIn(succeeded: false)
         let end = await step.result()
+        phone?.onApproved = nil
         secondFactor = nil
         password = ""
         switch end {

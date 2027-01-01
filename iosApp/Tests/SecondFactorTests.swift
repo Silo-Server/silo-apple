@@ -412,6 +412,142 @@ final class SecondFactorTests: XCTestCase {
         }
     }
 
+    // MARK: - A phone approves meanwhile (TV)
+
+    private let poll = "/api/v2/auth/device/poll"
+    private let pending = #"{"status":"pending","poll_after":1,"opened":false,"profile_id":"","profile_token":"","temporary":false}"#
+
+    private func deviceFixture(_ name: String) -> String {
+        APIv2FixtureTestSupport.text(named: name, bundleClass: SecondFactorTests.self)
+    }
+
+    /// The TV's sign-in screen: a code for phones is up, and the password is
+    /// being sent as `TVLoginView` sends it.
+    private func signInOnTV(_ model: LoginViewModel) async throws -> (QRLoginViewModel, Task<Bool, Never>) {
+        stub.reply(path: "/api/v2/auth/device/capability", 200, deviceFixture("get_device_login_capability_ok"))
+        stub.reply(path: "/api/v2/auth/device/start", 201, deviceFixture("start_device_login_ok"))
+        stub.reply(path: "/api/v2/auth/device/cancel", 200, deviceFixture("cancel_device_login_ok"))
+        stub.reply(path: poll, 200, pending)
+        var timing = QRLoginViewModel.Timing.standard
+        timing.minimumPoll = 0.05
+        let phone = QRLoginViewModel(auth: auth, tokenStore: store, timing: timing,
+            sleeper: { try? await Task.sleep(for: .milliseconds(Int64(max(0, $0) * 10))) },
+            devices: PairingDeviceAPI(session: stub.makeSession()))
+        addTeardownBlock { @MainActor in phone.stop() }
+        await phone.begin(deviceName: "TV", devicePlatform: "tvos")
+        await expectEventually("a code for phones") { phone.status == .waiting }
+        let signIn = Task {
+            guard await phone.suspendForPasswordSignIn() else { return false }
+            let succeeded = await model.login(router: AppRouter(), phone: phone)
+            phone.finishPasswordSignIn(succeeded: succeeded)
+            return succeeded
+        }
+        return (phone, signIn)
+    }
+
+    /// While the person looks for a code, a phone can sign the TV in: the step
+    /// closes, and neither the code typed so far nor the password is sent.
+    func testAPhonesApprovalEndsTheCodeStep() async throws {
+        let model = signInModel()
+        let (phone, signIn) = try await signInOnTV(model)
+        let step = try await step(of: model)
+        step.enter("123456")
+        let polls = count(poll)
+        await expectEventually("polling goes on") { self.count(self.poll) > polls + 1 }
+        let offered = await phone.codeForNearbyApproval()
+        XCTAssertNotNil(offered)
+
+        stub.reply(path: poll, 200, deviceFixture("poll_device_login_ok"))
+        let signedIn = await signIn.value
+        XCTAssertFalse(signedIn, "the phone signed in, not the password")
+        XCTAssertEqual(phone.status, .approved(account: "laura"))
+        XCTAssertFalse(step.isOpen)
+        XCTAssertEqual(step.code, "")
+        XCTAssertNil(model.secondFactor)
+        XCTAssertNil(model.error)
+        XCTAssertEqual(model.password, "")
+        step.submit()
+        XCTAssertEqual(count(complete), 0)
+        XCTAssertEqual(count(login), 1)
+    }
+
+    /// The code is pressed while the poll that brings the approval is on its
+    /// way: the approval signs in, and the code is not sent.
+    func testACodePressedAsThePhoneApprovesIsNotSent() async throws {
+        stub.reply(path: complete, 200, tokenPair)
+        let model = signInModel()
+        let (phone, signIn) = try await signInOnTV(model)
+        let step = try await step(of: model)
+        stub.reply(path: poll, 200, deviceFixture("poll_device_login_ok"))
+        stub.hold(path: poll)
+        await stub.waitUntilHeld()
+        step.enter("123456")
+        step.submit()
+        XCTAssertTrue(step.isChecking)
+        stub.release()
+        let signedIn = await signIn.value
+        XCTAssertFalse(signedIn)
+        XCTAssertEqual(phone.status, .approved(account: "laura"))
+        XCTAssertFalse(step.isOpen)
+        XCTAssertEqual(count(complete), 0)
+    }
+
+    /// The phone approves while a code is checked. The code decides first: no
+    /// poll collects the approval meanwhile. A right one signs in and withdraws
+    /// the phone's request; after a wrong one the approval signs in.
+    func testAnApprovalWaitsForTheCodeBeingChecked() async throws {
+        for right in [true, false] {
+            stub.reply(path: complete, right ? 200 : 422, right ? tokenPair : wrongCode)
+            let model = signInModel()
+            let (phone, signIn) = try await signInOnTV(model)
+            let step = try await step(of: model)
+            stub.hold(path: complete)
+            step.enter("123456")
+            step.submit()
+            await stub.waitUntilHeld()
+            let polls = count(poll)
+            stub.reply(path: poll, 200, deviceFixture("poll_device_login_ok"))
+            try await Task.sleep(for: .milliseconds(200))
+            XCTAssertEqual(count(poll), polls)
+            XCTAssertFalse(phone.isPolling)
+            stub.release()
+
+            let signedIn = await signIn.value
+            XCTAssertEqual(signedIn, right)
+            let access = await store.getAccessToken()
+            if right {
+                XCTAssertEqual(access, "replacement")
+                XCTAssertNil(phone.session)
+                XCTAssertEqual(count(poll), polls)
+                await expectEventually("the request is withdrawn") { self.count("/api/v2/auth/device/cancel") == 1 }
+            } else {
+                XCTAssertEqual(phone.status, .approved(account: "laura"))
+                XCTAssertNotEqual(access, "replacement")
+                XCTAssertNil(model.error)
+            }
+        }
+    }
+
+    /// Going back while the code waits for the last poll sends nothing, and
+    /// the code for phones stays alive.
+    func testLeavingTheStepKeepsTheCodeForPhones() async throws {
+        let model = signInModel()
+        let (phone, signIn) = try await signInOnTV(model)
+        let step = try await step(of: model)
+        stub.hold(path: poll)
+        await stub.waitUntilHeld()
+        step.enter("123456")
+        step.submit()
+        step.leave()
+        let signedIn = await signIn.value
+        XCTAssertFalse(signedIn)
+        stub.release()
+        let polls = count(poll)
+        await expectEventually("polling goes on") { self.count(self.poll) > polls + 1 }
+        XCTAssertEqual(phone.status, .waiting)
+        XCTAssertEqual(count(complete), 0)
+    }
+
     // MARK: - Leaving and pressing twice
 
     /// The server accepted the code after the person went back: nobody is
