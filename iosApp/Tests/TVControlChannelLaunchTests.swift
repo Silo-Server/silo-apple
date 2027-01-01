@@ -459,12 +459,15 @@ final class TVControlChannelLaunchTests: XCTestCase {
 
     /// The shell's player in a window, which takes the presses of the remote.
     private func showPlayer() throws -> UIWindow {
+        try show(Color.black.modifier(LiveTVStreamPresentation(store: receiver.channels, waits: false)).environment(AppRouter()))
+    }
+
+    private func show(_ page: some View) throws -> UIWindow {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let others = scene.windows
         for other in others { other.isUserInteractionEnabled = false }
         let window = UIWindow(windowScene: scene)
-        window.rootViewController = UIHostingController(rootView: Color.black
-            .modifier(LiveTVStreamPresentation(store: receiver.channels, waits: false)).environment(AppRouter()))
+        window.rootViewController = UIHostingController(rootView: page)
         window.makeKeyAndVisible()
         addTeardownBlock { @MainActor in
             window.rootViewController?.dismiss(animated: false)
@@ -532,18 +535,99 @@ final class TVControlChannelLaunchTests: XCTestCase {
         try await waitUntil("closes") { self.stream.channel == nil }
     }
 
+    /// Whether the cover that has just come up in `window` still moves.
+    private func hasRisingCover(_ window: UIWindow) async throws -> Bool {
+        try await waitUntil("comes up") { window.rootViewController?.presentedViewController != nil }
+        try await Task.sleep(for: .milliseconds(100))
+        return try XCTUnwrap(window.rootViewController?.presentedViewController).isBeingPresented
+    }
+
     /// tvOS drops every press of the remote while a cover rises.
     func testThePlayerOfALaunchDoesNotRise() async throws {
         install()
         let window = try showPlayer()
         let phone = try await self.phone("phone")
         try await launch("one", from: phone)
-        try await waitUntil("comes up") { window.rootViewController?.presentedViewController != nil }
-        XCTAssertFalse(try XCTUnwrap(window.rootViewController?.presentedViewController).isBeingPresented)
+        let isRising = try await hasRisingCover(window)
+        XCTAssertFalse(isRising)
         XCTAssertTrue(receiver.isStarting)
         try await pressBack(in: window)
         try await waitUntil("says so") { phone.cancels.map(\.requestId) == ["offer-one"] }
         XCTAssertNil(stream.channel)
+    }
+
+    /// Nor does that of a title, unless the viewer started it on the TV.
+    func testThePlayerOfALaunchedTitleDoesNotRise() async throws {
+        install()
+        let router = AppRouter()
+        receiver.router = router
+        let phone = try await self.phone("phone")
+        offer(phone, "offer")
+        try await waitUntil("ready") { phone.readies == ["offer"] }
+        for isPhoneLaunch in [true, false] {
+            let window = try show(Color.black.modifier(TVLibraryPlayerPresentation(
+                router: router, waits: false, isUp: .constant(false), player: { _ in Color.black })))
+            if isPhoneLaunch {
+                phone.session.enqueue(.launch(SiloControlLaunchRequest(serverId: serverId, playback: SiloControlPlaybackRequest(
+                    contentId: "film", fileId: nil, audioTrackIndex: nil, subtitleTrackIndex: nil, startFromBeginning: true, resumePosition: nil))))
+            } else {
+                router.presentPlayer(contentId: "film")
+            }
+            let isRising = try await hasRisingCover(window)
+            XCTAssertEqual(isRising, !isPhoneLaunch)
+            router.presentedPlayer = nil
+            try await waitUntil("closes") { window.rootViewController?.presentedViewController == nil }
+        }
+    }
+
+    /// The channel before a title closes first. Meanwhile the TV says what it
+    /// opens, and Back ends that.
+    func testBackEndsATitleThatWaitsForTheChannelsStop() async throws {
+        approveHandoffs(to: "bruno")
+        var stopping: CheckedContinuation<Void, Never>?
+        install(stop: { _ in await withCheckedContinuation { stopping = $0 } })
+        let router = AppRouter()
+        receiver.router = router
+        let phone = try await self.phone("phone")
+        try await lend("bruno", "lent", from: phone)
+        phone.session.enqueue(.launchChannel(.init(serverId: serverId, channelId: "one", requestId: "launch-one")))
+        try await waitUntil("opens") { self.stream.isOpen }
+        picture.show()
+        stream.coverAppeared()
+        try await waitUntil("plays") { phone.started.contains("launch-one") }
+        phone.session.enqueue(.launch(SiloControlLaunchRequest(serverId: serverId, playback: SiloControlPlaybackRequest(
+            contentId: "film", fileId: nil, audioTrackIndex: nil, subtitleTrackIndex: nil, startFromBeginning: true, resumePosition: nil))))
+        try await waitUntil("asks the server to stop") { stopping != nil }
+        stream.coverDismissed()
+        XCTAssertNotNil(receiver.standbyState?.preparing)
+        XCTAssertTrue(receiver.cancelStart())
+        XCTAssertNil(router.presentedPlayer)
+        XCTAssertNil(try XCTUnwrap(receiver.standbyState).preparing)
+        XCTAssertFalse(receiver.isStarting)
+        try await waitUntil("says so") { phone.cancels.map(\.reason) == [SiloControlHandoffCancelReason.controllerCancelled] }
+        stopping?.resume()
+        try await waitUntil("given back") { identity == nil }
+        XCTAssertEqual(phone.errors, [])
+    }
+
+    /// A title that a phone launched is its own until the first picture.
+    func testBackEndsATitleThatOpensInItsPlayer() async throws {
+        install()
+        let router = AppRouter(), player = PlayerViewModel()
+        receiver.router = router
+        let phone = try await self.phone("phone")
+        offer(phone, "offer")
+        try await waitUntil("ready") { phone.readies == ["offer"] }
+        phone.session.enqueue(.launch(SiloControlLaunchRequest(serverId: serverId, playback: SiloControlPlaybackRequest(
+            contentId: "film", fileId: nil, audioTrackIndex: nil, subtitleTrackIndex: nil, startFromBeginning: true, resumePosition: nil))))
+        try await waitUntil("presented") { router.presentedPlayer != nil }
+        player.isLoading = true
+        receiver.registerPlayer(player, contentId: "film")
+        XCTAssertNil(receiver.standbyState, "The player says what it opens")
+        XCTAssertTrue(receiver.cancelStart())
+        XCTAssertNil(router.presentedPlayer)
+        try await waitUntil("says so") { phone.cancels.map(\.requestId) == ["offer"] }
+        XCTAssertFalse(receiver.cancelStart())
     }
 
     /// Under the TV's own profile the phone hears at once that it can play, and
