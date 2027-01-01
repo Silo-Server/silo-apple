@@ -214,17 +214,12 @@ struct TVSubtitleSettingsPane: View {
             .focused(detailFocus, equals: .subtitleFontColor)
 
             if viewModel.offersSubtitleTextOpacity {
-                TVSettingsMeterRow(
+                TVSettingsPercentRow(
                     title: .settingsSubtitlesTextOpacity,
-                    value: viewModel.subtitleAppearance.textOpacity,
-                    range: 1...100
-                ) {
-                    presentPicker(TVSettingsPickerRequest(
-                        title: .settingsSubtitlesTextOpacity,
-                        options: TVSettingsOptions.textOpacity(current: viewModel.subtitleAppearance.textOpacity),
-                        selection: textOpacityBinding
-                    ))
-                }
+                    range: 5...100,
+                    value: opacityBinding(\.textOpacity),
+                    presentPicker: presentPicker
+                )
                 .focused(detailFocus, equals: .subtitleTextOpacity)
             }
 
@@ -239,17 +234,12 @@ struct TVSubtitleSettingsPane: View {
             }
 
             if viewModel.subtitleAppearance.backgroundStyle == .box {
-                TVSettingsMeterRow(
+                TVSettingsPercentRow(
                     title: .settingsSubtitlesBackgroundOpacity,
-                    value: viewModel.subtitleAppearance.backgroundOpacity,
-                    range: 0...100
-                ) {
-                    presentPicker(TVSettingsPickerRequest(
-                        title: .settingsSubtitlesBackgroundOpacity,
-                        options: TVSettingsOptions.backgroundOpacity(current: viewModel.subtitleAppearance.backgroundOpacity),
-                        selection: backgroundOpacityBinding
-                    ))
-                }
+                    range: 0...100,
+                    value: opacityBinding(\.backgroundOpacity),
+                    presentPicker: presentPicker
+                )
                 .focused(detailFocus, equals: .subtitleBackgroundOpacity)
 
                 TVSettingsSwatchRow(
@@ -328,18 +318,12 @@ struct TVSubtitleSettingsPane: View {
         range: SubtitleDynamicRange,
         focus: TVSettingsDetailFocus
     ) -> some View {
-        TVSettingsMeterRow(
+        TVSettingsPercentRow(
             title: title,
-            value: viewModel.subtitleBrightness[range],
-            range: SubtitleBrightness.minPercent...SubtitleBrightness.maxPercent
-        ) {
-            previewRange = range
-            presentPicker(TVSettingsPickerRequest(
-                title: title,
-                options: TVSettingsOptions.brightness(current: viewModel.subtitleBrightness[range]),
-                selection: brightnessBinding(for: range)
-            ))
-        }
+            range: SubtitleBrightness.minPercent...SubtitleBrightness.maxPercent,
+            value: brightnessBinding(for: range),
+            presentPicker: presentPicker
+        )
         .focused(detailFocus, equals: focus)
     }
 
@@ -415,29 +399,13 @@ struct TVSubtitleSettingsPane: View {
         )
     }
 
-    private var textOpacityBinding: Binding<String> {
+    private func opacityBinding(_ keyPath: WritableKeyPath<SubtitleAppearance, Int>) -> Binding<Int> {
         Binding(
-            get: { String(viewModel.subtitleAppearance.textOpacity) },
-            set: { value in
-                guard let opacity = Int(value) else { return }
+            get: { viewModel.subtitleAppearance[keyPath: keyPath] },
+            set: { opacity in
                 var next = viewModel.subtitleAppearance
-                next.textOpacity = opacity
-                Task { await viewModel.setSubtitleAppearance(next) }
-            }
-        )
-    }
-
-    private var backgroundOpacityBinding: Binding<String> {
-        Binding(
-            get: { String(viewModel.subtitleAppearance.backgroundOpacity) },
-            set: { value in
-                guard let opacity = Int(value) else { return }
-                var next = viewModel.subtitleAppearance
-                next.backgroundOpacity = opacity
-                if opacity > 0 {
-                    next.backgroundStyle = .box
-                }
-                Task { await viewModel.setSubtitleAppearance(next) }
+                next[keyPath: keyPath] = opacity
+                PlayerSettings.shared.stageSubtitleAppearance(next)
             }
         )
     }
@@ -482,13 +450,14 @@ struct TVSubtitleSettingsPane: View {
         )
     }
 
-    private func brightnessBinding(for range: SubtitleDynamicRange) -> Binding<String> {
+    private func brightnessBinding(for range: SubtitleDynamicRange) -> Binding<Int> {
         Binding(
-            get: { String(viewModel.subtitleBrightness[range]) },
-            set: { rawValue in
-                guard let percent = Int(rawValue) else { return }
+            get: { viewModel.subtitleBrightness[range] },
+            set: { percent in
                 previewRange = range
-                viewModel.updateSubtitleBrightness { $0[range] = percent }
+                var next = viewModel.subtitleBrightness
+                next[range] = percent
+                PlayerSettings.shared.stageSubtitleBrightness(next)
             }
         )
     }

@@ -250,9 +250,23 @@ struct TVSettingsView: View {
     }
     #endif
 
+    // A native move to the rail would consume Left before the slider sees it.
+    // Back restores rail focus, and vertical moves stay native.
+    private var adjustingPercentage: Bool {
+        guard preferredFocusOwner == .detail else { return false }
+        switch detailFocus {
+        case .subtitleTextOpacity, .subtitleBackgroundOpacity,
+             .subtitleBrightnessSdr, .subtitleBrightnessHdr, .subtitleBrightnessDolbyVision:
+            return true
+        default:
+            return false
+        }
+    }
+
     private var settingsContent: some View {
         HStack(alignment: .top, spacing: 48) {
             rail
+                .disabled(adjustingPercentage)
                 .padding(.vertical, 20)
                 .frame(width: 472)
                 .defaultFocus(

@@ -143,26 +143,6 @@ enum TVSettingsOptions {
     static let backgroundStyle: [TVSettingsOption] =
         SubtitleBackgroundStylePreset.selectableCases.map { .init(id: $0.rawValue, label: $0.labelResource) }
 
-    /// 5-point steps from `from`, plus the current value when another client
-    /// stored one between them (see ``SubtitleAppearance/opacityPickerValues(current:lowest:step:)``).
-    private static func opacityOptions(current: Int, from: Int) -> [TVSettingsOption] {
-        SubtitleAppearance.opacityPickerValues(current: current, lowest: from, step: 5)
-            .map { .init(id: String($0), label: .verbatim(LocaleFormat.percent($0))) }
-    }
-
-    static func backgroundOpacity(current: Int) -> [TVSettingsOption] {
-        opacityOptions(current: current, from: 0)
-    }
-
-    static func textOpacity(current: Int) -> [TVSettingsOption] {
-        opacityOptions(current: current, from: 5)
-    }
-
-    static func brightness(current: Int) -> [TVSettingsOption] {
-        SubtitleBrightness.pickerValues(current: current, step: 5)
-            .map { .init(id: String($0), label: .verbatim(LocaleFormat.percent($0))) }
-    }
-
     static let backgroundColor: [TVSettingsOption] =
         SubtitleAppearance.backgroundColors.map { .init(id: $0.hex, label: .verbatim($0.label)) }
 
@@ -622,38 +602,70 @@ private struct TVSettingsSwatchRowContent: View {
     }
 }
 
-/// Single-button stepped percentage row displaying a 10-segment visual meter
-/// and tabular percentage value. Activating it opens the picker sheet with
-/// off-list values preserved losslessly.
-struct TVSettingsMeterRow: View {
+/// One focus target. Select still opens the full list of percentages.
+struct TVSettingsPercentRow: View {
     let title: LocalizedStringResource
-    let value: Int
     let range: ClosedRange<Int>
-    let action: () -> Void
+    @Binding var value: Int
+    let presentPicker: (TVSettingsPickerRequest) -> Void
+    @Environment(\.layoutDirection) private var layoutDirection
 
     var body: some View {
-        Button(action: action) {
-            TVSettingsMeterRowContent(title: title, value: value, range: range)
+        Button {
+            let options = SubtitleAppearance.opacityPickerValues(current: value, lowest: range.lowerBound, step: 5)
+            presentPicker(TVSettingsPickerRequest(
+                title: title,
+                options: options.map { .init(id: String($0), label: .verbatim(LocaleFormat.percent($0))) },
+                selection: Binding(
+                    get: { String(value) },
+                    set: { if let percent = Int($0) { value = percent } }
+                )
+            ))
+        } label: {
+            TVSettingsPercentLabel(title: title, value: value, range: range)
         }
         .buttonStyle(TVSettingsPaneRowStyle())
+        .onMoveCommand { direction in
+            switch direction {
+            case .left, .right:
+                adjust(increasing: (direction == .right) == (layoutDirection == .leftToRight))
+            default:
+                break
+            }
+        }
         .accessibilityIdentifier(title.key)
+        .accessibilityLabel(Text(title))
         .accessibilityValue(Text(verbatim: LocaleFormat.percent(value)))
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: adjust(increasing: true)
+            case .decrement: adjust(increasing: false)
+            @unknown default: break
+            }
+        }
+    }
+
+    private func adjust(increasing: Bool) {
+        if let next = Self.neighbor(of: value, in: range, increasing: increasing) {
+            value = next
+        }
+    }
+
+    // A synced value can fall between stops. Move to the next picker value
+    // in the requested direction, leaving the original untouched on focus.
+    static func neighbor(of value: Int, in range: ClosedRange<Int>, increasing: Bool) -> Int? {
+        let stops = SubtitleAppearance.opacityPickerValues(
+            current: value, lowest: range.lowerBound, step: 5
+        )
+        return increasing ? stops.first { $0 > value } : stops.last { $0 < value }
     }
 }
 
-private struct TVSettingsMeterRowContent: View {
+private struct TVSettingsPercentLabel: View {
     let title: LocalizedStringResource
     let value: Int
     let range: ClosedRange<Int>
     @Environment(\.isFocused) private var isFocused
-
-    private var filledSegments: Int {
-        guard range.upperBound > range.lowerBound else { return 10 }
-        let clamped = max(range.lowerBound, min(range.upperBound, value))
-        if clamped == 0 { return 0 }
-        let fraction = Double(clamped - range.lowerBound) / Double(range.upperBound - range.lowerBound)
-        return max(1, min(10, Int((fraction * 10).rounded())))
-    }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -664,30 +676,36 @@ private struct TVSettingsMeterRowContent: View {
 
             Spacer(minLength: 10)
 
-            HStack(spacing: 3) {
-                ForEach(0..<10, id: \.self) { index in
-                    Capsule(style: .continuous)
-                        .fill(segmentFill(filled: index < filledSegments))
-                        .frame(width: 10, height: 7)
+            HStack(spacing: 14) {
+                arrow("chevron.backward", increasing: false)
+                GeometryReader { geometry in
+                    let fraction = CGFloat(value - range.lowerBound) / CGFloat(range.upperBound - range.lowerBound)
+                    let position = geometry.size.width * min(1, max(0, fraction))
+                    ZStack(alignment: .leading) {
+                        Capsule().opacity(0.2)
+                        Capsule().frame(width: position)
+                        Circle()
+                            .frame(width: isFocused ? 20 : 14, height: isFocused ? 20 : 14)
+                            .position(x: position, y: geometry.size.height / 2)
+                    }
+                    .animation(.easeOut(duration: 0.12), value: value)
                 }
+                .frame(minWidth: 90, idealWidth: 180, maxWidth: 180, maxHeight: 7)
+                arrow("chevron.forward", increasing: true)
             }
 
             Text(verbatim: LocaleFormat.percent(value))
                 .font(.system(size: 22, weight: .semibold))
                 .monospacedDigit()
                 .frame(minWidth: 64, alignment: .trailing)
-
-            Image(systemName: "chevron.forward")
-                .font(.system(size: 17, weight: .semibold))
-                .opacity(0.5)
         }
     }
 
-    private func segmentFill(filled: Bool) -> Color {
-        if filled {
-            return isFocused ? Color.siloSettingsCanvas : Color.white.opacity(0.86)
-        }
-        return isFocused ? Color.black.opacity(0.16) : Color.white.opacity(0.14)
+    private func arrow(_ name: String, increasing: Bool) -> some View {
+        let available = increasing ? value < range.upperBound : value > range.lowerBound
+        return Image(systemName: name)
+            .font(.system(size: 17, weight: .semibold))
+            .opacity(isFocused ? (available ? 1 : 0.2) : 0)
     }
 }
 
