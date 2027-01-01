@@ -122,6 +122,8 @@ final class LiveTVStreamPlayer {
     private(set) var coverPresented = false
     private var pendingRetirements = 0
     var blocksLibraryPlayer: Bool { coverPresented || pendingRetirements > 0 }
+    /// This channel's own player is up, and not one that still leaves.
+    var isOnScreen: Bool { coverPresented && !coverCloses }
     /// The player of a channel that ended is still on its way out.
     private var coverCloses = false
     @ObservationIgnored private var coverTimer: LiveTVTimer?
@@ -135,7 +137,7 @@ final class LiveTVStreamPlayer {
     /// that isn't closing can end one, and the next waits for its own.
     var expanded: Bool {
         get { channel != nil && !coverCloses }
-        set { if !newValue, coverPresented, !coverCloses { stop() } }
+        set { if !newValue, isOnScreen { stop() } }
     }
 
     func coverAppeared() {
@@ -164,6 +166,9 @@ final class LiveTVStreamPlayer {
     var expanded = false
     /// The full player is on screen.
     var coverPresented = false
+    /// In the full player, the small one or the system's window. The full one
+    /// cannot come up over a page that covers the app.
+    var isOnScreen: Bool { channel != nil && (coverPresented || !expanded || PictureInPictureCoordinator.shared.isEngaged) }
     @ObservationIgnored private let system = LiveTVSystemPlayback()
     /// The app is away, and the channel's stream was given back meanwhile.
     private var isAway = false
@@ -473,7 +478,8 @@ final class LiveTVStreamPlayer {
         expanded = true
         #endif
         let hasNothingOn = if case .nothingPlaying = scheduled?.session.phase { true } else { false }
-        if channel?.id == next.id, channel?.isLive == next.isLive, phase != .failed || (requestID != nil && hasNothingOn) {
+        if !isHolding, channel?.id == next.id, channel?.isLive == next.isLive,
+           phase != .failed || (requestID != nil && hasNothingOn) {
             // A remote asks for it again to have it live, whatever it was doing.
             if let requestID {
                 viewing?.requestID = requestID
@@ -493,13 +499,27 @@ final class LiveTVStreamPlayer {
         return true
     }
 
-    /// Closes the stream of a channel that is still opening, while the next one
-    /// is looked up. The player stays up for that, and shows that it tunes.
-    func giveUpOpening() {
+    /// The channel before one that was given up. Nothing of it is open yet.
+    private(set) var isHolding = false
+
+    /// A channel that is still opening gives way to one that is looked up now.
+    /// `before`, which was on before it, is the channel again and keeps its
+    /// viewing, but opens only if the next one comes to nothing.
+    func giveUpOpening(for before: LiveTVChannel?) {
         guard channel != nil else { return }
+        guard let before else {
+            #if os(tvOS)
+            let last = lastChannel
+            defer { lastChannel = last }
+            #endif
+            return stop()
+        }
         retire()
+        view(before, returns: true)
+        channel = before
         livePhase = .tuning
         liveStatus = .tuning
+        isHolding = true
     }
 
     /// A remote's launch failed, and nothing may start later by itself: back to
@@ -507,7 +527,9 @@ final class LiveTVStreamPlayer {
     func leaveFailedLaunch(for before: LiveTVChannel?) {
         guard let failed = channel else { return }
         guard let before else { return stop() }
+        let hasOpened = !isHolding
         begin(before, store: store ?? .shared, returns: true)
+        guard hasOpened else { return }
         notice = LiveTVMessage(title: .tvLiveSwitchFailed(AppLanguage.isolated(failed.displayName)))
     }
 
@@ -529,6 +551,7 @@ final class LiveTVStreamPlayer {
     private func begin(
         _ next: LiveTVChannel, store: LiveTVStore, requestID: String? = nil, viewingID: String? = nil, returns: Bool = false
     ) {
+        isHolding = false
         view(next, requestID: requestID, viewingID: viewingID, returns: returns)
         speedTests.playbackStarting(by: self)
         #if os(tvOS)
@@ -1401,6 +1424,7 @@ final class LiveTVStreamPlayer {
         retire(releaseWithin: limit)
         share(nil)
         channel = nil
+        isHolding = false
         viewing = nil
         earlierViewings = [:]
         #if os(tvOS)

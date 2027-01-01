@@ -17,16 +17,22 @@ extension LiveTVStreamPlayer {
         return controlFailure
     }
 
-    /// The channel's picture, or its card for when nothing is scheduled. The
-    /// next program comes by itself after a gap of seconds, so that is no card.
-    var showsWhatIsOn: Bool {
-        if case .nothingPlaying(between: false) = scheduled?.session.phase { return true }
-        return phase == .playing
-    }
+    /// The viewer has what is on: the channel's picture, or its card for when
+    /// nothing is scheduled. A launch is answered by this, and the state that
+    /// says so goes by it too. Behind a dialog or a film that still closes,
+    /// nobody sees the channel yet.
+    var hasComeUp: Bool { controlFailure == nil && !isOpening && isOnScreen }
 
-    /// No picture yet, and one is still to come.
+    /// No picture yet, and one is still to come. So it is in a gap of seconds
+    /// before the next program.
     var isOpening: Bool {
-        if let phase = scheduled?.session.phase, case .startFailed(transient: true, _) = phase { return true }
+        if let session = scheduled?.session {
+            switch session.phase {
+            case .startFailed(transient: true, _): return true
+            case .nothingPlaying: return session.isShortGap
+            default: break
+            }
+        }
         switch phase {
         case .tuning: return true
         // One that is opened again has no picture of its own yet either.
@@ -73,10 +79,12 @@ extension LiveTVStreamPlayer.ControlFailure {
 
 extension LiveTVStore {
     /// The channel a remote or the server names, if this screen can play it.
-    func channelToPlay(_ id: String) async -> LiveTVChannel? {
+    /// `isWanted` is asked again before the lookup goes out under the login of
+    /// that moment.
+    func channelToPlay(_ id: String, while isWanted: () -> Bool) async -> LiveTVChannel? {
         let features = LiveTVFeatureStore.shared
         if !features.isResolved { await features.refresh() }
-        guard !features.isKnownUnavailable, let channel = await findChannel(id),
+        guard isWanted(), !features.isKnownUnavailable, let channel = await findChannel(id),
               !channel.isUnplayable, !channel.isLive || usesLiveGuide else { return nil }
         return channel
     }

@@ -17,8 +17,7 @@ extension LiveTVStreamPlayer {
         state.title = title ?? channel.name
         state.subtitle = channel.displayName
         state.isPlaying = isPlaying
-        // Behind a dialog or a film that still closes, nobody sees it yet.
-        state.isLoading = failure == nil && (isOpening || !coverPresented)
+        state.isLoading = failure == nil && !hasComeUp
         state.isBuffering = failure == nil && phase == .reconnecting && !isOpening
         state.error = failure?.message
         state.hasNextEpisode = false

@@ -70,7 +70,7 @@ final class SiloRemoteChannel {
 
     private func follow() {
         withObservationTracking {
-            _ = (stream.viewing, stream.showsWhatIsOn, stream.paused, stream.behindLive, stream.isShared)
+            _ = (stream.viewing, stream.hasComeUp, stream.paused, stream.behindLive, stream.isShared)
         } onChange: { [weak self] in
             Task { @MainActor in self?.follow() }
         }
@@ -79,7 +79,7 @@ final class SiloRemoteChannel {
 
     private func update() {
         let before = (reported, paused)
-        if let viewing = stream.viewing, stream.showsWhatIsOn, viewing.id != reported?.session {
+        if let viewing = stream.viewing, stream.hasComeUp, viewing.id != reported?.session {
             ending?.cancel()
             ending = nil
             reported = Viewing(session: viewing.id, channel: viewing.channelID)
@@ -151,7 +151,7 @@ final class SiloRemoteChannel {
         // While the last change still opens, what was on before that counts.
         let isOpening = change?.named == session && isOn(change?.opening)
         if isOpening {
-            stream.giveUpOpening()
+            stream.giveUpOpening(for: change?.before?.channel)
         } else {
             change = Change(named: session, before: stream.viewing.flatMap { viewing in stream.channel.map { (viewing.id, $0) } })
         }
@@ -176,7 +176,7 @@ final class SiloRemoteChannel {
 
     private func open(_ channel: String, as session: String, until deadline: ContinuousClock.Instant,
                       mayOpen: () -> Bool) async -> Outcome {
-        let found = await store.channelToPlay(channel)
+        let found = await store.channelToPlay(channel) { !Task.isCancelled && mayOpen() }
         guard !Task.isCancelled else { return .withdrawn }
         guard let found else { return .failed(reason: "channel_unavailable") }
         guard ContinuousClock.now < deadline, mayOpen(),
@@ -194,7 +194,7 @@ final class SiloRemoteChannel {
                 guard let refused = stream.refusedViewing, refused.viewing.id == session else { return .failed(reason: nil) }
                 return reason(.init(refused.trouble))
             }
-            if stream.showsWhatIsOn { return .started }
+            if stream.hasComeUp { return .started }
             if let failure = stream.launchFailure { return reason(failure) }
             guard ContinuousClock.now < deadline else { return .failed(reason: nil) }
             try? await Task.sleep(for: Self.look)

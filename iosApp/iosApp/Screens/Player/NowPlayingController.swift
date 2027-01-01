@@ -513,9 +513,10 @@ final class NowPlayingController {
 
     private func updateCommandAvailability() {
         guard drivesBoundCenters, let center = commandCenter else { return }
-        let canPause = handlers.map { $0.canPause() || $0.isPaused() } ?? true
+        let canPause = handlers?.canPause() ?? true
         center.pauseCommand.isEnabled = canPause
-        center.togglePlayPauseCommand.isEnabled = canPause
+        // Play still ends a pause.
+        center.togglePlayPauseCommand.isEnabled = canPause || handlers?.isPaused() == true
         let canSkip = handlers?.canSkip() ?? true
         center.skipForwardCommand.isEnabled = canSkip
         center.skipBackwardCommand.isEnabled = canSkip

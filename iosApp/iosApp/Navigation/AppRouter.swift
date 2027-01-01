@@ -727,6 +727,8 @@ final class AppRouter {
         let currentTitle: String
         let currentContentId: String?
         let targetName: String
+        /// Who was asked.
+        let scope = AccountScope.current
     }
     var pendingReplaceRemotePlayback: ReplaceRemotePlaybackChoice?
 
@@ -738,6 +740,7 @@ final class AppRouter {
     func confirmReplaceRemotePlayback() {
         guard let choice = pendingReplaceRemotePlayback else { return }
         pendingReplaceRemotePlayback = nil
+        guard choice.scope == .current else { return }
         let consent = SiloControlReplaceConsent(contentId: choice.currentContentId)
         switch choice.play {
         case .title(let request): sendToChosenTV(request, consent)
@@ -749,13 +752,15 @@ final class AppRouter {
     struct RemoteChannels {
         /// A TV is engaged. An older one that is known to play no channels is not.
         let isEngaged: () -> Bool
+        /// What the viewer asks for now. It holds for them and for this TV.
+        let pick: () -> SiloControlPick
         /// Whether that TV plays channels, once its connection is up and it has
-        /// said so. Nil when it left, or the viewer let go of it.
-        let isSupported: () async -> Bool?
+        /// said so. Nil when it did not answer, or nobody wants the pick now.
+        let isSupported: (SiloControlPick) async -> Bool?
         /// It is on one. A change of channel replaces nothing that asks.
         let isOnChannel: () -> Bool
         /// As `remotePlaybackInterceptor`.
-        let play: (_ channel: LiveTVChannel, _ replaceConsent: SiloControlReplaceConsent?) async -> Bool
+        let play: (_ channel: LiveTVChannel, _ replaceConsent: SiloControlReplaceConsent?, _ pick: SiloControlPick) async -> Bool
     }
     var remoteChannels: RemoteChannels?
 
@@ -764,9 +769,10 @@ final class AppRouter {
         guard let remoteChannels, remoteChannels.isEngaged() else { return false }
         guard !isRoutingRemotePlayback else { return true }
         isRoutingRemotePlayback = true
+        let pick = remoteChannels.pick()
         Task {
             defer { isRoutingRemotePlayback = false }
-            switch await remoteChannels.isSupported() {
+            switch await remoteChannels.isSupported(pick) {
             case nil: return
             case false?: store.stream.tune(channel, store: store)
             case true?:
@@ -774,7 +780,7 @@ final class AppRouter {
                     pendingReplaceRemotePlayback = ReplaceRemotePlaybackChoice(
                         play: .channel(channel), currentTitle: now.title, currentContentId: now.contentId, targetName: now.targetName
                     )
-                } else if await !remoteChannels.play(channel, nil) {
+                } else if await !remoteChannels.play(channel, nil, pick) {
                     reportEngagedTVLeft?()
                 }
             }
@@ -784,7 +790,8 @@ final class AppRouter {
 
     private func sendToChosenTV(_ channel: LiveTVChannel, _ consent: SiloControlReplaceConsent?) {
         guard let remoteChannels else { return }
-        Task { if await !remoteChannels.play(channel, consent) { reportEngagedTVLeft?() } }
+        let pick = remoteChannels.pick()
+        Task { if await !remoteChannels.play(channel, consent, pick) { reportEngagedTVLeft?() } }
     }
 
     /// The TV can leave while the user is asked. They chose it, so the play

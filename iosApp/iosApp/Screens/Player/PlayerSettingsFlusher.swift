@@ -155,6 +155,25 @@ final class SiloPlayerSettingsTransport: PlayerSettingsTransport {
     }
 }
 
+/// Reads for a borrowed login. Its writes stay unsent, in the queue.
+private final class UnsentSettingsTransport: PlayerSettingsTransport {
+    private let source: PlayerSettingsTransport
+
+    init(reading source: PlayerSettingsTransport) { self.source = source }
+
+    func effectiveValues(keys: [SettingKey]) async throws -> EffectiveSettingValuesResponse {
+        try await source.effectiveValues(keys: keys)
+    }
+
+    func putValue(key: SettingKey, scope: PlayerSettingWriteScope, value: SettingJSONValue, profileId: String?) async throws {
+        throw CancellationError()
+    }
+
+    func deleteValue(key: SettingKey, scope: PlayerSettingWriteScope, profileId: String?) async throws {
+        throw CancellationError()
+    }
+}
+
 /// One queued write: the latest desired state of one key.
 ///
 /// `Codable` because the queue outlives the process — see
@@ -679,6 +698,12 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
             journal: UserDefaultsSettingsWriteJournal(),
             flushesOnBackground: true
         )
+    }
+
+    /// A queue for another profile's login on this device. Its changes show
+    /// for as long as it lives, and reach neither the server nor the journal.
+    func forBorrowedLogin() -> PlayerSettingsFlusher {
+        PlayerSettingsFlusher(transport: UnsentSettingsTransport(reading: transport), debounce: debounce)
     }
 
     deinit {
