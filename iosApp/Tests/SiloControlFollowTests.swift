@@ -408,7 +408,8 @@ final class SiloControlFollowTests: XCTestCase {
         try await launch()
         tv.send(refusal)
         try await waitUntil("back") { back == ["here"] }
-        XCTAssertEqual(notice?.reason, AppLanguage.string(.tvLiveRefusedLimitTitle))
+        XCTAssertEqual(notice.map { AppLanguage.string($0.title) }, AppLanguage.string(.tvLiveRefusedLimitTitle))
+        XCTAssertFalse(client.isShowingRemoteControl, "The small player is under it")
 
         try await launch()
         client.send(.stop)
