@@ -289,6 +289,7 @@ struct SiloControlRemoteView: View {
                 onPreviousChannel: controller.neighbour(-1) == nil ? nil : { controller.stepChannel(-1) },
                 onNextChannel: controller.neighbour(1) == nil ? nil : { controller.stepChannel(1) },
                 errorMessage: controller.errorMessage,
+                isCancelledOnTV: controller.isCancelledOnTV,
                 onCommand: { controller.send($0) },
                 onTogglePlayPause: { controller.togglePlayPauseOptimistic() },
                 skipIntervals: controller.skipIntervals,
@@ -319,7 +320,7 @@ struct SiloControlRemoteView: View {
                 .multilineTextAlignment(.center)
                 .foregroundStyle(Color.siloSecondaryText)
             // Why what the TV was to play did not start.
-            if let error = controller.errorMessage, !error.isEmpty { errorNote(error) }
+            if let error = controller.errorMessage, !error.isEmpty { errorNote(error, isFailure: !controller.isCancelledOnTV) }
             if devices.isAvailable, let active = devices.activeSources.first {
                 let label = devices.activeSources.count == 1
                     ? Text(.castPlayingOn(devices.roomNames(for: active)))
@@ -332,14 +333,14 @@ struct SiloControlRemoteView: View {
         .padding(32)
     }
 
-    private func errorNote(_ message: String) -> some View {
+    private func errorNote(_ message: String, isFailure: Bool = true) -> some View {
         Text(message)
             .font(.subheadline)
             .foregroundStyle(Color.siloOnSurface)
             .multilineTextAlignment(.center)
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.siloError.opacity(0.9)))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.remoteNote(isFailure: isFailure)))
     }
 
     private var reconnectingView: some View {
@@ -431,6 +432,7 @@ struct RemoteNowPlayingContent: View {
     var onPreviousChannel: (() -> Void)? = nil
     var onNextChannel: (() -> Void)? = nil
     var errorMessage: String? = nil
+    var isCancelledOnTV = false
     let onCommand: (SiloControlCommand) -> Void
     let onTogglePlayPause: () -> Void
     /// The profile's video intervals, or 10/30 on servers without them.
@@ -1228,8 +1230,13 @@ struct RemoteNowPlayingContent: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 10)
             .padding(.horizontal, 14)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.siloError.opacity(0.9)))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.remoteNote(isFailure: message != errorMessage || !isCancelledOnTV)))
     }
+}
+
+private extension Color {
+    /// Behind a message of the remote. A Back on the TV is no failure.
+    static func remoteNote(isFailure: Bool) -> Color { isFailure ? .siloError.opacity(0.9) : .siloSurfaceElevated }
 }
 
 /// A channel's time line: from the earliest moment it still has to live, which

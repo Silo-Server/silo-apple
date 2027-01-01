@@ -104,6 +104,8 @@ final class SiloControlClient {
     /// The TV took back its readiness for this launch, which is not out yet.
     private var calledOff: SiloControlHandoffCancel?
     var errorMessage: String?
+    /// ``errorMessage`` only says that someone at the TV went back.
+    var isCancelledOnTV: Bool { errorMessage == AppLanguage.string(.castRemoteErrorCancelledOnTv) }
     var isShowingRemoteControl = false
     /// A launch waiting for the user to agree to replace another profile's
     /// title on the TV.
@@ -1721,6 +1723,9 @@ final class SiloControlClient {
                 quietDisconnect()
                 return
             }
+            // The launch that the TV called off had crossed that. Its answer
+            // says nothing new.
+            if isCancelledOnTV, ["handoff_required", "unauthorized"].contains(error.code) { return }
             // An older TV answers a command so, too. Every other code ends a
             // launch.
             let isAboutCommand = ["command_failed", "rate_limited"].contains(error.code)
