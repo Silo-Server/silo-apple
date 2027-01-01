@@ -38,7 +38,7 @@ extension ItemDetail {
         self.ratingRtCritic = try value.ratingRtCritic.map(catalogLegacyInt)
         self.ratingRtAudience = try value.ratingRtAudience.map(catalogLegacyInt)
         self.ratings = value.ratings?.map {
-            DisplayRating(source: $0.source, name: $0.name, score: $0.score, display: $0.display)
+            DisplayRating(source: $0.source, name: $0.name, display: $0.display)
         }
         self.imdbId = value.imdbId
         self.tmdbId = value.tmdbId
@@ -72,6 +72,7 @@ extension ItemDetail {
         self.subtitles = value.subtitles.map(SubtitleInfoBasic.init(catalog:))
         self.intro = value.intro.map(TimeRange.init(catalog:))
         self.credits = value.credits.map(TimeRange.init(catalog:))
+        self.effectiveSubtitleFallbackLanguage = value.effectiveSubtitleFallbackLanguage
         self.effectiveSubtitleMode = value.effectiveSubtitleMode
         self.effectiveShowForcedSubtitles = value.effectiveShowForcedSubtitles
         self.effectiveSubtitleTrackSignature = value.effectiveSubtitleTrackSignature.map(SubtitleTrackSignature.init(catalog:))
@@ -319,6 +320,7 @@ extension WatchDetail {
         episodeLabels = value.episodeLabels
         airDate = value.airDate
         effectiveSubtitleLanguage = value.effectiveSubtitleLanguage
+        effectiveSubtitleFallbackLanguage = value.effectiveSubtitleFallbackLanguage
         effectiveSubtitleMode = value.effectiveSubtitleMode
         effectiveShowForcedSubtitles = value.effectiveShowForcedSubtitles
         effectiveSubtitleTrackSignature = value.effectiveSubtitleTrackSignature.map(SubtitleTrackSignature.init(catalog:))

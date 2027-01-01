@@ -13,9 +13,7 @@ struct OnboardingTourView: View {
     #endif
     var router: AppRouter
     var resumeStepId: String? = nil
-    /// Set when presented as a cover (the tour gate); falls back to a router
-    /// reset when pushed as a route.
-    var onDismiss: (() -> Void)? = nil
+    let onDismiss: () -> Void
     @State private var viewModel = OnboardingTourViewModel()
 
     var body: some View {
@@ -41,13 +39,19 @@ struct OnboardingTourView: View {
             .marqueeTransparentNavigation(showsNavigationBar: true)
             #endif
             .task { await viewModel.load(resumeStepId: resumeStepId) }
+            .subtitleLanguagePrompt(
+                isPresented: Binding(
+                    get: { viewModel.stepAwaitingLanguage != nil },
+                    set: { if !$0 { viewModel.stepAwaitingLanguage = nil } }
+                ),
+                languages: PlaybackLanguageOption.all
+            ) { [step = viewModel.stepAwaitingLanguage] language in
+                guard let step else { return }
+                Task { await viewModel.chooseAlwaysOn(step: step, language: language) }
+            }
             .onChange(of: viewModel.finished) { _, finished in
                 guard finished else { return }
-                if let onDismiss {
-                    onDismiss()
-                } else {
-                    router.resetToHome()
-                }
+                onDismiss()
                 apply(route: viewModel.completionRoute)
             }
     }

@@ -101,7 +101,7 @@ final class AppRouter {
                 pendingSoloPlayback = nil
                 watchPartySheetPresented = false
                 pendingWatchPartyPresentation = nil
-                PlayerIdentityBoundary.endEngagedVideoPictureInPicture()
+                PlayerIdentityBoundary.endVideo()
                 dismissItemDetail()
             }
         }
@@ -214,6 +214,8 @@ final class AppRouter {
     /// Add Profile was chosen in the profile menu and its new-profile form
     /// is up (`AddProfileFromMenuModifier`).
     var addProfileRequest: AddProfileRequest?
+    /// Reads the profile list before Add Profile shows, or after it closes.
+    @ObservationIgnored var addProfileLookup: Task<Void, Never>?
     /// The profile menu's profile and account switcher is up
     /// (`ProfileSwitcherModifier`; not on Apple TV).
     var isProfileSwitcherPresented = false
@@ -669,6 +671,9 @@ final class AppRouter {
         if watchPartySheetPresented, presentedPlayer?.watchPartyContext == nil { return }
         pendingWatchPartyPresentation = nil
         guard presentedPlayer?.watchPartyContext != context else { return }
+        #if os(iOS) || os(tvOS)
+        LiveTVStore.shared.stream.stop()
+        #endif
         // Reuse the active presenter's cover, including a detail-owned player,
         // and replace only the player inside it. Presenting a new cover would
         // race its dismissal, and SwiftUI briefly mounts the next player in
@@ -917,6 +922,22 @@ final class AppRouter {
         #endif
     }
 
+    /// Confirm departure before a channel can replace the room, including
+    /// streams that play inside the guide without opening a player cover.
+    func watchChannel(_ channel: LiveTVChannel, in store: LiveTVStore) {
+        guard channel.supportsPlayback, !channel.isLive || store.usesLiveGuide else { return }
+        if needsPartyDeparture({ router in
+            router.watchChannel(channel, in: store)
+        }) { return }
+        #if os(iOS) || os(tvOS)
+        // Keep a single player when the viewer switches between
+        // a scheduled library channel and a live stream.
+        store.stream.tune(channel, store: store)
+        #else
+        navigate(to: .liveChannel(channelId: channel.id))
+        #endif
+    }
+
     /// Play a new shuffle's first pick from its beginning. The up-next screen
     /// then offers the shuffle's picks until the viewer stops. A shuffle
     /// always plays here: an engaged TV would play the first pick alone.
@@ -1052,7 +1073,7 @@ final class AppRouter {
     /// sidebar, the menu bar or Settings would end playback.
     var isPlayerOnScreen: Bool {
         switch visiblePushedRoutes.last {
-        case .player, .playerWithFile, .offlinePlayer: return true
+        case .player, .playerWithFile, .offlinePlayer, .liveChannel: return true
         default: return false
         }
     }
@@ -1336,21 +1357,10 @@ final class AppRouter {
         #endif
     }
 
-    /// Why the sign-in screen is showing, when it isn't the user's own
-    /// choice. The sign-in screen explains an expired session instead of
-    /// just appearing. Cleared once the user signs in or leaves sign-in.
-    enum LoginNotice: Equatable {
-        case sessionExpired
-
-        /// The line the sign-in screen shows for this notice.
-        func message(serverName: String) -> String {
-            switch self {
-            case .sessionExpired: AppLanguage.string(.signInExpired(serverName))
-            }
-        }
-    }
-
-    var loginNotice: LoginNotice?
+    /// The sign-in screen is showing because the session expired. It says so
+    /// instead of just appearing. Cleared once the user signs in or leaves
+    /// sign-in.
+    var showsSessionExpired = false
 
     /// An address to fill in on the next server-setup screen (adding the
     /// server a TV sign-in link names). Read once.
@@ -1361,16 +1371,6 @@ final class AppRouter {
     func consumeServerSetupPrefill() -> String? {
         defer { serverSetupPrefill = nil }
         return serverSetupPrefill
-    }
-
-    /// Return to the login screen (e.g., on sign-out).
-    func resetToLogin() {
-        loginNotice = nil
-        accountSignIn = nil
-        sessionReturnPoint = nil
-        recordScreenBreadcrumb(target: "login", action: "reset")
-        clearStack(before: .needsLogin)
-        setAuthState(.needsLogin, reason: "resetToLogin")
     }
 
     /// Transition to profile selection after successful login.
@@ -1388,7 +1388,7 @@ final class AppRouter {
             }
             passwordChangeAccount = nil
         }
-        loginNotice = nil
+        showsSessionExpired = false
         recordScreenBreadcrumb(target: "profileSelection", action: "reset")
         clearStack(before: .needsProfile)
         choosesAccountFirst = choosingAccountFirst
@@ -1398,7 +1398,7 @@ final class AppRouter {
     /// The account must replace a temporary password before it can pick a
     /// profile. Leaving it chooses a profile, or signs out.
     func showPasswordChange() {
-        loginNotice = nil
+        showsSessionExpired = false
         recordScreenBreadcrumb(target: "passwordChange", action: "reset")
         clearStack(before: .needsPasswordChange)
         setAuthState(.needsPasswordChange, reason: "showPasswordChange")
@@ -1556,7 +1556,7 @@ final class AppRouter {
 
     /// Return to server setup (e.g., to change servers).
     func resetToServerSetup() {
-        loginNotice = nil
+        showsSessionExpired = false
         accountSignIn = nil
         sessionReturnPoint = nil
         recordScreenBreadcrumb(target: "serverSetup", action: "reset")
@@ -1568,10 +1568,10 @@ final class AppRouter {
     /// Commit an auth state produced after validating a server selection.
     /// Every previous screen belongs to the old server/session boundary.
     func resetAfterServerResolution(to state: AuthState) {
-        loginNotice = nil
+        showsSessionExpired = false
         sessionReturnPoint = nil
         recordScreenBreadcrumb(target: state.diagnosticsState, action: "reset")
-        PlayerIdentityBoundary.endEngagedVideoPictureInPicture()
+        PlayerIdentityBoundary.endVideo()
         presentedPlayer = nil
         dismissItemDetail()
         clearStack(before: state)
@@ -1693,7 +1693,7 @@ final class AppRouter {
                 setAuthState(.needsProfile, reason: "sessionExpired")
             case .signIn:
                 recordScreenBreadcrumb(target: "login", action: "sessionExpired")
-                loginNotice = .sessionExpired
+                showsSessionExpired = true
                 setAuthState(.needsLogin, reason: "sessionExpired")
             }
         }
@@ -1845,5 +1845,16 @@ final class AppRouter {
             ]
         )
         #endif
+    }
+}
+
+extension LiveTVStore {
+    @discardableResult
+    func openHomeDestination(using router: AppRouter) -> Bool {
+        guard let destination = takeHomeDestination() else { return false }
+        if let channel = destination.channel, !LiveTVFeatureStore.shared.isKnownUnavailable {
+            router.watchChannel(channel, in: self)
+        }
+        return true
     }
 }

@@ -17,6 +17,8 @@ protocol OnboardingTourAPI: Sendable {
     /// The signed-in account's id, as `GET /api/v2/account/me` reports it.
     func currentAccountId() async throws -> String
     func updateProfile(profileId: String, body: UpdateProfileBody) async throws
+    /// The subtitle language that applies to the active profile; nil for none.
+    func appliedSubtitleLanguage() async throws -> String?
 }
 
 extension SiloAPI: OnboardingTourAPI {
@@ -34,11 +36,17 @@ extension SiloAPI: OnboardingTourAPI {
     nonisolated func currentAccountId() async throws -> String {
         try await apiV2Client.currentUser().id
     }
+
+    func appliedSubtitleLanguage() async throws -> String? {
+        try await getEffectiveValues(keys: [.playbackSubtitleLanguage])
+            .value(for: .playbackSubtitleLanguage)?.value.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+    }
 }
 
 private enum OnboardingTourError: LocalizedError {
     case unsupportedSetting(String)
     case missingProfile
+    case unreadSubtitleLanguage
 
     var errorDescription: String? {
         switch self {
@@ -46,6 +54,8 @@ private enum OnboardingTourError: LocalizedError {
             return AppLanguage.string(.firstRunTourErrorUnsupportedSetting(key))
         case .missingProfile:
             return AppLanguage.string(.firstRunTourErrorMissingProfile)
+        case .unreadSubtitleLanguage:
+            return AppLanguage.string(.settingsProfilePrefsUnreachable)
         }
     }
 }
@@ -79,6 +89,9 @@ class OnboardingTourViewModel {
     var isSaving: Bool = false
     var error: String?
     var completionRoute: String?
+    /// The step whose Always on waits for a subtitle language, because none
+    /// applies yet and Always on has nothing to choose by without one.
+    var stepAwaitingLanguage: OnboardingStep?
     /// Chosen setting values keyed by step id (UI selection state).
     var selectedValues: [String: String] = [:]
 
@@ -327,8 +340,37 @@ class OnboardingTourViewModel {
         defer { isSaving = false }
 
         do {
+            if spec.key == "subtitle_mode", value == SubtitleMode.always.rawValue,
+               try await appliedSubtitleLanguage() == nil {
+                stepAwaitingLanguage = step
+                return
+            }
             try await writeSetting(spec: spec, value: value)
             selectedValues[step.id] = value
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    /// The settings read's own errors have no text to show.
+    private func appliedSubtitleLanguage() async throws -> String? {
+        do {
+            return try await api.appliedSubtitleLanguage()
+        } catch {
+            throw OnboardingTourError.unreadSubtitleLanguage
+        }
+    }
+
+    /// Saves Always on for `step` together with the language chosen for it.
+    func chooseAlwaysOn(step: OnboardingStep, language: String) async {
+        guard !isSaving, let spec = step.setting else { return }
+        isSaving = true
+        error = nil
+        defer { isSaving = false }
+
+        do {
+            try await writeSetting(spec: spec, value: SubtitleMode.always.rawValue, subtitleLanguage: language)
+            selectedValues[step.id] = SubtitleMode.always.rawValue
         } catch {
             self.error = error.localizedDescription
         }
@@ -355,7 +397,7 @@ class OnboardingTourViewModel {
         selectedValues[step.id] = value
     }
 
-    private func writeSetting(spec: OnboardingSettingSpec, value: String) async throws {
+    private func writeSetting(spec: OnboardingSettingSpec, value: String, subtitleLanguage: String? = nil) async throws {
         switch spec.target {
         case Self.supportedSettingTarget:
             // Only the profile that loaded the tour may be changed by it.
@@ -372,7 +414,10 @@ class OnboardingTourViewModel {
             case "auto_skip_credits": body.autoSkipCredits = try boolean(value, key: spec.key)
             default: throw OnboardingTourError.unsupportedSetting(spec.key)
             }
+            if let subtitleLanguage { body.subtitleLanguage = subtitleLanguage }
             try await api.updateProfile(profileId: profileId, body: body)
+            // The refresh below takes one setting, and its read can fail.
+            if let subtitleLanguage { ProfilePrefsStore.shared.setPreferredSubtitleLanguage(subtitleLanguage) }
             await runtimeSettingsRefresher.refreshAfterProfileWrite(
                 key: spec.key,
                 value: value

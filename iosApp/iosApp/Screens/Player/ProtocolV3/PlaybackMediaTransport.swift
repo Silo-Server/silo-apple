@@ -62,8 +62,13 @@ enum PlaybackTransportChoice: Equatable, Sendable {
 /// (contract v1, step 8).
 enum PlaybackPlanAction: Equatable, Sendable {
     /// The direct path no longer carries the plan. Replan as after a network
-    /// failure; the request names the transport the action gives.
+    /// failure, once the player has played what it holds; the request names
+    /// the transport the action gives.
     case replan
+    /// The direct path still carries the plan, slower than its media needs
+    /// and than the regular path. Replan as for ``replan``, once the player
+    /// has played what it holds: a replan throws the buffer away.
+    case leaveSlowPath
     /// The device is set to Direct only and the direct path ended: stop, and
     /// say that Direct is unavailable.
     case stop
@@ -140,8 +145,14 @@ extension PlaybackTransportChoice {
     /// has no regular path to give either, so it keeps the advice: its party
     /// plays over the direct path or the Local route or is stopped, like any
     /// other start of its own, and it plays on the device, not the receiver.
-    static func forStart(watchParty: Bool, airPlayRoute: Bool, directOnly: Bool) -> Self {
-        (watchParty || airPlayRoute) && !directOnly ? .fixed(.regular) : .advised
+    ///
+    /// A TV channel goes on while its start waits, and the viewer may be on
+    /// the way to the next one. Its start takes the direct path when that is
+    /// up and waits for none.
+    static func forStart(watchParty: Bool, airPlayRoute: Bool, directOnly: Bool, channel: Bool = false) -> Self {
+        if channel { return .advisedNow }
+        if watchParty || airPlayRoute, !directOnly { return .fixed(.regular) }
+        return .advised
     }
 
     /// The transport of a replan. One the viewer asked for (a track, a

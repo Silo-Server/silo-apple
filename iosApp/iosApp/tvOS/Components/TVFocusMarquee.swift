@@ -726,8 +726,7 @@ final class TVFocusMarqueeModel {
                 thumbhash: content.backdropThumbhash
             ),
             fallback: fallbackArtwork(for: content),
-            prefersEnrichedBackdrop: (content.isEpisode && !content.backdropIsSeriesArtwork)
-                || content.backdropUrl?.isEmpty != false,
+            prefersEnrichedBackdrop: content.isEpisode && !content.backdropIsSeriesArtwork,
             canLoadEnrichment: content.contentId != nil,
             enrichmentState: enrichmentState,
             enrichedBackdrop: TVHeroArtwork(
@@ -1007,7 +1006,7 @@ final class TVFocusMarqueeModel {
         }
         if let artwork = resolvedArtwork {
             displayedArtwork = artwork
-            sampleTintIfNeeded(for: artwork.url)
+            sampleTintIfNeeded(for: artwork)
         } else if enrichmentState.permitsFallback {
             displayedArtwork = nil
             tints = .flat(.siloBackground)
@@ -1224,8 +1223,9 @@ final class TVFocusMarqueeModel {
         ResponseCache.shared.set(fetched, for: episodesKey)
     }
 
-    private func sampleTintIfNeeded(for urlString: String?) {
-        guard let urlString, !urlString.isEmpty, let url = URL(string: urlString) else { return }
+    private func sampleTintIfNeeded(for artwork: TVHeroArtwork) {
+        let urlString = artwork.url
+        guard let url = URL(string: urlString) else { return }
         guard urlString != lastSampledTintURL else { return }
 
         lastSampledTintURL = urlString
@@ -1238,8 +1238,10 @@ final class TVFocusMarqueeModel {
             return
         }
 
+        // A framed cover is drawn at its own, smaller size.
+        let backdrop = artwork.coverAspect == nil ? PosterImageCache.heroBackdropRequest(for: url) : nil
         tintTask = Task { [weak self] in
-            let sampled = await HeroBackdropPalette.tints(for: url)
+            let sampled = await HeroBackdropPalette.tints(for: url, backdrop: backdrop)
             guard !Task.isCancelled, let self, self.backdropURL == urlString else { return }
             guard let sampled else {
                 if self.lastSampledTintURL == urlString {
@@ -1261,48 +1263,9 @@ final class TVFocusMarqueeModel {
 /// description of the focused item.
 struct TVFocusMarquee: View {
     @Environment(\.locale) private var locale
-    enum Scale {
-        /// Home — full-bleed scale (title 84), anchored bottom-left above
-        /// the row band.
-        case home
-        /// Library landing — compact spotlight scale (title 66) so the block
-        /// clears the pill row while sitting just above row 1.
-        case library
-
-        var bottomInset: CGFloat {
-            switch self {
-            case .home: SiloTheme.Skyline.marqueeBottomInsetHome
-            case .library: SiloTheme.Skyline.marqueeBottomInsetLibrary
-            }
-        }
-
-        var titleSize: CGFloat {
-            switch self {
-            case .home: SiloTheme.Skyline.marqueeTitleSizeHome
-            case .library: SiloTheme.Skyline.marqueeTitleSizeLibrary
-            }
-        }
-
-        var metaSize: CGFloat {
-            switch self {
-            case .home: SiloTheme.Skyline.marqueeMetaSizeHome
-            case .library: SiloTheme.Skyline.marqueeMetaSizeLibrary
-            }
-        }
-
-        /// Logo art height cap — the 2-line text-title equivalent for the
-        /// scale, so a logo never pushes the block past the row slot.
-        var logoMaxHeight: CGFloat {
-            switch self {
-            case .home: SiloTheme.Skyline.marqueeLogoMaxHeightHome
-            case .library: SiloTheme.Skyline.marqueeLogoMaxHeightLibrary
-            }
-        }
-    }
 
     let content: TVMarqueeContent?
     var enrichment: TVMarqueeEnrichment? = nil
-    let scale: Scale
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
@@ -1310,8 +1273,7 @@ struct TVFocusMarquee: View {
                 TVMarqueeBlock(
                     content: content,
                     enrichment: enrichment,
-                    badgeOverride: playbackBadgeOverride(for: content),
-                    scale: scale
+                    badgeOverride: playbackBadgeOverride(for: content)
                 )
                     .id(content.id)
                     .transition(.identity)
@@ -1323,7 +1285,7 @@ struct TVFocusMarquee: View {
             alignment: .bottomLeading
         )
         .padding(.leading, SiloTheme.Skyline.safeAreaX)
-        .padding(.bottom, scale.bottomInset)
+        .padding(.bottom, SiloTheme.Skyline.marqueeBottomInsetHome)
         .ignoresSafeArea(edges: [.top, .horizontal])
         .allowsHitTesting(false)
         .focusEffectDisabled()
@@ -1396,7 +1358,6 @@ private struct TVMarqueeBlock: View {
     let content: TVMarqueeContent
     var enrichment: TVMarqueeEnrichment? = nil
     var badgeOverride: [String]? = nil
-    let scale: TVFocusMarquee.Scale
 
     /// Server logo art, swapped in only once decoded — the text title
     /// renders immediately while an uncached logo loads.
@@ -1408,13 +1369,11 @@ private struct TVMarqueeBlock: View {
     init(
         content: TVMarqueeContent,
         enrichment: TVMarqueeEnrichment? = nil,
-        badgeOverride: [String]? = nil,
-        scale: TVFocusMarquee.Scale
+        badgeOverride: [String]? = nil
     ) {
         self.content = content
         self.enrichment = enrichment
         self.badgeOverride = badgeOverride
-        self.scale = scale
         // A prefetched logo should be on the block's very first frame —
         // waiting for onAppear paints one frame of text title first, which
         // reads as a flash on cold entry. Synchronous memory-cache lookup.
@@ -1478,17 +1437,9 @@ private struct TVMarqueeBlock: View {
         }
     }
 
-    /// Synopsis line budget. The library scale anchors a taller block lower,
-    /// so it caps at two lines to clear the Browse pill row; Home affords
-    /// three. A shown logo (or a wrapped title) fills part of the budget and
-    /// drops one line either way.
+    /// Synopsis line budget. A shown logo or a wrapped title fills part of it.
     private var synopsisLineLimit: Int {
-        let cap: Int
-        switch scale {
-        case .home: cap = 3
-        case .library: cap = 2
-        }
-        return (titleWrapsTwoLines || shownLogo != nil) ? min(cap, 2) : cap
+        (titleWrapsTwoLines || shownLogo != nil) ? 2 : 3
     }
 
     /// Air date + top-billed cast (§9 backfill). For any item that can
@@ -1501,7 +1452,7 @@ private struct TVMarqueeBlock: View {
     private var detailLine: some View {
         if content.contentId != nil {
             Text(verbatim: "Ag") // i18n-ignore: invisible line-height probe
-                .font(.system(size: scale.metaSize, weight: .medium))
+                .font(.system(size: SiloTheme.Skyline.marqueeMetaSizeHome, weight: .medium))
                 .lineLimit(1)
                 .opacity(0)
                 .frame(maxWidth: SiloTheme.Skyline.marqueeSynopsisMaxWidth, alignment: .leading)
@@ -1510,12 +1461,12 @@ private struct TVMarqueeBlock: View {
                     // one, so the bottom-anchored block keeps its height.
                     HStack(spacing: 18) {
                         if let status = content.translationStatus {
-                            DescriptionTranslationStatusLabel(status: status, fontSize: scale.metaSize * 0.85)
+                            DescriptionTranslationStatusLabel(status: status, fontSize: SiloTheme.Skyline.marqueeMetaSizeHome * 0.85)
                                 .fixedSize()
                         }
                         if let line = enrichment?.detailLine(locale: locale), !line.isEmpty {
                             Text(line)
-                                .font(.system(size: scale.metaSize, weight: .medium))
+                                .font(.system(size: SiloTheme.Skyline.marqueeMetaSizeHome, weight: .medium))
                                 .foregroundStyle(Color.siloOnSurface.opacity(0.5))
                                 .lineLimit(1)
                                 .transition(.identity)
@@ -1534,21 +1485,21 @@ private struct TVMarqueeBlock: View {
                 .aspectRatio(contentMode: .fit)
                 .frame(
                     maxWidth: SiloTheme.Skyline.marqueeLogoMaxWidth,
-                    maxHeight: scale.logoMaxHeight,
+                    maxHeight: SiloTheme.Skyline.marqueeLogoMaxHeightHome,
                     alignment: .leading
                 )
                 .transition(.identity)
                 .accessibilityHidden(true)
         } else {
             Text(content.title)
-                .font(.system(size: scale.titleSize, weight: .heavy).leading(.tight))
+                .font(.system(size: SiloTheme.Skyline.marqueeTitleSizeHome, weight: .heavy).leading(.tight))
                 .foregroundStyle(.white)
                 .lineLimit(2)
                 .shadow(color: .black.opacity(0.5), radius: 10, y: 4)
                 .onGeometryChange(for: CGFloat.self) { proxy in
                     proxy.size.height
                 } action: { height in
-                    titleWrapsTwoLines = height > scale.titleSize * 1.4
+                    titleWrapsTwoLines = height > SiloTheme.Skyline.marqueeTitleSizeHome * 1.4
                 }
         }
     }
@@ -1591,14 +1542,14 @@ private struct TVMarqueeBlock: View {
             }
             if let rating = content.rating {
                 if !lead.isEmpty { Text(" · ") }
-                RatingEntryView(rating: rating, size: scale.metaSize)
+                RatingEntryView(rating: rating, size: SiloTheme.Skyline.marqueeMetaSizeHome)
             }
             if !trailing.isEmpty {
                 if !lead.isEmpty || content.rating != nil { Text(" · ") }
                 Text(trailing.joined(separator: " · "))
             }
         }
-        .font(.system(size: scale.metaSize, weight: .medium))
+        .font(.system(size: SiloTheme.Skyline.marqueeMetaSizeHome, weight: .medium))
         .foregroundStyle(Color.siloSecondaryText)
         .lineLimit(1)
     }

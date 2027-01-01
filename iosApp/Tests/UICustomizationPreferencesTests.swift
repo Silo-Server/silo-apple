@@ -3,7 +3,7 @@ import XCTest
 
 @MainActor
 final class UICustomizationPreferencesTests: XCTestCase {
-    func testPosterSizeAdjustsTVGridDensityAndArtworkScale() {
+    func testPosterSizeAdjustsTVGridDensity() {
         XCTAssertEqual(
             AdaptiveColumns.tvPosterCount(standardCount: 6, posterSize: .compact),
             6
@@ -20,9 +20,6 @@ final class UICustomizationPreferencesTests: XCTestCase {
             AdaptiveColumns.tvPosterCount(standardCount: 3, posterSize: .large),
             3
         )
-        XCTAssertEqual(CardPosterSize.compact.scale, 0.86, accuracy: 0.001)
-        XCTAssertEqual(CardPosterSize.standard.scale, 1, accuracy: 0.001)
-        XCTAssertEqual(CardPosterSize.large.scale, 1.2, accuracy: 0.001)
     }
 
     func testVisibleRootChangesOnlyRearmTheAffectedFocusOwner() {
@@ -99,7 +96,6 @@ final class UICustomizationPreferencesTests: XCTestCase {
             airDate: nil,
             airTime: nil,
             airAt: nil,
-            airTimezone: nil,
             localAirDate: nil,
             posterUrl: nil,
             posterThumbhash: nil,
@@ -152,7 +148,6 @@ final class UICustomizationPreferencesTests: XCTestCase {
             airDate: nil,
             airTime: nil,
             airAt: nil,
-            airTimezone: nil,
             localAirDate: nil,
             posterUrl: nil,
             posterThumbhash: nil,
@@ -457,7 +452,6 @@ final class UICustomizationPreferencesTests: XCTestCase {
             requestIdentity: { testRequestIdentity(for: cacheKey) }
         )
         XCTAssertEqual(preferences.cardPresentation, CardPresentationPreference(posterSize: .large))
-        XCTAssertTrue(preferences.cardPresentationUsesFamilyOverride)
         XCTAssertFalse(preferences.hasHeldChanges, "held top-menu changes are dropped, not shown")
 
         await preferences.refresh()
@@ -660,7 +654,6 @@ final class UICustomizationPreferencesTests: XCTestCase {
         }
         XCTAssertTrue(preferences.hasHeldChanges, "the change is held once the bound runs out")
         XCTAssertEqual(preferences.syncErrorMessage, HeldSettingChange.message)
-        XCTAssertFalse(preferences.hasArmedOutboxRetry, "no retry after the bound")
         let heldSteps = await transport.steps()
         XCTAssertEqual(
             heldSteps,
@@ -741,7 +734,7 @@ final class UICustomizationPreferencesTests: XCTestCase {
         XCTAssertTrue(preferences.hasHeldChanges)
 
         await transport.stopFailing(.puts)
-        preferences.retryHeldChanges()
+        await preferences.retryHeldChanges()
         await transport.waitForStarted(.put, count: 2)
         for _ in 0..<200 where preferences.hasHeldChanges {
             try await Task.sleep(for: .milliseconds(5))
@@ -760,6 +753,123 @@ final class UICustomizationPreferencesTests: XCTestCase {
         XCTAssertEqual(storedPresentation, desired)
         XCTAssertFalse(preferences.hasHeldChanges)
         XCTAssertNil(preferences.syncErrorMessage)
+    }
+
+    /// The refresh after a discard paints nothing while the server is out of
+    /// reach, so the discard itself has to put the server's value back.
+    func testDiscardingAHeldChangeOfflineGoesBackToTheServersValue() async throws {
+        let served = CardPresentationPreference(posterSize: .compact)
+        let transport = FakeUICustomizationTransport(rows: [
+            try .init(.uiCardPresentation, .profileClient, encoding: served),
+        ])
+        let defaults = try isolatedDefaults()
+        let preferences = heldChangePreferences(transport: transport, defaults: defaults)
+        await preferences.refresh()
+        try await hold(CardPresentationPreference(posterSize: .large), in: preferences, transport: transport)
+
+        await transport.setCapabilities(.unavailable)
+        await preferences.discardHeldChanges()
+
+        XCTAssertFalse(preferences.hasHeldChanges)
+        XCTAssertEqual(preferences.cardPresentation, served)
+        let restarted = heldChangePreferences(transport: transport, defaults: defaults)
+        XCTAssertEqual(restarted.cardPresentation, served)
+    }
+
+    /// The screen opened while the server could not be checked. "Try Again"
+    /// has to check it again, or it does nothing until something else does.
+    func testTryAgainChecksAServerThatWasUnavailable() async throws {
+        let transport = FakeUICustomizationTransport(rows: [
+            try .init(.uiCardPresentation, .profileClient, encoding: CardPresentationPreference.standard),
+        ])
+        let preferences = heldChangePreferences(transport: transport, defaults: try isolatedDefaults())
+        let desired = CardPresentationPreference(posterSize: .large)
+        try await hold(desired, in: preferences, transport: transport)
+        await transport.setCapabilities(.unavailable)
+        await preferences.refresh()
+        XCTAssertFalse(preferences.allowsEditing)
+
+        await transport.stopFailing(.puts)
+        await transport.setCapabilities(.available(FakeUICustomizationTransport.capabilities()))
+        await preferences.retryHeldChanges()
+        await preferences.waitForPendingSaves()
+
+        XCTAssertFalse(preferences.hasHeldChanges)
+        let stored = await transport.stored(.uiCardPresentation, at: .profileClient, as: CardPresentationPreference.self)
+        XCTAssertEqual(stored, desired)
+    }
+
+    /// A retry waits while the person opens their other account and comes
+    /// back. The other account's outbox is still the loaded one then.
+    func testARetryNeverSendsAnotherAccountsChange() async throws {
+        let first = testRequestIdentity(family: "mobile")
+        let second = HTTPRequestIdentity(
+            serverId: first.serverId, serverURL: first.serverURL, profileId: first.profileId,
+            clientFamily: first.clientFamily, localAccountId: UUID().uuidString
+        )
+        let transport = FakeUICustomizationTransport()
+        await transport.fail(.puts)
+        let defaults = try isolatedDefaults()
+        let identity = MutableRequestIdentity(second)
+        func preferences(retryingAfter delay: Duration) -> UICustomizationPreferences {
+            UICustomizationPreferences(
+                defaults: defaults, transport: transport,
+                cacheKey: { testCacheKey(for: identity.value) }, requestIdentity: { identity.value },
+                initialCapabilityState: .supported,
+                writeRetryPolicy: .init(maximumAutomaticRetries: 5, base: delay, maximum: delay)
+            )
+        }
+        let earlier = preferences(retryingAfter: .seconds(60))
+        earlier.setPosterSize(.compact)
+        await earlier.waitForPendingSaves()
+
+        identity.value = first
+        let current = preferences(retryingAfter: .milliseconds(200))
+        current.setPosterSize(.large)
+        await current.waitForPendingSaves()
+        await transport.setCapabilities(.unavailable)
+        identity.value = second
+        await current.refresh()
+        XCTAssertEqual(current.cardPresentation.posterSize, .compact, "the second account's change is loaded")
+        identity.value = first
+        try await Task.sleep(for: .milliseconds(400))
+        await current.waitForPendingSaves()
+
+        let sentForFirst = await transport.calls(.put).filter { $0.identity == first }.compactMap(\.value)
+        XCTAssertFalse(sentForFirst.contains(try .encoding(CardPresentationPreference(posterSize: .compact))))
+    }
+
+    private func isolatedDefaults() throws -> SharedDefaults {
+        let name = "ui-customization-held-\(UUID().uuidString)"
+        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
+        return SharedDefaults(suite: suite, standard: suite)
+    }
+
+    /// Holds a change after its first failed write.
+    private func heldChangePreferences(
+        transport: FakeUICustomizationTransport, defaults: SharedDefaults
+    ) -> UICustomizationPreferences {
+        let cacheKey = testCacheKey(family: "mobile")
+        return UICustomizationPreferences(
+            defaults: defaults,
+            transport: transport,
+            cacheKey: { cacheKey },
+            requestIdentity: { testRequestIdentity(for: cacheKey) },
+            initialCapabilityState: .supported,
+            writeRetryPolicy: .init(maximumAutomaticRetries: 0)
+        )
+    }
+
+    private func hold(
+        _ value: CardPresentationPreference, in preferences: UICustomizationPreferences,
+        transport: FakeUICustomizationTransport
+    ) async throws {
+        await transport.fail(.puts)
+        preferences.setCardPresentation(value)
+        await preferences.waitForPendingSaves()
+        XCTAssertTrue(preferences.hasHeldChanges)
+        XCTAssertEqual(preferences.cardPresentation, value)
     }
 
     func testUnavailableOrOldCapabilitiesDoNotDrainRevisionFiveOutbox() async throws {
@@ -902,53 +1012,47 @@ final class UICustomizationPreferencesTests: XCTestCase {
             UserDefaults().removePersistentDomain(forName: standardName)
         }
 
+        // Saved by a build whose settings could still reset this family's card
+        // row, before the server took the delete.
         let defaults = SharedDefaults(suite: suite, standard: standard)
         let cacheKey = testCacheKey(family: "mobile")
-        let transport = FakeUICustomizationTransport(
-            rows: [
-                try .init(
-                    .uiCardPresentation,
-                    .profileClient,
-                    encoding: CardPresentationPreference(posterSize: .compact)
-                ),
+        let cache: [String: Any] = [
+            "cardPresentation": [
+                "poster_size": "compact",
+                "caption": "title_metadata",
             ],
-            persistsPuts: false
+            "supportProjection": "supported",
+            "pendingDeletes": [
+                "\(SettingKey.uiCardPresentation.rawValue)|profile_client": [
+                    "scope": "profile_client",
+                    "operationId": "card-reset",
+                    "retry": ["failedAttempts": 1, "isHeld": false],
+                ],
+            ],
+        ]
+        defaults.set(
+            try JSONSerialization.data(withJSONObject: cache, options: [.sortedKeys]),
+            forKey: cacheKey
         )
-        await transport.fail(.deletes)
-        let preferences = UICustomizationPreferences(
-            defaults: defaults,
-            transport: transport,
-            cacheKey: { cacheKey },
-            requestIdentity: { testRequestIdentity(for: cacheKey) }
-        )
-
-        await preferences.refresh()
-        XCTAssertTrue(preferences.cardPresentationUsesFamilyOverride)
-        XCTAssertEqual(preferences.cardPresentation, CardPresentationPreference(posterSize: .compact))
-
-        let mark = await transport.steps().count
-        preferences.resetCardPresentationToInherited()
-        await transport.waitForStarted(.delete, count: 1)
-        await transport.stopFailing(.deletes)
-
+        let transport = FakeUICustomizationTransport(rows: [
+            try .init(.uiCardPresentation, .profileClient, encoding: CardPresentationPreference(posterSize: .compact)),
+        ])
         let restarted = UICustomizationPreferences(
             defaults: defaults,
             transport: transport,
             cacheKey: { cacheKey },
             requestIdentity: { testRequestIdentity(for: cacheKey) }
         )
+        XCTAssertEqual(restarted.cardPresentation, CardPresentationPreference(posterSize: .compact))
+
         await restarted.refresh()
 
-        let steps = Array(await transport.steps().dropFirst(mark))
-        let deleteScopes = await transport.calls(.delete).compactMap(\.scope)
+        let steps = await transport.steps()
         XCTAssertEqual(steps, [
-            .delete(.uiCardPresentation, .profileClient, .failed),
             .delete(.uiCardPresentation, .profileClient, .succeeded),
             .read(.succeeded),
         ])
-        XCTAssertEqual(deleteScopes, [.profileClient, .profileClient])
         XCTAssertEqual(restarted.cardPresentation, .standard)
-        XCTAssertFalse(restarted.cardPresentationUsesFamilyOverride)
         XCTAssertNil(restarted.syncErrorMessage)
     }
 
@@ -999,44 +1103,7 @@ final class UICustomizationPreferencesTests: XCTestCase {
         XCTAssertFalse(preferences.isSaving)
     }
 
-    func testRefreshPreservesHigherPrecedenceDeviceOverrideSource() async throws {
-        let suiteName = "ui-customization-source-suite-\(UUID().uuidString)"
-        let standardName = "ui-customization-source-standard-\(UUID().uuidString)"
-        let suite = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        let standard = try XCTUnwrap(UserDefaults(suiteName: standardName))
-        defer {
-            UserDefaults().removePersistentDomain(forName: suiteName)
-            UserDefaults().removePersistentDomain(forName: standardName)
-        }
-
-        let response = EffectiveSettingValuesResponse(
-            settings: [
-                EffectiveSettingValue(
-                    key: SettingKey.uiCardPresentation.rawValue,
-                    value: try SettingJSONValue.encoding(CardPresentationPreference(posterSize: .compact)),
-                    source: .scope(.profileDevice),
-                    scope: .profileDevice,
-                    profileId: "profile",
-                    deviceId: "device"
-                ),
-            ],
-            revision: SettingKey.revision
-        )
-        let preferences = UICustomizationPreferences(
-            defaults: SharedDefaults(suite: suite, standard: standard),
-            transport: FakeUICustomizationTransport(effectiveResponse: response),
-            cacheKey: { testCacheKey(family: "tv") },
-            requestIdentity: { testRequestIdentity(family: "tv") },
-            initialCapabilityState: .supported
-        )
-
-        await preferences.refresh()
-
-        XCTAssertTrue(preferences.cardPresentationUsesDeviceOverride)
-        XCTAssertTrue(preferences.hasDeviceOverrides)
-    }
-
-    func testFailedDeviceDeleteKeepsTheOverrideAndReplaysAfterRestart() async throws {
+    func testFailedDeviceDeleteKeepsTheChoiceAndReplaysAfterRestart() async throws {
         let suiteName = "ui-customization-device-delete-suite-\(UUID().uuidString)"
         let standardName = "ui-customization-device-delete-standard-\(UUID().uuidString)"
         let suite = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -1049,8 +1116,7 @@ final class UICustomizationPreferencesTests: XCTestCase {
         let cacheKey = testCacheKey(family: "tv")
         let defaults = SharedDefaults(suite: suite, standard: standard)
         let transport = FakeUICustomizationTransport(
-            rows: try deviceOverrideRows(),
-            persistsPuts: false
+            rows: try deviceOverrideRows()
         )
         await transport.fail(.delete(.uiCardPresentation))
         let preferences = UICustomizationPreferences(
@@ -1063,14 +1129,14 @@ final class UICustomizationPreferencesTests: XCTestCase {
         await preferences.refresh()
         XCTAssertTrue(preferences.cardPresentationUsesDeviceOverride)
 
-        preferences.useFamilySettings()
-        while preferences.isSaving { await Task.yield() }
+        preferences.setPosterSize(.large)
+        guard await eventually({ !preferences.isSaving }) else { return XCTFail("the device delete never settled") }
 
-        XCTAssertTrue(
-            preferences.cardPresentationUsesDeviceOverride,
-            "the failed device delete must keep its effective value and source"
+        XCTAssertEqual(
+            preferences.cardPresentation,
+            CardPresentationPreference(posterSize: .large),
+            "a failed device delete must not undo the size just chosen"
         )
-        XCTAssertEqual(preferences.cardPresentation, CardPresentationPreference(posterSize: .compact))
         XCTAssertNotNil(preferences.syncErrorMessage)
 
         await transport.stopFailing()
@@ -1090,7 +1156,7 @@ final class UICustomizationPreferencesTests: XCTestCase {
             "restart must replay the failed device delete"
         )
         XCTAssertFalse(restarted.cardPresentationUsesDeviceOverride)
-        XCTAssertEqual(restarted.cardPresentation, .standard)
+        XCTAssertEqual(restarted.cardPresentation, CardPresentationPreference(posterSize: .large))
     }
 
     func testDeviceDeleteReadFailureRemainsDurableUntilRestartReconcilesIt() async throws {
@@ -1106,8 +1172,7 @@ final class UICustomizationPreferencesTests: XCTestCase {
         let cacheKey = testCacheKey(family: "tv")
         let defaults = SharedDefaults(suite: suite, standard: standard)
         let transport = FakeUICustomizationTransport(
-            rows: try deviceOverrideRows(),
-            persistsPuts: false
+            rows: try deviceOverrideRows()
         )
         let preferences = UICustomizationPreferences(
             defaults: defaults,
@@ -1119,12 +1184,13 @@ final class UICustomizationPreferencesTests: XCTestCase {
         await preferences.refresh()
         // The delete lands, but the read of the value underneath it fails.
         await transport.fail(.reads, times: 1)
-        preferences.useFamilySettings()
-        while preferences.isSaving { await Task.yield() }
+        preferences.setPosterSize(.large)
+        guard await eventually({ !preferences.isSaving }) else { return XCTFail("the device delete never settled") }
 
-        XCTAssertTrue(
-            preferences.cardPresentationUsesDeviceOverride,
-            "a successful delete without its inherited value must retain the safe cached pair"
+        XCTAssertEqual(
+            preferences.cardPresentation,
+            CardPresentationPreference(posterSize: .large),
+            "a failed read after the delete must not undo the size just chosen"
         )
         XCTAssertNotNil(preferences.syncErrorMessage)
 
@@ -1144,7 +1210,7 @@ final class UICustomizationPreferencesTests: XCTestCase {
             "the delete whose effective read failed stays in the durable outbox"
         )
         XCTAssertFalse(restarted.cardPresentationUsesDeviceOverride)
-        XCTAssertEqual(restarted.cardPresentation, .standard)
+        XCTAssertEqual(restarted.cardPresentation, CardPresentationPreference(posterSize: .large))
         XCTAssertNil(restarted.syncErrorMessage)
     }
 

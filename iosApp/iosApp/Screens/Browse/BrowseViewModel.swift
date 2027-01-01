@@ -13,12 +13,12 @@ class BrowseViewModel {
     /// Why the grid is empty. Read only when a finished load left `items`
     /// empty; set before that load finishes so the wrong message never shows.
     private(set) var emptyReason: BrowseEmptyReason = .libraryEmpty
-    /// How many titles match the filters or letter. Nil for the unfiltered
+    /// How many titles match the filters. Nil for the unfiltered
     /// library, whose size the Libraries header reads on its own. Derived
     /// from the filters, so a list narrowed by any path (applied, restored
     /// from saved filters) is never counted as the whole library.
     var filteredTotal: FilteredTotal? {
-        guard isNarrowed else { return nil }
+        guard filterState.hasActiveFilters else { return nil }
         return listTotal.map(FilteredTotal.exact) ?? .uncounted
     }
     /// The exact size of the list page 1 was read from; nil until it is
@@ -290,8 +290,6 @@ class BrowseViewModel {
         facets = loaded
     }
 
-    var hasActiveFilters: Bool { filterState.hasActiveFilters }
-
     // MARK: - Letter jump
 
     /// Number of titles one read of the full-length grid asks for.
@@ -525,8 +523,6 @@ class BrowseViewModel {
         listTotal = Self.exactTotal(of: cached)
         refineMediaType(from: cached)
     }
-
-    private var isNarrowed: Bool { filterState.hasActiveFilters || filterState.namePrefix != nil }
 
     private static func exactTotal(of response: CatalogResponse) -> Int? {
         response.totalExact == false ? nil : response.total

@@ -4,6 +4,8 @@ import SwiftUI
 // MARK: - Video pane
 
 struct HUDVideoPane: View {
+    private static let statsWidth: CGFloat = 1040
+
     let viewModel: PlayerViewModel
 
     @Environment(\.locale) private var locale
@@ -24,23 +26,21 @@ struct HUDVideoPane: View {
         case devices
     }
 
+    /// A film has its chapters in a row under the buttons.
+    private var offersChapters: Bool { viewModel.isLiveChannelPlayback && !viewModel.chapters.isEmpty }
+
     private var firstField: Field {
-        viewModel.chapters.isEmpty ? .detail(.info) : .detail(.chapters)
+        if offersChapters { return .detail(.chapters) }
+        return viewModel.hasQualityChoice ? .quality : .aspect
     }
 
     var body: some View {
         HUDMenuList {
-            VStack(spacing: 2) {
-                if !viewModel.chapters.isEmpty {
-                    HUDSettingRow(label: .optionsTabChapters, value: "", systemImage: "rectangle.stack") {
-                        viewModel.tvPlaybackDetail = .chapters
-                    }
-                    .focused($focusedField, equals: .detail(.chapters))
+            if offersChapters {
+                HUDSettingRow(label: .optionsTabChapters, value: "", systemImage: "rectangle.stack") {
+                    viewModel.tvPlaybackDetail = .chapters
                 }
-                HUDSettingRow(label: .optionsTabInfo, value: "", systemImage: "info.circle") {
-                    viewModel.tvPlaybackDetail = .info
-                }
-                .focused($focusedField, equals: .detail(.info))
+                .focused($focusedField, equals: .detail(.chapters))
             }
 
             HUDPaneColumn(.playerHudPicture) {
@@ -91,10 +91,9 @@ struct HUDVideoPane: View {
 
             HUDPaneColumn(.playerHudPlayback) {
                 VStack(spacing: 2) {
-                    // A Watch Party sets the speed and what plays next
-                    // for the room. The sleep timer stays: it is this
-                    // viewer's own, and at zero it leaves the party.
-                    if !viewModel.isWatchPartyPlayback {
+                    // The room or schedule controls speed and what plays next.
+                    // The sleep timer still belongs to this viewer.
+                    if !viewModel.isWatchPartyPlayback, !viewModel.isLiveChannelPlayback {
                         if viewModel.remoteSessionReady,
                            SiloRemoteDevices.shared.snapshot?.local?.sessionId == viewModel.currentRemoteSessionId {
                             HUDSettingRow(label: .remoteDevicesTitle, value: "", systemImage: "tv.and.hifispeaker.fill") {
@@ -157,11 +156,10 @@ struct HUDVideoPane: View {
         .tvFocusCover(isPresented: showStats) {
             HUDStatsPane(stats: viewModel.playbackStats)
                 .padding(28)
-                .frame(width: 1040)
+                .frame(width: Self.statsWidth)
                 .tvPlayerGlassPanel()
                 .onExitCommand { showStats = false }
                 .playerMenuPosition()
-                .ignoresSafeArea()
         }
         .tvFocusCover(isPresented: showingDevices) {
             SiloRemoteTVPicker(preferredSession: viewModel.currentRemoteSessionId) { showingDevices = false }

@@ -104,7 +104,7 @@ behavior should be checked against
 ## Development setup
 
 Read [README.md](README.md) for prerequisites, signing setup, and build commands,
-then read [AGENTS.md](AGENTS.md) for module ownership and platform guidance.
+then read [AGENTS.md](AGENTS.md) for platform guidance.
 Regenerate `iosApp/Silo.xcodeproj` from `iosApp/project.yml`; never hand-edit the
 generated project.
 
@@ -245,8 +245,8 @@ You retain copyright in your contribution; no assignment is requested.
 
 ## Practical notes
 
-- Repository layout, build commands, and coding conventions are in
-  [AGENTS.md](AGENTS.md) and the docs under `docs/`.
+- Platform guides are under `docs/`, including the
+  [translation rules](docs/i18n.md) that CI checks.
 - Third-party components and their licenses are inventoried in
   [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md); update it when a
   dependency changes.

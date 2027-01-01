@@ -197,6 +197,11 @@ final class SubtitleAIController {
     /// closure when not injected (older call sites / tests).
     private let registerDescriptorWithoutSelecting: @MainActor (SidecarSubtitleDescriptor) -> Void
 
+    /// Selects a stored subtitle by its combined ordinal through a new plan,
+    /// for a stream that cannot take a track its plan did not publish (Silo
+    /// Direct). False when that does not apply or could not start.
+    private let replanOntoStoredSubtitle: @MainActor (DownloadedSubtitle, Int) -> Bool
+
     /// The in-flight Task draining the poller stream. Cancelled on a new
     /// submission, on `cancelActiveJob()`, and on `reset()`.
     private var pollDrainTask: Task<Void, Never>?
@@ -255,6 +260,7 @@ final class SubtitleAIController {
         // Register-only (no auto-select) for the `subtitle_ready` broadcast.
         // Falls back to the selecting closure when omitted.
         registerDescriptorWithoutSelecting: (@MainActor (SidecarSubtitleDescriptor) -> Void)? = nil,
+        replanOntoStoredSubtitle: @escaping @MainActor (DownloadedSubtitle, Int) -> Bool = { _, _ in false },
         // Test seam for the handoff listing fetch. Nil in production → the call
         // site uses `api.downloadedSubtitles` (v2 stored subtitles). Injected by unit tests so the
         // poller-vs-websocket handoff race can be exercised without the network.
@@ -271,6 +277,7 @@ final class SubtitleAIController {
         self.handoffContextProvider = handoffContext
         self.registerAndSelectDescriptor = registerAndSelectDescriptor
         self.registerDescriptorWithoutSelecting = registerDescriptorWithoutSelecting ?? registerAndSelectDescriptor
+        self.replanOntoStoredSubtitle = replanOntoStoredSubtitle
         self.downloadedSubtitlesFetch = downloadedSubtitlesFetch
         liveCoordinator?.onSafetyTimeout = { [weak self] in self?.liveSafetyTimedOut() }
     }
@@ -758,16 +765,6 @@ final class SubtitleAIController {
                 return
             }
 
-            guard let descriptor = downloaded[position].synthesizedDescriptor(
-                sessionId: context.sessionId,
-                ordinal: context.ordinals.ordinal(at: position, in: downloaded),
-                resolveURL: context.resolveURL
-            ) else {
-                Self.logger.warning("[AI-SUB] could not synthesize stream URL for completed subtitle id=\(resultId, privacy: .public)")
-                softFail(AppLanguage.string(.playerSubtitleToolsTrackNotAdded))
-                return
-            }
-
             guard self.handoffJobId != jobId else {
                 if !viaWebsocket {
                     self.liveCoordinator?.persistedHandoffAlreadyDone(trackKey: Self.trackKey(for: jobId))
@@ -775,10 +772,22 @@ final class SubtitleAIController {
                 }
                 return
             }
+            let ordinal = context.ordinals.ordinal(at: position, in: downloaded)
+            let descriptor = downloaded[position].synthesizedDescriptor(
+                sessionId: context.sessionId, ordinal: ordinal, resolveURL: context.resolveURL
+            )
+            // A `ready` broadcast never replans: the row shows up with the
+            // next plan, and nothing interrupts the viewer for it.
+            guard descriptor != nil
+                    || (autoSelect && self.replanOntoStoredSubtitle(downloaded[position], ordinal)) else {
+                Self.logger.warning("[AI-SUB] could not synthesize stream URL for completed subtitle id=\(resultId, privacy: .public)")
+                softFail(AppLanguage.string(.playerSubtitleToolsTrackNotAdded))
+                return
+            }
             self.handoffJobId = jobId
 
             Self.logger.info(
-                "[AI-SUB] handing off subtitle id=\(resultId, privacy: .public) combinedIndex=\(descriptor.index, privacy: .public) viaWebsocket=\(viaWebsocket, privacy: .public) autoSelect=\(autoSelect, privacy: .public)"
+                "[AI-SUB] handing off subtitle id=\(resultId, privacy: .public) combinedIndex=\(ordinal, privacy: .public) viaWebsocket=\(viaWebsocket, privacy: .public) autoSelect=\(autoSelect, privacy: .public)"
             )
             if autoSelect {
                 // Record the OWNED handoff's subtitle id so a back-to-back
@@ -788,14 +797,14 @@ final class SubtitleAIController {
                 // it). Register-only (`ready`) handoffs don't set this — they
                 // aren't this viewer's owned job.
                 self.ownedHandoffSubtitleId = resultId
-                self.registerAndSelectDescriptor(descriptor)
+                if let descriptor { self.registerAndSelectDescriptor(descriptor) }
                 // The poller normally moves the menu to `.completed`. When it
                 // gave up, this handoff is the job's only completion.
                 if self.pollerLostTrack, self.phase == .running {
                     self.phase = .completed
                     self.errorMessage = nil
                 }
-            } else {
+            } else if let descriptor {
                 self.registerDescriptorWithoutSelecting(descriptor)
             }
 

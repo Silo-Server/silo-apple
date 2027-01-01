@@ -21,40 +21,22 @@ struct UnavailableSeason: Decodable, Hashable, Identifiable {
 
     let contentId: String
     let seasonNumber: Int
-    let title: String?
+    var title: String? = nil
     @ArtworkURL var posterUrl: String? = nil
-    let posterThumbhash: String?
+    var posterThumbhash: String? = nil
     let state: State
     /// `YYYY-MM-DD`, the first of its dated episodes.
-    let firstAirDate: String?
-    let airedEpisodeCount: Int
+    var firstAirDate: String? = nil
+    var airedEpisodeCount = 0
 
     var id: String { contentId }
 
     private enum CodingKeys: String, CodingKey {
         case contentId, seasonNumber, title, posterUrl, posterThumbhash, state, firstAirDate, airedEpisodeCount
     }
+}
 
-    init(
-        contentId: String,
-        seasonNumber: Int,
-        title: String? = nil,
-        posterUrl: String? = nil,
-        posterThumbhash: String? = nil,
-        state: State,
-        firstAirDate: String? = nil,
-        airedEpisodeCount: Int = 0
-    ) {
-        self.contentId = contentId
-        self.seasonNumber = seasonNumber
-        self.title = title
-        self.posterUrl = posterUrl
-        self.posterThumbhash = posterThumbhash
-        self.state = state
-        self.firstAirDate = firstAirDate
-        self.airedEpisodeCount = airedEpisodeCount
-    }
-
+extension UnavailableSeason {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         contentId = try c.decode(String.self, forKey: .contentId)

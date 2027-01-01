@@ -21,8 +21,7 @@ final class ForgotPasswordModel {
 
     var login: String
     private(set) var phase: Phase = .editing
-    /// Settable so tests can stage the error the form shows.
-    var error: FormError?
+    private(set) var error: FormError?
 
     private let auth: AuthService
 

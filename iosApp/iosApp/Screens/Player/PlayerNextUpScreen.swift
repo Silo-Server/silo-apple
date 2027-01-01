@@ -667,7 +667,6 @@ struct PlayerNextUpScreen: View {
             title: AppLanguage.string(.upNextOnDeck, locale: locale),
             items: viewModel.nextUpCarouselItems.map(\.sectionItem),
             onItemTap: playOnDeckItem(contentId:),
-            showProgress: true,
             icon: "play.circle.fill",
             layout: .thumbnail,
             usesProvidedThumbnailTapAction: onDeckUsesProvidedThumbnailTapAction,

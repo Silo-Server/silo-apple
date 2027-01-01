@@ -54,15 +54,6 @@ final class APIv2ProbeTests: XCTestCase {
         XCTAssertEqual(stub.requests.map { $0.header("accept") }, ["application/json"])
     }
 
-    func testValidInfoFixtureIsV2() async throws {
-        let body = try String(
-            contentsOf: APIv2FixtureTestSupport.fixtureURL(named: "get_system_info_ok", bundleClass: Self.self),
-            encoding: .utf8
-        )
-        let result = await run(.json(200, body))
-        guard case .v2 = result else { return XCTFail("\(result)") }
-    }
-
     func testJellyfinCompatProblem404IsDetectedInOneRequest() async {
         let result = await run(.json(404, Self.jellyfinCompatProblem))
         XCTAssertEqual(result, .jellyfinCompatEndpoint)

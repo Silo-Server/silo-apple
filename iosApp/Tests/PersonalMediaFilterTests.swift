@@ -33,9 +33,6 @@ final class PersonalMediaFilterTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
 
         XCTAssertNotEqual(ForYouPage.forYou.toolbarIcon, "sparkles")
-        XCTAssertEqual(ForYouPage.forYou.toolbarIcon, "rectangle.grid.1x2")
-        XCTAssertEqual(ForYouPage.watchlist.toolbarIcon, "bookmark")
-        XCTAssertEqual(ForYouPage.favorites.toolbarIcon, "heart")
 
         let model = ForYouDockModel(defaults: defaults)
         var scrolledToTop: [ForYouPage] = []

@@ -10,7 +10,6 @@ import SwiftUI
 /// passage by passage and the scroll view follows natively.
 struct TVAudiobookDescriptionView: View {
     let detail: ItemDetail
-    let overview: String
 
     @Environment(\.locale) private var locale
     @FocusState private var focusedPassage: Int?
@@ -20,7 +19,6 @@ struct TVAudiobookDescriptionView: View {
 
     init(detail: ItemDetail, overview: String) {
         self.detail = detail
-        self.overview = overview
         self.passages = DescriptionPassage.split(overview)
         self.model = TVAudiobookViewModel(detail: detail)
     }

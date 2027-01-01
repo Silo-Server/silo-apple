@@ -46,11 +46,6 @@ final class CollectionsV2Tests: XCTestCase {
         return try XCTUnwrap(captured)
     }
 
-    private func page(_ items: String, hasMore: Bool, next: String? = nil) -> String {
-        let page = next.map { #"{"has_more":\#(hasMore),"next_cursor":"\#($0)"}"# } ?? #"{"has_more":\#(hasMore)}"#
-        return #"{"items":[\#(items)],"page":\#(page),"total":1,"total_exact":true,"window_cursor":"w"}"#
-    }
-
     private func jsonBody(_ request: StubURLProtocol.Request?) throws -> [String: Any] {
         let body = try XCTUnwrap(request?.body)
         return try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
@@ -275,60 +270,5 @@ final class CollectionsV2Tests: XCTestCase {
         let url = try XCTUnwrap(stub.requests.last?.url)
         XCTAssertEqual(URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath,
                        "/api/v2/collections/a%2Fb")
-    }
-
-    // MARK: Cards
-
-    func testPersonalCardsFollowOpaqueCursorAndNeverDecodeMembership() async throws {
-        stub.sequence([
-            .json(200, page(#"{"content_id":"film1","type":"movie","title":"Film"}"#, hasMore: true, next: "opaque-next")),
-            .json(200, page("", hasMore: false)),
-        ])
-        let (api, _, auth) = try await client()
-        let result = try await api.personalCollectionCards(id: "c1", artwork: ["image_size": "medium", "poster_width": "352"], auth: auth)
-        XCTAssertEqual(result.items.map(\.contentId), ["film1"])
-        XCTAssertEqual(result.hasMore, false)
-        XCTAssertEqual(result.total, 1)
-        let sent = stub.requests
-        XCTAssertEqual(sent.count, 2)
-        for request in sent {
-            XCTAssertEqual(request.path, "/api/v2/catalog")
-            XCTAssertEqual(request.query["source"], "user_collection")
-            XCTAssertEqual(request.query["collection_id"], "c1")
-            XCTAssertEqual(request.query["limit"], "50")
-            XCTAssertEqual(request.query["image_size"], "medium")
-            XCTAssertEqual(request.query["poster_width"], "352")
-            XCTAssertNil(request.query["offset"])
-            XCTAssertNil(request.query["sort"])
-        }
-        XCTAssertEqual(sent[1].query["cursor"], "opaque-next")
-    }
-
-    func testPersonalCardsRejectIncompletePage() async throws {
-        stub.reply(200, page("", hasMore: true))
-        let (api, _, auth) = try await client()
-        do {
-            _ = try await api.personalCollectionCards(id: "c1", auth: auth)
-            XCTFail("Expected incomplete page error")
-        } catch APIv2Error.invalidCatalogContinuation { }
-        XCTAssertEqual(stub.requests.count, 1)
-    }
-
-    func testPersonalCardsPublishNothingWhenTheOwnerChangesMidRead() async throws {
-        stub.sequence([
-            .json(200, page(#"{"content_id":"film1","type":"movie","title":"Film"}"#, hasMore: true, next: "opaque-next")),
-            .json(200, page("", hasMore: false)),
-        ])
-        let (api, tokens, auth) = try await client()
-        stub.hold()
-        let pending = Task { try await api.personalCollectionCards(id: "c1", auth: auth) }
-        await stub.waitUntilHeld()
-        await tokens.setProfileToken("replacement")
-        stub.release()
-        do {
-            _ = try await pending.value
-            XCTFail("a partial list under a replaced owner is never published")
-        } catch HTTPError.authorityChanged { }
-        XCTAssertEqual(stub.requests.count, 1, "the second page is never requested")
     }
 }

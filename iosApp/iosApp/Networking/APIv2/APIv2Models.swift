@@ -369,6 +369,9 @@ struct APIv2Problem: Decodable, Hashable, Sendable {
     let detail: String
     let instance: String?
     let errors: [APIv2ProblemError]?
+    /// Set by some problems to say which of several causes it was, such as
+    /// `playback_session_ended`.
+    var reason: String? = nil
 
     /// The stable problem identifier: the final segment of `type`
     /// (`.../problems/validation_failed` → `validation_failed`).

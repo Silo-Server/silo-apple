@@ -254,7 +254,6 @@ struct EpisodeGapStackStill<Accessory: View>: View {
     let width: CGFloat
     let height: CGFloat
     let cornerRadius: CGFloat
-    var scale: CGFloat = 1
     let edgeHeight: CGFloat
     var showsPill = true
     @ViewBuilder var accessory: () -> Accessory
@@ -264,13 +263,12 @@ struct EpisodeGapStackStill<Accessory: View>: View {
         VStack(spacing: 0) {
             EpisodeGapStill(
                 gap: stack.first, width: width, height: height, cornerRadius: cornerRadius,
-                scale: scale,
                 pillText: stack.countText(locale: locale),
                 pillDetail: isNarrow ? nil : stack.airedText(locale: locale),
                 showsPill: showsPill,
                 accessory: accessory
             )
-            EpisodeGapStackEdges(width: width, edgeHeight: edgeHeight, lineWidth: 1 * scale, cornerRadius: cornerRadius)
+            EpisodeGapStackEdges(width: width, edgeHeight: edgeHeight, lineWidth: 1, cornerRadius: cornerRadius)
         }
         .frame(width: width)
     }

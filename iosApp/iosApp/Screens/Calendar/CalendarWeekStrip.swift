@@ -9,7 +9,6 @@ struct CalendarWeekStrip: View {
     let week: CalendarWeek
     let selectedDay: Date
     let isCurrentWeek: Bool
-    let hasEvents: (Date) -> Bool
     /// Number of airings on a day — drives the per-cell count badge.
     let eventCount: (Date) -> Int
     let onSelectDay: (Date) -> Void
@@ -91,11 +90,11 @@ struct CalendarWeekStrip: View {
                         date: date,
                         isSelected: Calendar.current.isDate(date, inSameDayAs: selectedDay),
                         isToday: Calendar.current.isDateInToday(date),
-                        hasEvents: hasEvents(date),
+                        hasEvents: eventCount(date) > 0,
                         isFocused: isFocused(.day(date)),
                         action: { onSelectDay(date) }
                     )
-                    .applyStripFocus(self, control: .day(date))
+                    .focused($focusedControl, equals: .day(date))
                 }
             }
 
@@ -117,7 +116,7 @@ struct CalendarWeekStrip: View {
                         )
                     )
                     .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
-                    .applyStripFocus(self, control: .today)
+                    .focused($focusedControl, equals: .today)
                     .accessibilityLabel(Text(.calendarJumpToToday))
             }
 
@@ -168,7 +167,7 @@ struct CalendarWeekStrip: View {
                 )
         }
         .buttonStyle(.siloFlat)
-        .applyStripFocus(self, control: control)
+        .focused($focusedControl, equals: control)
     }
 
     // MARK: - Focus plumbing
@@ -184,8 +183,6 @@ struct CalendarWeekStrip: View {
         return focusedControl == control
     }
 
-    fileprivate var focusBinding: FocusState<StripControl?>.Binding { $focusedControl }
-
     // MARK: - Metrics
 
     private var stripSpacing: CGFloat { 18 }
@@ -198,19 +195,6 @@ struct CalendarWeekStrip: View {
     private var monthFont: Font { .system(size: 24, weight: .semibold) }
     #endif
 }
-
-#if os(tvOS)
-private extension View {
-    /// tvOS: bind a strip control to the shared `@FocusState`.
-    @ViewBuilder
-    func applyStripFocus(
-        _ strip: CalendarWeekStrip,
-        control: CalendarWeekStrip.StripControl
-    ) -> some View {
-        self.focused(strip.focusBinding, equals: control)
-    }
-}
-#endif
 
 // MARK: - iOS rich day cell
 

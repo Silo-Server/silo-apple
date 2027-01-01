@@ -1,3 +1,4 @@
+import AetherEngine
 import AVFoundation
 import Foundation
 import SwiftUI
@@ -67,6 +68,8 @@ final class PlaybackSessionTransportTests: XCTestCase {
         "allow_alternate_versions", "audio_track_id", "audio_track_index", "bandwidth_cap_kbps",
         "bandwidth_estimate_kbps", "progress_persistence", "start_position", "subtitle_track_id",
         "subtitle_track_index",
+        // Added by the server's TV channels work, after the pinned commit.
+        "origin",
     ])
     private static let contextRequired: Set<String> = [
         "protocol_version", "form_factor", "app_version", "device", "output", "deliveries",
@@ -84,6 +87,13 @@ final class PlaybackSessionTransportTests: XCTestCase {
             clientCapabilities: snapshot.capabilities, clientPlaybackContext: snapshot.context)
     }
 
+    /// A play started from a TV channel's tune.
+    private func channelStartRequest() -> PlaybackV3StartRequest {
+        var request = startRequest()
+        request.origin = "tv"
+        return request
+    }
+
     private func terminalRouteEvent() -> PlaybackV3RouteEvent {
         PlaybackSessionBridge.terminalStartRouteEvent(
             playbackAttemptId: "apple:attempt", snapshot: ApplePlaybackV3Capabilities.snapshot(),
@@ -91,6 +101,59 @@ final class PlaybackSessionTransportTests: XCTestCase {
     }
 
     // MARK: Start and replan
+
+    /// The server refuses `origin: "tv"` without client-owned progress.
+    func testAChannelStartIsLabelledAndKeepsItsProgress() async throws {
+        let h = try await makeHarness()
+        h.stub.reply(201, try fixture("playback_start_opaque_ids"))
+
+        _ = try await h.api.startPlayback(channelStartRequest(), installationID: installation, auth: h.auth)
+
+        let sent = try body(try XCTUnwrap(h.stub.requests.single))
+        XCTAssertEqual(sent["origin"] as? String, "tv")
+        XCTAssertEqual(sent["progress_persistence"] as? String, "client")
+        XCTAssertTrue(Set(sent.keys).isSubset(of: Self.startMembers))
+    }
+
+    /// The start is built in one place, which sets these together.
+    func testAChannelStartAlwaysCarriesItsOriginItsProgressRuleAndItsPlace() throws {
+        let received = Date(timeIntervalSince1970: 1_767_377_045)
+        let tune = try XCTUnwrap(LiveTVOnAir(
+            answer: LiveTVTune(
+                status: "on_air", serverTime: received, lineupRevision: "rev", fileId: "4217", mediaItemId: "item",
+                startPositionSeconds: 2045, slotEndAt: received.addingTimeInterval(1555),
+                program: LiveTVFixtures.program("p", start: received.addingTimeInterval(-2045),
+                                                end: received.addingTimeInterval(1555))
+            ),
+            receivedAt: received
+        ))
+        let later = received.addingTimeInterval(60)
+
+        // A reload asking past the channel.
+        let reload = PlaybackSessionBridge.channelStartFields(
+            LiveChannelStart(tune: tune, followsLivePoint: false),
+            startPosition: 9000, now: later
+        )
+        XCTAssertEqual(reload.origin, "tv")
+        XCTAssertEqual(reload.progressPersistence, "client")
+        XCTAssertEqual(try XCTUnwrap(reload.startPosition), 2105, accuracy: 0.001)
+
+        let library = PlaybackSessionBridge.channelStartFields(
+            nil, startPosition: 9000, now: later
+        )
+        XCTAssertNil(library.origin)
+        XCTAssertNil(library.progressPersistence)
+        XCTAssertEqual(library.startPosition, 9000)
+    }
+
+    func testALibraryStartNamesNoOrigin() async throws {
+        let h = try await makeHarness()
+        h.stub.reply(201, try fixture("playback_start_opaque_ids"))
+
+        _ = try await h.api.startPlayback(startRequest(), installationID: installation, auth: h.auth)
+
+        XCTAssertNil(try body(try XCTUnwrap(h.stub.requests.single))["origin"])
+    }
 
     func testStartSendsTheV2BodyAndProjectsTheCreatedDecision() async throws {
         let h = try await makeHarness()
@@ -411,6 +474,9 @@ final class PlaybackSessionTransportTests: XCTestCase {
         let sent = try body(request)
         XCTAssertEqual(sent["installation_id"] as? String, installation)
         XCTAssertEqual(sent["replan_request_id"] as? String, "apple-replan:request")
+        XCTAssertEqual(sent["operation"] as? String, "quality_change")
+        XCTAssertEqual(sent["plan_attempt_key"] as? String, "v3:opaque-fixture")
+        XCTAssertEqual(sent["attempted_plan_keys"] as? [String], [])
         XCTAssertNil(sent["failure"], "an intent replan carries no failure block")
     }
 
@@ -669,6 +735,77 @@ final class PlaybackSessionTransportTests: XCTestCase {
         }
     }
 
+    func testSwitchingChannelsWaitsForTheAbandonedStartToReleaseItsStream() async throws {
+        let h = try await makeHarness()
+        let bridge = PlaybackSessionBridge()
+        let owner = authority(h)
+        let request = channelStartRequest()
+        let path = "/api/v2/playback/start"
+        h.stub.hold(path: path)
+        h.stub.reply(path: path, 201, try fixture("playback_start_opaque_ids"))
+        h.stub.reply(200, #"{"outcome":"replayed","stop_id":"55555555-5555-4555-8555-555555555555"}"#)
+
+        let first = Task { try await bridge.allocateStart(request, authority: owner, remote: false, api: h.api) }
+        await h.stub.waitUntilHeld()
+        first.cancel()
+        _ = await first.result
+
+        // Switch back while the first POST is still starting a transcode.
+        let next = Task {
+            await bridge.stopSession(position: 0, isPaused: true)
+            return try await bridge.allocateStart(request, authority: owner, remote: false, api: h.api)
+        }
+        let sentEarly = await eventually(timeout: .milliseconds(200)) { h.stub.requests.count > 1 }
+        h.stub.release()
+        _ = try await next.value
+        try await waitUntil("abandoned session stopped") { h.stub.methods.contains("DELETE") }
+        XCTAssertFalse(sentEarly)
+        XCTAssertEqual(h.stub.methods, ["POST", "DELETE", "POST"])
+    }
+
+    func testSwitchingChannelsWaitsForTheStopOfAnUnadoptedPlan() async throws {
+        let h = try await makeHarness()
+        let bridge = PlaybackSessionBridge()
+        let owner = authority(h)
+        let request = channelStartRequest()
+        h.stub.reply(path: "/api/v2/playback/start", 201, try fixture("playback_start_opaque_ids"))
+        h.stub.reply(200, #"{"outcome":"replayed","stop_id":"55555555-5555-4555-8555-555555555555"}"#)
+        let started = try await bridge.allocateStart(request, authority: owner, remote: false, api: h.api)
+        let allocated = try XCTUnwrap(PlaybackSessionBridge.allocatedSessionId(in: started.decision))
+
+        // The response arrived, but the viewer left while the route was opening.
+        h.stub.hold()
+        let cancelled = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await bridge.checkStartCancellation(allocated, route: nil, authority: owner, api: h.api)
+        }
+        _ = await cancelled.result
+        await h.stub.waitUntilHeld()
+
+        // Passing through a channel can cancel its wait, but must not
+        // cancel the DELETE or let the following channel start early.
+        let waiting = expectation(description: "another channel started waiting for the stop")
+        let finished = expectation(description: "superseded wait ended before the stop replied")
+        let passing = Task {
+            waiting.fulfill()
+            await bridge.stopSession(position: 0, isPaused: true)
+            finished.fulfill()
+        }
+        await fulfillment(of: [waiting], timeout: 1)
+        passing.cancel()
+        await fulfillment(of: [finished], timeout: 1)
+
+        let next = Task {
+            await bridge.stopSession(position: 0, isPaused: true)
+            return try await bridge.allocateStart(request, authority: owner, remote: false, api: h.api)
+        }
+        let sentEarly = await eventually(timeout: .milliseconds(200)) { h.stub.requests.count > 2 }
+        h.stub.release()
+        _ = try await next.value
+        XCTAssertFalse(sentEarly)
+        XCTAssertEqual(h.stub.methods, ["POST", "DELETE", "POST"])
+    }
+
     func testCancelledRemoteStartHoldsRestorationUntilItsAllocatedSessionStops() async throws {
         for confirmed in [true, false] {
             let h = try await makeHarness()
@@ -762,7 +899,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
     private static let remoteResponses = "/api/v2/playback/remote/responses"
 
     @MainActor private func bindRemoteSession(to model: PlayerViewModel, session: String? = nil, presented: Bool = true,
-                                              plan: PreparedPlaybackV3? = nil) throws {
+                                              hasShownFrame: Bool = true, plan: PreparedPlaybackV3? = nil) throws {
         let version = try HTTPClient.makeJSONDecoder().decode(FileVersion.self, from: Data(#"{"file_id":42}"#.utf8))
         model.bindMarkerReconciliationForTesting(
             sessionId: session ?? self.session, detail: WatchDetail(
@@ -771,7 +908,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
                 seriesId: nil, seriesTitle: nil, seasonNumber: nil, episodeNumber: nil,
                 effectiveSubtitleLanguage: nil, effectiveSubtitleMode: nil,
                 effectiveShowForcedSubtitles: nil, effectiveSubtitleTrackSignature: nil
-            ), version: version, presented: presented, plan: plan
+            ), version: version, presented: presented, hasShownFrame: hasShownFrame, plan: plan
         )
     }
 
@@ -1071,7 +1208,6 @@ final class PlaybackSessionTransportTests: XCTestCase {
         #endif
     }
 
-    #if os(iOS) || os(tvOS)
     /// Getting in step hides a short stop. A stop by the system in that
     /// moment is real, and only a call ends by itself.
     @MainActor func testACallOrUnpluggedHeadphonesEndGettingInStep() async throws {
@@ -1091,7 +1227,6 @@ final class PlaybackSessionTransportTests: XCTestCase {
             XCTAssertEqual(model.aetherPlaybackController.shouldPlayWhenReady, goesOn)
         }
     }
-    #endif
 
     /// This screen "a" and the TV that leads its group, both playing.
     private func groupRoster(_ revision: Int, own: String = #","group_id":"g""#, lead: String = #","group_id":"g","leader":true"#,
@@ -1139,29 +1274,15 @@ final class PlaybackSessionTransportTests: XCTestCase {
         """
     }
 
-    @MainActor private func followGroup(_ h: Harness, file: String = "42") async throws -> (SiloRemoteDevices, PlayerViewModel) {
-        let model = PlayerViewModel()
-        addTeardownBlock { @MainActor in model.cleanup() }
-        try bindRemoteSession(to: model)
-        model.duration = 1_000
-        let devices = try await startRemote(h, groupRoster(1, file: file))
-        devices.attach(model, start: nil)
-        model.isPlaying = true
-        h.stub.reply(path: Self.remoteResponses, 200, groupRoster(3, file: file))
-        h.stub.reply(path: Self.remoteSync, 200, groupRoster(2, file: file, commands: groupCommand("seek")))
-        try await waitUntil("seek answered") { ((try? self.remoteResults(h)) ?? []) == ["applied"] }
-        h.stub.reply(path: Self.remoteSync, 200, groupRoster(3, file: file))
-        return (devices, model)
-    }
-
     /// Plays a real file, so that the engine has its say as well.
-    @MainActor private func loadPicture(in model: PlayerViewModel) async throws {
+    @MainActor private func loadPicture(in model: PlayerViewModel, at start: Double = 0, hasShownFrame: Bool = true) async throws {
         let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "authored", withExtension: "mkv"))
         let controller = model.aetherPlaybackController
-        let epoch = controller.beginLoad(try AetherLoadSpec(offlineURL: url, startPosition: 0, audioOnly: false, panelIsInHDRMode: false))
+        let epoch = controller.beginLoad(try AetherLoadSpec(offlineURL: url, startPosition: start, audioOnly: false, panelIsInHDRMode: false))
         try await controller.finishLoad(epoch)
-        try bindRemoteSession(to: model, plan: preparedPlan())
+        try bindRemoteSession(to: model, hasShownFrame: hasShownFrame, plan: preparedPlan())
         model.duration = 8
+        if !hasShownFrame { return }
         controller.play()
         try await waitUntil("picture plays", timeout: .seconds(10)) { await MainActor.run { model.isPlaying && model.remoteReading?.isRolling == true } }
     }
@@ -1236,7 +1357,13 @@ final class PlaybackSessionTransportTests: XCTestCase {
             controller.play()
             try await waitUntil("plays before \(way.name)") { await MainActor.run { model.isPlaying && controller.engine.state == .playing } }
             say(command: "seek")
-            try await waitUntil("held before \(way.name)") { await MainActor.run { model.isHeldForOthers && controller.engine.state == .paused } }
+            // The server lists a command until it is answered, but `say` does
+            // not. The answer to this seek must be in before the next command.
+            try await waitUntil("held before \(way.name)") {
+                await MainActor.run {
+                    model.isHeldForOthers && controller.engine.state == .paused && devices.snapshot?.commands.isEmpty == true
+                }
+            }
             say()
             XCTAssertTrue(model.isPlaying, "standing still for others is no pause")
             try await way.happens()
@@ -1282,6 +1409,378 @@ final class PlaybackSessionTransportTests: XCTestCase {
         XCTAssertTrue(model.playIntent(since: commands, fallback: false))
     }
 
+    /// Binds a session whose plan plays over a direct path. Returns the plan's ID.
+    @MainActor private func bindDirectSession(to model: PlayerViewModel) throws -> String {
+        var prepared = try preparedPlan()
+        prepared.route = PlaybackPlanRoute(id: UUID(), planID: prepared.plan.planId, usesGateway: true,
+                                           mediaTransport: .direct, requiresHTTP11: false)
+        try bindRemoteSession(to: model, plan: prepared)
+        return prepared.plan.planId
+    }
+
+    /// A title that is all here needs no other path, however little of it is
+    /// left. While some is missing, the clock finds the buffer low.
+    @MainActor func testASlowOrLostPathIsNotLeftForATitleThatIsAllBuffered() async throws {
+        for action in [PlaybackPlanAction.leaveSlowPath, .replan] {
+            let model = PlayerViewModel()
+            addTeardownBlock { @MainActor in model.cleanup() }
+            try await loadPicture(in: model)
+            let planID = try bindDirectSession(to: model)
+            try await waitUntil("the rest is buffered") { await MainActor.run { model.currentTime + model.bufferedAheadSeconds >= model.duration - 4 } }
+
+            model.handleDirectPlanAction(action, planID: planID)
+            let from = model.currentTime
+            try await waitUntil("plays on") { await MainActor.run { model.currentTime > from + 1 } }
+            XCTAssertFalse(model.isLoading, "\(action)")
+
+            var replans = 0
+            model.replanWillAsk = { replans += 1; throw URLError(.timedOut) }
+            model.duration = 7_200
+            try await waitUntil("leaves the path") { await MainActor.run { replans > 0 } }
+        }
+    }
+
+    /// The gateway's addresses are dead after a reopen, and the path was
+    /// already given up: the plan is not opened on it again.
+    @MainActor func testAReopenLeavesALostPathAtOnce() async throws {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try await loadPicture(in: model)
+        let planID = try bindDirectSession(to: model)
+        try await waitUntil("the rest is buffered") { await MainActor.run { model.currentTime + model.bufferedAheadSeconds >= model.duration - 4 } }
+        var replans = 0
+        model.replanWillAsk = { replans += 1; throw URLError(.timedOut) }
+
+        model.handleDirectPlanAction(.replan, planID: planID)
+        XCTAssertFalse(model.isLoading)
+        model.handleDirectPlanAction(.reopen, planID: planID)
+        try await waitUntil("leaves the path") { await MainActor.run { replans > 0 } }
+    }
+
+    #if os(iOS)
+    /// A title that is all here plays to its end at the quality it has, and
+    /// nothing more is read. Once some of it is missing, the quality changes:
+    /// the simulator plays on the software route, whose reading cannot stop.
+    @MainActor func testAConnectionChangeDoesNotDropATitleThatIsAllBuffered() async throws {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try await loadPicture(in: model)
+        let engine = model.aetherPlaybackController.engine
+        let quality = try XCTUnwrap(model.networkQuality)
+        let low = AppleQualityAxes(resolution: "480p", bitrateKbps: 100)
+        model.replanWillAsk = { throw URLError(.timedOut) }
+        try await waitUntil("the rest is buffered") { await MainActor.run { model.currentTime + model.bufferedAheadSeconds >= model.duration - 4 } }
+
+        quality.sessionStarted(tier: .unmetered, keepsViewerPick: false)
+        model.limitReadAhead(to: 45)
+        XCTAssertEqual(model.replanForConnectionChange(low), .held)
+        XCTAssertFalse(model.isLoading)
+        XCTAssertEqual(engine.readAheadLimitSeconds, 0)
+        model.limitReadAhead(to: 60)
+        XCTAssertEqual(engine.readAheadLimitSeconds, 0, "the group's limit does not lift it")
+        XCTAssertEqual(engine.maximumSubtitleAdvanceSeconds, 0, "the subtitle reader would load the file again")
+        quality.onHoldEnded?()
+        XCTAssertEqual(engine.readAheadLimitSeconds, 60)
+        XCTAssertGreaterThan(engine.maximumSubtitleAdvanceSeconds, 0)
+
+        model.hasReachedEndOfFile = true
+        XCTAssertEqual(model.replanForConnectionChange(low), .unavailable, "a finished title is not loaded again")
+        model.hasReachedEndOfFile = false
+
+        XCTAssertEqual(model.replanForConnectionChange(low), .held)
+        model.duration = 7_200
+        XCTAssertEqual(model.replanForConnectionChange(low), .issued)
+        quality.onHoldEnded?()
+        XCTAssertEqual(engine.readAheadLimitSeconds, 0, "the old stream plays until the server answers")
+        try await waitUntil("the failed replan lifts it") { await MainActor.run { engine.readAheadLimitSeconds == 60 } }
+        XCTAssertGreaterThan(engine.maximumSubtitleAdvanceSeconds, 0)
+    }
+
+    /// A seek sent to a stream that is not ready makes the engine report 0.
+    /// Neither the timeline, a saved position nor a replan may take it.
+    @MainActor func testAStreamThatIsNotReadyDoesNotStartTheTitleOver() async throws {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try await loadPicture(in: model, at: 4, hasShownFrame: false)
+        model.replanWillAsk = { throw URLError(.timedOut) }
+        try XCTUnwrap(model.networkQuality).sessionStarted(tier: .unmetered, keepsViewerPick: false)
+        // As a seek kept for this load: the timeline shows its target already.
+        model.currentTime = 6
+        model.seekTo(seconds: 6)
+        model.aetherPlaybackController.clockTicked(0)
+        XCTAssertEqual(model.currentTime, 6)
+        XCTAssertEqual(model.progressReportPosition, 6)
+
+        model.isLoading = false
+        model.duration = 7_200
+        XCTAssertEqual(model.replanForConnectionChange(AppleQualityAxes(resolution: "480p", bitrateKbps: 100)), .issued)
+        XCTAssertEqual(model.lastReplan?.position, 6)
+
+        XCTAssertFalse(PlayerViewModel.isBeforeStart(1.2, start: 4, currentTime: 1), "the viewer went back")
+        XCTAssertFalse(PlayerViewModel.isBeforeStart(0, start: 0, currentTime: 6), "a title from its beginning")
+    }
+
+    /// A lost or slow direct path and a lower quality that waits make one
+    /// switch, whichever falls due first.
+    @MainActor func testALostPathTakesTheWaitingQualityWithIt() async throws {
+        // Not the qualities saved in the simulator, which could be lower.
+        let harness = try PlayerSettingsHarness()
+        await harness.settings.refreshFromServer()
+        harness.settings.setQualityPreset(try XCTUnwrap(SiloQualityPresets.preset(id: "auto")))
+        harness.settings.setCellularQualityPreset(try XCTUnwrap(SiloQualityPresets.preset(id: "auto-10mbps")))
+        for pathFirst in [true, false] {
+            let model = PlayerViewModel(settings: harness.settings)
+            addTeardownBlock { @MainActor in
+                model.cleanup()
+                ConnectionMonitor.shared.noteServerResponded()
+            }
+            try await loadPicture(in: model)
+            let planID = try bindDirectSession(to: model), quality = try XCTUnwrap(model.networkQuality)
+            try await waitUntil("the rest is buffered") { await MainActor.run { model.currentTime + model.bufferedAheadSeconds >= model.duration - 4 } }
+            var replans = 0, fails = false
+            model.replanWillAsk = {
+                replans += 1
+                while !fails { try await Task.sleep(for: .milliseconds(10)) }
+                throw URLError(.timedOut)
+            }
+            quality.sessionStarted(tier: .unmetered, keepsViewerPick: false)
+            model.connectionTier = { .lowData }
+            quality.checkConnection()
+            XCTAssertTrue(quality.isHeld)
+            model.handleDirectPlanAction(.leaveSlowPath, planID: planID)
+            XCTAssertNil(model.lastReplan, "both wait for the buffer")
+
+            model.duration = 7_200
+            if pathFirst { model.handleDirectPlanAction(.leaveSlowPath, planID: planID) } else { quality.checkConnection() }
+            try await waitUntil("asks the server") { await MainActor.run { replans == 1 } }
+            XCTAssertEqual(model.lastReplan?.classification, "network_degraded")
+            XCTAssertEqual(model.lastReplan?.qualityAxes, AppleQualityAxes(resolution: "auto", bitrateKbps: 2_000))
+            XCTAssertEqual(quality.sessionTier, .lowData)
+            try await Task.sleep(for: .seconds(1.5))
+            XCTAssertEqual(replans, 1)
+            XCTAssertFalse(quality.isHeld || quality.hasPendingCheck, "nothing is left to change")
+
+            fails = true
+            try await waitUntil("the change is due again") { await MainActor.run { quality.hasPendingCheck } }
+            XCTAssertEqual(quality.sessionTier, .unmetered, "no plan came, so the old quality plays on")
+            XCTAssertTrue(model.isReconnecting)
+            model.isLoading = false
+            XCTAssertEqual(model.replanForConnectionChange(AppleQualityAxes(resolution: "480p", bitrateKbps: 100)), .busy,
+                           "a reconnect comes first")
+        }
+    }
+
+    /// A load that replaces the one that waited, for another audio track say,
+    /// does not start the wait again with what it loads at the old quality.
+    @MainActor func testAReplacedLoadGetsNoWaitOfItsOwn() async throws {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        let low = AppleQualityAxes(resolution: "480p", bitrateKbps: 100)
+        model.replanWillAsk = { throw URLError(.timedOut) }
+        for expected in [PlaybackNetworkQualityController.ReplanOutcome.held, .issued] {
+            try await loadPicture(in: model)
+            try await waitUntil("the rest is buffered") { await MainActor.run { model.currentTime + model.bufferedAheadSeconds >= model.duration - 4 } }
+            try XCTUnwrap(model.networkQuality).sessionStarted(tier: .unmetered, keepsViewerPick: false)
+            XCTAssertEqual(model.replanForConnectionChange(low), expected)
+        }
+    }
+
+    /// A better connection raises the quality at once, whatever is buffered.
+    @MainActor func testABetterConnectionDoesNotWaitForTheBuffer() async throws {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try await loadPicture(in: model)
+        model.replanWillAsk = { throw URLError(.timedOut) }
+        try await waitUntil("the rest is buffered") { await MainActor.run { model.currentTime + model.bufferedAheadSeconds >= model.duration - 4 } }
+        try XCTUnwrap(model.networkQuality).sessionStarted(tier: .lowData, keepsViewerPick: false)
+        // More than Low Data Mode allows, and not the original as it is.
+        XCTAssertEqual(model.replanForConnectionChange(AppleQualityAxes(resolution: "480p", bitrateKbps: 5_000)), .issued)
+    }
+    #endif
+
+    /// The replacement loads where the path was left, so a seek made
+    /// meanwhile has to follow it there. Here it gets no answer and
+    /// reconnects, at the place the viewer chose.
+    @MainActor func testASeekWhileTheLostPathIsLeftIsKept() async throws {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in
+            model.cleanup()
+            ConnectionMonitor.shared.noteServerResponded()
+        }
+        try await loadPicture(in: model)
+        let planID = try bindDirectSession(to: model)
+        model.duration = 7_200
+        var hasFailed = false
+        model.replanWillAsk = {
+            while !hasFailed { try await Task.sleep(for: .milliseconds(10)) }
+            throw URLError(.timedOut)
+        }
+        model.handleDirectPlanAction(.replan, planID: planID)
+        XCTAssertTrue(model.isLoading)
+        model.seekTo(seconds: 1_200)
+        model.seekTo(seconds: 600)
+        // Longer than the filter for ticks from before a seek lasts.
+        for wait in [0, 5.5] {
+            try await Task.sleep(for: .seconds(wait))
+            for tick in [5.0, 700] {
+                model.aetherPlaybackController.clockTicked(tick)
+                await Task.yield()
+                XCTAssertEqual(model.currentTime, 600, "the old stream's clock does not move the timeline, after \(wait) s")
+            }
+        }
+        hasFailed = true
+        try await waitUntil("reconnects") { await MainActor.run { model.isReconnecting } }
+        try await waitUntil("goes on at the seek") { await MainActor.run { model.reconnectCycle.position == 600 } }
+    }
+
+    /// The switch ends while the viewer drags the timeline again. The seek
+    /// that waited runs, and what they choose now still counts.
+    @MainActor func testAWaitingSeekDoesNotEndTheNextScrub() async throws {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in
+            model.cleanup()
+            ConnectionMonitor.shared.noteServerResponded()
+        }
+        try await loadPicture(in: model)
+        let planID = try bindDirectSession(to: model)
+        model.duration = 7_200
+        var hasFailed = false
+        model.replanWillAsk = {
+            while !hasFailed { try await Task.sleep(for: .milliseconds(10)) }
+            throw URLError(.timedOut)
+        }
+        model.handleDirectPlanAction(.replan, planID: planID)
+        model.seekTo(seconds: 600)
+        model.beginScrub(fraction: 0.1)
+        model.updateScrub(fraction: 0.5)
+        hasFailed = true
+        try await waitUntil("the waiting seek runs") { await MainActor.run { model.isReconnecting && model.reconnectCycle.position == 600 } }
+        XCTAssertTrue(model.isScrubbing)
+        model.endScrub()
+        XCTAssertEqual(model.reconnectCycle.position, 3_600)
+    }
+
+    /// The old stream plays on to its end while the switch takes its time.
+    /// The viewer went back, so the title is not finished.
+    @MainActor func testTheOldStreamsEndDoesNotFinishATitleThatWasSoughtBack() async throws {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in
+            model.cleanup()
+            ConnectionMonitor.shared.noteServerResponded()
+        }
+        try await loadPicture(in: model)
+        let planID = try bindDirectSession(to: model)
+        model.duration = 7_200
+        var hasFailed = false
+        model.replanWillAsk = {
+            while !hasFailed { try await Task.sleep(for: .milliseconds(10)) }
+            throw URLError(.timedOut)
+        }
+        model.handleDirectPlanAction(.replan, planID: planID)
+        model.seekTo(seconds: 0)
+        try await waitUntil("the old stream ends", timeout: .seconds(20)) { await MainActor.run { model.aetherPlaybackController.engine.state == .ended } }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertFalse(model.hasReachedEndOfFile)
+        XCTAssertEqual(model.currentTime, 0)
+        hasFailed = true
+        try await waitUntil("reconnects") { await MainActor.run { model.isReconnecting } }
+        XCTAssertEqual(model.reconnectCycle.position, 0, "the reconnect takes the seek")
+    }
+
+    /// A paused player has no clock that would notice the seek.
+    @MainActor func testAPausedSeekPastTheBufferLeavesTheLostPath() async throws {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try await loadPicture(in: model)
+        let planID = try bindDirectSession(to: model)
+        try await waitUntil("the rest is buffered") { await MainActor.run { model.currentTime + model.bufferedAheadSeconds >= model.duration - 4 } }
+        var replans = 0
+        model.replanWillAsk = { replans += 1; throw URLError(.timedOut) }
+        model.aetherPlaybackController.pause()
+        try await waitUntil("pauses") { await MainActor.run { !model.isPlaying } }
+        model.handleDirectPlanAction(.replan, planID: planID)
+        try await Task.sleep(for: .seconds(2))
+        XCTAssertEqual(replans, 0, "a pause does not leave the path")
+
+        model.duration = 7_200
+        let sent = ContinuousClock.now
+        model.seekTo(seconds: 600)
+        try await waitUntil("leaves the path") { await MainActor.run { replans > 0 } }
+        XCTAssertLessThan(sent.duration(to: .now), .seconds(4))
+    }
+
+    /// The engine gave up during the wait, while the timeline shows a seek
+    /// the group has yet to run: the title goes on where it played.
+    @MainActor func testALostSourceIsReplacedWhereTheGroupPlays() async throws {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in
+            model.cleanup()
+            ConnectionMonitor.shared.noteServerResponded()
+        }
+        try await loadPicture(in: model)
+        let planID = try bindDirectSession(to: model)
+        try await waitUntil("the rest is buffered") { await MainActor.run { model.currentTime + model.bufferedAheadSeconds >= model.duration - 4 } }
+        model.replanWillAsk = { throw URLError(.timedOut) }
+        model.handleDirectPlanAction(.replan, planID: planID)
+        XCTAssertFalse(model.isLoading)
+        model.duration = 7_200
+        model.sendGroupTransport = { _, _ in true }
+        model.seekTo(seconds: 600)
+        model.handleAetherFailure(PlaybackErrorInfo(kind: .vodSourceFailed, message: "Source read failed"))
+        try await waitUntil("reconnects") { await MainActor.run { model.isReconnecting } }
+        XCTAssertLessThan(model.reconnectCycle.position, 60)
+    }
+
+    /// The timeline on the TV pauses while the viewer picks a place. Playing
+    /// on from there is their command, also when the switch gets no answer.
+    @MainActor func testAScrubThatResumesWhileTheLostPathIsLeftPlaysOn() async throws {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in
+            model.cleanup()
+            ConnectionMonitor.shared.noteServerResponded()
+        }
+        try await loadPicture(in: model)
+        let planID = try bindDirectSession(to: model)
+        model.duration = 7_200
+        model.aetherPlaybackController.pause()
+        var hasFailed = false
+        model.replanWillAsk = {
+            while !hasFailed { try await Task.sleep(for: .milliseconds(10)) }
+            throw URLError(.timedOut)
+        }
+        model.handleDirectPlanAction(.replan, planID: planID)
+        XCTAssertTrue(model.isLoading)
+        model.beginScrub(fraction: 0.01)
+        model.updateScrub(fraction: 0.05)
+        model.endScrub(resumePlayback: true)
+        hasFailed = true
+        try await waitUntil("reconnects") { await MainActor.run { model.isReconnecting } }
+        XCTAssertTrue(model.isMeantToPlay)
+        XCTAssertEqual(model.reconnectCycle.position, 360)
+    }
+
+    /// The timeline shows a group's seek before the group runs it, which can
+    /// take longer than a skip. The engine still plays where it was, and a
+    /// replan from the target would leave the group.
+    @MainActor func testASlowPathIsNotLeftWhileTheGroupHasYetToRunASeek() async throws {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try await loadPicture(in: model)
+        let planID = try bindDirectSession(to: model)
+        var replans = 0
+        model.replanWillAsk = { replans += 1; throw URLError(.timedOut) }
+        model.duration = 7_200
+        model.sendGroupTransport = { _, _ in true }
+        model.seekTo(seconds: 600)
+        XCTAssertEqual(model.currentTime, 600)
+
+        model.handleDirectPlanAction(.leaveSlowPath, planID: planID)
+        try await Task.sleep(for: .seconds(2))
+        XCTAssertEqual(replans, 0)
+        // The group never ran it: the timeline is the engine's again.
+        try await waitUntil("leaves the path") { await MainActor.run { replans > 0 } }
+    }
+
     /// A replan that gets no answer reconnects, and then plays or not as the
     /// viewer last wanted. For a screen in a group, the group says that.
     @MainActor func testTheGroupsLastCommandHoldsWhenAReplanFails() async throws {
@@ -1293,6 +1792,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
             prepared.route = PlaybackPlanRoute(id: UUID(), planID: prepared.plan.planId, usesGateway: true,
                                                mediaTransport: .direct, requiresHTTP11: false)
             try bindRemoteSession(to: model, plan: prepared)
+            model.duration = 7_200 // Not all buffered: the lost path is left at once.
             let devices = try await startRemote(h, groupRoster(0))
             devices.attach(model, start: nil)
             try await waitUntil("follows") { await MainActor.run { devices.followsAnyone } }
@@ -1374,6 +1874,47 @@ final class PlaybackSessionTransportTests: XCTestCase {
         }
     }
 
+    /// Go Live is a Play as well, also for a channel that was paused when the
+    /// connection was lost.
+    @MainActor func testGoLiveDuringAReconnectPlaysThePausedChannel() async throws {
+        let model = PlayerViewModel(), now = Date()
+        addTeardownBlock { @MainActor in
+            model.cleanup()
+            ConnectionMonitor.shared.noteServerResponded()
+        }
+        try await loadPicture(in: model)
+        let session = LiveChannelSession(channelId: "ch", dependencies: LiveChannelSession.Dependencies(
+            tune: LiveTVTuneStub([{ nil }]).tune, isNotFound: { _ in false },
+            channel: { _ in nil }, neighbour: { _, _ in nil },
+            storedLastChannelId: { nil }, rememberChannel: { _ in }, noteAnswer: { _ in },
+            scheduler: LiveTVManualScheduler()
+        ))
+        model.prepareLiveChannel(session: session)
+        model.duration = 1_000
+        model.liveChannelPlay = LiveChannelPlay(
+            playKey: "tv:ch:p:1", channel: LiveTVChannel(id: "ch", number: "8", name: "Channel"), contentId: "title",
+            tune: try XCTUnwrap(LiveTVOnAir(
+                answer: LiveTVTune(
+                    status: "on_air", serverTime: now, lineupRevision: "rev", fileId: "42", mediaItemId: "title",
+                    startPositionSeconds: 600, slotEndAt: now.addingTimeInterval(400),
+                    program: LiveTVFixtures.program("p", start: now.addingTimeInterval(-600), end: now.addingTimeInterval(400))
+                ),
+                receivedAt: now
+            ))
+        )
+        // The server does not answer while this looks.
+        model.replanWillAsk = { try await Task.sleep(for: .seconds(60)) }
+        model.togglePlayPause()
+        ConnectionMonitor.shared.noteServerUnreachable()
+        model.handleEndOfFile()
+        XCTAssertTrue(model.isReconnecting)
+        XCTAssertFalse(model.playsWhenLoaded(model.reconnectCycle.resume))
+
+        model.goToLiveChannelPoint()
+        XCTAssertTrue(model.isReconnecting)
+        XCTAssertTrue(model.playsWhenLoaded(model.reconnectCycle.resume))
+    }
+
     /// The timeline compares the count to see whether anyone pressed something.
     @MainActor func testGettingInStepIsNoCommand() async throws {
         let h = try await makeHarness(), model = PlayerViewModel()
@@ -1386,10 +1927,8 @@ final class PlaybackSessionTransportTests: XCTestCase {
         h.stub.reply(path: Self.remoteSync, live(groupRoster(1, position: "LINE"), since: began))
         devices.attach(model, start: nil)
         try await waitUntil("in step") {
-            await MainActor.run {
-                guard let reading = model.remoteReading, reading.isRolling, !model.isHeldForOthers else { return false }
-                return abs(reading.position - 2 - Date().timeIntervalSince(began)) < 0.3
-            }
+            guard let reading = model.remoteReading, reading.isRolling, !model.isHeldForOthers else { return false }
+            return abs(reading.position - 2 - Date().timeIntervalSince(began)) < 0.3
         }
         XCTAssertEqual(model.viewerTransportCommandCount, commands)
     }
@@ -1650,7 +2189,6 @@ final class PlaybackSessionTransportTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(reports.count, 4, "others go by it once a second report agrees")
     }
 
-    #if os(iOS) || os(tvOS)
     /// A film that moves to another room goes on there as the viewer left it.
     /// The system stopping it here is no Pause.
     @MainActor func testOnlyTheViewersPauseIsReportedAsOne() async throws {
@@ -1753,7 +2291,6 @@ final class PlaybackSessionTransportTests: XCTestCase {
         }
         XCTAssertLessThan(behind, 1)
     }
-    #endif
 
     /// Every answer takes 400 ms. A leader that loads reports all the time, and
     /// still has to hear what the others want.
@@ -2015,7 +2552,16 @@ final class PlaybackSessionTransportTests: XCTestCase {
 
     @MainActor func testAScreenWithAnotherVersionSeeksWithoutWaitingForAnyone() async throws {
         let h = try await makeHarness()
-        let (_, model) = try await followGroup(h, file: "43")
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try bindRemoteSession(to: model)
+        model.duration = 1_000
+        let devices = try await startRemote(h, groupRoster(1, file: "43"))
+        devices.attach(model, start: nil)
+        model.isPlaying = true
+        h.stub.reply(path: Self.remoteResponses, 200, groupRoster(3, file: "43"))
+        h.stub.reply(path: Self.remoteSync, 200, groupRoster(2, file: "43", commands: groupCommand("seek")))
+        try await waitUntil("seek answered") { ((try? self.remoteResults(h)) ?? []) == ["applied"] }
         XCTAssertFalse(model.isHeldForOthers)
     }
 
@@ -2664,7 +3210,6 @@ final class PlaybackSessionTransportTests: XCTestCase {
             scene.enter(.inactive)
             let again = UUID().uuidString
             var command = restore(session)
-            XCTAssertEqual(devices.longestAbsence, .seconds(30))
             if end == .tooLong { devices.longestAbsence = .seconds(1.5) }
             let deadline = Date().addingTimeInterval(22)
             if end == .tooLate {

@@ -98,16 +98,20 @@ final class DetailResumeStateTests: XCTestCase {
         XCTAssertEqual(state, .unavailable)
     }
 
-    func testLoadTimesOutToUnavailable() async throws {
+    func testATimedOutLoadCancelsItsFetch() async throws {
         let fresh = try userData(position: 1210)
-        let started = ContinuousClock.now
+        let cancelled = expectation(description: "the stalled fetch is cancelled")
         let state = await DetailResumeState.load(timeout: .milliseconds(50)) {
-            try await Task.sleep(for: .seconds(30))
+            do {
+                try await Task.sleep(for: .seconds(30))
+            } catch {
+                cancelled.fulfill()
+                throw error
+            }
             return fresh
         }
         XCTAssertEqual(state, .unavailable)
-        // The stalled fetch is cancelled rather than awaited to completion.
-        XCTAssertLessThan(ContinuousClock.now - started, .seconds(10))
+        await fulfillment(of: [cancelled], timeout: 5)
     }
 
     func testLoadTimesOutWhenFetchIgnoresCancellation() async throws {

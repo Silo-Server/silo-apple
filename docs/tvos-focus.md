@@ -46,8 +46,8 @@ actionable item can be a real focus target.
   consistent with the platform (scale, lift, highlight).
 - Keep the focused subtree mounted and structurally stable while moving focus.
 - A row or grid that binds its cards to one `@FocusState` runs its body on
-  every move. Wrap each card in `TVFocusContent`, as `MediaRow` and
-  `TVCatalogGrid` do, so only the cards losing and gaining focus are rebuilt.
+  every move. Wrap each card in `TVFocusContent`, as `MediaRow` does, so only
+  the cards losing and gaining focus are rebuilt.
   Pass it everything else the card reads from the row.
 - Attach `onMoveCommand` only at intentional boundaries, and never as the only
   route across one. A Siri Remote touch-surface swipe that finds no native
@@ -68,11 +68,22 @@ actionable item can be a real focus target.
   every scroll frame then updates every row, which made navigation noticeably
   slower on older Apple TVs.
 
+- Rows that come in above the one with focus push it down, and neither focus
+  nor the scroll position follows. Hold the focused row where it is, as
+  `TVSkylineSectionFeed.keepFocusedRow` does when a Live TV row reaches Home
+  late. Only a page the viewer has just opened and not touched starts over on
+  its new first card.
+  Pass `holdsRows` to `TVMenuEntryScroll` on such a page: without it, tvOS 26
+  can stop beside the held row or unload it, and focus goes to another card.
+  It needs `.scrollTargetLayout()` on the stack of rows and a `String` for each
+  `.id`. The scroll view then holds its top row by itself, also while the menu
+  has focus, so scroll back to the top when a new row should show there.
+
 Good local examples:
 
-- `TVCatalogGrid`
+- `TVCatalogGrid` (see "The Card Grid")
 - `TVLibraryCollectionsView`
-- `TVForYouDropdown`
+- `TVRootDropdown`
 - `TVProfileDropdown`
 - `TVEpisodeRail` (Series carousel: native cards pinned to the leading edge)
 
@@ -224,7 +235,7 @@ owns focus: doing so lets Left choose a different category by geometry.
 The outer focus scope still chooses the active pane for entry. Remember the
 rail's current control separately from the selected category, so Left from the
 details restores the category even after focus was on Sign Out. Back returns to the category, then exits Settings
-to Home.
+to Home. Back from a page opened in Settings returns to the row that opened it.
 
 ## Top Menu Ownership
 
@@ -254,6 +265,15 @@ key. Filter opens on the first available facet and remembers the facet when
 returning from its values. Check that Up from the top row stays in the
 panel and Menu returns to the button that opened it.
 
+A page that opens its own panel over its content, like the channel filter in the
+Live guide, publishes `TVPagePanelOpenKey`, and the shell disables the bar
+while the panel is open. The bar sits outside the page, so disabling the page's
+own content does not stop Up from the panel's first row from reaching a tab.
+Explicit bar claims, such as the focus watchdog's last-resort repair, lift that
+lock until the panel closes. Only publish it for a panel that reliably claims
+focus when it opens: with the bar disabled, a failed claim leaves nothing focused
+until that last-resort repair, about ten seconds later.
+
 The bar's own menus stay mounted when closed, so dwell-opening one does not
 mount a new panel subtree. A closed menu is invisible but still covers the page, and
 while it stays enabled the focus engine treats page controls under it as
@@ -275,7 +295,7 @@ menu, never to the page. The shell keeps the page out of reach of native focus
 while bar focus rests on one of them (`isPageBehindMenu`), so before the preview
 opens a Down click has no native target and the tab's move handler opens and
 enters the menu. A swipe fires no move handler; it enters once the preview is
-up. Home, Calendar, and Search have no menu and Down goes to the page.
+up. Home, Calendar, Live, and Search have no menu and Down goes to the page.
 Turning off hit testing does not stop every control from holding focus, so page
 placeholders and `ErrorView` also step aside on `isTVPageBehindMenu`.
 
@@ -326,6 +346,179 @@ as well, so queued layout callbacks cannot focus a page that has been left.
 
 Returning from a card's detail page still restores the launching card. Ordinary
 Up/Down navigation remains owned by the native focus engine.
+
+Live is the exception. Its lineup can hold thousands of channels, so the
+menu, Back and other tabs return to the channel and time the viewer left
+(`LiveTVStore.tvPlace`).
+
+Guide and On Now are switched on the page, first in the row of controls.
+Up is no way back to it from deep in a lineup, so Back goes from the list to the
+switch, and from the switch to the top bar. Nothing between the switch and the
+guide's list takes focus, so Down returns to the channel the viewer left.
+Choosing Guide or On Now starts it over at the first channel, and the guide at
+now, also when it is already on screen (`LiveTVStore.resetGuide`, `resetOnNow`).
+The list glides there first, and focus follows once it has arrived.
+
+A channel is on only in the full screen player. Back, Close and the player's
+Guide button all end it, and focus goes to the channel that was on last, not to
+the one that opened the player (`returnEntry`). The Guide button always opens
+the guide, at now. Play/Pause on the page tunes the focused channel, also from a
+later program, where Select opens the details. A long press opens the menu with
+the details.
+
+The guide opens on the channel, so Down goes from one channel to the next. A
+viewer who was among the programs returns to the program
+(`TVLiveTVListingEntry.onProgram`).
+
+## The Guide's Grid
+
+The channels and programs of the guide are two collection views
+(`TVLiveTVGuideGrid`). In a SwiftUI grid, each step of focus made every built
+cell take part in it.
+
+The page binds the whole grid to one focus value,
+`.focused($focus, equals: .grid(nil))`. Setting that value is the only way in
+from another control: a focus request made in UIKit is ignored while something
+outside the grid has focus. The grid then goes to `TVLiveTVGridFocus.entry`.
+Between its own cells it moves focus itself (`move(to:)`).
+
+Up and Down keep the time the viewer is looking at, whatever the lengths of the
+programs. The focus system makes the move, and the grid only says which cells
+can take focus (`canFocus`): in another row, the program at that time.
+
+When an arrow is held, the focus system stops stepping after a while and scrolls
+the list itself. It takes the innermost list that is long enough, even one with
+scrolling disabled, and does it well only where the list scrolls one way. So the
+channels and programs stand in a view that scrolls down, the programs also in
+one that scrolls in time, and the collection views lie over the part on screen.
+They offer their cells as a plain view would (`TVLiveTVCellList`), which keeps
+them from being taken for the list.
+
+The cells time the long press for their menu themselves, as the card grid's do
+(see "The Card Grid"). While the menu is open the grid keeps its place, and the
+cell stays drawn with focus. A held arrow, a menu and a cover all take focus off
+the cells without a direction. Only the first is one (`isHeld`).
+
+A list of one kind of program changes while the viewer is in it: a channel joins
+when a matching program starts and leaves when it ends. The grid holds the row
+with focus where it is (`hold`), and a row that leaves hands focus to the one
+that took its place. On Now loads only the cards near the screen, so when many
+join at once the page enters it again at the viewer's channel. An empty list
+fills by itself in the same way. That must not take focus from a control the
+viewer went to since, so the empty page and the player's list drop their request
+to enter the list once it has been read.
+
+What changes with each step is kept in an observable (`Following`), not in state
+of the page. The page's body would run for every step otherwise.
+
+The list is as long as the whole lineup when the server says how many channels
+there are. A held arrow stops where the list ends, so a list of only the rows
+read stopped it at every page. Rows not read yet are cells of their own
+(`TVLiveTVUnreadCell`) and take focus, which goes on to the channel once it is
+there. The store reads the rows around those on screen (`guideShows`), and past
+a long hold only those, not all on the way.
+
+The guide can begin anywhere in a long lineup. Its rows stand at their place in
+the whole lineup, with empty space above the first one read, so earlier rows
+arrive without moving the focused one. They are asked for when focus is a dozen
+rows below them (`loadEarlierRows`), in the On Now grid too, where a row is
+four cards.
+
+An arrow held through all of them must not end in the controls or the top bar.
+The guide's unread rows see to that. In On Now, and with a server that does not
+say how many channels there are, the page does: near the first row read, and only while the rows above are being read,
+everything above the list is disabled (`LiveTVStore.holdsUp`), the view switch
+with it, so Back leads straight to the bar.
+
+## The Card Grid
+
+`TVCatalogGrid` stands on `TVCardGrid`, a collection view for the same reason as
+the guide's. A page can hold thousands of titles, and a lazy stack also keeps a
+focusable placeholder for every row it has unloaded, which made Up slower the
+further down it was pressed.
+
+The page scrolls the grid. The grid is as tall as all its rows, and its list
+covers the rows on screen and one more on each side. The list offers its cells
+as a plain view would, so a held arrow goes to the page.
+
+A cell is as large as the card's artwork and draws the caption below itself. The
+page rests by the frame of what has focus, so a larger cell would move every
+resting place. `TVMediaCardFace` draws the card, for the cells and for
+`TVMediaCard`, which is the same card as a button.
+
+- Up goes through a focus guide between two rows. The top bar can be nearer than
+  the card above.
+- Down from a column that a short last row leaves empty goes to its last card.
+- The first row of `TVCatalogGrid` is a SwiftUI row above the grid. Focus enters
+  through it, and Up into it takes the page back to its top.
+- That row and the grid pass focus on by column. SwiftUI reports the wrong place
+  for cards that reach into the page's margin, as they do in Search.
+- The cell times Select itself. A collection view drops a press held for more
+  than about 0.4 seconds, and the menu opens at 0.5.
+
+## The Player
+
+Films, episodes and both kinds of channel answer the remote the same way. The
+library player and virtual channels use `TVPlayerControls`, live channels
+`LiveTVHUD`. Both lay out in `TVPlayerChrome`.
+
+Over the bare picture one focus target owns the remote. A banner or a timeline
+that only shows something takes no focus.
+
+- Up, Down or a flick opens the controls, always on Pause. The press or flick
+  that opens them must not move focus as well, so a flick counts once the finger
+  has left (`TVVerticalSwipeObserver`).
+- Left and Right skip and show only the timeline. A hold runs on until Select.
+- Select answers the button in the corner, if one shows over the picture.
+- Holding Up or Down opens the channel list on a channel.
+
+In the controls focus is native: the timeline, the row of buttons, and the rows
+under them (`TVPlayerShelf`). The cards of a row and the channels of the list are
+collection views (`TVPlayerCollection`), because in SwiftUI every card took part in
+each move. SwiftUI knows only which row has focus. The view knows which card, enters
+the row there, and keeps it in a `TVPlayerCollectionPlace` that outlives the row.
+
+- Items hold all that is drawn. Equal items are not drawn again, and a changed one
+  keeps its cell, and with it its focus.
+- Cells draw with labels. Only artwork is hosted SwiftUI, which focus doesn't change.
+- The cell times a held Select itself, as in the card grid.
+- A card that is removed from its own panel goes once focus is back on it. Without the
+  card tvOS has nowhere to return to and picks the timeline.
+
+tvOS moves focus as a button goes down, before the app can tell a tap from a hold.
+`TVVerticalPressObserver` therefore reports the start of a press. The caller
+remembers the control that had focus then, and Back from the channel list returns
+there. The list takes no focus until the button is up (`isHeld`). tvOS would run on
+through its rows with it.
+
+A prompt that appears by itself while the controls are open must not take focus.
+Exceptions are the timed skip buttons.
+
+Holding Select on a channel card opens a panel through `TVActionMenuPresenter`,
+under the rules of `tvCardMenu`: drawn while Select is down, focused on its release.
+The rows stay as they are behind it (`isHeld`), only its own row can take focus, and
+the controls don't time out.
+
+No view of the player reads a focus value in its own body to act on it. That builds
+the view again, with everything in it, on every move. `TVFocusReader` hears the move
+instead. Highlights change at once: a fade between white and black text draws the
+text again in every frame.
+
+The row of a failed channel comes by itself, together with the player. A row that
+appears with a full screen cover is entered at its first button. Claims made in
+`onAppear`, and even a turn later, come too early and are lost. Move the first
+landing instead (`LiveTVRowLanding`).
+
+### The Channel List
+
+`LiveTVChannelBrowser` has its side menu, the channels and one channel's schedule
+in columns that replace each other. A swipe that finds no native target does nothing,
+so at each border stands a gate: a focusable view without a look that moves on to
+the next column.
+
+A column that is replaced or enabled leaves nothing focused for a moment, and tvOS
+then picks the nearest gate, which would lead straight back. Gates are closed until
+focus has landed in the column (`hasLanded`).
 
 ## Debugging Checklist
 

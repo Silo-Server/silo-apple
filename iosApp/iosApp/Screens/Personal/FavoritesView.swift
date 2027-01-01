@@ -154,6 +154,7 @@ struct IOSPersonalMediaSectionPicker: View {
 /// matching `CatalogGrid`.
 struct IOSPersonalMediaPosterLayout: View {
     let items: [BrowseItem]
+    let states: MediaCardStates
     let onUserStateChanged: (BrowseItem, MediaItemUserState) -> Void
 
     @Environment(AppRouter.self) private var router
@@ -174,7 +175,8 @@ struct IOSPersonalMediaPosterLayout: View {
                     widthOverride: cardWidth,
                     onItemTap: { router.navigate(to: .itemDetail(browseItem: $0)) },
                     onUserStateChanged: { onUserStateChanged(item, $0) },
-                    aspectOverride: coverAspect
+                    aspectOverride: coverAspect,
+                    states: states
                 )
                 .frame(maxWidth: .infinity)
             }
@@ -272,6 +274,14 @@ struct SavedListView: View {
     private var isFavorites: Bool { kind == .favorites }
     private var title: LocalizedStringResource { isFavorites ? .personalFavoritesTitle : .personalWatchlistTitle }
     private var emptyTitle: LocalizedStringResource { isFavorites ? .personalFavoritesEmpty : .personalWatchlistEmpty }
+    private var emptyHint: LocalizedStringResource {
+        #if os(tvOS)
+        // Apple TV has nothing to tap, and its title pages keep Favorites in the More menu.
+        isFavorites ? .personalFavoritesEmptyBody : .personalWatchlistEmptyBody
+        #else
+        isFavorites ? .personalFavoritesEmptyTapHint : .personalWatchlistEmptyTapHint
+        #endif
+    }
 
     @State private var items: [BrowseItem] = []
     @State private var isLoading = false
@@ -309,6 +319,10 @@ struct SavedListView: View {
     }
     #endif
 
+    #if !os(tvOS)
+    @State private var cardStates = MediaCardStates()
+    #endif
+
     #if os(macOS)
     @State private var uiCustomization = UICustomizationPreferences.shared
     @Environment(\.horizontalSizeClass) private var hSize
@@ -341,7 +355,9 @@ struct SavedListView: View {
                 if visibleItems.isEmpty {
                     iosSelectedSectionEmptyState
                 } else {
-                    IOSPersonalMediaPosterLayout(items: visibleItems, onUserStateChanged: updateMembership)
+                    IOSPersonalMediaPosterLayout(
+                        items: visibleItems, states: cardStates, onUserStateChanged: updateMembership
+                    )
                 }
             }
             .padding(SiloTheme.padding)
@@ -412,7 +428,7 @@ struct SavedListView: View {
                 EmptyStateView(
                     icon: isFavorites ? "heart" : "bookmark",
                     title: AppLanguage.string(emptyTitle, locale: locale),
-                    subtitle: AppLanguage.string(isFavorites ? .personalFavoritesEmptyTapHint : .personalWatchlistEmptyTapHint, locale: locale)
+                    subtitle: AppLanguage.string(emptyHint, locale: locale)
                 )
                 #if os(tvOS)
                 .tvPageFocusOwner(
@@ -452,6 +468,8 @@ struct SavedListView: View {
         .task(id: listRevision) {
             if !isFavorites { await tvModel.loadFacets() }
         }
+        #else
+        .updatesMediaCardStates(cardStates, for: items)
         #endif
     }
 
@@ -470,7 +488,8 @@ struct SavedListView: View {
                         widthOverride: nil,
                         onItemTap: { router.navigate(to: .itemDetail(browseItem: $0)) },
                         onUserStateChanged: { updateMembership(item, $0) },
-                        aspectOverride: coverAspect
+                        aspectOverride: coverAspect,
+                        states: cardStates
                     )
                     .frame(maxWidth: .infinity)
                 }

@@ -12,7 +12,6 @@ final class ThemeMusicControllerTests: XCTestCase {
         var volume: Float = 1
         var isLooping = false
         var isPlaying = false
-        var playCount = 0
         var isTornDown = false
         var tearDowns = 0
         var onEnded: (() -> Void)?
@@ -20,7 +19,7 @@ final class ThemeMusicControllerTests: XCTestCase {
         var onProgress: (() -> Void)?
 
         init(url: URL) { self.url = url }
-        func play() { isPlaying = true; playCount += 1 }
+        func play() { isPlaying = true }
         func pause() { isPlaying = false }
         func tearDown() { isPlaying = false; isTornDown = true; tearDowns += 1 }
     }
@@ -171,7 +170,7 @@ final class ThemeMusicControllerTests: XCTestCase {
         let music = makeController()
         holdNextGrant = true
         music.select(set(), loop: false)
-        while heldGrant == nil { await Task.yield() }
+        guard await eventually({ heldGrant != nil }) else { return XCTFail("the grant was never requested") }
 
         music.stop()
         heldGrant?.resume()

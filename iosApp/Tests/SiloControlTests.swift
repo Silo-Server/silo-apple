@@ -55,56 +55,10 @@ final class SiloControlTests: XCTestCase {
         XCTAssertEqual(try roundTrip(.pong), .pong)
     }
 
-    func testVolumeMuteNextCommandsRoundTrip() throws {
-        let setVol = SiloControlCommand.setVolume(0.4)
-        XCTAssertEqual(try roundTrip(.control(setVol)), .control(setVol))
-        let mute = SiloControlCommand.setMuted(true)
-        XCTAssertEqual(try roundTrip(.control(mute)), .control(mute))
-        XCTAssertEqual(try roundTrip(.control(.playNext)), .control(.playNext))
-    }
-
     func testProtocolNegotiatesHighestCommonVersion() {
         XCTAssertEqual(SiloControlProtocol.negotiatedVersion(with: [1]), 1)
         XCTAssertEqual(SiloControlProtocol.negotiatedVersion(with: [1, 2]), 2)
         XCTAssertNil(SiloControlProtocol.negotiatedVersion(with: [3]))
-    }
-
-    func testRemoteIdentityHandoffMessagesRoundTrip() throws {
-        let offer = SiloControlHandoffOffer(
-            requestId: "request-1",
-            serverId: "server-1",
-            serverURL: "https://silo.example",
-            serverName: "Home",
-            profileId: "profile-1",
-            profileName: "Alex"
-        )
-        let challenge = SiloControlHandoffChallenge(
-            requestId: "request-1",
-            userCode: "ABCD-EFGH",
-            matchCode: "WXYZ",
-            expiresAt: "2026-07-09T20:00:00Z"
-        )
-        let ready = SiloControlHandoffReady(
-            requestId: "request-1",
-            serverId: "server-1",
-            profileId: "profile-1",
-            sessionExpiresAt: "2026-07-10T20:00:00Z",
-            reused: false
-        )
-        let cancel = SiloControlHandoffCancel(
-            requestId: "request-1",
-            reason: "denied",
-            message: "The handoff was denied."
-        )
-        let approved = SiloControlHandoffApproved(requestId: "request-1")
-
-        XCTAssertEqual(try roundTrip(.handoffOffer(offer)), .handoffOffer(offer))
-        XCTAssertEqual(try roundTrip(.handoffChallenge(challenge)), .handoffChallenge(challenge))
-        XCTAssertEqual(try roundTrip(.handoffReady(ready)), .handoffReady(ready))
-        XCTAssertEqual(try roundTrip(.handoffCancel(cancel)), .handoffCancel(cancel))
-        XCTAssertEqual(try roundTrip(.handoffApproved(approved)), .handoffApproved(approved))
-        XCTAssertTrue(SiloControlFeature.receiverFeatures.contains(SiloControlFeature.handoffApproved))
-        XCTAssertTrue(SiloControlFeature.phoneFeatures.contains(SiloControlFeature.handoffApproved))
     }
 
     /// The phone approves only the request the TV challenged with: same
@@ -769,7 +723,20 @@ final class SiloControlPhoneMultiControllerTests: XCTestCase {
         XCTAssertFalse(movieSlot.hidesSpoiler(with: hideSpoilers))
     }
 
-    func testRemoteForegroundPrefersBackdropForEpisodesAndPosterForMovies() throws {
+    private func remoteSelection(
+        _ seed: SiloControlPendingLaunch.MetadataSeed
+    ) -> SiloControlRemoteArtworkSelection {
+        .resolve(
+            pending: nil,
+            resolvedPoster: seed.posterSlot,
+            resolvedBackdrop: seed.backdropSlot,
+            resolvedTilePoster: seed.tilePosterSlot,
+            resolvedAspectRatio: seed.posterAspectRatio,
+            resolvedMatchesContent: true
+        )
+    }
+
+    func testRemoteForegroundPrefersSeriesPosterForEpisodesAndPosterForMovies() throws {
         let hideSpoilers = EpisodeSpoilerSettings(hidesImages: true, hidesOverviews: false)
         let decoder = HTTPClient.makeJSONDecoder()
 
@@ -799,13 +766,11 @@ final class SiloControlPhoneMultiControllerTests: XCTestCase {
             catalog: try decoder.decode(APIv2CatalogRead.CatalogItemDetail.self, from: Data(episodeWithBackdropJSON.utf8))
         )
         let episodeSeed = SiloControlPendingLaunch.MetadataSeed.from(episodeDetail)
-        let episodeForeground = SiloControlArtworkSlot.remoteForeground(
-            poster: episodeSeed.posterSlot,
-            backdrop: episodeSeed.backdropSlot
-        )
-        XCTAssertEqual(episodeForeground?.url, "https://img.example/scrubs-backdrop.jpg")
+        let episodeForeground = remoteSelection(episodeSeed).foreground
+        XCTAssertEqual(episodeForeground?.url, "https://img.example/scrubs-poster.jpg")
         XCTAssertEqual(episodeForeground?.hidesSpoiler(with: hideSpoilers), false)
-        XCTAssertEqual(episodeSeed.posterAspectRatio, 16.0 / 9.0, accuracy: 0.001)
+        XCTAssertEqual(remoteSelection(episodeSeed).foregroundAspectRatio, 2.0 / 3.0, accuracy: 0.001)
+        XCTAssertEqual(remoteSelection(episodeSeed).background?.url, "https://img.example/scrubs-backdrop.jpg")
 
         // When an episode has no backdrop anywhere, fall back to its still with spoiler protection.
         let stillOnlyJSON = #"""
@@ -828,10 +793,7 @@ final class SiloControlPhoneMultiControllerTests: XCTestCase {
             catalog: try decoder.decode(APIv2CatalogRead.CatalogItemDetail.self, from: Data(stillOnlyJSON.utf8))
         )
         let stillOnlySeed = SiloControlPendingLaunch.MetadataSeed.from(stillOnlyDetail)
-        let stillOnlyForeground = SiloControlArtworkSlot.remoteForeground(
-            poster: stillOnlySeed.posterSlot,
-            backdrop: stillOnlySeed.backdropSlot
-        )
+        let stillOnlyForeground = remoteSelection(stillOnlySeed).foreground
         XCTAssertEqual(stillOnlyForeground?.url, "https://img.example/ep11-still.jpg")
         XCTAssertEqual(stillOnlyForeground?.hidesSpoiler(with: hideSpoilers), true)
 
@@ -887,10 +849,7 @@ final class SiloControlPhoneMultiControllerTests: XCTestCase {
         XCTAssertEqual(parentFallbackSeed.backdropSlot?.url, "https://img.example/parent-series-backdrop.jpg")
         XCTAssertEqual(parentFallbackSeed.posterAspectRatio, 16.0 / 9.0, accuracy: 0.001)
         XCTAssertEqual(
-            SiloControlArtworkSlot.remoteForeground(
-                poster: parentFallbackSeed.posterSlot,
-                backdrop: parentFallbackSeed.backdropSlot
-            )?.url,
+            remoteSelection(parentFallbackSeed).foreground?.url,
             "https://img.example/parent-series-backdrop.jpg"
         )
 
@@ -916,15 +875,15 @@ final class SiloControlPhoneMultiControllerTests: XCTestCase {
         )
         let movieSeed = SiloControlPendingLaunch.MetadataSeed.from(movieDetail)
         XCTAssertEqual(
-            SiloControlArtworkSlot.remoteForeground(
-                poster: movieSeed.posterSlot,
-                backdrop: movieSeed.backdropSlot
-            )?.url,
+            remoteSelection(movieSeed).foreground?.url,
             "https://img.example/movie-poster.jpg"
         )
         XCTAssertEqual(movieSeed.posterAspectRatio, 2.0 / 3.0, accuracy: 0.001)
         XCTAssertEqual(
-            SiloControlArtworkSlot.remoteForeground(poster: nil, backdrop: movieSeed.backdropSlot)?.url,
+            SiloControlRemoteArtworkSelection.resolve(
+                pending: nil, resolvedPoster: nil, resolvedBackdrop: movieSeed.backdropSlot,
+                resolvedTilePoster: nil, resolvedAspectRatio: 16.0 / 9.0, resolvedMatchesContent: true
+            ).foreground?.url,
             "https://img.example/movie-backdrop.jpg"
         )
     }
@@ -953,6 +912,7 @@ final class SiloControlPhoneMultiControllerTests: XCTestCase {
             pending: pendingEpisodeWithoutArt,
             resolvedPoster: nil,
             resolvedBackdrop: seriesBackdrop,
+            resolvedTilePoster: nil,
             resolvedAspectRatio: 16.0 / 9.0,
             resolvedMatchesContent: true
         )
@@ -981,6 +941,7 @@ final class SiloControlPhoneMultiControllerTests: XCTestCase {
             pending: pendingEpisodeWithStill,
             resolvedPoster: episodeStill,
             resolvedBackdrop: seriesBackdrop,
+            resolvedTilePoster: nil,
             resolvedAspectRatio: 16.0 / 9.0,
             resolvedMatchesContent: true
         )
@@ -988,6 +949,27 @@ final class SiloControlPhoneMultiControllerTests: XCTestCase {
         XCTAssertEqual(upgradedStillEpisode.background?.url, seriesBackdrop.url)
         XCTAssertEqual(upgradedStillEpisode.foreground?.isEpisodeStill, false)
         XCTAssertEqual(upgradedStillEpisode.foregroundAspectRatio, 16.0 / 9.0, accuracy: 0.001)
+
+        // The series poster replaces the pending still once it resolves, but
+        // only for the title on screen.
+        let seriesPoster = SiloControlArtworkSlot(
+            url: "https://img.example/series-poster.jpg",
+            isEpisode: true,
+            watchState: nil,
+            isEpisodeStill: false
+        )
+        for matches in [true, false] {
+            let selection = SiloControlRemoteArtworkSelection.resolve(
+                pending: pendingEpisodeWithStill,
+                resolvedPoster: episodeStill,
+                resolvedBackdrop: seriesBackdrop,
+                resolvedTilePoster: seriesPoster,
+                resolvedAspectRatio: 16.0 / 9.0,
+                resolvedMatchesContent: matches
+            )
+            XCTAssertEqual(selection.foreground?.url, matches ? seriesPoster.url : episodeStill.url)
+            XCTAssertEqual(selection.foregroundAspectRatio, matches ? 2.0 / 3.0 : 16.0 / 9.0, accuracy: 0.001)
+        }
 
         // Unknown provenance (isEpisodeStill == nil) on a pending episode
         // backdrop also upgrades once a non-still series backdrop resolves.
@@ -1010,6 +992,7 @@ final class SiloControlPhoneMultiControllerTests: XCTestCase {
             pending: pendingUnknownEpisode,
             resolvedPoster: unknownProvenanceEpisode,
             resolvedBackdrop: seriesBackdrop,
+            resolvedTilePoster: nil,
             resolvedAspectRatio: 16.0 / 9.0,
             resolvedMatchesContent: true
         )
@@ -1044,6 +1027,7 @@ final class SiloControlPhoneMultiControllerTests: XCTestCase {
             pending: pendingMovieBackdropOnly,
             resolvedPoster: moviePoster,
             resolvedBackdrop: movieBackdrop,
+            resolvedTilePoster: nil,
             resolvedAspectRatio: 2.0 / 3.0,
             resolvedMatchesContent: true
         )
@@ -1071,6 +1055,7 @@ final class SiloControlPhoneMultiControllerTests: XCTestCase {
             pending: pendingBook,
             resolvedPoster: nil,
             resolvedBackdrop: nil,
+            resolvedTilePoster: nil,
             resolvedAspectRatio: 2.0 / 3.0,
             resolvedMatchesContent: false
         )

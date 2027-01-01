@@ -196,10 +196,37 @@ final class OfflineTrackPrefsTests: XCTestCase {
         XCTAssertEqual(selection, .select(sidecar))
     }
 
+    /// ASS and PGS tracks leave the source for sidecar files in a prepared
+    /// download, but a pick still means the track in every other file.
+    func testAPickOfAnExtractedSidecarIsSavedAsTheEmbeddedTrack() throws {
+        for (picked, codec, streamed) in [("ass", "ass", "ASS"), ("pgssub", "hdmv_pgs_subtitle", "HDMV_PGS_SUBTITLE")] {
+            let sidecar = subtitle(1_073_741_825, title: "External 1", lang: nil, codec: picked, external: true)
+            let saved = try XCTUnwrap(
+                OfflineTrackPrefs.subtitleRequest(track: sidecar, extractedFromSource: true)?.trackSignature
+            )
+            let embedded = subtitle(3, title: streamed, lang: nil, codec: codec, external: false)
+            XCTAssertEqual(SubtitleAutoResolver.savedTrack(saved, in: [embedded]), embedded, "streamed")
+            let original = subtitle(3, title: "Track 3 (\(picked))", lang: nil, codec: picked, external: false)
+            XCTAssertEqual(SubtitleAutoResolver.savedTrack(saved, in: [original]), original, "original download")
+            for delivered in Set([picked, picked == "ass" ? "ass" : "sup"]) {
+                let again = subtitle(1_073_741_826, title: "External 2", lang: nil, codec: delivered, external: true)
+                XCTAssertEqual(SubtitleAutoResolver.savedTrack(
+                    try XCTUnwrap(OfflinePreparedTrackInventory.signature(saved)), in: [again]
+                ), again, "prepared download, \(delivered)")
+            }
+            if picked == "ass" {
+                let ssa = subtitle(3, title: "SSA", lang: nil, codec: "ssa", external: false)
+                XCTAssertEqual(SubtitleAutoResolver.savedTrack(saved, in: [ssa]), ssa, "SSA is prepared as ASS")
+            }
+            // A sidecar beside the source stays one.
+            XCTAssertEqual(OfflineTrackPrefs.subtitleRequest(track: sidecar)?.trackSignature?.source, "external")
+        }
+    }
+
     func testAnOfflinePickNothingIdentifiesLeavesTheSeriesRowAlone() {
         let untitled = subtitle(3, title: nil, lang: nil, codec: "subrip", external: true)
         XCTAssertNil(OfflineTrackPrefs.subtitleRequest(track: untitled),
-                     "mode always with no language or title would turn on whichever track ranks first")
+                     "with no language or title, other episodes could match a different track")
 
         let untagged = [AudioTrack(index: nil, codec: "aac", channels: 2, channelLayout: "stereo", bitrate: nil,
                                    sampleRate: nil, language: nil, title: nil, embeddedTitle: nil, isDefault: true)]
@@ -235,6 +262,26 @@ final class OfflineTrackPrefsTests: XCTestCase {
         XCTAssertFalse(store.hasPending)
     }
 
+    func testDownloadsKeepTheFallbackSubtitleLanguageLastStreamed() throws {
+        var store = TrackPrefsStore()
+        store.effectiveSubtitle["s"] = EffectiveSubtitlePrefs(
+            language: "nl", fallbackLanguage: "en", mode: "auto", showForced: false, signature: nil
+        )
+        store = try JSONDecoder().decode(TrackPrefsStore.self, from: JSONEncoder().encode(store))
+        XCTAssertEqual(store.subtitlePrefs(forKey: "s")?.fallbackLanguage, "en")
+
+        // The next episode of a series with a picked track still has it.
+        let row = SubtitlePrefRequest(subtitleLanguage: "de", subtitleTrackIndex: -1, externalSubtitlePath: "",
+                                      subtitleMode: "always", trackSignature: nil, showForcedSubtitles: nil)
+        store.record(row, key: "s", in: \.subtitle, at: at(100))
+        XCTAssertEqual(store.subtitlePrefs(forKey: "s")?.language, "de")
+        XCTAssertEqual(store.subtitlePrefs(forKey: "s")?.fallbackLanguage, "en")
+
+        // A store saved before the setting existed.
+        let old = try JSONDecoder().decode(EffectiveSubtitlePrefs.self, from: Data(#"{"language":"nl","mode":"auto"}"#.utf8))
+        XCTAssertNil(old.fallbackLanguage)
+    }
+
     func testOmittedForcedOverrideKeepsTheSeriesRowValue() throws {
         let seriesRow = SubtitlePrefRequest(subtitleLanguage: "en", subtitleTrackIndex: 3, externalSubtitlePath: "",
                                             subtitleMode: "always", trackSignature: nil, showForcedSubtitles: false)
@@ -250,6 +297,11 @@ final class OfflineTrackPrefsTests: XCTestCase {
         store.acknowledge(pick, key: "s", in: \.subtitle, serverDate: at(201))
         XCTAssertEqual(store.subtitlePrefs(forKey: "s")?.showForced, false)
         XCTAssertEqual(store.subtitlePrefs(forKey: "s")?.language, "ja")
+
+        // A pick saved without the setting, for a series never streamed here.
+        store.record(try XCTUnwrap(OfflineTrackPrefs.subtitleRequest(track: sidecar)), key: "unseen",
+                     in: \.subtitle, at: at(200))
+        XCTAssertEqual(store.subtitlePrefs(forKey: "unseen")?.showForced, false, "an unknown setting starts nothing")
     }
 
     func testClearingTheSeriesRowDropsTheCascadeSeenWithIt() {

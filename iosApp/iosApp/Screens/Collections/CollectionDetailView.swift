@@ -6,21 +6,26 @@ struct CollectionDetailView: View {
     /// The collection's name, when the page that opened it knows it.
     var title: String? = nil
 
-    @State private var items: [BrowseItem] = []
-    @State private var isLoading = false
-    @State private var error: ErrorState?
-    @State private var loadGeneration = 0
+    @State private var viewModel = CollectionDetailViewModel()
     @State private var shuffleLauncher = ShuffleLauncher()
     @Environment(AppRouter.self) private var router
     @Environment(\.locale) private var locale
 
     var body: some View {
         Group {
-            if !items.isEmpty {
+            #if os(tvOS)
+            if viewModel.items.isEmpty, let error = viewModel.error {
+                ErrorView(state: error, onRetry: { Task { await viewModel.refresh(collectionId) } })
+                    .siloPageBackground()
+            } else {
+                tvContent.id(collectionId)
+            }
+            #else
+            if !viewModel.items.isEmpty {
                 gridContent
-            } else if let error {
-                ErrorView(state: error, onRetry: { Task { await loadItems() } })
-            } else if isLoading {
+            } else if let error = viewModel.error {
+                ErrorView(state: error, onRetry: { Task { await viewModel.refresh(collectionId) } })
+            } else if viewModel.isLoading {
                 Color.clear
             } else {
                 // Pinning and sharing apply to the collection, so keep them
@@ -36,23 +41,57 @@ struct CollectionDetailView: View {
                     .frame(maxHeight: .infinity)
                 }
             }
+            #endif
         }
+        #if !os(tvOS)
         .siloPageBackground()
         .navigationTitle(title.map { Text($0) } ?? Text(.collectionsCollection))
         .siloNavigationTitleDisplayMode(.large)
+        #endif
         .task {
-            await loadItems()
+            await viewModel.open(collectionId)
         }
         .refreshable {
-            await loadItems()
+            await viewModel.refresh(collectionId)
         }
         .onReceive(NotificationCenter.default.publisher(for: .collectionItemsDidChange)) { note in
             guard (note.object as? String) == collectionId else { return }
-            Task { await loadItems() }
+            Task { await viewModel.refresh(collectionId) }
         }
         .shuffleFailureAlert(shuffleLauncher)
     }
 
+    #if os(tvOS)
+    private var tvContent: some View {
+        TVCollectionPage(
+            title: title,
+            countText: CollectionCount.text(
+                loaded: viewModel.items.count, total: viewModel.total, hasMore: viewModel.hasMore, locale: locale
+            ),
+            items: viewModel.items,
+            isEmpty: viewModel.items.isEmpty && !viewModel.isLoading && !viewModel.hasMore,
+            emptySubtitle: AppLanguage.string(.collectionsEmptyItemsHint, locale: locale),
+            shuffle: ShuffleFeatureStore.shared.supports(.userCollection)
+                ? .init(isStarting: shuffleLauncher.isStarting) {
+                    shuffleLauncher.start(ShuffleScopeRequest(kind: .userCollection, id: collectionId), router: router)
+                }
+                : nil,
+            placement: CollectionPlacementModel(collectionId: collectionId, title: title, isUserCollection: true)
+        ) {
+            TVCatalogGrid(
+                items: viewModel.items,
+                isLoading: false,
+                hasMore: viewModel.hasMore,
+                onItemTap: { item in
+                    router.navigate(to: .itemDetail(browseItem: item))
+                },
+                onNearEnd: { _ in Task { await viewModel.loadMore() } },
+                cardWidth: TVCollectionLayout.cardWidth
+            )
+            NextPageRow(viewModel: viewModel)
+        }
+    }
+    #else
     private func actionBar(showsShuffle: Bool) -> some View {
         HStack(spacing: 12) {
             if showsShuffle && ShuffleFeatureStore.shared.supports(.userCollection) {
@@ -70,81 +109,92 @@ struct CollectionDetailView: View {
         }
         .padding(.horizontal, SiloTheme.padding)
         .padding(.top, SiloTheme.smallPadding)
-        #if os(tvOS)
-        // Up from any grid column reaches Shuffle & Pin to Home.
-        .focusSection()
-        #endif
     }
 
     private var gridContent: some View {
         ScrollView {
             actionBar(showsShuffle: true)
             VStack(alignment: .leading, spacing: 0) {
-                #if os(tvOS)
-                TVCatalogGrid(
-                    items: items,
-                    isLoading: false,
-                    hasMore: false,
-                    onItemTap: { item in
-                        router.navigate(to: .itemDetail(browseItem: item))
-                    },
-                    onNearEnd: { _ in }
-                )
-                #else
                 CatalogGrid(
-                    items: items,
+                    items: viewModel.items,
                     isLoading: false,
-                    hasMore: false,
+                    hasMore: viewModel.hasMore,
                     forcesThreeColumnsOnPhone: true,
                     onItemTap: { item in
                         router.navigate(to: .itemDetail(browseItem: item))
                     },
-                    onLoadMore: {}
+                    onLoadMore: { Task { await viewModel.loadMore() } }
                 )
-                #endif
+                NextPageRow(viewModel: viewModel)
             }
             .padding(SiloTheme.padding)
         }
     }
+    #endif
+}
 
-    private func loadItems() async {
-        loadGeneration += 1
-        let myGen = loadGeneration
-        let startIdentity = HTTPRequestIdentity.activeProfile()
-        let startToken = ResponseCache.shared.writeToken
-        // Hydrate from cache so a return visit paints the previous grid
-        // instantly while the silent revalidate runs.
-        let cacheKey = CacheKey.collectionItems(collectionId)
-        if items.isEmpty,
-           let cached: CatalogResponse = ResponseCache.shared.get(cacheKey) {
-            items = cached.items
+/// The row under the grid: a spinner while its next page loads, Retry once
+/// that page failed. On Apple TV the spinner stays and asks again by itself.
+/// The grids are passed `isLoading: false` and this row reads the model
+/// instead, so loading a page doesn't redraw the cards twice.
+private struct NextPageRow: View {
+    let viewModel: CollectionDetailViewModel
+
+    var body: some View {
+        #if os(tvOS)
+        // No Retry here: the arriving page would push the focused button off
+        // the screen, and tvOS would move focus to a card further up.
+        if viewModel.nextPageFailed || (viewModel.isLoading && viewModel.hasMore) {
+            spinner.modifier(TVRetryWhileVisible(viewModel: viewModel))
         }
-        if items.isEmpty {
-            isLoading = true
-        }
-        defer {
-            if loadGeneration == myGen {
-                isLoading = false
+        #else
+        if viewModel.nextPageFailed {
+            Button(.commonRetry) {
+                guard !viewModel.isLoading else { return }
+                Task { await viewModel.loadMore() }
             }
+            .siloSecondaryButton()
+            .fixedSize()
+            .padding()
+            .frame(maxWidth: .infinity)
+        } else if viewModel.isLoading && viewModel.hasMore {
+            spinner
         }
-        error = nil
-        do {
-            let response = try await SiloAPI.shared.collectionItems(collectionId: collectionId)
-            guard !Task.isCancelled,
-                  loadGeneration == myGen,
-                  HTTPRequestIdentity.activeProfile() == startIdentity,
-                  !ResponseCache.shared.wasInvalidated(cacheKey, after: startToken) else { return }
-            ResponseCache.shared.set(response, for: cacheKey, fetchedAt: startToken)
-            items = response.items
-        } catch let err {
-            guard !(err is CancellationError),
-                  !Task.isCancelled,
-                  loadGeneration == myGen,
-                  HTTPRequestIdentity.activeProfile() == startIdentity,
-                  !ResponseCache.shared.wasInvalidated(cacheKey, after: startToken) else { return }
-            if items.isEmpty {
-                self.error = ErrorState(err)
-            }
-        }
+        #endif
+    }
+
+    private var spinner: some View {
+        ProgressView()
+            .tint(.siloOnSurface)
+            .padding()
+            .frame(maxWidth: .infinity)
     }
 }
+
+#if os(tvOS)
+/// Asks for a failed page again after 5, 10 and 20 seconds, then every 30,
+/// while the view is on screen.
+private struct TVRetryWhileVisible: ViewModifier {
+    let viewModel: CollectionDetailViewModel
+
+    @State private var isVisible = false
+    /// An arriving page removes the row, so the next one starts at 5 again.
+    @State private var seconds = 5
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollVisibilityChange(threshold: 0.01) { isVisible = $0 }
+            // Not keyed on `nextPageFailed`: asking changes it.
+            .task(id: isVisible) {
+                guard isVisible else { return }
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(seconds))
+                    guard !Task.isCancelled, viewModel.nextPageFailed else { continue }
+                    seconds = min(seconds * 2, 30)
+                    // In its own task, so scrolling away doesn't cancel a page on its way.
+                    await Task { await viewModel.loadMore() }.value
+                }
+            }
+    }
+}
+#endif

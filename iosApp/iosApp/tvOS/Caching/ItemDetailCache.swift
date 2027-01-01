@@ -3,21 +3,13 @@ import Foundation
 
 /// Shared cache of `ItemDetailViewModel` instances keyed by content ID and browsing library.
 ///
-/// Navigating between series → season → episode pages used to push a
-/// fresh view each time, each with a brand-new view model that showed
-/// `LoadingView` while the network call ran. The cache lets a returning
-/// screen render its last-known detail payload immediately; a background
-/// refresh then fans in corrected userData (watched flags, progress,
-/// etc.) without painting a spinner.
+/// A returning screen renders its last-known detail payload immediately; a
+/// background refresh then fans in corrected userData (watched flags,
+/// progress, etc.) without painting a spinner.
 ///
 /// Bounded LRU so we don't retain every screen the user has ever visited
 /// for a session. Clearing hooks live in `AuthService` so signing out or
 /// switching profiles drops per-profile userData.
-///
-/// All public methods are expected to be called from the main thread —
-/// SwiftUI view init, `.task` bodies, `onDisappear`, etc. — so the cache
-/// doesn't bother with synchronization. Concurrent access from a
-/// background thread is a programmer error.
 @MainActor
 final class ItemDetailCache {
     static let shared = ItemDetailCache()

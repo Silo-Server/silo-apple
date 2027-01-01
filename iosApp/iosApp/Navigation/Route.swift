@@ -97,6 +97,17 @@ enum Route: Hashable {
 
     /// Every series this device auto-downloads, reached from the Downloads tab.
     case autoDownloads
+
+    /// The calendar, from the profile menu while the tab bar has no room for it.
+    case calendar
+
+    /// The Live TV guide: the profile's scheduled channels. Entry points only
+    /// render when `LiveTVFeatureStore.shared.isEnabled`.
+    case liveTV
+
+    /// A channel playing. The Mac pushes it; on iPhone, iPad and Apple TV
+    /// `LiveTVStreamPlayer` shows its own player.
+    case liveChannel(channelId: String)
 }
 
 /// The row behind a full section page, read from the catalog's `section`
@@ -119,6 +130,8 @@ struct SectionCatalogTarget: Hashable {
     /// The row's card shape, so the page's first-load placeholders match
     /// the cards: square for a row of audiobooks.
     var cardAspect: MediaCardAspect = .poster
+    /// The row lists one collection's titles, so the page can shuffle it.
+    var isCollection: Bool = false
 
     func displayTitle(in locale: Locale) -> String {
         AppLanguage.serverText(title, key: titleKey, args: titleArgs, language: AppLanguage.language(of: locale))
@@ -130,7 +143,8 @@ extension SectionCatalogTarget {
         self.init(
             scope: scope, sectionId: section.id, title: section.title, mediaScope: mediaScope,
             titleKey: section.titleKey, titleArgs: section.titleArgs,
-            cardAspect: SectionRow.layout(for: section) == .square ? .square : .poster
+            cardAspect: SectionRow.layout(for: section) == .square ? .square : .poster,
+            isCollection: section.sectionType == ResolvedSection.collectionType
         )
     }
 }

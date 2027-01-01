@@ -164,7 +164,7 @@ final class CarPlayLibraryTab {
                     .loadFirstPage()
                 return
             }
-            let rawLetters = letters.letters.map { ($0.letter, $0.count, $0.position) }
+            let rawLetters = letters.letters.map { ($0.letter, $0.count) }
             CarPlayLetterBrowser(template: template, letters: rawLetters, controller: controller) { [weak controller] group, offset, limit, displayedIds in
                 guard let controller,
                       controller.isActiveScope(expectedScope, generation: expectedGeneration) else { return nil }
@@ -348,7 +348,7 @@ final class CarPlayLibraryTab {
                 return
             }
             let names = Dictionary(uniqueKeysWithValues: lettered.map { ($0.letter, $0.names) })
-            let rawLetters = lettered.map { ($0.letter, $0.names.count, nil as Int?) }
+            let rawLetters = lettered.map { ($0.letter, $0.names.count) }
             CarPlayLetterBrowser(template: template, letters: rawLetters, controller: controller) { [weak self] group, offset, limit, _ in
                 guard let self,
                       self.controller?.isActiveScope(expectedScope, generation: expectedGeneration) == true else {

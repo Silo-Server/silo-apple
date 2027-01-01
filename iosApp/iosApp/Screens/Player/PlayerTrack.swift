@@ -191,7 +191,8 @@ struct PlayerTrack: Identifiable, Equatable, Hashable {
         subtitleFormat == primaryLabel ? nil : subtitleFormat
     }
 
-    private var meaningfulTitle: String? {
+    /// The title when it says more than the codec, language or flags do.
+    var meaningfulTitle: String? {
         // An untitled stream reaches us as the demuxer's "ENG (eac3)", which
         // only restates the language and codec.
         if OfflinePreparedTrackInventory.hasSynthesizedName(self) { return nil }

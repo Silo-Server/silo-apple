@@ -1,10 +1,9 @@
 #if os(tvOS)
 import SwiftUI
+import TVServices
 
-/// Theatre Glass tvOS Settings: unified 6-category split layout with a left
-/// category rail, open translucent detail rows, green `#30D158` switches,
-/// single-button inline segmented cycle rows, docked right-hand subtitle
-/// preview, and a wrapping bottom contextual caption bar.
+/// Apple TV Settings: a category rail on the left, the selected category's
+/// rows on the right and a caption bar for the focused row below them.
 ///
 /// Focus model (`docs/tvos-focus.md`): one native graph with one preferred
 /// owner. Each pane is a `.focusSection()`; vertical movement stays in-pane
@@ -20,11 +19,14 @@ struct TVSettingsView: View {
     @State private var selectedCategory: TVSettingsCategory = .general
     @State private var subtitlePreviewRange: SubtitleDynamicRange = .sdr
     @State private var modal: Modal?
-    /// Set when closing a modal removes the row that opened it.
+    /// Set when the row that opened a modal is gone or disabled as it closes.
     @State private var focusAfterModal: TVSettingsDetailFocus?
     @State private var preferredFocusOwner: FocusOwner = .rail
     @State private var preferredRailFocus: RailItem = .category(.general)
     @State private var preferredDetailFocus: TVSettingsDetailFocus = .generalProfileLaunch
+    @State private var hasEntered = false
+    /// When Select last opened a pane.
+    @State private var paneOpenedAt: ContinuousClock.Instant?
     @FocusState private var railFocus: RailItem?
     @FocusState private var detailFocus: TVSettingsDetailFocus?
     @Environment(\.resetFocus) private var resetFocus
@@ -36,7 +38,9 @@ struct TVSettingsView: View {
     // The pane controls already observe their model and focus bindings.
     // Moving the caption or preferred focus needn't rebuild every control.
     private let paneInputs = TVFocusInputs()
-    private let appleTVUserContext = AppleTVUserContext.current
+    /// Whether this Apple TV keeps preferences apart for the current user. The
+    /// system reports nothing else about its users since tvOS 16.
+    private static let storesPreferencesForCurrentUser = TVUserManager().shouldStorePreferencesForCurrentUser
 
     var body: some View {
         let _ = locale
@@ -83,6 +87,12 @@ struct TVSettingsView: View {
                 preferredFocusOwner = .detail
                 syncSubtitlePreviewRange(for: focus)
             }
+        }
+        .onChange(of: viewModel.prefs.usesSubtitleLanguage) { leaveDisabledSubtitleRow() }
+        .onChange(of: viewModel.prefs.usesSubtitleFallbackLanguage) { leaveDisabledSubtitleRow() }
+        .onChange(of: WatchPartySession.shared.isEngaged) { _, engaged in
+            // The party ended while the question was open.
+            if !engaged, case .leaveWatchParty = modal { closeModal() }
         }
     }
 
@@ -139,7 +149,7 @@ struct TVSettingsView: View {
         case .leaveWatchParty:
             TVSettingsConfirmationOverlay(
                 title: .watchPartyOptionsLeave,
-                message: .settingsGeneralWatchPartySubtitle,
+                message: WatchPartyEntry.turnOffMessage,
                 confirmTitle: .watchPartyOptionsLeave,
                 cancel: closeModal,
                 confirm: {
@@ -153,7 +163,7 @@ struct TVSettingsView: View {
             TVURLQROverlay(
                 title: .settingsAboutSourceCode,
                 systemImage: "chevron.left.forwardslash.chevron.right",
-                prompt: .settingsPrivacyPolicyScanPrompt,
+                prompt: .settingsOverviewSourceCodeSubtitle,
                 url: SiloLegalLinks.sourceCode,
                 dismiss: closeModal
             )
@@ -173,6 +183,25 @@ struct TVSettingsView: View {
         Task { await viewModel.resetPlaybackDeviceSettings() }
     }
 
+    /// A refused choice can disable the language or fallback row again while it
+    /// has focus or its list is open.
+    private func leaveDisabledSubtitleRow() {
+        let prefs = viewModel.prefs
+        let isDisabled = switch preferredDetailFocus {
+        case .subtitleLanguage: !prefs.usesSubtitleLanguage
+        case .subtitleFallbackLanguage: !prefs.usesSubtitleFallbackLanguage
+        default: false
+        }
+        guard isDisabled else { return }
+        let target: TVSettingsDetailFocus = prefs.usesSubtitleLanguage ? .subtitleLanguage : .subtitleBehavior
+        preferredDetailFocus = target
+        if modal != nil {
+            focusAfterModal = target
+        } else if preferredFocusOwner == .detail {
+            detailFocus = target
+        }
+    }
+
     private func syncSubtitlePreviewRange(for focus: TVSettingsDetailFocus) {
         switch focus {
         case .subtitleBrightnessSdr:
@@ -188,8 +217,11 @@ struct TVSettingsView: View {
 
     /// Settings always enters through General. Assign concrete rail focus
     /// before tvOS runs first geometric resolution, then re-assert once both
-    /// focus scopes mount.
+    /// focus scopes mount. `onAppear` also runs when a page opened from here
+    /// goes back: the pane stays then, and tvOS returns focus to its row.
     private func focusGeneralOnEntry() {
+        guard !hasEntered else { return }
+        hasEntered = true
         selectedCategory = .general
         preferredFocusOwner = .rail
         preferredRailFocus = .category(.general)
@@ -360,11 +392,18 @@ struct TVSettingsView: View {
     // MARK: - Focus & Modal Transitions
 
     private func enterDetailPane(for category: TVSettingsCategory) {
+        paneOpenedAt = .now
         selectedCategory = category
         preferredFocusOwner = .detail
         let initialFocus = initialDetailFocus(for: category)
         preferredDetailFocus = initialFocus
         detailFocus = initialFocus
+    }
+
+    /// Whether a press is the second of a quick double press that opened the
+    /// pane. It lands on the first row, which must not act on it.
+    private func isRepeatedOpeningPress() -> Bool {
+        paneOpenedAt.map { $0.duration(to: .now) < .milliseconds(600) } ?? false
     }
 
     /// Always returns an enabled focusable row for every category.
@@ -380,7 +419,7 @@ struct TVSettingsView: View {
             if viewModel.prefs.serverUpgradeRequired || viewModel.subtitleMatchesSystemAppearance {
                 return .subtitleUseDeviceSettings
             }
-            return .top
+            return .subtitleBehavior
         case .supportAbout:
             if diagnosticsModel.shouldShowSettings {
                 if diagnosticsModel.canManageDiagnostics {
@@ -457,7 +496,8 @@ struct TVSettingsView: View {
                             previewRange: $subtitlePreviewRange,
                             detailFocus: $detailFocus,
                             presentPicker: presentPicker,
-                            presentResetConfirmation: { modal = .subtitleReset }
+                            presentResetConfirmation: { modal = .subtitleReset },
+                            isRepeatedOpeningPress: isRepeatedOpeningPress
                         )
                     }
                     .equatable()
@@ -594,7 +634,7 @@ struct TVSettingsView: View {
 
     // MARK: - Passive 1-line Contextual Caption Derivation
 
-    private var activeCaptionText: String? {
+    private var activeCaptionText: String {
         if let focus = detailFocus {
             return caption(for: focus)
         }
@@ -612,8 +652,6 @@ struct TVSettingsView: View {
             switch selectedCategory {
             case .playback:
                 return AppLanguage.string(.settingsPlaybackVideoQualityCaption, locale: locale)
-            case .subtitles:
-                return AppLanguage.string(.settingsSubtitlesLanguageFooter, locale: locale)
             case .accountServer:
                 return AppLanguage.string(.settingsCategoryAccountServerSubtitle, locale: locale)
             default:
@@ -622,7 +660,7 @@ struct TVSettingsView: View {
         case .generalProfileLaunch:
             return AppLanguage.string(launchPreferences.behavior.tvDescription, locale: locale)
         case .generalAppleTVUser:
-            let resource: LocalizedStringResource = appleTVUserContext.shouldStorePreferencesForCurrentUser
+            let resource: LocalizedStringResource = Self.storesPreferencesForCurrentUser
                 ? .settingsGeneralPairingSeparateShort
                 : .settingsGeneralPairingSharedShort
             return AppLanguage.string(resource, locale: locale)
@@ -654,6 +692,14 @@ struct TVSettingsView: View {
             return AppLanguage.string(.settingsPlaybackVideoQualityCaption, locale: locale)
         case .playbackBufferingQualityMode:
             return AppLanguage.string(.settingsPlaybackBufferingAutoCaption, locale: locale)
+        case .channelMatchFrameRate, .channelMatchDynamicRange:
+            return AppLanguage.string(.settingsPlaybackVirtualChannelsHelp, locale: locale)
+        case .channelLogos:
+            return AppLanguage.string(.settingsManifestTvOnScreenLogosDescription, locale: locale)
+        case .channelLogoHDRBrightness:
+            return AppLanguage.string(.settingsPlaybackVirtualChannelsLogoHdrBrightnessHelp, locale: locale)
+        case .playbackLiveBuffer:
+            return AppLanguage.string(.settingsLiveBufferHelp, locale: locale)
         case .playbackConnectionSpeedTest:
             return viewModel.autoBudgetText
                 ?? AppLanguage.string(.settingsPlaybackVideoQualityCaption, locale: locale)
@@ -677,7 +723,9 @@ struct TVSettingsView: View {
             return AppLanguage.string(.settingsPlaybackAdvancedSubtitle, locale: locale)
         case .playbackResetForDevice:
             return AppLanguage.string(.settingsPlaybackResetForDeviceCaption, locale: locale)
-        case .subtitleBehavior, .subtitleForced:
+        case .subtitleFallbackLanguage:
+            return AppLanguage.string(.settingsManifestPlaybackSubtitleFallbackLanguageDescription, locale: locale)
+        case .subtitleBehavior, .subtitleLanguage, .subtitleForced:
             return AppLanguage.string(.settingsSubtitlesLanguageFooter, locale: locale)
         case .subtitleUseDeviceSettings:
             return AppLanguage.string(.settingsSubtitlesFollowsSystemAppearanceAppleTv, locale: locale)
@@ -740,6 +788,8 @@ enum TVSettingsDetailFocus: Hashable {
     case appearanceHideDescriptions
     case playbackMaxBitrate
     case playbackBufferingQualityMode
+    case channelMatchFrameRate, channelMatchDynamicRange, channelLogos, channelLogoHDRBrightness
+    case playbackLiveBuffer
     case playbackLearnedLimitReset
     case playbackConnectionSpeedTest
     case playbackAudioLanguage
@@ -755,6 +805,8 @@ enum TVSettingsDetailFocus: Hashable {
     case playbackAdvanced
     case playbackResetForDevice
     case subtitleBehavior
+    case subtitleLanguage
+    case subtitleFallbackLanguage
     case subtitleForced
     case subtitleUseDeviceSettings
     case subtitleFontSize

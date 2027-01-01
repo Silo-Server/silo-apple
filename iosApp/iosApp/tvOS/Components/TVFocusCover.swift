@@ -23,7 +23,8 @@ extension View {
     /// again when the page is back on top.
     ///
     /// The overlay handles Menu itself (`onExitCommand`). It inherits only
-    /// the locale and layout direction; pass it any model it needs.
+    /// the locale, the layout direction and a channel menu's styling; pass it
+    /// any model it needs.
     func tvFocusCover<Item: Identifiable, Overlay: View>(
         item: Item?,
         onDismiss: (() -> Void)? = nil,
@@ -78,6 +79,7 @@ private struct TVFocusCoverHost<Overlay: View>: UIViewRepresentable {
                         .id(itemId)
                         .environment(\.locale, environment.locale)
                         .environment(\.layoutDirection, environment.layoutDirection)
+                        .environment(\.isTVChannelMenu, environment.isTVChannelMenu)
                 )
             }
         )

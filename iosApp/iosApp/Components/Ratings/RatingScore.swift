@@ -28,8 +28,6 @@ struct RatingScore: Hashable, Comparable, Sendable {
     static func < (lhs: RatingScore, rhs: RatingScore) -> Bool { lhs.value < rhs.value }
 
     var isRated: Bool { value > 0 }
-    /// What `ItemDetailViewModel.setRating` takes: nil removes the rating.
-    var serverValue: Int? { isRated ? value : nil }
     var stars: Double { Double(value) / 2 }
     var isMax: Bool { value == Self.maxValue }
 

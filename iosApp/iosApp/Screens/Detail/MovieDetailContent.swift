@@ -368,6 +368,7 @@ struct MovieDetailContent<BelowOverview: View>: View {
             selectedSubtitleTrackIndex: selectedSubtitleTrackIndex,
             previewsAutoSubtitle: !subtitleOverrideCleared && detail.hasWatchDetailSubtitlePolicy == true,
             subtitleLanguage: detail.effectiveSubtitleLanguage,
+            subtitleFallbackLanguage: detail.effectiveSubtitleFallbackLanguage,
             subtitleMode: detail.effectiveSubtitleMode,
             subtitleSignature: detail.effectiveSubtitleTrackSignature,
             showForcedSubtitles: detail.showsForcedSubtitles,
@@ -480,7 +481,7 @@ struct MovieDetailContent<BelowOverview: View>: View {
                 PhoneItemCollectionsRow(content: collections)
             }
 
-            similarSection
+            PhoneSimilarRail(contentId: detail.contentId, onSelect: onNavigateToItem)
 
             // A seed's facts are a partial list; show the detail's whole one.
             if !isProvisional {
@@ -522,17 +523,6 @@ struct MovieDetailContent<BelowOverview: View>: View {
                 .padding(.horizontal, SiloTheme.safePadding)
             PhoneCastRail(cast: cast, onTap: onPersonTap)
         }
-    }
-
-    // MARK: - More Like This
-
-    private var similarSection: some View {
-        // Header lives inside the rail so it disappears with the cards when
-        // recommendations are disabled or empty.
-        PhoneSimilarRail(
-            contentId: detail.contentId,
-            onSelect: onNavigateToItem
-        )
     }
 
     // MARK: - Details

@@ -6,12 +6,19 @@ struct ApplePlaybackV3CapabilitySnapshot: Equatable {
     let capabilities: PlaybackV3CodecCapabilities
     let context: PlaybackV3ClientContext
     let hdrAvailability: ApplePlaybackHDRAvailability
+    /// The media is for an AirPlay receiver, which fetches it from the server
+    /// itself. Fixed for the attempt: the server pins how its URLs sign in.
+    var isForReceiver = false
+    /// The receiver's stream can carry subtitles.
+    var carriesReceiverSubtitles = true
 
     var outputContextId: String? { context.output.outputContextId }
 
     /// An audio or display change refreshes the output, including its ID.
     /// The attempt still has the same set of possible input files.
     func updatingOutput(from observed: Self) -> Self {
+        // The receiver's limits do not follow this device's own output.
+        guard !isForReceiver else { return self }
         var updated = observed.capabilities
         updated.videoDecode = capabilities.videoDecode
         return Self(capabilities: updated, context: observed.context, hdrAvailability: observed.hdrAvailability)
@@ -85,10 +92,24 @@ enum ApplePlaybackV3Capabilities {
     /// `hls_subtitle_renditions_all_v1` is negotiated the same way: sent only to
     /// a server that advertises it, then repeated unchanged by every replan of
     /// the attempt.
-    static func startFeatures(authorizedMediaOrigins: Bool, subtitleRenditionsAll: Bool = false) -> [String] {
-        features
-            + (authorizedMediaOrigins ? [PlaybackProtocolV3.authorizedMediaOriginsFeature] : [])
-            + (subtitleRenditionsAll ? [PlaybackProtocolV3.hlsSubtitleRenditionsAllFeature] : [])
+    ///
+    /// `forReceiver` leaves out header-authenticated media: an AirPlay
+    /// receiver sends no header, so the server signs the media URL instead.
+    static func startFeatures(
+        authorizedMediaOrigins: Bool, subtitleRenditionsAll: Bool = false,
+        forReceiver: Bool = false, receiverSubtitles: Bool = true
+    ) -> [String] {
+        var left: Set<String> = []
+        if forReceiver {
+            left.insert(PlaybackProtocolV3.headerAuthenticatedMediaFeature)
+            if !receiverSubtitles {
+                left.insert(PlaybackProtocolV3.hlsSubtitleRenditionsFeature)
+                left.insert(PlaybackProtocolV3.hlsRemuxSubtitleRenditionsFeature)
+            }
+        }
+        return features.filter { !left.contains($0) }
+            + (authorizedMediaOrigins && !forReceiver ? [PlaybackProtocolV3.authorizedMediaOriginsFeature] : [])
+            + (subtitleRenditionsAll && (!forReceiver || receiverSubtitles) ? [PlaybackProtocolV3.hlsSubtitleRenditionsAllFeature] : [])
     }
 
     /// The audiobook surface is migrated separately but uses the same Aether
@@ -143,7 +164,7 @@ enum ApplePlaybackV3Capabilities {
         case "srt": return "subrip"
         case "vtt": return "webvtt"
         case "tx3g": return "mov_text"
-        case "pgs", "pgssub": return "hdmv_pgs_subtitle"
+        case "pgs", "pgssub", "sup": return "hdmv_pgs_subtitle"
         case "dvdsub", "vobsub": return "dvd_subtitle"
         case "dvbsub": return "dvb_subtitle"
         default: return codec.lowercased()
@@ -250,14 +271,13 @@ enum ApplePlaybackV3Capabilities {
             fontAttachments: true
         )
         let managesOriginalDynamicRange = usesAetherDeclaration || managesOriginalDynamicRangeOnMac
-        // The HD uses the same exact audio stream probe as Apple TV 4K.
+        // Every device resolves a non-default audio track to an exact stream
+        // before Aether opens the original, whatever its video policy.
         // Keeping the original for a non-default audio track also lets
         // Aether read embedded subtitles without waiting for extraction.
-        let selectsOriginalAudio = usesAetherDeclaration || videoCapabilityMode == .appleTVHD
         let originalHTTPClaims = commonClaims
-            + ["client_subtitle_overlay"]
+            + ["client_subtitle_overlay", PlaybackProtocolV3.clientSelectedAudioTrackClaim]
             + (managesOriginalDynamicRange ? [PlaybackProtocolV3.clientManagedDynamicRangeClaim] : [])
-            + (selectsOriginalAudio ? [PlaybackProtocolV3.clientSelectedAudioTrackClaim] : [])
         let packagedSubtitles = PlaybackV3DeliverySubtitleCapabilities(
             embeddedText: true,
             sidecarText: true,
@@ -333,6 +353,87 @@ enum ApplePlaybackV3Capabilities {
             capabilities: capabilities,
             context: context,
             hdrAvailability: hdrAvailability
+        )
+    }
+
+    /// What an AirPlay receiver plays: server HLS and nothing else, with
+    /// subtitles in the stream or in the picture. Whatever this device would
+    /// decode or draw itself never reaches the receiver's screen.
+    ///
+    /// A stream with subtitles is a multivariant playlist, which has to say
+    /// when its video is HDR, and an Apple TV refuses one that does. So an
+    /// HDR title plays in HDR without subtitles, on the plain playlist, and
+    /// the server tone-maps it to SDR when the viewer wants them.
+    static func receiverSnapshot(
+        sourceIsHDR: Bool = false, wantsSubtitles: Bool = true
+    ) -> ApplePlaybackV3CapabilitySnapshot {
+        let base = snapshot()
+        let playsHDR = sourceIsHDR && !wantsSubtitles
+        let videoCodecs = ["h264", "hevc"]
+        let audioCodecs = ["aac", "ac3", "eac3"]
+        let containers = ["hls", "mpegts", "fmp4", "mp4"]
+        let hdr = PlaybackV3HDRCapabilities(hdr10: playsHDR, hdr10Plus: false, hlg: playsHDR, dolbyVisionProfiles: [])
+        let capabilities = PlaybackV3CodecCapabilities(
+            videoEvidence: PlaybackProtocolV3.Evidence.declared,
+            audioEvidence: PlaybackProtocolV3.Evidence.declared,
+            codecsVideo: videoCodecs,
+            codecsVideoHardware: videoCodecs,
+            codecsAudio: audioCodecs,
+            containers: containers,
+            maxResolution: base.capabilities.maxResolution,
+            hdr: hdr.claimsAnyHDR,
+            hdrDetails: hdr,
+            audioPassthrough: nil,
+            videoDecode: AppleDecodeCapabilities.playbackV3VideoDecodeAttestation()
+                .filter { $0.hardware && videoCodecs.contains($0.codec) }
+        )
+        let hls = PlaybackV3DeliveryCapability(
+            enabled: true,
+            supportedOnDevice: true,
+            failureReason: nil,
+            containers: containers,
+            videoCodecs: videoCodecs,
+            audioDecodeCodecs: audioCodecs,
+            audioPassthroughCodecs: [],
+            maxChannels: 8,
+            hdrDetails: hdr,
+            subtitles: PlaybackV3DeliverySubtitleCapabilities(
+                embeddedText: true,
+                // The server puts a text track in the stream only for a
+                // client that takes text; without it every track is burned in.
+                sidecarText: true,
+                assStyling: false,
+                embeddedBitmap: false,
+                sidecarBitmap: false,
+                fontAttachments: false
+            ),
+            features: [],
+            authHeaderRefresh: false,
+            validatedClaims: [],
+            transformations: []
+        )
+        let output = base.context.output
+        return ApplePlaybackV3CapabilitySnapshot(
+            capabilities: capabilities,
+            context: PlaybackV3ClientContext(
+                protocolVersion: base.context.protocolVersion,
+                formFactor: base.context.formFactor,
+                appVersion: base.context.appVersion,
+                appBuild: base.context.appBuild,
+                appChannel: base.context.appChannel,
+                device: base.context.device,
+                output: PlaybackV3OutputContext(
+                    hdrDetails: hdr,
+                    audioPassthrough: nil,
+                    currentSink: output.currentSink,
+                    sinkType: output.sinkType,
+                    outputContextId: output.outputContextId
+                ),
+                deliveries: [PlaybackProtocolV3.DeliveryClass.hls: hls]
+            ),
+            hdrAvailability: base.hdrAvailability,
+            isForReceiver: true,
+            carriesReceiverSubtitles: !playsHDR
         )
     }
 

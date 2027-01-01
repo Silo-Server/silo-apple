@@ -166,7 +166,6 @@ struct MediaCard: View {
     /// The item behind the card. A tap offers it to the page it opens,
     /// which draws from it until its own detail loads.
     var detailSeedSource: DetailSeedSource? = nil
-    var contextPlayTitle: String? = nil
     var contextDetailTitle: String? = nil
     var onOpenContextDetail: (() -> Void)? = nil
     var onRemoveFromContinueWatching: (() -> Void)? = nil
@@ -197,7 +196,12 @@ struct MediaCard: View {
     var usesProvidedTapAction = false
     var opensContinueWatching = false
 
-    @State private var personalState = MediaCardPersonalState()
+    /// Set by a list that keeps its cards' state (`MediaCardStates`).
+    /// Otherwise the state lives and goes with the card.
+    var keptState: MediaCardState? = nil
+    @State private var ownState = MediaCardState()
+    private var personalState: MediaCardPersonalState { (keptState ?? ownState).personal }
+    private var zoomSourceID: UUID { (keptState ?? ownState).zoomSourceID }
     @EnvironmentObject private var overlayStore: OverlayPrefsStore
     #if !os(tvOS)
     @State private var isShowingAddToCollection = false
@@ -225,10 +229,6 @@ struct MediaCard: View {
             * UICustomizationPreferences.shared.cardPresentation.posterSize.scale
         return aspect.artworkSize(width: width)
     }
-
-    /// This card's own artwork, so the detail zooms from the card that was
-    /// tapped even when the same title is in two rows.
-    @State private var zoomSourceID = UUID()
 
     var body: some View {
         cardBody.mediaActionFeedback(personalState.feedback)
@@ -268,7 +268,6 @@ struct MediaCard: View {
             focusedItemId: focusedItemId,
             itemId: contentId,
             isWatched: isPlayed,
-            contextPlayTitle: contextPlayTitle,
             contextDetailTitle: contextDetailTitle,
             onOpenContextDetail: onOpenContextDetail,
             onRemoveFromContinueWatching: partyRemoval ?? onRemoveFromContinueWatching,
@@ -464,7 +463,7 @@ struct MediaCard: View {
     private var isPlayed: Bool { personalState.isPlayed(userState) }
 
     private var accessibilityDescription: String {
-        if let boxSet { return boxSet.accessibilityLabel }
+        if let boxSet { return boxSet.accessibilityLabel(locale: locale) }
         let label = mediaCardAccessibilityLabel(
             title: title,
             episodeLabel: episodeAccessibilityLabel,
@@ -526,7 +525,6 @@ private struct FocusableMediaCard<Content: View>: View {
     let focusedItemId: FocusState<String?>.Binding?
     let itemId: String?
     let isWatched: Bool
-    let contextPlayTitle: String?
     let contextDetailTitle: String?
     let onOpenContextDetail: (() -> Void)?
     let onRemoveFromContinueWatching: (() -> Void)?
@@ -596,8 +594,6 @@ private struct FocusableMediaCard<Content: View>: View {
 
         button.mediaCardMenu(
             isOpen: $isMenuOpen,
-            playTitle: contextPlayTitle,
-            play: playAction,
             detailTitle: contextDetailTitle,
             openDetail: onOpenContextDetail,
             removalTitle: removalTitle,

@@ -912,6 +912,21 @@ final class BufferingQualityPlayerTests: XCTestCase {
         XCTAssertEqual(model.error, "Nothing became playable")
     }
 
+    /// An item that fails while the controller's replan is out would be left
+    /// installed and dead when that replan gets no plan.
+    func testAnItemThatFailsDuringAControllerReplanRecoversWhenThatGetsNoPlan() async throws {
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        try play(try preparedPlan(), on: model, quality: "auto")
+
+        model.issueBufferingReplan(.init(qualityPreference: "auto", bandwidthEstimateKbps: 5_600))
+        model.recoverFailedProtocolV3Item(classification: "player_failure", message: "The item failed")
+        for _ in 0..<200 where model.error == nil {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(model.error, "The item failed")
+    }
+
     /// An audio-session interruption pauses playback for the controller on
     /// every route, until it ends with a resume or the viewer plays.
     func testAnAudioInterruptionIsAPause() throws {
@@ -1078,16 +1093,6 @@ final class BufferingQualityPlayerTests: XCTestCase {
         XCTAssertEqual(model.bufferingPill?.kind, .prompt)
     }
 
-    func testTheViewersQualityPickTakesTheBufferingPillDown() throws {
-        let clock = ManualBufferingQualityClock()
-        let model = PlayerViewModel(bufferingQualityClock: clock)
-        defer { model.cleanup() }
-        try showPrompt(on: model, clock: clock)
-        model.switchQuality("720p")
-        XCTAssertNil(model.qualitySwitchError, "the player sent the pick")
-        XCTAssertNil(model.bufferingPill)
-    }
-
     /// A pick that gets no plan is refused: it holds the controller no
     /// longer, so the next plan's long stall asks.
     func testAQualityPickThatGetsNoPlanIsRefused() async throws {
@@ -1096,6 +1101,7 @@ final class BufferingQualityPlayerTests: XCTestCase {
         defer { model.cleanup() }
         try showPrompt(on: model, clock: clock)
         model.switchQuality("720p")
+        XCTAssertNil(model.qualitySwitchError, "the player sent the pick")
         XCTAssertNil(model.bufferingPill, "the pick hides the prompt as it is sent")
         // The bridge holds no session, so the replan comes back without a plan.
         for _ in 0..<200 where model.isQualitySwitching {
@@ -1245,12 +1251,12 @@ final class BufferingQualityPlayerTests: XCTestCase {
         defer { model.cleanup() }
         try showPrompt(on: model, clock: clock)
 
-        NotificationCenter.default.post(name: backgroundNotification, object: nil)
+        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
         await eventually { model.bufferingPill == nil }
         XCTAssertNil(model.bufferingPill)
         clock.advance(to: 60_000)
 
-        NotificationCenter.default.post(name: foregroundNotification, object: nil)
+        NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil)
         await eventually { model.bufferingPill != nil }
         XCTAssertEqual(model.bufferingPill?.kind, .prompt, "its timer did not run out unseen")
     }
@@ -1333,9 +1339,6 @@ final class BufferingQualityPlayerTests: XCTestCase {
         XCTAssertEqual(model.presentedNotice?.title, BufferingQualityController.cantLowerNotice)
         XCTAssertEqual(model.presentedNotice?.tone, .info)
     }
-
-    private let backgroundNotification = UIApplication.didEnterBackgroundNotification
-    private let foregroundNotification = UIApplication.willEnterForegroundNotification
 
     func testWatchPartySuspendsTheController() {
         let solo = PlayerViewModel()

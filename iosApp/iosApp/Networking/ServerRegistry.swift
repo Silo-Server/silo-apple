@@ -613,6 +613,12 @@ final class ServerRegistry {
             )
             return false
         }
+        return await LiveTVStore.retiringStream(of: tokenStore) { [self] in
+            await activate(serverId: serverId, resolveDestinationProfile: resolveDestinationProfile)
+        }
+    }
+
+    private func activate(serverId: String, resolveDestinationProfile: Bool) async -> Bool {
         guard let transitionLease = await httpClient.beginIdentityTransition() else {
             // No lease means another identity transition owns the client. The
             // tap appears to do nothing, with no error surfaced anywhere else.

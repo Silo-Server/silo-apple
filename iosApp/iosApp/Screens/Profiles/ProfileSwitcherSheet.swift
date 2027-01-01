@@ -300,7 +300,6 @@ private struct ProfileSwitcherSheet: View {
             errorMessage: pinError,
             errorCount: wrongPINCount,
             isVerifying: isVerifyingPIN || isBusy,
-            usesNativeToolbarBack: true,
             onCancel: closePINEntry
         ) { pin in
             verify(pin, for: profile)

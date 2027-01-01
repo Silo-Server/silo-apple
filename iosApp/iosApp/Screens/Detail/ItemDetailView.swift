@@ -124,10 +124,6 @@ struct PhoneDetailScrollGlassTiming: Equatable {
         strip: 200...300,
         title: 300...370
     )
-
-    static func forHero(isExpanded: Bool) -> Self {
-        isExpanded ? .expanded : .compact
-    }
 }
 
 /// Static top-control layout. Scroll progress is read only by the tiny opacity
@@ -145,9 +141,6 @@ struct PhoneDetailTopChrome: View {
     let onTrailingTap: (() -> Void)?
     /// The trailing button is a solid disc while a TV is engaged.
     var control: SiloControlClient? = nil
-    /// Replaces the buttons' usual inset (18pt from the sides, 9pt from the
-    /// top) with one distance from both, to sit them in a split page's sidebar.
-    var cornerInset: CGFloat? = nil
     /// On a split detail page (Open iPhone Duo landscape / wide iPad), keeps
     /// Close and Remote paired inside the top of the leading glass sidebar
     /// instead of stranding Remote across the backdrop on the far trailing edge.
@@ -170,11 +163,8 @@ struct PhoneDetailTopChrome: View {
     @Environment(\.detailPageWidthHint) private var pageWidthHint
     @Environment(\.detailIsPadVideo) private var isPadVideo
     @Environment(\.detailUsesDuoPortraitArtwork) private var usesDuoPortraitArtwork
-    @Environment(\.layoutDirection) private var layoutDirection
-    #if os(iOS)
     @State private var statusColumn: StatusColumnLayout?
     @Environment(\.siloVerticalToolbarEdge) private var verticalToolbarEdge
-    #endif
 
     /// Follows the hero's own compact/expanded choice, so the soft edge and
     /// the title arrive as that hero's title scrolls away.
@@ -188,11 +178,11 @@ struct PhoneDetailTopChrome: View {
         ) {
             return usesDuoPortraitArtwork ? .compact : .centered
         }
-        return .forHero(isExpanded: PhoneDetailHeroLayout.usesExpandedLayout(
+        return PhoneDetailHeroLayout.usesExpandedLayout(
             availableWidth: layoutWidth,
             horizontalSizeClass: horizontalSizeClass,
             verticalSizeClass: verticalSizeClass
-        ))
+        ) ? .expanded : .compact
     }
 
     /// The measured width, else the presenter's hint until it is measured.
@@ -211,9 +201,7 @@ struct PhoneDetailTopChrome: View {
             PhoneDetailScrollTitle(
                 title: title,
                 timing: scrollGlass,
-                scrollState: scrollState,
-                topInset: cornerInset == nil ? buttonsTopInset : 9,
-                horizontalInset: 96
+                scrollState: scrollState
             )
 
             if pairsTrailingInSplitSidebar {
@@ -237,7 +225,7 @@ struct PhoneDetailTopChrome: View {
                     .padding(.horizontal, PhoneDetailHeroLayout.splitSidebarButtonInset)
                     .frame(width: splitSidebarWidth ?? PhoneDetailHeroLayout.splitSidebarWidth(forPageWidth: layoutWidth))
                     .padding(.leading, PhoneDetailHeroLayout.splitSidebarMargin)
-                    .padding(.top, cornerInset ?? PhoneDetailHeroLayout.splitCloseButtonInset)
+                    .padding(.top, PhoneDetailHeroLayout.splitCloseButtonInset)
 
                     Spacer(minLength: 0)
                 }
@@ -260,7 +248,6 @@ struct PhoneDetailTopChrome: View {
         } action: { inset in
             topSafeAreaInset = inset
         }
-        #if os(iOS)
         .onGeometryChange(for: StatusColumnLayout?.self) { proxy in
             StatusColumnLayout(safeArea: proxy.safeAreaInsets)
         } action: { column in
@@ -292,30 +279,17 @@ struct PhoneDetailTopChrome: View {
                 }
             }
         }
-        #endif
         .zIndex(20)
     }
 
-    private var buttonsTopInset: CGFloat {
-        cornerInset ?? 9
-    }
-
     private var usesNativeBarNavigation: Bool {
-        #if os(iOS)
         !pairsTrailingInSplitSidebar
-        #else
-        false
-        #endif
     }
 
     /// Beside the iPhone Duo's vertical bar edge no soft edge runs across the
     /// top: it would end at the column in a hard edge.
     private var isBesideStatusColumn: Bool {
-        #if os(iOS)
         verticalToolbarEdge != nil || statusColumn != nil
-        #else
-        false
-        #endif
     }
 
     @ViewBuilder
@@ -329,7 +303,6 @@ struct PhoneDetailTopChrome: View {
         }
     }
 
-    #if os(iOS)
     @ViewBuilder
     private var statusColumnToolbarTrailingButton: some View {
         if let trailingSystemName, let control, let onTrailingTap {
@@ -338,7 +311,6 @@ struct PhoneDetailTopChrome: View {
             ))
         }
     }
-    #endif
 
     /// `isActive` swaps the glass for a solid disc with a dark glyph, the
     /// same inverted look the top bar's Remote button takes while a TV is
@@ -436,9 +408,6 @@ private struct PhoneDetailScrollTitle: View {
     let title: String
     let timing: PhoneDetailScrollGlassTiming?
     let scrollState: PhoneDetailScrollState
-    /// Level with the floating buttons.
-    let topInset: CGFloat
-    let horizontalInset: CGFloat
 
     @ViewBuilder
     var body: some View {
@@ -449,13 +418,14 @@ private struct PhoneDetailScrollTitle: View {
                 .foregroundStyle(.white)
                 .lineLimit(1)
                 .minimumScaleFactor(0.82)
-                .padding(.horizontal, horizontalInset)
+                .padding(.horizontal, 96)
                 .frame(
                     maxWidth: .infinity,
                     minHeight: SiloTheme.topBarIconHitSize,
                     alignment: .center
                 )
-                .padding(.top, topInset)
+                // Level with the floating buttons.
+                .padding(.top, 9)
                 .opacity(progress)
                 .allowsHitTesting(false)
                 .accessibilityHidden(progress < 0.5)
@@ -652,16 +622,19 @@ private struct ItemDetailPhoneContent: View {
     /// Keep the iPad navigation bar visible as the window resizes, including
     /// the frame before the landscape canvas reports its preference.
     private var usesSplitSidebar: Bool {
-        splitSidebarWidth != nil && !isPadVideo && !isDuoLandscapeCanvas
+        splitSidebarWidth != nil && drawsTitlePage && !isPadVideo && !isDuoLandscapeCanvas
+    }
+
+    /// False while loading, on an error, and on a season or episode, which
+    /// only leads to its series: none of them draws a sidebar.
+    private var drawsTitlePage: Bool {
+        guard let type = viewModel.detail?.type, pageError == nil else { return false }
+        return type != "season" && type != "episode"
     }
     #endif
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.locale) private var locale
     #if os(iOS)
-    /// The iPhone Duo's status column beside the page, where the TV remote
-    /// covers the window and the Remote button moves into the column.
-    @State private var statusColumn: StatusColumnLayout?
-    private var isBesideStatusColumn: Bool { statusColumn != nil }
     @Environment(SiloControlClient.self) private var siloControl
     @State private var controlRequestBox: ControlRequestBox?
     /// The cast button's in-flight watch-state read. A second tap replaces it.
@@ -671,6 +644,8 @@ private struct ItemDetailPhoneContent: View {
     /// opens immediately after the picker sheet finishes dismissing while
     /// connect + handoff are already running in parallel.
     @State private var shouldOpenRemoteAfterPickerDismiss = false
+    /// The same for an AirPlay TV: the player opens once the sheet is gone.
+    @State private var airPlayRequest: SiloControlPlaybackRequest?
 
     private var seriesSelection: SeriesDetailContext? {
         guard viewModel.detail?.type == "series" else { return nil }
@@ -690,14 +665,18 @@ private struct ItemDetailPhoneContent: View {
     #endif
     @Environment(AppRouter.self) private var router
 
+    /// A card seed whose detail failed to load gives way to the error:
+    /// nothing on it can play until the detail arrives.
+    private var pageError: ErrorState? {
+        viewModel.detail == nil || viewModel.isDetailProvisional ? viewModel.error : nil
+    }
+
     var body: some View {
         Group {
-            // A card seed whose detail failed to load gives way to the error:
-            // nothing on it can play until the detail arrives.
-            if let error = viewModel.error, viewModel.detail == nil || viewModel.isDetailProvisional {
+            if let error = pageError {
                 ErrorView(state: error, onRetry: { Task { await viewModel.loadDetail(contentId: contentId) } })
             } else if let detail = viewModel.detail {
-                content(for: detail)
+                reseedingContent(for: detail)
                     #if os(iOS)
                     .environment(\.detailUsesDuoLandscapeCanvas, isDuoLandscapeCanvas)
                     .environment(\.detailDuoRemoteControl, isDuoLandscapeCanvas ? remoteControl : nil)
@@ -753,9 +732,7 @@ private struct ItemDetailPhoneContent: View {
         .onChange(of: PlaybackConnection.shared.tier) { previousTier, _ in
             reconcileTracksAfterConnectionChange(previousTier: previousTier)
         }
-        #if !os(tvOS)
         .task(id: contentId) { await DownloadManager.shared.ensureCapability() }
-        #endif
         .task(id: contentId) {
             // Returning from the player restarts this task. Keep the episode
             // and season the page was showing instead of the entry context.
@@ -926,13 +903,9 @@ private struct ItemDetailPhoneContent: View {
         } action: { metrics in
             splitSidebarWidth = metrics.isSplitSidebar ? metrics.sidebarWidth : nil
         }
-        .onGeometryChange(for: StatusColumnLayout?.self) { proxy in
-            StatusColumnLayout(safeArea: proxy.safeAreaInsets)
-        } action: { column in
-            statusColumn = column
-        }
         .sheet(item: $controlRequestBox, onDismiss: {
             router.refitItemDetail()
+            playOverAirPlayIfChosen()
             if shouldOpenRemoteAfterPickerDismiss {
                 shouldOpenRemoteAfterPickerDismiss = false
                 if siloControl.errorMessage != nil {
@@ -948,7 +921,8 @@ private struct ItemDetailPhoneContent: View {
                 onStartPlay: { target, request in
                     shouldOpenRemoteAfterPickerDismiss = true
                     siloControl.startPlay(on: target, request: request, presentRemote: false)
-                }
+                },
+                onPlayOverAirPlay: { airPlayRequest = $0 }
             )
         }
         .sheet(isPresented: $isShowingControlPicker, onDismiss: { router.refitItemDetail() }) {
@@ -992,7 +966,6 @@ private struct ItemDetailPhoneContent: View {
                 : "appletvremote.gen4",
             onTrailingTap: handleRemoteControlTap,
             control: siloControl,
-            cornerInset: usesSplitSidebar ? PhoneDetailHeroLayout.splitCloseButtonInset : nil,
             pairsTrailingInSplitSidebar: usesSplitSidebar,
             omitsTrailingToolbarItem: isDuoLandscapeCanvas,
             splitSidebarWidth: splitSidebarWidth
@@ -1071,6 +1044,18 @@ private struct ItemDetailPhoneContent: View {
         }
     }
 
+    private func playOverAirPlayIfChosen() {
+        guard let request = airPlayRequest else { return }
+        airPlayRequest = nil
+        playerCleanupGeneration = PlayerCleanupBarrier.beginPlayback()
+        router.presentPlayer(
+            contentId: request.contentId, libraryId: libraryId, fileId: request.fileId,
+            pinsVersion: request.pinsVersion == true, audioTrackIndex: request.audioTrackIndex,
+            subtitleTrackIndex: request.subtitleTrackIndex, startFromBeginning: request.startFromBeginning,
+            resumePosition: request.resumePosition
+        )
+    }
+
     private func playOnTV(_ request: SiloControlPlaybackRequest) {
         if siloControl.remotePlaybackEngaged {
             // Already engaged (or reconnecting) ⇒ cast this item now.
@@ -1090,6 +1075,14 @@ private struct ItemDetailPhoneContent: View {
             isWatched: viewModel.isWatched,
             controller: ratingController
         )
+    }
+
+    private func reseedingContent(for detail: ItemDetail) -> some View {
+        content(for: detail)
+            .onChange(of: detail.effectiveSubtitleFallbackLanguage) {
+                // `/watch` can bring a fallback language the cached detail lacked.
+                seedSubtitleOverrideIfNeeded()
+            }
     }
 
     @ViewBuilder
@@ -1269,8 +1262,8 @@ private struct ItemDetailPhoneContent: View {
                     )
                 },
                 refreshResumeState: { await refreshedResumeState(contentId: contentId) },
-                onSelectVersion: { selectVersion($0, in: detail) },
-                onSelectEdition: { selectEdition($0, in: detail) },
+                onSelectVersion: { selection.selectVersion($0, in: detail, quality: detailQuality(for: nil)) },
+                onSelectEdition: { selection.selectEdition($0, in: detail, quality: detailQuality(for: nil)) },
                 onSelectAudioTrack: { index in
                     selection.audioTrackIndex = sanitizedAudioTrackIndex(
                         for: detail,
@@ -1366,14 +1359,6 @@ private struct ItemDetailPhoneContent: View {
             watchState: watchState,
             quality: detailQuality(for: nil)
         )
-    }
-
-    private func selectVersion(_ fileId: Int?, in detail: ItemDetail) {
-        selection.selectVersion(fileId, in: detail, quality: detailQuality(for: nil))
-    }
-
-    private func selectEdition(_ id: String, in detail: ItemDetail) {
-        selection.selectEdition(id, in: detail, quality: detailQuality(for: nil))
     }
 
     private func selectNextUpEdition(_ id: String) {

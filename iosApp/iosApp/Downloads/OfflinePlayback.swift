@@ -151,12 +151,11 @@ enum OfflinePlaybackBuilder {
                 language: subtitle.language,
                 codec: subtitle.format,
                 label: subtitle.title,
-                // Manifest subtitles are always sidecar files
-                // (`external:{i}`, `downloaded:{id}`, or an `embedded:{i}`
-                // ASS/PGS track extracted for a prepared MP4), never streams
-                // of the downloaded file, so they must survive Aether's
-                // embedded-track inventory merge.
-                source: "external",
+                // Manifest subtitles are always sidecar files, never streams
+                // of the downloaded file: `external:{i}`, `downloaded:{id}`,
+                // or an `embedded:{i}` ASS/PGS track extracted for a prepared
+                // MP4, which a pick saves as the track it was.
+                source: subtitle.fetchUrl.contains("/subtitles/embedded:") ? "embedded" : "external",
                 forced: subtitle.forced,
                 hearingImpaired: subtitle.hearingImpaired,
                 url: fileURL.absoluteString
@@ -346,8 +345,12 @@ extension WatchDetail {
         seasonNumber = manifest.seasonNumber
         episodeNumber = manifest.episodeNumber
         effectiveSubtitleLanguage = subtitlePrefs?.language
+        effectiveSubtitleFallbackLanguage = subtitlePrefs?.fallbackLanguage
         effectiveSubtitleMode = subtitlePrefs?.mode
-        effectiveShowForcedSubtitles = subtitlePrefs?.showForced
-        effectiveSubtitleTrackSignature = subtitlePrefs?.signature
+        // With no settings known, nothing starts: a missing value means on.
+        effectiveShowForcedSubtitles = subtitlePrefs == nil ? false : subtitlePrefs?.showForced
+        effectiveSubtitleTrackSignature = manifest.isServerPreparedFile
+            ? OfflinePreparedTrackInventory.signature(subtitlePrefs?.signature)
+            : subtitlePrefs?.signature
     }
 }

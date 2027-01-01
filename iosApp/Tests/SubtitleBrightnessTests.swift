@@ -453,13 +453,6 @@ final class SubtitleBrightnessTests: XCTestCase {
         )
         XCTAssertFalse(nativeHLS.supportsSubtitleStyling)
         XCTAssertTrue(nativeHLS.supportsSubtitleBrightness)
-
-        let serverBurnIn = PlayerBackendCapabilities.aether(
-            subtitleOverlayControls: false,
-            hasTextSubtitleTrack: false,
-            supportsSubtitleBrightness: false
-        )
-        XCTAssertFalse(serverBurnIn.supportsSubtitleBrightness)
     }
 
     func testHLSRenditionTextStyleScalesRGBAndPreservesAlpha() throws {

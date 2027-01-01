@@ -74,6 +74,8 @@ struct PhoneDetailPageSurface<Content: View>: View {
     var keepsSideSafeArea = false
     /// Artwork drawn here before `backdropURL`; see `AsyncImageView.fallbackUrl`.
     var fallbackBackdropURL: String? = nil
+    /// The page's `PhoneDetailHero.compactArtworkHeightFactor`.
+    var compactArtworkHeightFactor: CGFloat = 1
     @ViewBuilder let content: () -> Content
 
     #if os(macOS)
@@ -111,7 +113,8 @@ struct PhoneDetailPageSurface<Content: View>: View {
             url: backdropURL,
             thumbhash: backdropThumbhash,
             enablesArtworkGlass: enablesArtworkGlass,
-            fallbackUrl: fallbackBackdropURL
+            fallbackUrl: fallbackBackdropURL,
+            compactArtworkHeightFactor: compactArtworkHeightFactor
         )
     }
 }
@@ -123,6 +126,7 @@ private struct PhoneDetailPageBackdrop: View {
     let thumbhash: String?
     let enablesArtworkGlass: Bool
     let fallbackUrl: String?
+    let compactArtworkHeightFactor: CGFloat
 
     @State private var sampledTint: Color
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -131,14 +135,22 @@ private struct PhoneDetailPageBackdrop: View {
 
     private static let defaultTint = Color.siloDefaultHeroTint
 
-    init(url: String?, thumbhash: String?, enablesArtworkGlass: Bool, fallbackUrl: String?) {
+    init(
+        url: String?,
+        thumbhash: String?,
+        enablesArtworkGlass: Bool,
+        fallbackUrl: String?,
+        compactArtworkHeightFactor: CGFloat
+    ) {
         self.url = url
         self.thumbhash = thumbhash
         self.enablesArtworkGlass = enablesArtworkGlass
         self.fallbackUrl = fallbackUrl
-        // A tint sampled on an earlier visit paints with the first frame
-        // instead of arriving after it.
+        self.compactArtworkHeightFactor = compactArtworkHeightFactor
+        // A tint sampled on an earlier visit, or known from the ThumbHash,
+        // paints with the first frame instead of arriving after it.
         let cached = url.flatMap(URL.init(string:)).flatMap(HeroBackdropPalette.cachedTint(for:))
+            ?? (PhoneDetailHeroLayout.isPhoneIdiom ? HeroBackdropPalette.tintColor(forThumbhash: thumbhash) : nil)
         _sampledTint = State(initialValue: cached ?? Self.defaultTint)
     }
 
@@ -148,13 +160,22 @@ private struct PhoneDetailPageBackdrop: View {
 
             if usesArtworkGlass, let url, !url.isEmpty {
                 GeometryReader { geometry in
+                    let artworkSize = PhoneDetailHeroLayout.pageBackdropSize(
+                        forPage: geometry.size,
+                        duoPortrait: duoPortrait,
+                        factor: compactArtworkHeightFactor
+                    )
                     AsyncImageView(
                         url: url,
                         thumbhash: thumbhash,
+                        targetSize: artworkSize,
                         contentMode: .fill,
                         fallbackUrl: fallbackUrl
                     )
                     .frame(width: geometry.size.width, height: geometry.size.height)
+                    // Given a size, the view doesn't clip to its frame, and
+                    // the blur would pull in artwork from beyond the page.
+                    .clipped()
                     .scaleEffect(1.18)
                     .saturation(1.28)
                     .brightness(-0.10)
@@ -184,6 +205,14 @@ private struct PhoneDetailPageBackdrop: View {
     private func sampleTint() async {
         guard let url, let parsed = URL(string: url) else {
             sampledTint = Self.defaultTint
+            return
+        }
+
+        // Over the blurred copy the tint is only a faint wash, so it isn't
+        // worth decoding the artwork again. Sampling the hero's decode would
+        // keep all its pixels in memory for as long as it is cached.
+        if usesArtworkGlass, let tint = HeroBackdropPalette.tintColor(forThumbhash: thumbhash) {
+            sampledTint = tint
             return
         }
 
@@ -568,6 +597,20 @@ enum PhoneDetailHeroLayout {
         return min(max(width * 1.18, 430), 540) * factor
     }
 
+    /// The size to decode the blurred copy behind a page at. In portrait it
+    /// is the size the hero draws its artwork at, so one decode serves both.
+    /// The iPhone Duo's folded and landscape heroes have sizes of their own,
+    /// so there the copy keeps the page's.
+    static func pageBackdropSize(forPage page: CGSize, duoPortrait: Bool, factor: CGFloat) -> CGSize {
+        // The folded Duo's page is 1.46 times as tall as wide, every other
+        // iPhone's at least 1.78 times. The open Duo's is 1.42 in portrait.
+        guard page.height > page.width * (duoPortrait ? 1 : 1.6) else { return page }
+        let height = duoPortrait
+            ? centeredArtworkHeight(forWidth: page.width, duoPortrait: true) * factor
+            : compactArtworkHeight(forWidth: page.width, factor: factor)
+        return CGSize(width: page.width, height: height)
+    }
+
     /// Height of the title logo over compact artwork `artworkHeight` tall.
     static func compactLogoHeight(forArtworkHeight artworkHeight: CGFloat) -> CGFloat {
         min(max(artworkHeight * 0.24, 104), 138)
@@ -616,7 +659,7 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     let sourceTokens: [String]
     let ratingChip: String?
     let overview: String?
-    let factsLine: [DetailHeroFactToken]
+    let factsLine: [String]
     /// External ratings in server order, shown as a row under the facts: the
     /// first `DisplayRating.phoneLimit` on one line in the compact layout,
     /// all of them in the expanded one.
@@ -988,28 +1031,19 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     @ViewBuilder
     private var duoCanvasMetadataBlock: some View {
         let hasFacts = !metadataTokens.isEmpty || !ratingChips.isEmpty
-        if hasFacts || !ratings.isEmpty {
-            if !dynamicTypeSize.isAccessibilitySize, hasFacts, !ratings.isEmpty {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .center, spacing: 14) {
-                        HStack(spacing: 8) {
-                            metadataText(textAlignment: .leading)
-                                .lineLimit(1)
-                            ratingView
-                        }
-                        RatingsRow(ratings: ratings, size: ratingSize, alignment: .leading)
-                            .foregroundStyle(Color.siloOnSurface)
+        if !dynamicTypeSize.isAccessibilitySize, hasFacts, !ratings.isEmpty {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 14) {
+                    HStack(spacing: 8) {
+                        metadataText(textAlignment: .leading)
+                            .lineLimit(1)
+                        ratingView
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    metadataBlock(
-                        alignment: .leading,
-                        textAlignment: .leading,
-                        isCompact: false,
-                        includesPersonalRating: false
-                    )
+                    RatingsRow(ratings: ratings, size: ratingSize, alignment: .leading)
+                        .foregroundStyle(Color.siloOnSurface)
                 }
-            } else {
+                .frame(maxWidth: .infinity, alignment: .leading)
+
                 metadataBlock(
                     alignment: .leading,
                     textAlignment: .leading,
@@ -1017,6 +1051,13 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
                     includesPersonalRating: false
                 )
             }
+        } else {
+            metadataBlock(
+                alignment: .leading,
+                textAlignment: .leading,
+                isCompact: false,
+                includesPersonalRating: false
+            )
         }
     }
 
@@ -1649,11 +1690,7 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     }
 
     private var metadataTokens: [String] {
-        var values = factsLine.map { token -> String in
-            switch token {
-            case .text(let value): return value
-            }
-        }
+        var values = factsLine
         values.append(contentsOf: sourceTokens.filter { !values.contains($0) })
         return values
     }

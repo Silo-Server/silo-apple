@@ -317,26 +317,25 @@ private struct PhoneEpisodeGapCaption: View {
 private struct EpisodeGapChipLabel: View {
     let systemImage: String?
     let text: LocalizedStringResource
-    var scale: CGFloat = 1
     var showsProgress = false
 
     var body: some View {
-        HStack(spacing: 4 * scale) {
+        HStack(spacing: 4) {
             if showsProgress {
                 ProgressView()
                     .controlSize(.mini)
                     .tint(.white)
             } else if let systemImage {
                 Image(systemName: systemImage)
-                    .font(.system(size: 10 * scale, weight: .bold))
+                    .font(.system(size: 10, weight: .bold))
             }
             Text(text)
         }
-        .font(.system(size: 12 * scale, weight: .semibold))
+        .font(.system(size: 12, weight: .semibold))
         .foregroundStyle(Color.white)
         .lineLimit(1)
-        .padding(.horizontal, 10 * scale)
-        .padding(.vertical, 6 * scale)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
         .background(Capsule().fill(Color.black.opacity(0.72)))
         .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
         .contentShape(Capsule())

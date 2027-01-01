@@ -33,11 +33,14 @@ final class PictureInPictureCoordinator {
     private(set) var hasSource = false
     /// Stable external-picture state, including AirPlay's transient item-reload gap.
     private(set) var isExternalPlaybackActive = false
-    /// Advances each time PiP finishes starting from the player's own control.
+    /// Advances each time PiP starts from the player's own control: once the
+    /// window has lifted off a live channel, and once it stands for a film.
     /// AVKit's stock player closes its full-screen interface at that moment;
     /// the player presentation observes this to do the same while the session
     /// plays on in the PiP window. Automatic PiP on backgrounding leaves it alone.
     private(set) var controlStartToken = 0
+    /// The full-screen player closes while the window still moves off it.
+    private(set) var isLeavingPlayer = false
 
     /// True while PiP owns, or is about to own, playback.
     var isEngaged: Bool { isActive || isTransitioning }
@@ -87,13 +90,17 @@ final class PictureInPictureCoordinator {
     @ObservationIgnored private var onStartFailure: ((StartFailure) -> Void)?
     @ObservationIgnored private var isRestoringUserInterface = false
     /// The pending start came from `toggle()` rather than automatic PiP.
-    @ObservationIgnored private var isStartingFromControl = false
+    @ObservationIgnored var isStartingFromControl = false
+    @ObservationIgnored private var placeholderWatch: Task<Void, Never>?
     /// A source disappeared while PiP was engaged. Re-read Aether when PiP stops.
     @ObservationIgnored private var pendingRebind = false
     /// A backend-class transition cannot reuse the active controller safely.
-    @ObservationIgnored private var shouldStopForSourceChange = false
+    @ObservationIgnored var shouldStopForSourceChange = false
     /// The app came back to its on-screen player while PiP was still starting.
     @ObservationIgnored private var shouldStopForForegroundReturn = false
+    /// Offer no skips in the window. A scheduled channel must not be moved
+    /// past the point it has reached, and AVKit seeks without asking.
+    @ObservationIgnored private var playsLinearly = false
 
     private init() {}
 
@@ -122,6 +129,12 @@ final class PictureInPictureCoordinator {
             if let onStartFailure {
                 self.onStartFailure = onStartFailure
             }
+            // One engine shows one live channel after another, each with its own rewind.
+            let isLinear = Self.playsLinearly(owner)
+            if playsLinearly != isLinear {
+                playsLinearly = isLinear
+                controller?.requiresLinearPlayback = isLinear
+            }
             adoptCurrentEngineSource()
             refreshExternalPlaybackState()
             return
@@ -145,6 +158,7 @@ final class PictureInPictureCoordinator {
 
         self.engine = engine
         lifecycleOwner = owner
+        playsLinearly = Self.playsLinearly(owner)
         self.onEngagementEnded = retainedEngagementHandler
         self.onRestoreUserInterface = retainedRestoreHandler
         self.onStartFailure = retainedStartFailureHandler
@@ -229,6 +243,28 @@ final class PictureInPictureCoordinator {
 
         adoptCurrentEngineSource()
         refreshExternalPlaybackState()
+    }
+
+    private static func playsLinearly(_ owner: AnyObject) -> Bool {
+        (owner as? PlayerViewModel)?.isLiveChannelPlayback == true || (owner as? LiveTVStreamPlayer)?.keepsRewind == false
+    }
+
+    /// Bind a player that Aether does not run: a live channel's own
+    /// `AVPlayer` and the one layer that shows it.
+    func bind(
+        layer: AVPlayerLayer,
+        owner: AnyObject,
+        onEngagementEnded: @escaping () -> Void,
+        onRestoreUserInterface: @escaping (@escaping (Bool) -> Void) -> Void
+    ) {
+        guard lifecycleOwner !== owner else { return }
+        tearDownBoundSession(continuingOwner: owner)
+        lifecycleOwner = owner
+        playsLinearly = false
+        self.onEngagementEnded = onEngagementEnded
+        self.onRestoreUserInterface = onRestoreUserInterface
+        receiveNativePlayer(layer.player)
+        bindNativeLayer(layer)
     }
 
     /// Owner-keyed teardown prevents an outgoing view from releasing a newer
@@ -457,6 +493,9 @@ final class PictureInPictureCoordinator {
                     sampleBufferDisplayLayer: source.layer,
                     playbackDelegate: proxy
                 )
+                // Aether clears this when it stops a software stream. Without
+                // it, the next one loses its picture in the background.
+                engine?.pictureInPictureActive = true
                 hasSource = true
                 pendingRebind = false
                 shouldStopForSourceChange = false
@@ -500,6 +539,7 @@ final class PictureInPictureCoordinator {
         delegateProxy = proxy
         pictureInPicture.delegate = proxy
         pictureInPicture.canStartPictureInPictureAutomaticallyFromInline = true
+        pictureInPicture.requiresLinearPlayback = playsLinearly
         possibleObservation = pictureInPicture.observe(
             \.isPictureInPicturePossible,
             options: [.initial, .new]
@@ -518,6 +558,7 @@ final class PictureInPictureCoordinator {
            controller.isPictureInPictureActive || isEngaged {
             controller.stopPictureInPicture()
         }
+        releasePlaceholder()
         controller?.delegate = nil
         possibleObservation?.invalidate()
         possibleObservation = nil
@@ -530,6 +571,7 @@ final class PictureInPictureCoordinator {
         isPossible = false
         isActive = false
         isTransitioning = false
+        isStartingFromControl = false
         isRestoringUserInterface = false
         shouldStopForForegroundReturn = false
     }
@@ -614,7 +656,7 @@ final class PictureInPictureCoordinator {
 
     // MARK: - AVKit delegate callbacks
 
-    fileprivate func handleWillStart() {
+    func handleWillStart() {
         // This callback is synchronous on the main thread. Set Aether first so
         // its did-enter-background observer sees PiP as a keepalive reason.
         engine?.pictureInPictureActive = true
@@ -622,9 +664,67 @@ final class PictureInPictureCoordinator {
         isTransitioning = true
         isRestoringUserInterface = false
         syncNativeSubtitleRendering()
+        hidePlaceholderOnceShown()
     }
 
-    fileprivate func handleDidStart() {
+    /// The layer that shows the video in the app.
+    private var sourceLayer: CALayer? { attachedLayer ?? softwareSource?.layer }
+    /// AVKit's icon over it. A reloaded stream has a new layer and icon.
+    private var placeholder: CALayer? {
+        sourceLayer?.sublayers?.first { "\(type(of: $0))".contains("PictureInPicture") }
+    }
+
+    /// AVKit covers the video layer with its Picture in Picture icon once the
+    /// window has lifted off, and gives no callback for it. Hide it while the
+    /// full-screen player is in view, and let a live channel's player close
+    /// then: AVKit reports the start only when the window has come to rest.
+    /// Without a match the icon shows and the player closes at that report.
+    private func hidePlaceholderOnceShown() {
+        placeholderWatch?.cancel()
+        placeholderWatch = Task { [weak self] in
+            while !Task.isCancelled, let self, self.isTransitioning {
+                if self.placeholder != nil {
+                    self.showPlaceholder(false)
+                    self.windowDidLiftOff()
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(8))
+            }
+        }
+    }
+
+    func windowDidLiftOff() {
+        guard isStartingFromControl, playsOnWithoutPlayer, !shouldStopForSourceChange else { return }
+        isLeavingPlayer = true
+        controlStartToken &+= 1
+    }
+
+    /// The channel's player has closed for a window that does not stay.
+    private func bringBackPlayer() {
+        onRestoreUserInterface?({ _ in })
+    }
+
+    /// A channel goes on in the small player when its window does not come. A
+    /// film ends without its player, so that stays until the window is there.
+    private var playsOnWithoutPlayer: Bool {
+        (lifecycleOwner as? PlayerViewModel)?.isLiveChannelPlayback ?? true
+    }
+
+    private func showPlaceholder(_ shown: Bool) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        placeholder?.isHidden = !shown
+        CATransaction.commit()
+    }
+
+    private func releasePlaceholder() {
+        placeholderWatch?.cancel()
+        placeholderWatch = nil
+        showPlaceholder(true)
+        isLeavingPlayer = false
+    }
+
+    func handleDidStart() {
         engine?.pictureInPictureActive = true
         isTransitioning = false
         isActive = true
@@ -632,11 +732,16 @@ final class PictureInPictureCoordinator {
         Self.logger.info("PiP started")
         let startedFromControl = isStartingFromControl
         isStartingFromControl = false
+        let hasLeftPlayer = isLeavingPlayer
+        isLeavingPlayer = false
+        // The small player shows the icon, and so does a full one opened anew.
+        if hasLeftPlayer { showPlaceholder(true) }
         let stopsForForegroundReturn = shouldStopForForegroundReturn
         shouldStopForForegroundReturn = false
         if shouldStopForSourceChange || stopsForForegroundReturn {
+            if hasLeftPlayer { bringBackPlayer() }
             controller?.stopPictureInPicture()
-        } else if startedFromControl {
+        } else if startedFromControl, !hasLeftPlayer {
             controlStartToken &+= 1
         }
     }
@@ -647,6 +752,7 @@ final class PictureInPictureCoordinator {
     /// with it the deferred `cleanup()` — has to end.
     fileprivate func handleRestoreRequested(completion: @escaping (Bool) -> Void) {
         isRestoringUserInterface = false
+        showPlaceholder(false)
         guard let onRestoreUserInterface else {
             // Without an owner nothing can come back, so report failure.
             Self.logger.error("PiP restore requested with no presentation owner")
@@ -667,7 +773,14 @@ final class PictureInPictureCoordinator {
         }
     }
 
-    fileprivate func handleDidStop() {
+    func handleDidStop() {
+        // AVKit fades from its icon to the video, over the picture that the
+        // window has just landed on.
+        sourceLayer?.removeAnimation(forKey: kCATransition)
+        // Stopped before it had started.
+        if isLeavingPlayer { bringBackPlayer() }
+        isStartingFromControl = false
+        releasePlaceholder()
         engine?.pictureInPictureActive = false
         isTransitioning = false
         isActive = false
@@ -697,6 +810,8 @@ final class PictureInPictureCoordinator {
     }
 
     fileprivate func handleFailedToStart(_ error: Error) {
+        if isLeavingPlayer { bringBackPlayer() }
+        releasePlaceholder()
         isStartingFromControl = false
         shouldStopForForegroundReturn = false
         engine?.pictureInPictureActive = false

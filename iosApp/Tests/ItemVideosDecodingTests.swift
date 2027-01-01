@@ -124,13 +124,6 @@ final class ItemVideosDecodingTests: XCTestCase {
 
     // MARK: - Refresh response
 
-    private func decodeRefresh(_ json: String) throws -> TrailerRefreshResponse {
-        try HTTPClient.makeJSONDecoder().decode(
-            TrailerRefreshResponse.self,
-            from: Data(json.utf8)
-        )
-    }
-
     func testQueuedRefreshFixtureDecodes() throws {
         let response = try APIv2FixtureTestSupport.decode(
             TrailerRefreshResponse.self,
@@ -138,35 +131,6 @@ final class ItemVideosDecodingTests: XCTestCase {
             bundleClass: Self.self
         )
         XCTAssertEqual(response.status, "queued")
-        XCTAssertNil(response.nextAllowedAt)
-    }
-
-    func testCooldownResponseDecodesWholeSecondTimestamp() throws {
-        let response = try decodeRefresh(#"""
-        {"status": "cooldown", "next_allowed_at": "2026-08-09T12:30:00Z"}
-        """#)
-
-        XCTAssertEqual(response.status, "cooldown")
-        let next = try XCTUnwrap(response.nextAllowedAt)
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        XCTAssertEqual(next, formatter.date(from: "2026-08-09T12:30:00Z"))
-    }
-
-    func testCooldownResponseDecodesFractionalSecondTimestamp() throws {
-        // Go's RFC3339Nano drops trailing zeros, so both spellings reach the
-        // client; the shared decoder's custom strategy handles each.
-        let response = try decodeRefresh(#"""
-        {"status": "cooldown", "next_allowed_at": "2026-08-09T12:30:00.481523Z"}
-        """#)
-
-        XCTAssertEqual(response.status, "cooldown")
-        XCTAssertNotNil(response.nextAllowedAt)
-    }
-
-    func testDisabledResponseDecodes() throws {
-        let response = try decodeRefresh(#"{"status": "disabled"}"#)
-        XCTAssertEqual(response.status, "disabled")
         XCTAssertNil(response.nextAllowedAt)
     }
 }

@@ -9,14 +9,14 @@ import SwiftUI
 final class SiloControlArtworkResolver {
     private(set) var posterSlot: SiloControlArtworkSlot?
     private(set) var backdropSlot: SiloControlArtworkSlot?
-    /// 2:3 artwork for small tiles. An episode's own poster is its 16:9 still,
+    /// 2:3 artwork for small tiles and the remote. An episode's own poster is its 16:9 still,
     /// so episodes use the series poster when one is available.
     private(set) var tilePosterSlot: SiloControlArtworkSlot?
     var posterURL: String? { posterSlot?.url }
     var backdropURL: String? { backdropSlot?.url }
     var tilePosterURL: String? { tilePosterSlot?.url }
-    /// Natural display aspect ratio for the remote's foreground artwork (2:3
-    /// for movie posters, 16:9 for episodes and backdrop fallbacks).
+    /// Natural display aspect ratio of `posterSlot`/`backdropSlot` (2:3 for
+    /// movie posters, 16:9 for episode stills and backdrop fallbacks).
     private(set) var posterAspectRatio: Double = 2.0 / 3.0
     /// The item the artwork belongs to.
     private(set) var detail: ItemDetail?
