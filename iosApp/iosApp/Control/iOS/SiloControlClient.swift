@@ -880,9 +880,7 @@ final class SiloControlClient {
             guard self.connectionId == connectionId, pendingLaunch?.id == launchId else { return }
             isConnecting = false
             clearPendingLaunch(matching: launchId)
-            giveBackChannel()
-            errorMessage = message
-            errorUntil = .now + .seconds(3)
+            reportCancellation(message)
         } catch {
             guard self.connectionId == connectionId, pendingLaunch?.id == launchId else { return }
             clearPendingLaunch(matching: launchId)
@@ -1269,6 +1267,14 @@ final class SiloControlClient {
         isShowingRemoteControl = false
     }
 
+    /// The TV took the launch back. The remote says so, or the channel that
+    /// plays here again does.
+    private func reportCancellation(_ message: String) {
+        giveBackChannel(reason: message)
+        errorMessage = message
+        errorUntil = .now + .seconds(3)
+    }
+
     private func ensureActiveIdentity(_ scope: AccountScope?, serverId: String, profileId: String) throws {
         guard AccountScope.current == scope, ServerRegistry.shared.activeServerId == serverId,
               ServerRegistry.shared.activeProfileId == profileId else {
@@ -1640,7 +1646,7 @@ final class SiloControlClient {
             guard let pending = pendingLaunch, pending.offerRequestId == cancel.requestId else { return }
             if pending.phase == .starting {
                 clearPendingLaunch()
-                giveBackChannel()
+                reportCancellation(cancel.displayMessage)
             } else {
                 calledOff = cancel
             }
