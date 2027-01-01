@@ -241,8 +241,8 @@ struct SectionRow: View {
 
     /// Continue Watching Select opens context instead of immediately playing:
     /// episodes land on their parent Series with the exact season and episode
-    /// active, while movies retain their own detail page. Direct Resume/Play
-    /// remains available from the remote Play/Pause command and long press.
+    /// active, while movies retain their own detail page. Play/Pause on the
+    /// remote starts or resumes playback directly.
     private func selectItem(_ contentId: String) {
         guard let item = section.items.first(where: { $0.contentId == contentId }) else {
             return
