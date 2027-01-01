@@ -117,7 +117,7 @@ struct LiveTVMiniPlayer: View {
                     control(stream.paused ? "play.fill" : "pause.fill",
                             label: stream.paused ? .playerControlsPlay : .playerControlsPause, action: stream.togglePause)
                 }
-                control("xmark", label: .playerAudioClose, action: stream.stop)
+                control("xmark", label: .playerAudioClose, action: { stream.stop() })
             }
             .buttonStyle(.plain)
             // The tab bar gives this one line of fixed height.

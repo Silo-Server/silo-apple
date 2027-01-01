@@ -445,6 +445,17 @@ final class LiveTVStreamPlayer {
         return true
     }
 
+    #if os(tvOS)
+    /// Closes the stream of a channel that is still opening, while the next one
+    /// is looked up. The player stays up for that, and shows that it tunes.
+    func giveUpOpening() {
+        guard channel != nil else { return }
+        retire()
+        livePhase = .tuning
+        liveStatus = .tuning
+    }
+    #endif
+
     /// A remote's launch failed, and nothing may start later by itself: back to
     /// the channel that was on before it, or to none.
     func leaveFailedLaunch(for before: LiveTVChannel?) {
@@ -468,6 +479,10 @@ final class LiveTVStreamPlayer {
     private func begin(_ next: LiveTVChannel, store: LiveTVStore, requestID: String? = nil, returns: Bool = false) {
         view(next, requestID: requestID, returns: returns)
         speedTests.playbackStarting(by: self)
+        #if os(tvOS)
+        // On a phone's login none of the player's settings are this TV's.
+        PlayerSettings.shared.setBorrowed(TokenStore.shared.temporaryOwnerSnapshot != nil)
+        #endif
         connectionUse = .loading
         notice = nil
         self.store = store
@@ -1219,7 +1234,7 @@ final class LiveTVStreamPlayer {
         #endif
     }
 
-    private func retire() {
+    private func retire(releaseWithin limit: TimeInterval = retirementLimit) {
         generation += 1
         #if os(iOS)
         system.clearLive(self)
@@ -1257,7 +1272,7 @@ final class LiveTVStreamPlayer {
         }
         self.operation = operation
         retirement = Task {
-            await finished(operation, within: Self.retirementLimit)
+            await finished(operation, within: limit)
             #if os(tvOS)
             pendingRetirements -= 1
             #endif
@@ -1288,7 +1303,8 @@ final class LiveTVStreamPlayer {
         if let operation { await finished(operation, within: limit) }
     }
 
-    func stop() {
+    /// `limit`: how long a film or another login waits for the server's answer.
+    func stop(releaseWithin limit: TimeInterval = retirementLimit) {
         guard channel != nil else { return }
         #if os(tvOS)
         lastChannel = channel
@@ -1296,13 +1312,14 @@ final class LiveTVStreamPlayer {
         sleepTimer.cancel()
         if coverPresented { closeCover() }
         #endif
-        retire()
+        retire(releaseWithin: limit)
         channel = nil
         viewing = nil
         earlierViewings = [:]
         #if os(tvOS)
         remoteVolume = 1
         remoteMuted = false
+        PlayerSettings.shared.setBorrowed(false)
         #endif
         if followsStore {
             followsStore = false

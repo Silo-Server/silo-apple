@@ -462,10 +462,6 @@ struct TVMainTabView: View {
             store: .shared,
             waits: isStartupSplashVisible || isLibraryPlayerUp || audioStore.isShowingFullPlayer
         ))
-        // A phone can start a channel over an audiobook.
-        .onChange(of: LiveTVStore.shared.stream.expanded) { _, opens in
-            if opens, audioStore.isShowingFullPlayer { Task { await audioStore.close() } }
-        }
         // Outside the presentation modifiers so presented covers (audio
         // player) inherit the router — ErrorView requires it and traps
         // when it's absent.
@@ -486,6 +482,9 @@ struct TVMainTabView: View {
             // refresh below so a slow server can't hold it back; a later
             // menu change leaves the pushed Search in place.
             openRequestedSearch()
+            controlReceiver.closeAudiobook = { [audioStore] in
+                if audioStore.isShowingFullPlayer || audioStore.player.hasActiveSession { await audioStore.close() }
+            }
             controlReceiver.start(router: router)
         }
         .task(id: currentLibraryAuthority) { await loadCurrentProfile() }

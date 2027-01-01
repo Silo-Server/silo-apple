@@ -360,9 +360,6 @@ struct TVLiveTVGuideView: View {
             store.deactivate()
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background {
-                store.stream.stop()
-            }
             if phase == .active { store.cameToFront() }
         }
         .onChange(of: store.guide, initial: true) { _, guide in

@@ -772,8 +772,18 @@ final class PlayerSettings {
     @ObservationIgnored private var isLoadingCache = false
 
     // Defer encoding subtitle appearance and brightness until a write is needed.
+    /// Another profile watches a channel here, on the login of its phone. What
+    /// it sets holds until the channel closes, and is kept for nobody.
+    @ObservationIgnored private var isBorrowed = false
+
+    func setBorrowed(_ borrowed: Bool) {
+        guard borrowed != isBorrowed else { return }
+        isBorrowed = borrowed
+        if !borrowed { applyCachedSettingsForCurrentScope() }
+    }
+
     private func cache(_ value: @autoclosure () -> Any, for key: String) {
-        guard !isLoadingCache else { return }
+        guard !isLoadingCache, !isBorrowed else { return }
         defaults.set(value(), forKey: Self.cacheKey(key))
     }
 
@@ -1803,6 +1813,7 @@ final class PlayerSettings {
 
     /// Queue this device's own value for `key`.
     private func enqueueDeviceValue(_ key: SettingKey, value: SettingJSONValue) {
+        guard !isBorrowed else { return }
         deviceOverriddenKeys.insert(key)
         flusher.enqueue(key, value: value)
     }
@@ -1815,6 +1826,7 @@ final class PlayerSettings {
     /// offline launch, a reinstall) cannot see a device value already on the
     /// server. The flusher treats "no device value" as success.
     private func enqueueProfileValue(_ key: SettingKey, value: SettingJSONValue) {
+        guard !isBorrowed else { return }
         deviceOverriddenKeys.remove(key)
         // An unfinished one-time import must not later bring back this
         // device's older cached value as a device value over this edit.
@@ -1826,6 +1838,7 @@ final class PlayerSettings {
 
     /// Queue clearing this device's own value for `key`, so it inherits again.
     private func enqueueDeviceClear(_ key: SettingKey) {
+        guard !isBorrowed else { return }
         deviceOverriddenKeys.remove(key)
         flusher.enqueueDelete(key)
     }

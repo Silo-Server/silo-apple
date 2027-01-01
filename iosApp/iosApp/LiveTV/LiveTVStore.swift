@@ -158,7 +158,7 @@ final class LiveTVStore {
     static let shared = LiveTVStore()
 
     #if os(iOS) || os(tvOS)
-    let stream = LiveTVStreamPlayer()
+    let stream: LiveTVStreamPlayer
     #endif
 
     /// The outgoing viewer's channel ends while its requests still have an
@@ -753,8 +753,9 @@ final class LiveTVStore {
         case verify
     }
 
-    init(service: LiveTVService = .live, scheduler: LiveTVScheduler? = nil) {
+    init(service: LiveTVService = .live, scheduler: LiveTVScheduler? = nil, stream: LiveTVStreamPlayer? = nil) {
         self.service = service
+        self.stream = stream ?? LiveTVStreamPlayer()
         let scheduler = scheduler ?? LiveTVSystemScheduler.shared
         self.scheduler = scheduler
         guideReloader = LiveTVReloader(settle: Self.reloadSettle, scheduler: scheduler) { [weak self] done in

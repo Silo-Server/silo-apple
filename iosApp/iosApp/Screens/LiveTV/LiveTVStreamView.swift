@@ -81,6 +81,7 @@ struct LiveTVStreamPresentation: ViewModifier {
     let store: LiveTVStore
     /// Another cover still stands where the player goes.
     let waits: Bool
+    @Environment(\.scenePhase) private var scenePhase
 
     func body(content: Content) -> some View {
         let stream = store.stream
@@ -102,6 +103,8 @@ struct LiveTVStreamPresentation: ViewModifier {
                 if unavailable { stream.reset() }
             }
             .onChange(of: stream.channel?.id) { _, id in store.watchChannel(id) }
+            // Also one whose player has not come up yet.
+            .onChange(of: scenePhase) { _, phase in if phase == .background { stream.stop() } }
             // A stop from another device can come between two players.
             .onChange(of: stream.scheduled?.model.remoteDismissToken) { _, token in
                 if token != nil { stream.stop() }
@@ -386,7 +389,6 @@ struct LiveTVStreamView: View {
         }
         #if os(tvOS)
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { stream.stop() }
             if phase == .active, !drawer, stream.scheduled == nil, stream.expanded {
                 // Control Center and sleep can drop focus without a change
                 // that SwiftUI sees. Clear it first so the claim is not a no-op.
