@@ -1082,6 +1082,20 @@ final class PlaybackSessionTransportTests: XCTestCase {
         XCTAssertEqual(next.selectedTuning?.channel.id, "ch-8")
         try await waitUntil("both") { (try? tunes().count) == 3 }
         XCTAssertEqual(try tunes().suffix(2).map { "\($0["source_id"] ?? "") \($0["channel_id"] ?? "")" }, ["tv ch-4", "den ch-8"])
+
+        // The room that led goes to a film meanwhile. The picker stays with the channel.
+        next.choose(try XCTUnwrap(next.snapshot?.devices.first { $0.id == "tv" }))
+        XCTAssertTrue(next.tuneRooms(playing: "bed", to: LiveTVChannel(id: "ch-5", name: "Five")))
+        try await waitUntil("the last one") { (try? tunes().count) == 4 }
+        let last = try XCTUnwrap(next.tuning?.request?.id)
+        stub.reply(path: Self.remoteSync, 200, roster(3, operations:
+            #"{"id":"\#(last)","action":"tune","status":"completed","skipped":["TV"]}"#)
+            .replacingOccurrences(of: #""session_id":"tv","channel_id":"ch-1","position":0,"leader":true,"group_id":"g""#,
+                                  with: #""session_id":"film","content_id":"film","file_id":"1","position":0"#)
+            .replacingOccurrences(of: #""session_id":"bed","channel_id":"ch-1","position":0,"group_id":"g""#,
+                                  with: #""session_id":"next","channel_id":"ch-5","position":0"#))
+        try await waitUntil("it is done") { await MainActor.run { next.tuning == nil } }
+        XCTAssertEqual(next.source?.id, "bed")
     }
 
     private func remoteResults(_ h: Harness) throws -> [String] {

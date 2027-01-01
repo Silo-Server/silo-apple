@@ -1181,6 +1181,11 @@ final class SiloRemoteDevices {
         if let tuning, earlier == nil, tuning.request == nil { sendTuning(tuning.id) }
         let change = Tuning(channel: next, rooms: rooms.union(earlier?.rooms ?? []), source: earlier?.source ?? source.id, session: session)
         tuning = change
+        // The picker goes on with that screen. Any other room can have gone to
+        // something else by the time it is done.
+        if selectedTuning != nil, let snapshot, let source = snapshot.devices.first(where: { $0.id == change.source }) {
+            selection = snapshot.selection(for: source)
+        }
         tuningStep?.cancel()
         tuningStep = Task {
             try? await Task.sleep(for: Self.tuningSettle)
