@@ -22,6 +22,8 @@ struct PreparedPlaybackV3: Equatable {
     /// it named none. The server may answer a request that named `direct`
     /// with a regular plan, so this is not the plan's own transport.
     var requestedTransport: PlaybackMediaTransport? = nil
+    /// The estimate on the successful start attempt, for its plan summary.
+    var startEstimateKbps: Int? = nil
     /// An AirPlay receiver fetches the media from the server itself, on a URL
     /// the server signed for this session.
     var isForReceiver = false

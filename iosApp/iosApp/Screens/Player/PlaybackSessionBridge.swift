@@ -641,8 +641,9 @@ actor PlaybackSessionBridge {
         let plan: PlaybackV3Plan
         let route: PlaybackPlanRoute?
         let rawPlan: Data?
-        /// The transport the start named.
+        /// The transport and estimate the start actually sent.
         let requestedTransport: PlaybackMediaTransport?
+        let startEstimateKbps: Int?
         /// See ``PreparedPlaybackV3/directPlanNotRunnable``.
         let directPlanNotRunnable: Bool
         let sessionId: String
@@ -806,7 +807,7 @@ actor PlaybackSessionBridge {
         try Task.checkCancellation()
     }
 
-    /// Sends a prepared start (``PlaybackV2SessionAuthority/prepareStart(_:transport:advice:)``)
+    /// Sends a prepared start (``PlaybackV2SessionAuthority/prepareStart(_:transport:probe:advice:)``)
     /// shielded from cancellation, and retires what it allocated if the caller
     /// has walked away.
     func allocateStart(_ request: PlaybackV3StartRequest, authority: PlaybackV2SessionAuthority, remote: Bool,
@@ -1146,8 +1147,8 @@ actor PlaybackSessionBridge {
         preferredQualityOverride: String? = nil,
         networkTier: PlaybackNetworkTier = .unmetered,
         bufferingQualityMode: BufferingQualityMode,
-        // A fresh bandwidth probe result, sent with source `probe`.
-        probeEstimateKbps: Int? = nil,
+        // A Watch Party on an Automatic device stays on the saved address.
+        allowsLocalRoute: Bool,
         // `clear` that a displaced Restore quality left for this start.
         learnedLimit: String? = nil,
         // `false` for a Watch Party room: its exact source and position.
@@ -1319,7 +1320,7 @@ actor PlaybackSessionBridge {
             subtitleTrackIndex: subtitleIntent.ffmpegStreamIndex,
             subtitleCombinedIndex: subtitleIntent.combinedIndex,
             bufferingQualityMode: bufferingQualityMode,
-            probeEstimateKbps: probeEstimateKbps,
+            allowsLocalRoute: allowsLocalRoute,
             learnedLimit: learnedLimit,
             allowAlternateVersions: start.keepsVersion ? false : allowAlternateVersions,
             watchPartyPreparation: watchPartyPreparation,
@@ -1493,7 +1494,7 @@ actor PlaybackSessionBridge {
         subtitleTrackIndex: Int?,
         subtitleCombinedIndex: Int? = nil,
         bufferingQualityMode: BufferingQualityMode,
-        probeEstimateKbps: Int? = nil,
+        allowsLocalRoute: Bool,
         learnedLimit: String? = nil,
         allowAlternateVersions: Bool? = nil,
         watchPartyPreparation: WatchPartyPreparation? = nil,
@@ -1525,7 +1526,7 @@ actor PlaybackSessionBridge {
                 audioTrackIndex: audioTrackIndex,
                 subtitleCombinedIndex: resolvedSubtitleCombinedIndex,
                 bufferingQualityMode: bufferingQualityMode,
-                probeEstimateKbps: probeEstimateKbps,
+                allowsLocalRoute: allowsLocalRoute,
                 learnedLimit: learnedLimit,
                 allowAlternateVersions: allowAlternateVersions,
                 watchPartyPreparation: watchPartyPreparation,
@@ -1698,7 +1699,7 @@ actor PlaybackSessionBridge {
         audioTrackIndex: Int?,
         subtitleCombinedIndex: Int?,
         bufferingQualityMode: BufferingQualityMode,
-        probeEstimateKbps: Int?,
+        allowsLocalRoute: Bool,
         learnedLimit: String?,
         allowAlternateVersions: Bool?,
         watchPartyPreparation: WatchPartyPreparation?,
@@ -1732,9 +1733,6 @@ actor PlaybackSessionBridge {
             }
             let playbackAttemptId = remoteStart?.attemptId ?? "apple:\(UUID().uuidString.lowercased())"
             // Opts into buffering quality only where the server advertises it.
-            // A fresh probe result goes out as the estimate, with source
-            // `probe` where the server takes sources; in `never` the start
-            // carries learned_limit "ignore".
             let buffering = PlaybackV3BufferingQualityRequest(
                 baseFeatures: ApplePlaybackV3Capabilities.startFeatures(
                     authorizedMediaOrigins: capability.authorizedMediaOrigins,
@@ -1744,8 +1742,6 @@ actor PlaybackSessionBridge {
                 ),
                 serverAdvertisesFeature: capability.bufferingQuality,
                 mode: bufferingQualityMode,
-                bandwidthEstimateKbps: probeEstimateKbps,
-                bandwidthEstimateSource: PlaybackProtocolV3.BandwidthEstimateSource.probe,
                 learnedLimit: learnedLimit
             )
             let now = Date()
@@ -1797,7 +1793,12 @@ actor PlaybackSessionBridge {
             // below sees the final outcome, not the ambiguous one.
             // The transport is read outside the shield: a caller that walks
             // away ends the wait for it, and nothing has been sent yet.
-            let outgoing = try await authority.prepareStart(request, transport: mediaTransport)
+            let outgoing = try await authority.prepareStart(request, transport: mediaTransport, probe: { serverId in
+                // An AirPlay receiver fetches its own media over a different connection.
+                guard !forReceiver else { return nil }
+                return BandwidthProbeScheduler.shared.freshEstimateKbps(
+                    forServer: serverId, overLocalRoute: allowsLocalRoute && LocalRoute.active?.serverID == serverId)
+            })
             let started = try await allocateStart(outgoing, authority: authority, remote: remoteStart != nil)
             return (capability, playbackAttemptId, authority, started)
         }
@@ -1928,6 +1929,7 @@ actor PlaybackSessionBridge {
                 route: route,
                 rawPlan: response.rawPlaybackPlan,
                 requestedTransport: started.request.mediaTransport.flatMap(PlaybackMediaTransport.init(rawValue:)),
+                startEstimateKbps: started.request.bandwidthEstimateKbps,
                 directPlanNotRunnable: directPlanNotRunnable,
                 sessionId: resolvedSessionId,
                 selectedVersion: effectiveVersion,
@@ -1981,6 +1983,7 @@ actor PlaybackSessionBridge {
             route: staged.route,
             directPlanNotRunnable: staged.directPlanNotRunnable,
             requestedTransport: staged.requestedTransport,
+            startEstimateKbps: staged.startEstimateKbps,
             isForReceiver: staged.snapshot.isForReceiver,
             carriesReceiverSubtitles: staged.snapshot.carriesReceiverSubtitles
         )

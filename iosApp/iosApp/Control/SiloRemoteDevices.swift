@@ -1729,7 +1729,7 @@ final class SiloRemoteDevices {
             if let cue {
                 start.paused = true
                 start.aim = SiloRemoteAim(line: cue.line + clock.offset, setup: Self.setupTime,
-                                          speed: BandwidthProbeScheduler.shared.freshEstimateKbps().map(Double.init))
+                                          speed: BandwidthProbeScheduler.shared.currentSpeedKbps().map(Double.init))
             }
             accepted = nil
             yielded?.restoring = true

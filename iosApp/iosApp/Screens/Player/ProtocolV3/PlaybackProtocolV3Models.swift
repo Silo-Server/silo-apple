@@ -372,9 +372,8 @@ extension PlaybackV3StartRequest {
     ///
     /// A Direct attempt never gets a proxy origin, so
     /// `authorized_media_origins_v1` rides only on a start that is not
-    /// Direct. The estimate a start carries is the stored reading of the
-    /// regular path (the speed test, or a playback sample), which says
-    /// nothing about the direct one, so a Direct start sends none.
+    /// Direct. A regular path's speed test says nothing about the direct
+    /// path, so a Direct start sends no estimate.
     func applying(_ advice: PlaybackTransportAdvice) -> PlaybackV3StartRequest {
         var request = self
         request.mediaTransport = advice.mediaTransport?.rawValue

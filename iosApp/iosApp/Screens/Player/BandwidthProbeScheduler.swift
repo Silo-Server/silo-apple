@@ -348,8 +348,8 @@ struct BandwidthProbeSession: Equatable, Sendable {
 ///   the connection changes: another network, metering, or the local route
 ///   to this server coming or going. A check reads the server's speed-test
 ///   settings and its stored readings at once, so a playback start in the
-///   first seconds sends one. A failed read changes nothing held and runs no
-///   test. Only the test waits: ``startDelay`` later, if automatic tests are
+///   first seconds can use a current probe. A failed read keeps prior
+///   readings and runs no test. After ``startDelay``, if automatic tests are
 ///   on and no current reading proves the link, a look reads again and runs
 ///   a quick test.
 /// - **Both paths**: where the account has a direct path and nothing compared
@@ -531,22 +531,34 @@ final class BandwidthProbeScheduler {
 
     // MARK: - Playback
 
-    /// The highest current reading's kbps that a playback start on
-    /// `serverId` may send as its estimate: the active session's, taken over
-    /// the route the start's media takes (`overLocalRoute`) on the network in
-    /// use now. Nil when there is none, for another server, or on a metered
-    /// network.
+    /// A start needs a current probe for its server, network and media route.
+    /// Playback can raise that estimate, but by itself may only show how
+    /// fast the previous title needed to load.
     func freshEstimateKbps(forServer serverId: String?, overLocalRoute: Bool) -> Int? {
-        guard network.isConnected, !network.isMetered, let serverId, serverId == session?.serverId,
-              readingsKey == ReadingsKey(serverId: serverId, connection: connection(local: overLocalRoute))
-        else { return nil }
-        return currentReadings.map(\.kbps).max()
+        guard readingsApply(toServer: serverId, overLocalRoute: overLocalRoute) else { return nil }
+        let now = clock.now
+        guard let probe = current(probeReading, at: now) else { return nil }
+        guard let sample = current(playbackSample, at: now) else { return probe.kbps }
+        return max(probe.kbps, sample.kbps)
     }
 
     /// ``freshEstimateKbps(forServer:overLocalRoute:)`` for the active
     /// session over the route requests take now.
     func freshEstimateKbps() -> Int? {
         freshEstimateKbps(forServer: session?.serverId, overLocalRoute: routeIsLocal)
+    }
+
+    /// The highest current reading over the route requests take now, a
+    /// playback sample alone included. It times how long a film's first
+    /// seconds take to load, and never goes out as a start's estimate.
+    func currentSpeedKbps() -> Int? {
+        guard readingsApply(toServer: session?.serverId, overLocalRoute: routeIsLocal) else { return nil }
+        return currentReadings.map(\.kbps).max()
+    }
+
+    private func readingsApply(toServer serverId: String?, overLocalRoute: Bool) -> Bool {
+        guard network.isConnected, !network.isMetered, let serverId, serverId == session?.serverId else { return false }
+        return readingsKey == ReadingsKey(serverId: serverId, connection: connection(local: overLocalRoute))
     }
 
     /// Playback is starting: stops a running test and holds off new ones
@@ -626,7 +638,7 @@ final class BandwidthProbeScheduler {
     }
 
     /// A plan's summary reported `headroomKbps` after `cleanPlayedMs` of
-    /// clean playback. A settled probe it outgrew is replaced with the
+    /// clean playback. A current settled probe it outgrew is replaced with the
     /// headroom as a lower bound measured now, as the server replaces its
     /// copy when the summary reaches it, so the next start sends no stale
     /// slow estimate. Outgrown means measured before the clean window began,
@@ -642,11 +654,11 @@ final class BandwidthProbeScheduler {
                   scope.connectionRevision == connectionRevision,
                   scope.connection == currentConnection else { return }
         }
+        let now = clock.now
         guard cleanPlayedMs >= UpstreamReadMeter.minHeadroomCleanPlayedMs,
               (BufferingQualityController.minEstimateKbps...1_000_000).contains(headroomKbps),
-              let probe = probeReading,
+              let probe = current(probeReading, at: now),
               !probe.lowerBound else { return }
-        let now = clock.now
         guard probe.measuredAt <= now.addingTimeInterval(-TimeInterval(cleanPlayedMs) / 1000) else { return }
         if let target = lastTarget?.targetKbps, probe.kbps >= target { return }
         guard headroomKbps >= (probe.kbps * 5 + 3) / 4 else { return }
@@ -794,15 +806,16 @@ final class BandwidthProbeScheduler {
         checkRead = nil
     }
 
-    /// The readings that are still current. None is until the server's
-    /// lifetime is known.
+    /// A reading dated ahead of the device by the server's clock is as
+    /// fresh as one taken now.
+    private func current(_ reading: BandwidthReading?, at now: Date) -> BandwidthReading? {
+        guard let reading, let maxAge = lastTarget?.maxAge else { return nil }
+        return max(0, now.timeIntervalSince(reading.measuredAt)) < maxAge ? reading : nil
+    }
+
     private var currentReadings: [BandwidthReading] {
-        guard let maxAge = lastTarget?.maxAge else { return [] }
-        return [probeReading, playbackSample].compactMap { $0 }.filter {
-            // The server dates its readings by its own clock; one ahead of
-            // the device's is as fresh as now.
-            max(0, clock.now.timeIntervalSince($0.measuredAt)) < maxAge
-        }
+        let now = clock.now
+        return [probeReading, playbackSample].compactMap { current($0, at: now) }
     }
 
     /// A current settled reading proves the link; a current lower bound only
@@ -885,8 +898,8 @@ final class BandwidthProbeScheduler {
         run.task?.cancel()
     }
 
-    /// Reads the server's settings and readings now, so a start in the first
-    /// seconds sends one, and looks once the first screen has settled.
+    /// Reads the server's settings and readings now for early starts, then
+    /// looks once the first screen has settled.
     private func check() {
         guard let session, isActive else {
             Self.logger.notice("check skipped: \(self.session == nil ? "no server" : "not visible", privacy: .public)")
