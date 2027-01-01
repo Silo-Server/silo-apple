@@ -659,7 +659,9 @@ final class CompanionPairingCoordinator {
                                               userCode: comparison.request.userCode, nearby: nearby)
                     } catch APIv2Error.problem(let problem) where nearby && problem.refusesUnknownField("body.nearby") {
                         // An older node of a server being updated. It
-                        // approved nothing.
+                        // approved nothing. Repeated only while the TV still
+                        // waits for this request, and without the member from
+                        // here on.
                         nearby = false
                         nearbyReads[server.id] = Task { false }
                         guard !owner.isGone else { throw SecondFactorError.superseded }

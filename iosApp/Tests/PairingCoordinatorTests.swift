@@ -139,10 +139,13 @@ private final class FakePairingAPI: PairingDeviceAuthorizing, @unchecked Sendabl
     private(set) var approveAttempts = 0
     /// Per-approval outcomes, in order; `approveError` after.
     var approveErrors: [Error?] = []
+    /// Parks each approval's answer until opened.
+    var approveGate: StubURLProtocol.Gate?
 
     func approve(serverURL: String, bearer: String, userCode: String, nearby: Bool) async throws {
         approveAttempts += 1
         nearbyClaims.append(nearby)
+        if let approveGate { await approveGate.wait() }
         if !approveErrors.isEmpty, let error = approveErrors.removeFirst() { throw error }
         if let approveError { throw approveError }
         approvedCodes.append(userCode)
@@ -592,7 +595,9 @@ final class CompanionPairingCoordinatorTests: XCTestCase {
         let gate = StubURLProtocol.Gate()
         api.capabilityGate = gate
         let coordinator = makeCoordinator(channel: channel, api: api, servers: [home])
+        let started = ContinuousClock.now
         await compareAndApprove(channel, coordinator)
+        XCTAssertLessThan(started.duration(to: .now), .seconds(10), "far from a request's own timeout")
         XCTAssertEqual(api.nearbyClaims, [false])
         XCTAssertEqual(api.approvedCodes, ["USER-1"])
         await gate.open()
@@ -647,6 +652,43 @@ final class CompanionPairingCoordinatorTests: XCTestCase {
             XCTAssertEqual(api.nearbyClaims, claims)
             XCTAssertEqual(api.verified.count, codes)
             XCTAssertEqual(api.approvedCodes, claims.count > 1 ? ["USER-1"] : [])
+            await coordinator.cancel()
+        }
+    }
+
+    /// The refusal comes after the TV gave up, its connection broke, the person
+    /// cancelled or the TV asked anew: the approval is not repeated.
+    func testALateRefusalOfTheMemberIsNotRepeated() async {
+        for ending in ["cancel", "drop", "person", "newer request"] {
+            let home = entry("a", name: "Home")
+            let channel = FakePairingChannel()
+            let api = FakePairingAPI()
+            api.nearbyApproval[home.url] = true
+            api.approveErrors = [APIv2Error.problem(APIv2Problem(type: "problems/validation_failed", title: "t", status: 422,
+                detail: "", instance: nil,
+                errors: [APIv2ProblemError(location: "body.nearby", code: "unknown_field", detail: "")]))]
+            let gate = StubURLProtocol.Gate()
+            api.approveGate = gate
+            let coordinator = makeCoordinator(channel: channel, api: api, servers: [home])
+            let approving = Task { await compareAndApprove(channel, coordinator) }
+            await expectEventually("the approval is sent") { api.approveAttempts == 1 }
+            switch ending {
+            case "cancel": channel.deliver(.cancel(reason: "user_cancelled"))
+            case "drop": channel.dropConnection()
+            case "person": await coordinator.cancel()
+            default: channel.deliver(.deviceStarted(serverURL: home.url, userCode: "USER-2", matchCode: "ABCD"))
+            }
+            await expectEventually("the phone hears it") {
+                switch (ending, coordinator.state) {
+                case ("person", _), ("cancel", .error), ("drop", .error): true
+                case ("newer request", .confirmMatch(_, _, _, _, let code, _, _)): code == "USER-2"
+                default: false
+                }
+            }
+            await gate.open()
+            await approving.value
+            XCTAssertEqual(api.approveAttempts, 1, ending)
+            XCTAssertEqual(api.approvedCodes, [], ending)
             await coordinator.cancel()
         }
     }
