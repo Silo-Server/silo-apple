@@ -7,6 +7,20 @@ import XCTest
 
 #if os(iOS)
 final class NowPlayingHandoffTests: XCTestCase {
+    /// Play still ends a pause of what cannot be paused.
+    @MainActor
+    func testPauseIsOnlyOfferedForWhatCanBePaused() {
+        let remote = NowPlayingController(), commands = MPRemoteCommandCenter.shared()
+        defer { remote.detach() }
+        for (canPause, isPaused) in [(true, false), (true, true), (false, true), (false, false)] {
+            remote.attach(handlers: NowPlayingController.Handlers(
+                play: {}, pause: {}, canPause: { canPause }, isPaused: { isPaused }, currentTime: { 0 }, seek: { _ in }
+            ))
+            XCTAssertEqual(commands.pauseCommand.isEnabled, canPause)
+            XCTAssertEqual(commands.togglePlayPauseCommand.isEnabled, canPause || isPaused)
+        }
+    }
+
     @MainActor
     func testEndingRemoteSessionRestoresCurrentLocalMetadataAndCommands() async {
         let local = NowPlayingController()

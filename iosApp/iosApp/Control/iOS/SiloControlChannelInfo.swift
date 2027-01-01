@@ -7,19 +7,14 @@ import Foundation
 @MainActor
 @Observable
 final class SiloControlChannelInfo {
-    /// Whose answer it is: two profiles do not see the same.
-    private struct Viewer: Equatable {
-        let server: String?
-        let profile: String?
-    }
-
-    private var answer: (item: LiveTVOnNowItem, viewer: Viewer)?
+    /// With whose answer it is: two profiles do not see the same.
+    private var answer: (item: LiveTVOnNowItem, viewer: AccountScope?)?
     /// Gone at once when another profile takes over here.
     var item: LiveTVOnNowItem? { answer.flatMap { $0.viewer == viewer() ? $0.item : nil } }
-    @ObservationIgnored private var followed: (id: String, viewer: Viewer)?
+    @ObservationIgnored private var followed: (id: String, viewer: AccountScope?)?
     @ObservationIgnored private var reading: Task<Void, Never>?
     @ObservationIgnored private let read: @MainActor (_ channelID: String) async throws -> LiveTVOnNowPage
-    @ObservationIgnored private let viewer: @MainActor () -> Viewer
+    @ObservationIgnored private let viewer: @MainActor () -> AccountScope?
 
     /// A logo's address lasts only a while.
     private static let longestWait: TimeInterval = 10 * 60
@@ -27,11 +22,13 @@ final class SiloControlChannelInfo {
 
     init(read: @escaping @MainActor (_ channelID: String) async throws -> LiveTVOnNowPage = {
         try await SiloAPI.shared.apiV2Client.liveTVOnNowPage(LiveTVOnNowQuery(limit: 1, channelId: $0, backdropWidth: 640))
-    }, scope: @escaping @MainActor () -> (server: String?, profile: String?) = {
-        (ServerRegistry.shared.activeServerId, ServerRegistry.shared.activeProfileId)
+    }, viewer: @escaping @MainActor () -> AccountScope? = {
+        // The scope itself is not observed, and these change with it.
+        _ = (ServerRegistry.shared.activeServerId, ServerRegistry.shared.activeProfileId)
+        return .current
     }) {
         self.read = read
-        viewer = { Viewer(server: scope().server, profile: scope().profile) }
+        self.viewer = viewer
     }
 
     /// Nil where the program has none, and for a program with no listing.
@@ -68,7 +65,7 @@ final class SiloControlChannelInfo {
     }
 
     /// Returns how long the answer is good for. Nil ends it.
-    private func load(_ id: String, for viewer: Viewer) async -> TimeInterval? {
+    private func load(_ id: String, for viewer: AccountScope?) async -> TimeInterval? {
         do {
             let page = try await read(id)
             // Who asked is no longer here. The next state follows it anew.

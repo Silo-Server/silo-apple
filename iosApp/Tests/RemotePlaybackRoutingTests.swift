@@ -168,8 +168,9 @@ final class RemotePlaybackRoutingTests: XCTestCase {
         var isEngaged = true, isOnChannel = false, takes = true, support: Bool? = true, left = 0
         var sent: [(id: String, consent: SiloControlReplaceConsent?)] = []
         router.remoteChannels = .init(
-            isEngaged: { isEngaged }, isSupported: { support }, isOnChannel: { isOnChannel },
-            play: { channel, consent in
+            isEngaged: { isEngaged }, pick: SiloControlClient().pickForEngagedTV, isSupported: { _ in support },
+            isOnChannel: { isOnChannel },
+            play: { channel, consent, _ in
                 guard takes else { return false }
                 sent.append((channel.id, consent))
                 return true

@@ -126,7 +126,7 @@ struct ContentView: View {
         .environment(audioStore)
         #if os(iOS)
         .environment(siloControl)
-        .modifier(RemotePlaybackRoutingModifier(router: router, siloControl: siloControl))
+        .modifier(RemotePlaybackRoutingModifier(router: router, siloControl: siloControl, audioStore: audioStore))
         .modifier(MetadataCurationHost(router: router, inDetail: false))
         .onReceive(NotificationCenter.default.publisher(for: .metadataItemDidChange)) { note in
             if let event = note.object as? MetadataItemChangeEvent { router.applyMetadataChange(event) }

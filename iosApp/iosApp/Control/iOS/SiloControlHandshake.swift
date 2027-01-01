@@ -117,8 +117,9 @@ final class SiloControlHandshake {
         changes.notify()
     }
 
-    /// The TV's hello is here, and with it what the TV can do.
-    var hasHello: Bool { receivedHello }
+    /// The TV's hello is here, and with it what the TV can do. Once the
+    /// connection is gone it says nothing about the next one.
+    var hasHello: Bool { receivedHello && !isClosed }
 
     /// Whether the TV's hello listed `feature`. False until the hello arrives.
     func tvSupports(_ feature: String) -> Bool {

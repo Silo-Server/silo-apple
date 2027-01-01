@@ -48,6 +48,8 @@ enum SiloControlPlay: Equatable {
 /// waiting for the user to agree to replace it.
 struct SiloControlPendingReplace: Equatable {
     let play: SiloControlPlay
+    /// Who asked for it.
+    let scope: AccountScope?
     let nowPlaying: SiloControlNowPlayingSummary?
     /// Nil when the phone no longer knows which TV it is talking to.
     let tvName: String?
@@ -270,6 +272,9 @@ struct SiloControlPendingLaunch: Equatable, Sendable {
     let replacingContentId: String?
     var replacingSessionId: String?
     var phase: Phase
+    /// The one before it went out. What the TV says before this one does is
+    /// about that.
+    var followsSentLaunch = false
     /// True once the TV has emitted a loading state for the incoming title,
     /// distinguishing a same-title reload from stale pre-launch ticks.
     var hasSeenTargetLoading: Bool = false

@@ -3,23 +3,32 @@ import XCTest
 @testable import Silo
 
 final class SiloControlTests: XCTestCase {
-    /// The channel can be one that the next profile does not see.
+    /// The channel can be one that the next profile does not see. Two accounts
+    /// on one server can have the same profile ID.
     @MainActor func testWhatIsKnownOfAChannelGoesWithItsProfile() async throws {
-        var profile = "ada", asked: [String] = []
+        for next in [AccountScope(serverId: "server", localAccountId: "one", profileId: "pip"),
+                     AccountScope(serverId: "server", localAccountId: "two", profileId: "ada")] {
+            try await checkWhatIsKnownOfAChannel(goesWhen: next)
+        }
+    }
+
+    @MainActor private func checkWhatIsKnownOfAChannel(goesWhen next: AccountScope) async throws {
+        let first = AccountScope(serverId: "server", localAccountId: "one", profileId: "ada")
+        var viewer = first, asked: [AccountScope] = []
         let info = SiloControlChannelInfo(read: { id in
-            asked.append("\(profile) \(id)")
-            guard profile == "ada" else { throw LiveTVFixtures.problem("not_found", status: 404) }
+            asked.append(viewer)
+            guard viewer == first else { throw LiveTVFixtures.problem("not_found", status: 404) }
             return LiveTVOnNowPage(items: [LiveTVOnNowItem(channel: LiveTVChannel(id: id, name: "News"))],
                                    lineupRevision: "1", serverTime: Date(), timezone: "UTC")
-        }, scope: { ("server", profile) })
+        }, viewer: { viewer })
         info.follow("ch-5")
         for _ in 0..<200 where info.item == nil { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(info.item?.id, "ch-5")
-        profile = "pip"
+        viewer = next
         XCTAssertNil(info.item, "gone at once")
         info.follow("ch-5")
         for _ in 0..<200 where asked.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertEqual(asked, ["ada ch-5", "pip ch-5"])
+        XCTAssertEqual(asked, [first, next])
         XCTAssertNil(info.item)
     }
 
@@ -344,6 +353,7 @@ final class SiloControlPhoneMultiControllerTests: XCTestCase {
     func testReplacePromptNamesWhoIsWatchingWhat() {
         let pending = SiloControlPendingReplace(
             play: .title(Self.request),
+            scope: nil,
             nowPlaying: SiloControlNowPlayingSummary(
                 contentId: "e1", title: "Pilot", subtitle: "Severance · S1E1",
                 profileName: "Alex", controllerName: nil
@@ -356,7 +366,7 @@ final class SiloControlPhoneMultiControllerTests: XCTestCase {
 
     func testReplacePromptFallsBackToTheTVsWording() {
         let pending = SiloControlPendingReplace(
-            play: .title(Self.request), nowPlaying: nil, tvName: "Living Room",
+            play: .title(Self.request), scope: nil, nowPlaying: nil, tvName: "Living Room",
             fallbackMessage: "Someone is watching a title on this TV."
         )
         XCTAssertEqual(pending.message, "Someone is watching a title on this TV.")
