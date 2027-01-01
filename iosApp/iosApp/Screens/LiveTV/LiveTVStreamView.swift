@@ -96,6 +96,11 @@ struct LiveTVStreamPresentation: ViewModifier {
                 LiveTVStreamView(store: store)
                     .onAppear { stream.coverAppeared() }
             }
+            // While a cover rises, tvOS drops every press of the remote. Back
+            // has to end a phone's launch at any moment.
+            .transaction(value: stream.expanded && !waits) {
+                if stream.viewing?.requestID != nil { $0.disablesAnimations = true }
+            }
             .onChange(of: LiveTVFeatureStore.shared.supportsLive) { _, enabled in
                 if !enabled && stream.channel?.isLive == true { stream.reset() }
             }
@@ -318,7 +323,7 @@ struct LiveTVStreamView: View {
                     select: select
                 ))
                 .onExitCommand {
-                    TVControlReceiver.shared.cancelHandoff()
+                    if TVControlReceiver.shared.cancelStart() { return }
                     if drawer { drawer = false } else { stream.stop() }
                 }
             } else {
@@ -507,7 +512,7 @@ struct LiveTVStreamView: View {
 
     /// Back closes one layer the viewer opened at a time, as in the library player.
     private func back() {
-        TVControlReceiver.shared.cancelHandoff()
+        if TVControlReceiver.shared.cancelStart() { return }
         scrubber.settle()
         if drawer {
             drawer = false
