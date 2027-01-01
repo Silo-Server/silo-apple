@@ -39,6 +39,14 @@ enum SiloControlHandoffError: LocalizedError, Equatable {
     }
 }
 
+extension SiloControlHandoffCancel {
+    /// What the TV says of it, or that it was cancelled.
+    var displayMessage: String {
+        let provided = message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return provided.isEmpty ? AppLanguage.string(.castRemoteErrorSetupCancelled) : provided
+    }
+}
+
 /// What the phone waits for from the TV on one SiloControl connection: the
 /// TV's hello, which fixes the protocol version, and the TV's replies to a
 /// profile handoff offer.
@@ -161,8 +169,7 @@ final class SiloControlHandshake {
     private func throwIfCancelled(_ requestId: String) throws {
         guard handoffRequestId == requestId else { throw CancellationError() }
         guard let cancellation, cancellation.requestId == requestId else { return }
-        let provided = cancellation.message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let message = provided.isEmpty ? AppLanguage.string(.castRemoteErrorSetupCancelled) : provided
+        let message = cancellation.displayMessage
         if cancellation.reason == SiloControlHandoffCancelReason.replaceConfirmationRequired {
             throw SiloControlHandoffError.replaceConfirmationRequired(cancellation.nowPlaying, message: message)
         }

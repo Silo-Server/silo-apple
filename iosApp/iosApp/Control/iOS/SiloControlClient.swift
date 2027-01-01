@@ -103,6 +103,8 @@ final class SiloControlClient {
     @ObservationIgnored var playsSomethingHere: () -> Bool = { false }
     /// Until the TV has answered for the channel it stopped for.
     private var stoppedHere: (SiloControlStoppedChannel, for: LiveTVChannel)?
+    /// The TV took back its readiness for this launch, which is not out yet.
+    private var calledOff: SiloControlHandoffCancel?
     var errorMessage: String?
     var isShowingRemoteControl = false
     /// A launch waiting for the user to agree to replace another profile's
@@ -858,7 +860,7 @@ final class SiloControlClient {
                 throw SiloControlHandoffError.invalidResponse
             }
             adoptEffectiveTarget(server: activeServer)
-            if case .launchChannel(let request) = message, let channel = play.channel {
+            if let channel = play.channel {
                 // The TV is ready for it. Nothing before this says so, and a
                 // channel that plays here goes on until then.
                 let choices = viewerChoices
@@ -871,6 +873,11 @@ final class SiloControlClient {
                     return
                 }
                 try ensureActiveIdentity(scope, serverId: activeServer.id, profileId: profileId)
+            }
+            if let calledOff, calledOff.requestId == pendingLaunch?.offerRequestId {
+                throw SiloControlHandoffError.cancelled(calledOff.displayMessage)
+            }
+            if case .launchChannel(let request) = message {
                 unansweredChannel = UnansweredChannel(requestId: request.requestId, offerId: pendingLaunch?.offerRequestId)
             }
             // Mark `.starting` before sending so an immediate state reply from
@@ -900,6 +907,7 @@ final class SiloControlClient {
             guard self.connectionId == connectionId, pendingLaunch?.id == launchId else { return }
             isConnecting = false
             clearPendingLaunch(matching: launchId)
+            giveBackChannel()
             errorMessage = message
             errorUntil = .now + .seconds(3)
         } catch {
@@ -1672,12 +1680,14 @@ final class SiloControlClient {
             handshake.receive(message)
         case .handoffCancel(let cancel):
             handshake.receive(message)
-            // Someone at the TV went back before the channel came up.
+            // Someone at the TV went back before the title or channel came up.
             if unansweredChannel?.offerId == cancel.requestId { unansweredChannel = nil }
-            if let pending = pendingLaunch, pending.channelRequestId != nil, pending.offerRequestId == cancel.requestId,
-               pending.phase == .starting {
+            guard let pending = pendingLaunch, pending.offerRequestId == cancel.requestId else { return }
+            if pending.phase == .starting {
                 clearPendingLaunch()
                 giveBackChannel()
+            } else {
+                calledOff = cancel
             }
         case .commandReceipt(let receipt):
             guard handshake.tvSupports(SiloControlFeature.commandReceipt),
