@@ -267,6 +267,77 @@ final class BufferingSignalMapperTests: XCTestCase {
         XCTAssertNil(counter.advance([:]))
     }
 
+    /// Once the buffer is full, the reader fetches a segment and waits, for
+    /// the rest of the film. Those ticks would pull the rate down the longer it
+    /// plays, whether they come every few seconds or, on a film of a high
+    /// bitrate, without a tick between them that saw nothing. What they say
+    /// about the link before a seek is no evidence after it either.
+    func testAFullBufferLeavesTheMeasuredRateAlone() {
+        for secondsApart in [4, 1] {
+            var (meter, total) = Self.meterWithAFullBuffer(untilSecond: 125, secondsApart: secondsApart)
+            XCTAssertEqual(meter.throughputKbps, 80_000, "a burst every \(secondsApart) s")
+            XCTAssertEqual(meter.headroomKbps(cleanPlayedMs: 120_000), 80_000, "a burst every \(secondsApart) s")
+            XCTAssertFalse(meter.isSilent(atMs: 125_000))
+
+            // A seek empties the buffer. The tick it began in still waited,
+            // and two seconds after it are no evidence yet.
+            for second in 126...128 {
+                total += 5_000_000
+                meter.note(totalBytes: total, atMs: second * 1_000, networkKey: "wifi")
+                XCTAssertNil(meter.planArrivalKbps, "second \(second)")
+                XCTAssertNil(meter.linkThroughputKbps, "second \(second)")
+                XCTAssertNil(meter.arrivalLowerBoundKbps, "second \(second)")
+            }
+            total += 5_000_000
+            meter.note(totalBytes: total, atMs: 129_000, networkKey: "wifi")
+            XCTAssertEqual(meter.planArrivalKbps, 40_000)
+            XCTAssertEqual(meter.linkThroughputKbps, 40_000)
+            XCTAssertEqual(meter.arrivalLowerBoundKbps, 40_000)
+            XCTAssertEqual(meter.throughputKbps, 62_857, "55 MB over 7 s")
+
+            meter.planAdopted(networkKey: "wifi")
+            XCTAssertNil(meter.arrivalLowerBoundKbps, "a new plan's books")
+            meter.note(totalBytes: total + 1_000_000, atMs: 130_000, networkKey: "wifi")
+            XCTAssertEqual(meter.planArrivalKbps, 8_000, "one second is enough before a buffer was full")
+        }
+    }
+
+    func testFullBufferTicksCannotEstablishOrRaiseHeadroom() {
+        for bytesPerBurst: Int64 in [100_000, 4_000_000] {
+            var (meter, total) = Self.meterWithAFullBuffer(untilSecond: 60, secondsApart: 4)
+            meter.resetRecovery()
+            // Eight transfers seen in 120 seconds, with no segment timing.
+            for second in 61...180 {
+                if second % 15 == 0 { total += bytesPerBurst }
+                meter.note(totalBytes: total, atMs: second * 1_000, networkKey: "wifi", bufferIsFull: true)
+            }
+            XCTAssertNil(meter.headroomKbps(cleanPlayedMs: 120_000))
+            XCTAssertEqual(meter.throughputKbps, 80_000)
+
+            // A seek leaves room again. The full-buffer ticks must not
+            // inflate the slower rate measured while refilling.
+            for second in 181...183 {
+                total += 1_000_000
+                meter.note(totalBytes: total, atMs: second * 1_000, networkKey: "wifi")
+            }
+            XCTAssertNil(meter.headroomKbps(cleanPlayedMs: 119_999))
+            XCTAssertEqual(meter.headroomKbps(cleanPlayedMs: 120_000), 8_000)
+        }
+    }
+
+    /// 80 Mbps for 5 s, then full, with 2 MB fetched at a time.
+    private static func meterWithAFullBuffer(untilSecond end: Int, secondsApart: Int) -> (UpstreamReadMeter, Int64) {
+        var meter = UpstreamReadMeter()
+        var total: Int64 = 0
+        meter.planAdopted(networkKey: "wifi")
+        meter.note(totalBytes: 0, atMs: 0, networkKey: "wifi")
+        for second in 1...end {
+            total += second <= 5 ? 10_000_000 : second % secondsApart == 0 ? 2_000_000 : 0
+            meter.note(totalBytes: total, atMs: second * 1_000, networkKey: "wifi", bufferIsFull: second >= 5)
+        }
+        return (meter, total)
+    }
+
     /// Server HLS: the plan's share of the engine relay's running totals of
     /// media bytes and the time they spent arriving, each segment timed from
     /// its first byte to its last. Segments the server answered in bursts

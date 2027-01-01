@@ -27,6 +27,15 @@ import Foundation
 /// it publishes, so a tick can arrive late and the next one early; each tick
 /// is charged at least the interval before it, so a second's bytes are never
 /// charged to a fraction of one. It holds no clock and performs no I/O.
+///
+/// Once the buffer is full, the reader fetches one segment at a time and waits
+/// in between, for the rest of the film. A film of 30 Mbps or more then leaves
+/// some bytes in every tick and no pause to see. Such ticks say how fast the
+/// film plays, not how fast the link is, and they stay out of
+/// ``throughputKbps``. The evidence of a slow link (``planArrivalKbps``,
+/// ``linkThroughputKbps`` and ``arrivalLowerBoundKbps``) starts over with each
+/// of them: averaged over the plan, the bursts would hide a link that turned
+/// slow later. Where the buffer never fills, it covers the whole plan.
 struct UpstreamReadMeter {
     /// `OUTAGE_NO_DATA_MS`: a wait with no media data for this long is an
     /// outage, counted from the tick that saw the last byte. That tick comes
@@ -35,6 +44,9 @@ struct UpstreamReadMeter {
     static let outageNoDataMs = 4_000
     /// A plan's rate needs at least this much receiving time.
     static let minReceivingMs = 1_000
+    /// Evidence that starts over at a full buffer needs more than that: the
+    /// first seconds after a seek are partly spent opening a request.
+    static let minReceivingAfterFullMs = 3_000
     /// Continuous stall-free playing time required before emitting headroom.
     static let minHeadroomCleanPlayedMs = 120_000
     /// A tick this long after the one before, as after the app was suspended
@@ -44,30 +56,44 @@ struct UpstreamReadMeter {
 
     /// The reader's total, when it was read and the interval before that
     /// (0 for a new reader or after a gap), whether another reader of the
-    /// source may have been receiving, and the device's receive count; nil
-    /// while there is no reader.
-    private var last: (bytes: Int64, atMs: Int, intervalMs: Int, shared: Bool, deviceBytes: Int64?)?
+    /// source may have been receiving, whether the buffer was full, and the
+    /// device's receive count; nil while there is no reader.
+    private var last: (bytes: Int64, atMs: Int, intervalMs: Int, shared: Bool, bufferIsFull: Bool, deviceBytes: Int64?)?
     /// When media data last arrived, or the reader appeared.
     private var lastDataAtMs: Int?
 
+    /// Bytes and the time spent receiving them.
+    private struct Tally {
+        var bytes: Int64 = 0
+        var ms = 0
+
+        mutating func add(_ moreBytes: Int64, over moreMs: Int) {
+            bytes += moreBytes
+            ms += moreMs
+        }
+    }
+
+    /// The evidence of a slow link, since the buffer was last full.
+    private struct Evidence {
+        /// The ticks the reader had the link alone, and all of them.
+        var alone = Tally()
+        var every = Tally()
+        /// The shared ticks the device counted: its received bytes and their
+        /// time, and the counted reader's own bytes over the same ticks.
+        var sharedDevice = Tally()
+        var sharedReaderBytes: Int64 = 0
+        var followsFullBuffer = false
+    }
+
     // The playing plan's books.
-    private var receivedBytes: Int64 = 0
-    private var receivingMs = 0
-    /// The same books for the clean window, which restarts with it
-    /// (``resetRecovery()``).
-    private var cleanReceivedBytes: Int64 = 0
-    private var cleanReceivingMs = 0
+    private var evidence = Evidence()
+    /// The ticks the reader had the link alone and the buffer had room.
+    private var filling = Tally()
+    /// The same ticks within the clean window, restarted by ``resetRecovery()``.
+    private var cleanFilling = Tally()
     /// The window restarted after the last tick, so the next tick's bytes
     /// may have arrived before it: they stay out of the clean books.
     private var cleanRestartedSinceTick = false
-    /// The same books with the ticks another reader may have shared.
-    private var arrivedBytes: Int64 = 0
-    private var arrivingMs = 0
-    /// The shared ticks the device counted: its received bytes, the
-    /// counted reader's own over the same ticks, and their time.
-    private var sharedDeviceBytes: Int64 = 0
-    private var sharedReaderBytes: Int64 = 0
-    private var sharedMs = 0
     private var networkKey: String?
     private var networkChanged = false
 
@@ -76,10 +102,11 @@ struct UpstreamReadMeter {
     /// count toward the plan's rate only when `counts`: the playing plan's
     /// own source, not a replacement loading in its place; and only when
     /// neither this tick nor the one before was `shared`, with another reader
-    /// of the source possibly receiving beside the counted one. Such a tick
-    /// counts toward ``linkThroughputKbps`` with `deviceBytes`, the device's
-    /// running receive count, when it and the tick before have one. True
-    /// when media data arrived.
+    /// of the source possibly receiving beside the counted one, or had
+    /// `bufferIsFull`, with the reader waiting for playback, which also starts
+    /// the evidence over. A shared tick counts toward ``linkThroughputKbps``
+    /// with `deviceBytes`, the device's running receive count, when it and
+    /// the tick before have one. True when media data arrived.
     @discardableResult
     mutating func note(
         totalBytes: Int64?,
@@ -87,59 +114,52 @@ struct UpstreamReadMeter {
         networkKey key: String,
         counts: Bool = true,
         shared: Bool = false,
+        bufferIsFull: Bool = false,
         deviceBytes: Int64? = nil
     ) -> Bool {
         if networkKey != nil, key != networkKey { networkChanged = true }
         let crossesCleanRestart = cleanRestartedSinceTick
         cleanRestartedSinceTick = false
+        if bufferIsFull, counts { evidence = Evidence(followsFullBuffer: true) }
         guard let totalBytes else {
             last = nil
             lastDataAtMs = nil
             return false
         }
         guard let previous = last, totalBytes >= previous.bytes else {
-            last = (totalBytes, now, 0, shared, deviceBytes)
+            last = (totalBytes, now, 0, shared, bufferIsFull, deviceBytes)
             lastDataAtMs = now
             return totalBytes > 0
         }
         let interval = max(0, now - previous.atMs)
         let inTime = interval <= Self.maxTickIntervalMs
-        last = (totalBytes, now, inTime ? interval : 0, shared, deviceBytes)
+        last = (totalBytes, now, inTime ? interval : 0, shared, bufferIsFull, deviceBytes)
         let delta = totalBytes - previous.bytes
         guard delta > 0 else { return false }
         lastDataAtMs = now
-        if counts, inTime {
-            let charged = max(interval, previous.intervalMs)
-            arrivedBytes += delta
-            arrivingMs += charged
-            if !shared, !previous.shared {
-                receivedBytes += delta
-                receivingMs += charged
-                if !crossesCleanRestart {
-                    cleanReceivedBytes += delta
-                    cleanReceivingMs += charged
-                }
-            } else if let deviceBytes, let before = previous.deviceBytes {
-                sharedDeviceBytes += deviceBytes - before
-                sharedReaderBytes += delta
-                sharedMs += charged
-            }
+        guard counts, inTime else { return true }
+
+        let charged = max(interval, previous.intervalMs)
+        guard !bufferIsFull, !previous.bufferIsFull else { return true }
+
+        evidence.every.add(delta, over: charged)
+        if !shared && !previous.shared {
+            evidence.alone.add(delta, over: charged)
+            filling.add(delta, over: charged)
+            if !crossesCleanRestart { cleanFilling.add(delta, over: charged) }
+        } else if let deviceBytes, let before = previous.deviceBytes {
+            evidence.sharedDevice.add(deviceBytes - before, over: charged)
+            evidence.sharedReaderBytes += delta
         }
         return true
     }
 
     /// A plan was adopted: its books start empty on `networkKey`.
     mutating func planAdopted(networkKey key: String) {
-        receivedBytes = 0
-        receivingMs = 0
-        cleanReceivedBytes = 0
-        cleanReceivingMs = 0
+        evidence = Evidence()
+        filling = Tally()
+        cleanFilling = Tally()
         cleanRestartedSinceTick = false
-        arrivedBytes = 0
-        arrivingMs = 0
-        sharedDeviceBytes = 0
-        sharedReaderBytes = 0
-        sharedMs = 0
         networkKey = key
         networkChanged = false
     }
@@ -149,8 +169,7 @@ struct UpstreamReadMeter {
     /// before it counts toward headroom, including the next tick, whose
     /// bytes may have arrived before the restart.
     mutating func resetRecovery() {
-        cleanReceivedBytes = 0
-        cleanReceivingMs = 0
+        cleanFilling = Tally()
         cleanRestartedSinceTick = true
     }
 
@@ -161,47 +180,57 @@ struct UpstreamReadMeter {
         return now - lastDataAtMs >= Self.outageNoDataMs
     }
 
-    /// The plan's `throughput_kbps`: the bytes it received over the time it
-    /// spent receiving, once that reaches `minReceivingMs`. Nil when it has
-    /// not, when the network changed under the plan, or below
-    /// `MIN_ESTIMATE_KBPS`; capped at 1,000,000.
+    /// The plan's `throughput_kbps`: the bytes it received while the buffer
+    /// had room over the time it spent receiving them, once that reaches
+    /// `minReceivingMs`. Nil when it has not, when the network changed under
+    /// the plan, or below `MIN_ESTIMATE_KBPS`; capped at 1,000,000.
     var throughputKbps: Int? {
-        rate(bytes: receivedBytes, overMs: receivingMs)
+        rate(filling)
     }
 
-    /// The clean window's rate as `headroom_kbps`, once `cleanPlayedMs`
-    /// reaches 2 minutes.
+    /// Only use the clean window's rate while the buffer had room. The
+    /// reader reports byte totals, with no segment boundaries or transfer
+    /// times to qualify bursts for the relay's discounted estimate.
     func headroomKbps(cleanPlayedMs: Int) -> Int? {
         guard cleanPlayedMs >= Self.minHeadroomCleanPlayedMs else { return nil }
-        return rate(bytes: cleanReceivedBytes, overMs: cleanReceivingMs)
+        return rate(cleanFilling)
     }
 
-    /// What the link delivered while the plan's media arrived: the counted
-    /// reader's bytes over the ticks it had the link alone, and the device's
-    /// received bytes over those another reader may have shared, so both
-    /// readers count. Other traffic of the device counts too, which can read
-    /// above what the plan can get, never above what the link carried. A
-    /// device count below the counted reader's own bytes is no count, and the
-    /// shared ticks stay out. Nil under the same rules as ``throughputKbps``.
+    /// What the plan's media arrived at over the ticks the reader had the link
+    /// alone, since the buffer was last full. Nil under the same rules as
+    /// ``throughputKbps``, and for the first `minReceivingAfterFullMs` after a
+    /// full buffer.
+    var planArrivalKbps: Int? { evidenceRate(evidence.alone) }
+
+    /// What the link delivered while the plan's media arrived, since the
+    /// buffer was last full: the counted reader's bytes over the ticks it had
+    /// the link alone, and the device's received bytes over those another
+    /// reader may have shared, so both readers count. Other traffic of the
+    /// device counts too, which can read above what the plan can get, never
+    /// above what the link carried. A device count below the counted reader's
+    /// own bytes is no count, and the shared ticks stay out. Nil under the
+    /// same rules as ``planArrivalKbps``.
     var linkThroughputKbps: Int? {
-        let counted = sharedDeviceBytes >= sharedReaderBytes
-        return rate(
-            bytes: receivedBytes + (counted ? sharedDeviceBytes : 0),
-            overMs: receivingMs + (counted ? sharedMs : 0)
-        )
+        var link = evidence.alone
+        if evidence.sharedDevice.bytes >= evidence.sharedReaderBytes {
+            link.add(evidence.sharedDevice.bytes, over: evidence.sharedDevice.ms)
+        }
+        return evidenceRate(link)
     }
 
-    /// The counted reader's rate over every tick that received, those another
-    /// reader may have shared included: a lower bound on what the plan's
-    /// media arrived at, for evidence of a slow link only. Nil under the
-    /// same rules as ``throughputKbps``.
-    var arrivalLowerBoundKbps: Int? {
-        rate(bytes: arrivedBytes, overMs: arrivingMs)
+    /// The counted reader's rate over every tick that received since the
+    /// buffer was last full, those another reader may have shared included: a
+    /// lower bound on what the plan's media arrived at, for evidence of a slow
+    /// link only. Nil under the same rules as ``planArrivalKbps``.
+    var arrivalLowerBoundKbps: Int? { evidenceRate(evidence.every) }
+
+    private func evidenceRate(_ tally: Tally) -> Int? {
+        rate(tally, atLeastMs: evidence.followsFullBuffer ? Self.minReceivingAfterFullMs : Self.minReceivingMs)
     }
 
-    private func rate(bytes: Int64, overMs ms: Int) -> Int? {
-        guard !networkChanged, ms >= Self.minReceivingMs else { return nil }
-        return Self.reportable(kbps: bytes * 8 / Int64(ms))
+    private func rate(_ tally: Tally, atLeastMs minimumMs: Int = minReceivingMs) -> Int? {
+        guard !networkChanged, tally.ms >= minimumMs else { return nil }
+        return Self.reportable(kbps: tally.bytes * 8 / Int64(tally.ms))
     }
 
     /// A measured rate as the API takes it: nil below `MIN_ESTIMATE_KBPS`,

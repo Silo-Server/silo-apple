@@ -599,6 +599,50 @@ final class BufferingQualityControllerTests: XCTestCase {
         }
     }
 
+    /// With Buffer Ahead limited, a film waits on a full buffer most of the
+    /// time, and what it fetches then comes in fast bursts. Averaged over the
+    /// plan they would hide a link that turned slow later, which the server
+    /// could then not learn.
+    func testAStallAfterAFullBufferIsJudgedByWhatArrivedSince() {
+        /// What arrives per second, and over the whole link when an embedded
+        /// subtitle's reader may share it.
+        typealias Phase = (seconds: Int, kbps: Int, linkKbps: Int?)
+        let cases: [(name: String, phases: [Phase], expected: Controller.ReplanRequest)] = [
+            ("a slow link", [(360, 5_000, nil)], Self.autoLowering(7_000, observed: 5_000)),
+            ("a slow link that two readers share", [(360, 2_500, 4_900)], Self.autoLowering(7_000, observed: 4_900)),
+            ("a fast link of which this reader got little", [(360, 2_500, 70_000)], Self.unsourcedLowering(7_000)),
+            ("a fast link", [(360, 50_000, nil)], Self.unsourcedLowering(7_000)),
+            ("two slow seconds after a seek", [(3, 1_000, nil), (5, 0, nil)], Self.unsourcedLowering(7_000)),
+        ]
+        for (name, phases, expected) in cases {
+            var meter = UpstreamReadMeter()
+            var (second, total, device) = (0, Int64(0), Int64(0))
+            func tick(_ kbps: Int, linkKbps: Int? = nil, isFull: Bool = false) {
+                second += 1
+                total += Int64(kbps) * 125
+                device += Int64(linkKbps ?? kbps) * 125
+                meter.note(
+                    totalBytes: total, atMs: second * 1_000, networkKey: "wifi",
+                    shared: linkKbps != nil, bufferIsFull: isFull, deviceBytes: device
+                )
+            }
+            let h = Harness(mode: .always)
+            h.controller.measuredThroughputKbps = { meter.planArrivalKbps }
+            h.controller.linkThroughputKbps = { meter.linkThroughputKbps }
+            h.controller.arrivalLowerBoundKbps = { meter.arrivalLowerBoundKbps }
+            meter.planAdopted(networkKey: "wifi")
+            meter.note(totalBytes: 0, atMs: 0, networkKey: "wifi", deviceBytes: 0)
+            h.startPlaying(Self.plan("p1", delivered: 10_000))
+            for _ in 0..<20 { tick(100_000) }
+            for burst in 0..<600 { tick(burst % 2 == 0 ? 20_000 : 0, isFull: true) }
+            for phase in phases { for _ in 0..<phase.seconds { tick(phase.kbps, linkKbps: phase.linkKbps) } }
+
+            h.at(second * 1_000) { $0.waiting() }
+            h.clock.advance(to: second * 1_000 + 6_000)
+            XCTAssertEqual(h.shown, [.init(second * 1_000 + 6_000, .replan(expected))], name)
+        }
+    }
+
     /// On Auto in `always`, a plan that never became playable within the
     /// player's own deadline, its media measured arriving below its
     /// delivered bitrate, lowers as a long stall would, the lowering's own
