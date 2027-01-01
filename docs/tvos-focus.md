@@ -143,11 +143,15 @@ control should use, then remove the other one.
 ## Menus and Overlays
 
 Anything that opens over a page and takes focus gets its own view controller.
-Two helpers do this, and nothing else should:
+Three helpers do this, and nothing else should:
 
 - `tvCardMenu` is the long-press menu on a card, episode or tab.
   `TVCircleMenuButton` opens the same menu from a detail page pill.
 - `tvFocusCover` shows a picker, confirmation or panel.
+- `tvAppCover` shows an app-wide screen over everything, including open panels:
+  the Silo Control standby screen. It uses its own window. The page presents
+  both `tvFocusCover` and the players, and SwiftUI drops a player requested
+  within a few milliseconds of another cover.
 
 While one is up, the focus engine only looks inside it. When it closes, the
 engine puts focus back on the exact control that opened it, a frame later. So:
@@ -304,6 +308,10 @@ contract. In entered mode, it should be impossible for the bar to accept focus
 on another tab behind the panel. Treat `panelHasFocus` as telemetry from the
 child panel, not as the source of truth for ownership. The durable ownership
 signal is the host's "entered panel" state.
+
+While a `tvAppCover` is up, focus leaving the bar or its panel is not a viewer
+move. The shell keeps both as they are (`isCovered`), and focus returns to them
+on its own.
 
 When closing a panel, choose the next owner explicitly:
 
