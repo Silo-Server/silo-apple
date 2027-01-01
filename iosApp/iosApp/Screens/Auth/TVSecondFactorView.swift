@@ -59,7 +59,7 @@ struct TVSecondFactorView: View {
             if canApproveOnPhone {
                 Text(.signInTwoStepApproveOnPhone)
                     .font(.system(size: 22))
-                    .foregroundStyle(Color.siloOnSurface.opacity(0.4))
+                    .foregroundStyle(Color.siloOnSurface.opacity(0.62))
                     .frame(width: 760, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 16)
