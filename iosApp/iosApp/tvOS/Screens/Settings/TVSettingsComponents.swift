@@ -241,7 +241,9 @@ private struct TVSettingsPaneRowBody<Label: View>: View {
     var isPressed = false
     var isDestructive = false
     var isSelected = false
-    @Environment(\.isFocused) private var isFocused
+    var sliderFocused: Bool?
+    @Environment(\.isFocused) private var buttonFocused
+    private var isFocused: Bool { sliderFocused ?? buttonFocused }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -615,7 +617,8 @@ struct TVSettingsPercentRow: View {
 
     var body: some View {
         TVSettingsPaneRowBody(
-            label: TVSettingsPercentLabel(title: title, value: value, range: range)
+            label: TVSettingsPercentLabel(title: title, value: value, range: range, isFocused: focused),
+            sliderFocused: focused
         )
         .focusable()
         .focused($focused)
@@ -675,7 +678,7 @@ private struct TVSettingsPercentLabel: View {
     let title: LocalizedStringResource
     let value: Int
     let range: ClosedRange<Int>
-    @Environment(\.isFocused) private var isFocused
+    let isFocused: Bool
 
     var body: some View {
         HStack(spacing: 12) {
