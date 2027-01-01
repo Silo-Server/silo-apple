@@ -74,12 +74,26 @@ extension LiveTVStreamPlayer {
         return rewind.map { $0.earliest...max($0.earliest, $0.live) }
     }
 
+    /// What ended a remote's launch: also a live channel's first refusal that
+    /// the player itself would go on trying after.
+    var launchFailure: ControlFailure? {
+        if scheduled == nil, case .waiting(let trouble) = live.state, !live.hadPicture { return ControlFailure(trouble) }
+        return controlFailure
+    }
+
+    /// The channel's picture, or its card for when nothing is scheduled.
+    var showsWhatIsOn: Bool {
+        if case .nothingPlaying = scheduled?.session.phase { return true }
+        return phase == .playing
+    }
+
     /// No picture yet, and one is still to come.
-    private var isOpening: Bool {
+    var isOpening: Bool {
         if let phase = scheduled?.session.phase, case .startFailed(transient: true, _) = phase { return true }
         switch phase {
         case .tuning: return true
-        case .reconnecting: return scheduled.map { $0.session.phase == .unreachable } ?? !live.hadPicture
+        // One that is opened again has no picture of its own yet either.
+        case .reconnecting: return scheduled.map { $0.session.phase == .unreachable } ?? !loadPlayed
         case .idle, .playing, .failed: return false
         }
     }

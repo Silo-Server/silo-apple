@@ -277,7 +277,7 @@ final class LiveTVStreamPlayer {
     private var followsStore = false
     private var load: LiveTVStreamController.Load?
     /// This load has shown a picture.
-    private var loadPlayed = false
+    private(set) var loadPlayed = false
     /// Since when it waits for more. A stall of a moment is left to the player.
     private var stalledSince: Date?
     private static let stallGrace: TimeInterval = 2
@@ -425,8 +425,13 @@ final class LiveTVStreamPlayer {
         #if os(iOS)
         expanded = true
         #endif
-        if channel?.id == next.id, channel?.isLive == next.isLive, phase != .failed {
-            if let requestID { viewing?.requestID = requestID }
+        let hasNothingOn = if case .nothingPlaying = scheduled?.session.phase { true } else { false }
+        if channel?.id == next.id, channel?.isLive == next.isLive, phase != .failed || (requestID != nil && hasNothingOn) {
+            // A remote asks for it again to have it live, whatever it was doing.
+            if let requestID {
+                viewing?.requestID = requestID
+                goLiveAndPlay()
+            }
             return true
         }
         if let cleanup {
@@ -438,6 +443,15 @@ final class LiveTVStreamPlayer {
         }
         begin(next, store: store ?? .shared, requestID: requestID)
         return true
+    }
+
+    /// A remote's launch failed, and nothing may start later by itself: back to
+    /// the channel that was on before it, or to none.
+    func leaveFailedLaunch(for before: LiveTVChannel?) {
+        guard let failed = channel else { return }
+        guard let before else { return stop() }
+        begin(before, store: store ?? .shared, returns: true)
+        notice = LiveTVMessage(title: .tvLiveSwitchFailed(AppLanguage.isolated(failed.displayName)))
     }
 
     private func view(_ next: LiveTVChannel, requestID: String? = nil, returns: Bool = false) {

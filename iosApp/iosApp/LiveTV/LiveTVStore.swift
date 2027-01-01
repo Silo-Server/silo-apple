@@ -223,7 +223,8 @@ final class LiveTVStore {
         #elseif os(iOS)
         stream.expanded = false
         #endif
-        LiveTVGuideViewChoice.fullGuide.remember()
+        // A phone's profile on loan leaves nothing behind on this TV.
+        if TokenStore.shared.temporaryOwnerSnapshot == nil { LiveTVGuideViewChoice.fullGuide.remember() }
         shownView = .fullGuide
         showNow()
         // Only a guide read in pages can lack the row.
@@ -1768,6 +1769,18 @@ final class LiveTVStore {
             throw error
         }
     }
+
+    #if os(tvOS)
+    /// A channel as the server has it now, which says whether it can be played.
+    /// What was read before stands in when there is no answer.
+    func findChannel(_ id: String) async -> LiveTVChannel? {
+        do {
+            return try await service.channel(id)
+        } catch {
+            return LiveTVRefusal(error) == nil ? channel(id) : nil
+        }
+    }
+    #endif
 
     /// A channel by id, also one the profile hid from its own lists.
     func resolveChannel(_ id: String) async -> LiveTVChannel? {

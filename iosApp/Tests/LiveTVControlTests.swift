@@ -36,13 +36,14 @@ final class LiveTVControlTests: XCTestCase {
         func seek(to seconds: Double) async { sought.append(seconds) }
     }
 
-    /// Every channel but those in `full` starts, and plays in `picture`.
-    private func player(_ picture: Picture, full: Set<String> = []) -> LiveTVStreamPlayer {
+    /// Every channel but those in `full` and `silent` starts, and plays in `picture`.
+    private func player(_ picture: Picture, full: Set<String> = [], silent: Set<String> = []) -> LiveTVStreamPlayer {
         func session(_ id: String) -> LiveTVStreamSession {
             LiveTVStreamSession(id: id, channelId: id, state: "ready", heartbeatIntervalSeconds: 15, timeshiftWindowSeconds: 1800,
                                 delivery: "direct", streamUrl: "/api/v2/tv/live/s/\(id)/stream.ts")
         }
         let service = LiveTVStreamService(server: "http://127.0.0.1:9", start: { channel, _, _, _ in
+            if silent.contains(channel) { throw URLError(.timedOut) }
             if full.contains(channel) { throw LiveTVFixtures.problem("tv_stream_limit_reached", status: 409) }
             return session(channel)
         }, read: { session($0) }, heartbeat: { id, _ in session(id) }, stop: { _ in },
@@ -146,6 +147,14 @@ final class LiveTVControlTests: XCTestCase {
         try await waitUntil { picture.sought.count == 2 }
         XCTAssertEqual(picture.sought.last, 1812)
 
+        // Asked for again, it stays one viewing and goes live.
+        let viewing = try XCTUnwrap(stream.viewing)
+        try stream.applyControl(.pause)
+        stream.tune(live("ch-5", number: "5", name: "News"), store: store, requestID: "again")
+        XCTAssertFalse(stream.paused)
+        XCTAssertEqual(stream.viewing?.id, viewing.id)
+        XCTAssertEqual(stream.controlState(store: store)?.channel?.requestId, "again")
+
         let captions = try XCTUnwrap(state.subtitleTracks.first)
         try stream.applyControl(.selectSubtitleTrack(captions.trackId))
         XCTAssertTrue(picture.showsCaptions)
@@ -165,9 +174,32 @@ final class LiveTVControlTests: XCTestCase {
         XCTAssertFalse(state.isLoading)
         XCTAssertNotNil(state.error)
         XCTAssertEqual(state.channel?.requestId, "request", "The channel stays through an error")
+        stream.leaveFailedLaunch(for: nil)
+        XCTAssertNil(stream.channel)
         for trouble in [LiveTVTrouble.gone, .noAccess, .unsupported, .limit(.conversionOff)] {
             XCTAssertEqual(LiveTVStreamPlayer.ControlFailure(trouble).code, "channel_unavailable")
         }
+    }
+
+    /// A source that does not answer would be tried for ten minutes. A launch
+    /// from a phone ends with the first refusal, and the channel before plays on.
+    func testAFailedLaunchGoesBackToTheChannelBeforeIt() async throws {
+        let stream = player(Picture(), silent: ["two"]), store = store
+        defer { stream.reset() }
+        let one = live("one", name: "One")
+        stream.tune(one, store: store)
+        try await waitUntil { stream.isOpen }
+        let first = try XCTUnwrap(stream.viewing)
+        stream.tune(live("two", name: "Two"), store: store, requestID: "request")
+        XCTAssertNil(stream.launchFailure)
+        clock.advance(by: LiveTVStreamController.settle)
+        try await waitUntil { stream.launchFailure != nil }
+        XCTAssertEqual(stream.launchFailure?.code, "channel_unavailable")
+        stream.leaveFailedLaunch(for: one)
+        XCTAssertEqual(stream.viewing, first)
+        clock.advance(by: LiveTVStreamController.settle)
+        try await waitUntil { stream.isOpen }
+        XCTAssertEqual(stream.channel?.id, "one")
     }
 
     /// The remote's launch succeeded: the channel is on, with nothing to show yet.

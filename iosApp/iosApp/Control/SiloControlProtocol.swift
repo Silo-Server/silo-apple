@@ -220,6 +220,8 @@ enum SiloControlHandoffCancelReason {
     /// The handoff would replace a title another profile started. Resend the
     /// offer with `replaceConfirmed` once the user agrees.
     static let replaceConfirmationRequired = "replace_confirmation_required"
+    /// Someone stopped or changed what was on its way before it came up.
+    static let controllerCancelled = "controller_cancelled"
 }
 
 /// What a controller needs to ask "Replace what Alex is watching?".

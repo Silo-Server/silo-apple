@@ -110,6 +110,9 @@ final class RemotePlaybackIdentityManager {
     }
 
     private(set) var activeIdentity: ActiveIdentity?
+    /// A server that says nothing does not hold the TV's own profile up for
+    /// longer. A phone waits 30 seconds for its handoff.
+    static let channelStopLimit: TimeInterval = 25
     private let api = PairingDeviceAPI()
     private let identityResolver = ServerIdentityResolver()
     /// Set synchronously before a replacement begins global request
@@ -357,6 +360,13 @@ final class RemotePlaybackIdentityManager {
         expectedGenerationID: UUID? = nil,
         notifyServer: Bool = true
     ) async -> Bool {
+        // A channel plays under it. Whoever ends it, the server answers the
+        // channel's stop first: afterwards it would refuse that.
+        if let activeIdentity, expectedGenerationID == nil || expectedGenerationID == activeIdentity.generationID {
+            let stream = LiveTVStore.shared.stream
+            stream.stop()
+            await stream.settled(within: Self.channelStopLimit)
+        }
         let scope = await TokenStore.shared.getTemporaryScope()
         guard activationGenerationPending == nil,
               let endingGenerationID = RemotePlaybackIdentityEndPolicy.endingGenerationID(
