@@ -230,6 +230,7 @@ struct BoxSetDetailView: View {
                         starringText: nil,
                         playbackSummary: TVPlaybackSelectionSummary(version: nil, audio: nil, subtitles: nil),
                         showsPlaybackSummary: false,
+                        reservesPlaybackSummary: false,
                         actions: { tvActions(detail) },
                         belowSynopsis: { EmptyView() }
                     )
