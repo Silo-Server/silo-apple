@@ -59,6 +59,7 @@ struct TVPressCaptureView: UIViewRepresentable {
 /// observe the remote press while SwiftUI keeps rendering the focused scrubber.
 struct TVDirectionalPressGestureView: UIViewRepresentable {
     var isActive: Bool
+    var acceptsSwipes = false
     var onArrowTap: (TVPressCaptureView.ArrowDirection) -> Void = { _ in }
     var onArrowHoldBegin: (TVPressCaptureView.ArrowDirection) -> Void = { _ in }
     var onArrowHoldEnd: (TVPressCaptureView.ArrowDirection, _ cancelled: Bool) -> Void = { _, _ in }
@@ -74,6 +75,7 @@ struct TVDirectionalPressGestureView: UIViewRepresentable {
     }
 
     private func apply(to view: DirectionalPressGestureUIView) {
+        view.acceptsSwipes = acceptsSwipes
         view.isActive = isActive
         view.onArrowTap = onArrowTap
         view.onArrowHoldBegin = onArrowHoldBegin
@@ -423,6 +425,13 @@ final class PanCaptureUIView: UIView, UIGestureRecognizerDelegate {
 
 final class DirectionalPressGestureUIView: UIView, UIGestureRecognizerDelegate {
     var isActive: Bool = false
+    var acceptsSwipes = false {
+        didSet {
+            guard acceptsSwipes != oldValue else { return }
+            detachRecognizers()
+            attachRecognizersIfNeeded()
+        }
+    }
     var onArrowTap: (TVPressCaptureView.ArrowDirection) -> Void = { _ in }
     var onArrowHoldBegin: (TVPressCaptureView.ArrowDirection) -> Void = { _ in }
     var onArrowHoldEnd: (TVPressCaptureView.ArrowDirection, _ cancelled: Bool) -> Void = { _, _ in }
@@ -452,6 +461,16 @@ final class DirectionalPressGestureUIView: UIView, UIGestureRecognizerDelegate {
         detachRecognizers()
         attachedWindow = window
 
+        if acceptsSwipes {
+            let pan = UIPanGestureRecognizer(target: self, action: #selector(handleSwipe(_:)))
+            pan.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirect.rawValue)]
+            pan.allowedPressTypes = []
+            pan.cancelsTouchesInView = false
+            pan.delegate = self
+            window.addGestureRecognizer(pan)
+            recognizers.append(pan)
+        }
+
         for direction in [TVPressCaptureView.ArrowDirection.left, .right] {
             let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
             tap.allowedPressTypes = [NSNumber(value: pressType(for: direction).rawValue)]
@@ -464,6 +483,10 @@ final class DirectionalPressGestureUIView: UIView, UIGestureRecognizerDelegate {
             hold.delegate = self
             hold.name = gestureName(for: direction)
 
+            if acceptsSwipes {
+                tap.allowedTouchTypes = []
+                hold.allowedTouchTypes = []
+            }
             tap.require(toFail: hold)
             window.addGestureRecognizer(tap)
             window.addGestureRecognizer(hold)
@@ -479,6 +502,20 @@ final class DirectionalPressGestureUIView: UIView, UIGestureRecognizerDelegate {
         }
         recognizers.removeAll()
         self.attachedWindow = nil
+    }
+
+    // Only a deliberate horizontal flick should edit a setting. Vertical
+    // scrolling and the small movement that accompanies a click stay native.
+    static func swipeDirection(_ translation: CGPoint) -> TVPressCaptureView.ArrowDirection? {
+        guard abs(translation.x) >= VerticalSwipeObserverUIView.minimumDistance,
+              abs(translation.x) > 2 * abs(translation.y) else { return nil }
+        return translation.x < 0 ? .left : .right
+    }
+
+    @objc private func handleSwipe(_ pan: UIPanGestureRecognizer) {
+        guard isActive, pan.state == .ended, let attachedWindow,
+              let direction = Self.swipeDirection(pan.translation(in: attachedWindow)) else { return }
+        onArrowTap(direction)
     }
 
     @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {

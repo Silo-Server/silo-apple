@@ -56,6 +56,15 @@ final class TVPlayerPressTests: XCTestCase {
         XCTAssertFalse(presses.press(at: 11.1))
     }
 
+    func testSettingsFlickIgnoresVerticalTravelAndClickDrift() {
+        let direction = DirectionalPressGestureUIView.swipeDirection
+        XCTAssertEqual(direction(CGPoint(x: -500, y: 60)), .left)
+        XCTAssertEqual(direction(CGPoint(x: 500, y: -60)), .right)
+        XCTAssertNil(direction(CGPoint(x: 500, y: 300)))
+        XCTAssertNil(direction(CGPoint(x: 50, y: 600)))
+        XCTAssertNil(direction(CGPoint(x: 40, y: 0)))
+    }
+
     func testOnlyALongVerticalFlickOpensTheControls() {
         XCTAssertTrue(VerticalSwipeObserverUIView.isVertical(CGPoint(x: 60, y: -500)))
         XCTAssertFalse(VerticalSwipeObserverUIView.isVertical(CGPoint(x: 0, y: 40)), "A click moves the finger too")
