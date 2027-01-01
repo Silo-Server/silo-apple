@@ -82,8 +82,7 @@ struct MediaRow: View {
     /// remain a direct resume action while long press still exposes the parent
     /// Series or Movie detail page.
     var onOpenContextDetail: ((SectionItem) -> Void)? = nil
-    /// Continue Watching shows poster progress and offers Play or Resume
-    /// in the long-press menu on Apple TV.
+    /// Continue Watching shows progress on poster cards.
     var isContinueWatching = false
     /// tvOS thumbnail cards show the version saved with their progress. Only
     /// Home's Continue Watching row asks for it; see `EpisodeThumbCard`.
@@ -646,7 +645,6 @@ struct MediaRow: View {
                 usesProvidedTapAction: usesProvidedThumbnailTapAction,
                 playAction: playAction(for: item),
                 focusedItemId: rowFocusBinding,
-                contextPlayTitle: contextPlayTitle(for: item),
                 contextDetailTitle: contextDetailTitle(for: item),
                 onOpenContextDetail: contextDetailAction(for: item),
                 onRemoveFromContinueWatching: continueWatchingRemovalAction(for: item),
@@ -699,13 +697,6 @@ struct MediaRow: View {
             #endif
             onRemoveFromContinueWatching(item)
         }
-    }
-
-    private func contextPlayTitle(for item: SectionItem) -> String? {
-        guard isContinueWatching,
-              SiloMediaType.isDirectlyPlayable(item.type),
-              onItemPlay != nil else { return nil }
-        return AppLanguage.string((item.positionSeconds ?? 0) > 0 ? .cardMenuResume : .cardMenuPlay, locale: locale)
     }
 
     private func contextDetailAction(for item: SectionItem) -> (() -> Void)? {

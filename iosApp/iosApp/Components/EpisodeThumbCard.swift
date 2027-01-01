@@ -21,7 +21,6 @@ struct EpisodeThumbCard: View {
     /// tvOS-only: parent row's focus tracking binding. See
     /// `MediaCard.focusedItemId` for the contract.
     var focusedItemId: FocusState<String?>.Binding? = nil
-    var contextPlayTitle: String? = nil
     var contextDetailTitle: String? = nil
     var onOpenContextDetail: (() -> Void)? = nil
     var onRemoveFromContinueWatching: (() -> Void)? = nil
@@ -415,8 +414,6 @@ struct EpisodeThumbCard: View {
         // The TV episode menu has neither collection nor Not interested actions.
         return button.mediaCardMenu(
             isOpen: $isMenuOpen,
-            playTitle: contextPlayTitle,
-            play: playAction,
             detailTitle: contextDetailTitle,
             openDetail: onOpenContextDetail,
             removalTitle: removalTitle,

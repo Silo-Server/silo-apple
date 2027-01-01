@@ -140,8 +140,6 @@ extension View {
     /// state arriving never remounts a focused card.
     func mediaCardMenu(
         isOpen: Binding<Bool>,
-        playTitle: String? = nil,
-        play: (() -> Void)? = nil,
         detailTitle: String? = nil,
         openDetail: (() -> Void)? = nil,
         removalTitle: LocalizedStringResource = .cardMenuRemoveContinueWatching,
@@ -151,9 +149,6 @@ extension View {
     ) -> some View {
         tvCardMenu(isOpen: isOpen) {
             var actions: [TVCardMenuAction] = []
-            if let playTitle, let play {
-                actions.append(TVCardMenuAction(title: playTitle, systemImage: "play.fill", action: play))
-            }
             if let detailTitle, let openDetail {
                 actions.append(TVCardMenuAction(title: detailTitle, systemImage: "info.circle", action: openDetail))
             }
