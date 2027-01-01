@@ -145,6 +145,9 @@ final class SiloRemoteChannelTests: XCTestCase {
             screen.longestEnd = .milliseconds(400)
             try await play("one", as: "first", on: screen)
             screen.stream.stop()
+            #if os(tvOS)
+            screen.stream.coverDismissed()
+            #endif
             var isWanted = true
             let start = Task { await screen.start("two", as: "second", until: soon) { isWanted } }
             try await waitUntil { screen.stream.isOpen }
