@@ -1259,7 +1259,8 @@ final class SiloRemoteDevices {
         dropTuning()
         if let snapshot { trackPlayback(snapshot) }
         guard let problem else { return }
-        let message = Self.message(for: problem, names)
+        // Moving playback is no way out here, as it is when a room is added.
+        let message = problem == .noStreams ? AppLanguage.string(.tvLiveRefusedLimitTitle) : Self.message(for: problem, names)
         // Told on the viewer's return, like a launch that failed.
         if isWatched { report(message) } else { owedLaunchFailure = message }
     }

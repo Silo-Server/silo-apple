@@ -1139,7 +1139,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
         stub.reply(path: Self.remoteSync, 200, roster(2, operations:
             #"{"id":"\#(id)","action":"tune","status":"failed","reason":"stream_limit_reached"}"#))
         try await waitUntil("it is over") { await MainActor.run { next.tuning == nil } }
-        XCTAssertEqual(next.failure?.message, AppLanguage.string(.remoteDevicesLimit))
+        XCTAssertEqual(next.failure?.message, AppLanguage.string(.tvLiveRefusedLimitTitle))
 
         // Two playbacks change one after the other, each to its own channel.
         XCTAssertTrue(next.tuneRooms(playing: "tv", to: LiveTVChannel(id: "ch-4", name: "Four")))
