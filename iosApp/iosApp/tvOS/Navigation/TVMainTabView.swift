@@ -483,7 +483,7 @@ struct TVMainTabView: View {
             // menu change leaves the pushed Search in place.
             openRequestedSearch()
             controlReceiver.closeAudiobook = { [audioStore] in
-                if audioStore.isShowingFullPlayer || audioStore.player.hasActiveSession { await audioStore.close() }
+                if audioStore.isShowingFullPlayer || audioStore.hasActiveOrPendingPlayback { await audioStore.close() }
             }
             controlReceiver.start(router: router)
         }

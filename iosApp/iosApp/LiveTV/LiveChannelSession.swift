@@ -90,6 +90,10 @@ final class LiveChannelSession {
             Self.logger.info("[CMP-TV] phase=\(String(describing: phase), privacy: .public)")
         }
     }
+    /// The next program is seconds away, so nothing stays on the screen of the
+    /// gap before it.
+    private(set) var isShortGap = false
+    private static let shortGap: TimeInterval = 30
     /// The play the player was last handed.
     private(set) var play: LiveChannelPlay?
     /// The channel this session shows, once known.
@@ -306,9 +310,10 @@ final class LiveChannelSession {
             dependencies.programChanged()
             let channel = self.channel ?? dependencies.channel(channelId) ?? LiveTVChannel(id: channelId, name: "")
             adoptNext(LiveChannelPlay(playKey: playKey, channel: channel, contentId: tune.mediaItemId, tune: tune))
-        case .unavailable(_, let reason, _):
+        case .unavailable(_, let reason, let retryAt):
             clearDwell()
             dropPlay()
+            isShortGap = reason == .between && retryAt.timeIntervalSince(dependencies.scheduler.now) <= Self.shortGap
             phase = .nothingPlaying(between: reason == .between)
         case .error:
             clearDwell()
