@@ -140,8 +140,8 @@ struct AppleDeviceIdentity: Sendable {
     /// `SiloBuildChannel` is fed by the `SILO_BUILD_CHANNEL` build setting
     /// (see project.yml), which the unsigned sideload lanes override. An
     /// absent or unexpanded value means an ordinary release build — so every
-    /// target carrying that build setting must also declare the Info.plist
-    /// key, or it silently reports `release`.
+    /// target that compiles this file or SharedStorage.swift must also declare
+    /// the Info.plist key, or it silently reports `release`.
     static var buildChannel: String {
         #if DEBUG
         return "dev"

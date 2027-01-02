@@ -2,32 +2,10 @@
 # Verify package resolution/archive options without Xcode or network access.
 require_relative "fastlane-test-helper"
 
-class FastlaneCacheTest < Minitest::Test
-  ENV_KEYS = %w[
-    MARKETING_VERSION BUILD_NUMBER TEAM_ID SILO_SOURCE_PACKAGES_PATH
-    SILO_DEFER_TESTFLIGHT_DISTRIBUTION TESTFLIGHT_DISTRIBUTION
-    TESTFLIGHT_INTERNAL_GROUPS TESTFLIGHT_EXTERNAL_GROUPS
-    TESTFLIGHT_NOTIFY_EXTERNAL_TESTERS TESTFLIGHT_CHANGELOG SILO_RELEASE_SOURCE_URL
-    APP_STORE_CONNECT_API_KEY_KEY_ID APP_STORE_CONNECT_API_KEY_ISSUER_ID
-    APP_STORE_CONNECT_API_KEY_KEY FL_ORIG_DEFAULT_KC FL_ORIG_KC_LIST FL_CI_KEYCHAIN_MANAGED
-  ].freeze
-
+class FastlaneCacheTest < FastlaneLaneTest
   def setup
-    @saved_env = ENV_KEYS.to_h { |key| [key, ENV[key]] }
-    ENV_KEYS.each { |key| ENV.delete(key) }
-    ENV.update(
-      "MARKETING_VERSION" => "1.4.0", "BUILD_NUMBER" => "7", "TEAM_ID" => "TESTTEAM",
-      "TESTFLIGHT_CHANGELOG" => "Test release", "TESTFLIGHT_DISTRIBUTION" => "internal",
-      "APP_STORE_CONNECT_API_KEY_KEY_ID" => "TESTKEY",
-      "APP_STORE_CONNECT_API_KEY_ISSUER_ID" => "test-issuer",
-      "APP_STORE_CONNECT_API_KEY_KEY" => ["test-key"].pack("m0")
-    )
-    FastlaneCore::Helper.test_mac = false
-    @lane = FastfileHarness.new
-  end
-
-  def teardown
-    @saved_env.each { |key, value| value.nil? ? ENV.delete(key) : ENV[key] = value }
+    super
+    ENV["TESTFLIGHT_DISTRIBUTION"] = "internal"
   end
 
   def test_package_download_path_is_shared_by_resolve_and_archive
@@ -80,11 +58,5 @@ class FastlaneCacheTest < Minitest::Test
       assert_includes build_args, "CODE_SIGNING_ALLOWED=NO"
       assert_includes build_args, "CODE_SIGN_ENTITLEMENTS="
     end
-  end
-
-  private
-
-  def action_options(name)
-    @lane.actions.reverse.find { |action, _| action == name }.last
   end
 end

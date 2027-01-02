@@ -32,8 +32,7 @@ parallel.
 ## Telling two sideload builds apart
 Each run stamps `CFBundleVersion` from the workflow's
 `github.run_number`, so every sideloaded IPA is distinguishable from every
-other build of the same marketing version — including several prerelease tags
-of one version, which carry no build number of their own to count from.
+other build of the same marketing version.
 Re-running a workflow run reproduces its build number rather than minting a
 new one, so a re-run cannot republish a different binary under a number that
 already shipped.

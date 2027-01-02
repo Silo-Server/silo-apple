@@ -12,13 +12,8 @@ assert_eq() {
   echo "ok: ${desc}"
 }
 
-assert_eq "final tag"      "1.4.0" "$("$script" push          v1.4.0        "")"
-assert_eq "prerelease tag" "1.4.0" "$("$script" push          v1.4.0-beta.2 "")"
-assert_eq "rc tag"         "2.0.0" "$("$script" push          v2.0.0-rc.1   "")"
-assert_eq "ios-suffixed"   "1.4.0" "$("$script" push          v1.4.0+ios    "")"
-assert_eq "tvos-suffixed"  "1.4.0" "$("$script" push          v1.4.0+tvos   "")"
-assert_eq "prerelease+meta" "2.0.0" "$("$script" push         v2.0.0-rc.1+tvos "")"
-assert_eq "dispatch input" "1.4.0" "$("$script" workflow_dispatch ""        1.4.0)"
+assert_eq "three parts" "1.4.0" "$("$script" 1.4.0)"
+assert_eq "two parts"   "1.4"   "$("$script" 1.4)"
 
 assert_reject() {
   local desc="$1"; shift
@@ -29,11 +24,13 @@ assert_reject() {
   echo "ok: ${desc}"
 }
 
-assert_reject "empty result"               push             ""                       ""
-assert_reject "command-substitution tag"   push             'v1.2.3$(whoami)'        ""
-assert_reject "xcarg injection via dispatch" workflow_dispatch ""                     "1.4.0 CURRENT_PROJECT_VERSION=999"
-assert_reject "space in dispatch input"    workflow_dispatch ""                       "1.4.0 OTHER=1"
-assert_reject "non-numeric tag"            push             vfoo                     ""
-assert_reject "leading-v only"             push             v                        ""
+assert_reject "no version"
+assert_reject "empty version" ""
+# shellcheck disable=SC2016 # the literal text is the attack
+assert_reject "command substitution" '1.2.3$(whoami)'
+assert_reject "injected build setting" "1.4.0 CURRENT_PROJECT_VERSION=999"
+assert_reject "second line" $'1.4.0\ntag=v9.9.9'
+assert_reject "leading v" v1.4.0
+assert_reject "not a number" foo
 
 echo "ALL PASS"

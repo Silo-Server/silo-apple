@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Generate StartupSplashAnimation.swift from the Silo startup splash Lottie.
 
-The splash is rendered natively (SwiftUI Canvas) because the Aether purity
-rule forbids any AVPlayer in production source. The Lottie JSON is produced
-by src/splash.py in the silo-branding repo; this script bakes its shapes and
+The app draws the splash in a SwiftUI Canvas. The Lottie JSON is produced by
+src/splash.py in the silo-branding repo; this script bakes its shapes and
 keyframes into Swift so the app carries no runtime Lottie parser.
 
 Usage: scripts/generate-splash-animation.py scripts/splash/startup_splash.json > \

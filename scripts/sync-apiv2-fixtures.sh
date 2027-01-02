@@ -76,8 +76,7 @@ SELECTED=(
   subtitles_search_partial
   subtitles_stored
   user_libraries
-  # Catalog and metadata AI capability documents; they pin the unwired v2
-  # decoders.
+  # Catalog and metadata AI capability documents.
   get_catalog_filters_ok
   get_catalog_search_capabilities_ok
   get_metadata_ai_capability_ok
