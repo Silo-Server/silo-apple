@@ -414,7 +414,11 @@ struct TVMainTabView: View {
             }
         }
         .modifier(TVStandbyCover(isWanted: showsStandby && !isPlayerDue, isUp: $isStandbyCoverUp) {
-            if let state = controlReceiver.standbyState { TVControlStandbyView(receiver: controlReceiver, state: state) }
+            if let state = controlReceiver.standbyState {
+                TVControlStandbyView(receiver: controlReceiver, state: state)
+                    // As the page has it, so that both are in the same place.
+                    .ignoresSafeArea(edges: [.top, .horizontal])
+            }
         })
         .focusScope(shellFocusNamespace)
         // The anchored cascade / profile panel renders here (not as a ZStack
