@@ -395,7 +395,7 @@ final class TVControlReceiver {
         if let launch = takeChannelLaunch() { closeUnfinished(launch) }
     }
 
-    /// The TV's own Disconnect (standby screen button). Closes every
+    /// The TV's own Disconnect (standby screen button or Menu). Closes every
     /// controller that put the standby screen up; passive ones (integrations,
     /// silent auto-resume) never did and stay connected.
     func disconnectRemoteControl() {
@@ -805,6 +805,14 @@ final class TVControlReceiver {
         cancelHandoff()
         cancelOpeningTitle()
         return true
+    }
+
+    /// Back on the standby screen, for what it showed as `state`: it ends a
+    /// start, or disconnects. One that was over just before the press still
+    /// counts as a start.
+    func goBack(from state: TVControlStandbyState) {
+        guard !cancelStart(), state.preparing == nil else { return }
+        disconnectRemoteControl()
     }
 
     private func cancelOpeningTitle() {
