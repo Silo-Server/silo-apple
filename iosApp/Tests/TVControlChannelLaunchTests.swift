@@ -82,6 +82,7 @@ final class TVControlChannelLaunchTests: XCTestCase {
 
         var errors: [String] { received.compactMap { if case .error(let error) = $0 { error.code } else { nil } } }
         var cancels: [SiloControlHandoffCancel] { received.compactMap { if case .handoffCancel(let cancel) = $0 { cancel } else { nil } } }
+        var closes: [String?] { received.compactMap { if case .close(let reason) = $0 { .some(reason) } else { nil } } }
         var readies: [String] { received.compactMap { if case .handoffReady(let ready) = $0 { ready.requestId } else { nil } } }
         /// What lets it go on with a login it lent, on a new connection.
         var resumeToken: String? { received.reversed().lazy.compactMap { if case .handoffReady(let ready) = $0 { ready.resumeToken } else { nil } }.first }
@@ -479,10 +480,74 @@ final class TVControlChannelLaunchTests: XCTestCase {
         return window
     }
 
-    /// Back on the remote, for the player that is up in `window`.
+    /// Cards of a page, with the standby screen over them as the shell has it.
+    private struct StandbyPage: View {
+        let receiver: TVControlReceiver
+        /// The card that has the focus.
+        let onFocus: (Int?) -> Void
+        @FocusState private var card: Int?
+        @State private var isCoverUp = false
+
+        var body: some View {
+            HStack(spacing: 100) {
+                ForEach(0..<3) { Button("Card \($0)") {}.focused($card, equals: $0) }
+            }
+            .onAppear { card = 2 }
+            .onChange(of: card) { onFocus(card) }
+            .modifier(TVStandbyCover(isWanted: receiver.standbyState != nil, isUp: $isCoverUp) {
+                if let state = receiver.standbyState { TVControlStandbyView(receiver: receiver, state: state) }
+            })
+        }
+    }
+
+    /// tvOS closed the screen's cover for Back, and it came up again.
+    func testBackOnTheWaitingScreenDisconnectsThePhone() async throws {
+        install()
+        var card: Int?
+        let window = try show(StandbyPage(receiver: receiver) { card = $0 })
+        try await waitUntil("the page has the focus") { card == 2 }
+        let phone = try await self.phone("phone")
+        try await waitUntil("waits for the phone") { self.receiver.standbyState != nil && !self.receiver.isStarting }
+        try await waitUntil("its screen is up") { window.rootViewController?.presentedViewController != nil }
+
+        try await pressBack(in: window)
+
+        try await waitUntil("the phone hears it") { phone.closes == [SiloControlCloseReason.tvDisconnected] }
+        XCTAssertNil(receiver.standbyState)
+        try await waitUntil("the page has the focus again") { card == 2 && window.rootViewController?.presentedViewController == nil }
+    }
+
+    /// The first press ends the launch, and the phone stays. The next is for the phone.
+    func testBackDuringALaunchKeepsThePhone() async throws {
+        var finding: CheckedContinuation<Void, Never>?
+        install(find: { _ in await withCheckedContinuation { finding = $0 } })
+        let window = try show(StandbyPage(receiver: receiver) { _ in })
+        let phone = try await self.phone("phone")
+        offer(phone, "offer")
+        try await waitUntil("ready") { phone.readies == ["offer"] }
+        phone.session.enqueue(.launchChannel(.init(serverId: serverId, channelId: "one", requestId: "launch-one")))
+        try await waitUntil("says what it opens") { self.receiver.standbyState?.preparing != nil && finding != nil }
+        try await waitUntil("its screen is up") { window.rootViewController?.presentedViewController != nil }
+        let launching = try XCTUnwrap(receiver.standbyState)
+
+        try await pressBack(in: window)
+        try await waitUntil("waits again") { self.receiver.standbyState != nil && self.receiver.standbyState?.preparing == nil }
+        XCTAssertFalse(receiver.isStarting)
+        // A press that was meant for the launch, which was over in that moment.
+        receiver.goBack(from: launching)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(phone.closes, [])
+        XCTAssertNotNil(receiver.standbyState)
+
+        try await pressBack(in: window)
+        try await waitUntil("the phone hears it") { phone.closes == [SiloControlCloseReason.tvDisconnected] }
+        finding?.resume()
+    }
+
+    /// Back on the remote, for what is up over the page in `window`.
     private func pressBack(in window: UIWindow) async throws {
         let player = try XCTUnwrap(window.rootViewController?.presentedViewController?.view)
-        try await waitUntil("the player has focus") {
+        try await waitUntil("it has the focus") {
             var place: UIFocusEnvironment? = UIFocusSystem.focusSystem(for: window)?.focusedItem
             while let next = place, next !== player { place = next.parentFocusEnvironment }
             return place != nil

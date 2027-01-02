@@ -54,8 +54,8 @@ struct TVControlStandbyView: View {
         .onAppear {
             if !isPicture { isDisconnectFocused = true }
         }
-        // Waiting for a phone, Back leaves the app.
-        .onExitCommand(perform: receiver.isStarting ? { _ = receiver.cancelStart() } : nil)
+        // Always set: tvOS would close the cover that this is in.
+        .onExitCommand { receiver.goBack(from: state) }
         .preferredColorScheme(.dark)
         .allowsHitTesting(!isPicture)
         .accessibilityHidden(isPicture)
