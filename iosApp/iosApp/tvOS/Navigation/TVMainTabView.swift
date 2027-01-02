@@ -309,6 +309,9 @@ struct TVMainTabView: View {
     /// The library player's cover is on screen, or still closing.
     @State private var isLibraryPlayerUp = false
     @State private var isStandbyCoverUp = false
+    /// The card that had the focus went, such as a film that ended, while the
+    /// standby screen was up. tvOS then settles on the bar.
+    @State private var hasLostCardUnderStandby = false
     @Namespace private var tabContentNamespace
     /// Root scope for the bar and the page. The page is its preferred
     /// default, so focus repairs (a focused card removed by a refresh) go back
@@ -341,6 +344,9 @@ struct TVMainTabView: View {
     private var showsStandby: Bool {
         controlReceiver.standbyState != nil && !isStartupSplashVisible && !audioStore.isShowingFullPlayer
     }
+
+    /// Nobody can move the focus of the page or the bar.
+    private var isUnderStandby: Bool { showsStandby || isStandbyCoverUp }
 
     private var filmWaits: Bool { isStartupSplashVisible || LiveTVStore.shared.stream.blocksLibraryPlayer }
     private var channelWaits: Bool { isStartupSplashVisible || isLibraryPlayerUp || audioStore.isShowingFullPlayer }
@@ -585,6 +591,10 @@ struct TVMainTabView: View {
             // stop entry claims, and Menu/Back and dwell work from the bar.
             .onChange(of: isTopMenuFocused) { _, isFocused in
                 guard isFocused, isTopMenuFocusSuppressed else { return }
+                if isUnderStandby {
+                    hasLostCardUnderStandby = true
+                    return
+                }
                 // Up from a row below the first should have landed on the row
                 // above. Reaching the bar means a quick run of presses outran the
                 // rows loading above it (#1152): hand focus back to the page,
@@ -595,6 +605,11 @@ struct TVMainTabView: View {
                 }
                 unlockBar()
                 isTopMenuFocusSuppressed = false
+            }
+            .onChange(of: isUnderStandby) { _, isUnderStandby in
+                guard !isUnderStandby, hasLostCardUnderStandby else { return }
+                hasLostCardUnderStandby = false
+                enterContentFromBar()
             }
             .onChange(of: topMenuFocusRelay.request) { _, _ in
                 focusTopMenuIfVisible()
