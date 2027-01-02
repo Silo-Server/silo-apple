@@ -492,7 +492,8 @@ final class LocalRouteControllerTests: XCTestCase {
     private func makeController(
         document: @escaping @Sendable () -> ServerConnectionsDocument?,
         confirms: @escaping @Sendable (String) -> Bool,
-        addresses: [String] = []
+        addresses: [String] = [],
+        retryDelay: Duration = .seconds(3600)
     ) -> LocalRouteController {
         LocalRouteController(environment: .init(
             fetchConnections: { _ in document() },
@@ -501,7 +502,7 @@ final class LocalRouteControllerTests: XCTestCase {
             registerSensitiveHost: { _ in },
             store: LocalRouteStore(defaultsKey: storeKey),
             startsSystemMonitors: false,
-            retryDelay: .seconds(3600),
+            retryDelay: retryDelay,
             connectionsRefreshInterval: 3600
         ))
     }
@@ -619,6 +620,93 @@ final class LocalRouteControllerTests: XCTestCase {
 
         controller.routeFailed(current)
         XCTAssertNil(LocalRoute.active)
+    }
+
+    func testFailedRouteRecoversAfterSeveralUnsuccessfulProbes() async throws {
+        let document = try connections(pin: pin)
+        let probes = LockedBox(0)
+        let controller = makeController(document: { document }, confirms: { _ in
+            let attempt = probes.value + 1
+            probes.value = attempt
+            return attempt == 1 || attempt >= 4
+        }, retryDelay: .milliseconds(10))
+        defer { controller.update(activeServer: nil, isSignedIn: false) }
+        controller.update(activeServer: entry(), isSignedIn: true)
+        await controller.settle()
+        controller.routeFailed(try XCTUnwrap(LocalRoute.active))
+        XCTAssertNil(controller.activeLocalOrigin)
+
+        let deadline = ContinuousClock.now + .seconds(2)
+        while controller.activeLocalOrigin == nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(controller.activeLocalOrigin, "https://192.168.1.20:8080")
+        XCTAssertEqual(probes.value, 4)
+    }
+
+    func testKeyMismatchRecoveryPausesInBackgroundAndResumesInForeground() async throws {
+        let document = try connections(pin: pin)
+        let probes = LockedBox(0)
+        let controller = makeController(document: { document }, confirms: { _ in
+            let attempt = probes.value + 1
+            probes.value = attempt
+            return attempt == 1 || attempt >= 3
+        }, retryDelay: .milliseconds(10))
+        defer { controller.update(activeServer: nil, isSignedIn: false) }
+        controller.update(activeServer: entry(), isSignedIn: true)
+        await controller.settle()
+        XCTAssertNotNil(controller.activeLocalOrigin)
+
+        controller.keyMismatch(host: "192.168.1.20", port: 8080)
+        controller.sceneDidEnterBackground()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertNil(controller.activeLocalOrigin)
+        XCTAssertEqual(probes.value, 1)
+
+        controller.sceneDidBecomeActive()
+        let deadline = ContinuousClock.now + .seconds(2)
+        while controller.activeLocalOrigin == nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(controller.activeLocalOrigin, "https://192.168.1.20:8080")
+        XCTAssertEqual(probes.value, 3)
+    }
+
+    func testRecoveryContinuesIfThePinChangesDuringAProbe() async throws {
+        let original = try connections(pin: pin)
+        let rotated = try connections(pin: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+        let document = LockedBox(original)
+        let oldPin = pin
+        let newPinProbes = LockedBox(0)
+        let controller = LocalRouteController(environment: .init(
+            fetchConnections: { _ in document.value },
+            probe: { _, pin, _ in
+                if pin == oldPin { return true }
+                let attempt = newPinProbes.value + 1
+                newPinProbes.value = attempt
+                return attempt >= 2
+            },
+            resolveIPv4: { _ in [] },
+            registerSensitiveHost: { _ in },
+            store: LocalRouteStore(defaultsKey: storeKey),
+            startsSystemMonitors: false,
+            retryDelay: .milliseconds(10),
+            connectionsRefreshInterval: 3600
+        ))
+        defer { controller.update(activeServer: nil, isSignedIn: false) }
+        controller.update(activeServer: entry(), isSignedIn: true)
+        await controller.settle()
+        XCTAssertNotNil(controller.activeLocalOrigin)
+
+        document.value = rotated
+        controller.keyMismatch(host: "192.168.1.20", port: 8080)
+
+        let deadline = ContinuousClock.now + .seconds(2)
+        while (newPinProbes.value < 2 || controller.activeLocalOrigin == nil), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(newPinProbes.value, 2)
+        XCTAssertEqual(controller.activeLocalOrigin, "https://192.168.1.20:8080")
     }
 
     func testAServerWithoutTheFeatureHasNoRoute() async throws {

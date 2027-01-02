@@ -96,6 +96,7 @@ final class LocalRouteController {
     @ObservationIgnored private var lastConnectionsRefresh: Date?
     @ObservationIgnored private var evaluation: Task<Void, Never>?
     @ObservationIgnored private var retry: Task<Void, Never>?
+    @ObservationIgnored private var nextRetryDelay: Duration?
     @ObservationIgnored private var pathMonitor: NWPathMonitor?
     @ObservationIgnored private var pathDebounce: Task<Void, Never>?
     @ObservationIgnored private var browser: NWBrowser?
@@ -144,6 +145,7 @@ final class LocalRouteController {
 
     func sceneDidEnterBackground() {
         isForeground = false
+        pauseRetry()
         evaluation?.cancel()
         evaluation = nil
         stopBrowser()
@@ -168,7 +170,7 @@ final class LocalRouteController {
         guard route.generation == generation, activeLocalOrigin != nil, route.serverID == server?.id else { return }
         Self.logger.info("local route failed; using the saved address")
         demote()
-        scheduleRetry()
+        startRecovery()
     }
 
     func keyMismatch(host: String, port: Int) {
@@ -179,7 +181,7 @@ final class LocalRouteController {
         // The pin may have rotated with SECRET_KEY; the next read of the
         // connections document replaces it.
         lastConnectionsRefresh = nil
-        scheduleRetry()
+        startRecovery()
     }
 
     /// The device's network changed. The route goes at once, since its
@@ -189,6 +191,7 @@ final class LocalRouteController {
     /// answers there.
     func pathChanged(allowsLocal: Bool, settle: Duration = .zero) {
         pathAllowsLocal = allowsLocal
+        pauseRetry()
         demote()
         evaluation?.cancel()
         evaluation = nil
@@ -215,9 +218,20 @@ final class LocalRouteController {
     /// replaces it.
     func refresh() {
         guard let server, isForeground else { return }
+        pauseRetry()
         evaluation?.cancel()
         evaluation = Task { [weak self] in
-            guard let self else { return }
+            guard let self, !Task.isCancelled else { return }
+            defer {
+                if !Task.isCancelled {
+                    self.evaluation = nil
+                    if self.activeLocalOrigin != nil {
+                        self.stopRecovery()
+                    } else {
+                        self.scheduleRetry()
+                    }
+                }
+            }
             let checkedKnownKey = self.record != nil
             if checkedKnownKey { await self.evaluate(for: server) }
             guard !Task.isCancelled else { return }
@@ -344,8 +358,7 @@ final class LocalRouteController {
     private func reset() {
         evaluation?.cancel()
         evaluation = nil
-        retry?.cancel()
-        retry = nil
+        stopRecovery()
         demote()
         LocalRouteTrust.removeAll()
         advertisedOrigins = [:]
@@ -355,19 +368,38 @@ final class LocalRouteController {
 
     private func forgetRecord() {
         guard let server else { return }
+        stopRecovery()
         record = nil
         environment.store.save(nil, for: server.id)
         LocalRouteTrust.removeAll()
         demote()
     }
 
-    private func scheduleRetry() {
+    private func startRecovery() {
+        nextRetryDelay = environment.retryDelay
+        scheduleRetry()
+    }
+
+    private func stopRecovery() {
+        nextRetryDelay = nil
+        pauseRetry()
+    }
+
+    private func pauseRetry() {
         retry?.cancel()
-        let delay = environment.retryDelay
+        retry = nil
+    }
+
+    private func scheduleRetry() {
+        guard let delay = nextRetryDelay, retry == nil, evaluation == nil,
+              activeLocalOrigin == nil, record != nil, isForeground, pathAllowsLocal else { return }
         retry = Task { [weak self] in
             try? await Task.sleep(for: delay)
-            guard !Task.isCancelled else { return }
-            self?.refresh()
+            guard let self, !Task.isCancelled else { return }
+            self.retry = nil
+            // Leave enough time between checks during extended outages.
+            self.nextRetryDelay = min(delay * 2, max(.seconds(60), self.environment.retryDelay))
+            self.refresh()
         }
     }
 
