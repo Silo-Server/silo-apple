@@ -308,6 +308,7 @@ struct TVMainTabView: View {
     @State private var detailReturnFocusRequest = 0
     /// The library player's cover is on screen, or still closing.
     @State private var isLibraryPlayerUp = false
+    @State private var isStandbyCoverUp = false
     @Namespace private var tabContentNamespace
     /// Root scope for the bar and the page. The page is its preferred
     /// default, so focus repairs (a focused card removed by a refresh) go back
@@ -339,6 +340,15 @@ struct TVMainTabView: View {
     /// The startup splash and the audiobook player stay above it.
     private var showsStandby: Bool {
         controlReceiver.standbyState != nil && !isStartupSplashVisible && !audioStore.isShowingFullPlayer
+    }
+
+    private var filmWaits: Bool { isStartupSplashVisible || LiveTVStore.shared.stream.blocksLibraryPlayer }
+    private var channelWaits: Bool { isStartupSplashVisible || isLibraryPlayerUp || audioStore.isShowingFullPlayer }
+
+    /// Nothing but the standby screen keeps a player away. One that still waits
+    /// for something else leaves Back to the standby screen.
+    private var isPlayerDue: Bool {
+        (router.presentedPlayer != nil && !filmWaits) || (LiveTVStore.shared.stream.expanded && !channelWaits)
     }
 
     private var presentedShell: some View {
@@ -389,10 +399,17 @@ struct TVMainTabView: View {
                         : (selectedRoot == .home ? nil : returnToHomeInMenu)
                 )
             }
+
+            // `TVStandbyCover` shows it again, with the focus.
+            if let standbyState = controlReceiver.standbyState {
+                TVControlStandbyView(receiver: controlReceiver, state: standbyState, isPicture: true)
+                    .transition(reduceMotion ? .identity : .opacity)
+                    .zIndex(20)
+            }
         }
-        .tvAppCover(isPresented: showsStandby) {
+        .modifier(TVStandbyCover(isWanted: showsStandby && !isPlayerDue, isUp: $isStandbyCoverUp) {
             if let state = controlReceiver.standbyState { TVControlStandbyView(receiver: controlReceiver, state: state) }
-        }
+        })
         .focusScope(shellFocusNamespace)
         // The anchored cascade / profile panel renders here (not as a ZStack
         // sibling) so its `overlayPreferenceValue` can see the bar's
@@ -430,7 +447,7 @@ struct TVMainTabView: View {
         // A phone's Play on TV can arrive under the startup splash; the
         // player waits for it to lift instead of covering it.
         .modifier(TVLibraryPlayerPresentation(
-            router: router, waits: isStartupSplashVisible || LiveTVStore.shared.stream.blocksLibraryPlayer,
+            router: router, waits: filmWaits || isStandbyCoverUp,
             givesWay: LiveTVStore.shared.stream.viewing?.requestID != nil, isUp: $isLibraryPlayerUp
         ) { payload in
             PlayerView(
@@ -457,7 +474,7 @@ struct TVMainTabView: View {
         })
         .modifier(LiveTVStreamPresentation(
             store: .shared,
-            waits: isStartupSplashVisible || isLibraryPlayerUp || audioStore.isShowingFullPlayer,
+            waits: channelWaits || isStandbyCoverUp,
             givesWay: router.presentedPlayer?.isPhoneLaunch == true
         ))
         // Outside the presentation modifiers so presented covers (audio
