@@ -281,6 +281,17 @@ enum DownloadFilePaths {
             .appendingPathComponent(sanitize(downloadId), isDirectory: true)
     }
 
+    /// The file a stopped transfer's resume data is saved in. Named after its
+    /// task, so data left by an earlier one is never used.
+    static func stoppedTransferFilename(_ taskId: Int) -> String { "resume-\(taskId).bin" }
+
+    /// The name of that file for the task `record` names, when `scope` has it.
+    static func stoppedTransferData(of record: DownloadRecord, in scope: URL) -> String? {
+        guard let filename = record.taskIdentifier.map(stoppedTransferFilename) else { return nil }
+        let folder = scope.appendingPathComponent(sanitize(record.id), isDirectory: true)
+        return FileManager.default.fileExists(atPath: folder.appendingPathComponent(filename).path) ? filename : nil
+    }
+
     /// Total bytes used by all download assets in a scope.
     static func bytesUsed(serverId: String, localAccountId: String, profileId: String) -> Int64 {
         bytes(under: scopeDirectory(serverId: serverId, localAccountId: localAccountId, profileId: profileId))
@@ -304,7 +315,9 @@ enum DownloadFilePaths {
                    url.deletingLastPathComponent().standardizedFileURL.path != loaded.standardizedFileURL.path,
                    let data = try? Data(contentsOf: url),
                    let store = try? JSONDecoder().decode(DownloadStoreFile.self, from: data) {
-                    for record in store.records.values {
+                    for var record in store.records.values {
+                        record.resumeDataFilename = record.resumeDataFilename
+                            ?? stoppedTransferData(of: record, in: url.deletingLastPathComponent())
                         total += record.retainedPartialBytes
                     }
                 }

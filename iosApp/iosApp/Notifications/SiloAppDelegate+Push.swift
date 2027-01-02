@@ -83,17 +83,17 @@ extension SiloAppDelegate: UNUserNotificationCenterDelegate {
             }
             return
         }
-        guard identifier == DownloadSessionDelegate.sessionIdentifier else {
+        guard [DownloadSessionDelegate.sessionIdentifier, DownloadSessionDelegate.wifiSessionIdentifier].contains(identifier) else {
             completionHandler()
             return
         }
+        // Touching `shared` recreates the background session so its
+        // buffered events replay; the handler fires once the manager
+        // drains `allEventsDelivered`. Scope activation runs right
+        // after so finished media can resolve its on-disk destination
+        // even on a cold background relaunch.
+        DownloadManager.shared.setBackgroundCompletionHandler(completionHandler, forSession: identifier)
         Task { @MainActor in
-            // Touching `shared` recreates the background session so its
-            // buffered events replay; the handler fires once the manager
-            // drains `allEventsDelivered`. Scope activation runs right
-            // after so finished media can resolve its on-disk destination
-            // even on a cold background relaunch.
-            DownloadManager.shared.setBackgroundCompletionHandler(completionHandler)
             // A cold background relaunch lands here before
             // ContentView.checkInitialState() has pointed TokenStore at the
             // active registry server; activating against an unresolved

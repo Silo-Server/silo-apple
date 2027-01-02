@@ -355,16 +355,21 @@ struct DownloadOptionsSheet: View {
         let versionLabel = effectiveVersion.map(DetailPlaybackFormatting.versionPrimaryText)
             ?? AppLanguage.string(fileId == nil ? .downloadsOptionsAutoVersion : .downloadsOptionsSelectedVersion, locale: locale)
         var parts = [versionLabel, qualityLabel]
-        if let estimate = selectionEstimate {
+        // Only the original's size is known before the server prepares a file.
+        if quality == DownloadFormat.original.rawValue, let estimate = selectionEstimate {
             parts.append(estimate.sizeLabel)
         }
         return parts.joined(separator: " · ")
     }
 
-    /// Exact size of the file the current selection downloads; Auto
-    /// resolves to a concrete version before the request is sent.
+    /// Size of the file the current selection downloads, a ceiling for one
+    /// the server prepares; Auto resolves to a concrete version before the
+    /// request is sent.
     private var selectionEstimate: DownloadSizeEstimate? {
-        DownloadSizeEstimate.estimate(versions: versions, fileId: effectiveVersion?.fileId)
+        DownloadSizeEstimate.estimate(
+            versions: versions, fileId: effectiveVersion?.fileId, quality: quality,
+            options: DownloadManager.shared.capability?.qualityOptions ?? []
+        )
     }
 
     /// Over-threshold / insufficient-space caveat for the current selection,

@@ -30,6 +30,8 @@ struct APIv2DownloadCapability: Decodable, Sendable {
     /// An administrator revocation means "delete the local copy, then the
     /// entry". Absent on older servers, which keep revoked files playable.
     let revokedRemovesLocal: Bool?
+    /// `prepareDownloadAgain` is there. Absent on older servers.
+    let prepareAgain: Bool?
 }
 
 /// `DownloadQualityOption`: a preset's video bitrate cap and the tallest

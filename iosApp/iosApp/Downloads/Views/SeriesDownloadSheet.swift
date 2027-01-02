@@ -599,8 +599,10 @@ struct SeriesDownloadSheet: View {
 
     private var episodeSizeWarning: String? {
         guard oneTime == .episode else { return nil }
-        return DownloadSizeEstimate.estimate(versions: effectiveVersions, fileId: effectiveVersion?.fileId)?
-            .warningMessage(availableBytes: availableBytes)
+        return DownloadSizeEstimate.estimate(
+            versions: effectiveVersions, fileId: effectiveVersion?.fileId, quality: oneTimeQuality,
+            options: manager.capability?.qualityOptions ?? []
+        )?.warningMessage(availableBytes: availableBytes)
     }
 
     private var editionPickerSection: some View {

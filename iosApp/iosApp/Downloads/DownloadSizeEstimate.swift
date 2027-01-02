@@ -3,9 +3,8 @@ import Foundation
 
 /// Pre-flight size expectation for a download. A known version is exact;
 /// when the server picks the file (episode cards carry no versions) the only
-/// honest disclosure is the min–max range across the candidate files. Sizes
-/// come from the catalog's original-file metadata, so for transcoded
-/// qualities the estimate is an upper bound.
+/// honest disclosure is the min–max range across the candidate files. For a
+/// file the server prepares it is the most that quality can take.
 struct DownloadSizeEstimate {
     /// Downloads past this point warrant an explicit confirmation before the
     /// one-tap path proceeds. Decimal bytes so the threshold lines up with
@@ -15,8 +14,30 @@ struct DownloadSizeEstimate {
     let minBytes: Int64
     let maxBytes: Int64
     /// True when the estimate spans multiple candidate files (Auto with
-    /// differing sizes); false means `maxBytes` is the exact file size.
+    /// differing sizes) or is a ceiling; false means `maxBytes` is the exact
+    /// file size.
     let isRange: Bool
+
+    /// More than the server gives any audio track of a file it prepares.
+    private static let audioTrackCeilingKbps = 640
+
+    /// The estimate for a download in `quality`, one of `options`' presets or
+    /// `original`. Nil for a preset whose bitrate the server doesn't name.
+    static func estimate(
+        versions: [FileVersion], fileId: Int?, quality: String, options: [DownloadQualityOption]
+    ) -> DownloadSizeEstimate? {
+        guard quality != DownloadFormat.original.rawValue else { return estimate(versions: versions, fileId: fileId) }
+        guard let videoKbps = options.first(where: { $0.preset == quality })?.bitrateKbps else { return nil }
+        let ceilings = versions.filter { fileId == nil || $0.fileId == fileId }.compactMap { version -> Int64? in
+            guard let seconds = version.duration, seconds.isFinite, seconds > 0 else { return nil }
+            let kbps = videoKbps + audioTrackCeilingKbps * max(1, version.audioTracks?.count ?? 1)
+            let prepared = Int64(Double(kbps) * 125 * seconds)
+            // An original that already fits the quality is sent as it is.
+            guard let original = version.fileSize, original > 0 else { return prepared }
+            return min(prepared, original)
+        }
+        return ceilings.max().map { DownloadSizeEstimate(minBytes: 0, maxBytes: $0, isRange: true) }
+    }
 
     /// `nil` when the catalog reports no usable sizes — there is nothing
     /// truthful to disclose or guard against.
