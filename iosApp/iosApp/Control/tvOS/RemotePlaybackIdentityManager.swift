@@ -110,6 +110,9 @@ final class RemotePlaybackIdentityManager {
     }
 
     private(set) var activeIdentity: ActiveIdentity?
+    /// A server that says nothing does not hold the TV's own profile up for
+    /// longer. A phone waits 30 seconds for its handoff.
+    static let channelStopLimit: TimeInterval = 25
     private let api = PairingDeviceAPI()
     private let identityResolver = ServerIdentityResolver()
     /// Set synchronously before a replacement begins global request
@@ -237,24 +240,32 @@ final class RemotePlaybackIdentityManager {
               let expiresAt = poll.sessionExpiresAt else {
             throw HandoffError.invalidResponse
         }
-        try await beforeActivation()
-        try Task.checkCancellation()
-        guard await activate(TemporaryAuthScope(
-            serverId: offer.serverId,
-            serverURL: normalizedURL,
-            accessToken: tokens.accessToken,
-            refreshToken: tokens.refreshToken,
-            profileId: offer.profileId,
-            profileToken: poll.profileToken,
-            controllerDeviceId: controllerDeviceId,
-            expiresAt: expiresAt
-        ),
-            serverName: offer.serverName,
-            serverIdentity: offer.serverIdentity,
-            profileName: offer.profileName,
-            controllerDeviceName: controllerDeviceName
-        ) else {
-            throw CancellationError()
+        do {
+            try await beforeActivation()
+            try Task.checkCancellation()
+            let scope = TemporaryAuthScope(
+                serverId: offer.serverId,
+                serverURL: normalizedURL,
+                accessToken: tokens.accessToken,
+                refreshToken: tokens.refreshToken,
+                profileId: offer.profileId,
+                profileToken: poll.profileToken,
+                controllerDeviceId: controllerDeviceId,
+                expiresAt: expiresAt
+            )
+            guard await activate(
+                scope,
+                serverName: offer.serverName,
+                serverIdentity: offer.serverIdentity,
+                profileName: offer.profileName,
+                controllerDeviceName: controllerDeviceName
+            ) else {
+                throw CancellationError()
+            }
+        } catch {
+            // Nobody will use the login that the phone just approved.
+            Task { await HTTPClient.shared.revokeSession(accessToken: tokens.accessToken, serverURL: normalizedURL) }
+            throw error
         }
         return SiloControlHandoffReady(
             requestId: offer.requestId,
@@ -357,6 +368,13 @@ final class RemotePlaybackIdentityManager {
         expectedGenerationID: UUID? = nil,
         notifyServer: Bool = true
     ) async -> Bool {
+        // A channel plays under it. Whoever ends it, the server answers the
+        // channel's stop first: afterwards it would refuse that.
+        if let activeIdentity, expectedGenerationID == nil || expectedGenerationID == activeIdentity.generationID {
+            let stream = LiveTVStore.shared.stream
+            stream.stop()
+            await stream.settled(within: Self.channelStopLimit)
+        }
         let scope = await TokenStore.shared.getTemporaryScope()
         guard activationGenerationPending == nil,
               let endingGenerationID = RemotePlaybackIdentityEndPolicy.endingGenerationID(
@@ -504,15 +522,16 @@ final class RemotePlaybackIdentityManager {
         return activated
     }
 
-    /// Re-probes subtitle-provider availability and the shown rating sources
-    /// after a temporary-identity transition settles.
+    /// Re-probes Live TV, subtitle-provider availability and the shown rating
+    /// sources after a temporary-identity transition settles.
     /// `clearCachesForTemporaryIdentityChange(temporaryIdentityActive:)` resets
     /// `SubtitleProvidersStore` to its fail-open `true` and empties
-    /// `RatingSourcesStore`, and an identity swap fires no other probe (same
+    /// `RatingSourcesStore`, turns Live TV off until it is asked for, and an identity swap fires no other probe (same
     /// reason as `refreshFeaturesAfterServerSwitch()`). Call only once the scope
     /// is installed or restored and the transition lease is released; earlier,
     /// the outgoing identity answers. Fire-and-forget.
     private func refreshProbesAfterIdentityChange() {
+        Task { await LiveTVFeatureStore.shared.refresh() }
         Task { await SubtitleProvidersStore.shared.refresh() }
         Task { await RatingSourcesStore.shared.refresh() }
     }

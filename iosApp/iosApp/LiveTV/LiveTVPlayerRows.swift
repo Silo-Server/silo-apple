@@ -7,8 +7,10 @@ struct LiveTVRecentStore {
     static let key = "liveTV.recentChannels.v1"
     static let limit = 20
     var defaults = SharedDefaults.shared
-    /// The server and the profile. Nil when nobody is signed in.
+    /// The server and the profile. Nil when nobody is signed in, and while a
+    /// phone's profile is on loan: its channels are not this TV's history.
     var owner: () -> String? = {
+        guard TokenStore.shared.temporaryOwnerSnapshot == nil else { return nil }
         guard let server = ServerRegistry.shared.activeServerId,
               let profile = ServerRegistry.shared.activeProfileId, !profile.isEmpty else { return nil }
         return "\(server)|\(profile)"

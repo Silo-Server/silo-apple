@@ -1023,6 +1023,7 @@ final class LiveTVStreamTests: XCTestCase {
 
     private final class DirectPictureStub: LiveTVDirectPicture {
         var onChange: () -> Void = {}
+        var hasPicture = false
         var motion = LiveTVMotion.waiting
         var wasNotReached = false
         var isPlaying: Bool { motion == .moving }

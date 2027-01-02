@@ -111,6 +111,8 @@ extension AppRouter {
         var detailPresentationID: UUID? = nil
         var watchPartyContext: WatchPartyPlaybackContext? = nil
         var remoteStart: SiloRemoteStart? = nil
+        /// A phone launched it on this TV with Silo Control.
+        var isPhoneLaunch = false
         /// The shuffle this playback starts; its `current` is `contentId`.
         var shuffle: APIv2Shuffle? = nil
         /// Hints supplied by the originating screen (e.g. the detail page,

@@ -20,6 +20,8 @@ enum LiveTVMotion {
 protocol LiveTVDirectPicture: AnyObject {
     var onChange: () -> Void { get set }
     var motion: LiveTVMotion { get }
+    /// Its first picture is there, also while it is paused.
+    var hasPicture: Bool { get }
     /// Also when Play came from the small window.
     var isPlaying: Bool { get }
     /// It failed because the server or the network gave nothing, which says
@@ -41,6 +43,8 @@ protocol LiveTVDirectPicture: AnyObject {
     var audioTracks: [LiveTVAudioTrack] { get }
     func selectAudio(_ id: Int)
     func fit(_ gravity: VideoGravity)
+    /// 0 to 1, on top of the TV's own.
+    func setVolume(_ volume: Float)
     /// What reaches the screen, for the player's Info and Stats.
     var stats: PlaybackStats? { get }
     #endif
@@ -58,6 +62,7 @@ extension LiveTVDirectPicture {
     var audioTracks: [LiveTVAudioTrack] { [] }
     func selectAudio(_ id: Int) {}
     func fit(_ gravity: VideoGravity) {}
+    func setVolume(_ volume: Float) {}
     var stats: PlaybackStats? { nil }
 }
 #endif
@@ -130,6 +135,8 @@ final class LiveTVEnginePicture: LiveTVDirectPicture {
     private var isHeardOnly: Bool {
         UIApplication.shared.applicationState == .background && isLoaded && engine.currentTime > startTime + 0.2
     }
+
+    var hasPicture: Bool { isLoaded && engine.hasFirstFrameReadyForDisplay }
 
     var isPlaying: Bool { engine.state == .playing }
 
@@ -256,6 +263,8 @@ final class LiveTVEnginePicture: LiveTVDirectPicture {
     }
 
     func selectAudio(_ id: Int) { engine.selectAudioTrack(index: id) }
+
+    func setVolume(_ volume: Float) { engine.volume = volume }
 
     func fit(_ gravity: VideoGravity) { engine.videoGravity = gravity.avGravity }
 

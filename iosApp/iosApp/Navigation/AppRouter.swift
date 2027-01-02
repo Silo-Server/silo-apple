@@ -828,14 +828,15 @@ final class AppRouter {
         prefersLastUsedVersion: Bool = false,
         returnToContentId: String? = nil,
         posterURL: String? = nil,
-        backdropURL: String? = nil
+        backdropURL: String? = nil,
+        isPhoneLaunch: Bool = false
     ) {
         if needsPartyDeparture({ router in
             router.presentPlayer(contentId: contentId, libraryId: libraryId, fileId: fileId, pinsVersion: pinsVersion,
                                  audioTrackIndex: audioTrackIndex, subtitleTrackIndex: subtitleTrackIndex,
                                  startFromBeginning: startFromBeginning, resumePosition: resumePosition,
                                  prefersLastUsedVersion: prefersLastUsedVersion, returnToContentId: returnToContentId,
-                                 posterURL: posterURL, backdropURL: backdropURL)
+                                 posterURL: posterURL, backdropURL: backdropURL, isPhoneLaunch: isPhoneLaunch)
         }) { return }
         #if os(iOS) || os(tvOS)
         DiagnosticsCoordinator.recordBreadcrumb(
@@ -879,6 +880,7 @@ final class AppRouter {
             prefersLastUsedVersion: prefersLastUsedVersion,
             returnToContentId: returnToContentId,
             detailPresentationID: currentDetailPresentationID,
+            isPhoneLaunch: isPhoneLaunch,
             posterURL: posterURL,
             backdropURL: backdropURL
         )

@@ -4,6 +4,9 @@ import SwiftUI
 struct TVControlStandbyView: View {
     let receiver: TVControlReceiver
     let state: TVControlStandbyState
+    /// Drawn on the page, below the one that has the focus. A claim of its own
+    /// would fail and cost the page the place of its focus.
+    var isPicture = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var isDisconnectFocused: Bool
@@ -49,9 +52,13 @@ struct TVControlStandbyView: View {
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: state.preparing)
         .onAppear {
-            isDisconnectFocused = true
+            if !isPicture { isDisconnectFocused = true }
         }
+        // Always set: tvOS would close the cover that this is in.
+        .onExitCommand { receiver.goBack(from: state) }
         .preferredColorScheme(.dark)
+        .allowsHitTesting(!isPicture)
+        .accessibilityHidden(isPicture)
     }
 
     private var emblem: some View {

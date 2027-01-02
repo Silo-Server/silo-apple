@@ -53,6 +53,8 @@ struct LiveTVService {
             )
         },
         writeLastChannel: {
+            // A phone's profile on loan may not write it.
+            guard TokenStore.shared.temporaryOwnerSnapshot == nil else { return }
             try await SiloAPI.shared.putValue(key: .tvLastChannel, scope: .profileDevice, value: .string($0))
         },
         refreshCapability: {
@@ -156,7 +158,7 @@ final class LiveTVStore {
     static let shared = LiveTVStore()
 
     #if os(iOS) || os(tvOS)
-    let stream = LiveTVStreamPlayer()
+    @ObservationIgnored private(set) var stream = LiveTVStreamPlayer()
     #endif
 
     /// The outgoing viewer's channel ends while its requests still have an
@@ -221,7 +223,8 @@ final class LiveTVStore {
         #elseif os(iOS)
         stream.expanded = false
         #endif
-        LiveTVGuideViewChoice.fullGuide.remember()
+        // A phone's profile on loan leaves nothing behind on this TV.
+        if TokenStore.shared.temporaryOwnerSnapshot == nil { LiveTVGuideViewChoice.fullGuide.remember() }
         shownView = .fullGuide
         showNow()
         // Only a guide read in pages can lack the row.
@@ -244,6 +247,8 @@ final class LiveTVStore {
 
     #if os(tvOS)
     private(set) var tvGuideView = LiveTVGuideViewChoice.remembered()
+    /// Counts the times the player closed, for the guide to take focus back.
+    var tvPlayerClosings = 0
     var tvPanel: TVLiveTVPanel?
     /// Where the viewer was in the listings, also while they are elsewhere.
     @ObservationIgnored var tvPlace: TVLiveTVListingEntry?
@@ -747,6 +752,13 @@ final class LiveTVStore {
         /// The client was away (a socket reconnect): check what is on.
         case verify
     }
+
+    #if os(iOS) || os(tvOS)
+    convenience init(service: LiveTVService, scheduler: LiveTVScheduler, stream: LiveTVStreamPlayer) {
+        self.init(service: service, scheduler: scheduler)
+        self.stream = stream
+    }
+    #endif
 
     init(service: LiveTVService = .live, scheduler: LiveTVScheduler? = nil) {
         self.service = service
@@ -1765,6 +1777,18 @@ final class LiveTVStore {
         }
     }
 
+    #if os(tvOS)
+    /// A channel as the server has it now, which says whether it can be played.
+    /// What was read before stands in when there is no answer.
+    func findChannel(_ id: String) async -> LiveTVChannel? {
+        do {
+            return try await service.channel(id)
+        } catch {
+            return LiveTVRefusal(error) == nil ? channel(id) : nil
+        }
+    }
+    #endif
+
     /// A channel by id, also one the profile hid from its own lists.
     func resolveChannel(_ id: String) async -> LiveTVChannel? {
         if let known = channel(id) { return known }
@@ -2211,6 +2235,8 @@ final class LiveTVStore {
     /// flips back if the server refuses. Writes go out one after the other,
     /// so two quick presses on one star end where the second left it.
     func setFavorite(channelId: String, favorite: Bool) async {
+        // The server refuses the marks of a phone's profile on loan.
+        guard TokenStore.shared.temporaryOwnerSnapshot == nil else { return }
         let mark = PendingFavorite(favorite: favorite)
         pendingFavorites[channelId] = mark
         applyFavorite(channelId: channelId, favorite: favorite)

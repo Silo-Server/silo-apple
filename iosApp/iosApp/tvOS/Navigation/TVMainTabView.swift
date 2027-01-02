@@ -306,6 +306,12 @@ struct TVMainTabView: View {
     /// Card-pushed detail routes return to their exact Skyline owner instead
     /// of relying on NavigationStack's best-effort focus restoration.
     @State private var detailReturnFocusRequest = 0
+    /// The library player's cover is on screen, or still closing.
+    @State private var isLibraryPlayerUp = false
+    @State private var isStandbyCoverUp = false
+    /// The card that had the focus went, such as a film that ended, while the
+    /// standby screen was up. tvOS then settles on the bar.
+    @State private var hasLostCardUnderStandby = false
     @Namespace private var tabContentNamespace
     /// Root scope for the bar and the page. The page is its preferred
     /// default, so focus repairs (a focused card removed by a refresh) go back
@@ -332,6 +338,23 @@ struct TVMainTabView: View {
 
     private var shellPlace: TVShellPlace {
         TVShellPlace(root: selectedRoot, personalRoot: personalRoot, pillSelections: pillSelections)
+    }
+
+    /// The startup splash and the audiobook player stay above it.
+    private var showsStandby: Bool {
+        controlReceiver.standbyState != nil && !isStartupSplashVisible && !audioStore.isShowingFullPlayer
+    }
+
+    /// Nobody can move the focus of the page or the bar.
+    private var isUnderStandby: Bool { showsStandby || isStandbyCoverUp }
+
+    private var filmWaits: Bool { isStartupSplashVisible || LiveTVStore.shared.stream.blocksLibraryPlayer }
+    private var channelWaits: Bool { isStartupSplashVisible || isLibraryPlayerUp || audioStore.isShowingFullPlayer }
+
+    /// Nothing but the standby screen keeps a player away. One that still waits
+    /// for something else leaves Back to the standby screen.
+    private var isPlayerDue: Bool {
+        (router.presentedPlayer != nil && !filmWaits) || (LiveTVStore.shared.stream.expanded && !channelWaits)
     }
 
     private var presentedShell: some View {
@@ -375,6 +398,7 @@ struct TVMainTabView: View {
                     onEnterContent: enterContentFromBar,
                     onProfilePressed: openProfilePanelImmediately,
                     onContentFocusHandoff: recordFocusLeftTopMenu,
+                    isCovered: showsStandby,
                     onReturnFromPanel: handleFocusReturnedFromPanel,
                     onExit: personalRoot != nil
                         ? returnFromPersonalRootInMenu
@@ -382,12 +406,20 @@ struct TVMainTabView: View {
                 )
             }
 
+            // `TVStandbyCover` shows it again, with the focus.
             if let standbyState = controlReceiver.standbyState {
-                TVControlStandbyView(receiver: controlReceiver, state: standbyState)
+                TVControlStandbyView(receiver: controlReceiver, state: standbyState, isPicture: true)
                     .transition(reduceMotion ? .identity : .opacity)
                     .zIndex(20)
             }
         }
+        .modifier(TVStandbyCover(isWanted: showsStandby && !isPlayerDue, isUp: $isStandbyCoverUp) {
+            if let state = controlReceiver.standbyState {
+                TVControlStandbyView(receiver: controlReceiver, state: state)
+                    // As the page has it, so that both are in the same place.
+                    .ignoresSafeArea(edges: [.top, .horizontal])
+            }
+        })
         .focusScope(shellFocusNamespace)
         // The anchored cascade / profile panel renders here (not as a ZStack
         // sibling) so its `overlayPreferenceValue` can see the bar's
@@ -424,14 +456,10 @@ struct TVMainTabView: View {
         }
         // A phone's Play on TV can arrive under the startup splash; the
         // player waits for it to lift instead of covering it.
-        .fullScreenCover(item: Binding(
-            get: { () -> AppRouter.PlayerCover? in
-                guard !isStartupSplashVisible, !LiveTVStore.shared.stream.blocksLibraryPlayer else { return nil }
-                return router.presentedPlayer.map(AppRouter.PlayerCover.init)
-            },
-            set: { router.presentedPlayer = $0?.presentation }
-        )) { cover in
-            let payload = cover.presentation
+        .modifier(TVLibraryPlayerPresentation(
+            router: router, waits: filmWaits || isStandbyCoverUp,
+            givesWay: LiveTVStore.shared.stream.viewing?.requestID != nil, isUp: $isLibraryPlayerUp
+        ) { payload in
             PlayerView(
                 contentId: payload.contentId,
                 libraryId: payload.libraryId,
@@ -453,8 +481,12 @@ struct TVMainTabView: View {
                     router.replaceCurrent(with: .itemDetail(contentId: returnToContentId, libraryId: payload.libraryId))
                 }
             )
-            .id(payload.id)
-        }
+        })
+        .modifier(LiveTVStreamPresentation(
+            store: .shared,
+            waits: channelWaits || isStandbyCoverUp,
+            givesWay: router.presentedPlayer?.isPhoneLaunch == true
+        ))
         // Outside the presentation modifiers so presented covers (audio
         // player) inherit the router — ErrorView requires it and traps
         // when it's absent.
@@ -475,6 +507,9 @@ struct TVMainTabView: View {
             // refresh below so a slow server can't hold it back; a later
             // menu change leaves the pushed Search in place.
             openRequestedSearch()
+            controlReceiver.closeAudiobook = { [audioStore] in
+                if audioStore.isShowingFullPlayer || audioStore.hasActiveOrPendingPlayback { await audioStore.close() }
+            }
             controlReceiver.start(router: router)
         }
         .task(id: currentLibraryAuthority) { await loadCurrentProfile() }
@@ -542,6 +577,13 @@ struct TVMainTabView: View {
                     suppressTopMenuFocusForContentHandoff()
                 }
             }
+            // The player's Guide button, for a channel opened from another page. A
+            // phone's profile on loan goes with its player, and its guide too.
+            .onChange(of: LiveTVStore.shared.fullGuideRequests) { _, _ in
+                guard !isLiveTVRoot || !router.path.isEmpty, visibleRoots.contains(.liveTV),
+                      RemotePlaybackIdentityManager.shared.activeIdentity == nil else { return }
+                selectRoot(.liveTV)
+            }
             .onChange(of: shellPlace, initial: true) { previous, place in
                 if previous.root == .liveTV && place.root != .liveTV {
                     LiveTVStore.shared.leaveTVGuide()
@@ -553,6 +595,10 @@ struct TVMainTabView: View {
             // stop entry claims, and Menu/Back and dwell work from the bar.
             .onChange(of: isTopMenuFocused) { _, isFocused in
                 guard isFocused, isTopMenuFocusSuppressed else { return }
+                if isUnderStandby {
+                    hasLostCardUnderStandby = true
+                    return
+                }
                 // Up from a row below the first should have landed on the row
                 // above. Reaching the bar means a quick run of presses outran the
                 // rows loading above it (#1152): hand focus back to the page,
@@ -563,6 +609,11 @@ struct TVMainTabView: View {
                 }
                 unlockBar()
                 isTopMenuFocusSuppressed = false
+            }
+            .onChange(of: isUnderStandby) { _, isUnderStandby in
+                guard !isUnderStandby, hasLostCardUnderStandby else { return }
+                hasLostCardUnderStandby = false
+                enterContentFromBar()
             }
             .onChange(of: topMenuFocusRelay.request) { _, _ in
                 focusTopMenuIfVisible()
@@ -962,7 +1013,7 @@ struct TVMainTabView: View {
     }
 
     private var liveTVCoverOpen: Bool {
-        isLiveTVRoot && (LiveTVStore.shared.stream.expanded || LiveTVStore.shared.tvPanel == .search)
+        LiveTVStore.shared.stream.expanded || (isLiveTVRoot && LiveTVStore.shared.tvPanel == .search)
     }
 
     private func profilePanel(isActive: Bool) -> some View {
@@ -1264,6 +1315,8 @@ struct TVMainTabView: View {
             panelFocusReportedGeneration = panelFocusEntryGeneration
             return
         }
+        // The standby screen took it, and gives it back.
+        guard !showsStandby else { return }
 
         let hadPanelFocus = panelHasFocus
         panelHasFocus = false

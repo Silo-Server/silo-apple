@@ -51,6 +51,7 @@ final class TVLiveTVFocusTests: XCTestCase {
         var barIsLocked = false
         var homeScope: LiveTVHomeScope?
         var menuHasFocus = false
+        var libraryPlayerIsUp = false
     }
     private let shell = Shell()
 
@@ -68,6 +69,18 @@ final class TVLiveTVFocusTests: XCTestCase {
         var body: some View {
             TVLiveTVGuideView(focusRequest: shell.focusRequest, onTopMenuFocusRequest: {}, store: store)
                 .onPreferenceChange(TVPagePanelOpenKey.self) { shell.barIsLocked = $0 }
+                .modifier(LiveTVStreamPresentation(store: store, waits: false))
+        }
+    }
+
+    /// Any other page, where only a phone starts a channel.
+    private struct OtherPage: View {
+        let store: LiveTVStore
+        let shell: Shell
+        var body: some View {
+            Button(String("Card")) {}
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .modifier(LiveTVStreamPresentation(store: store, waits: shell.libraryPlayerIsUp))
         }
     }
 
@@ -152,6 +165,10 @@ final class TVLiveTVFocusTests: XCTestCase {
         window.rootViewController = Host(rootView: AnyView(view
             .environment(AppRouter()).environmentObject(OverlayPrefsStore.shared).environment(\.scenePhase, .active)))
         window.windowLevel = .alert + 1
+        // tvOS looks for something to focus once, as the window becomes key. A
+        // page that isn't laid out by then, and asks for nothing, gets no focus.
+        window.isHidden = false
+        window.layoutIfNeeded()
         window.makeKeyAndVisible()
         Self.window = window
         Self.remove(previous)
@@ -474,6 +491,26 @@ final class TVLiveTVFocusTests: XCTestCase {
             try await wait("\(delay) ms: that one closes too") { !store.stream.coverPresented && store.stream.channel == nil }
             window?.isHidden = true
         }
+    }
+
+    func testAPhonesChannelOpensOverAnyPageOnceTheFilmsPlayerIsGone() async throws {
+        let store = makeStore()
+        defer { store.reset(); shell.libraryPlayerIsUp = false }
+        shell.libraryPlayerIsUp = true
+        try show(OtherPage(store: store, shell: shell))
+        try await wait("The page opens") { self.focusFrame != nil }
+        var one = lineup[2]
+        one.mode = "live"
+        store.stream.tune(one, store: store, requestID: "request")
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertFalse(store.stream.coverPresented)
+        XCTAssertEqual(store.stream.channel?.id, one.id, "Nothing ends it meanwhile")
+        shell.libraryPlayerIsUp = false
+        try await wait("The player opens") { store.stream.coverPresented }
+        try await Task.sleep(for: .milliseconds(900))
+        store.stream.stop()
+        try await wait("The player closes") { !store.stream.coverPresented }
+        try await wait("The page has focus again") { self.focusFrame != nil }
     }
 
     /// The player of the last channel is gone and the next has none yet, so no player hears it.

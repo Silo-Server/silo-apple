@@ -274,6 +274,9 @@ struct TVTopMenuBar: View {
     /// Focus left the bar through normal focus movement into page content.
     /// The shell records that content owns focus again.
     let onContentFocusHandoff: () -> Void
+    /// A screen of the whole app is up. Focus that leaves for it is no move of
+    /// the viewer's, and comes back by itself.
+    var isCovered = false
     /// Focus came back from the entered menu to its own tab or the avatar.
     var onReturnFromPanel: () -> Void = {}
     var onExit: (() -> Void)? = nil
@@ -397,6 +400,10 @@ struct TVTopMenuBar: View {
             }
         }
         .onChange(of: focusedItem) { _, newValue in
+            if newValue == nil, isCovered {
+                dwellTask?.cancel()
+                return
+            }
             let item = newValue.map { String(describing: $0) } ?? "nil"
             Self.logger.debug("topMenu.focus item=\(item, privacy: .public) panelHasFocus=\(panelHasFocus, privacy: .public) panelEntersFocus=\(panelEntersFocus, privacy: .public)")
             focusedPanelElement = dwellTarget(for: newValue)

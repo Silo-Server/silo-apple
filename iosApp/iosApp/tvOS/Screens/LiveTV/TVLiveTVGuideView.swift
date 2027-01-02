@@ -262,11 +262,19 @@ struct TVLiveTVGuideView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .modifier(TVLiveTVActionFailure(store: store))
         .onExitCommand(perform: guideExit)
-        .modifier(LiveTVStreamPresentation(store: store) {
+        .onChange(of: store.tvPlayerClosings) { _, _ in
             let entry = returnEntry
             store.resumeTVListing(shownView, at: entry.opensAt)
             pendingEntry = entry
-        })
+        }
+        // A phone can start a channel while one of these covers the page, and
+        // the player opens over the page alone.
+        .onChange(of: store.stream.expanded) { _, opens in
+            guard opens else { return }
+            if store.tvPanel != nil { store.tvPanel = nil }
+            selection = nil
+            showsCollections = false
+        }
         .preference(key: TVPagePanelOpenKey.self, value: showingPanel || selection != nil || showsCollections || holdsUp)
         // Hit testing alone does not prevent tvOS from repairing focus
         // to a control or a program while the tab hands focus to its menu.
@@ -352,9 +360,6 @@ struct TVLiveTVGuideView: View {
             store.deactivate()
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background {
-                store.stream.stop()
-            }
             if phase == .active { store.cameToFront() }
         }
         .onChange(of: store.guide, initial: true) { _, guide in

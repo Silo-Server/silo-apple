@@ -517,6 +517,7 @@ struct PlayerView: View {
         // `onExitCommand` handles the common case where focus is inside
         // it; this fallback keeps the user from getting stuck.
         .onExitCommand {
+            if controlReceiver.cancelStart() { return }
             if showsChannelList {
                 showsChannelList = false
             } else if let countdown = partyCountdown, WatchPartySession.shared.room?.selfCanManageRoom == true,

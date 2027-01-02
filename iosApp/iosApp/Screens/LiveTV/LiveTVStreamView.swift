@@ -75,19 +75,36 @@ private struct LiveTVDirectVideo: View {
 }
 
 #if os(tvOS)
+/// The full screen player of a channel, over whatever page is open: a phone can
+/// start one from anywhere.
 struct LiveTVStreamPresentation: ViewModifier {
     let store: LiveTVStore
-    let onReturn: () -> Void
+    /// Another cover still stands where the player goes.
+    let waits: Bool
+    /// The title of a phone's launch takes its place.
+    var givesWay = false
+    /// Whether the player is up, as the last change had it.
+    @State private var shown = false
+    @Environment(\.scenePhase) private var scenePhase
 
     func body(content: Content) -> some View {
-        @Bindable var stream = store.stream
+        let stream = store.stream
         content
-            .fullScreenCover(isPresented: $stream.expanded, onDismiss: {
+            .fullScreenCover(isPresented: Binding(
+                get: { shown },
+                set: {
+                    shown = $0
+                    stream.expanded = $0
+                }
+            ), onDismiss: {
                 stream.coverDismissed()
-                onReturn()
+                store.tvPlayerClosings &+= 1
             }) {
                 LiveTVStreamView(store: store)
                     .onAppear { stream.coverAppeared() }
+            }
+            .onChange(of: stream.expanded && !waits, initial: true) { _, isUp in
+                withTransaction(.forCover(atOnce: givesWay || stream.viewing?.requestID != nil)) { shown = isUp }
             }
             .onChange(of: LiveTVFeatureStore.shared.supportsLive) { _, enabled in
                 if !enabled && stream.channel?.isLive == true { stream.reset() }
@@ -96,6 +113,8 @@ struct LiveTVStreamPresentation: ViewModifier {
                 if unavailable { stream.reset() }
             }
             .onChange(of: stream.channel?.id) { _, id in store.watchChannel(id) }
+            // Also one whose player has not come up yet.
+            .onChange(of: scenePhase) { _, phase in if phase == .background { stream.stop() } }
             // A stop from another device can come between two players.
             .onChange(of: stream.scheduled?.model.remoteDismissToken) { _, token in
                 if token != nil { stream.stop() }
@@ -308,7 +327,10 @@ struct LiveTVStreamView: View {
                     store: store, channelID: channel.id, presented: $drawer, isHeld: isDrawerHeld, opener: listOpener,
                     select: select
                 ))
-                .onExitCommand { if drawer { drawer = false } else { stream.stop() } }
+                .onExitCommand {
+                    if TVControlReceiver.shared.cancelStart() { return }
+                    if drawer { drawer = false } else { stream.stop() }
+                }
             } else {
                 fullScreen()
                     .onExitCommand(perform: back)
@@ -380,7 +402,6 @@ struct LiveTVStreamView: View {
         }
         #if os(tvOS)
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { stream.stop() }
             if phase == .active, !drawer, stream.scheduled == nil, stream.expanded {
                 // Control Center and sleep can drop focus without a change
                 // that SwiftUI sees. Clear it first so the claim is not a no-op.
@@ -496,6 +517,7 @@ struct LiveTVStreamView: View {
 
     /// Back closes one layer the viewer opened at a time, as in the library player.
     private func back() {
+        if TVControlReceiver.shared.cancelStart() { return }
         scrubber.settle()
         if drawer {
             drawer = false
