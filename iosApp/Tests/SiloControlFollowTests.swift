@@ -262,6 +262,369 @@ final class SiloControlFollowTests: XCTestCase {
         client.disconnect()
     }
 
+    /// The launch on its way ends with the state that repeats its request,
+    /// not with one of the channel before it.
+    func testAChannelIsLaunchedAndMatchedByItsRequest() async throws {
+        let client = SiloControlClient()
+        defer { client.disconnect() }
+        let tv = try await FakeTV.start("tv", serverId: serverId, signIn: .isSignedIn) { tv, session in
+            session.enqueue(tv.state(nil))
+        }
+        let connected = await client.connect(to: tv.target)
+        XCTAssertTrue(connected)
+        try await waitUntil("idle") { client.state != nil }
+        XCTAssertEqual(client.takesChannels, true)
+        XCTAssertFalse(client.hasRemotePlayback)
+
+        await client.launchOnEngagedTV(.channel(LiveTVChannel(id: "ch-5", number: "5", name: "News")))
+        try await waitUntil("the launch") { tv.channelLaunches.count == 1 }
+        let launch = try XCTUnwrap(tv.channelLaunches.first)
+        XCTAssertEqual(launch.channelId, "ch-5")
+        XCTAssertEqual(tv.offers.last?.title, "5 News")
+        XCTAssertEqual(client.pendingLaunch?.title, "News")
+
+        tv.send(tv.channelState("before", requestId: nil))
+        // The same channel, as an earlier request had opened it.
+        tv.send(tv.channelState("ch-5", requestId: "earlier"))
+        try await waitUntil("the earlier one") { client.state?.channel?.requestId == "earlier" }
+        XCTAssertNotNil(client.pendingLaunch)
+        tv.send(tv.channelState("ch-5", requestId: launch.requestId, isLoading: true))
+        try await waitUntil("it loads") { client.pendingLaunch?.hasSeenTargetLoading == true }
+        tv.send(tv.channelState("ch-5", requestId: launch.requestId))
+        try await waitUntil("it plays") { client.pendingLaunch == nil }
+        XCTAssertNil(client.state?.contentId)
+        XCTAssertTrue(client.hasRemotePlayback, "A channel without a library item is not idle")
+
+        await client.launchOnEngagedTV(.channel(LiveTVChannel(id: "ch-6", name: "Full")))
+        XCTAssertNotNil(client.pendingLaunch)
+        tv.send(.error(SiloControlErrorMessage(code: "stream_limit", message: "English")))
+        try await waitUntil("it is refused") { client.pendingLaunch == nil }
+        XCTAssertEqual(client.errorMessage, AppLanguage.string(.tvLiveRefusedLimitTitle))
+
+        await client.launchOnEngagedTV(.channel(LiveTVChannel(id: "ch-7", name: "Back")))
+        XCTAssertNotNil(client.pendingLaunch)
+        tv.send(.handoffCancel(SiloControlHandoffCancel(
+            requestId: try XCTUnwrap(tv.offers.last?.requestId), reason: "launch_timeout", message: nil)))
+        try await waitUntil("the TV went back") { client.pendingLaunch == nil }
+    }
+
+    /// Back on the TV ends what the phone starts, for a title as for a channel.
+    func testATitleThatTheTVCallsOffIsNoLongerOnItsWay() async throws {
+        let client = SiloControlClient()
+        defer { client.disconnect() }
+        let tv = try await FakeTV.start("tv", serverId: serverId, signIn: .isSignedIn) { tv, session in session.enqueue(tv.state(nil)) }
+        tv.playsTitles = false
+        _ = await client.connect(to: tv.target)
+        try await waitUntil("idle") { client.state != nil }
+        await client.launchOnEngagedTV(.title(SiloControlPlaybackRequest(
+            contentId: "film", fileId: nil, audioTrackIndex: nil, subtitleTrackIndex: nil, startFromBeginning: true, resumePosition: nil)))
+        XCTAssertEqual(client.pendingLaunch?.phase, .starting)
+        let offer = try XCTUnwrap(tv.offers.last?.requestId)
+        tv.send(.handoffCancel(SiloControlHandoffCancel(requestId: "earlier", reason: "controller_cancelled", message: nil)))
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertNotNil(client.pendingLaunch, "That is about another one")
+        tv.send(.handoffCancel(SiloControlHandoffCancel(requestId: offer, reason: "controller_cancelled", message: nil)))
+        try await waitUntil("the TV went back") { client.pendingLaunch == nil }
+        XCTAssertEqual(client.errorMessage, AppLanguage.string(.castRemoteErrorCancelledOnTv))
+        XCTAssertTrue(client.isCancelledOnTV)
+        XCTAssertTrue(client.hasActiveSession)
+        // The launch had crossed it, and its answer says nothing new.
+        tv.send(.error(SiloControlErrorMessage(code: "handoff_required", message: "Prepare the phone profile before playing.")))
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(client.errorMessage, AppLanguage.string(.castRemoteErrorCancelledOnTv))
+        try await waitUntil("it goes, though the TV says nothing more") { client.errorMessage == nil }
+
+        // Of a launch that the TV only refuses, the phone says why.
+        await client.launchOnEngagedTV(.title(SiloControlPlaybackRequest(
+            contentId: "next", fileId: nil, audioTrackIndex: nil, subtitleTrackIndex: nil, startFromBeginning: true, resumePosition: nil)))
+        tv.send(.error(SiloControlErrorMessage(code: "handoff_required", message: "Prepare the phone profile before playing.")))
+        try await waitUntil("says why") { client.errorMessage != nil }
+        XCTAssertNil(client.pendingLaunch)
+    }
+
+    /// The TV was ready and is not any more, and the launch is not out yet.
+    func testALaunchThatTheTVCallsOffBeforeItIsSentStaysHere() async throws {
+        let client = SiloControlClient()
+        defer { client.disconnect() }
+        let tv = try await FakeTV.start("tv", serverId: serverId, signIn: .isSignedIn) { tv, session in session.enqueue(tv.state(nil)) }
+        _ = await client.connect(to: tv.target)
+        try await waitUntil("idle") { client.state != nil }
+        var stopping: CheckedContinuation<Void, Never>?, back: [String] = []
+        client.stopChannelHere = {
+            await withCheckedContinuation { stopping = $0 }
+            return SiloControlStoppedChannel(channel: LiveTVChannel(id: "here", name: "Here"), isPaused: false, scope: .current)
+        }
+        var notice: LiveTVMessage?
+        client.resumeChannelHere = { stopped, message in
+            back.append(stopped.channel.id)
+            notice = message
+        }
+        let launch = Task { await client.launchOnEngagedTV(.channel(LiveTVChannel(id: "next", name: "Next"))) }
+        try await waitUntil("the TV is ready") { stopping != nil }
+        let offer = try XCTUnwrap(tv.offers.last?.requestId)
+        tv.send(.handoffCancel(SiloControlHandoffCancel(requestId: offer, reason: "controller_cancelled", message: "English")))
+        try await Task.sleep(for: .milliseconds(200))
+        stopping?.resume()
+        await launch.value
+        XCTAssertNil(client.pendingLaunch)
+        XCTAssertFalse(client.isConnecting)
+        XCTAssertEqual(client.errorMessage, AppLanguage.string(.castRemoteErrorCancelledOnTv))
+        XCTAssertEqual(notice.map { AppLanguage.string($0.title) }, client.errorMessage)
+        XCTAssertEqual(back, ["here"])
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(tv.channelLaunches.count, 0)
+        XCTAssertTrue(client.hasActiveSession)
+    }
+
+    /// The next press is not on its way yet when the TV refuses the one before,
+    /// or when the viewer stops it all.
+    func testWhatTheTVSaysOfOneChannelLeavesTheNextPressAlone() async throws {
+        let client = SiloControlClient()
+        defer { client.disconnect() }
+        let tv = try await FakeTV.start("tv", serverId: serverId, signIn: .isSignedIn) { tv, session in session.enqueue(tv.state(nil)) }
+        _ = await client.connect(to: tv.target)
+        try await waitUntil("idle") { client.state != nil }
+        await client.launchOnEngagedTV(.channel(LiveTVChannel(id: "one", name: "One")))
+        try await waitUntil("the first") { tv.channelLaunches.count == 1 }
+        client.changeChannel(to: LiveTVChannel(id: "two", name: "Two"))
+        tv.send(.error(SiloControlErrorMessage(code: "stream_limit", message: "English")))
+        try await waitUntil("the second") { tv.channelLaunches.count == 2 }
+        XCTAssertEqual(tv.channelLaunches.last?.channelId, "two")
+        XCTAssertEqual(client.pendingLaunch?.channel?.id, "two")
+        XCTAssertNil(client.errorMessage)
+
+        // The TV's last word is still that it plays nothing.
+        client.changeChannel(to: LiveTVChannel(id: "three", name: "Three"))
+        client.send(.stop)
+        try await waitUntil("the Stop") { tv.stops.count == 1 }
+        XCTAssertNil(tv.stops.first?.sessionId, "The TV has left the viewing that it named last")
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(tv.channelLaunches.count, 2, "The third never goes out")
+        XCTAssertNil(client.pendingLaunch)
+    }
+
+    /// However a launch ends, a later Stop names what the TV says is on.
+    func testAStopAfterARefusedLaunchNamesWhatPlays() async throws {
+        let client = SiloControlClient()
+        defer { client.disconnect() }
+        let tv = try await FakeTV.start("tv", serverId: serverId, signIn: .isSignedIn) { tv, session in
+            session.enqueue(tv.channelState("before", requestId: nil))
+        }
+        _ = await client.connect(to: tv.target)
+        try await waitUntil("plays") { client.state?.channel != nil }
+        for (index, code) in ["player_not_ready", "launch_pending", "stream_limit", "cancelled"].enumerated() {
+            await client.launchOnEngagedTV(.channel(LiveTVChannel(id: "ch-\(index)", name: "Next")))
+            try await waitUntil("launch \(index)") { tv.channelLaunches.count == index + 1 }
+            if code == "cancelled" {
+                let offer = try XCTUnwrap(tv.offers.last?.requestId)
+                tv.send(.handoffCancel(SiloControlHandoffCancel(requestId: offer, reason: code, message: nil)))
+            } else {
+                tv.send(.error(SiloControlErrorMessage(code: code, message: "English")))
+            }
+            try await waitUntil(code) { client.pendingLaunch == nil }
+            client.send(.stop)
+            try await waitUntil("the Stop") { tv.stops.count == index + 1 }
+            XCTAssertEqual(tv.stops.last?.sessionId, "viewing-before", code)
+        }
+    }
+
+    /// The next press is still on its way when the TV answers the one before.
+    func testAnyErrorOfAnEarlierLaunchLeavesTheNextPressAlone() async throws {
+        let client = SiloControlClient()
+        defer { client.disconnect() }
+        let tv = try await FakeTV.start("tv", serverId: serverId, signIn: .isSignedIn) { tv, session in session.enqueue(tv.state(nil)) }
+        _ = await client.connect(to: tv.target)
+        try await waitUntil("idle") { client.state != nil }
+        for (index, code) in ["player_not_ready", "launch_pending", "unauthorized"].enumerated() {
+            await client.launchOnEngagedTV(.channel(LiveTVChannel(id: "one", name: "One")))
+            try await waitUntil("the first") { tv.channelLaunches.count == 2 * index + 1 }
+            client.changeChannel(to: LiveTVChannel(id: "two", name: "Two"))
+            tv.send(.error(SiloControlErrorMessage(code: code, message: "English")))
+            try await waitUntil("the second after \(code)") { tv.channelLaunches.count == 2 * index + 2 }
+            XCTAssertEqual(tv.channelLaunches.last?.channelId, "two")
+            XCTAssertNil(client.errorMessage)
+            let request = try XCTUnwrap(tv.channelLaunches.last?.requestId)
+            tv.send(tv.channelState("two", requestId: request))
+            try await waitUntil("plays") { client.pendingLaunch == nil }
+        }
+    }
+
+    /// The channel that stopped here for the TV comes back when the TV does not
+    /// take the next one, and not when the viewer wanted something else since.
+    func testAChannelComesBackHereWhenTheTVRefusesTheNextOne() async throws {
+        let client = SiloControlClient()
+        defer { client.disconnect() }
+        let tv = try await FakeTV.start("tv", serverId: serverId, signIn: .isSignedIn) { tv, session in session.enqueue(tv.state(nil)) }
+        _ = await client.connect(to: tv.target)
+        try await waitUntil("idle") { client.state != nil }
+        client.stopChannelHere = {
+            SiloControlStoppedChannel(channel: LiveTVChannel(id: "here", name: "Here"), isPaused: false, scope: .current)
+        }
+        var back: [String] = [], notice: LiveTVMessage?
+        client.resumeChannelHere = { stopped, message in
+            back.append(stopped.channel.id)
+            notice = message
+        }
+        var launches = 0
+        func launch() async throws {
+            launches += 1
+            await client.launchOnEngagedTV(.channel(LiveTVChannel(id: "next", name: "Next")))
+            try await waitUntil("launch \(launches)") { tv.channelLaunches.count == launches }
+        }
+        let refusal = SiloControlMessage.error(SiloControlErrorMessage(code: "stream_limit", message: "English"))
+
+        try await launch()
+        tv.send(refusal)
+        try await waitUntil("back") { back == ["here"] }
+        XCTAssertEqual(notice.map { AppLanguage.string($0.title) }, AppLanguage.string(.tvLiveRefusedLimitTitle))
+        XCTAssertFalse(client.isShowingRemoteControl, "The small player is under it")
+
+        try await launch()
+        client.send(.stop)
+        tv.send(refusal)
+        try await waitUntil("refused") { client.errorMessage != nil }
+        XCTAssertEqual(back, ["here"], "The viewer stopped it all")
+
+        try await launch()
+        client.playsSomethingHere = { true }
+        tv.send(refusal)
+        try await waitUntil("refused") { client.pendingLaunch == nil }
+        XCTAssertEqual(back, ["here"], "A film plays here now")
+        client.playsSomethingHere = { false }
+
+        try await launch()
+        tv.send(tv.channelState("next", requestId: tv.channelLaunches.last?.requestId))
+        try await waitUntil("plays") { client.pendingLaunch == nil }
+        tv.send(refusal)
+        try await waitUntil("says so") { client.errorMessage != nil }
+        XCTAssertEqual(back, ["here"], "The TV took it")
+    }
+
+    /// By the time the TV can take it, someone else uses this phone.
+    func testAPickIsOnlyCarriedOutForWhoeverMadeIt() async throws {
+        let client = SiloControlClient()
+        defer { client.disconnect() }
+        let tv = try await FakeTV.start("tv", serverId: serverId, signIn: .isSignedIn, helloAfter: .milliseconds(600)) { tv, session in
+            session.enqueue(tv.state(nil))
+        }
+        _ = await client.connect(to: tv.target)
+        let pick = client.pickForEngagedTV()
+        let waiting = Task { await client.channelSupport(for: pick) }
+        try await Task.sleep(for: .milliseconds(100))
+        await TokenStore.shared.setProfileId("other")
+        let support = await waiting.value
+        XCTAssertNil(support)
+        await client.launchOnEngagedTV(.channel(LiveTVChannel(id: "one", name: "One")), pick: pick)
+        client.changeChannel(to: LiveTVChannel(id: "two", name: "Two"))
+        await TokenStore.shared.setProfileId("profile")
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(tv.offers.count, 0)
+        XCTAssertNil(client.pendingLaunch)
+        XCTAssertNil(client.errorMessage)
+    }
+
+    /// A TV that says nothing, and one that leaves before it says anything, over
+    /// and over. Neither answers whether it plays channels.
+    func testATVThatDoesNotAnswerIsReportedAndPlaysNothingHere() async throws {
+        for leaves in [false, true] {
+            let client = SiloControlClient()
+            defer { client.disconnect() }
+            let tv = try await FakeTV.start("tv", serverId: serverId, helloAfter: .seconds(60)) { _, _ in }
+            _ = await client.connect(to: tv.target)
+            let dropping = Task {
+                while leaves, !Task.isCancelled {
+                    await tv.drop()
+                    try? await Task.sleep(for: .milliseconds(200))
+                }
+            }
+            let pick = SiloControlPick(scope: .current, tvId: "tv", endedSessions: 0, deadline: .now + .seconds(2))
+            let began = ContinuousClock.now
+            let support = await client.channelSupport(for: pick)
+            dropping.cancel()
+            XCTAssertNil(support)
+            XCTAssertLessThan(began.duration(to: .now), .seconds(3))
+            XCTAssertNotNil(client.errorMessage)
+            XCTAssertTrue(client.isShowingRemoteControl)
+        }
+    }
+
+    /// A channel that plays on this phone goes on until the TV is ready for it,
+    /// and a launch ends with its connection.
+    func testALaunchEndsWithItsConnectionAndThePhonesChannelPlaysOn() async throws {
+        let client = SiloControlClient()
+        defer { client.disconnect() }
+        var stops = 0
+        client.stopChannelHere = { stops += 1; return nil }
+        let silent = try await FakeTV.start("silent", serverId: serverId) { tv, session in session.enqueue(tv.state(nil)) }
+        _ = await client.connect(to: silent.target)
+        try await waitUntil("idle") { client.state != nil }
+        let launch = Task { await client.launchOnEngagedTV(.channel(LiveTVChannel(id: "one", name: "One"))) }
+        try await waitUntil("the offer") { !silent.offers.isEmpty }
+        XCTAssertNotNil(client.pendingLaunch)
+        await silent.drop()
+        try await waitUntil("it ends") { client.pendingLaunch == nil }
+        try await waitUntil("back") { silent.connections == 2 && client.hasActiveSession }
+        _ = await launch.value
+        XCTAssertNil(client.pendingLaunch)
+        XCTAssertEqual(stops, 0)
+        client.disconnect()
+
+        let tv = try await FakeTV.start("tv", serverId: serverId, signIn: .isSignedIn) { tv, session in session.enqueue(tv.state(nil)) }
+        _ = await client.connect(to: tv.target)
+        try await waitUntil("idle") { client.state != nil }
+        client.stopChannelHere = {
+            stops += 1
+            XCTAssertEqual(tv.channelLaunches.count, 0, "The TV may need the stream")
+            return nil
+        }
+        await client.launchOnEngagedTV(.channel(LiveTVChannel(id: "one", name: "One")))
+        try await waitUntil("the launch") { tv.channelLaunches.count == 1 }
+        XCTAssertEqual(stops, 1)
+    }
+
+    /// What a TV can do is known with its hello, for each connection anew.
+    func testATVSaysWhetherItPlaysChannels() async throws {
+        for (features, plays) in [([SiloControlFeature.multiController], false), (FakeTV.allFeatures, true)] {
+            let client = SiloControlClient()
+            defer { client.disconnect() }
+            let tv = try await FakeTV.start("tv", serverId: serverId, features: features, helloAfter: .milliseconds(400)) { tv, session in
+                session.enqueue(tv.state(nil))
+            }
+            _ = await client.connect(to: tv.target)
+            XCTAssertNil(client.takesChannels)
+            let support = await client.channelSupport(for: client.pickForEngagedTV())
+            XCTAssertEqual(support, plays)
+            XCTAssertEqual(client.takesChannels, plays)
+
+            // The app there is another version when the connection is back.
+            tv.features = plays ? [SiloControlFeature.multiController] : FakeTV.allFeatures
+            await tv.drop()
+            try await waitUntil("dropped") { client.takesChannels == nil }
+            let later = await client.channelSupport(for: client.pickForEngagedTV())
+            XCTAssertEqual(later, !plays)
+            XCTAssertEqual(tv.connections, 2)
+            let pick = client.pickForEngagedTV()
+            client.disconnect()
+            let gone = await client.channelSupport(for: pick)
+            XCTAssertNil(gone)
+        }
+    }
+
+    func testEverySeekStaysInTheChannelsWindow() async throws {
+        let client = SiloControlClient()
+        defer { client.disconnect() }
+        let tv = try await FakeTV.start("tv", serverId: serverId, signIn: .isSignedIn) { tv, session in
+            session.enqueue(tv.channelState("one", requestId: nil, window: 100...200))
+        }
+        _ = await client.connect(to: tv.target)
+        try await waitUntil("plays") { client.state?.channel != nil }
+        client.seekOptimistic(to: 20)
+        client.seekOptimistic(to: 900)
+        func sought() -> [Double] { tv.received.compactMap { if case .control(let command) = $0 { command.seconds } else { nil } } }
+        try await waitUntil("both") { sought().count == 2 }
+        XCTAssertEqual(sought(), [100, 200])
+    }
+
     private let request = SiloControlPlaybackRequest(
         contentId: "title", fileId: nil, audioTrackIndex: nil, subtitleTrackIndex: nil,
         startFromBeginning: true, resumePosition: nil)
@@ -336,13 +699,46 @@ private final class FakeTV {
     private let listener: NWListener
     private let signIn: SignIn?
     private let answer: Answer
+    /// What it says it can do from its next connection on, and how soon.
+    var features: [String]
+    var helloAfter: Duration
+    /// A title that is launched plays at once.
+    var playsTitles = true
+    static let allFeatures = [SiloControlFeature.multiController, SiloControlFeature.presence, SiloControlFeature.handoffApproved,
+                              SiloControlFeature.resumeToken, SiloControlFeature.liveTV, SiloControlFeature.commandReceipt]
 
     var offers: [SiloControlHandoffOffer] {
         received.compactMap { if case .handoffOffer(let offer) = $0 { offer } else { nil } }
     }
 
+    var stops: [SiloControlCommand] {
+        received.compactMap { if case .control(let command) = $0, command.name == .stop { command } else { nil } }
+    }
+
+    var channelLaunches: [SiloControlChannelLaunch] {
+        received.compactMap { if case .launchChannel(let launch) = $0 { launch } else { nil } }
+    }
+
+    func send(_ message: SiloControlMessage) {
+        for session in sessions { session.enqueue(message) }
+    }
+
+    func channelState(_ id: String, requestId: String?, isLoading: Bool = false, window: ClosedRange<Double>? = nil) -> SiloControlMessage {
+        guard case .state(var state) = state("viewing-\(id)") else { preconditionFailure() }
+        state.contentId = nil
+        state.isPlaying = !isLoading
+        state.isLoading = isLoading
+        state.channel = SiloControlChannelState(
+            id: id, kind: SiloControlChannelState.Kind.live, canPause: true, seekStart: window?.lowerBound,
+            livePosition: window?.upperBound, requestId: requestId
+        )
+        return .state(state)
+    }
+
     private init(id: String, serverId: String, listener: NWListener, port: NWEndpoint.Port, signIn: SignIn?,
-                 answer: @escaping Answer) {
+                 features: [String], helloAfter: Duration, answer: @escaping Answer) {
+        self.features = features
+        self.helloAfter = helloAfter
         self.id = id
         self.listener = listener
         self.signIn = signIn
@@ -354,7 +750,8 @@ private final class FakeTV {
     deinit { listener.cancel() }
 
     /// `answer` runs once the phone has said hello.
-    static func start(_ id: String, serverId: String, signIn: SignIn? = nil, answer: @escaping Answer) async throws -> FakeTV {
+    static func start(_ id: String, serverId: String, signIn: SignIn? = nil, features: [String] = allFeatures,
+                      helloAfter: Duration = .zero, answer: @escaping Answer) async throws -> FakeTV {
         let parameters = SiloControlSession.tlsParameters()
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         let listener = try NWListener(using: parameters)
@@ -371,7 +768,8 @@ private final class FakeTV {
             }
             listener.start(queue: .main)
         }
-        let tv = FakeTV(id: id, serverId: serverId, listener: listener, port: port, signIn: signIn, answer: answer)
+        let tv = FakeTV(id: id, serverId: serverId, listener: listener, port: port, signIn: signIn,
+                        features: features, helloAfter: helloAfter, answer: answer)
         Task { [weak tv] in for await connection in incoming { tv?.accept(connection) } }
         return tv
     }
@@ -407,23 +805,25 @@ private final class FakeTV {
         sessions.append(session)
         Task {
             let inbound = await session.open()
+            if helloAfter > .zero { try? await Task.sleep(for: helloAfter) }
             session.enqueue(.hello(SiloControlHello(
                 role: .tv, deviceName: id, deviceId: id, serverId: target.serverId, serverName: nil,
-                supportedVersions: SiloControlProtocol.supportedVersions,
-                features: [SiloControlFeature.multiController, SiloControlFeature.presence, SiloControlFeature.handoffApproved,
-                           SiloControlFeature.resumeToken])))
+                supportedVersions: SiloControlProtocol.supportedVersions, features: features)))
             do {
                 for try await message in inbound {
                     received.append(message)
                     switch message {
                     case .hello: Task { await answer(self, session) }
                     case .ping: session.enqueue(.pong)
+                    case .control(let command):
+                        guard features.contains(SiloControlFeature.commandReceipt), let id = command.commandId else { break }
+                        session.enqueue(.commandReceipt(SiloControlCommandReceipt(commandId: id, accepted: true)))
                     case .handoffOffer(let offer) where signIn == .isSignedIn || signIn != nil && offer.resumeToken != nil:
                         session.enqueue(ready(for: offer, reused: true))
                     case .handoffOffer(let offer) where signIn == .asks:
                         session.enqueue(.handoffChallenge(SiloControlHandoffChallenge(
                             requestId: offer.requestId, userCode: "4821-7730", matchCode: "MATCH", expiresAt: "2099-01-01T00:00:00Z")))
-                    case .launch(let launch): session.enqueue(state("launched", content: launch.playback.contentId))
+                    case .launch(let launch) where playsTitles: session.enqueue(state("launched", content: launch.playback.contentId))
                     case .handoffApproved:
                         if let offer = offers.last { session.enqueue(ready(for: offer, reused: false)) }
                     default: break

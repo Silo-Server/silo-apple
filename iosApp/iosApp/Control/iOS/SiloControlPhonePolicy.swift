@@ -30,10 +30,26 @@ enum SiloControlClosePolicy {
     }
 }
 
+/// What the phone asks a TV to play.
+enum SiloControlPlay: Equatable {
+    case title(SiloControlPlaybackRequest)
+    case channel(LiveTVChannel)
+
+    var contentId: String? {
+        if case .title(let request) = self { request.contentId } else { nil }
+    }
+
+    var channel: LiveTVChannel? {
+        if case .channel(let channel) = self { channel } else { nil }
+    }
+}
+
 /// A launch the TV refused because another profile's title is playing,
 /// waiting for the user to agree to replace it.
 struct SiloControlPendingReplace: Equatable {
-    let request: SiloControlPlaybackRequest
+    let play: SiloControlPlay
+    /// Who asked for it.
+    let scope: AccountScope?
     let nowPlaying: SiloControlNowPlayingSummary?
     /// Nil when the phone no longer knows which TV it is talking to.
     let tvName: String?
@@ -232,6 +248,13 @@ struct SiloControlPendingLaunch: Equatable, Sendable {
 
     let id: UUID
     var contentId: String?
+    /// The channel on its way, in place of a title.
+    var channel: LiveTVChannel?
+    /// Names the `launch_channel` that went out for it. The TV's state repeats
+    /// it, also when that channel was on already.
+    var channelRequestId: String?
+    /// The handoff offer that went out before the launch.
+    var offerRequestId: String?
     var title: String?
     var subtitle: String?
     var posterSlot: SiloControlArtworkSlot?
@@ -249,6 +272,9 @@ struct SiloControlPendingLaunch: Equatable, Sendable {
     let replacingContentId: String?
     var replacingSessionId: String?
     var phase: Phase
+    /// The one before it went out. What the TV says before this one does is
+    /// about that.
+    var followsSentLaunch = false
     /// True once the TV has emitted a loading state for the incoming title,
     /// distinguishing a same-title reload from stale pre-launch ticks.
     var hasSeenTargetLoading: Bool = false
@@ -433,6 +459,17 @@ enum SiloControlLaunchTransition {
 
         let stateError = state.error?.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasError = stateError?.isEmpty == false
+
+        if pending.channel != nil {
+            guard let requestId = pending.channelRequestId, state.channel?.requestId == requestId else { return pending }
+            guard !hasError, state.isLoading else { return nil }
+            var updated = pending
+            updated.hasSeenTargetLoading = true
+            adoptDisplayMetadata(from: state, into: &updated)
+            return updated
+        }
+        // The program of the channel it replaces can be the same title.
+        guard state.channel == nil else { return pending }
 
         // Known target item (`.launch`).
         if let targetId = pending.contentId, !targetId.isEmpty {

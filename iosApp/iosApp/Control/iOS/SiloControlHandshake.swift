@@ -39,6 +39,16 @@ enum SiloControlHandoffError: LocalizedError, Equatable {
     }
 }
 
+extension SiloControlHandoffCancel {
+    /// What the TV says of it, in English. Of a Back on the TV, which is no
+    /// error, the viewer reads in their own language.
+    var displayMessage: String {
+        if reason == SiloControlHandoffCancelReason.controllerCancelled { return AppLanguage.string(.castRemoteErrorCancelledOnTv) }
+        let provided = message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return provided.isEmpty ? AppLanguage.string(.castRemoteErrorSetupCancelled) : provided
+    }
+}
+
 /// What the phone waits for from the TV on one SiloControl connection: the
 /// TV's hello, which fixes the protocol version, and the TV's replies to a
 /// profile handoff offer.
@@ -117,6 +127,10 @@ final class SiloControlHandshake {
         changes.notify()
     }
 
+    /// The TV's hello is here, and with it what the TV can do. Once the
+    /// connection is gone it says nothing about the next one.
+    var hasHello: Bool { receivedHello && !isClosed }
+
     /// Whether the TV's hello listed `feature`. False until the hello arrives.
     func tvSupports(_ feature: String) -> Bool {
         tvFeatures.contains(feature)
@@ -157,8 +171,7 @@ final class SiloControlHandshake {
     private func throwIfCancelled(_ requestId: String) throws {
         guard handoffRequestId == requestId else { throw CancellationError() }
         guard let cancellation, cancellation.requestId == requestId else { return }
-        let provided = cancellation.message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let message = provided.isEmpty ? AppLanguage.string(.castRemoteErrorSetupCancelled) : provided
+        let message = cancellation.displayMessage
         if cancellation.reason == SiloControlHandoffCancelReason.replaceConfirmationRequired {
             throw SiloControlHandoffError.replaceConfirmationRequired(cancellation.nowPlaying, message: message)
         }

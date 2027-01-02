@@ -120,6 +120,8 @@ final class NowPlayingController {
     struct Handlers {
         var play: () -> Void
         var pause: () -> Void
+        /// What plays may have no Pause.
+        var canPause: () -> Bool = { true }
         var isPaused: () -> Bool
         /// Silo source-media time, not Aether's transport-local player time.
         var currentTime: () -> Double
@@ -432,9 +434,9 @@ final class NowPlayingController {
         guard let center = commandCenter else { return }
 
         addTransportTarget(to: center.playCommand) { handlers, _ in handlers.play() }
-        addTransportTarget(to: center.pauseCommand) { handlers, _ in handlers.pause() }
+        addTransportTarget(to: center.pauseCommand) { handlers, _ in if handlers.canPause() { handlers.pause() } }
         addTransportTarget(to: center.togglePlayPauseCommand) { handlers, _ in
-            handlers.isPaused() ? handlers.play() : handlers.pause()
+            if handlers.isPaused() { handlers.play() } else if handlers.canPause() { handlers.pause() }
         }
         applySkipIntervals(to: center)
         addTransportTarget(to: center.skipForwardCommand) { [weak self] handlers, event in
@@ -511,6 +513,10 @@ final class NowPlayingController {
 
     private func updateCommandAvailability() {
         guard drivesBoundCenters, let center = commandCenter else { return }
+        let canPause = handlers?.canPause() ?? true
+        center.pauseCommand.isEnabled = canPause
+        // Play still ends a pause.
+        center.togglePlayPauseCommand.isEnabled = canPause || handlers?.isPaused() == true
         let canSkip = handlers?.canSkip() ?? true
         center.skipForwardCommand.isEnabled = canSkip
         center.skipBackwardCommand.isEnabled = canSkip
