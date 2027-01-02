@@ -25,6 +25,9 @@ extension View {
     /// The overlay handles Menu itself (`onExitCommand`). It inherits only
     /// the locale, the layout direction and a channel menu's styling; pass it
     /// any model it needs.
+    ///
+    /// - Parameter givesWay: It closes by itself for a player, so it doesn't
+    ///   count as something in the player's way (`SiloRemoteScreen`).
     func tvFocusCover<Item: Identifiable, Overlay: View>(
         item: Item?,
         onDismiss: (() -> Void)? = nil,
@@ -39,6 +42,7 @@ extension View {
 
     func tvFocusCover<Overlay: View>(
         isPresented: Bool,
+        givesWay: Bool = false,
         onDismiss: (() -> Void)? = nil,
         @ViewBuilder content: @escaping () -> Overlay
     ) -> some View {
@@ -46,6 +50,7 @@ extension View {
             TVFocusCoverHost(
                 itemId: isPresented ? AnyHashable(true) : nil,
                 overlay: isPresented ? content() : nil,
+                givesWay: givesWay,
                 onDismiss: onDismiss
             )
                 .frame(width: 0, height: 0)
@@ -57,6 +62,7 @@ extension View {
 private struct TVFocusCoverHost<Overlay: View>: UIViewRepresentable {
     let itemId: AnyHashable?
     let overlay: Overlay?
+    var givesWay = false
     let onDismiss: (() -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -71,6 +77,7 @@ private struct TVFocusCoverHost<Overlay: View>: UIViewRepresentable {
     func updateUIView(_ view: TVFocusCoverAnchor, context: Context) {
         let environment = context.environment
         context.coordinator.onDismiss = onDismiss
+        context.coordinator.givesWay = givesWay
         context.coordinator.show(
             itemId,
             overlay.map {
@@ -93,17 +100,21 @@ private struct TVFocusCoverHost<Overlay: View>: UIViewRepresentable {
     @MainActor
     final class Coordinator {
         var onDismiss: (() -> Void)?
+        var givesWay = false
         weak var anchor: TVFocusCoverAnchor?
         private var overlay: AnyView?
         private var controller: TVOverlayHostingController<AnyView>?
         private var isUpdateScheduled = false
+        private var isClosing = false
 
         func show(_ itemId: AnyHashable?, _ overlay: AnyView?) {
             let wasWanted = self.overlay != nil
             self.overlay = itemId == nil ? nil : overlay
             if wasWanted, self.overlay == nil, controller == nil {
                 // Closed by its owner while something else had it hidden.
-                DispatchQueue.main.async { [self] in onDismiss?() }
+                DispatchQueue.main.async { [self] in
+                    if self.overlay == nil, controller == nil, !isClosing { onDismiss?() }
+                }
             }
             if let controller, let overlay = self.overlay {
                 controller.rootView = overlay
@@ -137,6 +148,7 @@ private struct TVFocusCoverHost<Overlay: View>: UIViewRepresentable {
                     return
                 }
                 let controller = TVOverlayHostingController(rootView: visibleOverlay)
+                controller.givesWay = givesWay
                 controller.onClosed = { [weak self, weak controller] in
                     guard let self, let controller, self.controller === controller else { return }
                     self.controller = nil
@@ -151,12 +163,14 @@ private struct TVFocusCoverHost<Overlay: View>: UIViewRepresentable {
                 top.present(controller, animated: false)
             } else if visibleOverlay == nil, let controller {
                 self.controller = nil
+                isClosing = true
                 // Still wanted when only its page went away.
                 let isClosedByOwner = overlay == nil
                 // Ask the presenter: a controller that has presented another,
                 // such as a picker over a dialog, dismisses only that one.
                 (controller.presentingViewController ?? controller)
                     .dismiss(animated: false) { [self] in
+                        isClosing = false
                         if isClosedByOwner { onDismiss?() }
                     }
             }
@@ -178,6 +192,7 @@ private final class TVFocusCoverAnchor: UIView {
 /// a system dialog or the player.
 final class TVOverlayHostingController<Content: View>: UIHostingController<Content> {
     var onClosed: (() -> Void)?
+    var givesWay = false
 
     override init(rootView: Content) {
         super.init(rootView: rootView)

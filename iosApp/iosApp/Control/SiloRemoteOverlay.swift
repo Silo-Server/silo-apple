@@ -29,7 +29,12 @@ struct SiloRemoteScreen {
     }
 
     private static func presented(by controller: UIViewController) -> UIViewController? {
-        controller.presentedViewController ?? controller.children.lazy.compactMap(presented).first
+        let page = controller.presentedViewController ?? controller.children.lazy.compactMap(presented).first
+        #if os(tvOS)
+        // The standby screen closes by itself when a player opens.
+        if (page as? TVOverlayHostingController<AnyView>)?.givesWay == true { return nil }
+        #endif
+        return page
     }
 
     static var scene: UIWindowScene? {
