@@ -80,7 +80,7 @@ final class LiveTVSystemPlayback {
             pause: { [weak stream] in stream?.setPaused(true) },
             isPaused: { [weak stream] in stream?.paused ?? true },
             currentTime: { [weak stream] in stream?.rewind?.position ?? 0 },
-            seek: { [weak stream] in stream?.seek(to: $0) },
+            seek: { [weak stream] in if stream?.canSeek == true { stream?.seek(to: $0) } },
             hasActiveLoad: { [weak stream] in stream?.isRunning == true },
             isLive: true,
             canSkip: { [weak stream] in stream?.canSeek == true }

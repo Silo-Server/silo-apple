@@ -286,6 +286,7 @@ struct SiloControlRemoteView: View {
                 hidesPosterSpoiler: foregroundPosterSlot?.hidesSpoiler(with: spoilers.settings) == true,
                 posterAspectRatio: foregroundPosterAspectRatio,
                 channelTile: isOnChannel ? controller.pendingLaunch?.channel ?? controller.channelInfo.item?.channel : nil,
+                staysLive: devices.isShared(controller.state?.sessionId),
                 onPreviousChannel: controller.neighbour(-1) == nil ? nil : { controller.stepChannel(-1) },
                 onNextChannel: controller.neighbour(1) == nil ? nil : { controller.stepChannel(1) },
                 errorMessage: controller.errorMessage,
@@ -428,6 +429,8 @@ struct RemoteNowPlayingContent: View {
     var posterAspectRatio: CGFloat = 2.0 / 3.0
     /// Stands for a channel's program without a picture.
     var channelTile: LiveTVChannel? = nil
+    /// Together with other rooms a channel has nothing to rewind, and is live.
+    var staysLive = false
     /// Nil where this phone's lineup has no such channel.
     var onPreviousChannel: (() -> Void)? = nil
     var onNextChannel: (() -> Void)? = nil
@@ -931,7 +934,7 @@ struct RemoteNowPlayingContent: View {
                 .transition(.opacity)
             } else if let channel {
                 RemoteChannelTimeline(
-                    channel: channel, clock: clock, preview: $scrubPreview, onCommit: commitScrub,
+                    channel: channel, staysLive: staysLive, clock: clock, preview: $scrubPreview, onCommit: commitScrub,
                     onGoLive: { onCommand(.goLive) }
                 )
                 .transition(.opacity)
@@ -1243,6 +1246,7 @@ private extension Color {
 /// moves on. Without one there is only the way to live.
 private struct RemoteChannelTimeline: View {
     let channel: SiloControlChannelState
+    let staysLive: Bool
     let clock: RemotePlaybackClock
     @Binding var preview: Double?
     let onCommit: () -> Void
@@ -1253,7 +1257,8 @@ private struct RemoteChannelTimeline: View {
         TimelineView(.animation(minimumInterval: 0.25, paused: !clock.isPlaying())) { context in
             let position = channel.clamped(preview ?? clock.displayTime(asOf: context.date))
             let behind = channel.behind(at: position)
-            let isLive = channel.isLive(at: position, isPlaying: clock.isPlaying(asOf: context.date))
+            let isPlaying = clock.isPlaying(asOf: context.date)
+            let isLive = staysLive && isPlaying || channel.isLive(at: position, isPlaying: isPlaying)
             VStack(spacing: 8) {
                 if let start = channel.seekStart, let live = channel.livePosition {
                     Slider(

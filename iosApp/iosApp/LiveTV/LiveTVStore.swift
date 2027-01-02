@@ -1795,7 +1795,7 @@ final class LiveTVStore {
         }
     }
 
-    #if os(tvOS)
+    #if os(iOS) || os(tvOS)
     /// A channel as the server has it now, which says whether it can be played.
     /// What was read before stands in when there is no answer.
     func findChannel(_ id: String) async -> LiveTVChannel? {

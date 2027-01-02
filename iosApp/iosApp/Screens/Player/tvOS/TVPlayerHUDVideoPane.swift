@@ -91,15 +91,13 @@ struct HUDVideoPane: View {
 
             HUDPaneColumn(.playerHudPlayback) {
                 VStack(spacing: 2) {
+                    if viewModel.isLiveChannelPlayback, SiloRemoteDevices.shared.channelSession != nil { roomsRow }
                     // The room or schedule controls speed and what plays next.
                     // The sleep timer still belongs to this viewer.
                     if !viewModel.isWatchPartyPlayback, !viewModel.isLiveChannelPlayback {
                         if viewModel.remoteSessionReady,
                            SiloRemoteDevices.shared.snapshot?.local?.sessionId == viewModel.currentRemoteSessionId {
-                            HUDSettingRow(label: .remoteDevicesTitle, value: "", systemImage: "tv.and.hifispeaker.fill") {
-                                showingDevices = true
-                            }
-                            .focused($focusedField, equals: .devices)
+                            roomsRow
                         }
                         HUDSettingRow(label: .playerSettingsSpeed, value: PlaybackSpeedOptions.label(viewModel.effectivePlaybackSpeed)) {
                             activePicker = HUDPickerPresentation(
@@ -162,7 +160,10 @@ struct HUDVideoPane: View {
                 .playerMenuPosition()
         }
         .tvFocusCover(isPresented: showingDevices) {
-            SiloRemoteTVPicker(preferredSession: viewModel.currentRemoteSessionId) { showingDevices = false }
+            SiloRemoteTVPicker(
+                preferredSession: viewModel.isLiveChannelPlayback
+                    ? SiloRemoteDevices.shared.channelSession : viewModel.currentRemoteSessionId
+            ) { showingDevices = false }
         }
         .playerDialogCover(item: activePicker) { picker in
             HUDPickerDialog(presentation: picker, onClose: closePicker) {
@@ -176,6 +177,13 @@ struct HUDVideoPane: View {
             }
         }
         .animation(.easeOut(duration: SiloTheme.fastDuration), value: activePicker?.id)
+    }
+
+    private var roomsRow: some View {
+        HUDSettingRow(label: .remoteDevicesTitle, value: "", systemImage: "tv.and.hifispeaker.fill") {
+            showingDevices = true
+        }
+        .focused($focusedField, equals: .devices)
     }
 
     private var qualityValue: String {
