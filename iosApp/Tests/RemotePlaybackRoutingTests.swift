@@ -122,6 +122,25 @@ final class RemotePlaybackRoutingTests: XCTestCase {
                        "the TV must not ask again after the user agreed here to replace Oak Street")
     }
 
+    /// They chose the TV, so the title neither starts here nor goes nowhere
+    /// without a word.
+    func testATVThatLeftWhileTheUserWasAskedIsReported() async {
+        let router = AppRouter()
+        var reports = 0
+        router.remotePlaybackInterceptor = { _, _ in false }
+        router.reportEngagedTVLeft = { reports += 1 }
+        router.remotePlaybackCurrentTitle = { (title: "Oak Street", contentId: "oak", targetName: "Living Room") }
+        router.presentPlayer(contentId: "maple")
+        router.confirmReplaceRemotePlayback()
+        await expectEventually("the replacement was reported") { reports == 1 }
+
+        router.isRemotePlaybackEngaged = { true }
+        router.presentOfflinePlayer(downloadId: "d1", contentId: "c1")
+        router.sendPendingOfflinePlayToTV()
+        await expectEventually("the download was reported") { reports == 2 }
+        XCTAssertNil(router.presentedPlayer)
+    }
+
     /// Same title, so nothing asked here; the TV still asks when another
     /// profile is the one watching it.
     func testResumingTheSameTitleDoesNotAsk() async {

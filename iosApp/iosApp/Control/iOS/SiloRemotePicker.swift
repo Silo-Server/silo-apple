@@ -31,7 +31,10 @@ struct SiloRemotePicker: View {
     private static let stop = "stop"
 
     private var content: some View {
-        Group {
+        // `arrange` can set the order before there are rows to read it, and
+        // SwiftUI would then draw them with the old one.
+        _ = order
+        return Group {
             if let source = devices.source {
                 playingContent(source)
             } else {
@@ -254,12 +257,7 @@ struct SiloRemotePicker: View {
         .accessibilityLabel(Text(.commonDone))
     }
 
-    /// Tells two rooms of the same name apart.
-    private func suffix(_ device: SiloRemoteDevice) -> String? {
-        guard device.id != devices.snapshot?.selfId,
-              listed.contains(where: { $0.name == device.name && $0.id != device.id }) else { return nil }
-        return String(device.id.suffix(4))
-    }
+    private func suffix(_ device: SiloRemoteDevice) -> String? { devices.roster?.suffix(device) }
 
     private func status(_ device: SiloRemoteDevice, isOn: Bool, isJoining: Bool) -> (text: Text, isProblem: Bool)? {
         if let problem = devices.rooms.problems[device.id] {

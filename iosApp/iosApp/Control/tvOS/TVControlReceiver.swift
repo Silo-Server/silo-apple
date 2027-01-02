@@ -1323,17 +1323,11 @@ final class TVControlReceiver {
     }
 
     private static func cachedDisplayTitle(for detail: ItemDetail) -> String? {
-        if SiloMediaType.isEpisode(detail.type),
-           let series = detail.seriesTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !series.isEmpty {
-            let parts = [
-                series,
-                detail.seasonNumber.map { "S\($0)" },
-                detail.episodeNumber.map { "E\($0)" },
-            ].compactMap { $0 }
-            return parts.joined(separator: " · ")
-        }
-        return sanitizedOfferTitle(detail.title)
+        sanitizedOfferTitle(SiloControlOfferTitle.make(
+            type: detail.type, title: detail.title, seriesTitle: sanitizedOfferTitle(detail.seriesTitle),
+            seasonNumber: detail.seasonNumber, episodeNumber: detail.episodeNumber,
+            episodeLabels: detail.episodeLabels, airDate: detail.airDate
+        ))
     }
 
     /// The standby screen shows while an authorized, non-passive controller

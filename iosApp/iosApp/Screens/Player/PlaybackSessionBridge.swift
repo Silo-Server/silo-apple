@@ -44,7 +44,7 @@ struct PreparedPlayback {
     }
 
     /// "S1 · E2" (or the air date for a date-labeled series), "S1" or "E2".
-    private static func episodeTag(
+    static func episodeTag(
         season: Int?, episode: Int?, style: EpisodeLabel.Style, labels: String?, airDate: String?
     ) -> String? {
         switch (season, episode) {

@@ -317,6 +317,7 @@ struct WatchPartyVotes {
     private(set) var rows: [WatchPartySuggestion] = []
     private(set) var personal: [String: Bool] = [:]
     private(set) var revision: UInt64 = 0
+    var lacksPersonalVotes: Bool { rows.contains { personal[$0.id] == nil } }
 
     mutating func receive(_ suggestions: [WatchPartySuggestion]) {
         rows = suggestions.map { suggestion in

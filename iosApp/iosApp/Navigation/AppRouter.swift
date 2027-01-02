@@ -698,6 +698,8 @@ final class AppRouter {
     /// `replaceConsent` is set once the user agreed to replace what the TV
     /// is playing, so the TV doesn't ask them a second time.
     var remotePlaybackInterceptor: ((_ request: SiloControlPlaybackRequest, _ replaceConsent: SiloControlReplaceConsent?) async -> Bool)?
+    /// Tells the user that the TV they just chose for a play is gone.
+    var reportEngagedTVLeft: (() -> Void)?
     /// Whether a TV is engaged right now, for sites that must not open the
     /// local player at all (a PiP restore) rather than route a request.
     var isRemotePlaybackEngaged: (() -> Bool)?
@@ -736,9 +738,14 @@ final class AppRouter {
     func confirmReplaceRemotePlayback() {
         guard let choice = pendingReplaceRemotePlayback else { return }
         pendingReplaceRemotePlayback = nil
+        sendToChosenTV(choice.request, SiloControlReplaceConsent(contentId: choice.currentContentId))
+    }
+
+    /// The TV can leave while the user is asked. They chose it, so the play
+    /// does not go to this device instead.
+    private func sendToChosenTV(_ request: SiloControlPlaybackRequest, _ consent: SiloControlReplaceConsent?) {
         guard let remotePlaybackInterceptor else { return }
-        let consent = SiloControlReplaceConsent(contentId: choice.currentContentId)
-        Task { _ = await remotePlaybackInterceptor(choice.request, consent) }
+        Task { if await !remotePlaybackInterceptor(request, consent) { reportEngagedTVLeft?() } }
     }
 
     /// User chose the phone for a pending offline play.
@@ -753,8 +760,7 @@ final class AppRouter {
     func sendPendingOfflinePlayToTV() {
         guard let choice = pendingOfflinePlayChoice else { return }
         pendingOfflinePlayChoice = nil
-        guard let remotePlaybackInterceptor else { return }
-        Task { _ = await remotePlaybackInterceptor(choice.request, nil) }
+        sendToChosenTV(choice.request, nil)
     }
     #endif
 

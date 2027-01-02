@@ -16,6 +16,7 @@ final class SiloControlTests: XCTestCase {
         XCTAssertEqual(den.name, "Apple TV")
         XCTAssertEqual(den.pickerTitle, "Den")
         XCTAssertEqual(den.deviceLabel, "Apple TV")
+        XCTAssertEqual(SiloControlClient.unreachableMessage(for: den), "Couldn't reach Den.")
         let renamed = try target("Bedroom")
         XCTAssertEqual(den.id, renamed.id)
         XCTAssertNotEqual(den, renamed)
@@ -364,6 +365,11 @@ final class SiloControlPhoneMultiControllerTests: XCTestCase {
         XCTAssertEqual(
             SiloControlOfferTitle.make(type: "movie", title: "Oak Street", seriesTitle: "Ignored", seasonNumber: nil, episodeNumber: nil),
             "Oak Street"
+        )
+        XCTAssertEqual(
+            SiloControlOfferTitle.make(type: "episode", title: "Final", seriesTitle: "League", seasonNumber: 2026, episodeNumber: 12,
+                                       episodeLabels: "air_date", airDate: "2026-11-20"),
+            "League · Nov 20, 2026"
         )
         XCTAssertNil(SiloControlOfferTitle.make(type: "movie", title: "  ", seriesTitle: nil, seasonNumber: nil, episodeNumber: nil))
     }

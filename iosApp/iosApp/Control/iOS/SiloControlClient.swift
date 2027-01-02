@@ -259,7 +259,7 @@ final class SiloControlClient {
             if userEndedSessionCount != endedByUser { return true }
             guard hasActiveSession else {
                 if errorMessage == nil {
-                    errorMessage = lastTarget.map { AppLanguage.string(.remoteErrorReconnectFailed($0.name)) }
+                    errorMessage = lastTarget.map { AppLanguage.string(.remoteErrorReconnectFailed($0.pickerTitle)) }
                         ?? AppLanguage.string(.remoteErrorReconnectFailedUnnamed)
                 }
                 isShowingRemoteControl = true
@@ -268,6 +268,12 @@ final class SiloControlClient {
         }
         await launch(request, replaceConsent: replaceConsent)
         return true
+    }
+
+    /// The viewer chose the TV for a title, and it had left while they were asked.
+    func reportEngagedTVLeft() {
+        errorMessage = AppLanguage.string(.castRemoteErrorLostTv)
+        isShowingRemoteControl = true
     }
 
     @discardableResult
@@ -527,7 +533,7 @@ final class SiloControlClient {
     nonisolated static func unreachableMessage(for target: SiloControlTarget) -> String {
         target.transport.isRoku
             ? AppLanguage.string(.remoteErrorUnreachableRoku(target.name))
-            : AppLanguage.string(.remoteErrorUnreachable(target.name))
+            : AppLanguage.string(.remoteErrorUnreachable(target.pickerTitle))
     }
 
     nonisolated static func pairingNeededMessage(for target: SiloControlTarget) -> String {
@@ -712,7 +718,7 @@ final class SiloControlClient {
             clearPendingLaunch(matching: launchId)
             pendingReplace = SiloControlPendingReplace(
                 request: request, nowPlaying: nowPlaying,
-                tvName: activeTarget?.name, fallbackMessage: message
+                tvName: activeTarget?.pickerTitle, fallbackMessage: message
             )
         } catch SiloControlHandoffError.cancelled(let message)
                     where handshake.tvSupports(SiloControlFeature.multiController) {
@@ -1758,7 +1764,7 @@ final class SiloControlClient {
             isPlaying: clock.isPlaying(),
             mediaKind: .video,
             artist: state.subtitle,
-            albumTitle: activeTarget.map { AppLanguage.string(.castPlayingOn($0.name)) },
+            albumTitle: activeTarget.map { AppLanguage.string(.castPlayingOn($0.pickerTitle)) },
             playbackRate: state.playbackSpeed
         )
     }
