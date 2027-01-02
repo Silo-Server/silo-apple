@@ -39,6 +39,37 @@ final class LiveTVProgramInfoTests: XCTestCase {
         XCTAssertEqual(format.facts(info), ["Drama", "Mystery", "Crime", "1995", "PG", "Repeat"].joined(separator: "\u{00A0}· "))
     }
 
+    func testTheProgramHasTheGenresItsSummaryLeavesOut() throws {
+        let summary = #","summary":{"media_item_id":"m1","genres":["A","B","C","D"]}"#
+        XCTAssertEqual(try info(#","categories":["A","B","C","D","E","F"]"# + summary, isLive: false).genres, ["A", "B", "C", "D", "E", "F"])
+        let short = #","summary":{"media_item_id":"m1","genres":["Drame"]}"#
+        XCTAssertEqual(try info(#","categories":["Drama"]"# + short, isLive: false).genres, ["Drame"])
+    }
+
+    func testAnEpisodesTitleComesFromItsSummaryFirst() throws {
+        let members = #","season_number":2,"episode_number":5,"subtitle":"Landfall""#
+        let plain = try details(members)
+        XCTAssertEqual(format.episodeLine(plain.program, summary: nil), format.episodeLine(plain.program))
+        let read = try details(members + #","summary":{"media_item_id":"m1","type":"episode","series_title":"S","title":"Terre en vue"}"#)
+        XCTAssertEqual(format.episodeLine(read.program, summary: read.summary)?.hasSuffix(" · Terre en vue"), true)
+        // A movie's title is the heading already.
+        let movie = try details(#","summary":{"media_item_id":"m1","type":"movie","title":"Harbor Lights"}"#)
+        XCTAssertNil(format.episodeLine(movie.program, summary: movie.summary))
+    }
+
+    func testALongDescriptionIsReadInPartsWithNothingLeftOut() {
+        let short = String(repeating: "A storm nears. ", count: 20).trimmingCharacters(in: .whitespaces)
+        XCTAssertEqual(LiveTVReadingParts.split(short), [short])
+        let long = String(repeating: "A storm nears the harbor. ", count: 190).trimmingCharacters(in: .whitespaces)
+        for text in [long, String(repeating: "嵐が港に近づく。", count: 600), String(repeating: "x", count: 5000)] {
+            let parts = LiveTVReadingParts.split(text)
+            XCTAssertGreaterThan(parts.count, 5)
+            XCTAssertLessThanOrEqual(parts.map(\.count).max() ?? 0, LiveTVReadingParts.longest * 3 / 2)
+            XCTAssertEqual(parts.joined().filter { !$0.isWhitespace }, text.filter { !$0.isWhitespace })
+        }
+        XCTAssertTrue(LiveTVReadingParts.split(long).allSatisfy { $0.hasPrefix("A storm") && $0.hasSuffix("harbor.") })
+    }
+
     func testPeopleAreGroupedByRoleAndAnUnknownRoleIsLeftOut() throws {
         let info = try info(#"""
         ,"credits":[{"role":"director","name":"Dee Director"},{"role":"actor","name":"Ann Actor","character":"Captain Rowe"},
@@ -68,6 +99,32 @@ final class LiveTVProgramInfoTests: XCTestCase {
         XCTAssertNil(broken.airDate)
         XCTAssertEqual(broken.year, 2008)
     }
+
+    #if os(tvOS)
+    private func card(_ program: LiveTVProgram) -> LiveTVOnNowCard {
+        LiveTVOnNowCard(LiveTVOnNowItem(channel: LiveTVChannel(id: "c1", name: "Harbor One"), now: LiveTVOnNowSlot(program: program)))
+    }
+
+    func testTheGuidesHeaderSaysAFullDateInPlaceOfTheYear() throws {
+        // An episode the guide does not number, so its card has a year.
+        let program = try details(#","kind":"series","subtitle":"The Lamp Room","categories":["Drama"],"year":2008"#).program
+        let card = self.card(program)
+        XCTAssertEqual(format.tvCardFacts(card, expanded: true), "The Lamp Room · Drama · 2008")
+        XCTAssertEqual(
+            format.tvCardFacts(card, expanded: true, airDate: "2008-01-20"),
+            "The Lamp Room · Drama · Aired January 20, 2008"
+        )
+    }
+
+    func testAPosterStandsInOnlyWhereThereIsNoOtherPicture() throws {
+        func poster(_ members: String) throws -> String? {
+            let read = try details(members + #","poster_url":"https://silo.example/p""#)
+            return card(read.program).withPoster(read.posterUrl).posterUrl
+        }
+        XCTAssertEqual(try poster(""), "https://silo.example/p")
+        XCTAssertNil(try poster(#","image_url":"https://silo.example/w""#))
+    }
+    #endif
 
     func testAPosterIsResolvedAgainstTheServerLikeThePicture() throws {
         let details = try details(#","image_url":"/api/v2/tv/a","poster_url":"/api/v2/tv/b""#)

@@ -986,8 +986,11 @@ struct LiveTVStreamView: View {
             pill(.tvGuideGuide, systemImage: "tablecells", word: words) {
                 store.requestFullGuide(channelID: stream.channel?.id)
             }
-            if let program = LiveTVProgramSelection.onNow(stream.channel, store: store) {
-                pill(.tvMenuDetails, systemImage: "info.circle", word: false) { details = program }
+            if LiveTVProgramSelection.onNow(stream.channel, store: store) != nil {
+                // Another program can have started since the row was drawn.
+                pill(.tvMenuDetails, systemImage: "info.circle", word: false) {
+                    details = LiveTVProgramSelection.onNow(stream.channel, store: store)
+                }
             }
             if stream.scheduled != nil {
                 pill(.playerTracksTitle, systemImage: "captions.bubble", word: words) { showTracks = true }

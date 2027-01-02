@@ -407,8 +407,11 @@ struct LiveChannelControlStrip: View {
                 stripButton("chevron.up", label: .tvPlayerChannelDown) { session.channelDown() }
                 stripButton("chevron.down", label: .tvPlayerChannelUp) { session.channelUp() }
             }
-            if let program = LiveTVProgramSelection.onNow(session.channel, store: .shared) {
-                stripButton("info.circle", label: .tvMenuDetails) { onShowDetails(program) }
+            if LiveTVProgramSelection.onNow(session.channel, store: .shared) != nil {
+                stripButton("info.circle", label: .tvMenuDetails) {
+                    // Another program can have started since the strip was drawn.
+                    if let program = LiveTVProgramSelection.onNow(session.channel, store: .shared) { onShowDetails(program) }
+                }
             }
             Button {
                 LiveTVStore.shared.requestFullGuide(channelID: session.channelId)

@@ -169,8 +169,9 @@ extension LiveTVFormat {
 
     /// The line under an On Now card's heading: the episode's code and own
     /// title, or a movie's genres and year.
-    /// `kind` has its own label beside the line, and is not said twice.
-    func secondLine(_ card: LiveTVOnNowCard, beside kind: LiveTVProgramKind? = nil) -> String? {
+    /// `kind` has its own label beside the line, and is not said twice. Nor is
+    /// the year where a full date follows.
+    func secondLine(_ card: LiveTVOnNowCard, beside kind: LiveTVProgramKind? = nil, showsYear: Bool = true) -> String? {
         var parts: [String] = []
         if let episode = card.episode {
             if let season = episode.season, let number = episode.number {
@@ -183,7 +184,7 @@ extension LiveTVFormat {
                 return ![kind.rawValue, AppLanguage.string(kind.name, locale: locale)]
                     .contains { $0.caseInsensitiveCompare(genre) == .orderedSame }
             })
-            if let year = card.year { parts.append(String(year)) }
+            if showsYear, let year = card.year { parts.append(String(year)) }
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ") // i18n-ignore: punctuation between facts of a title
     }

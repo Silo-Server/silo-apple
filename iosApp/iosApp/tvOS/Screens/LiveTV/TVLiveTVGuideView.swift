@@ -1440,8 +1440,13 @@ struct TVLiveTVProgramDetail: View {
 
     /// The texts take focus too: that is how the remote scrolls to them.
     private enum Place: Hashable {
-        case watch, favorite, library, description, credits
-        var isText: Bool { self == .description || self == .credits }
+        case watch, favorite, library, description(Int), credits
+        var isText: Bool {
+            switch self {
+            case .description, .credits: true
+            case .watch, .favorite, .library: false
+            }
+        }
     }
 
     private static let tallest: CGFloat = 960
@@ -1463,7 +1468,7 @@ struct TVLiveTVProgramDetail: View {
         let hasProgram = block.hasListing
         // What the guide holds comes first, so its picture is not read twice.
         let summary = selection.summary(store: store) ?? model.details?.summary
-        let card = block.tvCard(on: channel, summary: summary)
+        let card = block.tvCard(on: channel, summary: summary)?.withPoster(model.details?.posterUrl)
         let info = selection.info(model, summary: summary)
         let next = block.isUnlisted ? nil : selection.nextProgram(at: now, store: store, locale: locale)
         let content = VStack(alignment: .leading, spacing: 16) {
@@ -1482,13 +1487,13 @@ struct TVLiveTVProgramDetail: View {
                         .foregroundStyle(Color.siloOnSurface)
                         .lineLimit(2)
                         .accessibilityAddTraits(.isHeader)
-                    if let program = block.detailProgram, let line = format.episodeLine(program) {
+                    if let program = block.detailProgram, let line = format.episodeLine(program, summary: summary) {
                         Text(verbatim: line)
                             .font(.siloCaption)
                             .foregroundStyle(Color.siloSecondaryText)
                             .lineLimit(2)
                     }
-                    if let info {
+                    if let info, LiveTVProgramFacts.hasContent(info, format: format) {
                         // All genres of a film can need a second line.
                         VStack(alignment: .leading, spacing: 6) { LiveTVProgramFacts(info: info, format: format) }
                             .font(.siloCaption)
@@ -1539,11 +1544,16 @@ struct TVLiveTVProgramDetail: View {
             Divider()
             actions(waiting: isNow && !hasProgram && !block.isUnlisted)
             if hasProgram, let overview = model.overview ?? card?.overview {
-                Text(verbatim: overview)
-                    .font(.siloBody)
-                    .foregroundStyle(Color.siloOnSurface.opacity(0.9))
-                    .modifier(TVLiveTVReadingStop(isFocused: focused == .description))
-                    .focused($focused, equals: .description)
+                // Each stop's padding overlaps the next one's.
+                VStack(alignment: .leading, spacing: -TVLiveTVReadingStop.padding) {
+                    ForEach(Array(LiveTVReadingParts.split(overview).enumerated()), id: \.offset) { index, part in
+                        Text(verbatim: part)
+                            .font(.siloBody)
+                            .foregroundStyle(Color.siloOnSurface.opacity(0.9))
+                            .modifier(TVLiveTVReadingStop(isFocused: focused == .description(index)))
+                            .focused($focused, equals: .description(index))
+                    }
+                }
             }
             if let info, LiveTVProgramCredits.hasContent(info) {
                 LiveTVProgramCredits(info: info, locale: locale)
@@ -1607,11 +1617,12 @@ struct TVLiveTVProgramDetail: View {
 
 /// A text the remote can rest on, with nothing to press.
 private struct TVLiveTVReadingStop: ViewModifier {
+    static let padding: CGFloat = 16
     let isFocused: Bool
 
     func body(content: Content) -> some View {
         content
-            .padding(16)
+            .padding(Self.padding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.white.opacity(isFocused ? 0.1 : 0), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .focusable()

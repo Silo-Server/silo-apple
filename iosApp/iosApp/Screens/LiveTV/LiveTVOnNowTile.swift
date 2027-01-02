@@ -3,13 +3,18 @@ import SwiftUI
 #if os(tvOS)
 extension LiveTVFormat {
     /// Keep the same order on Home, On Now, the guide and program details.
-    func tvCardFacts(_ card: LiveTVOnNowCard, expanded: Bool = false) -> String? {
+    /// `airDate` is the day an episode first aired, where it has been read.
+    func tvCardFacts(_ card: LiveTVOnNowCard, expanded: Bool = false, airDate: String? = nil) -> String? {
         // Guide providers can supply an episode title without numbering.
         let subtitle = card.episode == nil ? card.block?.detailProgram?.subtitle : nil
-        var parts = [subtitle, secondLine(card, beside: expanded ? card.block?.detailProgram?.programKind : nil), card.rating].compactMap { $0?.liveTVNonblank }
+        let aired = airDate.flatMap { DetailDateFormatting.longDate($0, locale: locale) }
+            .map { AppLanguage.string(.homeAiredOn($0), locale: locale) }
+        let line = secondLine(card, beside: expanded ? card.block?.detailProgram?.programKind : nil, showsYear: aired == nil)
+        var parts = [subtitle, line, card.rating].compactMap { $0?.liveTVNonblank }
         if expanded {
             if let runtime = card.runtimeMinutes { parts.append(duration(minutes: runtime)) }
         }
+        if let aired { parts.append(aired) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ") // i18n-ignore: punctuation between program facts
     }
 }
@@ -23,10 +28,7 @@ struct TVLiveTVFacts: View {
 
     var body: some View {
         let kind = card.block?.detailProgram?.programKind
-        let aired = airDate.flatMap { DetailDateFormatting.longDate($0, locale: format.locale) }
-            .map { AppLanguage.string(.homeAiredOn($0), locale: format.locale) }
-        let parts = [format.tvCardFacts(card, expanded: true), aired].compactMap { $0 }
-        let facts = parts.isEmpty ? nil : parts.joined(separator: " · ") // i18n-ignore: punctuation between program facts
+        let facts = format.tvCardFacts(card, expanded: true, airDate: airDate)
         if kind != nil || facts != nil {
             HStack(spacing: 18) {
                 if let kind { LiveTVKindLabel(kind: kind).layoutPriority(1) }

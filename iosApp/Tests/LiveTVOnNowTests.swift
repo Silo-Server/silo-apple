@@ -439,6 +439,18 @@ final class LiveTVOnNowTests: XCTestCase {
         XCTAssertNil(stub.requests.last?.query["mode"])
     }
 
+    func testAProgramReadSendsArtworkSizesOnlyWhenAsked() async throws {
+        let stub = APIv2TestStub()
+        let client = try await client(stub)
+        stub.reply(path: "/api/v2/tv/programs/p1", 200,
+                   #"{"id":"p1","channel_id":"a","start_at":"2026-01-02T18:00:00Z","end_at":"2026-01-02T19:00:00Z","title":"T"}"#)
+        // An older server refuses a read with a parameter it does not know.
+        _ = try await client.liveTVProgram(id: "p1", sizesArtwork: false)
+        XCTAssertEqual(stub.requests.last?.query, [:])
+        _ = try await client.liveTVProgram(id: "p1", sizesArtwork: true)
+        XCTAssertEqual(stub.requests.last?.query, ["poster_width": "352", "backdrop_width": "640"])
+    }
+
     // MARK: When it is read again
 
     /// A store over a server whose on-now answers `items()`.

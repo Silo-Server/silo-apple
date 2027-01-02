@@ -30,9 +30,10 @@ struct LiveTVProgramInfo: Equatable {
     init(program: LiveTVProgram, details: LiveTVProgramDetails?, summary: LiveTVProgramSummary?, isLive: Bool) {
         let program = details?.program ?? program
         kind = program.programKind
-        let named = summary?.genres ?? []
+        // A summary stops at four, in the viewer's language. The program has the rest.
+        let named = summary?.genres ?? [], all = program.categories ?? []
         var seen = Set<String>()
-        genres = (named.isEmpty ? program.categories ?? [] : named)
+        genres = (named.isEmpty ? all : named.count < 4 ? named : named + all.dropFirst(named.count))
             .compactMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).liveTVNonblank }
             .filter { seen.insert($0.lowercased()).inserted }
         contentRating = summary?.contentRating?.liveTVNonblank ?? program.rating?.liveTVNonblank
@@ -76,6 +77,37 @@ extension LiveTVFormat {
     }
 }
 
+/// A description in parts that each fit the screen of an Apple TV. The remote
+/// moves from one part to the next, so nothing in between can be left out.
+enum LiveTVReadingParts {
+    static let longest = 500
+
+    /// One part, unless the text is much longer than that.
+    static func split(_ text: String) -> [String] {
+        var parts: [String] = []
+        var rest = text[...]
+        while rest.count > longest * 3 / 2 {
+            let end = cut(rest)
+            parts.append(String(rest[..<end]))
+            rest = rest[end...].drop(while: \.isWhitespace)
+        }
+        parts.append(String(rest))
+        return parts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
+
+    /// After the last line, sentence or word that ends in the second half.
+    private static func cut(_ text: Substring) -> Substring.Index {
+        let limit = text.index(text.startIndex, offsetBy: longest)
+        let half = text[text.index(text.startIndex, offsetBy: longest / 2)..<limit]
+        let sentence = half.indices.last { index in
+            if "。！？".contains(half[index]) { return true }
+            return ".!?…".contains(half[index]) && text[text.index(after: index)].isWhitespace
+        }
+        guard let last = half.lastIndex(where: \.isNewline) ?? sentence ?? half.lastIndex(where: \.isWhitespace) else { return limit }
+        return text.index(after: last)
+    }
+}
+
 extension LiveTVCreditRole {
     var name: LocalizedStringResource {
         switch self {
@@ -97,6 +129,10 @@ extension LiveTVCreditRole {
 struct LiveTVProgramFacts: View {
     let info: LiveTVProgramInfo
     let format: LiveTVFormat
+
+    static func hasContent(_ info: LiveTVProgramInfo, format: LiveTVFormat) -> Bool {
+        info.kind != nil || info.starRating != nil || format.facts(info) != nil
+    }
 
     var body: some View {
         if let kind = info.kind { LiveTVKindLabel(kind: kind) }

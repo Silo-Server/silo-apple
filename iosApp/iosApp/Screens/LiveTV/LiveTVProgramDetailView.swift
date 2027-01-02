@@ -9,6 +9,8 @@ final class LiveTVProgramDetailModel {
     private var item: ItemDetail?
     private(set) var contentId: String?
     private(set) var isLoading = false
+    /// The program was read, or could not be.
+    private(set) var hasRead = false
     @ObservationIgnored private let readItem: (String) async throws -> ItemDetail
 
     init(readItem: @escaping (String) async throws -> ItemDetail = { try await SiloAPI.shared.itemDetail(contentId: $0) }) {
@@ -31,7 +33,10 @@ final class LiveTVProgramDetailModel {
     func load(programId: String?, store: LiveTVStore) async {
         guard let programId, details == nil, !isLoading else { return }
         isLoading = true
-        defer { isLoading = false }
+        defer {
+            isLoading = false
+            hasRead = true
+        }
         guard let answer = try? await store.programDetails(programId) else { return }
         details = answer
         guard let mediaItemId = answer.program.mediaItemId, !mediaItemId.isEmpty else { return }
@@ -100,7 +105,8 @@ struct LiveTVProgramDetailView: View {
 
     /// The channel as the store holds it now, so the star follows a toggle.
     private var channel: LiveTVChannel {
-        store.channel(selection.channel.id) ?? selection.channel
+        let id = selection.channel.id
+        return store.channel(id) ?? store.watchedChannel(id) ?? selection.channel
     }
 
     var body: some View {
@@ -134,10 +140,17 @@ struct LiveTVProgramDetailView: View {
                             .clipShape(RoundedRectangle(cornerRadius: SiloTheme.smallCornerRadius, style: .continuous))
                             .accessibilityHidden(true)
                         } else if let image = block.detailProgram?.imageUrl?.liveTVNonblank {
-                            LiveTVProgramArtwork(url: image, thumbhash: nil, targetWidth: 160)
-                                .frame(width: 112, height: 63)
-                                .clipShape(RoundedRectangle(cornerRadius: SiloTheme.smallCornerRadius, style: .continuous))
-                                .accessibilityHidden(true)
+                            Group {
+                                // A poster may take its place, so wait instead of loading both.
+                                if model.hasRead || !LiveTVFeatureStore.shared.hasProgramDetails {
+                                    LiveTVProgramArtwork(url: image, thumbhash: nil, targetWidth: 160)
+                                } else {
+                                    Color.white.opacity(0.05)
+                                }
+                            }
+                            .frame(width: 112, height: 63)
+                            .clipShape(RoundedRectangle(cornerRadius: SiloTheme.smallCornerRadius, style: .continuous))
+                            .accessibilityHidden(true)
                         }
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 8) {
@@ -151,7 +164,7 @@ struct LiveTVProgramDetailView: View {
                                 .marked(block.detailProgram?.mark(at: now))
                                 .foregroundStyle(Color.siloOnSurface)
                                 .accessibilityAddTraits(.isHeader)
-                            if let program = block.detailProgram, let line = format.episodeLine(program) {
+                            if let program = block.detailProgram, let line = format.episodeLine(program, summary: summary) {
                                 Text(verbatim: line)
                                     .font(.subheadline)
                                     .foregroundStyle(Color.siloSecondaryText)

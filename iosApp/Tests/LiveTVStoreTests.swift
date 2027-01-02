@@ -453,6 +453,22 @@ final class LiveTVStoreTests: XCTestCase {
         XCTAssertEqual(store.lineupRevision, "rev-1+")
     }
 
+    /// The player's list can be filtered to others than the channel it plays.
+    func testAWatchedChannelOutsideTheListsKeepsItsFavorite() async {
+        var service = server.service
+        let start = scheduler.now
+        service.onNowPage = { _ in
+            LiveTVOnNowPage(items: [LiveTVOnNowItem(channel: LiveTVChannel(id: "far", name: "Far"))],
+                            lineupRevision: "rev-1", serverTime: start, timezone: "UTC")
+        }
+        let player = LiveTVStore(service: service, scheduler: scheduler)
+        player.watchChannel("far")
+        await waitForLineup { player.watchedChannel("far") != nil }
+        XCTAssertNil(player.channel("far"))
+        await player.setFavorite(channelId: "far", favorite: true)
+        XCTAssertEqual(player.watchedChannel("far")?.favorite, true)
+    }
+
     func testARefusedFavoriteFlipsBackAndSaysSo() async {
         await openGuide()
         server.failure = LiveTVFixtures.unreachable

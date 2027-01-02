@@ -165,7 +165,7 @@ struct LiveTVOnNowCard: Equatable, Identifiable {
     let overview: String?
     let backdropUrl: String?
     let backdropThumbhash: String?
-    let posterUrl: String?
+    private(set) var posterUrl: String?
     let posterThumbhash: String?
     let upNext: UpNext?
     /// The guide block of what is on, for the details view and for Watch.
@@ -243,6 +243,14 @@ struct LiveTVOnNowCard: Equatable, Identifiable {
         upNext = isUnlisted ? nil : item.next.map { next in
             UpNext(start: next.program.startAt, title: next.summary?.heading ?? next.program.title)
         }
+    }
+
+    /// The card with the guide's own poster, where nothing else is a picture.
+    func withPoster(_ url: String?) -> Self {
+        guard posterUrl == nil, backdropUrl == nil else { return self }
+        var card = self
+        card.posterUrl = url?.liveTVNonblank
+        return card
     }
 
     func mark(at now: Date) -> LiveTVMark? { block?.program?.mark(at: now) }

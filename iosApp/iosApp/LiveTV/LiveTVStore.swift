@@ -2285,6 +2285,10 @@ final class LiveTVStore {
            lineupOnNow?.items[index].channel.favorite != favorite {
             lineupOnNow?.items[index].channel.favorite = favorite
         }
+        // A list in the player can leave out the channel being watched.
+        if watchedItem?.id == channelId, watchedItem?.channel.favorite != favorite {
+            watchedItem?.channel.favorite = favorite
+        }
     }
 
     /// Hides a collection from the profile's own lists and offers Undo.
