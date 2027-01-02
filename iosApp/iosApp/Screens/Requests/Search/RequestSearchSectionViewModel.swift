@@ -2,6 +2,8 @@ import Foundation
 
 struct RequestSearchInput: Equatable {
     let query: String
+    /// Nil under a filter with nothing to request.
+    let mediaType: RequestMediaType?
     let granted: Bool
     let generation: Int
 }
@@ -36,16 +38,16 @@ final class RequestSearchSectionViewModel {
         waitingForGrant = false
     }
 
-    func onQueryChanged(_ query: String) {
+    func onQueryChanged(_ query: String, mediaType: RequestMediaType? = .all) {
         cancelPendingSearch()
         let trimmed = query.trimmingCharacters(in: .whitespaces)
         let access = RequestsFeatureStore.shared
-        guard access.isEnabled, trimmed.count > 1 else {
+        guard access.isEnabled, let mediaType, trimmed.count > 1 else {
             results = []
             settled = nil
             return
         }
-        let input = RequestSearchInput(query: trimmed, granted: true, generation: access.generation)
+        let input = RequestSearchInput(query: trimmed, mediaType: mediaType, granted: true, generation: access.generation)
         guard input != settled else { return }
         settled = nil
         results = []
@@ -62,13 +64,13 @@ final class RequestSearchSectionViewModel {
             guard !Task.isCancelled, input.generation == access.generation else { return }
             if access.needsCheck { await access.ensureAccess() }
             guard !Task.isCancelled, input.generation == access.generation, access.canSend else { return }
-            await performSearch(input)
+            await performSearch(input, mediaType: mediaType)
         }
     }
 
-    private func performSearch(_ input: RequestSearchInput) async {
+    private func performSearch(_ input: RequestSearchInput, mediaType: RequestMediaType) async {
         do {
-            let page = try await api.requestsSearch(query: input.query)
+            let page = try await api.requestsSearch(query: input.query, mediaType: mediaType)
             guard !Task.isCancelled, RequestsFeatureStore.shared.generation == input.generation,
                   RequestsFeatureStore.shared.canSend else { return }
             settled = input

@@ -445,12 +445,14 @@ struct SearchView: View {
         .onChange(of: viewModel.query) { _, _ in
             viewModel.onQueryChanged()
         }
-        .task(id: RequestSearchInput(query: viewModel.query, granted: RequestsFeatureStore.shared.isEnabled,
+        .task(id: RequestSearchInput(query: viewModel.query,
+                                     mediaType: viewModel.selectedMediaType.requestMediaType,
+                                     granted: RequestsFeatureStore.shared.isEnabled,
                                      generation: RequestsFeatureStore.shared.generation)) {
-            requestsViewModel.onQueryChanged(viewModel.query)
+            requestsViewModel.onQueryChanged(viewModel.query, mediaType: viewModel.selectedMediaType.requestMediaType)
         }
         .onChange(of: requestsViewModel.waitingForGrant && RequestsFeatureStore.shared.canSend) { _, resume in
-            if resume { requestsViewModel.onQueryChanged(viewModel.query) }
+            if resume { requestsViewModel.onQueryChanged(viewModel.query, mediaType: viewModel.selectedMediaType.requestMediaType) }
         }
         .onDisappear { requestsViewModel.cancelPendingSearch() }
         .task(id: seededQuery?.id) {
