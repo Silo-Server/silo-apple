@@ -72,6 +72,7 @@ final class ArtworkDecodeSizeTests: XCTestCase {
     /// Playback drops older backdrop-sized decodes and keeps the two newest
     /// (the pages under the player) while it trims the rest to the floor,
     /// including on a second playback start with no artwork drawn between.
+    @MainActor
     func testPlaybackTrimKeepsNewestBackdropsUnderPressure() throws {
         // Create the static prefetcher on the app's pipeline first, so the
         // trim below doesn't bind it to this test's pipeline for good.
