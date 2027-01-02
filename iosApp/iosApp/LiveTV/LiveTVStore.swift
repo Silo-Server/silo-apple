@@ -8,7 +8,7 @@ struct LiveTVService {
     var collections: (_ includeHidden: Bool) async throws -> LiveTVCollectionList
     var guidePage: (LiveTVGuideQuery) async throws -> LiveTVGuidePage
     var onNowPage: (LiveTVOnNowQuery) async throws -> LiveTVOnNowPage = { _ in throw URLError(.unsupportedURL) }
-    var program: (_ id: String) async throws -> LiveTVProgram
+    var program: (_ id: String) async throws -> LiveTVProgramDetails
     var channel: (_ id: String) async throws -> LiveTVChannel
     var tune: (_ channelId: String) async throws -> LiveTVTune
     var setFavorite: (_ channelId: String, _ favorite: Bool) async throws -> Void
@@ -35,7 +35,10 @@ struct LiveTVService {
         collections: { try await SiloAPI.shared.apiV2Client.liveTVCollections(includeHidden: $0) },
         guidePage: { try await SiloAPI.shared.apiV2Client.liveTVGuidePage($0) },
         onNowPage: { try await SiloAPI.shared.apiV2Client.liveTVOnNowPage($0) },
-        program: { try await SiloAPI.shared.apiV2Client.liveTVProgram(id: $0) },
+        program: {
+            let sizes = await LiveTVFeatureStore.shared.hasProgramDetails
+            return try await SiloAPI.shared.apiV2Client.liveTVProgram(id: $0, sizesArtwork: sizes)
+        },
         channel: { try await SiloAPI.shared.apiV2Client.liveTVChannel(id: $0) },
         tune: { try await SiloAPI.shared.apiV2Client.tuneLiveTVChannel(id: $0) },
         setFavorite: { try await SiloAPI.shared.apiV2Client.setLiveTVFavorite(channelId: $0, favorite: $1) },
@@ -1755,8 +1758,13 @@ final class LiveTVStore {
         try await service.tune(id)
     }
 
-    /// One program whole, with the catalog item its slot plays.
+    /// One program with its description, which lists leave out.
     func program(_ id: String) async throws -> LiveTVProgram {
+        try await programDetails(id).program
+    }
+
+    /// One program whole: what it is about, who is in it, and its artwork.
+    func programDetails(_ id: String) async throws -> LiveTVProgramDetails {
         do {
             return try await service.program(id)
         } catch {

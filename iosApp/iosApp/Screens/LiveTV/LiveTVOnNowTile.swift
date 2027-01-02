@@ -14,13 +14,19 @@ extension LiveTVFormat {
     }
 }
 
-/// The program's kind and facts on one line, in the guide's header and the details.
+/// The program's kind and facts on one line, in the guide's header.
 struct TVLiveTVFacts: View {
     let card: LiveTVOnNowCard
     let format: LiveTVFormat
+    /// The day an episode first aired, where it has been read.
+    var airDate: String?
 
     var body: some View {
-        let kind = card.block?.detailProgram?.programKind, facts = format.tvCardFacts(card, expanded: true)
+        let kind = card.block?.detailProgram?.programKind
+        let aired = airDate.flatMap { DetailDateFormatting.longDate($0, locale: format.locale) }
+            .map { AppLanguage.string(.homeAiredOn($0), locale: format.locale) }
+        let parts = [format.tvCardFacts(card, expanded: true), aired].compactMap { $0 }
+        let facts = parts.isEmpty ? nil : parts.joined(separator: " · ") // i18n-ignore: punctuation between program facts
         if kind != nil || facts != nil {
             HStack(spacing: 18) {
                 if let kind { LiveTVKindLabel(kind: kind).layoutPriority(1) }

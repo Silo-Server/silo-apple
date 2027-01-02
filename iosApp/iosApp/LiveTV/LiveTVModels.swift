@@ -24,6 +24,9 @@ struct LiveTVCapabilities: Decodable, Equatable, Sendable {
     /// The administrator's extra buffer for whoever has not chosen one. A
     /// server without this has no such setting.
     var liveBufferDefaultSeconds: Int? = nil
+    /// Whether a program read answers with the library's artwork, and takes
+    /// the sizes to answer it in.
+    var programDetails: Bool? = nil
 
     /// An entry point shows only when the server has the feature on and the
     /// acting profile may use it.
@@ -200,6 +203,54 @@ struct LiveTVProgram: Decodable, Hashable, Identifiable, Sendable {
         let mark = mark(at: now)
         return mark == .live ? nil : mark
     }
+}
+
+/// One program read by itself: the slot, and what the lists leave out. Kept
+/// apart from ``LiveTVProgram``, which a guide holds thousands of. Every member
+/// but the slot can be missing, and an older server sends fewer of them.
+struct LiveTVProgramDetails: Decodable, Equatable, Sendable {
+    let program: LiveTVProgram
+    /// The guide's or the library's score as sent: "7.5/10", or a bare number.
+    var starRating: String? = nil
+    var credits: [LiveTVCredit] = []
+    /// The day an episode first aired, "2008-01-20". Never with ``releaseDate``.
+    var airDate: String? = nil
+    var releaseDate: String? = nil
+    var isRepeat = false
+    @ArtworkURL var posterUrl: String? = nil
+    /// The library item of a scheduled channel's slot, when the profile may see it.
+    var summary: LiveTVProgramSummary? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case starRating, credits, airDate, releaseDate, isRepeat, posterUrl, summary
+    }
+
+    init(program: LiveTVProgram) { self.program = program }
+
+    init(from decoder: Decoder) throws {
+        program = try LiveTVProgram(from: decoder)
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        starRating = try container.decodeIfPresent(String.self, forKey: .starRating)
+        credits = try container.decodeIfPresent([LiveTVCredit].self, forKey: .credits) ?? []
+        airDate = try container.decodeIfPresent(String.self, forKey: .airDate)
+        releaseDate = try container.decodeIfPresent(String.self, forKey: .releaseDate)
+        isRepeat = try container.decodeIfPresent(Bool.self, forKey: .isRepeat) ?? false
+        _posterUrl = try container.decode(ArtworkURL.self, forKey: .posterUrl)
+        summary = try container.decodeIfPresent(LiveTVProgramSummary.self, forKey: .summary)
+    }
+}
+
+/// One person a guide or the library names on a program.
+struct LiveTVCredit: Decodable, Hashable, Sendable {
+    /// Read through ``LiveTVCreditRole``. One this app does not know is left out.
+    let role: String
+    let name: String
+    /// Who an actor plays.
+    var character: String? = nil
+}
+
+enum LiveTVCreditRole: String, Sendable {
+    case director, actor, writer, adapter, producer, composer, editor, presenter, commentator, guest
 }
 
 /// What a program is, for coloring the guide, naming the type and filtering.

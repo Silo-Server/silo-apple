@@ -229,6 +229,7 @@ struct LiveTVStreamView: View {
     @State private var showsRemainingTime = true
     @State private var showTracks = false
     @State private var showSettings = false
+    @State private var details: LiveTVProgramSelection?
     @State private var nestedSheet = false
     @State private var pictureInPicture = PictureInPictureCoordinator.shared
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -277,7 +278,7 @@ struct LiveTVStreamView: View {
             .onWindowCornersChange { corners = $0 }
             .onAppear { orientation.activateLivePlayer(owner: stream) }
             .onChange(of: stream.scheduled?.model.isScrubbing) { _, _ in keepControls() }
-            .onChange(of: showTracks || showSettings) { _, _ in revealControls() }
+            .onChange(of: showTracks || showSettings || details != nil) { _, _ in revealControls() }
             .sheet(isPresented: $showTracks) {
                 if let model = stream.scheduled?.model {
                     TrackSelectionSheet(viewModel: model, nestedSheetCoversPlayer: $nestedSheet) {
@@ -292,6 +293,7 @@ struct LiveTVStreamView: View {
                     PlayerSettingsSheet(viewModel: model, sleepTimer: model.sleepTimer, statsOverlayVisible: nil)
                 }
             }
+            .sheet(item: $details) { LiveTVProgramDetailView(selection: $0, store: store) }
             .onDisappear { orientation.deactivatePlayer(owner: stream) }
             #else
             if let tune = stream.scheduled {
@@ -404,7 +406,7 @@ struct LiveTVStreamView: View {
                 .keyboardShortcut(.space, modifiers: [])
                 .opacity(0)
                 .accessibilityHidden(true)
-                .disabled(!stream.canSeek || stream.phase != .playing || drawer || showTracks || showSettings)
+                .disabled(!stream.canSeek || stream.phase != .playing || drawer || showTracks || showSettings || details != nil)
         }
         #endif
     }
@@ -418,7 +420,7 @@ struct LiveTVStreamView: View {
     private func hideWhenDue() async {
         guard controls, !drawer, stream.phase == .playing, !voiceOver else { return }
         #if os(iOS)
-        guard !stream.paused, !showTracks, !showSettings, stream.scheduled?.model.isScrubbing != true else { return }
+        guard !stream.paused, !showTracks, !showSettings, details == nil, stream.scheduled?.model.isScrubbing != true else { return }
         #else
         // While paused only what the viewer opened stays.
         guard !scrubbing, menu == nil, !stream.paused || !takesFocus else { return }
@@ -984,6 +986,9 @@ struct LiveTVStreamView: View {
             pill(.tvGuideGuide, systemImage: "tablecells", word: words) {
                 store.requestFullGuide(channelID: stream.channel?.id)
             }
+            if let program = LiveTVProgramSelection.onNow(stream.channel, store: store) {
+                pill(.tvMenuDetails, systemImage: "info.circle", word: false) { details = program }
+            }
             if stream.scheduled != nil {
                 pill(.playerTracksTitle, systemImage: "captions.bubble", word: words) { showTracks = true }
                 pill(.playerSettingsSheetTitle, systemImage: "ellipsis", word: false) { showSettings = true }
@@ -1324,13 +1329,26 @@ struct LiveTVStreamView: View {
                     #if os(tvOS)
                     LiveTVLag(stream: stream)
                     #else
-                    if stream.canSeek, stream.behindLive {
-                        Button(.tvPlayerGoLive) { stream.goLive(); revealControls() }
-                            .font(.subheadline.bold()).buttonStyle(.bordered).buttonBorderShape(.capsule)
-                    } else if stream.phase == .playing {
-                        HStack(spacing: 5) {
-                            Circle().fill(.red).frame(width: 8, height: 8)
-                            Text(.tvPlayerLive).font(.caption.bold()).textCase(.uppercase)
+                    // Under each other, they take no more of the title's width.
+                    let corner = large ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(alignment: .trailing, spacing: 0))
+                    corner {
+                        if stream.canSeek, stream.behindLive {
+                            Button(.tvPlayerGoLive) { stream.goLive(); revealControls() }
+                                .font(.subheadline.bold()).buttonStyle(.bordered).buttonBorderShape(.capsule)
+                        } else if stream.phase == .playing {
+                            HStack(spacing: 5) {
+                                Circle().fill(.red).frame(width: 8, height: 8)
+                                Text(.tvPlayerLive).font(.caption.bold()).textCase(.uppercase)
+                            }
+                        }
+                        if let slot, slot.detailProgram != nil {
+                            Button { details = LiveTVProgramSelection(channel: channel, block: slot) } label: {
+                                Image(systemName: "info.circle").font(.body.weight(.semibold))
+                                    .frame(width: 44, height: 44, alignment: large ? .center : .trailing)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(Text(.tvMenuDetails))
                         }
                     }
                     #endif

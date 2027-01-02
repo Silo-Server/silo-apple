@@ -140,6 +140,8 @@ struct TVLiveTVGuideView: View {
         /// What the server said about each program read so far, empty for one with
         /// no description. The lists leave descriptions out.
         var descriptions: [String: String] = [:]
+        /// The days those of them that are episodes first aired.
+        var airDates: [String: String] = [:]
         /// The channel in the station column that has focus.
         var channel: String?
         /// Only a destination inside the listing can be its entry point. In
@@ -820,8 +822,9 @@ struct TVLiveTVGuideView: View {
     }
 
     private func readDescription(of id: String) async {
-        guard following.descriptions[id] == nil, let details = try? await store.program(id) else { return }
-        following.descriptions[id] = details.description?.liveTVNonblank ?? ""
+        guard following.descriptions[id] == nil, let details = try? await store.programDetails(id) else { return }
+        following.airDates[id] = details.airDate?.liveTVNonblank
+        following.descriptions[id] = details.program.description?.liveTVNonblank ?? ""
     }
 
     /// In a body of its own, over room the page gives it whatever it says.
@@ -893,7 +896,7 @@ struct TVLiveTVGuideView: View {
                         .foregroundStyle(.white.opacity(found.block.isUnlisted ? 0.6 : 1))
                         .lineLimit(1)
                     if let card = found.block.tvCard(on: found.channel, summary: summary) {
-                        TVLiveTVFacts(card: card, format: format)
+                        TVLiveTVFacts(card: card, format: format, airDate: found.block.detailProgram.flatMap { following.airDates[$0.id] })
                             .font(.system(size: 24))
                             .foregroundStyle(Color.white.opacity(0.75))
                     }
@@ -1431,9 +1434,17 @@ struct TVLiveTVProgramDetail: View {
 
     @Environment(\.locale) private var locale
     @State private var model = LiveTVProgramDetailModel()
-    @FocusState private var focused: Action?
+    @FocusState private var focused: Place?
+    @State private var contentHeight: CGFloat?
+    @State private var scroll = ScrollPosition(edge: .top)
 
-    private enum Action: Hashable { case watch, favorite, library }
+    /// The texts take focus too: that is how the remote scrolls to them.
+    private enum Place: Hashable {
+        case watch, favorite, library, description, credits
+        var isText: Bool { self == .description || self == .credits }
+    }
+
+    private static let tallest: CGFloat = 960
 
     private var channel: LiveTVChannel {
         store.channel(selection.channel.id) ?? selection.channel
@@ -1450,9 +1461,12 @@ struct TVLiveTVProgramDetail: View {
         let block = selection.block
         let isNow = block.start <= now && block.end > now
         let hasProgram = block.hasListing
-        let card = block.tvCard(on: channel, summary: selection.summary(store: store))
+        // What the guide holds comes first, so its picture is not read twice.
+        let summary = selection.summary(store: store) ?? model.details?.summary
+        let card = block.tvCard(on: channel, summary: summary)
+        let info = selection.info(model, summary: summary)
         let next = block.isUnlisted ? nil : selection.nextProgram(at: now, store: store, locale: locale)
-        return VStack(alignment: .leading, spacing: 16) {
+        let content = VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .top, spacing: 24) {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 12) {
@@ -1468,8 +1482,15 @@ struct TVLiveTVProgramDetail: View {
                         .foregroundStyle(Color.siloOnSurface)
                         .lineLimit(2)
                         .accessibilityAddTraits(.isHeader)
-                    if let card {
-                        TVLiveTVFacts(card: card, format: format)
+                    if let program = block.detailProgram, let line = format.episodeLine(program) {
+                        Text(verbatim: line)
+                            .font(.siloCaption)
+                            .foregroundStyle(Color.siloSecondaryText)
+                            .lineLimit(2)
+                    }
+                    if let info {
+                        // All genres of a film can need a second line.
+                        VStack(alignment: .leading, spacing: 6) { LiveTVProgramFacts(info: info, format: format) }
                             .font(.siloCaption)
                             .foregroundStyle(Color.siloSecondaryText)
                     }
@@ -1508,11 +1529,6 @@ struct TVLiveTVProgramDetail: View {
                     : isNow && !channel.isLive && next == nil ? .tvPlayerNothingPlayingBody : .tvDetailNothingScheduledBody)
                     .font(.siloBody)
                     .foregroundStyle(Color.siloSecondaryText)
-            } else if let overview = model.overview ?? card?.overview {
-                Text(verbatim: overview)
-                    .font(.siloBody)
-                    .foregroundStyle(Color.siloOnSurface.opacity(0.9))
-                    .lineLimit(4)
             }
             if let next {
                 Text(.tvOnNowNext(format.zonedTime(next.start), AppLanguage.isolated(next.title)))
@@ -1522,9 +1538,33 @@ struct TVLiveTVProgramDetail: View {
             }
             Divider()
             actions(waiting: isNow && !hasProgram && !block.isUnlisted)
+            if hasProgram, let overview = model.overview ?? card?.overview {
+                Text(verbatim: overview)
+                    .font(.siloBody)
+                    .foregroundStyle(Color.siloOnSurface.opacity(0.9))
+                    .modifier(TVLiveTVReadingStop(isFocused: focused == .description))
+                    .focused($focused, equals: .description)
+            }
+            if let info, LiveTVProgramCredits.hasContent(info) {
+                LiveTVProgramCredits(info: info, locale: locale)
+                    .font(.siloBody)
+                    .modifier(TVLiveTVReadingStop(isFocused: focused == .credits))
+                    .focused($focused, equals: .credits)
+            }
         }
         .padding(40)
         .frame(width: 1080)
+        return ScrollView(.vertical, showsIndicators: false) {
+            content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+        }
+        .scrollPosition($scroll)
+        .frame(width: 1080, height: min(contentHeight ?? Self.tallest, Self.tallest))
+        // Nothing above the buttons takes focus, so the title comes back with them.
+        .onChange(of: focused) { _, place in
+            guard let place, !place.isText else { return }
+            withAnimation(.easeOut(duration: SiloTheme.fastDuration)) { scroll.scrollTo(edge: .top) }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: SiloTheme.Skyline.dropdownCornerRadius, style: .continuous))
         .modifier(TVSkylinePanelChrome())
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.siloBackground.ignoresSafeArea())
@@ -1562,6 +1602,20 @@ struct TVLiveTVProgramDetail: View {
         .buttonStyle(TVBrowsePanelRowStyle())
         .focusSection()
         .defaultFocus($focused, .watch)
+    }
+}
+
+/// A text the remote can rest on, with nothing to press.
+private struct TVLiveTVReadingStop: ViewModifier {
+    let isFocused: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.white.opacity(isFocused ? 0.1 : 0), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .focusable()
+            .focusEffectDisabled()
     }
 }
 

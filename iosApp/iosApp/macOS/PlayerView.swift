@@ -109,6 +109,8 @@ private struct MacPlayerScreen: View {
     /// Keeps the player on its channel while it shows one.
     @State private var channelSession: LiveChannelSession?
     @State private var showsChannelList = false
+    /// The program whose details are open over the channel.
+    @State private var details: LiveTVProgramSelection?
     /// A HUD control has keyboard focus (keyboard navigation).
     @FocusedValue(\.macPlayerHUDHasFocus) private var hudHasFocus
     /// The control-bar popover that is open, if any.
@@ -181,7 +183,8 @@ private struct MacPlayerScreen: View {
                         onToggleFullScreen: toggleFullScreen,
                         onHeightChange: { controlBarHeight = $0 },
                         channelSession: channelSession,
-                        onShowChannels: { showsChannelList = true }
+                        onShowChannels: { showsChannelList = true },
+                        onShowDetails: { details = $0 }
                     )
                     .transition(.opacity)
                 }
@@ -267,7 +270,7 @@ private struct MacPlayerScreen: View {
                     }
                 }
 
-                MacPlayerKeyMonitor(isEnabled: openPanel == nil && !isTrackingMenu && !showsParty && !showsChannelList, controlHasFocus: hudHasFocus == true) { command in
+                MacPlayerKeyMonitor(isEnabled: openPanel == nil && !isTrackingMenu && !showsParty && details == nil && !showsChannelList, controlHasFocus: hudHasFocus == true) { command in
                     handleCommand(command)
                 }
                 .frame(width: 0, height: 0)
@@ -277,7 +280,7 @@ private struct MacPlayerScreen: View {
             // The picture runs under the title bar, so swipes there count too.
             MacPlayerTrackpadScrubCapture(
                 viewModel: viewModel,
-                isEnabled: viewModel.error == nil && !viewModel.isStartingPlayback && openPanel == nil && !isTrackingMenu && !showsChannelList
+                isEnabled: viewModel.error == nil && !viewModel.isStartingPlayback && openPanel == nil && !isTrackingMenu && details == nil && !showsChannelList
             )
             .ignoresSafeArea()
         }
@@ -329,6 +332,9 @@ private struct MacPlayerScreen: View {
         .sheet(isPresented: $showsParty) {
             WatchPartyRoomPanel(session: .shared, playbackEnded: viewModel.hasReachedEndOfFile)
                 .frame(minWidth: 640, minHeight: 520)
+        }
+        .sheet(item: $details, onDismiss: { viewModel.revealControls() }) {
+            LiveTVProgramDetailView(selection: $0, store: .shared)
         }
         // Keep the channel layout mounted while onAppear opens the session.
         // Only leaving the player should close it and dispose the view model.

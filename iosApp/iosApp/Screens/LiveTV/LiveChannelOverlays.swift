@@ -376,6 +376,7 @@ struct LiveChannelControlStrip: View {
     let viewModel: PlayerViewModel
     let session: LiveChannelSession
     let onShowChannels: () -> Void
+    let onShowDetails: (LiveTVProgramSelection) -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -405,6 +406,9 @@ struct LiveChannelControlStrip: View {
             if session.canChangeChannel {
                 stripButton("chevron.up", label: .tvPlayerChannelDown) { session.channelDown() }
                 stripButton("chevron.down", label: .tvPlayerChannelUp) { session.channelUp() }
+            }
+            if let program = LiveTVProgramSelection.onNow(session.channel, store: .shared) {
+                stripButton("info.circle", label: .tvMenuDetails) { onShowDetails(program) }
             }
             Button {
                 LiveTVStore.shared.requestFullGuide(channelID: session.channelId)

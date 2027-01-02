@@ -17,6 +17,7 @@ final class LiveTVFeatureStore {
     private(set) var reportsStalls = false
     private(set) var takesHEVC = false
     private(set) var takesDirect = false
+    private(set) var hasProgramDetails = false
     /// Nil where the server has no Live TV buffer to set.
     private(set) var bufferDefaultSeconds: Int?
     /// Nil without a row to show, so that profile reads no Home TV data.
@@ -57,6 +58,7 @@ final class LiveTVFeatureStore {
         reportsStalls = supportsLive && capabilities.liveStallReports == true
         takesHEVC = supportsLive && capabilities.liveHevc == true
         takesDirect = supportsLive && capabilities.liveDirect == true
+        hasProgramDetails = isEnabled && capabilities.programDetails == true
         bufferDefaultSeconds = supportsLive ? capabilities.liveBufferDefaultSeconds : nil
         isResolved = true
     }
@@ -74,6 +76,7 @@ final class LiveTVFeatureStore {
         reportsStalls = false
         takesHEVC = false
         takesDirect = false
+        hasProgramDetails = false
         bufferDefaultSeconds = nil
         isEnabled = false
         isResolved = false
