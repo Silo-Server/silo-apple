@@ -125,6 +125,17 @@ struct TVHomeCustomizeOverlay: View {
                 .transition(.opacity)
             }
         }
+        .tvFocusCover(isPresented: editor.isConfirmingDiscard && !isFinishingDone) {
+            TVSettingsConfirmationOverlay(
+                title: .curationDiscardChangesTitle,
+                confirmTitle: .curationDiscardChangesButton,
+                cancel: { editor.isConfirmingDiscard = false },
+                confirm: {
+                    editor.discardUnsentEdits()
+                    finishAndClose()
+                }
+            )
+        }
         .fullScreenCover(isPresented: $isShowingAddRow, onDismiss: {
             reclaimCompositeFocus()
         }) {

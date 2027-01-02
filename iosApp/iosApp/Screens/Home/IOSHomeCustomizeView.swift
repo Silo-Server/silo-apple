@@ -90,6 +90,15 @@ struct IOSHomeCustomizeView: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
+        .alert(Text(.curationDiscardChangesTitle), isPresented: $editor.isConfirmingDiscard) {
+            Button(.commonCancel, role: .cancel) {}
+            Button(.curationDiscardChangesButton, role: .destructive) {
+                editor.discardUnsentEdits()
+                finishAndClose()
+            }
+        } message: {
+            if let error = editor.saveError { Text(verbatim: error) }
+        }
     }
 
     @ViewBuilder
@@ -393,21 +402,8 @@ struct IOSHomeCustomizeView: View {
             .accessibilityLabel(.homeCustomizeOptions)
 
             Button {
-                guard !isFinishingDone else { return }
                 hapticCount += 1
-                isFinishingDone = true
-                onFinishingChange?(true)
-                let initialScope = editor.scope
-                Task {
-                    let settled = await editor.waitForPendingSaves()
-                    let othersSettled = settled ? (await beforeDone?(initialScope) ?? true) : true
-                    isFinishingDone = false
-                    onFinishingChange?(false)
-                    if settled && othersSettled {
-                        editor.triggerFeedRefresh()
-                        onDone()
-                    }
-                }
+                finishAndClose()
             } label: {
                 HStack(spacing: 6) {
                     if isFinishingDone {
@@ -436,6 +432,23 @@ struct IOSHomeCustomizeView: View {
         )
         .shadow(color: .black.opacity(0.45), radius: 20, y: 10)
         .padding(.bottom, isStandaloneScreen ? 20 : 28)
+    }
+
+    private func finishAndClose() {
+        guard !isFinishingDone else { return }
+        isFinishingDone = true
+        onFinishingChange?(true)
+        let initialScope = editor.scope
+        Task {
+            let settled = await editor.waitForPendingSaves()
+            let othersSettled = settled ? (await beforeDone?(initialScope) ?? true) : true
+            isFinishingDone = false
+            onFinishingChange?(false)
+            if settled && othersSettled {
+                editor.triggerFeedRefresh()
+                onDone()
+            }
+        }
     }
 }
 
