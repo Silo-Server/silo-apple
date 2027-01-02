@@ -116,9 +116,13 @@ extension APIv2Client {
 
     // MARK: getTVProgram
 
-    /// One program whole, with the catalog item its slot plays.
-    func liveTVProgram(id: String) async throws -> LiveTVProgram {
-        try await liveTVCall("GET", path: "/api/v2/tv/programs/\(try catalogPathSegment(id))", status: 200)
+    /// One program whole, with the catalog item its slot plays. `sizesArtwork`
+    /// only where the capabilities say the read takes sizes.
+    func liveTVProgram(id: String, sizesArtwork: Bool) async throws -> LiveTVProgramDetails {
+        try await liveTVCall(
+            "GET", path: "/api/v2/tv/programs/\(try catalogPathSegment(id))",
+            query: sizesArtwork ? ["poster_width": "352", "backdrop_width": "640"] : [:], status: 200
+        )
     }
 
     // MARK: tuneTVChannel

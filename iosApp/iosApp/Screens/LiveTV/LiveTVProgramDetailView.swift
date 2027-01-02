@@ -1,29 +1,50 @@
 import SwiftUI
 
 /// What the details of one guide block show beyond the guide's own row: the
-/// catalog item its slot plays, for the description and artwork.
+/// program read whole and, for a scheduled slot, the catalog item it plays.
 @MainActor
 @Observable
 final class LiveTVProgramDetailModel {
-    private(set) var item: ItemDetail?
-    private var guideDescription: String?
-    var overview: String? {
-        item?.overview?.liveTVNonblank ?? guideDescription
-    }
+    private(set) var details: LiveTVProgramDetails?
+    private var item: ItemDetail?
     private(set) var contentId: String?
     private(set) var isLoading = false
+    /// The program was read, or could not be.
+    private(set) var hasRead = false
+    @ObservationIgnored private let readItem: (String) async throws -> ItemDetail
 
-    /// Reads the program whole, then the catalog item the acting profile
-    /// gets. A program the profile may not play simply shows no description.
+    init(readItem: @escaping (String) async throws -> ItemDetail = { try await SiloAPI.shared.itemDetail(contentId: $0) }) {
+        self.readItem = readItem
+    }
+
+    var overview: String? {
+        details?.program.description?.liveTVNonblank ?? item?.overview?.liveTVNonblank
+    }
+
+    /// The guide's own poster, else the library's.
+    var poster: (url: String, thumbhash: String?)? {
+        if let url = details?.posterUrl?.liveTVNonblank { return (url, nil) }
+        if let url = details?.summary?.posterUrl?.liveTVNonblank { return (url, details?.summary?.posterThumbhash) }
+        return item?.posterUrl?.liveTVNonblank.map { ($0, item?.posterThumbhash) }
+    }
+
+    /// Reads the program whole. An older server leaves the library's part to
+    /// the catalog item, which only a profile that may see it gets.
     func load(programId: String?, store: LiveTVStore) async {
-        guard let programId, item == nil, !isLoading else { return }
+        guard let programId, details == nil, !isLoading else { return }
         isLoading = true
-        defer { isLoading = false }
-        guard let program = try? await store.program(programId) else { return }
-        guideDescription = program.description
-        guard let mediaItemId = program.mediaItemId, !mediaItemId.isEmpty else { return }
-        item = try? await SiloAPI.shared.itemDetail(contentId: mediaItemId)
-        contentId = item == nil ? nil : mediaItemId
+        defer {
+            isLoading = false
+            hasRead = true
+        }
+        guard let answer = try? await store.programDetails(programId) else { return }
+        details = answer
+        guard let mediaItemId = answer.program.mediaItemId, !mediaItemId.isEmpty else { return }
+        if answer.summary == nil {
+            item = try? await readItem(mediaItemId)
+            guard item != nil else { return }
+        }
+        contentId = mediaItemId
     }
 }
 
@@ -37,6 +58,18 @@ extension LiveTVGuideBlock {
 
 @MainActor
 extension LiveTVProgramSelection {
+    /// What is on a channel now. Nil in a gap, or where no listing names it.
+    static func onNow(_ channel: LiveTVChannel?, store: LiveTVStore) -> Self? {
+        guard let channel, let block = store.nowAndNext(for: channel.id).now, block.detailProgram != nil else { return nil }
+        return Self(channel: channel, block: block)
+    }
+
+    func info(_ model: LiveTVProgramDetailModel, summary: LiveTVProgramSummary?) -> LiveTVProgramInfo? {
+        block.detailProgram.map {
+            LiveTVProgramInfo(program: $0, details: model.details, summary: summary, isLive: channel.isLive)
+        }
+    }
+
     func summary(store: LiveTVStore) -> LiveTVProgramSummary? {
         guard let program = block.detailProgram else { return nil }
         if let current = store.currentItem(for: channel.id, at: store.serverNow)?.now, current.program.id == program.id,
@@ -57,12 +90,13 @@ extension LiveTVProgramSelection {
 
 #if !os(tvOS)
 /// The details of one program: what it is, when it is on, Watch, the
-/// channel's favorite mark, and the way to the title in the library.
+/// channel's favorite mark, and the way to the title in the library. Over the
+/// player the channel is on already, so it has neither of the two ways out.
 struct LiveTVProgramDetailView: View {
     let selection: LiveTVProgramSelection
     let store: LiveTVStore
-    let onWatch: (LiveTVChannel) -> Void
-    let onOpenInLibrary: (String) -> Void
+    var onWatch: ((LiveTVChannel) -> Void)?
+    var onOpenInLibrary: ((String) -> Void)?
 
     @Environment(\.locale) private var locale
     @Environment(\.dismiss) private var dismiss
@@ -71,22 +105,8 @@ struct LiveTVProgramDetailView: View {
 
     /// The channel as the store holds it now, so the star follows a toggle.
     private var channel: LiveTVChannel {
-        store.channel(selection.channel.id) ?? selection.channel
-    }
-
-    private func metadata(format: LiveTVFormat) -> String? {
-        guard let program = selection.block.detailProgram else { return nil }
-        let info = selection.summary(store: store)
-        let kind = program.programKind.map { AppLanguage.string($0.name, locale: locale) }
-        let genre = info?.genres?.first ?? program.categories?.first
-        let parts = [
-            // Not said twice where the kind's label already does.
-            genre?.caseInsensitiveCompare(kind ?? "") == .orderedSame ? nil : genre,
-            (info?.year ?? program.year).map(String.init),
-            info?.contentRating ?? program.rating,
-            info?.runtime.map(format.duration(minutes:)),
-        ].compactMap { $0?.liveTVNonblank }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ") // i18n-ignore: program metadata separator
+        let id = selection.channel.id
+        return store.channel(id) ?? store.watchedChannel(id) ?? selection.channel
     }
 
     var body: some View {
@@ -101,25 +121,36 @@ struct LiveTVProgramDetailView: View {
         let hasProgram = block.hasListing
         let isNow = block.start <= now && block.end > now
         let next = block.isUnlisted ? nil : selection.nextProgram(at: now, store: store, locale: locale)
+        // What the guide holds comes first, so its pictures are not read twice.
+        let summary = selection.summary(store: store) ?? model.details?.summary
+        let info = selection.info(model, summary: summary)
+        let poster = summary?.posterUrl?.liveTVNonblank.map { ($0, summary?.posterThumbhash) } ?? model.poster.map { ($0.url, $0.thumbhash) }
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
             : AnyLayout(HStackLayout(alignment: .top, spacing: 14))
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     layout {
-                        if let poster = model.item?.posterUrl?.liveTVNonblank {
+                        if let poster {
                             AsyncImageView(
-                                url: poster, thumbhash: model.item?.posterThumbhash,
+                                url: poster.0, thumbhash: poster.1,
                                 targetSize: CGSize(width: 96, height: 144), contentMode: .fit
                             )
                             .frame(width: 96, height: 144)
                             .clipShape(RoundedRectangle(cornerRadius: SiloTheme.smallCornerRadius, style: .continuous))
                             .accessibilityHidden(true)
                         } else if let image = block.detailProgram?.imageUrl?.liveTVNonblank {
-                            LiveTVProgramArtwork(url: image, thumbhash: nil, targetWidth: 160)
-                                .frame(width: 112, height: 63)
-                                .clipShape(RoundedRectangle(cornerRadius: SiloTheme.smallCornerRadius, style: .continuous))
-                                .accessibilityHidden(true)
+                            Group {
+                                // A poster may take its place, so wait instead of loading both.
+                                if model.hasRead || !LiveTVFeatureStore.shared.hasProgramDetails {
+                                    LiveTVProgramArtwork(url: image, thumbhash: nil, targetWidth: 160)
+                                } else {
+                                    Color.white.opacity(0.05)
+                                }
+                            }
+                            .frame(width: 112, height: 63)
+                            .clipShape(RoundedRectangle(cornerRadius: SiloTheme.smallCornerRadius, style: .continuous))
+                            .accessibilityHidden(true)
                         }
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 8) {
@@ -133,7 +164,7 @@ struct LiveTVProgramDetailView: View {
                                 .marked(block.detailProgram?.mark(at: now))
                                 .foregroundStyle(Color.siloOnSurface)
                                 .accessibilityAddTraits(.isHeader)
-                            if let program = block.detailProgram, let line = format.episodeLine(program) {
+                            if let program = block.detailProgram, let line = format.episodeLine(program, summary: summary) {
                                 Text(verbatim: line)
                                     .font(.subheadline)
                                     .foregroundStyle(Color.siloSecondaryText)
@@ -154,8 +185,7 @@ struct LiveTVProgramDetailView: View {
                                 }
                             }
                             Group {
-                                if let kind = block.detailProgram?.programKind { LiveTVKindLabel(kind: kind) }
-                                if let facts = metadata(format: format) { Text(verbatim: facts) }
+                                if let info { LiveTVProgramFacts(info: info, format: format) }
                             }
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(Color.siloSecondaryText)
@@ -186,12 +216,15 @@ struct LiveTVProgramDetailView: View {
                             ? LocalizedStringResource.tvPlayerNothingPlayingBody : .tvDetailNothingScheduledBody)
                             .font(.body)
                             .foregroundStyle(Color.siloSecondaryText)
-                    } else if let overview = model.overview ?? selection.summary(store: store)?.overview, !overview.isEmpty {
+                    } else if let overview = model.overview ?? summary?.overview?.liveTVNonblank {
                         Text(verbatim: overview)
                             .font(.body)
                             .foregroundStyle(Color.siloOnSurface.opacity(0.9))
                     } else if model.isLoading {
                         ProgressView()
+                    }
+                    if let info, LiveTVProgramCredits.hasContent(info) {
+                        LiveTVProgramCredits(info: info, locale: locale).font(.subheadline)
                     }
                 }
                 .padding(SiloTheme.largePadding)
@@ -218,20 +251,22 @@ struct LiveTVProgramDetailView: View {
             : AnyLayout(HStackLayout(spacing: 10))
         return VStack(alignment: .leading, spacing: 10) {
             layout {
-                Button {
-                    onWatch(channel)
-                } label: {
-                    Label(
-                        AppLanguage.string(.tvMenuWatch, locale: locale),
-                        systemImage: hasProgram ? "play.fill" : "clock"
-                    )
-                    .font(.headline)
-                    .padding(.horizontal, 18)
-                    .frame(minHeight: 44)
+                if let onWatch {
+                    Button {
+                        onWatch(channel)
+                    } label: {
+                        Label(
+                            AppLanguage.string(.tvMenuWatch, locale: locale),
+                            systemImage: hasProgram ? "play.fill" : "clock"
+                        )
+                        .font(.headline)
+                        .padding(.horizontal, 18)
+                        .frame(minHeight: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.black)
+                    .background(Capsule().fill(Color.siloOnSurface))
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(Color.black)
-                .background(Capsule().fill(Color.siloOnSurface))
 
                 Button {
                     Task { await store.setFavorite(channelId: channel.id, favorite: !channel.favorite) }
@@ -250,7 +285,7 @@ struct LiveTVProgramDetailView: View {
                 .foregroundStyle(channel.favorite ? Color.yellow : Color.siloOnSurface)
                 .background(Capsule().fill(Color.white.opacity(0.1)))
             }
-            if let contentId = model.contentId {
+            if let contentId = model.contentId, let onOpenInLibrary {
                 Button {
                     onOpenInLibrary(contentId)
                 } label: {

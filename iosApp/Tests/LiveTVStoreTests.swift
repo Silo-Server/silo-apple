@@ -227,6 +227,18 @@ final class LiveTVStoreTests: XCTestCase {
         }
     }
 
+    func testProgramReadsTakeArtworkSizesOnlyWhereTheServerSaysSo() async throws {
+        for (flag, takes) in [(#","program_details":true"#, true), ("", false)] {
+            let json = #"{"revision":"8f","state":"available","allowed":true,"supported_modes":["scheduled"]"# + flag + "}"
+            let capabilities = try HTTPClient.makeJSONDecoder().decode(LiveTVCapabilities.self, from: Data(json.utf8))
+            let gate = LiveTVFeatureStore { capabilities }
+            await gate.refresh()
+            XCTAssertEqual(gate.hasProgramDetails, takes, flag)
+            gate.reset()
+            XCTAssertFalse(gate.hasProgramDetails)
+        }
+    }
+
     func testTheLiveBufferIsOfferedOnlyWhereTheServerNamesItsDefault() async throws {
         for (modes, member, offered) in [
             (#"["live"]"#, #","live_buffer_default_seconds":0"#, 0), (#"["live"]"#, #","live_buffer_default_seconds":10"#, 10),
@@ -439,6 +451,22 @@ final class LiveTVStoreTests: XCTestCase {
         XCTAssertEqual(server.favoriteWrites, ["one:true"])
         XCTAssertEqual(store.channel("one")?.favorite, true)
         XCTAssertEqual(store.lineupRevision, "rev-1+")
+    }
+
+    /// The player's list can be filtered to others than the channel it plays.
+    func testAWatchedChannelOutsideTheListsKeepsItsFavorite() async {
+        var service = server.service
+        let start = scheduler.now
+        service.onNowPage = { _ in
+            LiveTVOnNowPage(items: [LiveTVOnNowItem(channel: LiveTVChannel(id: "far", name: "Far"))],
+                            lineupRevision: "rev-1", serverTime: start, timezone: "UTC")
+        }
+        let player = LiveTVStore(service: service, scheduler: scheduler)
+        player.watchChannel("far")
+        await waitForLineup { player.watchedChannel("far") != nil }
+        XCTAssertNil(player.channel("far"))
+        await player.setFavorite(channelId: "far", favorite: true)
+        XCTAssertEqual(player.watchedChannel("far")?.favorite, true)
     }
 
     func testARefusedFavoriteFlipsBackAndSaysSo() async {

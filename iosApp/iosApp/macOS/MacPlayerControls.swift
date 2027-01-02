@@ -20,6 +20,7 @@ struct MacPlayerControls: View {
     /// Set while the player shows a TV channel.
     var channelSession: LiveChannelSession? = nil
     var onShowChannels: () -> Void = {}
+    var onShowDetails: (LiveTVProgramSelection) -> Void = { _ in }
 
     @Environment(\.locale) private var locale
     /// The HUD's width, for the compact controls in a narrow player.
@@ -47,7 +48,8 @@ struct MacPlayerControls: View {
         VStack(spacing: 12) {
             if let channelSession {
                 LiveChannelControlStrip(
-                    viewModel: viewModel, session: channelSession, onShowChannels: onShowChannels
+                    viewModel: viewModel, session: channelSession, onShowChannels: onShowChannels,
+                    onShowDetails: onShowDetails
                 )
             }
             MacPlayerTimeline(viewModel: viewModel)

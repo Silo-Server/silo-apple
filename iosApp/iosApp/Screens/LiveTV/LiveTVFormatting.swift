@@ -121,8 +121,12 @@ struct LiveTVFormat: Equatable {
     private static let episodeCodes = OSAllocatedUnfairLock(initialState: [EpisodeKey: String]())
 
     /// The line under a program's title: the episode's code and own title.
-    func episodeLine(_ program: LiveTVProgram) -> String? {
-        let parts = [episode(program), program.subtitle.flatMap { $0.isEmpty ? nil : $0 }].compactMap { $0 }
+    func episodeLine(_ program: LiveTVProgram) -> String? { episodeLine(program, summary: nil) }
+
+    /// The library's `summary` has the episode's title in the viewer's language.
+    func episodeLine(_ program: LiveTVProgram, summary: LiveTVProgramSummary?) -> String? {
+        let title = (summary?.seriesTitle != nil ? summary?.title?.liveTVNonblank : nil) ?? program.subtitle?.liveTVNonblank
+        let parts = [episode(program), title].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ") // i18n-ignore: punctuation between an episode code and its title
     }
 
