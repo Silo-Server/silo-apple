@@ -165,6 +165,10 @@ final class TVLiveTVFocusTests: XCTestCase {
         window.rootViewController = Host(rootView: AnyView(view
             .environment(AppRouter()).environmentObject(OverlayPrefsStore.shared).environment(\.scenePhase, .active)))
         window.windowLevel = .alert + 1
+        // tvOS looks for something to focus once, as the window becomes key. A
+        // page that isn't laid out by then, and asks for nothing, gets no focus.
+        window.isHidden = false
+        window.layoutIfNeeded()
         window.makeKeyAndVisible()
         Self.window = window
         Self.remove(previous)
